@@ -18,7 +18,7 @@ namespace eval ::ibbt {
 }
 
 set ::ibbt::common [tacky_env -mock conn -capture-emit 1 \
-    -taco-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony} \
+    -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony} \
     -extra-setup {
         tacky_client d -host montague.lit -port 5222 -username romeo -password pass -resource garden
         foreach {cl full} [list c $::ibbt::JFULL d $::ibbt::RFULL] {

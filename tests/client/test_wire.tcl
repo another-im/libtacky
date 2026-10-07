@@ -2,7 +2,7 @@
 # component password, the broker token) come in through a file or the
 # environment and never have to be on the command line, where every user of
 # the host reads them (::tacky::wire::fill_secrets); ::tacky::wire::boot is
-# what every host calls to bring taco up behind its sink.
+# what every host calls to bring backend up behind its sink.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::client
@@ -48,7 +48,7 @@ test tackyd-1.5 {the directory takes its secret and token, from a file and the e
     list [lindex $args 0] [dict get $cfg secret] [dict get $cfg token] [dict get $cfg broker]
 } -result {-directory dsec tok-123 http://localhost:8080}
 
-test tackyd-1.6 {a secret for a role that is not configured is dropped, not passed to taco} -setup clearEnv -body {
+test tackyd-1.6 {a secret for a role that is not configured is dropped, not passed to backend} -setup clearEnv -body {
     set ::env(TACKYD_DIRECTORY_SECRET) unused
     list [::tacky::wire::fill_secrets {-transient 1}] [info exists ::env(TACKYD_DIRECTORY_SECRET)]
 } -result {{-transient 1} 0}
@@ -58,7 +58,7 @@ test tackyd-1.7 {a missing secret file is an error that names the option} -setup
     string match "-directory-secret-file /nonexistent/secret: *" $err
 } -result 1
 
-test tackyd-1.8 {::tacky::wire::split_argv still hands the file options to the taco side} -body {
+test tackyd-1.8 {::tacky::wire::split_argv still hands the file options to the backend side} -body {
     lindex [::tacky::wire::split_argv {--debug-level info --directory-secret-file /run/s -directory {domain x}}] 1
 } -result {-directory-secret-file /run/s -directory {domain x}}
 
@@ -96,19 +96,19 @@ proc bootCleanup {} {
 }
 proc bootSink {msg} { lappend ::bootFrames $msg }
 
-test tackyd-3.1 {boot creates taco with the taco options, the debug flags taken off and the secret filled} -setup bootSetup -body {
+test tackyd-3.1 {boot creates backend with the backend options, the debug flags taken off and the secret filled} -setup bootSetup -body {
     set ::env(TACKYD_DIRECTORY_SECRET) from-env
     ::tacky::wire::boot bootSink --transient 1 --debug-level [jlog cget -defaultlevel] \
         -directory {domain people.test}
     list $::bootCreated [info exists ::env(TACKYD_DIRECTORY_SECRET)]
-} -cleanup bootCleanup -result {{create ::taco {-transient 1 -directory {domain people.test secret from-env}}} 0}
+} -cleanup bootCleanup -result {{create ::tacky::backend {-transient 1 -directory {domain people.test secret from-env}}} 0}
 
-test tackyd-3.2 {boot installs the sink before taco exists, so the constructor's events reach the host} -setup bootSetup -body {
+test tackyd-3.2 {boot installs the sink before backend exists, so the constructor's events reach the host} -setup bootSetup -body {
     ::tacky::wire::boot bootSink -transient 1
     set ::bootFrames
 } -cleanup bootCleanup -result {{["event","account","Added",{"acc":"a@b"}]}}
 
-test tackyd-3.3 {a secret file boot cannot read stops it before taco is created} -setup bootSetup -body {
+test tackyd-3.3 {a secret file boot cannot read stops it before backend is created} -setup bootSetup -body {
     set ::bootCreated none
     list [catch {::tacky::wire::boot bootSink -directory-secret-file /nonexistent/secret} err] $err $::bootCreated
 } -cleanup bootCleanup -match glob -result {1 {-directory-secret-file /nonexistent/secret: *} none}

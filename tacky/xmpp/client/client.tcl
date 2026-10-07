@@ -7,7 +7,7 @@ package provide tacky::xmpp::client 0.1
 # once so the probes resolve without searching.
 #
 # Here rather than in an entry point for two reasons: every entry point reaches
-# taco, and `package require tacky::xmpp::client` has already forced the sweep that registers
+# backend, and `package require tacky::xmpp::client` has already forced the sweep that registers
 # everything, which is what makes an empty `package versions` mean "absent"
 # rather than "not looked for yet". Running this any earlier would wrongly
 # poison an accelerator that is genuinely installed.
@@ -104,7 +104,7 @@ proc tacky_storage_resume {configDir} {
 
 # A background error has no caller to answer: log the trace, then hand the
 # frontend the message so it reports it the way it reports its own. Install only
-# where taco runs without a frontend in the same interp (the daemon, the backend
+# where backend runs without a frontend in the same interp (the daemon, the backend
 # thread); in direct mode the frontend's own bgerror is already the presenter.
 namespace eval ::tacky_bg {
     variable reporting 0
@@ -208,8 +208,8 @@ snit::macro tackymethod {name arglist body} {
 # error the way tackymethod routes its own, instead of letting it escape into
 # a background handler: nothing times out a request, so an escaped error
 # leaves the caller with no reply at all.
-proc tacky_call {taco module method args} {
-    set code [catch {$taco $module $method {*}$args} result opts]
+proc tacky_call {backend module method args} {
+    set code [catch {$backend $module $method {*}$args} result opts]
     # Not `return -options` on success: -level 0 evaluates in place instead of
     # unwinding, so the error branches below would run too.
     if {$code == 0} {
@@ -239,7 +239,7 @@ proc tacky_call {taco module method args} {
 
 # The XMPP session (tacky/xmpp/session/: the seam tacky::xmpp::session, over the
 # stream core's tacky::core::stream) before the modules, whose conn talks to it.
-# Its own package now (session_pkg.tcl), so a host with no taco can load it
+# Its own package now (session_pkg.tcl), so a host with no backend can load it
 # alone.
 package require tacky::xmpp::session
 set _tacky_dir [file join [file dirname [info script]] .. modules]
@@ -398,7 +398,7 @@ snit::type tacky_type {
 
     constructor args {
         $self configurelist $args
-        # Before anything is set up: a taco with no media backend named is a
+        # Before anything is set up: a backend with no media backend named is a
         # build mistake, and the error should be the first thing it says.
         $self MediaBackendChoice
         if {![appdirs_valid_app $options(-app-name)]} {
@@ -428,10 +428,10 @@ snit::type tacky_type {
                 appdirs_mkprivate $options($opt)
             }
         }
-        # One live taco per profile. The directory is shared by every host on
+        # One live backend per profile. The directory is shared by every host on
         # the machine by design -- an account added in one is there in the
         # others -- and what it also shares is the account's XMPP resource, so
-        # two at once bind the same full JID and the server drops one. taco
+        # two at once bind the same full JID and the server drops one. backend
         # answers <conflict/> by minting a fresh resource, but persists it to
         # this same store, so the rival reads it and they never diverge: they
         # knock each other offline for as long as both run. keyring.c's profile
@@ -464,7 +464,7 @@ snit::type tacky_type {
         if {$options(-config-dir) ne ""} {
             set storePath [file join $options(-config-dir) accounts.db]
         }
-        install storage using tacky_storage ${selfns}::storage -taco $self \
+        install storage using tacky_storage ${selfns}::storage -owner $self \
             -store-path $storePath \
             -config-dir $options(-config-dir) -data-dir $options(-data-dir) \
             -cache-dir $options(-cache-dir)
@@ -489,14 +489,14 @@ snit::type tacky_type {
         set CompleteUnlockDone 1
         set db [$storage store]
         install account using tacky_account ${selfns}::account \
-            -store $db -taco $self -data-dir $options(-data-dir) \
+            -store $db -owner $self -data-dir $options(-data-dir) \
             -client-name $options(-client-name) -client-uri $options(-client-uri)
-        install setting using tacky_setting ${selfns}::setting -store $db -taco $self \
+        install setting using tacky_setting ${selfns}::setting -store $db -owner $self \
             -onchange [mymethod SettingChanged]
         # Before the clients: their file modules transfer through it.
-        install transfer using tacky_transfer ${selfns}::transfer -taco $self \
+        install transfer using tacky_transfer ${selfns}::transfer -owner $self \
             -backend $options(-transfer)
-        install http using tacky_http ${selfns}::http -taco $self
+        install http using tacky_http ${selfns}::http -owner $self
         # The user's trust anchor reaches the transfers now and whenever it
         # changes; the XMPP sessions read it as they connect (connOptions).
         $self ApplyTlsCa
@@ -504,23 +504,23 @@ snit::type tacky_type {
         # this picks, and a call can start as soon as a client connects.
         set frameDir [expr {$options(-cache-dir) eq "" ? ""
             : [file join $options(-cache-dir) frames]}]
-        install media using tacky_media ${selfns}::media -taco $self \
+        install media using tacky_media ${selfns}::media -owner $self \
             -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
             -frame-dir $frameDir
-        install audio using tacky_audio ${selfns}::audio -taco $self
-        install video using tacky_video ${selfns}::video -taco $self
-        install register using tacky_register ${selfns}::register -taco $self
+        install audio using tacky_audio ${selfns}::audio -owner $self
+        install video using tacky_video ${selfns}::video -owner $self
+        install register using tacky_register ${selfns}::register -owner $self
         if {$options(-directory) ne ""} {
-            install directory using tacky_directory ${selfns}::directory -taco $self \
+            install directory using tacky_directory ${selfns}::directory -owner $self \
                 {*}[concat {*}[lmap {k v} $options(-directory) {list -$k $v}]]
         }
-        install debugtap using tacky_debugtap ${selfns}::debugtap -taco $self
+        install debugtap using tacky_debugtap ${selfns}::debugtap -owner $self
         install log using tacky_log ${selfns}::log \
             -cache-dir $options(-cache-dir)
         install color using tacky_color ${selfns}::color
         # The chat list's tags (modules/tags.tcl): the installation's, read
         # from its settings; before the clients, whose tagsync attaches here.
-        install tags using tacky_tags ${selfns}::tags -taco $self
+        install tags using tacky_tags ${selfns}::tags -owner $self
         foreach jid [$self account list] {
             $self emit account <Added> -acc $jid
         }
@@ -638,7 +638,7 @@ snit::type tacky_type {
 
     # The key row text of an account that has no client built, read
     # (`get`) or deleted (`drop`) through its store on disk, opened for the
-    # call and closed after. "" for a transient taco, whose clients keep
+    # call and closed after. "" for a transient backend, whose clients keep
     # their stores in memory, or an account with no store on disk yet.
     method AccountStoreKeyRow {jid hash op} {
         if {$options(-transient)} { return "" }
@@ -721,7 +721,7 @@ snit::type tacky_type {
                 -fast-token-expiry [dict get $row fast_token_expiry] \
                 -fast-token-invalidate [$account InvalidatePending $jid] \
                 -oauth-token [dict get $row oauth_token] \
-                -taco $self \
+                -owner $self \
                 {*}$extra
             # A client built while the app is in the background inherits
             # what `conn set_active` last said; the session says it at ready.
@@ -896,7 +896,7 @@ snit::type tacky_type {
 
     method _routeToClient {module method args} {
         # The host's answers to `file <Transfer>` carry no account: the
-        # transfer object is the taco's (modules/transfer.tcl).
+        # transfer object is the backend's (modules/transfer.tcl).
         if {$module eq "file" && $method in {transfer_progress transfer_done}
                 && ![dict exists $args -acc]} {
             return [$transfer [string range $method [string length transfer_] end] {*}$args]

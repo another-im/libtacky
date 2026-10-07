@@ -8,7 +8,7 @@
 #
 # tacky audio engine              ?-command $cb?
 #   ;# -> native|remote: whether this process does a call's media itself or
-#   ;# hands the peer connection to the client over the pipe (taco -media,
+#   ;# hands the peer connection to the client over the pipe (backend -media,
 #   ;# the `remote` media backend).
 # tacky audio enumerate_devices   ?-command $cb?
 #   ;# $cb receives {capture {...} playback {...}}, each value a list of
@@ -37,7 +37,7 @@
 package require tacky::media
 
 snit::type tacky_audio {
-    option -taco -default ""
+    option -owner -default ""
 
     # Where a synchronous backend's device list lands, see enumerate_devices.
     variable Enumerated {}
@@ -87,7 +87,7 @@ snit::type tacky_audio {
         array set opts {-kind ""}
         array set opts $args
         set key [$self DeviceSettingKey $opts(-kind)]
-        return [$options(-taco) setting get -key $key]
+        return [$options(-owner) setting get -key $key]
     }
 
     # Persist the preference, hot-swap every live call on every account
@@ -97,14 +97,14 @@ snit::type tacky_audio {
         array set opts {-kind "" -id ""}
         array set opts $args
         set key [$self DeviceSettingKey $opts(-kind)]
-        $options(-taco) setting set -key $key -value $opts(-id)
-        foreach jid [$options(-taco) account list] {
-            set client [$options(-taco) account live_client -acc $jid]
+        $options(-owner) setting set -key $key -value $opts(-id)
+        foreach jid [$options(-owner) account list] {
+            set client [$options(-owner) account live_client -acc $jid]
             if {$client eq ""} continue
             $client calls apply_preferred_device \
                 -kind $opts(-kind) -id $opts(-id)
         }
-        $options(-taco) emit audio <PreferredDevice> \
+        $options(-owner) emit audio <PreferredDevice> \
             -kind $opts(-kind) -id $opts(-id)
         return
     }
@@ -115,7 +115,7 @@ snit::type tacky_audio {
         array set opts {-kind ""}
         array set opts $args
         set key [$self VolumeSettingKey $opts(-kind)]
-        set v [$options(-taco) setting get -key $key]
+        set v [$options(-owner) setting get -key $key]
         if {$v eq ""} { return 1.0 }
         return $v
     }
@@ -135,14 +135,14 @@ snit::type tacky_audio {
             error "audio set_volume: -volume must be a finite number, got \"$opts(-volume)\""
         }
         set key [$self VolumeSettingKey $opts(-kind)]
-        $options(-taco) setting set -key $key -value $opts(-volume)
-        foreach jid [$options(-taco) account list] {
-            set client [$options(-taco) account live_client -acc $jid]
+        $options(-owner) setting set -key $key -value $opts(-volume)
+        foreach jid [$options(-owner) account list] {
+            set client [$options(-owner) account live_client -acc $jid]
             if {$client eq ""} continue
             $client calls apply_volume \
                 -kind $opts(-kind) -volume $opts(-volume)
         }
-        $options(-taco) emit audio <Volume> \
+        $options(-owner) emit audio <Volume> \
             -kind $opts(-kind) -volume $opts(-volume)
         return
     }

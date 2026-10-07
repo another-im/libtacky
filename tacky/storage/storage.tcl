@@ -14,7 +14,7 @@
 #   sqlite3        the Tcl package over the SQLCipher amalgamation (ext/sqlite3)
 #   tacky::storage this file: the schema, one method per read, one arm per
 #                  op; no JSON, no base64
-#   taco modules   business logic, no storage vocabulary
+#   backend modules   business logic, no storage vocabulary
 #
 # The ops, each -> one op dict for `$store submit`:
 #

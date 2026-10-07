@@ -13,7 +13,7 @@
 #                implementation the binding is linked against; registered
 #                here
 #   webrtc       libtackymedia_webrtc (libwebrtc), opened by path: Open's
-#                -lib, which taco's loader passes (its -webrtc-lib, or the
+#                -lib, which backend's loader passes (its -webrtc-lib, or the
 #                library beside the executable); registered by that loader
 #                (RegisterWebrtc) once it has found the library, since only
 #                it knows where to look

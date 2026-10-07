@@ -82,16 +82,16 @@ if 0 {
     session dialling it dials again with it (a fresh <Form> follows), and
     the account `account add` makes on that domain starts with it in its
     store (TakeHeld, once). Nothing is written to any store before then; a
-    taco that ends first forgets the answer.
+    backend that ends first forgets the answer.
 }
 
 # tacky_register — tacky-facing module
 #
 # Manages token → session map. Delegates to session objects.
-# Emits events via $options(-taco) emit register ...
+# Emits events via $options(-owner) emit register ...
 
 snit::type tacky_register {
-    option -taco -default ""
+    option -owner -default ""
 
     variable Sessions -array {}
     # token -> the domain the session dials (lower case), for the
@@ -259,20 +259,20 @@ snit::type tacky_register {
         set key [::tacky_cert::key xmpp $report]
         if {[info exists Asked($domain)] && $key in $Asked($domain)} return
         lappend Asked($domain) $key
-        $options(-taco) emit account <CertificateUntrusted> -acc $domain \
+        $options(-owner) emit account <CertificateUntrusted> -acc $domain \
             -registration 1 -token $token \
             {*}[::tacky_cert::judge [$self HeldFor $domain] xmpp $report]
     }
 
-    # The taco's connection options a pre-authentication stream takes: the
+    # The backend's connection options a pre-authentication stream takes: the
     # user's trust anchors, the dial override (host and port) and
     # allow-plain, which every
-    # account's connection has too (taco connOptions); the rest name a
+    # account's connection has too (backend connOptions); the rest name a
     # signed-in client and are not bareconn's.
     method ConnOptions {} {
-        if {$options(-taco) eq ""} { return {} }
+        if {$options(-owner) eq ""} { return {} }
         set out {}
-        foreach {k v} [$options(-taco) connOptions] {
+        foreach {k v} [$options(-owner) connOptions] {
             if {$k in {-tls-ca -connect-host -port -allow-plain}} { lappend out $k $v }
         }
         return $out
@@ -297,7 +297,7 @@ snit::type tacky_register {
             unset -nocomplain Preauth($UsesHeld($token))
             unset UsesHeld($token)
         }
-        $options(-taco) emit register $event -token $token {*}$args
+        $options(-owner) emit register $event -token $token {*}$args
     }
 
     # ---- XEP-0077 3.3: a password change answered with a form ----------
@@ -365,7 +365,7 @@ snit::type tacky_register_session {
     option -port -default 5222
     # A WebSocket endpoint instead of -host:-port; "" dials TCP (bareconn -url).
     option -url -default ""
-    # bareconn options from the taco (tacky_register ConnOptions).
+    # bareconn options from the backend (tacky_register ConnOptions).
     option -conn-options -default {}
     # The certificate answers held for the domain, and who hears of a
     # refused one (tacky_register's CERTPIN; bareconn's options).

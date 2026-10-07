@@ -30,14 +30,14 @@ foreach who {c d} {
 }
 
 set ::ftt::common [tacky_env -mock conn -capture-emit 1 \
-    -taco-client [list -host capulet.lit -port 5222 -username juliet -password pass \
-        -resource balcony -taco ::tacky \
+    -backend-client [list -host capulet.lit -port 5222 -username juliet -password pass \
+        -resource balcony -owner ::tacky \
         -data-dir [lindex $::ftt::Dirs(c) 0] -cache-dir [lindex $::ftt::Dirs(c) 1]] \
     -extra-setup {
         file delete -force -- $::ftt::root
         foreach who {c d} { foreach dir $::ftt::Dirs($who) { file mkdir $dir } }
         tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
-            -resource garden -taco ::tacky \
+            -resource garden -owner ::tacky \
             -data-dir [lindex $::ftt::Dirs(d) 0] -cache-dir [lindex $::ftt::Dirs(d) 1]
         foreach {cl full} [list c $::ftt::JFULL d $::ftt::RFULL] {
             $cl conn configure -bound-jid $full
@@ -1934,10 +1934,10 @@ test jinglefile-upload-needed-for-a-host-without-http {a host that cannot upload
 # ---- the remote backend: the page owns the pc ----------------------------
 
 set ::ftt::remote [tacky_env -mock conn -capture-emit 1 \
-    -taco-client [list -host capulet.lit -port 5222 -username juliet -password pass \
-        -resource balcony -taco ::tacky \
+    -backend-client [list -host capulet.lit -port 5222 -username juliet -password pass \
+        -resource balcony -owner ::tacky \
         -data-dir [lindex $::ftt::Dirs(c) 0] -cache-dir [lindex $::ftt::Dirs(c) 1]] \
-    -bound-jid $::ftt::JFULL -taco-args {-media remote} -extra-setup {
+    -bound-jid $::ftt::JFULL -backend-args {-media remote} -extra-setup {
         file delete -force -- $::ftt::root
         foreach dir $::ftt::Dirs(c) { file mkdir $dir }
         c conn clear

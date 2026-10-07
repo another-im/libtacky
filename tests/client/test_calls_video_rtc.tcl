@@ -46,13 +46,13 @@ namespace eval ::test::vc {
     variable RFULL romeo@montague.lit/garden
 }
 
-set vc_env [tacky_env -mock conn -capture-emit 1 -taco-client {
+set vc_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host capulet.lit -port 5222
     -username juliet -password pass -resource balcony
-    -taco ::tacky
+    -owner ::tacky
 } -bound-jid $::test::vc::JFULL -extra-setup {
     tacky_client c2 -host montague.lit -port 5222 \
-        -username romeo -password pass -resource garden -taco ::tacky
+        -username romeo -password pass -resource garden -owner ::tacky
     c2.conn configure -bound-jid $::test::vc::RFULL
     c2.conn fire_ready 0
     omemo_fake_server ::vc_pep
@@ -273,7 +273,7 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
             [vc_get $R <Encryption> -encryption] [vc_get $R <Encryption> -trust]]
 
         # Every stream is a socket a frontend could connect to, and each
-        # lives in the frames/ directory the taco was given, not in /tmp.
+        # lives in the frames/ directory the backend was given, not in /tmp.
         lappend r [list serving {*}[vc_streams $streams]]
         lappend r [list in-frame-dir {*}[lmap n $streams {
             expr {[file tail [file dirname $n]] eq "frames"}

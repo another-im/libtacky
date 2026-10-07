@@ -142,7 +142,7 @@ snit::type tacky_serverinfo {
             catch {$client conn console 0}
         }
         if {$OutageReq ne ""} {
-            catch {[$client cget -taco] http cancel -id $OutageReq}
+            catch {[$client cget -owner] http cancel -id $OutageReq}
         }
     }
 
@@ -295,14 +295,14 @@ snit::type tacky_serverinfo {
             $self OutageFetch $rest [linsert $why end "only https URLs: $url"]
             return
         }
-        set taco [$client cget -taco]
+        set backend [$client cget -owner]
         set acc [$self Acc]
         set as {}
-        if {![catch {$taco account exists -acc $acc} yes] && $yes} { set as [list -acc $acc] }
+        if {![catch {$backend account exists -acc $acc} yes] && $yes} { set as [list -acc $acc] }
         set OutageReq "xep0455:$acc:[incr OutageSeq]"
         set relay [list tacky_serverinfo_relay $self]
         if {[catch {
-            $taco http request -id $OutageReq -method GET -url $url {*}$as \
+            $backend http request -id $OutageReq -method GET -url $url {*}$as \
                 -headers {Accept application/json} -timeout_ms $OUTAGE_TIMEOUT_MS \
                 -command [list {*}$relay OutageAnswer $url $rest $why] \
                 -onerror [list {*}$relay OutageFailed $url $rest $why]
@@ -382,7 +382,7 @@ snit::type tacky_serverinfo {
     # setting, else the locale the environment names; "" when neither says.
     method Language {} {
         set lang ""
-        catch {set lang [[$client cget -taco] setting get -key language]}
+        catch {set lang [[$client cget -owner] setting get -key language]}
         if {$lang eq ""} {
             foreach var {LC_ALL LC_MESSAGES LANG} {
                 if {[info exists ::env($var)] && $::env($var) ne ""} {

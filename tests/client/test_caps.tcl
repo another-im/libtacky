@@ -3,7 +3,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set caps_common [tacky_env -stub-emit 1 -mock conn -taco-client {
+set caps_common [tacky_env -stub-emit 1 -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
@@ -123,7 +123,7 @@ test caps-hash-2 {Cheogram real-world verification hash} {*}$caps_common -body {
 
 # Our own identity: the host's -client-name and -client-form (client.tcl),
 # the disco#info answer a peer gets and the caps hash our presence carries.
-set caps_named [tacky_env -stub-emit 1 -mock conn -taco-client {
+set caps_named [tacky_env -stub-emit 1 -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
     -client-name {Example (Qt)} -client-form phone
@@ -401,7 +401,7 @@ test caps-ping-is-answered {a ping from anyone is answered with an empty result,
 
 # -- XEP-0092: software version, both ways --------------------------------------
 
-# An account under a taco, whose installation settings the module reads.
+# An account under a backend, whose installation settings the module reads.
 set caps_account [tacky_env -mock conn -account user@example.com \
     -bound-jid user@example.com/res1 -extra-setup {$::_client.conn clear}]
 
@@ -746,18 +746,18 @@ test caps-time-through-the-wire {a caps/time frame reaches the account's caps, t
         ::tacky::wire::install_emit {apply {{json} {lappend ::ctFrames $json}}}
         set ::ctdir [file join [temporaryDirectory] ct-[pid]]
         file mkdir $::ctdir
-        tacky_type create ::taco -media-backend remote -transient 1 \
+        tacky_type create ::tacky::backend -media-backend remote -transient 1 \
             -config-dir $::ctdir -data-dir $::ctdir -cache-dir $::ctdir
-        ::taco account add -acc u@example.com
-        [::taco client u@example.com] iq configure \
+        ::tacky::backend account add -acc u@example.com
+        [::tacky::backend client u@example.com] iq configure \
             -send-command {apply {{st} { lappend ::ctSent $st }}}
     } -cleanup {
-        catch {::taco destroy}
+        catch {::tacky::backend destroy}
         catch {rename ::tacky {}}
         catch {namespace delete ::tacky::wire::out}
         file delete -force $::ctdir
     } -body {
-        set cl [::taco client u@example.com]
+        set cl [::tacky::backend client u@example.com]
         ::tacky::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/x"},"t1"]}
         ::tacky::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/y"},"t2"]}
         lassign $::ctSent q1 q2

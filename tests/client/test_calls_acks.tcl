@@ -8,10 +8,10 @@ package require tacky::testhelpers
 package require tacky::callshelpers
 package require tacky::mockrtc
 
-set acks_env [tacky_env -mock conn -capture-emit 1 -taco-client {
+set acks_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
-    -taco ::tacky
+    -owner ::tacky
 } -bound-jid user@test.example.com/res -extra-setup {mockrtc::reset}]
 
 set ACKS_PEER peer@example.com/phone

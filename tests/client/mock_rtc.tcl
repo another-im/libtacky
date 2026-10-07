@@ -16,10 +16,10 @@
 # default device, the teardown order, the data channel's pacing) is
 # libtackymedia's, proven by its own suite (tacky-media's test_tacky_media)
 # and over the real binding by ext/media/tests; a suite here proves
-# what taco does with the calls it makes and the events it is given.
+# what backend does with the calls it makes and the events it is given.
 package provide tacky::mockrtc 0.1
 # The adapter the mock sits under, loaded first so nothing sources it later
-# over the mock. taco requires it only when datachannel is asked for.
+# over the mock. backend requires it only when datachannel is asked for.
 package require tacky::media::native
 
 namespace eval mockrtc {
@@ -150,7 +150,7 @@ proc mockrtc::Dispatch {name args} {
             return -code error -errorcode {TACKY tacky::media::rtc -8 FAILURE} $msg
         }
     }
-    # The answers are libtackymedia's, so the adapter and taco see the
+    # The answers are libtackymedia's, so the adapter and backend see the
     # backend they would.
     switch -- $name {
         open {

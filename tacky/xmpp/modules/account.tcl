@@ -1,74 +1,74 @@
-# taco account list ?-command $cmd?
-# taco account exists -acc $jid ?-command $cmd?
-# taco account add -acc $jid ?-password ...? ?-domain ...? ?-username ...?
+# tacky::backend account list ?-command $cmd?
+# tacky::backend account exists -acc $jid ?-command $cmd?
+# tacky::backend account add -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct?
 #   creates account if new; updates fields if it already exists
-# taco account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
+# tacky::backend account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
 #                            ?-websocket-url ...?
 #   the linked-device form: no password, a FAST token instead (see below);
 #   on an existing account the token replaces the row's with its mechanism
 #   and user-agent id, its expiry and count start over, and a pending
 #   invalidate_fast_token request goes with the old token
-# taco account add -acc $jid -oauth_token $t ?-oauth_refresh_token $r?
+# tacky::backend account add -acc $jid -oauth_token $t ?-oauth_refresh_token $r?
 #                            ?-oauth_token_endpoint $u? ?-oauth_client_id $c?
 #                            ?-oauth_client_secret $s?
 #   the OAuth form (XEP-0493): no password, an access token the host
 #   obtained itself instead (see OAuth below)
-# taco account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..
+# tacky::backend account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..
 #   the same, from the URI a QR code carries; returns the JID. For an
 #   account already here it links the device again: the token, its
 #   mechanism and the user-agent id replace the row's (see add)
-# taco account add_from_uri -uri xmpp:[user@]domain?register;preauth=TOKEN
+# tacky::backend account add_from_uri -uri xmpp:[user@]domain?register;preauth=TOKEN
 #   an XEP-0445 invitation: no account is made (the user registers it),
 #   the token is held for the domain, for the next `register connect` to
 #   it, with the user name the link names; returns that JID, or the domain
-# taco account parse_uri -uri $uri
+# tacky::backend account parse_uri -uri $uri
 #   what an xmpp: link does, before the host acts on it:
 #   {action login|register|roster jid J domain D username U preauth T
 #    ibr 0|1 name N} (see LinkUri below)
-# taco account link_device -acc $jid ?-device-name N? ?-timeout MS?
+# tacky::backend account link_device -acc $jid ?-device-name N? ?-timeout MS?
 #                            -command $cb ?-onerror $ecb?
 #   asks the server for a token a second device can sign in with; the
 #   result is {jid token ua mech ws uri}, `uri` being what to show as a QR
 #   code. Errors: no password or OAuth token held, sign-in refused, the
 #   server offers no FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
-# taco account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
+# tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
 #                            ?-redirect_uri R? -command $cb ?-onerror $ecb?
 #   learns the account's authorization server and answers {url state}: the
 #   URL for the host to open in a browser. Errors: the server offers no
 #   OAUTHBEARER, its metadata cannot be read, client registration refused.
-# taco account oauth_finish -acc $jid -code C -state S -command $cb ?-onerror $ecb?
+# tacky::backend account oauth_finish -acc $jid -code C -state S -command $cb ?-onerror $ecb?
 #   exchanges the code the redirect brought back for the account's tokens,
 #   stores them (making the account when there is none) and signs in;
 #   answers the bare JID. Errors: no sign-in under way, the state does not
 #   match, the token endpoint refused.
-# taco account user_agent_id -acc $jid
+# tacky::backend account user_agent_id -acc $jid
 #   this device's XEP-0388 id for the account, made on first use and kept
-# taco account store_fast_token -acc $jid -token $t -mechanism $m ?-expiry $e?
-# taco account clear_fast_token -acc $jid ?-token $t?
-# taco account fast_token_used -acc $jid -token $t -count $n
+# tacky::backend account store_fast_token -acc $jid -token $t -mechanism $m ?-expiry $e?
+# tacky::backend account clear_fast_token -acc $jid ?-token $t?
+# tacky::backend account fast_token_used -acc $jid -token $t -count $n
 #   what the connection does with a `fast_token` / `fast_token_rejected` /
 #   `fast_token_used` event
-# taco account invalidate_fast_token -acc $jid
+# tacky::backend account invalidate_fast_token -acc $jid
 #   the next sign-in invalidates the FAST token and asks for another; an
 #   enabled account reconnects for it. Answers 0 when there is no token.
-# taco account remove -acc $jid
+# tacky::backend account remove -acc $jid
 #   error: account doesn't exist
-# taco account get -acc $jid ?-field $name? ?-command $cmd?
+# tacky::backend account get -acc $jid ?-field $name? ?-command $cmd?
 #   error: account doesn't exist, invalid field
-# taco account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
+# tacky::backend account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct?
 #   error: account doesn't exist, invalid field, invalid port, invalid tls
-# taco account enable -acc $jid
-# taco account disable -acc $jid
-# taco account certificates -acc $jid
-# taco account trust_certificate -acc $jid -host $h -sha256 $fp
-# taco account ignore_certificate_errors -acc $jid -host $h
-# taco account untrust_certificate -acc $jid -host $h
+# tacky::backend account enable -acc $jid
+# tacky::backend account disable -acc $jid
+# tacky::backend account certificates -acc $jid
+# tacky::backend account trust_certificate -acc $jid -host $h -sha256 $fp
+# tacky::backend account ignore_certificate_errors -acc $jid -host $h
+# tacky::backend account untrust_certificate -acc $jid -host $h
 #   the certificates the user accepted although they do not verify (below)
-# taco account outage_status -acc $jid
+# tacky::backend account outage_status -acc $jid
 #   XEP-0455: the server's status addresses and the last status fetched
 #   from one of them (serverinfo.tcl)
 #
@@ -91,7 +91,7 @@
 # three empty, the session looks the domain's SRV records up and falls back
 # to the domain itself on 5222. Precedence, as `endpointOptions` applies it:
 # `websocket_url` when set, else host/port/tls, else the lookup. A host
-# named here also wins over taco's process-wide `-connect-host`.
+# named here also wins over backend's process-wide `-connect-host`.
 #
 # Device linking (XEP-0388 SASL2 + XEP-0484 FAST). A second device signs in
 # without ever seeing the password: the signed-in device opens a short-lived
@@ -124,7 +124,7 @@
 # and signs in. The defaults suit a native client of Prosody's
 # mod_http_oauth2, which wants an https client_uri and, for a native
 # client, a loopback http, private-scheme or out-of-band redirect: client
-# "libtacky" (or taco's -client-name) at libtacky's home page (or taco's
+# "libtacky" (or backend's -client-name) at libtacky's home page (or backend's
 # -client-uri), redirect
 # urn:ietf:wg:oauth:2.0:oob, scope the server's suggestion or `xmpp`, and
 # `offline_access` beside it when the metadata's scopes_supported lists it
@@ -178,12 +178,12 @@ package require sha256
 
 snit::type tacky_account {
     option -store -default ""
-    option -taco -default ""
+    option -owner -default ""
     option -data-dir -default ""
-    # taco's -client-name: the resource every account of this installation
+    # backend's -client-name: the resource every account of this installation
     # binds with ("Example (Qt)"); "" keeps the tacky.<hex> kind.
     option -client-name -default ""
-    # taco's -client-uri: the home page an OAuth consent page shows.
+    # backend's -client-uri: the home page an OAuth consent page shows.
     option -client-uri -default ""
     # libtacky's own home page: the OAuth client_uri of a host that named
     # none (mod_http_oauth2 wants an https one).
@@ -310,7 +310,7 @@ snit::type tacky_account {
         }
 
         if {!$exists} {
-            $options(-taco) emit account <Added> -acc $jid
+            $options(-owner) emit account <Added> -acc $jid
         }
     }
 
@@ -339,7 +339,7 @@ snit::type tacky_account {
             if {[dict get $link preauth] eq ""} {
                 error "the registration link carries no invitation token (preauth)"
             }
-            $options(-taco) register HoldPreauth [dict get $link domain] \
+            $options(-owner) register HoldPreauth [dict get $link domain] \
                 [dict get $link preauth] [dict get $link username]
             return [expr {[dict get $link jid] ne "" ? [dict get $link jid] : [dict get $link domain]}]
         }
@@ -438,10 +438,10 @@ snit::type tacky_account {
     }
 
     # The connection options that say where an account's row dials, for
-    # taco's client, `enable` and `link_device` alike, so the three cannot
+    # backend's client, `enable` and `link_device` alike, so the three cannot
     # disagree: `-url` for the WebSocket endpoint, which conn prefers when
     # set; else `-connect-host`/`-port`/`-tls` from the row, the host and the
-    # port falling back to taco's process-wide `-connect-host` and
+    # port falling back to backend's process-wide `-connect-host` and
     # `-connect-port` (the test rigs' dial
     # override) so a row that names none keeps that behaviour -- and so
     # clearing a host the row once had puts it back. With every one of them
@@ -449,9 +449,9 @@ snit::type tacky_account {
     # the domain up (SRV, then the domain on 5222).
     method endpointOptions {row} {
         set host [dict get $row host]
-        if {$host eq ""} { set host [$options(-taco) cget -connect-host] }
+        if {$host eq ""} { set host [$options(-owner) cget -connect-host] }
         set port [dict get $row port]
-        if {$port eq ""} { set port [$options(-taco) cget -connect-port] }
+        if {$port eq ""} { set port [$options(-owner) cget -connect-port] }
         set tls [dict get $row tls]
         if {$tls eq ""} { set tls starttls }
         list -url [dict get $row websocket_url] \
@@ -704,12 +704,12 @@ snit::type tacky_account {
 
     variable Links -array {}
 
-    # taco's connection options for a session of our own beside the
+    # backend's connection options for a session of our own beside the
     # account's (link_device, oauth_begin): the client's name and form are
     # tacky_client's, which conn does not take. The device name in it is
     # the installation's; a link session names the new device after it.
     method ExtraConnOptions {} {
-        dict remove [$options(-taco) connOptions] -client-name -client-form
+        dict remove [$options(-owner) connOptions] -client-name -client-form
     }
 
     method LinkToken {link token mechanism expiry} {
@@ -807,8 +807,8 @@ snit::type tacky_account {
         if {$row ne ""} {
             set endpoint [$self endpointOptions $row]
         } else {
-            set endpoint [list -connect-host [$options(-taco) cget -connect-host] \
-                -port [$options(-taco) cget -connect-port]]
+            set endpoint [list -connect-host [$options(-owner) cget -connect-host] \
+                -port [$options(-owner) cget -connect-port]]
         }
         set OAuth($jid) [dict create seq $d conn $d timer "" \
             command $o(-command) onerror $o(-onerror) client_name $o(-client_name) \
@@ -933,7 +933,7 @@ snit::type tacky_account {
         $self OAuthEndDial $jid
         dict set OAuth($jid) scope $scope
         if {[catch {
-            $options(-taco) http request -method GET -url $url {*}[$self HttpAcc $jid] \
+            $options(-owner) http request -method GET -url $url {*}[$self HttpAcc $jid] \
                 -headers {Accept application/json} \
                 -command [mymethod OAuthMetadata $jid $d $url] \
                 -onerror [mymethod OAuthFail $jid $d "the authorization server's metadata could not be read: "]
@@ -984,7 +984,7 @@ snit::type tacky_account {
                 token_endpoint_auth_method [::tacky::core::json::string client_secret_post] \
                 application_type [::tacky::core::json::string native]]
             if {[catch {
-                $options(-taco) http request -method POST -url $reg {*}[$self HttpAcc $jid] \
+                $options(-owner) http request -method POST -url $reg {*}[$self HttpAcc $jid] \
                     -type application/json -body $body -headers {Accept application/json} \
                     -command [mymethod OAuthRegistered $jid $d $key] \
                     -onerror [mymethod OAuthFail $jid $d "client registration failed: "]
@@ -1099,7 +1099,7 @@ snit::type tacky_account {
             string cat [::tacky::UriEncode $k] = [::tacky::UriEncode $v]
         }] &]
         if {[catch {
-            $options(-taco) http request -method POST -url $endpoint {*}[$self HttpAcc $jid] \
+            $options(-owner) http request -method POST -url $endpoint {*}[$self HttpAcc $jid] \
                 -type application/x-www-form-urlencoded -body $body \
                 -headers {Accept application/json} \
                 -command [mymethod TokenAnswer $command $onerror] -onerror $onerror
@@ -1389,7 +1389,7 @@ snit::type tacky_account {
         $self OAuthDrop $jid
         unset -nocomplain Renewed($jid)
 
-        $options(-taco) emit account <Removed> -acc $jid
+        $options(-owner) emit account <Removed> -acc $jid
 
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
@@ -1416,7 +1416,7 @@ snit::type tacky_account {
     method enable {args} {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
-        set client [$options(-taco) client $jid]
+        set client [$options(-owner) client $jid]
 
         # Always propagate the latest credentials and endpoint from storage
         # to client/conn: a URL or host set after the client was built must
@@ -1431,7 +1431,7 @@ snit::type tacky_account {
             -fast-token-expiry [dict get $row fast_token_expiry] \
             -fast-token-invalidate [$self InvalidatePending $jid] \
             -oauth-token [dict get $row oauth_token] \
-            -tls-ca [$options(-taco) tlsCaFiles] \
+            -tls-ca [$options(-owner) tlsCaFiles] \
             -tls-overrides [$self TlsOverrides $jid]
 
         # A refused certificate is worth one question per connect the user
@@ -1442,7 +1442,7 @@ snit::type tacky_account {
         if {![dict get $row enabled]} {
             $options(-store) commit [list \
                 [::tacky::storage::op_account_settings [$self Id $jid] -enabled 1]]
-            $options(-taco) emit account <Enabled> -acc $jid
+            $options(-owner) emit account <Enabled> -acc $jid
         }
     }
 
@@ -1450,7 +1450,7 @@ snit::type tacky_account {
     # tacky account change_password -acc $jid -password $new ?-old_password $old? ?-command $cb? ?-onerror $ecb?
     method change_password {args} {
         set jid [dict get $args -acc]
-        set client [$options(-taco) client $jid]
+        set client [$options(-owner) client $jid]
         $client change_password {*}[dict remove $args -acc]
     }
 
@@ -1460,7 +1460,7 @@ snit::type tacky_account {
     # Answers through -command (by hand: the answer may wait for the
     # server); without one, at once with what is known.
     method server_info {args} {
-        set client [$options(-taco) client [dict get $args -acc]]
+        set client [$options(-owner) client [dict get $args -acc]]
         set command ""
         if {[dict exists $args -command]} { set command [dict get $args -command] }
         return [$client serverinfo fetch $command]
@@ -1471,7 +1471,7 @@ snit::type tacky_account {
     # (the backlog: what the session kept before, per the
     # xml_console_backlog setting; empty when turning it off)
     tackymethod xml_console {args} {
-        set client [$options(-taco) client [dict get $args -acc]]
+        set client [$options(-owner) client [dict get $args -acc]]
         return [$client serverinfo console [dict get $args -enabled]]
     }
 
@@ -1481,7 +1481,7 @@ snit::type tacky_account {
     tackymethod outage_status {args} {
         set jid [dict get $args -acc]
         $self Require $jid
-        return [[$options(-taco) client $jid] serverinfo outage]
+        return [[$options(-owner) client $jid] serverinfo outage]
     }
 
     # XEP-0077 removal of the account at the server, delegated to the
@@ -1489,13 +1489,13 @@ snit::type tacky_account {
     # tacky account unregister -acc $jid ?-command $cb? ?-onerror $ecb?
     method unregister {args} {
         set jid [dict get $args -acc]
-        set client [$options(-taco) client $jid]
+        set client [$options(-owner) client $jid]
         $client unregister {*}[dict remove $args -acc]
     }
 
     method disable {args} {
         set jid [dict get $args -acc]
-        $options(-taco) emit account <Disabled> -acc $jid
+        $options(-owner) emit account <Disabled> -acc $jid
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
             catch {$client disconnect}
@@ -1539,7 +1539,7 @@ snit::type tacky_account {
     # has it, and a registration is dialling it (register.tcl Registering).
     method ForRegistration {jid} {
         if {[$self Id $jid] ne ""} { return 0 }
-        if {[catch {$options(-taco) register Registering $jid} yes]} { return 0 }
+        if {[catch {$options(-owner) register Registering $jid} yes]} { return 0 }
         return $yes
     }
 
@@ -1550,7 +1550,7 @@ snit::type tacky_account {
     tackymethod certificates {args} {
         set jid [dict get $args -acc]
         if {[$self ForRegistration $jid]} {
-            return [::tacky_cert::listing [$options(-taco) register HeldRecords $jid]]
+            return [::tacky_cert::listing [$options(-owner) register HeldRecords $jid]]
         }
         $self Require $jid
         return [::tacky_cert::listing [$self CertRecords $jid]]
@@ -1568,7 +1568,7 @@ snit::type tacky_account {
         set fp [::tacky_cert::fingerprint {*}$args]
         set rec [::tacky_cert::pinned $fp]
         if {$reg} {
-            $options(-taco) register Hold $jid $host $rec
+            $options(-owner) register Hold $jid $host $rec
         } else {
             $self PutCert $jid $host $rec
             jlog inform "certificate $fp pinned for $host" -acc $jid
@@ -1587,8 +1587,8 @@ snit::type tacky_account {
         if {!$reg} { $self Require $jid }
         set host [::tacky_cert::host {*}$args]
         if {$reg} {
-            set rec [::tacky_cert::ignored [$options(-taco) register HeldRecords $jid] $host]
-            $options(-taco) register Hold $jid $host $rec
+            set rec [::tacky_cert::ignored [$options(-owner) register HeldRecords $jid] $host]
+            $options(-owner) register Hold $jid $host $rec
         } else {
             set rec [::tacky_cert::ignored [$self CertRecords $jid] $host]
             $self PutCert $jid $host $rec
@@ -1610,7 +1610,7 @@ snit::type tacky_account {
         if {!$reg} { $self Require $jid }
         set host [::tacky_cert::host {*}$args]
         if {$reg} {
-            $options(-taco) register Unhold $jid $host
+            $options(-owner) register Unhold $jid $host
             return ""
         }
         $options(-store) commit [list [::tacky::storage::op_module_delete \
@@ -1641,7 +1641,7 @@ snit::type tacky_account {
         set key [::tacky_cert::key $source $report]
         if {[info exists LastCert($jid)] && $key in $LastCert($jid)} return
         lappend LastCert($jid) $key
-        $options(-taco) emit account <CertificateUntrusted> -acc $jid \
+        $options(-owner) emit account <CertificateUntrusted> -acc $jid \
             {*}[::tacky_cert::judge [$self CertRecords $jid] $source $report -acc $jid]
     }
 
@@ -1649,18 +1649,18 @@ snit::type tacky_account {
     # (register.tcl TakeHeld): the records held for its domain are copied
     # into its store, once.
     method AdoptHeld {jid} {
-        if {[catch {$options(-taco) register TakeHeld $jid} held]} return
+        if {[catch {$options(-owner) register TakeHeld $jid} held]} return
         dict for {host rec} $held {
             $self PutCert $jid $host $rec
             jlog inform "certificate answer for $host carried over from the registration" -acc $jid
         }
     }
 
-    # The client object taco already built for an account, or "" when it has
-    # none. Unlike `taco client`, this never constructs one: a dormant account
+    # The client object backend already built for an account, or "" when it has
+    # none. Unlike `tacky::backend client`, this never constructs one: a dormant account
     # must stay dormant.
     method live_client {args} {
-        set client $options(-taco).client([dict get $args -acc])
+        set client $options(-owner).client([dict get $args -acc])
         if {[info commands $client] eq ""} { return "" }
         return $client
     }

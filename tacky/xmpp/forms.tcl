@@ -1,7 +1,7 @@
-# Until 2026-10-07 this was lib/taco/modules/form.tcl, among taco's client
-# modules, although it is a pure protocol helper with no client and no taco
+# Until 2026-10-07 this was lib/backend/modules/form.tcl, among backend's client
+# modules, although it is a pure protocol helper with no client and no backend
 # in it; moved here as forms.tcl, sourced by xmpp.tcl after node.tcl and
-# xsearch.tcl, so a host with no taco (a component) can use it too. The
+# xsearch.tcl, so a host with no backend (a component) can use it too. The
 # namespace and its commands are unchanged.
 #
 # XEP-0004 data forms as plain dicts. A form has a type (form/submit/cancel/

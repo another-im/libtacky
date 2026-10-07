@@ -1,5 +1,5 @@
-# driver.tcl - the package `tacky::driver`: taco driven in-process from a
-# Tcl program: the global `tacky` object every taco module emits through,
+# driver.tcl - the package `tacky::driver`: backend driven in-process from a
+# Tcl program: the global `tacky` object every backend module emits through,
 # and the event routing and callback tokens a caller's -command and listen
 # go through. The test suites and the
 # reference Tk client (examples/tacky-tk) use it; a real host speaks the JSON
@@ -7,11 +7,11 @@
 #
 #   tacky_base   Pub/sub event bus + callback token plumbing. A subclass
 #                provides _send and a constructor.
-#   tacky_driver   taco in this interpreter.
+#   tacky_driver   backend in this interpreter.
 #
 # The package was `tackydriver` (this file tackydriver.tcl) until 2026-10-07.
 # Named libtacky, after the repository, before that, with a front end
-# for taco in a Tcl thread beside this one; that went with the Thread package.
+# for backend in a Tcl thread beside this one; that went with the Thread package.
 #
 # Event flow:
 #   Backend fires:  tacky emit $module $event ...
@@ -33,18 +33,18 @@
 #   tacky unlisten $tag  →  removes _listeners entries,
 #                            then purges Callbacks entries tagged $tag.
 #
-#   tacky_init ?OPTION VALUE ..?        ::tacky, a tacky_driver over a new taco
-#                                       (tacky_type's options), and taco's
+#   tacky_init ?OPTION VALUE ..?        ::tacky, a tacky_driver over a new backend
+#                                       (tacky_type's options), and backend's
 #                                       background-error reporter
 #   tacky MODULE METHOD ?-opt v ..? ?-command CMD? ?-tag TAG?
-#                                       a taco call; CMD gets the result once
+#                                       a backend call; CMD gets the result once
 #   tacky listen ?-tag TAG? MODULE <Event> ?-field VALUE ..? CMD   -> TAG
 #   tacky observe ?-tag TAG? MODULE <Event> ?-field VALUE ..? CMD  -> TAG
 #                                       listen, then the module's current value
 #                                       as a first event (its `pull`)
 #   tacky unlisten TAG                  drop TAG's listeners and pending callbacks
 #   tacky listening TAG                 -> 1 while TAG has either
-#   tacky emit MODULE <Event> ?-key value ..?   what taco's modules emit through
+#   tacky emit MODULE <Event> ?-key value ..?   what backend's modules emit through
 #   tacky log LEVEL ARGS | tacky log METHOD ?-opt v?   jlog, by level or method
 
 package provide tacky::driver 0.1
@@ -260,26 +260,26 @@ oo::class create tacky_base {
 # entire round-trip is synchronous (same stack, same thread).
 oo::class create tacky_driver {
     superclass tacky_base
-    variable Taco
+    variable Backend
 
     constructor {args} {
         next
         package require tacky::xmpp::client
-        set Taco [tacky_type taco {*}$args]
+        set Backend [tacky_type backend {*}$args]
     }
 
     destructor {
-        catch {taco destroy}
+        catch {backend destroy}
     }
 
     method _send {module method args} {
-        tacky_call $Taco $module $method {*}$args
+        tacky_call $Backend $module $method {*}$args
     }
 }
 
-# The one-call boot: ::tacky over a new taco, and taco's background-error
+# The one-call boot: ::tacky over a new backend, and backend's background-error
 # reporter for the whole interpreter (one ::bgerror cannot tell the caller's
-# errors from taco's).
+# errors from backend's).
 proc tacky_init {args} {
     tacky_driver create tacky {*}$args
     tacky_install_bgerror

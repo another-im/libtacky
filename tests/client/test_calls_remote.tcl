@@ -10,11 +10,11 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::callshelpers
 
-set remote_env [tacky_env -mock conn -capture-emit 1 -taco-client {
+set remote_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
-    -taco ::tacky
-} -bound-jid user@test.example.com/res -taco-args {-media remote}]
+    -owner ::tacky
+} -bound-jid user@test.example.com/res -backend-args {-media remote}]
 
 set REMOTE_PEER peer@example.com/phone
 

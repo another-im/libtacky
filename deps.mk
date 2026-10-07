@@ -689,7 +689,7 @@ $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/incl
 	    > $(EXT_DIR)/omemo/pkgIndex.tcl
 
 ## libtacky: Tcl library -- verify every package loads
-##   Needs the sqlite3, keyring and omemo extensions: taco requires them at load time.
+##   Needs the sqlite3, keyring and omemo extensions: backend requires them at load time.
 # The extensions deps.mk builds, by name: the load check puts these on
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
@@ -753,7 +753,7 @@ endef
 ##   (under the fault shim) its answers to a panic, an unknown code, an OK
 ##   with no document and a refused flock; then the store's suites,
 ##   which ran under test-tackystorage until 2026-09-29: test_storage_package.tcl
-##   the typed Tcl API over sqlite3, test_boot.tcl boots taco itself
+##   the typed Tcl API over sqlite3, test_boot.tcl boots backend itself
 ##   (accounts, settings, surviving a restart), test_profile_lock.tcl holds
 ##   one profile against a second process, and test_driver.tcl drives the
 ##   whole stack through the in-process driver (tests/driver).
@@ -1337,9 +1337,9 @@ test-tacky-ejabberd: $(INTEGRATION_TREE)
 ##   Starts nothing: the server is named by variables, and the target refuses
 ##   without them --
 ##     INTEGRATION_SERVER   prosody or ejabberd (run.tcl's per-server constraints)
-##     INTEGRATION_CA       the PEM of the server's certificate (taco -tls-ca)
+##     INTEGRATION_CA       the PEM of the server's certificate (backend -tls-ca)
 ##     INTEGRATION_HOST     the address to dial for the test domain, example.local
-##                          (taco -connect-host; empty: the domain resolves)
+##                          (backend -connect-host; empty: the domain resolves)
 ##     INTEGRATION_SUITES   a glob of suite files (default: every one)
 ##   test_omemo*.tcl talk to the OMEMO echo bot (tests/servers/omemo-bot) and
 ##   skip their bot cases without it. The two targets above are the same run

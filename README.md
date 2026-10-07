@@ -17,7 +17,7 @@ speaks XMPP itself.
   appended to a copy of it, which is how such a program ships as one
   executable with no Tcl on the machine (`zipfs mkzip` by tackyd, then
   `cat dist/tackyd PROGRAM.zip > PROGRAM`).
-- **examples/tacky-tk**: a reference Tk client, driving taco in process
+- **examples/tacky-tk**: a reference Tk client, driving backend in process
   through `tests/driver` rather than over the wire.
 
 Version 1.0.0, alpha: the API is frozen (`v0.9.9-alpha6` froze it) but not yet stable, and

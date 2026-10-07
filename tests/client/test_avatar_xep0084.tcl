@@ -7,7 +7,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 package require sha1
 
-set av_common [tacky_env -mock conn -taco-client {
+set av_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -extra-setup {
@@ -172,9 +172,9 @@ test avatar-reader-asks-by-id-when-the-newest-item-is-another-rendition \
             [c avatar data -hash $::av_hjpg]
     } -result {1 1 {}}
 
-# The taco's http module, faked: the download asked for, answered with $::av_http.
-proc av_fake_taco {args} {
-    if {[lrange $args 0 1] ne {http download}} { return -code error "fake taco: $args" }
+# The backend's http module, faked: the download asked for, answered with $::av_http.
+proc av_fake_backend {args} {
+    if {[lrange $args 0 1] ne {http download}} { return -code error "fake backend: $args" }
     set ::av_download [lrange $args 2 end]
     set o [dict create {*}[lrange $args 2 end]]
     {*}[dict get $o -command] $::av_http
@@ -184,15 +184,15 @@ test avatar-reader-fetches-a-url-info-as-an-automatic-https-download \
     {an info with only a url is fetched through http download -auto with the size cap, and its bytes kept under the announced id} \
     {*}$av_common -body {
         set ::av_http [dict create status 200 size 1 url "" path "" data $::av_png]
-        set saved [c cget -taco]
-        c configure -taco av_fake_taco
+        set saved [c cget -owner]
+        c configure -owner av_fake_backend
         try {
             c avatar visible -jid alice@example.com
             c.conn feed [av_metadata alice@example.com [list \
                 [list -id $::av_hpng -type image/png -bytes [string length $::av_png] \
                     -url https://example.com/a.png]]]
         } finally {
-            c configure -taco $saved
+            c configure -owner $saved
         }
         set o [dict create {*}$::av_download]
         list [dict get $o -url] [dict get $o -auto] [dict get $o -acc] [dict get $o -max_bytes] \
@@ -204,14 +204,14 @@ test avatar-reader-drops-url-bytes-that-are-not-the-image \
     {bytes fetched from a url whose SHA-1 is not the announced id are not stored} \
     {*}$av_common -body {
         set ::av_http [dict create status 200 size 1 url "" path "" data $::av_jpg]
-        set saved [c cget -taco]
-        c configure -taco av_fake_taco
+        set saved [c cget -owner]
+        c configure -owner av_fake_backend
         try {
             c avatar visible -jid alice@example.com
             c.conn feed [av_metadata alice@example.com [list \
                 [list -id $::av_hpng -type image/png -bytes 10 -url https://example.com/a.png]]]
         } finally {
-            c configure -taco $saved
+            c configure -owner $saved
         }
         list [c avatar data -hash $::av_hpng] $::av_updates
     } -result {{} {}}
@@ -220,15 +220,15 @@ test avatar-reader-never-fetches-a-plain-http-url \
     {an info whose url is not https is recorded but fetched from nowhere} \
     {*}$av_common -body {
         set ::av_download ""
-        set saved [c cget -taco]
-        c configure -taco av_fake_taco
+        set saved [c cget -owner]
+        c configure -owner av_fake_backend
         try {
             c avatar visible -jid alice@example.com
             c.conn clear
             c.conn feed [av_metadata alice@example.com [list \
                 [list -id $::av_hpng -type image/png -bytes 10 -url http://example.com/a.png]]]
         } finally {
-            c configure -taco $saved
+            c configure -owner $saved
         }
         list $::av_download [llength [c.conn get_written]] \
             [expr {[dict get [c avatar metadata -jid alice@example.com] hash] eq $::av_hpng}]

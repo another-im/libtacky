@@ -6,7 +6,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 # Every native source's level goes through the native backends' adapter
-# (tacky::media::native), which taco requires only once a native backend is
+# (tacky::media::native), which backend requires only once a native backend is
 # asked for; until then it is not here, so a test can stand in for it
 # arriving with the webrtc library.
 testConstraint noNativeAdapter [expr {[info commands ::tacky::media::native::set-log-level] eq ""}]

@@ -3,7 +3,7 @@
 # Tacky decides which URL to fetch or fill and when, holds the XEP-0454 key,
 # decrypts, keeps the rows and reports progress (file.tcl). This object
 # offers file.tcl, directory.tcl and http.tcl one call, `request`, and
-# answers it through one of three backends, the taco's `-transfer` option:
+# answers it through one of three backends, the backend's `-transfer` option:
 #
 #   builtin  the default (TRANSFER.md §8, 2026-09-27). Tacky moves the bytes
 #            itself: the session crate's HTTP client, over the same rustls,
@@ -87,8 +87,8 @@ package require tacky::https
 set ::tacky_transfer_dir [file dirname [file normalize [info script]]]
 
 snit::type tacky_transfer {
-    option -taco -default ""
-    # builtin | host | none (the taco's -transfer).
+    option -owner -default ""
+    # builtin | host | none (the backend's -transfer).
     option -backend -default builtin -readonly yes
     option -ca-file -default ""
 
@@ -100,7 +100,7 @@ snit::type tacky_transfer {
     variable Transfers -array {}
     variable Seq 0
     # The builtin backend's client (tacky::https::open), made on the first
-    # request: a taco that transfers nothing opens nothing.
+    # request: a backend that transfers nothing opens nothing.
     variable Http ""
 
     constructor {args} {
@@ -195,7 +195,7 @@ snit::type tacky_transfer {
                 }
             }
             default {
-                $options(-taco) emit file <Transfer> {*}[concat {*}[lmap {k v} $spec {list -$k $v}]]
+                $options(-owner) emit file <Transfer> {*}[concat {*}[lmap {k v} $spec {list -$k $v}]]
             }
         }
         return $tok
@@ -217,7 +217,7 @@ snit::type tacky_transfer {
     method Withdraw {tok} {
         switch -- $options(-backend) {
             builtin { if {$Http ne ""} { catch {tacky::https::cancel $Http $tok} } }
-            host    { catch {$options(-taco) emit file <TransferCancel> -id $tok} }
+            host    { catch {$options(-owner) emit file <TransferCancel> -id $tok} }
         }
     }
 
@@ -280,13 +280,13 @@ snit::type tacky_transfer {
     }
 
     # The account's pins and exceptions, {} when there is no such account
-    # (or no account component: a taco before unlock); with no account the
+    # (or no account component: a backend before unlock); with no account the
     # installation's (setting.tcl), {} when there is no store yet.
     method TlsOverrides {acc} {
         if {$acc eq ""} {
-            set rc [catch {$options(-taco) setting TlsOverrides} out]
+            set rc [catch {$options(-owner) setting TlsOverrides} out]
         } else {
-            set rc [catch {$options(-taco) account TlsOverrides $acc} out]
+            set rc [catch {$options(-owner) account TlsOverrides $acc} out]
         }
         if {$rc} { return {} }
         return $out
@@ -298,9 +298,9 @@ snit::type tacky_transfer {
         if {![info exists Transfers($tok)]} return
         set acc [dict get $Transfers($tok) acc]
         if {$acc eq ""} {
-            set rc [catch {$options(-taco) setting CertificateRejected https $report} err]
+            set rc [catch {$options(-owner) setting CertificateRejected https $report} err]
         } else {
-            set rc [catch {$options(-taco) account CertificateRejected $acc https $report} err]
+            set rc [catch {$options(-owner) account CertificateRejected $acc https $report} err]
         }
         if {$rc} {
             jlog warn "transfer: the refused certificate was not reported: $err"

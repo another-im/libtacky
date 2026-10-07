@@ -8,7 +8,7 @@ set acc user@test.example.com
 # The delay only exists to lose a race with the user reading a live
 # arrival; zero it so tests don't wait on the event loop.
 set notify_common [tacky_env -mock conn -account $acc -extra-setup {
-    [$::_client cget -taco] setting set -key notify_delay_ms -value 0
+    [$::_client cget -owner] setting set -key notify_delay_ms -value 0
     set ::alerts {}
     tacky listen notify <Notify> {apply {{ev} {
         lappend ::alerts [list [dict get $ev -jid] [dict get $ev -mention] \
@@ -93,7 +93,7 @@ test notify-already-read-silent {a message behind the watermark never alerts} \
 
 test notify-read-cancels-pending {reading inside the delay window cancels the alert} \
     {*}$notify_common -body {
-        [$::_client cget -taco] setting set -key notify_delay_ms -value 5000
+        [$::_client cget -owner] setting set -key notify_delay_ms -value 5000
         notify_incoming "hello"
         tacky message mark_own_read -acc $acc -chat alice@example.com \
             -timestamp [notify_newest_ts alice@example.com]
@@ -442,7 +442,7 @@ test notify-grace-after-own-marker {another device's displayed marker starts the
 
 test notify-grace-zero-disables {notify_grace_ms 0 keeps every alert} \
     {*}$notify_common -body {
-        [$::_client cget -taco] setting set -key notify_grace_ms -value 0
+        [$::_client cget -owner] setting set -key notify_grace_ms -value 0
         notify_sent_elsewhere alice@example.com "busy here"
         notify_incoming_bob "hello"
         notify_jids
@@ -454,7 +454,7 @@ test notify-grace-expires {once the grace period is over, alerts come again} \
         # certainly run out: no race with a loaded machine's clock.
         notify_sent_elsewhere alice@example.com "busy here"
         notify_incoming_bob "during" b1
-        [$::_client cget -taco] setting set -key notify_grace_ms -value 1
+        [$::_client cget -owner] setting set -key notify_grace_ms -value 1
         after 5
         notify_incoming_bob "after" b2
         lmap a $::alerts {lindex $a 4}
@@ -464,7 +464,7 @@ test notify-grace-not-reannounced {a message held back in the grace period does 
     {*}$notify_common -body {
         notify_sent_elsewhere alice@example.com "busy here"
         notify_incoming_bob "hello"
-        [$::_client cget -taco] setting set -key notify_grace_ms -value 0
+        [$::_client cget -owner] setting set -key notify_grace_ms -value 0
         $::_client bus publish message:<CatchupDone> -jid bob@example.com -count 0
         notify_jids
     } -result {}

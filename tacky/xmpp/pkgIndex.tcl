@@ -3,7 +3,7 @@ package ifneeded tacky::xmpp 0.1 [list source [file join $dir xmpp.tcl]]
 # session/, client/ and component/ cannot carry their own pkgIndex.tcl: Tcl's
 # pkgUnknown scans only one directory level below each auto_path entry, so
 # this index registers all four. Until 2026-10-07 these were the packages
-# `xmpp`, `tacky::session` and `taco`, the last two indexed from lib/taco/.
+# `xmpp`, `tacky::session` and `backend`, the last two indexed from lib/backend/.
 #
 # The XMPP session (session/README.md), standing on its own for a host with
 # no client.

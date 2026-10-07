@@ -210,7 +210,7 @@ test mute-chatlist-reemits-on-change {a mute re-emits the chat's row with the ne
 
 test mute-silences-notifications {a muted chat raises no notify <Notify>} \
     {*}$mute_env -body {
-        [$::_client cget -taco] setting set -key notify_delay_ms -value 0
+        [$::_client cget -owner] setting set -key notify_delay_ms -value 0
         set ::alerts {}
         tacky listen notify <Notify> {apply {{ev} { lappend ::alerts [dict get $ev -jid] }}}
         tacky chats mute -acc $acc -jid alice@example.com

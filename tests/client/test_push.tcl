@@ -3,13 +3,13 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set push_common [tacky_env -mock conn -taco-client {
+set push_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
 
 # <Ready> also drives message.tcl's catchup, which needs a bound JID.
-set push_ready_common [tacky_env -mock conn -taco-client {
+set push_ready_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -bound-jid user@test.example.com/res]

@@ -20,9 +20,9 @@ proc until {script {ms 4000}} {
     return 1
 }
 
-# The taco under the tacky front end, and its transfer object.
-proc the_taco {} { return [info object namespace ::tacky]::taco }
-proc transfer {args} { [the_taco] transfer {*}$args }
+# The backend under the tacky front end, and its transfer object.
+proc the_backend {} { return [info object namespace ::tacky]::backend }
+proc transfer {args} { [the_backend] transfer {*}$args }
 
 # The last `file <Event>` captured, as its args dict.
 proc last_event {name} {
@@ -36,8 +36,8 @@ proc count_events {name} {
     llength [lsearch -all -index 1 [lsearch -all -inline -index 0 $::_emitted file] <$name>]
 }
 
-set host [tacky_env -capture-emit 1 -taco-args {-transfer host}]
-set none [tacky_env -stub-emit 1 -taco-args {-transfer none}]
+set host [tacky_env -capture-emit 1 -backend-args {-transfer host}]
+set none [tacky_env -stub-emit 1 -backend-args {-transfer none}]
 
 # --- the host backend -------------------------------------------------------
 
@@ -204,15 +204,15 @@ test transfer-json-frames {the event is JSON with numbers and an object, the not
         ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-[pid]]
         file mkdir $::jdir
-        tacky_type create ::taco -media-backend remote -transient 1 -transfer host \
+        tacky_type create ::tacky::backend -media-backend remote -transient 1 -transfer host \
             -config-dir $::jdir -data-dir $::jdir -cache-dir $::jdir
     } -cleanup {
-        catch {::taco destroy}
+        catch {::tacky::backend destroy}
         catch {rename ::tacky {}}
         file delete -force $::jdir
     } -body {
         set ::_res NONE
-        set tok [::taco transfer request -method GET -url https://h/x -file /tmp/x \
+        set tok [::tacky::backend transfer request -method GET -url https://h/x -file /tmp/x \
             -timeout 5000 -max-bytes 10 -headers {X-One 1} \
             -command {apply {{tok r} {set ::_res $r}}}]
         set ev [lsearch -inline $::jsonFrames {*"Transfer"*}]
@@ -281,7 +281,7 @@ proc http_read {ch} {
     catch {close $ch}
 }
 
-set builtin [tacky_env -stub-emit 1 -taco-args {-transfer builtin}]
+set builtin [tacky_env -stub-emit 1 -backend-args {-transfer builtin}]
 
 test transfer-builtin-get {a GET lands the body in -file with ok 200, the headers sent, progress reported} \
     {*}$builtin -body {
@@ -425,11 +425,11 @@ test transfer-builtin-done-url-reaches-the-result {the builtin client's done fra
         set ::_res {}
         set tok [transfer request -method GET -url http://127.0.0.1:1/never -file /tmp/never.part \
             -command {apply {{tok r} {lappend ::_res $r}}}]
-        [the_taco] transfer OnHttpEvents h [list \
+        [the_backend] transfer OnHttpEvents h [list \
             [dict create type done id $tok status 200 error "" body "" url http://127.0.0.1:1/after]]
         set tok2 [transfer request -method GET -url http://127.0.0.1:1/never -file /tmp/never.part \
             -command {apply {{tok r} {lappend ::_res $r}}}]
-        [the_taco] transfer OnHttpEvents h [list \
+        [the_backend] transfer OnHttpEvents h [list \
             [dict create type done id $tok2 status 0 error "refused" body "" url ""]]
         set ::_res
     } -result {{status ok code 200 url http://127.0.0.1:1/after} {status error code 0 message refused error refused}}
@@ -446,18 +446,18 @@ proc tr_cert_report {host} {
 
 test transfer-builtin-refused-certificate-asks-the-accounts-user \
     {a refused certificate on a builtin transfer is that account's <CertificateUntrusted>, or the installation's with no account, and then the transfer's error} \
-    {*}[tacky_env -mock conn -capture-emit 1 -account user@test.example.com -taco-args {-transfer builtin}] -body {
+    {*}[tacky_env -mock conn -capture-emit 1 -account user@test.example.com -backend-args {-transfer builtin}] -body {
         set ::_res {}
         set cb {apply {{tok r} {lappend ::_res [dict get $r status] [dict get $r error]}}}
         set t1 [transfer request -method GET -url https://127.0.0.1:1/a -command $cb]
         set t2 [transfer request -method GET -url https://127.0.0.1:1/b -command $cb \
             -acc user@test.example.com]
         foreach {tok host} [list $t1 one.example $t2 two.example] {
-            [the_taco] transfer OnHttpEvents h [list [dict create type done id $tok status 0 \
+            [the_backend] transfer OnHttpEvents h [list [dict create type done id $tok status 0 \
                 error "certificate refused" body "" url "" certificate [tr_cert_report $host]]]
         }
         # Gone already: nobody is asked again.
-        [the_taco] transfer OnHttpEvents h [list [dict create type done id $t1 status 0 \
+        [the_backend] transfer OnHttpEvents h [list [dict create type done id $t1 status 0 \
             error "certificate refused" body "" url "" certificate [tr_cert_report late.example]]]
         set s [lmap e $::_emitted {
             if {[lrange $e 0 1] ne {setting <CertificateUntrusted>}} continue
@@ -481,10 +481,10 @@ test transfer-request-refuses-a-bad-max-bytes {-max-bytes that is not a non-nega
 
 # --- `http request`: the verb a host makes its small exchanges with -----------
 
-# Called on the taco itself, as `transfer` above is: the tacky front end
+# Called on the backend itself, as `transfer` above is: the tacky front end
 # replaces -command with its own callback route, which the stubbed emit of
 # this fixture never delivers; the JSON test below goes through that route.
-proc http {args} { [the_taco] http {*}$args }
+proc http {args} { [the_backend] http {*}$args }
 
 test transfer-http-request-verb {http request answers -command with {status body}, and -onerror with the reason} \
     {*}$builtin -body {
@@ -511,10 +511,10 @@ test transfer-http-request-json {the same verb through tackyd-json: a typed resu
         ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-http-[pid]]
         file mkdir $::jdir
-        tacky_type create ::taco -media-backend remote -transient 1 -transfer builtin \
+        tacky_type create ::tacky::backend -media-backend remote -transient 1 -transfer builtin \
             -config-dir $::jdir -data-dir $::jdir -cache-dir $::jdir
     } -cleanup {
-        catch {::taco destroy}
+        catch {::tacky::backend destroy}
         catch {rename ::tacky {}}
         file delete -force $::jdir
     } -body {

@@ -242,8 +242,8 @@ proc ::tacky::media::loader {name probe load} {
 
 # Is $name in this build? A loader's backend is when its probe finds
 # nothing wrong, asked again even once it is registered, since what the
-# probe looks for may have moved (webrtc's library, named per taco); a
-# registered backend with no loader, or whose loader went with its taco, is
+# probe looks for may have moved (webrtc's library, named per backend); a
+# registered backend with no loader, or whose loader went with its backend, is
 # unless it says otherwise (the native adapter answers `Compiled` 0 in a
 # build without the implementation). Returns "" or the reason it is not.
 proc ::tacky::media::Missing {name} {

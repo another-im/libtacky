@@ -172,11 +172,11 @@ tacky_test account-reroll-changes {reroll_resource yields a new persisted resour
         expr {$a ne $b && $b eq $c}
     } -result 1
 
-# With a -client-name (taco's, what the hosts pass: "Example (Qt)") the
+# With a -client-name (backend's, what the hosts pass: "Example (Qt)") the
 # resource is that name, a stored resource of another kind is replaced once,
 # and a conflict rerolls to "<name> 2", "<name> 3", ... (account.tcl).
 set named {
-    -taco-args {-client-name {Example (Qt)}}
+    -backend-args {-client-name {Example (Qt)}}
     -setup {
         tacky account add -acc user@example.com
         wait_call tacky account exists -acc user@example.com
@@ -365,18 +365,18 @@ tacky_test account-endpoint-conn-set-and-cleared {a host set later reaches the c
         list $own $back
     } -result {{xmpp.example.com {}} {{} {}}}
 
-# The process-wide dial override (taco -connect-host, the test rigs' way of
+# The process-wide dial override (backend -connect-host, the test rigs' way of
 # pointing a domain at 127.0.0.1) is what an account without a host of its
-# own dials; one with a host outranks it. taco's option is read-only, so the
-# module is given a stand-in taco here rather than the suite's.
+# own dials; one with a host outranks it. backend's option is read-only, so the
+# module is given a stand-in backend here rather than the suite's.
 snit::type fake_tacky_for_endpoints {
     option -connect-host -default 127.0.0.1
     option -connect-port -default ""
 }
-test direct/account-endpoint-options-fold-in-the-process-override {endpointOptions: the row's host, else taco's -connect-host; URL passed through; tls defaults} \
+test direct/account-endpoint-options-fold-in-the-process-override {endpointOptions: the row's host, else backend's -connect-host; URL passed through; tls defaults} \
     -setup {
         set _ft [fake_tacky_for_endpoints %AUTO%]
-        set _acct [tacky_account %AUTO% -taco $_ft]
+        set _acct [tacky_account %AUTO% -owner $_ft]
     } -cleanup {
         $_acct destroy
         $_ft destroy
@@ -387,12 +387,12 @@ test direct/account-endpoint-options-fold-in-the-process-override {endpointOptio
         list $none $own $url
     } -result {{-url {} -connect-host 127.0.0.1 -port {} -tls starttls} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct} {-url wss://example.com/ws -connect-host 127.0.0.1 -port {} -tls starttls}}
 
-# taco -connect-port (a test server on another port, XMPP_PORT) is the port
+# backend -connect-port (a test server on another port, XMPP_PORT) is the port
 # of a row that names none, as -connect-host is its host.
-test direct/account-endpoint-options-fold-in-the-process-port {endpointOptions: the row's port, else taco's -connect-port} \
+test direct/account-endpoint-options-fold-in-the-process-port {endpointOptions: the row's port, else backend's -connect-port} \
     -setup {
         set _ft [fake_tacky_for_endpoints %AUTO% -connect-port 5333]
-        set _acct [tacky_account %AUTO% -taco $_ft]
+        set _acct [tacky_account %AUTO% -owner $_ft]
     } -cleanup {
         $_acct destroy
         $_ft destroy

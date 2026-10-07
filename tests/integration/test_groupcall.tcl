@@ -365,7 +365,7 @@ namespace eval ::test::groupcall_int {
         set Twin [tacky_client [namespace current]::twin \
             -username [lindex [split $acc @] 0] \
             -password [dict get $PASS $acc] \
-            -host $HOST -resource twin -taco ::tacky \
+            -host $HOST -resource twin -owner ::tacky \
             -core [tacky::xmpp::session::core_open] {*}[server_args]]
         $Twin connect
         # Bound: a Bind 2 server (ejabberd) picks the resource itself.

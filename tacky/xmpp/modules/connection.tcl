@@ -158,7 +158,7 @@
 #                          once and kept (account.tcl user_agent_id). FAST
 #                          tokens are issued per id, so it is never shared.
 #   -software text         The client's name: XEP-0388 <software/> and the
-#                          Bind 2 <tag/> (taco's -client-name).
+#                          Bind 2 <tag/> (backend's -client-name).
 #   -device-name text      XEP-0388 <device/>: what the user sees the session
 #                          as in a session list; the hostname when ""
 #   -fast-token t          XEP-0484: a token to sign in with, tried before
@@ -292,7 +292,7 @@ package require tacky::core
 # destroy) and the event dicts they read ({type state state S}, {type
 # stanza h N node NODE}, ...) are tacky/xmpp/session/'s, sourced by tacky/xmpp/client/client.tcl
 # before this file; its README is the contract. Until 2026-10-07 they were
-# mapped here onto an account of the Rust session's core, one per taco.
+# mapped here onto an account of the Rust session's core, one per backend.
 # `-core` is still taken by `open` and ignored, for one release, and so are
 # these two, which made and ended that core: core_open answers a name that
 # names nothing (tests/integration/test_groupcall.tcl still passes one
@@ -499,7 +499,7 @@ snit::type conn {
     # presents.
     option -user-agent-id -default ""
     option -device-name -default ""
-    # The client's name (taco's -client-name): <software/> in the SASL2
+    # The client's name (backend's -client-name): <software/> in the SASL2
     # user agent and the Bind 2 tag. "" leaves the library's default.
     option -software -default ""
     option -fast-token -default ""
@@ -819,7 +819,7 @@ snit::type conn {
 
     # XEP-0352. Remembered by the session and re-sent on every ready stream,
     # so it may be called before connect and survives a resume.
-    # Two callers: taco's fan-out passes the flag alone (`set_active 1`), the
+    # Two callers: backend's fan-out passes the flag alone (`set_active 1`), the
     # wire's `conn set_active -acc A -active 1` arrives as options, in any
     # order.
     method set_active {args} {

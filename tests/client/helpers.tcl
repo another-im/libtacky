@@ -46,10 +46,10 @@ if {[tacky_native_backend] eq "webrtc"} {
 # installed in its place, which the call suites drive -- else webrtc where
 # the build carries that, and otherwise remote, which opens on every build
 # and needs nothing native (the page's backend: its commands leave as
-# events). Asked when the taco is made, so a suite that installs the mock
+# events). Asked when the backend is made, so a suite that installs the mock
 # after building its tacky_env still gets datachannel.
 proc tacky_test_backend {} {
-    # taco requires the native backends' adapter only when one is asked for
+    # backend requires the native backends' adapter only when one is asked for
     # (its loaders, tacky/xmpp/modules/media.tcl); the question here is
     # whether to ask, so the adapter is loaded to answer it -- over the
     # real binding or mock_rtc.tcl's.
@@ -70,7 +70,7 @@ proc tacky_backend_args {backend} {
 }
 
 # Open the fixture's backend again on ::tacky::media itself, after a test
-# that put another in its place; webrtc's library by path, as taco's loader
+# that put another in its place; webrtc's library by path, as backend's loader
 # opens it.
 proc tacky_media_reopen {} {
     set backend [tacky_test_backend]
@@ -82,7 +82,7 @@ proc tacky_media_reopen {} {
     }
 }
 
-# Create the fixture's taco as $type, on tacky_test_backend's backend unless
+# Create the fixture's backend as $type, on tacky_test_backend's backend unless
 # the arguments name one.
 proc tacky_fixture_create {type args} {
     if {"-media-backend" ni $args && "-media" ni $args} {
@@ -127,8 +127,8 @@ proc tacky_test {name desc args} {
             -extra-setup - -extra-cleanup {
                 error "tacky_test: use -setup/-cleanup, not $opt"
             }
-            -mock - -stub-emit - -capture-emit - -account - -taco-client -
-            -bound-jid - -avatarcache - -taco-args {
+            -mock - -stub-emit - -capture-emit - -account - -backend-client -
+            -bound-jid - -avatarcache - -backend-args {
                 lappend env_opts $opt [lindex $args [incr i]]
             }
             default { lappend rest $opt }
@@ -162,7 +162,7 @@ proc tacky_test {name desc args} {
 #   1. tacky          <mode's type> create ::tacky                       (always)
 #   2. emit override  stub or capture tacky.emit             (-stub-emit/-capture-emit)
 #   3. mock factory   swap mock_conn into place                          (-mock)
-#   4. client         either via -account or -taco-client
+#   4. client         either via -account or -backend-client
 #   5. bound-jid      configure bound-jid + fire_ready on the client     (-bound-jid)
 #   6. avatarcache    instantiate avatarcache from given class           (-avatarcache)
 #   7. extra-setup    user script appended after all layers (no auto-undo)
@@ -173,15 +173,15 @@ proc tacky_test {name desc args} {
 #   -stub-emit 0|1                Drop all emits.
 #   -capture-emit 0|1             Append emits to ::_emitted (list of {module event args}).
 #   -account JID                  `tacky account add -acc JID`; sets ::_client.
-#   -taco-client {opts...}        `tacky_client c {*}$opts`.
+#   -backend-client {opts...}        `tacky_client c {*}$opts`.
 #   -bound-jid JID                After client creation, configure bound-jid + fire_ready.
 #   -avatarcache CLASS            `CLASS create avatarcache`; teardown destroys it.
-#   -taco-args LIST               Extra tacky_type options for the ::tacky it
+#   -backend-args LIST               Extra tacky_type options for the ::tacky it
 #                                 builds (direct mode), e.g. {-media remote}.
 #   -extra-setup SCRIPT           Appended to setup body (no automatic undo).
 #   -extra-cleanup SCRIPT         Runs before the layer-stack teardown.
 #
-# Mutually-exclusive pairs: -account/-taco-client, -stub-emit/-capture-emit.
+# Mutually-exclusive pairs: -account/-backend-client, -stub-emit/-capture-emit.
 proc tacky_env {args} {
     array set opts {
         -mode          direct
@@ -189,8 +189,8 @@ proc tacky_env {args} {
         -stub-emit     0
         -capture-emit  0
         -account       ""
-        -taco-client   ""
-        -taco-args     ""
+        -backend-client   ""
+        -backend-args     ""
         -bound-jid     ""
         -avatarcache   ""
         -extra-setup   ""
@@ -198,8 +198,8 @@ proc tacky_env {args} {
     }
     array set opts $args
 
-    if {$opts(-account) ne "" && $opts(-taco-client) ne ""} {
-        error "tacky_env: -account and -taco-client are mutually exclusive"
+    if {$opts(-account) ne "" && $opts(-backend-client) ne ""} {
+        error "tacky_env: -account and -backend-client are mutually exclusive"
     }
     if {$opts(-stub-emit) && $opts(-capture-emit)} {
         error "tacky_env: -stub-emit and -capture-emit are mutually exclusive"
@@ -211,8 +211,8 @@ proc tacky_env {args} {
         error "tacky_env -mode: expected one of [dict keys [tacky_modes]],\
             got $opts(-mode)"
     }
-    if {$opts(-bound-jid) ne "" && $opts(-account) eq "" && $opts(-taco-client) eq ""} {
-        error "tacky_env: -bound-jid requires -account or -taco-client"
+    if {$opts(-bound-jid) ne "" && $opts(-account) eq "" && $opts(-backend-client) eq ""} {
+        error "tacky_env: -bound-jid requires -account or -backend-client"
     }
 
     # Each layer is {do undo}. Empty undo = no separate teardown.
@@ -225,17 +225,17 @@ proc tacky_env {args} {
     lassign [dict get [tacky_modes] $opts(-mode)] modeType
     # tacky_type takes no media backend for granted (ROBOTS.md §10.80): a
     # fixture that names none runs on tacky_test_backend's, chosen when the
-    # taco is made (tacky_fixture_create).
-    set tacoArgs $opts(-taco-args)
-    # The bytes of a transfer move through Tacky's own client, the taco's
+    # backend is made (tacky_fixture_create).
+    set backendArgs $opts(-backend-args)
+    # The bytes of a transfer move through Tacky's own client, the backend's
     # default (TRANSFER.md §8, `builtin`); named here all the same so a
     # suite that reads the fixture sees the choice. A suite names another
-    # backend (test_transfer.tcl: host, none) with -taco-args.
-    if {"-transfer" ni $tacoArgs} {
-        set tacoArgs [list -transfer builtin {*}$tacoArgs]
+    # backend (test_transfer.tcl: host, none) with -backend-args.
+    if {"-transfer" ni $backendArgs} {
+        set backendArgs [list -transfer builtin {*}$backendArgs]
     }
     lappend layers [list \
-        [list tacky_fixture_create $modeType {*}$tacoArgs] {tacky destroy}]
+        [list tacky_fixture_create $modeType {*}$backendArgs] {tacky destroy}]
     # The stranger rule (message.tcl StrangerBlocked) is on by default and
     # would drop the unrostered peers every suite talks to; the fixtures get
     # the open door, and the rule's own suite closes it again.
@@ -273,10 +273,10 @@ proc tacky_env {args} {
             tacky account add -acc $acc
             set ::_client [tacky client $acc]
         }] {unset -nocomplain ::_client}]
-    } elseif {$opts(-taco-client) ne ""} {
+    } elseif {$opts(-backend-client) ne ""} {
         set clientRef c
         lappend layers [list \
-            [list tacky_client c {*}$opts(-taco-client)] \
+            [list tacky_client c {*}$opts(-backend-client)] \
             {c destroy}]
     }
 

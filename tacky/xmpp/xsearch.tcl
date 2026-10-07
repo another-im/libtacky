@@ -6,10 +6,10 @@
 # dict navigation with a path syntax, which is why it stays in Tcl while the
 # XML does not.
 #
-# Until 2026-10-07 this sat among taco's client modules
-# (lib/taco/modules/xsearch.tcl), although it is a pure protocol helper with
-# no client and no taco in it; moved here, sourced by xmpp.tcl after
-# node.tcl, so a host with no taco (a component) can use it too. The
+# Until 2026-10-07 this sat among backend's client modules
+# (lib/backend/modules/xsearch.tcl), although it is a pure protocol helper with
+# no client and no backend in it; moved here, sourced by xmpp.tcl after
+# node.tcl, so a host with no backend (a component) can use it too. The
 # command and its name are unchanged.
 #
 # Work with nodes as dicts:

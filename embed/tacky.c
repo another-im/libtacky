@@ -27,7 +27,7 @@ TACKY_EXTENSIONS(DECLARE_INIT)
 extern const unsigned char _binary_scripts_zip_start[];
 extern const unsigned char _binary_scripts_zip_end[];
 
-/* How long tacky_destroy waits for the backend to finish `taco destroy`
+/* How long tacky_destroy waits for the backend to finish `tacky::backend destroy`
  * before it returns without it (reap). */
 #ifndef TACKY_REAP_MS
 #define TACKY_REAP_MS 2000
@@ -37,7 +37,7 @@ struct tacky {
     Tcl_ThreadId  tid;
     Tcl_DString   boot;       /* ::tacky::wire::boot tacky_native_emit {*}backend_args */
 #ifdef TACKY_TEST_HOOKS
-    Tcl_DString   testStop;   /* Tcl the stop event runs before `taco destroy` */
+    Tcl_DString   testStop;   /* Tcl the stop event runs before `tacky::backend destroy` */
 #endif
 
     /* Backend thread only. */
@@ -172,7 +172,7 @@ static int StopEventProc(Tcl_Event *evPtr, int flags) {
             fprintf(stderr, "tacky: test stop script failed: %s\n", Tcl_GetStringResult(t->interp));
         }
 #endif
-        Tcl_EvalEx(t->interp, "catch {taco destroy}", -1, TCL_EVAL_GLOBAL);
+        Tcl_EvalEx(t->interp, "catch {::tacky::backend destroy}", -1, TCL_EVAL_GLOBAL);
     }
     t->stop = 1;
     return 1;
@@ -212,7 +212,7 @@ static const char *BackendInit(tacky *t) {
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return #name "_Init";
     TACKY_EXTENSIONS(INIT)
 #undef INIT
-    /* Before the boot: taco's constructor emits for the accounts it knows. */
+    /* Before the boot: backend's constructor emits for the accounts it knows. */
     Tcl_CreateObjCommand(interp, "tacky_native_emit", EmitCmd, t, NULL);
     if (Tcl_EvalEx(interp, "package require tacky::wire", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return "package require tacky::wire";

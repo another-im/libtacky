@@ -66,7 +66,7 @@ snit::type tacky_media {
     typevariable OLD_NAMES {fartc datachannel another-rtc datachannel rtc datachannel}
     typevariable OldNameWarned 0
 
-    option -taco       -default ""
+    option -owner       -default ""
     option -backend    -default ""
     option -webrtc-lib -default ""
     option -frame-dir  -default ""
@@ -79,7 +79,7 @@ snit::type tacky_media {
 
     # The directory the backend opens its video frame streams in. Clearing
     # the streams a crashed run left there is the backend's own, when it
-    # opens (tacky_media_open, either implementation): taco knows neither
+    # opens (tacky_media_open, either implementation): backend knows neither
     # backend's streams.
     method PrepareFrameDir {} {
         set dir $options(-frame-dir)
@@ -137,14 +137,14 @@ snit::type tacky_media {
         }
         set perBackend [dict create datachannel $common \
             webrtc [concat $common [list -lib [$self WebrtcPath]]] remote $common]
-        # host is a conversation with the frontend: with no taco to emit
+        # host is a conversation with the frontend: with no backend to emit
         # through there is nobody on the other end.
         if {$name eq "host"} {
-            if {$options(-taco) eq ""} {
+            if {$options(-owner) eq ""} {
                 $self Fail $name "no event channel"
             }
             dict set perBackend host [concat $common [list -emit \
-                [list $options(-taco) emit media <HostCommand>]]]
+                [list $options(-owner) emit media <HostCommand>]]]
         }
         if {[catch {::tacky::media init -backend $name -requested $requested \
                 -options $perBackend} opened]} {

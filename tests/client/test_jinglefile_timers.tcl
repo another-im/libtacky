@@ -32,14 +32,14 @@ foreach who {c d} {
 }
 
 set ::fjt::common [tacky_env -mock conn -capture-emit 1 \
-    -taco-client [list -host capulet.lit -port 5222 -username juliet -password pass \
-        -resource balcony -taco ::tacky \
+    -backend-client [list -host capulet.lit -port 5222 -username juliet -password pass \
+        -resource balcony -owner ::tacky \
         -data-dir [lindex $::fjt::Dirs(c) 0] -cache-dir [lindex $::fjt::Dirs(c) 1]] \
     -extra-setup {
         file delete -force -- $::fjt::root
         foreach who {c d} { foreach dir $::fjt::Dirs($who) { file mkdir $dir } }
         tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
-            -resource garden -taco ::tacky \
+            -resource garden -owner ::tacky \
             -data-dir [lindex $::fjt::Dirs(d) 0] -cache-dir [lindex $::fjt::Dirs(d) 1]
         foreach {cl full} [list c $::fjt::JFULL d $::fjt::RFULL] {
             $cl conn configure -bound-jid $full

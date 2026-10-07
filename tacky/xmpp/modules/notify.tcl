@@ -318,7 +318,7 @@ snit::type tacky_notify {
     method OnReady {args} {
         if {[tacky_setting_get $client notify_floor] ne ""} return
         catch {
-            [$client cget -taco] setting set \
+            [$client cget -owner] setting set \
                 -key notify_floor -value [clock microseconds]
         }
     }

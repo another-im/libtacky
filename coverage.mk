@@ -213,7 +213,7 @@ coverage-embed-run:
 	    $(TCLSH9) $(TACKY_DIR)/examples/tackyd-json/test.tcl $(COV_EMBED_DIR)/tackyd-json && \
 	    $(TCLSH9) $(TACKY_DIR)/tests/tackyd.tcl $(COV_EMBED_DIR)/tackyd-json; fi
 	@# The smoke test closes the daemon's stdin without waiting for it; its
-	@# counts are written when it exits after `taco destroy`.
+	@# counts are written when it exits after `tacky::backend destroy`.
 	for i in $$(seq 1 100); do pgrep -x tackyd-json >/dev/null || break; sleep 0.2; done
 
 # The Makefile compiles embed/ by relative name, so a link beside the

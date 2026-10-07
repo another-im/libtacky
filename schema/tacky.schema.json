@@ -1774,7 +1774,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else libtacky."},
-            "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (taco -client-uri), else libtacky's home page."},
+            "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (backend -client-uri), else libtacky's home page."},
             "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the code: a loopback http URL, a private scheme, or urn:ietf:wg:oauth:2.0:oob (the default), which shows the code for the user to copy."}
           },
           "reply": "OAuthBegin",
@@ -3483,7 +3483,7 @@
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "One account; every enabled account when left out."}
           },
-          "notes": "Without -acc the taco fans it out over the enabled accounts and replies nothing (a count no -command hears); with -acc it reaches that account's session."
+          "notes": "Without -acc the backend fans it out over the enabled accounts and replies nothing (a count no -command hears); with -acc it reaches that account's session."
         },
         "pull": {
           "kind": "notify",
@@ -4008,7 +4008,7 @@
             "status": {"type": "string", "required": false, "doc": "A status text."},
             "url": {"type": "string", "required": false, "doc": "A URL."}
           },
-          "notes": "Tcl: the transfer object's `done` method (the taco drops the `transfer_`). No -acc: the taco routes it to its transfer object (`_routeToClient`)."
+          "notes": "Tcl: the transfer object's `done` method (the backend drops the `transfer_`). No -acc: the backend routes it to its transfer object (`_routeToClient`)."
         },
         "transfer_progress": {
           "kind": "notify",
@@ -4019,7 +4019,7 @@
             "received": {"type": "string", "required": false, "doc": "Bytes moved so far."},
             "total": {"type": "int", "required": false, "doc": "The total, in bytes."}
           },
-          "notes": "Tcl: the transfer object's `progress` method (the taco drops the `transfer_`). No -acc: the taco routes it to its transfer object (`_routeToClient`)."
+          "notes": "Tcl: the transfer object's `progress` method (the backend drops the `transfer_`). No -acc: the backend routes it to its transfer object (`_routeToClient`)."
         },
         "uncache": {
           "kind": "notify",
@@ -8540,7 +8540,7 @@
       "events": {}
     },
     "transfer": {
-      "doc": "The taco's HTTP transfer object; hosts answer its `file <Transfer>` through `file transfer_progress/transfer_done`.",
+      "doc": "The backend's HTTP transfer object; hosts answer its `file <Transfer>` through `file transfer_progress/transfer_done`.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/transfer.tcl"],
       "methods": {

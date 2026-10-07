@@ -35,7 +35,7 @@ package require tcltest
 
 snit::type omemo_test_client {
     option -jid -default ""
-    # What the client calls itself (taco's -client-name): the default device label.
+    # What the client calls itself (backend's -client-name): the default device label.
     option -client-name -default ""
 
     component iq -public iq
@@ -67,7 +67,7 @@ snit::type omemo_test_client {
         install iq using iq $self.iq -send-command [mymethod write] \
             -own-jid-command [mymethod cget -jid]
         install setting using tacky_setting $self.setting \
-            -store $Store -account $AccountId -taco $self
+            -store $Store -account $AccountId -owner $self
         install omemo using tacky_omemo $self.omemo -client $self
     }
 

@@ -4,7 +4,7 @@
 #
 # Backported from legacy-tacky/tests/tacky_integration on 2026-09-18. Two
 # changes, both for the current backend: tacky_env takes
-# `-taco-args [server_args taco]` so the front end trusts the launcher's
+# `-backend-args [server_args backend]` so the front end trusts the launcher's
 # certificate, and `DoPublishDevicelist L` is now `PublishDevicelist legacy L`
 # (the client publishes a device list per profile; this file reads and locks
 # the legacy one, eu.siacs.conversations.axolotl, as before). Everything else
@@ -196,7 +196,7 @@ namespace eval ::test::omemo_peer_int {
     }
 
     set common [concat {-constraints withServer} \
-        [tacky_env -taco-args [server_args taco] \
+        [tacky_env -backend-args [server_args backend] \
             -extra-setup { ::test::omemo_peer_int::setup }]]
 
     # Nothing but PEP connects these two, so a failed announce shows up as

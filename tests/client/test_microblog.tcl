@@ -59,8 +59,8 @@ set mbEnv [tacky_env -mock conn -account $acc]
 # token, tacky.tcl _callback) is captured too, so mb_deliver hands those on as
 # the front end would.
 set mbCaptured [tacky_env -mock conn -capture-emit 1 -account $acc \
-    -extra-setup {interp alias {} ::taco {} ::tacky} \
-    -extra-cleanup {interp alias {} ::taco {}}]
+    -extra-setup {interp alias {} ::tacky::backend {} ::tacky} \
+    -extra-cleanup {interp alias {} ::tacky::backend {}}]
 
 proc mb_deliver {keep} {
     set ns [info object namespace ::tacky]

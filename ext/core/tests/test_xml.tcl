@@ -65,7 +65,7 @@ check "write takes a node back to text" {
 check "text survives the round trip" {
     [tacky::core::xml::parse [tacky::core::xml::write $envNode]] eq $envNode
 }
-# A node built by hand, the way taco's `j` builds one (this suite has no taco).
+# A node built by hand, the way backend's `j` builds one (this suite has no backend).
 check "a node nobody parsed still writes" {
     [tacky::core::xml::write {tag x ns urn:x attrs {} body hi tail {} children {}}] \
         eq [tacky::core::xml::write [tacky::core::xml::parse "<x xmlns='urn:x'>hi</x>"]]

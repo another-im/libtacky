@@ -3,7 +3,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set chatlist_common [tacky_env -mock conn -taco-client {
+set chatlist_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
@@ -1034,7 +1034,7 @@ test chatlist-json-presence-notify-strings {presence and notify go over the wire
 # mockmucsub); a change of subscription reaches the list as the bus-only
 # mucsub:<Changed> -jid room.
 
-set chatlist_mucsub [tacky_env -mock conn -taco-client {
+set chatlist_mucsub [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -extra-setup {mockmucsub::install} -extra-cleanup {mockmucsub::uninstall}]

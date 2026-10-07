@@ -38,15 +38,15 @@ namespace eval ::frt {
 }
 set ::frt::root [file join [temporaryDirectory] frt]
 
-set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
+set frt_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
     -host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
-    -taco ::tacky -data-dir [file join $::frt::root c data] \
+    -owner ::tacky -data-dir [file join $::frt::root c data] \
     -cache-dir [file join $::frt::root c cache]] \
     -bound-jid $::frt::JFULL -extra-setup {
     file delete -force -- $::frt::root
     foreach who {c c2} { foreach d {data cache} { file mkdir [file join $::frt::root $who $d] } }
     tacky_client c2 -host montague.lit -port 5222 \
-        -username romeo -password pass -resource garden -taco ::tacky \
+        -username romeo -password pass -resource garden -owner ::tacky \
         -data-dir [file join $::frt::root c2 data] -cache-dir [file join $::frt::root c2 cache]
     c2.conn configure -bound-jid $::frt::RFULL
     c2.conn fire_ready 0

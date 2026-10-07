@@ -1326,11 +1326,11 @@ test file-autofetch-foreign-manual-not-gated {a download without -auto ignores t
     } -result {idle active}
 
 # The mode is the setting keep_attachments_decrypted alone, off by default:
-# neither taco's old option nor a value the old setting left in the store
+# neither backend's old option nor a value the old setting left in the store
 # changes anything.
 test file-at-rest-mode-switches-are-ignored \
     {an OMEMO download stays ciphertext with its key row whatever -decrypt-on-the-fly or a stored attachment_decrypt_on_the_fly says} \
-    {*}[tacky_env -mock conn -account $acc -capture-emit 1 -taco-args {-decrypt-on-the-fly 0}] -body {
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1 -backend-args {-decrypt-on-the-fly 0}] -body {
         tacky setting set -key attachment_decrypt_on_the_fly -value 0
         lassign [image_share] png ct url
         set ev [land $url $ct]
@@ -1597,7 +1597,7 @@ proc start_client {name} {
     tacky_client $name -store [$::_client store] \
         -host test.example.com -port 5222 -username user -password pass -resource res \
         -data-dir [$::_client cget -data-dir] -cache-dir [$::_client cget -cache-dir] \
-        -taco [$::_client cget -taco]
+        -owner [$::_client cget -owner]
 }
 
 test file-plaintext-omemo-files-are-sealed-once-at-start \

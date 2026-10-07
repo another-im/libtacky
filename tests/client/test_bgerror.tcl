@@ -2,7 +2,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-# tacky_bg::report is what every boot of taco installs as bgerror (tacky::wire, tacky_init).
+# tacky_bg::report is what every boot of backend installs as bgerror (tacky::wire, tacky_init).
 # Drive it directly: provoking a real background error would need a real bug.
 
 proc _bgLogCapture {record} {
@@ -64,7 +64,7 @@ test bgerror-redacts-a-sensitive-value-wherever-it-is-quoted {the values of -bod
     invoked from within
 \"Count {wherefore art thou} hunter2-pw $frag\"
     invoked from within
-\"::taco message send -acc a@b -chat r@m -body {wherefore art thou} -command x\"
+\"::tacky::backend message send -acc a@b -chat r@m -body {wherefore art thou} -command x\"
     (\"after\" script)
     invoked from within
 \"::tacky::wire::dispatch {\[\"account\",\"add\",{\"acc\":\"a@b\",\"password\":\"hunter2-pw\",\"url\":\"aesgcm://h/x#$frag\",\"desc\":\"ok\"},3\]}\"
@@ -114,7 +114,7 @@ test bgerror-reentered-trace-is-redacted-on-stderr {a report raised while report
                 {*}[glob -nocomplain -type d [file join $root _build/ext *]]
             package require tacky::xmpp::client
             set ::tacky_bg::reporting 1
-            set ::errorInfo "boom\n    invoked from within\n\"::taco message send -chat r@m -body SECRET1 -password SECRET2 -url aesgcm://h/x#[string repeat ab 44]\""
+            set ::errorInfo "boom\n    invoked from within\n\"::tacky::backend message send -chat r@m -body SECRET1 -password SECRET2 -url aesgcm://h/x#[string repeat ab 44]\""
             ::tacky_bg::report boom
         }] bg-reenter.tcl]
         set errfile [file join [temporaryDirectory] bg-reenter.err]
@@ -138,7 +138,7 @@ test bgerror-redacts-secrets {-secret/-password/-passphrase values and JSON secr
     invoked from within
 \"::tacky_directory create dir -domain example.org -secret {correct horse battery} -onerror {apply {{e} {puts \"directory failed: \$e\"}}}\"
     invoked from within
-\"::taco account add -acc a@b -password hunter2 -command x\"
+\"::tacky::backend account add -acc a@b -password hunter2 -command x\"
     (\"after\" script)
 \[\"storage\",\"unlock\",{\"acc\":\"a@b\",\"secret\":\"hunter2\"},3\]"
         ::tacky_bg::report {storage unlock -secret hunter2 failed}
@@ -160,9 +160,9 @@ test bgerror-redacts-tokens-and-keys {-token, -fast_token, -key and -deviceKey a
     {*}$bgenv -body {
         set ::errorInfo "boom
     invoked from within
-\"::taco account add -acc a@b -token tok-SECRET1 -fast_token SECRET2 -command x\"
+\"::tacky::backend account add -acc a@b -token tok-SECRET1 -fast_token SECRET2 -command x\"
     invoked from within
-\"::taco storage unlock -key SECRET3 -deviceKey SECRET4\"
+\"::tacky::backend storage unlock -key SECRET3 -deviceKey SECRET4\"
     invoked from within
 \"::tacky::wire::dispatch {\[\"storage\",\"unlock\",{\"key\":\"SECRET5\",\"deviceKey\":\"SECRET6\",\"token\":\"SECRET7\"},3\]}\""
         ::tacky_bg::report boom
@@ -180,17 +180,17 @@ test bgerror-redacts-oauth-tokens {-oauth_token, -oauth_refresh_token, -oauth-to
     {*}$bgenv -body {
         set ::errorInfo "boom near OAUTHSECRET6
     invoked from within
-\"::taco account add -acc a@b -oauth_token OAUTHSECRET1 -oauth_refresh_token OAUTHSECRET2 -command x\"
+\"::tacky::backend account add -acc a@b -oauth_token OAUTHSECRET1 -oauth_refresh_token OAUTHSECRET2 -command x\"
     invoked from within
 \"conn ::c -host b -oauth-token OAUTHSECRET3 -autoreconnect 0\"
     invoked from within
-\"::taco account oauth_finish -acc a@b -code OAUTHSECRET7 -state st\"
+\"::tacky::backend account oauth_finish -acc a@b -code OAUTHSECRET7 -state st\"
     invoked from within
 \"return -code error boom\"
     invoked from within
 \"TokenAnswer {status 200 body {{\"access_token\":\"OAUTHSECRET4\",\"refresh_token\":\"OAUTHSECRET5\",\"code_verifier\":\"OAUTHSECRET6\",\"client_secret\":\"OAUTHSECRET8\"}}}\"
     invoked from within
-\"::taco account add -acc a@b -oauth_client_secret OAUTHSECRET9 -command x\""
+\"::tacky::backend account add -acc a@b -oauth_client_secret OAUTHSECRET9 -command x\""
         ::tacky_bg::report boom
         set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
         list [regexp {OAUTHSECRET} $info] [regexp {OAUTHSECRET} [join $::_bgLog \n]] \
@@ -211,10 +211,10 @@ test bgerror-redacts-message-text {-body and -desc values and their JSON keys ar
     {*}$bgenv -body {
         set ::errorInfo "boom
     invoked from within
-\"::taco message send -acc a@b -chat r@m -body {wherefore {art} thou SECRET1} -command x\"
+\"::tacky::backend message send -acc a@b -chat r@m -body {wherefore {art} thou SECRET1} -command x\"
     (\"after\" script)
     invoked from within
-\"::taco message edit -acc a@b -chat r@m -body SECRET2\"
+\"::tacky::backend message edit -acc a@b -chat r@m -body SECRET2\"
     invoked from within
 \"::tacky::wire::dispatch {\[\"message\",\"send_file\",{\"acc\":\"a@b\",\"desc\":\"SECRET3 \\\"q\\\"\",\"url\":\"aesgcm://h/x#[string repeat ab 44]\"},3\]}\"
     invoked from within
@@ -237,7 +237,7 @@ test bgerror-redacts-a-body-with-nested-braces {a -body value holding two levels
         set text "fn() { if (x) { y } } SECRETTEXT"
         set ::errorInfo "expected integer but got \"$text\"
     invoked from within
-\"::taco message send -acc a@b -chat r@m -body [list $text] -command x\""
+\"::tacky::backend message send -acc a@b -chat r@m -body [list $text] -command x\""
         ::tacky_bg::report "expected integer but got \"$text\""
         set eargs [lrange [lindex $::_emitted 0] 2 end]
         set info [dict get $eargs -errorinfo]
@@ -251,7 +251,7 @@ test bgerror-redacts-a-body-with-an-unbalanced-brace {a -body value that list wr
         set text "smiley :\} face SECRETTEXT"
         set ::errorInfo "expected integer but got \"$text\"
     invoked from within
-\"::taco message send -acc a@b -chat r@m -body [list $text] -command x\""
+\"::tacky::backend message send -acc a@b -chat r@m -body [list $text] -command x\""
         ::tacky_bg::report "expected integer but got \"$text\""
         set eargs [lrange [lindex $::_emitted 0] 2 end]
         set info [dict get $eargs -errorinfo]

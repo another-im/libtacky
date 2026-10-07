@@ -5,7 +5,7 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 package require sha1
 
-set avatar_common [tacky_env -mock conn -taco-client {
+set avatar_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -extra-setup {

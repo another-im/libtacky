@@ -9,7 +9,7 @@ set acc user@test.example.com
 
 set mute_common [tacky_env -mock conn -account $acc \
     -bound-jid user@test.example.com/res -extra-setup {
-    [$::_client cget -taco] setting set -key push_mute_debounce_ms -value 50
+    [$::_client cget -owner] setting set -key push_mute_debounce_ms -value 50
 }]
 
 # The re-sends are timer-driven (the 50 ms debounce, a mute's end), so the

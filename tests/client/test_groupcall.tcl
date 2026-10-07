@@ -7,10 +7,10 @@ package require tacky::testhelpers
 package require tacky::callshelpers
 package require tacky::mockmedia
 
-set groupcall_env [tacky_env -mock conn -capture-emit 1 -taco-client {
+set groupcall_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
-    -taco ::tacky
+    -owner ::tacky
 } -bound-jid user@test.example.com/res -extra-setup {
     mockmedia::reset
     ::tacky::media open mock

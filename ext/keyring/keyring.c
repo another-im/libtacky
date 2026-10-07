@@ -157,7 +157,7 @@ CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * resource, a stable `tacky.<hex>` persisted in accounts.db. Two hosts open at
  * once therefore bind the same full JID, and the server drops one of them.
  *
- * That alone would be survivable, because taco already answers <conflict/> by
+ * That alone would be survivable, because backend already answers <conflict/> by
  * minting a fresh resource (tacky/xmpp/modules/client.tcl, OnResourceConflict). The
  * reason it is not survivable: reroll_resource persists the new resource into
  * the *shared* store, which is exactly where the rival reads it from, so the
@@ -172,10 +172,10 @@ CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * wrong. A pidfile needs all three, and a recovery path that guesses wrong
  * reintroduces precisely the failure being prevented.
  *
- * Held for the life of the taco instance rather than the process: tacky/xmpp/client/client.tcl
+ * Held for the life of the backend instance rather than the process: tacky/xmpp/client/client.tcl
  * takes it in its constructor and drops it in its destructor, so a host that
- * tears one taco down and builds another on the same directory still works,
- * which the tests do. Two *live* taco instances on one profile are the same
+ * tears one backend down and builds another on the same directory still works,
+ * which the tests do. Two *live* backend instances on one profile are the same
  * bug whether they are in one process or two, and both are refused: flock is
  * per open file description, so a second open of the file does not pass even
  * within a process.
@@ -304,7 +304,7 @@ LockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     path = Tcl_GetString(pathObj);
     /* The OS gets the path in its own form, not Tcl's UTF-8: the ANSI
      * CreateFileA read that in the code page, so a profile under a user
-     * name that is not ASCII was a path that does not exist and taco would
+     * name that is not ASCII was a path that does not exist and backend would
      * not start. WCHAR on Windows, the system encoding elsewhere; owned by
      * pathObj. `path` stays for the messages. */
     native = Tcl_FSGetNativePath(pathObj);

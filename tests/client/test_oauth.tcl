@@ -266,10 +266,10 @@ tacky_test oauth-begin-discovers-registers-and-answers-the-url {oauth_begin dial
             [dict get $reg token_endpoint_auth_method] [dict get $reg application_type] $::_begin_error
     } -result {example.com o {} 1 1 1 code cid-1 urn:ietf:wg:oauth:2.0:oob xmpp 1 S256 1 1 libtacky https://dev.another.im/another-im/libtacky urn:ietf:wg:oauth:2.0:oob {authorization_code refresh_token} code client_secret_post native {}}
 
-# A host's own name and home page (taco's -client-name and -client-uri) are
+# A host's own name and home page (backend's -client-name and -client-uri) are
 # what the consent page shows; libtacky's own when it names neither (above).
-tacky_test oauth-begin-registers-the-hosts-name-and-page {the client is registered under taco's -client-name and -client-uri} \
-    {*}$flow -taco-args {-client-name {Example (Qt)} -client-uri https://example.org/app} \
+tacky_test oauth-begin-registers-the-hosts-name-and-page {the client is registered under backend's -client-name and -client-uri} \
+    {*}$flow -backend-args {-client-name {Example (Qt)} -client-uri https://example.org/app} \
     -body {
         set h [begin o@example.com]
         discover $h

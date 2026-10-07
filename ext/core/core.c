@@ -60,7 +60,7 @@
  * it and served between two batches. An event that queued its successor
  * at the tail starved them for as long as events kept coming
  * (Tcl_DoOneEvent services a queued event before it asks any event
- * source), which held an `after` timer -- taco's durable fallback, a
+ * source), which held an `after` timer -- backend's durable fallback, a
  * browser host's store sync -- and an in-process peer's socket until the
  * whole flood was in. Idle callbacks still wait for the backlog: an event
  * is pending whenever the stream has one.

@@ -89,7 +89,7 @@ APP_EXCLUDE  := tests dist
 # tests/client/xmlpeer.tcl, which plays the *server*, runs against the
 # checkout with the system tdom.
 #
-# Transitive deps are not resolved automatically, so every tcllib module taco
+# Transitive deps are not resolved automatically, so every tcllib module backend
 # requires has to be listed. See the `package require` scan in ROBOTS.md §9.
 TCLLIB_INCLUDE := snit base64 control sha1 md5 uuid
 
@@ -112,7 +112,7 @@ include $(TACKY_DIR)/deps.mk
 # The native backends' Tcl half -- the adapter over the binding
 # tacky::media::rtc, one file for webrtc and datachannel -- goes into an image
 # only when the build carries one of them (MEDIA_BACKEND): a build with none
-# has nothing of it. taco requires the adapter only when a native backend is
+# has nothing of it. backend requires the adapter only when a native backend is
 # asked for (tacky/xmpp/modules/media.tcl, its loaders), and the index
 # registers the file only when it is there.
 APP_EXCLUDE += $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),,media_native.tcl)

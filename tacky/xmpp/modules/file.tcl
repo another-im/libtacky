@@ -49,9 +49,9 @@ catch {package require tacky::crypto}
 # cache dir, since a purge can regenerate it.
 #
 # The bytes are moved outside Tacky (TRANSFER.md): the GET and the PUT go
-# through the taco's transfer object (modules/transfer.tcl), which hands them
+# through the backend's transfer object (modules/transfer.tcl), which hands them
 # through Tacky's own client, to the host program, or refuses,
-# as the taco's -transfer says. Everything else -- which URL, when, the gates,
+# as the backend's -transfer says. Everything else -- which URL, when, the gates,
 # the XEP-0454 key, decryption, the rows, progress -- stays here.
 #
 # XEP-0454 (OMEMO media): `upload -encrypt 1` AES-256-GCMs the file, PUTs the
@@ -86,7 +86,7 @@ catch {package require tacky::crypto}
 # (SealOnce, then the module-state flag `file sealed`, which a client built
 # keeping decrypted clears so the next default start looks again).
 #
-# taco's `-decrypt-on-the-fly` option and the earlier installation setting
+# backend's `-decrypt-on-the-fly` option and the earlier installation setting
 # `attachment_decrypt_on_the_fly` are ignored: the old setting's default
 # was the opposite of this one's, so a stored value of it is not read.
 #
@@ -231,14 +231,14 @@ snit::type tacky_file {
 
     # --- Transfer registry ----------------------------------------------
 
-    # The taco's transfer object, the one HTTP door (modules/transfer.tcl).
+    # The backend's transfer object, the one HTTP door (modules/transfer.tcl).
     # A request names this account, for the certificates its user accepted
     # (CERTPIN, transfer.tcl's -acc).
     method Transfer {args} {
         if {[lindex $args 0] eq "request"} {
             lappend args -acc [jid bare [$client cget -jid]]
         }
-        [$client cget -taco] transfer {*}$args
+        [$client cget -owner] transfer {*}$args
     }
 
     method NewTransfer {direction url {id ""} {maxbytes 0}} {
@@ -525,7 +525,7 @@ snit::type tacky_file {
 
     # --- Download ------------------------------------------------------
 
-    # The autofetch settings are global: taco-level store, not the client's.
+    # The autofetch settings are global: backend-level store, not the client's.
     method AutofetchMax {} {
         return [tacky_setting_get $client attachment_autofetch_max \
             $AUTOFETCH_MAX_DEFAULT]
@@ -1096,11 +1096,11 @@ snit::type tacky_file {
         return {}
     }
 
-    # The other accounts' key rows for $hash, {jid {iv key} ...} (taco's
-    # attachKeyRows); none when this client has no taco.
+    # The other accounts' key rows for $hash, {jid {iv key} ...} (backend's
+    # attachKeyRows); none when this client has no backend.
     method OtherAccountRows {hash} {
-        set taco [$client cget -taco]
-        if {$taco eq "" || [catch {$taco attachKeyRows $hash [jid bare [$client cget -jid]]} rows]} {
+        set backend [$client cget -owner]
+        if {$backend eq "" || [catch {$backend attachKeyRows $hash [jid bare [$client cget -jid]]} rows]} {
             return {}
         }
         return $rows
@@ -1108,10 +1108,10 @@ snit::type tacky_file {
 
     # Decrypt a ciphertext cached file in place and drop its key row. Files
     # are shared across the install's accounts under one hash, so the other
-    # accounts' rows that were this one lose it too (taco's attachKeyDrop):
+    # accounts' rows that were this one lose it too (backend's attachKeyDrop):
     # they would no longer open the file. Another account may also have
     # unsealed this file already (one with no client built when it did, in
-    # a store this taco could not reach): an aesgcm:// file that does not
+    # a store this backend could not reach): an aesgcm:// file that does not
     # decrypt under its url's own key, which sealed it, may be that
     # plaintext. A corrupt or truncated ciphertext fails the same way, so
     # the bytes are judged by the hashes the url's shares advertised: a
@@ -1138,9 +1138,9 @@ snit::type tacky_file {
             }
         } else {
             write_file_atomic $full $plain
-            set taco [$client cget -taco]
-            if {$taco ne ""} {
-                catch {$taco attachKeyDrop $hash $row [jid bare [$client cget -jid]]}
+            set backend [$client cget -owner]
+            if {$backend ne ""} {
+                catch {$backend attachKeyDrop $hash $row [jid bare [$client cget -jid]]}
             }
         }
         unset ct plain
@@ -1148,7 +1148,7 @@ snit::type tacky_file {
         $self ReadCacheDrop $hash
     }
 
-    # taco relays an installation setting's change here (tacky/xmpp/client/client.tcl,
+    # backend relays an installation setting's change here (tacky/xmpp/client/client.tcl,
     # SettingChanged); only the at-rest switch matters.
     method OnSetting {key value} {
         if {$key ne "keep_attachments_decrypted"} return

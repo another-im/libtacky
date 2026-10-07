@@ -4,7 +4,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set search_common [tacky_env -mock conn -taco-client {
+set search_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -bound-jid user@test.example.com/res]
@@ -373,7 +373,7 @@ test resolve-touches-nothing {resolving writes no stanza: the roster is the clie
         llength [c.conn get_written]
     } -result 0
 
-# The wire form: a host asks the taco, not the client, and the taco hands it
+# The wire form: a host asks the backend, not the client, and the backend hands it
 # to the account's client (it used to answer with snit's "delegates method to
 # undefined component": the Qt client, 2026-09-28).
 set resolve_acc user@test.example.com

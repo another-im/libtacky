@@ -330,7 +330,7 @@ test styling-live-stored-row-honours-the-hint {the hinted row comes back without
 # The live client with notifications undelayed, and Alice in the roster, so
 # the author module names her before anything asks it.
 set st_me [tacky_env -mock conn -account $acc -extra-setup {
-    [$::_client cget -taco] setting set -key notify_delay_ms -value 0
+    [$::_client cget -owner] setting set -key notify_delay_ms -value 0
     $::_client roster StoreItem [j item -jid alice@example.com -name Alice -subscription both]
     set ::st_alerts {}
     tacky listen notify <Notify> {apply {{ev} {

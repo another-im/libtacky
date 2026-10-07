@@ -243,7 +243,7 @@ test tags-select-is-kept-across-a-restart {the chosen tag is the installation's 
     {*}$tags_env -body {
         tacky tags select -id groupchats
         tacky tags set -name A -filter {}
-        tacky_tags fresh -taco tacky
+        tacky_tags fresh -owner tacky
         set active [fresh active]
         fresh destroy
         list [tacky setting get -key tags_active] $active \
@@ -264,7 +264,7 @@ test tags-custom-list-is-kept-across-a-restart {the custom tags are read back fr
         set a [dict get [tacky tags set -name "Friends & co" -filter {groups {Friends Family} kind chat}] id]
         set ts [tacky setting get -key tags_ts]
         # A fresh module over the same settings, as the next start makes one.
-        tacky_tags fresh -taco tacky
+        tacky_tags fresh -owner tacky
         set got [lmap t [fresh list] {dict get $t id}]
         set tag [lindex [fresh list] end]
         set freshTs [fresh ts]

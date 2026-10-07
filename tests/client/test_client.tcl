@@ -2,7 +2,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set common [tacky_env -capture-emit 1 -mock conn -taco-client {
+set common [tacky_env -capture-emit 1 -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]

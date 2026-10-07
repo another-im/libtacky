@@ -1,5 +1,5 @@
 # The stranger rule (MEDIA.md §5.4) at the OMEMO module's door, under a real
-# tacky_client with a real taco behind it (the rule reads the installation's
+# tacky_client with a real backend behind it (the rule reads the installation's
 # settings, so test_omemo.tcl's stand-in client has none). With
 # messages_from_strangers at "0", an <encrypted/> from a bare JID we have no
 # subscription with is not read: no session built, no trust row, no answer

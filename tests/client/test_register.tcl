@@ -82,7 +82,7 @@ snit::type mock_bareconn {
     option -footer-command -default ""
     option -starttls -default true
     option -ondebugstanza -default ""
-    # The connection options the real bareconn takes from taco connOptions.
+    # The connection options the real bareconn takes from backend connOptions.
     option -tls-ca -default ""
     option -connect-host -default ""
     option -allow-plain -default 0
@@ -235,7 +235,7 @@ test reg-connect-writes-nothing-before-features {connect writes nothing until th
         list [llength [$::_mock_conn get_written_raw]] [llength [$::_mock_conn get_written]]
     } -result {0 0}
 
-test reg-connect-uses-the-taco-connection-options {a registration dials with the user's CA, the dial override and allow-plain, as an account's connection does} \
+test reg-connect-uses-the-backend-connection-options {a registration dials with the user's CA, the dial override and allow-plain, as an account's connection does} \
     -setup {
         rename bareconn _real_bareconn
         rename mock_bareconn bareconn

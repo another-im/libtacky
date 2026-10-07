@@ -440,7 +440,7 @@ proc mockconn::uninstall {} {
 # door answers from mockmucsub::State instead of the client's module:
 #   rooms   room bare JID -> the nick we subscribed with
 #   gone    the OnRoomGone calls, as {room reason} in order
-# mockmucsub::install turns it on with no subscription (after the taco
+# mockmucsub::install turns it on with no subscription (after the backend
 # package is loaded: it redefines a tacky_muc method), uninstall off; the
 # door then goes to the client's own module, as it does unfaked.
 namespace eval mockmucsub {

@@ -7,10 +7,10 @@ package require tacky::testhelpers
 package require tacky::callshelpers
 package require tacky::mockrtc
 
-set media_env [tacky_env -mock conn -capture-emit 1 -taco-client {
+set media_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
-    -taco ::tacky
+    -owner ::tacky
 } -bound-jid user@test.example.com/res -extra-setup {mockrtc::reset}]
 
 set MEDIA_PEER peer@example.com/phone
@@ -35,7 +35,7 @@ proc media_opt {call opt} {
     return [lindex $call [lsearch -exact $call $opt]+1]
 }
 
-# The last volume taco set for one side of the call's audio.
+# The last volume backend set for one side of the call's audio.
 proc media_volume {kind} {
     set v ""
     foreach call [mockrtc::calls set-audio-volume] {
@@ -382,7 +382,7 @@ test media-ontrack-audio-numeric-mid \
 # default for an id it cannot open, leaves a side no device serves closed,
 # opens it on set-audio-device, keeps the volume asked meanwhile, and frees
 # what it opened (tacky-media's test_tacky_media.c, its device sections).
-# What taco owns is what it asks for and what it tells the user.
+# What backend owns is what it asks for and what it tells the user.
 
 test media-attach-asks-for-the-preferred-devices-and-volumes \
     {a call's audio is attached with the preferred devices and the current volumes} \
@@ -497,7 +497,7 @@ test media-setdevices-warns-on-failure {a mic that will not reopen warns and kee
 # -- Rejected signaling --
 
 # What the backend refuses after it took the call is an `error` event. A
-# backend that reports it while the call is still on the stack lets taco
+# backend that reports it while the call is still on the stack lets backend
 # answer the IQ accordingly (calls.tcl, TakeSdpError); this makes the mock
 # such a backend for the next $command whose -type matches $type (for a
 # candidate, any): it fires `error op $op reason $reason fatal $fatal` as

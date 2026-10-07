@@ -25,7 +25,7 @@
 # The pieces of the frame handling, public for the suites and the hosts'
 # entries:
 #
-#   ::tacky::wire::split_argv ARGV        -> {debugFlags tacoArgs}, -x and --x alike
+#   ::tacky::wire::split_argv ARGV        -> {debugFlags backendArgs}, -x and --x alike
 #   ::tacky::wire::fill_secrets ARGS      -> ARGS without the *-file options, whose
 #                                         secrets (and the environment's) are read in
 #   ::tacky::wire::refusal MODULE METHOD ARGS   -> why the frame is refused, or ""
@@ -562,7 +562,7 @@ variable debug_flags {
     -rtcmv-debug-level -webrtc-debug-level
 }
 
-# Split an argv into {debugFlags tacoArgs}. Both -foo and --foo spellings are
+# Split an argv into {debugFlags backendArgs}. Both -foo and --foo spellings are
 # accepted, for every option and not just the debug ones: tacky_type takes a
 # single dash, so passing the rest through verbatim made --debug-file work and
 # --config-dir an error. The rest still reach tacky_type, which rejects unknown
@@ -595,12 +595,12 @@ variable secret_slots {
     {-directory token  -directory-token-file  TACKYD_DIRECTORY_TOKEN}
 }
 
-# Take the *-file options out of tacoArgs, fill the role dicts from them and
-# from the environment, and return the tacoArgs tacky_type gets.
-proc fill_secrets {tacoArgs} {
+# Take the *-file options out of backendArgs, fill the role dicts from them and
+# from the environment, and return the backendArgs tacky_type gets.
+proc fill_secrets {backendArgs} {
     set files {}
     set rest {}
-    foreach {k v} $tacoArgs {
+    foreach {k v} $backendArgs {
         if {[lsearch -exact -index 2 $::tacky::wire::secret_slots $k] >= 0} {
             dict set files $k $v
         } else {
@@ -806,14 +806,14 @@ proc install_emit {sink} {
 # each spelt -x or --x (split_argv, fill_secrets). Without a --debug-file the
 # host's stdout is the only log sink, which on a service process is nowhere.
 proc boot {sink args} {
-    # Before taco: its constructor emits for the accounts it already knows.
+    # Before backend: its constructor emits for the accounts it already knows.
     install_emit $sink
-    lassign [split_argv $args] debug tacoArgs
-    # Before taco too: its constructor logs.
+    lassign [split_argv $args] debug backendArgs
+    # Before backend too: its constructor logs.
     jlog configureDebug {*}$debug
-    # ::taco, not taco: inside this namespace the bare name would make
-    # ::tacky::wire::taco, and dispatch and the hosts call ::taco.
-    tacky_type create ::taco {*}[fill_secrets $tacoArgs]
+    # ::tacky::backend, not backend: inside this namespace the bare name would make
+    # ::tacky::wire::tacky::backend, and dispatch and the hosts call ::tacky::backend.
+    tacky_type create ::tacky::backend {*}[fill_secrets $backendArgs]
 }
 
 # Surrogates the JSON parser left as characters: a high one followed by a
@@ -832,7 +832,7 @@ proc scrub_surrogates {s} {
 }
 
 # Dispatch one JSON request array.
-#   ["chatlist","search",{"acc":"a@b"},5] -> taco chatlist search -acc a@b (token 5)
+#   ["chatlist","search",{"acc":"a@b"},5] -> backend chatlist search -acc a@b (token 5)
 proc dispatch {msg} {
     set parts [::tacky::core::json::parse $msg]
     # A lone UTF-16 surrogate (JSON.stringify writes one for a string cut
@@ -847,7 +847,7 @@ proc dispatch {msg} {
     # Optional token (4th element) -> wire up -command/-onerror internally.
     set token [lindex $parts 3]
     # Only what the schema names for hosts, and never a command prefix: every
-    # key becomes an option, and taco runs -command, -onerror and their kin
+    # key becomes an option, and backend runs -command, -onerror and their kin
     # as Tcl, so an unchecked frame is a Tcl eval for whoever can write one
     # (a webview's script, in the Tauri shell).
     set why [refusal $module $method [lindex $parts 2]]
@@ -858,7 +858,7 @@ proc dispatch {msg} {
         tacky emit callback <Error> -token $token -result $why
         return
     }
-    # taco never sees a decode failure (or a refusal, above), so tacky_call
+    # backend never sees a decode failure (or a refusal, above), so tacky_call
     # cannot route it; answer the token here. Nothing times out a request, so
     # an escaping throw would hang the caller.
     if {[catch {
@@ -888,10 +888,10 @@ proc dispatch {msg} {
     # only has to report the taps that cause no request (`storage touch`).
     # A request that arrives while locked restarts nothing, and `lock`
     # itself cancels the timer it just restarted.
-    catch {::taco storage touch}
-    # tacky_call, not taco: it routes a synchronous error to -onerror, and lets a
+    catch {::tacky::backend storage touch}
+    # tacky_call, not backend: it routes a synchronous error to -onerror, and lets a
     # tokenless one reach bgerror instead of dropping it.
-    tacky_call ::taco $module $method {*}$args
+    tacky_call ::tacky::backend $module $method {*}$args
 }
 }
 

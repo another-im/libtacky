@@ -12,7 +12,7 @@
 # not here; §9.6 of 1.0.1 removed them and leaves them to the platform.
 #
 # Everything is pure: no account, no store, no network. The type sits on
-# taco itself (`tacky color ...`), not on a client, and the procs beneath it
+# backend itself (`tacky color ...`), not on a client, and the procs beneath it
 # are for Tacky's own modules.
 #
 # Tacky API:
@@ -186,7 +186,7 @@ proc color::FromLinear {c} {
     return [expr {1.055 * pow($c, 1.0 / 2.4) - 0.055}]
 }
 
-# -- the module on taco -------------------------------------------------------
+# -- the module on backend -------------------------------------------------------
 
 snit::type tacky_color {
 

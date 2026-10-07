@@ -5,7 +5,7 @@
 # put the server's name in XMPP_SERVER and the PEM of the certificate they
 # generated for it in SPOOF_SSL_CERT; tests/run.tcl -integration turns the
 # first into the `withServer`/`notProsody`/`notEjabberd` constraints, and
-# `server_tacky` below turns the second into `taco -tls-ca`, which is how the
+# `server_tacky` below turns the second into `backend -tls-ca`, which is how the
 # client comes to trust a certificate no store has heard of. Nothing in the
 # backend reads either variable.
 package provide tacky::testhelpers::integration 0.1
@@ -65,7 +65,7 @@ proc server_media_backend {} {
 
 # Create the `tacky` front end for a suite: transient (no store on disk
 # between runs), dialling the launcher's address and trusting its
-# certificate, with taco's bgerror (tacky_init) so a background error fails a test
+# certificate, with backend's bgerror (tacky_init) so a background error fails a test
 # instead of vanishing. Any further tacky_type options are passed through.
 proc server_tacky {args} {
     # The media backend is the embedder's to name: `auto`, handed this
@@ -85,7 +85,7 @@ proc server_tacky {args} {
             default { lappend args -media-backend remote }
         }
     }
-    tacky_init -transient 1 {*}[server_args taco] {*}$args
+    tacky_init -transient 1 {*}[server_args backend] {*}$args
     # The stranger rule (message.tcl and calls.tcl StrangerBlocked) is
     # closed unless set, and the rig's accounts are no roster contacts of
     # each other: a message, a call propose or a room's invite between them
@@ -129,8 +129,8 @@ proc server_component {} {
 
 # What the launcher's environment says about reaching the server: `-tls-ca
 # PATH` and `-connect-host ADDR`, each only when set, and the port when it
-# is not 5222 -- for a `conn` or a client as `-port`, for a taco
-# (`server_args taco`: `tacky_env -taco-args`, tacky_init) as
+# is not 5222 -- for a `conn` or a client as `-port`, for a backend
+# (`server_args backend`: `tacky_env -backend-args`, tacky_init) as
 # `-connect-port`, and not at all for a `bareconn` (`server_args bare`),
 # whose port is the one its `connect HOST PORT` names.
 proc server_args {{for conn}} {
@@ -140,7 +140,7 @@ proc server_args {{for conn}} {
     set host [server_connect_host]
     if {$host ne ""} { lappend args -connect-host $host }
     if {$for ne "bare" && $::test::server::PORT != 5222} {
-        lappend args [expr {$for eq "taco" ? "-connect-port" : "-port"}] $::test::server::PORT
+        lappend args [expr {$for eq "backend" ? "-connect-port" : "-port"}] $::test::server::PORT
     }
     return $args
 }

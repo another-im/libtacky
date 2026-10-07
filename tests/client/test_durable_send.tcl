@@ -119,7 +119,7 @@ proc ds_muc_join {room nick} {
     c.conn feed [ds_muc_presence from $room/$nick]
 }
 
-set ds_msg_common [tacky_env -mock conn -taco-client {
+set ds_msg_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]

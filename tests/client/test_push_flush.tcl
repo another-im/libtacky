@@ -6,7 +6,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set push_ready [tacky_env -mock conn -taco-client {
+set push_ready [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -bound-jid user@test.example.com/res -extra-setup {

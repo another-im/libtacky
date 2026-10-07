@@ -22,7 +22,7 @@ wish9.0 examples/tacky-tk/tacky-tk.tcl              # a profile of its own
 wish9.0 examples/tacky-tk/tacky-tk.tcl -transient   # nothing written to disk
 ```
 
-The profile is `~/.config/libtacky/tacky-tk` (taco's `-app-name`), with the
+The profile is `~/.config/libtacky/tacky-tk` (backend's `-app-name`), with the
 data and cache roots beside it, so it never shares an account list with
 another product on the machine.
 

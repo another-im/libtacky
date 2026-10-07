@@ -137,7 +137,7 @@ int __wrap_Tcl_CreateThread(Tcl_ThreadId *id, Tcl_ThreadCreateProc *proc, void *
 
 static char g_dir[128], g_dir2[160];
 
-/* A NULL-terminated argv: taco's options for a transient profile under
+/* A NULL-terminated argv: backend's options for a transient profile under
  * `dir`, after `extra` (NULL-terminated, may be NULL). Valid until the
  * next call; tacky_create copies it. */
 static const char **make_args(const char *dir, const char *const *extra) {
@@ -253,7 +253,7 @@ static int init_failures(void) {
     CHECK(c.early, "the Dead event did not come before tacky_create returned");
     CHECK(strstr(c.dead, "already mounted"), "the mount failed for another reason");
 
-    /* The shim mounts it this time; taco's constructor refuses the option,
+    /* The shim mounts it this time; backend's constructor refuses the option,
      * whose name carries each character the Dead event escapes by hand. */
     CHECK(TclZipfs_Unmount(NULL, "//zipfs:/app") == TCL_OK, "unmount");
     ctx_init(&c);
@@ -406,7 +406,7 @@ static int bad_requests(void) {
 /* ---- the cases that need the stop event's script ---- */
 
 /* A destroy that outlasts the reap bound and emits on its way out, as a
- * `taco destroy` held up by a network would: tacky_destroy returns at the
+ * `tacky::backend destroy` held up by a network would: tacky_destroy returns at the
  * bound, and the late emit reaches nothing. */
 static int stall(void) {
     static struct ctx c;  /* outlives the leaked backend */
@@ -430,7 +430,7 @@ static int stall(void) {
 }
 
 /* The stop script calls tacky_native_emit wrong (the command's own usage
- * error) and then fails: reported, and `taco destroy` runs regardless. */
+ * error) and then fails: reported, and `tacky::backend destroy` runs regardless. */
 static int failing_stop_script(void) {
     struct ctx c;
     static const char *const hook[] = {

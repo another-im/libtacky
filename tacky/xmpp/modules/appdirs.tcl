@@ -1,7 +1,7 @@
 # config: accounts.db. data: per-account databases and downloaded attachments.
 # cache: regenerable files only. On Darwin config and data are one directory.
 #
-# `app` names the product that owns the profile (taco's -app-name): with one,
+# `app` names the product that owns the profile (backend's -app-name): with one,
 # every root gains it as a leaf under libtacky's -- ~/.config/libtacky/<app>,
 # ~/.local/share/libtacky/<app>, ~/.cache/libtacky/<app>; on Darwin
 # ~/Library/Application Support/libtacky/<app> and ~/Library/Caches/libtacky/<app>;

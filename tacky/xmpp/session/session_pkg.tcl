@@ -1,7 +1,7 @@
 # session_pkg.tcl - packages `tacky::xmpp::session` so a component host can
 # load the XMPP session without the client.
 #
-# Until 2026-10-07 the client (then lib/taco/taco.tcl) sourced this directory
+# Until 2026-10-07 the client (then lib/backend/backend.tcl) sourced this directory
 # by a glob, before its own modules; a component host (tacky/xmpp/component)
 # has no client to do that sourcing for it. This file is the package's own
 # entry point: `package require tacky::xmpp::session` (tacky/xmpp/pkgIndex.tcl,

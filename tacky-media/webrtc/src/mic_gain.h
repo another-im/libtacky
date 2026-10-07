@@ -1,4 +1,4 @@
-// When a capture volume from taco becomes a write of the operating system's
+// When a capture volume from backend becomes a write of the operating system's
 // microphone level, for audio.cc. Header-only and free of libwebrtc so that
 // tests/mic_gain_test.cc can hold it to its contract without the prebuilt.
 #ifndef TACKY_WEBRTC_MIC_GAIN_H

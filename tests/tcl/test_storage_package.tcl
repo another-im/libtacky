@@ -21,7 +21,7 @@ proc failname {script} {
     if {![catch {uplevel 1 $script} msg opts]} { return "no error: $msg" }
     return [lindex [dict get $opts -errorcode] 3]
 }
-set dir [file join /tmp taco-tackystorage-[pid]]
+set dir [file join /tmp backend-tackystorage-[pid]]
 file mkdir $dir
 
 # ---- a transient store -------------------------------------------------------

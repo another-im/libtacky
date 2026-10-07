@@ -3,7 +3,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set mam_common [tacky_env -mock conn -taco-client {
+set mam_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
@@ -211,7 +211,7 @@ test mam-fin-complete-1-counts-as-complete {complete='1' is xs:boolean true} \
         dict get $::got complete
     } -result {1}
 
-set mam_two_sessions [tacky_env -mock conn -taco-client {
+set mam_two_sessions [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -extra-cleanup {catch {c2 destroy}}]

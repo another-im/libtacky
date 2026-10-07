@@ -293,8 +293,8 @@ test jlog-set_enabled-rejects-non-boolean {enabling takes only a boolean} \
         unset -nocomplain ::jlog_seen
     } -returnCodes error -match glob -result {invalid -enabled "maybe"*}
 
-# An embedded host names a cache dir taco honours; the log follows it there.
-test log-set_enabled-uses-taco-cache-dir {the module logs into taco's cache dir} \
+# An embedded host names a cache dir backend honours; the log follows it there.
+test log-set_enabled-uses-backend-cache-dir {the module logs into backend's cache dir} \
     -setup {set logdir [makeDirectory jlog-cache]} -body {
         tacky_log create logprobe -cache-dir $logdir
         logprobe set_enabled -enabled 1 -dir /should/be/overridden
@@ -631,7 +631,7 @@ test jlog-read-caps-a-bound-past-the-maximum {an oversized bound is clamped, not
     } -result 0
 
 # The module names the file to fall back to; a host cannot point it elsewhere.
-test log-read-falls-back-to-taco-cache-dir-only {the module reads its own tacky.log, never one the host names} \
+test log-read-falls-back-to-backend-cache-dir-only {the module reads its own tacky.log, never one the host names} \
     -setup {
         set logdir [makeDirectory jlog-cache]
         set other [makeFile "secret elsewhere" jlog-other.log]

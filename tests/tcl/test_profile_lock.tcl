@@ -1,10 +1,10 @@
-# One live taco per profile directory, enforced across processes. Run from
+# One live backend per profile directory, enforced across processes. Run from
 # anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_profile_lock.tcl
 #
 # What is being defended is in ext/keyring/keyring.c: a profile holds
 # the account's XMPP resource, so two hosts on one directory bind the same full
-# JID and the server drops one of them -- and taco's answer to <conflict/>,
+# JID and the server drops one of them -- and backend's answer to <conflict/>,
 # reroll_resource, cannot break the tie, because it persists the new resource
 # into the store the rival reads it from. They knock each other offline for as
 # long as both run, so the collision has to be refused rather than recovered.
@@ -25,7 +25,7 @@ proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
 }
 
-set dir [file join /tmp taco-lock-[pid]]
+set dir [file join /tmp backend-lock-[pid]]
 file delete -force -- $dir
 file mkdir $dir
 
@@ -97,11 +97,11 @@ exec kill -9 $pid
 for {set i 0} {$i < 200 && [childTry $dir] ne "OK"} {incr i} { after 25 }
 check "SIGKILL leaves no stale lock" {[childTry $dir] eq "OK"}
 
-# --- through taco -------------------------------------------------------
+# --- through backend -------------------------------------------------------
 
 tacky_type create ::t -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir
-check "taco holds its profile" {[childTry $dir] eq "LOCK_HELD"}
-check "a second taco on it is refused" {
+check "backend holds its profile" {[childTry $dir] eq "LOCK_HELD"}
+check "a second backend on it is refused" {
     [catch {tacky_type create ::t2 -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]
         && [string match "*already open*" $e]
 }
@@ -110,7 +110,7 @@ check "and releases it on destroy" {[childTry $dir] eq "OK"}
 
 # A transient session has no profile to guard and must not trip over the lock.
 tacky_type create ::t3 -media-backend remote
-check "a transient taco needs no lock" {[info commands ::t3] ne ""}
+check "a transient backend needs no lock" {[info commands ::t3] ne ""}
 t3 destroy
 
 file delete -force -- $dir

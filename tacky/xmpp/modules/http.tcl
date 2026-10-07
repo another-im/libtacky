@@ -54,7 +54,7 @@
 #   (when -type is empty); the header itself is the client's to write.
 
 snit::type tacky_http {
-    option -taco -default ""
+    option -owner -default ""
 
     # Enough for a broker's answer, and far more than one should be.
     typevariable MAX_BODY 1048576
@@ -80,7 +80,7 @@ snit::type tacky_http {
         foreach id [array names Running] {
             set r $Running($id)
             catch {after cancel [dict get $r timer]}
-            catch {$options(-taco) transfer forget [dict get $r token]}
+            catch {$options(-owner) transfer forget [dict get $r token]}
             $self Discard $r 1
         }
     }
@@ -191,7 +191,7 @@ snit::type tacky_http {
         array set o {-id ""}
         array set o $args
         if {![info exists Running($o(-id))]} return
-        $options(-taco) transfer cancel [dict get $Running($o(-id)) token]
+        $options(-owner) transfer cancel [dict get $Running($o(-id)) token]
         return
     }
 
@@ -216,7 +216,7 @@ snit::type tacky_http {
         }
         set why [tacky_http_url_refusal $o(-url)]
         if {$why ne ""} { error "http $verb: $why" }
-        if {$o(-acc) ne "" && ![$options(-taco) account exists -acc $o(-acc)]} {
+        if {$o(-acc) ne "" && ![$options(-owner) account exists -acc $o(-acc)]} {
             error "http $verb: no such account: $o(-acc)"
         }
         if {$o(-id) ne "" && [info exists Running($o(-id))]} {
@@ -249,7 +249,7 @@ snit::type tacky_http {
     # directory when there is one, the system's temporary one otherwise.
     method Scratch {bytes} {
         set dir ""
-        catch {set dir [$options(-taco) cget -cache-dir]}
+        catch {set dir [$options(-owner) cget -cache-dir]}
         if {$dir ne ""} {
             set dir [file join $dir http]
             file mkdir $dir
@@ -270,7 +270,7 @@ snit::type tacky_http {
         set Running($id) [dict create kind $kind token "" command $cmd onerror $ecb \
             dest $dest scratch $scratch timer "" stall $stall]
         if {[catch {
-            set tok [$options(-taco) transfer request {*}$args \
+            set tok [$options(-owner) transfer request {*}$args \
                 -progress [mymethod Progress $id] -command [mymethod Done $id]]
         } err opts]} {
             unset Running($id)
@@ -289,14 +289,14 @@ snit::type tacky_http {
         if {![info exists Running($id)]} return
         dict set Running($id) timer ""
         dict set Running($id) stalled 1
-        $options(-taco) transfer cancel [dict get $Running($id) token]
+        $options(-owner) transfer cancel [dict get $Running($id) token]
     }
 
     method Progress {id tok loaded total} {
         if {![info exists Running($id)]} return
         if {[dict get $Running($id) stall]} { $self Watch $id }
         if {[dict get $Running($id) kind] eq "request"} return
-        $options(-taco) emit http <Progress> -id $id -loaded $loaded -total $total
+        $options(-owner) emit http <Progress> -id $id -loaded $loaded -total $total
     }
 
     method Done {id tok result} {
@@ -375,7 +375,7 @@ snit::type tacky_http {
     method AutofetchRefusal {acc url from} {
         set policy contacts
         catch {
-            set v [$options(-taco) setting get -key attachment_autofetch]
+            set v [$options(-owner) setting get -key attachment_autofetch]
             if {$v ne ""} { set policy $v }
         }
         if {$policy eq "never"} { return "attachment_autofetch is never" }
@@ -385,7 +385,7 @@ snit::type tacky_http {
         }
         if {$policy eq "contacts"} {
             set client ""
-            catch {set client [$options(-taco) account live_client -acc $acc]}
+            catch {set client [$options(-owner) account live_client -acc $acc]}
             if {$from eq "" || $client eq ""
                     || [catch {$client file SenderIsContact $from} is] || !$is} {
                 return "[expr {$from eq "" ? "no sender named" : "$from is not a contact"}]\
@@ -396,7 +396,7 @@ snit::type tacky_http {
     }
 
     method AutofetchHostAllowed {acc url} {
-        if {![catch {$options(-taco) setting get -key attachment_autofetch_foreign} v]
+        if {![catch {$options(-owner) setting get -key attachment_autofetch_foreign} v]
                 && [string is boolean -strict $v] && $v} {
             return 1
         }

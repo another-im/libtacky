@@ -1077,9 +1077,9 @@ snit::type tacky_message {
     # The installation setting `messages_from_strangers` is "0" unless set;
     # "1" is the open door every client had before it.
     method StrangerBlocked {fromBare stanza} {
-        # A client with no taco behind it (a bare fixture) has no settings
+        # A client with no backend behind it (a bare fixture) has no settings
         # and so no rule; with one, an unset value reads as "0".
-        if {[catch {[$client cget -taco] setting get -key messages_from_strangers} v]} { return 0 }
+        if {[catch {[$client cget -owner] setting get -key messages_from_strangers} v]} { return 0 }
         if {$v ne "" && $v ne "0"} { return 0 }
         # Every type but an error (the bounce of a stanza of ours, which
         # OnMessage handles before this): a headline or a groupchat from a
@@ -1152,7 +1152,7 @@ snit::type tacky_message {
 
     # send_chat_states setting; unset means on. Gates outgoing chat states.
     method ChatStatesEnabled {} {
-        if {[catch {[$client cget -taco] setting get -key send_chat_states} v]} {
+        if {[catch {[$client cget -owner] setting get -key send_chat_states} v]} {
             return 1
         }
         return [expr {$v ne "0"}]
@@ -1192,7 +1192,7 @@ snit::type tacky_message {
 
     # send_chat_markers setting; unset means on. Gates all outgoing markers.
     method MarkersEnabled {} {
-        if {[catch {[$client cget -taco] setting get -key send_chat_markers} v]} {
+        if {[catch {[$client cget -owner] setting get -key send_chat_markers} v]} {
             return 1
         }
         return [expr {$v ne "0"}]
@@ -2955,17 +2955,17 @@ snit::type tacky_message {
         return [$client jinglefile target [jid bare $chatJid] $size]
     }
 
-    # Whether this build can PUT a file itself: the taco's transfer backend
+    # Whether this build can PUT a file itself: the backend's transfer backend
     # moves bytes (`builtin` or `host`, TRANSFER.md), not `none` -- the
-    # browser worker, whose page keeps its own upload seam. A taco that has
+    # browser worker, whose page keeps its own upload seam. A backend that has
     # no transfer object (a bare front end in a suite) is taken to upload.
     # HostUploadsForTest, when set, is the answer: the suites use it to play
-    # the browser without a second taco.
+    # the browser without a second backend.
     typevariable HostUploadsForTest ""
     method HostUploads {} {
         if {$HostUploadsForTest ne ""} { return $HostUploadsForTest }
-        set taco [$client cget -taco]
-        if {[catch {$taco transfer cget -backend} mode]} { return 1 }
+        set backend [$client cget -owner]
+        if {[catch {$backend transfer cget -backend} mode]} { return 1 }
         return [expr {$mode ne "none"}]
     }
 

@@ -1,4 +1,4 @@
-# The directory role end to end: a taco connects to the Tcl fake peer as an
+# The directory role end to end: a backend connects to the Tcl fake peer as an
 # XEP-0114 component and answers XEP-0055 with a personal-code field, asking
 # a stand-in broker for the JID (docs/discovery.md, another-xmpp-server README §1.0).
 package require tcltest
@@ -85,7 +85,7 @@ proc dirSetup {} {
     set ::brokerAsked {}
     set ::brokerDown 0
     jlog configure -logproc {apply {{msg} {}}}
-    tacky_type create ::taco -media-backend remote -transient 1 \
+    tacky_type create ::tacky::backend -media-backend remote -transient 1 \
         -config-dir $::dirDir -data-dir $::dirDir -cache-dir $::dirDir \
         -directory [list domain $::dir host 127.0.0.1 port [peer port] secret hunter2 \
             broker http://broker.test:8080 token t0ken rate 3 domain-rate 5 global-rate 8 \
@@ -93,7 +93,7 @@ proc dirSetup {} {
     if {![until {[peer wait ready 100] ne ""}]} { error "component never became ready" }
 }
 proc dirCleanup {} {
-    catch {taco destroy}
+    catch {::tacky::backend destroy}
     catch {rename ::tacky {}}
     catch {peer destroy}
     catch {file delete -force $::dirDir}
@@ -183,11 +183,11 @@ test dir-2.7 {the directory as a whole gets global-rate lookups a minute, howeve
 
 test dir-2.8 {an asker whose lookups have aged out is forgotten, not kept for ever} {*}$common -body {
     set t0 [clock milliseconds]
-    taco directory Allowed once@gone.example/r $t0
-    taco directory Allowed other@here.example/r [expr {$t0 + 120000}]
-    lsort [array names [taco directory info vars Asked]]
+    tacky::backend directory Allowed once@gone.example/r $t0
+    tacky::backend directory Allowed other@here.example/r [expr {$t0 + 120000}]
+    lsort [array names [tacky::backend directory info vars Asked]]
 } -result {* domain:here.example jid:other@here.example}
 
 test dir-2.9 {a malformed asker is refused, not an error} {*}$common -body {
-    taco directory Allowed @@@
+    tacky::backend directory Allowed @@@
 } -result 0

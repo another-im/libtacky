@@ -1,4 +1,4 @@
-# Run Tacky's taco test suites, one per interpreter, and report totals.
+# Run Tacky's backend test suites, one per interpreter, and report totals.
 #
 #   tclsh9.0 tests/run.tcl ?-v? ?-skips? ?-j N? ?-integration? ?pattern?
 #
@@ -157,7 +157,7 @@ set env(TACKY_COVER_SCRIPT) [expr {[info exists env(TACKY_COVER)] && $env(TACKY_
     ? [file join $here cov.tcl] : ""}]
 if {$env(TACKY_COVER_SCRIPT) ne ""} { set env(TACKY_COVER) [file normalize $env(TACKY_COVER)] }
 # _build/ext/* holds the Tcl 9 extensions built by deps.mk (sqlite3,
-# omemo, ...; taco cannot load without those two, and media in a
+# omemo, ...; backend cannot load without those two, and media in a
 # build with a native media backend), one directory per extension.
 # tests/client stays on the path in integration mode: the helpers and wait
 # primitives the integration suites share live there.

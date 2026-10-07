@@ -8,7 +8,7 @@
 # tests/run.tcl -integration rather than test_all.tcl. Nothing here needs
 # root: the legacy scripts wrote the test domain into /etc/hosts so that it
 # would resolve, while these export XMPP_CONNECT_HOST=127.0.0.1 and the test
-# helper passes it as taco's -connect-host, which dials that address for the
+# helper passes it as backend's -connect-host, which dials that address for the
 # account's domain (the domain, and the certificate, stay example.local).
 #
 # These suites are opt-in. Nothing in `make test` starts a container; the
@@ -132,7 +132,7 @@ lib_cleanup() {
 
 # Generate a private CA and a server certificate it signs, for DOMAIN.
 # Sets SPOOF_SSL_CERT to the CA certificate: that is what the suites hand to
-# `taco -tls-ca`, a trust anchor. The legacy rig used one self-signed
+# `backend -tls-ca`, a trust anchor. The legacy rig used one self-signed
 # certificate for both roles; rustls refuses that shape (an end entity with
 # CA:TRUE, "CaUsedAsEndEntity"), and a real CA is what -tls-ca is for.
 lib_generate_certs() {

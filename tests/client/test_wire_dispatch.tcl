@@ -1,6 +1,6 @@
 # ::tacky::wire::dispatch (wire.tcl), the one entry every JSON host
 # (tacky_send in libtacky.a, the browser worker's queue) hands a frame to:
-# what a frame may reach, and what the reply frame looks like. taco itself is
+# what a frame may reach, and what the reply frame looks like. backend itself is
 # a recording stub here -- what is under test is what dispatch lets through
 # to it and what it answers on the token.
 package require tcltest
@@ -16,7 +16,7 @@ proc dwSetup {} {
     ::tacky::wire::install_emit dwSink
     # tacky_call's target: record the call, answer a token the way a
     # tackymethod does.
-    proc ::taco {args} {
+    proc ::tacky::backend {args} {
         if {$args eq {storage touch}} return
         lappend ::dwCalls $args
         set d [lrange $args 2 end]
@@ -27,7 +27,7 @@ proc dwSetup {} {
 }
 
 proc dwCleanup {} {
-    catch {rename ::taco {}}
+    catch {rename ::tacky::backend {}}
     catch {namespace delete ::tacky::wire::out}
     unset -nocomplain ::dwRan
 }
@@ -37,7 +37,7 @@ set dw {-setup dwSetup -cleanup dwCleanup}
 # -- what a frame may reach ---------------------------------------------------
 
 test dispatch-a-command-key-on-a-tokenless-frame-is-refused-and-never-runs \
-    {a notify carrying "command" is refused before taco sees it, so its value never runs as Tcl} \
+    {a notify carrying "command" is refused before backend sees it, so its value never runs as Tcl} \
     {*}$dw -body {
         set code [catch {::tacky::wire::dispatch {["account","list",{"command":"set ::dwRan 1"}]}} err]
         update
@@ -87,14 +87,14 @@ test dispatch-a-module-the-schema-lacks-is-unknown \
     } -result {1 {unknown method: exec sh} {}}
 
 test dispatch-a-request-missing-a-required-argument-is-refused-on-its-token \
-    {account exists without acc gets an error reply naming the argument, and taco never sees it} \
+    {account exists without acc gets an error reply naming the argument, and backend never sees it} \
     {*}$dw -body {
         ::tacky::wire::dispatch {["account","exists",{},5]}
         list [::tacky::core::json::parse [lindex $::dwFrames 0]] $::dwCalls
     } -result {{error 5 {account exists: missing argument "acc"}} {}}
 
 test dispatch-a-notify-missing-a-required-argument-is-refused \
-    {roster add without jid is refused before taco sees it} \
+    {roster add without jid is refused before backend sees it} \
     {*}$dw -body {
         set code [catch {::tacky::wire::dispatch {["roster","add",{"acc":"a@b"}]}} err]
         list $code $err $::dwCalls
@@ -137,7 +137,7 @@ test dispatch-null-or-empty-stands-for-an-optional-argument-left-out \
         llength $::dwCalls
     } -result 2
 
-test dispatch-a-schema-method-reaches-taco-with-dashed-args-and-the-token-wired \
+test dispatch-a-schema-method-reaches-backend-with-dashed-args-and-the-token-wired \
     {a listed method goes on to tacky_call with its keys as options and the token's -command answering} \
     {*}$dw -body {
         ::tacky::wire::dispatch {["account","user_agent_id",{"acc":"a@b"},9]}
@@ -181,7 +181,7 @@ test dispatch-a-number-token-stays-a-number \
 
 # -- text that is not characters ----------------------------------------------
 
-test dispatch-a-lone-surrogate-reaches-taco-as-the-replacement-character \
+test dispatch-a-lone-surrogate-reaches-backend-as-the-replacement-character \
     {\ud83d alone (JSON.stringify of a string cut in a pair) arrives as U+FFFD, a pair as its one character} \
     {*}$dw -body {
         ::tacky::wire::dispatch {["setting","set",{"key":"k","value":"a\ud83db\ude00c\ud83d\ude00"}]}

@@ -500,7 +500,7 @@ test entity-client-iq-plain-handler-unchanged {a handler that returns normally s
 
 # -- the client's side: tacky_client as an entity ------------------------------------------------
 
-set ccommon [tacky_env -capture-emit 1 -mock conn -taco-client {
+set ccommon [tacky_env -capture-emit 1 -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]

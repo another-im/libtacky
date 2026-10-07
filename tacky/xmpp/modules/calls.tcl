@@ -937,14 +937,14 @@ snit::type tacky_calls {
     # went away, or an id stored against another backend - can't brick
     # every call.
     method AttachMedia {sid track} {
-        set taco [$client cget -taco]
+        set backend [$client cget -owner]
         dict set Calls $sid track $track
         # A call held or muted before its media came up starts silent.
-        set inVol [expr {[$self MaySend $sid audio] ? [$taco audio get_volume -kind capture] : 0.0}]
-        set outVol [expr {[$self MayHear $sid audio] ? [$taco audio get_volume -kind playback] : 0.0}]
+        set inVol [expr {[$self MaySend $sid audio] ? [$backend audio get_volume -kind capture] : 0.0}]
+        set outVol [expr {[$self MayHear $sid audio] ? [$backend audio get_volume -kind playback] : 0.0}]
         ::tacky::media attachAudio [dict get $Calls $sid pc] $track \
-            -input         [$taco audio get_preferred_device -kind capture] \
-            -output        [$taco audio get_preferred_device -kind playback] \
+            -input         [$backend audio get_preferred_device -kind capture] \
+            -output        [$backend audio get_preferred_device -kind playback] \
             -input-volume  $inVol \
             -output-volume $outVol
     }
@@ -953,9 +953,9 @@ snit::type tacky_calls {
     # preview videoChannel, which OnVideoChannel turns into <VideoPreview>.
     method AttachVideoSender {sid track} {
         if {[dict get $Calls $sid vsend]} return
-        set taco [$client cget -taco]
+        set backend [$client cget -owner]
         set camId ""
-        catch {set camId [$taco video get_preferred_camera]}
+        catch {set camId [$backend video get_preferred_camera]}
         dict set Calls $sid vsend 1
         ::tacky::media attachVideoSender [dict get $Calls $sid pc] $track \
             -device-id $camId
@@ -2193,11 +2193,11 @@ snit::type tacky_calls {
         set audioSend [$self MaySend $sid audio]
         set audioHear [$self MayHear $sid audio]
         if {[dict get $call track] ne -1 && [::tacky::media capability audioVolume]} {
-            set taco [$client cget -taco]
+            set backend [$client cget -owner]
             ::tacky::media setAudioVolume $pc -kind capture \
-                -volume [expr {$audioSend ? [$taco audio get_volume -kind capture] : 0.0}]
+                -volume [expr {$audioSend ? [$backend audio get_volume -kind capture] : 0.0}]
             ::tacky::media setAudioVolume $pc -kind playback \
-                -volume [expr {$audioHear ? [$taco audio get_volume -kind playback] : 0.0}]
+                -volume [expr {$audioHear ? [$backend audio get_volume -kind playback] : 0.0}]
         }
         if {[dict get $call vsend]} {
             ::tacky::media setVideoEnabled $pc -on [$self MaySend $sid video]

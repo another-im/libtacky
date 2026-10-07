@@ -20,8 +20,8 @@ proc until {script {ms 5000}} {
 }
 proc pump {ms} { after $ms {set ::_pumped 1}; vwait ::_pumped }
 
-proc the_taco {} { return [info object namespace ::tacky]::taco }
-proc http {args} { [the_taco] http {*}$args }
+proc the_backend {} { return [info object namespace ::tacky]::backend }
+proc http {args} { [the_backend] http {*}$args }
 
 # One verb, its -command and -onerror recorded: {ok VALUE} or {error REASON}
 # once it answered, NONE until then.
@@ -124,7 +124,7 @@ set plainEnv [tacky_env -capture-emit 1]
 set accEnv [tacky_env -capture-emit 1 -account user@127.0.0.1]
 
 proc scratch_left {} {
-    set dir [file join [[the_taco] cget -cache-dir] http]
+    set dir [file join [[the_backend] cget -cache-dir] http]
     llength [glob -nocomplain -directory $dir *]
 }
 
@@ -393,16 +393,16 @@ test http-download-auto-keeps-to-the-accounts-domain {-auto 1 fetches only withi
 test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreign 1 lets an automatic fetch reach any host, for a sender the policy admits} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
-        until {[[the_taco] account exists -acc user@example.com]}
+        until {[[the_backend] account exists -acc user@example.com]}
         set srv [srv_start]
         set cb {apply {{r} {}}}
         catch {http download -id f1 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 -command $cb} m
-        [the_taco] setting set -key attachment_autofetch_foreign -value 1
-        [the_taco] setting set -key attachment_autofetch -value everyone
+        [the_backend] setting set -key attachment_autofetch_foreign -value 1
+        [the_backend] setting set -key attachment_autofetch -value everyone
         call download -id f2 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1
         set r [answer]
-        [the_taco] setting set -key attachment_autofetch_foreign -value 0
-        [the_taco] setting set -key attachment_autofetch -value ""
+        [the_backend] setting set -key attachment_autofetch_foreign -value 0
+        [the_backend] setting set -key attachment_autofetch -value ""
         srv_stop $srv
         list $m [lindex $r 0] [dict get [lindex $r 1] status]
     } -result {{autofetch refused: 127.0.0.1 is outside the account's domain} ok 200}
@@ -413,18 +413,18 @@ test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreig
 test http-download-auto-follows-the-autofetch-policy {never refuses an automatic fetch even on the account's domain; under contacts a foreign host needs a sender who is a contact} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
-        until {[[the_taco] account exists -acc user@example.com]}
-        set c [[the_taco] client user@example.com]
+        until {[[the_backend] account exists -acc user@example.com]}
+        set c [[the_backend] client user@example.com]
         $c roster StoreItem [j item -jid alice@example.org -subscription both]
         set srv [srv_start]
         set cb {apply {{r} {}}}
         set res {}
-        [the_taco] setting set -key attachment_autofetch -value never
+        [the_backend] setting set -key attachment_autofetch -value never
         catch {http download -id p1 -url https://up.example.com/ok -acc user@example.com -auto 1 \
             -command $cb} m
         lappend res $m
-        [the_taco] setting set -key attachment_autofetch -value ""
-        [the_taco] setting set -key attachment_autofetch_foreign -value 1
+        [the_backend] setting set -key attachment_autofetch -value ""
+        [the_backend] setting set -key attachment_autofetch_foreign -value 1
         foreach from {"" mallory@example.org} {
             catch {http download -id p2 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 \
                 -from $from -command $cb} m
@@ -433,7 +433,7 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
         call download -id p3 -url http://127.0.0.1:$::_port/ok -acc user@example.com -auto 1 \
             -from alice@example.org/phone
         lappend res [lindex [answer] 0]
-        [the_taco] setting set -key attachment_autofetch_foreign -value 0
+        [the_backend] setting set -key attachment_autofetch_foreign -value 0
         srv_stop $srv
         set res
     } -result {{autofetch refused: attachment_autofetch is never} {autofetch refused: no sender named (attachment_autofetch is contacts)} {autofetch refused: mallory@example.org is not a contact (attachment_autofetch is contacts)} ok}
@@ -446,10 +446,10 @@ test http-verbs-as-json-frames {upload's data and download's data cross as base6
         ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-httpverbs-[pid]]
         file mkdir $::jdir
-        tacky_type create ::taco -media-backend remote -transient 1 -transfer builtin \
+        tacky_type create ::tacky::backend -media-backend remote -transient 1 -transfer builtin \
             -config-dir $::jdir -data-dir $::jdir -cache-dir $::jdir
     } -cleanup {
-        catch {::taco destroy}
+        catch {::tacky::backend destroy}
         catch {rename ::tacky {}}
         file delete -force $::jdir
     } -body {
@@ -513,7 +513,7 @@ test http-https-uses-the-accounts-certificate-answers {a download of an account 
         call download -id t1 -url [surl /hello] -acc user@127.0.0.1
         set refused [answer]
         set ev [lindex [emitted account <CertificateUntrusted>] end]
-        [the_taco] account trust_certificate -acc user@127.0.0.1 -host localhost -sha256 [dict get $ev -sha256]
+        [the_backend] account trust_certificate -acc user@127.0.0.1 -host localhost -sha256 [dict get $ev -sha256]
         call download -id t2 -url [surl /hello] -acc user@127.0.0.1
         set r [answer]
         call download -id t3 -url [surl /hello]
@@ -528,10 +528,10 @@ test http-https-request-of-no-account-uses-the-installations-answers {a request 
         call request -method GET -url [surl /hello]
         set refused [answer]
         set ev [lindex [emitted setting <CertificateUntrusted>] end]
-        [the_taco] setting trust_certificate -host localhost -sha256 [dict get $ev -sha256]
+        [the_backend] setting trust_certificate -host localhost -sha256 [dict get $ev -sha256]
         call request -method GET -url [surl /hello]
         set r [answer]
-        [the_taco] setting untrust_certificate -host localhost
+        [the_backend] setting untrust_certificate -host localhost
         list [lindex $refused 0] [dict get $ev -host] [lindex $r 0] [dict get [lindex $r 1] status] \
             [dict get [lindex $r 1] body]
     } -result {error localhost ok 200 {hello over tls}}

@@ -2,7 +2,7 @@
 #
 # Two scopes, one type. With -account empty the settings belong to the
 # installation (what accounts.db's `setting` table used to hold); with -account
-# set they belong to that account. taco installs the first, tacky_client the
+# set they belong to that account. backend installs the first, tacky_client the
 # second, exactly as before.
 #
 # This is the one place a key-value bucket is the honest shape: the keys are the
@@ -32,12 +32,12 @@
 
 snit::type tacky_setting {
     option -store -default ""
-    option -taco -default ""
+    option -owner -default ""
     # Storage account id, or "" for installation-wide settings.
     option -account -default ""
     # Called as {*}$cmd KEY VALUE after a set has been committed and
     # announced, for the owner that keeps state derived from a setting
-    # (taco's tls_ca_file). "" for none.
+    # (backend's tls_ca_file). "" for none.
     option -onchange -default ""
     # report key -> when it was last asked about (the header's CERTPIN).
     variable CertAsked -array {}
@@ -75,7 +75,7 @@ snit::type tacky_setting {
         # The account's module object: the client installs it as
         # `$client.setting` (client.tcl); `$client setting` is the delegate,
         # which wants a subcommand.
-        return [$options(-taco) client $acc].setting
+        return [$options(-owner) client $acc].setting
     }
 
     tackymethod get {args} {
@@ -98,7 +98,7 @@ snit::type tacky_setting {
         # and a UI that writes a preference and immediately reads it back must
         # not see the old value.
         $options(-store) commit [list [$self PutOp $opts(-key) $opts(-value)]]
-        $options(-taco) emit setting <Changed> -key $opts(-key) -value $opts(-value)
+        $options(-owner) emit setting <Changed> -key $opts(-key) -value $opts(-value)
         if {$options(-onchange) ne ""} {
             {*}$options(-onchange) $opts(-key) $opts(-value)
         }
@@ -107,7 +107,7 @@ snit::type tacky_setting {
     # pull -event <Changed> -key K  (-event ignored - setting has one event)
     tackymethod pull {args} {
         set key [dict get $args -key]
-        $options(-taco) emit setting <Changed> \
+        $options(-owner) emit setting <Changed> \
             -key $key -value [$self Get $key]
     }
 
@@ -186,15 +186,15 @@ snit::type tacky_setting {
         set now [clock seconds]
         if {[info exists CertAsked($key)] && $now - $CertAsked($key) < $CERT_ASK_AGAIN_SECONDS} return
         set CertAsked($key) $now
-        $options(-taco) emit setting <CertificateUntrusted> \
+        $options(-owner) emit setting <CertificateUntrusted> \
             {*}[::tacky_cert::judge [$self CertRecords] $source $report]
     }
 }
 
-# The taco-level (per-process, not per-account) setting a client module reads
-# through its client's taco object: $default when unset or unreadable.
+# The backend-level (per-process, not per-account) setting a client module reads
+# through its client's backend object: $default when unset or unreadable.
 proc tacky_setting_get {client key {default ""}} {
-    if {[catch {[$client cget -taco] setting get -key $key} value]} {
+    if {[catch {[$client cget -owner] setting get -key $key} value]} {
         return $default
     }
     if {$value eq ""} { return $default }

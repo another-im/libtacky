@@ -29,13 +29,13 @@ proc dl_setup {secret} {
     file mkdir $::dlDir
     fakepeer create ::peer -domain $::dir -component-secret hunter2
     jlog configure -logproc {apply {{msg} {}}}
-    tacky_type create ::taco -media-backend remote -transient 1 \
+    tacky_type create ::tacky::backend -media-backend remote -transient 1 \
         -config-dir $::dlDir -data-dir $::dlDir -cache-dir $::dlDir \
         -directory [list domain $::dir host 127.0.0.1 port [peer port] secret $secret \
             broker http://broker.test:8080 token t0ken rate 3 lookup dl_lookup]
 }
 proc dl_cleanup {} {
-    catch {taco destroy}
+    catch {::tacky::backend destroy}
     catch {rename ::tacky {}}
     catch {peer destroy}
     catch {file delete -force $::dlDir}
@@ -44,13 +44,13 @@ proc dl_cleanup {} {
 
 test dirlink-1.1 {the directory reports its link up once the component handshake is done} \
     -setup {dl_setup hunter2} -cleanup dl_cleanup -body {
-        list [taco directory connected] [dl_until {[taco directory connected]}] \
+        list [tacky::backend directory connected] [dl_until {[tacky::backend directory connected]}] \
             [expr {[peer wait ready 0] ne ""}]
     } -result {0 1 1}
 
 test dirlink-1.2 {a directory whose secret the server refuses never reports its link up} \
     -setup {dl_setup wrong} -cleanup dl_cleanup -body {
-        dl_until {[taco directory connected]} 500
+        dl_until {[tacky::backend directory connected]} 500
     } -result {0}
 
 # The one failure the session reports as final under -autoreconnect 1 is a

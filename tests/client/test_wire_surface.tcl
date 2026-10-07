@@ -3,7 +3,7 @@
 # A request carries a token and the host waits for that token, so a method
 # that returns without calling back leaves the host waiting forever. Every
 # request of schema/tacky.schema.json (internal ones left out) is dispatched
-# here through the JSON dispatcher against a taco with no connection, and
+# here through the JSON dispatcher against a backend with no connection, and
 # must come back as a result or an error. Notifies are checked for existing.
 
 package require tcltest
@@ -59,22 +59,22 @@ proc isSetup {} {
     set ::isDir [file join [temporaryDirectory] wire-surface-[pid]]
     file delete -force $::isDir
     file mkdir $::isDir
-    # Install the emit sink before taco exists: the constructor emits for
+    # Install the emit sink before backend exists: the constructor emits for
     # accounts it already knows about.
     ::tacky::wire::install_emit isSink
-    tacky_type create ::taco -media-backend remote -transient 1 \
+    tacky_type create ::tacky::backend -media-backend remote -transient 1 \
         -config-dir $::isDir -data-dir $::isDir -cache-dir $::isDir
     # Added but deliberately not enabled. The modules a request routes to are
     # built the moment an account is named, and none of them needs a stream to
     # owe the caller an answer -- which is the point: "not connected" is the
     # state every one of these has to answer in, and the one a host is in
     # while it waits for the first connection.
-    taco account add -acc $::isAcc -password secret
+    tacky::backend account add -acc $::isAcc -password secret
     # An offline request waits out `iq -offline-timeout` before it answers,
     # which is two minutes by design (one worst-case reconnect) and would make
     # this suite take half an hour. Shorten it to something the event loop can
     # get through; what is under test is that the answer comes at all.
-    [taco client $::isAcc] iq configure -offline-timeout 300
+    [tacky::backend client $::isAcc] iq configure -offline-timeout 300
     # A join answers when the room does, or after JoinTimeoutMs (a minute);
     # offline only the timeout comes, shortened the same way.
     set ::isJoinTimeout $::tacky_muc::JoinTimeoutMs
@@ -83,7 +83,7 @@ proc isSetup {} {
 
 proc isCleanup {} {
     catch {set ::tacky_muc::JoinTimeoutMs $::isJoinTimeout}
-    catch {taco destroy}
+    catch {::tacky::backend destroy}
     catch {rename ::tacky {}}
     catch {namespace delete ::tacky::wire::out}
     catch {file delete -force $::isDir}
@@ -93,7 +93,7 @@ proc isCleanup {} {
 # ---------------------------------------------------------------------------
 # What a host sends with each request. Values are whatever is well-formed,
 # since no method here is expected to succeed. `avatar/publish` must carry
-# real base64: the argument schema decodes it before taco sees it. A request
+# real base64: the argument schema decodes it before backend sees it. A request
 # not listed gets its required arguments with stand-in values of their types.
 # ---------------------------------------------------------------------------
 proc isArgs {module method} {
@@ -300,7 +300,7 @@ proc isArgs {module method} {
         file/describe               { return [list acc $A path $::isDir/f.bin url https://example.com/f.bin] }
         file/get_thumbnail          { return [list acc $A path $::isDir/f.bin url https://example.com/f.bin] }
         file/read                   { return [list acc $A path $::isDir/f.bin url https://example.com/f.bin offset 0 length 16] }
-        log/get_level               { return {obj taco} }
+        log/get_level               { return {obj backend} }
         log/get_native_level        { return {source xmpp} }
         log/read                    { return {lines 10 bytes 4096} }
         mam/fulltext_supported      { return [list acc $A chat $P] }
@@ -338,7 +338,7 @@ proc isArgs {module method} {
 proc isValue {name type} {
     if {$name eq "acc"} { return $::isAcc }
     # Anything that names a file lands in the suite's own directory, never in
-    # the working directory (a `log set_file` here once wrote tests/taco/x).
+    # the working directory (a `log set_file` here once wrote tests/backend/x).
     if {[regexp {^(path|file|dir)$|_(path|file|dir)$} $name]} { return [file join $::isDir x] }
     switch -glob -- $type {
         jid               { return $::isPeer }
@@ -349,7 +349,7 @@ proc isValue {name type} {
     }
 }
 
-# The modules taco answers itself (its -public components, and conn's fan-out)
+# The modules backend answers itself (its -public components, and conn's fan-out)
 # rather than routing to an account's client.
 proc isHostModules {} {
     return {account setting media audio video register transfer http

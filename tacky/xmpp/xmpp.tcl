@@ -15,9 +15,9 @@
 #
 # Until 2026-10-07 jid.tcl and node.tcl were the packages `jid` and
 # `xmppnode`; the commands are the same. xsearch.tcl and forms.tcl (named
-# form.tcl then) sat among taco's client modules until the same date,
-# although they are pure protocol helpers with no client and no taco in
-# them; moved here so a component host can use them without taco.
+# form.tcl then) sat among backend's client modules until the same date,
+# although they are pure protocol helpers with no client and no backend in
+# them; moved here so a component host can use them without backend.
 package provide tacky::xmpp 0.1
 
 source [file join [file dirname [info script]] jid.tcl]

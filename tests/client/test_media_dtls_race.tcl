@@ -24,7 +24,7 @@ namespace eval ::dr {
 
 # Every event of pc $h: descriptions and candidates go to its partner, the
 # connection state is kept. The partner answers an offer itself where the
-# backend does not (autoAnswer 0: webrtc), as taco does.
+# backend does not (autoAnswer 0: webrtc), as backend does.
 proc ::dr::event {h other ev} {
     variable State
     switch -- [dict get $ev type] {

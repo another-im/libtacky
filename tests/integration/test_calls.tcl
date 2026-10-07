@@ -1,6 +1,6 @@
 # Backported from legacy-tacky/tests/tacky_integration/test_calls.tcl on
 # 2026-09-18. Two changes: the file now `package require`s tcltest, the
-# integration helpers, libtacky and taco itself (the legacy runner preloaded
+# integration helpers, libtacky and backend itself (the legacy runner preloaded
 # them into the suite's interpreter; tests/run.tcl -integration sources each
 # suite into a bare one), and `tacky_init` became `server_tacky`, which makes
 # the front end transient and hands it the test server's certificate

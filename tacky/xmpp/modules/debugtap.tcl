@@ -1,5 +1,5 @@
 snit::type tacky_debugtap {
-    option -taco -default ""
+    option -owner -default ""
 
     variable TapId 0
     variable Taps -array {}       ;# id -> {connKey, conn}
@@ -9,11 +9,11 @@ snit::type tacky_debugtap {
         if {[dict exists $args -acc]} {
             set jid [dict get $args -acc]
             set connKey acc:$jid
-            set connCmd [list [$options(-taco) client $jid] conn]
+            set connCmd [list [$options(-owner) client $jid] conn]
         } elseif {[dict exists $args -token]} {
             set tok [dict get $args -token]
             set connKey reg:$tok
-            set session [$options(-taco) register session -token $tok]
+            set session [$options(-owner) register session -token $tok]
             set connCmd [list $session conn]
         } else {
             error "debugtap on needs -acc or -token"
@@ -75,7 +75,7 @@ snit::type tacky_debugtap {
             }
         }
         foreach id $ConnTaps($connKey) {
-            $options(-taco) emit debugtap <Stanza> \
+            $options(-owner) emit debugtap <Stanza> \
                 -tap $id -dir $dir -stanza $stanza
         }
     }

@@ -1,5 +1,5 @@
 # Where a profile lives (tacky/xmpp/modules/appdirs.tcl): tacky's three roots
-# per platform, and the product's leaf under them once taco is given an
+# per platform, and the product's leaf under them once backend is given an
 # -app-name (ONE-CLIENT.md): ~/.config/libtacky/<name> and its siblings, so two
 # products on one machine share nothing. The platform and the environment
 # are faked per test; nothing here touches the real home.
@@ -84,9 +84,9 @@ test appdirs-valid-length {sixty-four characters is the most} -body {
     list [appdirs_valid_app [string repeat a 64]] [appdirs_valid_app [string repeat a 65]]
 } -result {1 0}
 
-# --- taco -----------------------------------------------------------------------
+# --- backend -----------------------------------------------------------------------
 
-test appdirs-taco-app-name {taco -app-name puts the profile under the leaf, created private} \
+test appdirs-backend-app-name {backend -app-name puts the profile under the leaf, created private} \
     -setup {
         set home [file tempdir tacky-appdirs-test]
     } -cleanup {
@@ -106,7 +106,7 @@ test appdirs-taco-app-name {taco -app-name puts the profile under the leaf, crea
             [file exists [file join $cfg accounts.db]]
     } -result {HOME/.config/libtacky/example.app HOME/.local/share/libtacky/example.app HOME/.cache/libtacky/example.app 1 700 1}
 
-test appdirs-taco-explicit-dirs-win {an explicit directory wins over the leaf} \
+test appdirs-backend-explicit-dirs-win {an explicit directory wins over the leaf} \
     -setup {
         set home [file tempdir tacky-appdirs-test]
         set own [file join $home own-config]
@@ -122,7 +122,7 @@ test appdirs-taco-explicit-dirs-win {an explicit directory wins over the leaf} \
             [string map [list $home HOME] [tacky cget -data-dir]]
     } -result {HOME/own-config HOME/.local/share/libtacky/example.app}
 
-test appdirs-taco-transient-ignores-name {-transient 1 touches no root, name or not} \
+test appdirs-backend-transient-ignores-name {-transient 1 touches no root, name or not} \
     -setup {
         set home [file tempdir tacky-appdirs-test]
     } -cleanup {
@@ -135,7 +135,7 @@ test appdirs-taco-transient-ignores-name {-transient 1 touches no root, name or 
         list [tacky cget -config-dir] [file exists [file join $home .config]]
     } -result {{} 0}
 
-test appdirs-taco-bad-name {a name that is not a path component is refused before anything is made} \
+test appdirs-backend-bad-name {a name that is not a path component is refused before anything is made} \
     -setup {
         set home [file tempdir tacky-appdirs-test]
     } -cleanup {

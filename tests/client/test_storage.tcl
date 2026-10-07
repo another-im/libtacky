@@ -574,7 +574,7 @@ test storage-omemo-attach-keys \
 # -- another account's key row, through its store on disk --------------------
 
 # A cached file is the installation's and its key rows are each account's
-# (file.tcl attachment_key). taco's attachKeyRows answers the other
+# (file.tcl attachment_key). backend's attachKeyRows answers the other
 # accounts' rows for a hash and attachKeyDrop deletes the ones that matched
 # a file decrypted in place: a built client's through its file module, an
 # account with no client through its .aps opened for the call
@@ -627,7 +627,7 @@ test storage-attach-key-rows-of-dormant-accounts-come-from-their-stores \
     } -result {{bar@example.com {ivA keyA} baz@example.com {ivB keyB} foo@example.com {ivA keyA}} {bar@example.com {ivA keyA} baz@example.com {ivB keyB}} {} built=0 bar= baz=1 {foo=ivA keyA}}
 
 test storage-attach-key-rows-of-a-dormant-account-without-a-store \
-    {an account with no .aps on disk yet, or any account of a transient taco without a client, has no row to give} \
+    {an account with no .aps on disk yet, or any account of a transient backend without a client, has no row to give} \
     -setup {
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache

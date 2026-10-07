@@ -3,7 +3,7 @@
 # driven through mock_rtc.tcl in place of its binding. A new backend earns its place here by passing the same run.
 #
 # These take the backend over for the duration, so they do not use tacky_env -
-# there is no taco here to have opened one.
+# there is no backend here to have opened one.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::media
@@ -66,7 +66,7 @@ proc conform_rtc_video_events {} {
 }
 
 # The host backend's driver is the embedding app: every event it produces is
-# one the app sends back through the same entry point taco's `media host_event`
+# one the app sends back through the same entry point backend's `media host_event`
 # uses.
 proc conform_drive_host {what pc args} {
     switch -- $what {

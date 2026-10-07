@@ -3,7 +3,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set blocking_common [tacky_env -mock conn -taco-client {
+set blocking_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
@@ -11,7 +11,7 @@ set blocking_common [tacky_env -mock conn -taco-client {
 # <Ready> also drives message.tcl's catchup, which needs a bound JID to
 # build its own emit -- plain fire_ready with no bound-jid dies there before
 # tacky_blocking's own handler even runs.
-set blocking_ready_common [tacky_env -mock conn -taco-client {
+set blocking_ready_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -bound-jid user@test.example.com/res]

@@ -287,7 +287,7 @@ tacky_test link-rotated-token-is-stored-before-the-session-presents-it {a rotate
         set ::_row_at_ack ""
         trace add execution ::mocksession::Cmd enter {apply {{cmd op} {
             if {[lindex $cmd 1] eq "fast_token_stored"} {
-                set ::_row_at_ack [[info object namespace ::tacky]::taco account get \
+                set ::_row_at_ack [[info object namespace ::tacky]::backend account get \
                     -acc new@example.com -field fast_token]
             }
         }}}
@@ -470,11 +470,11 @@ tacky_test link-device-leaves-the-account-alone {the linked token is the other d
         list [dict get $d fast_token] [expr {[dict get $d user_agent_id] eq $own}] [dict get $d password]
     } -result {{} 1 secret}
 
-# taco's own -device-name and -client-name are read-only, set by the
+# backend's own -device-name and -client-name are read-only, set by the
 # host at start; the test sets them where snit keeps them.
 proc tacky_option {name value} {
-    set taco [info object namespace ::tacky]::taco
-    set [lindex [$taco info vars options] 0]($name) $value
+    set backend [info object namespace ::tacky]::backend
+    set [lindex [$backend info vars options] 0]($name) $value
 }
 
 tacky_test link-device-names-the-new-device-on-a-named-installation {on an installation with its own device and client name, the link session is the new device's name and still opens} \

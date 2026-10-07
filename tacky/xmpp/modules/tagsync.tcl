@@ -51,10 +51,10 @@ snit::type tacky_tagsync {
     }
 
     variable client
-    # The taco whose tags module this syncs for, reached as `$Taco tags`;
-    # "" when the client has no taco (a bare test client): nothing is
+    # The backend whose tags module this syncs for, reached as `$Backend tags`;
+    # "" when the client has no backend (a bare test client): nothing is
     # synced then.
-    variable Taco ""
+    variable Backend ""
     # 1 while the session is up and the node has been asked for.
     variable Ready 0
     # 1 once this connection logged that the server keeps nothing private.
@@ -63,9 +63,9 @@ snit::type tacky_tagsync {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        set taco [$client cget -taco]
-        if {[info commands $taco] ne "" && ![catch {$taco tags attach $self}]} {
-            set Taco $taco
+        set backend [$client cget -owner]
+        if {[info commands $backend] ne "" && ![catch {$backend tags attach $self}]} {
+            set Backend $backend
         }
         $client pubsub handler $NS -own-only [mymethod OnEvent]
         $client caps addFeature $NS+notify
@@ -77,7 +77,7 @@ snit::type tacky_tagsync {
     }
 
     destructor {
-        catch {$Taco tags detach $self}
+        catch {$Backend tags detach $self}
         catch {$client pubsub unhandler $NS}
         catch {$client bus unsubscribe $self}
     }
@@ -87,7 +87,7 @@ snit::type tacky_tagsync {
     method OnReady {args} {
         set NoPepLogged 0
         set Ready 0
-        if {$Taco eq ""} return
+        if {$Backend eq ""} return
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $NS
         }] -command [mymethod OnResult]
@@ -104,7 +104,7 @@ snit::type tacky_tagsync {
 
     # An identity made after the read: the list could not be sealed then.
     method OnIdentity {args} {
-        if {$Ready && $Taco ne "" && [$Taco tags ts] > 0} { $self publish }
+        if {$Ready && $Backend ne "" && [$Backend tags ts] > 0} { $self publish }
     }
 
     # The node as read: the item applied when newer; ours published when the
@@ -118,12 +118,12 @@ snit::type tacky_tagsync {
                 if {$ts > $newest} { set newest $ts }
             }
         }
-        if {[$Taco tags ts] > $newest && [$Taco tags ts] > 0} { $self publish }
+        if {[$Backend tags ts] > $newest && [$Backend tags ts] > 0} { $self publish }
     }
 
     method OnEvent {stanza} {
         set eventNodes [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event]
-        if {[llength $eventNodes] == 0 || $Taco eq ""} return
+        if {[llength $eventNodes] == 0 || $Backend eq ""} return
         # A purged or deleted node holds no list; ours stays and goes back
         # up with the next change.
         xsearch [lindex $eventNodes 0] items item -script itemNode {
@@ -153,13 +153,13 @@ snit::type tacky_tagsync {
             set context $NS
         }
         set ts [::xmpp::client::drafts::stampOf $node]
-        if {$ts <= [$Taco tags ts]} { return $ts }
+        if {$ts <= [$Backend tags ts]} { return $ts }
         if {[catch {$client chatsync openSealed $context $ts $node} xml]} {
             # One of chatsync's fixed reasons, never the list.
             jlog inform "tagsync: a tags list on the server was refused: $xml"
             return 0
         }
-        if {[catch {$Taco tags applyRemote $ts $xml $self} applied]} {
+        if {[catch {$Backend tags applyRemote $ts $xml $self} applied]} {
             jlog inform "tagsync: a tags list on the server was not read: $applied"
             return 0
         }
@@ -171,8 +171,8 @@ snit::type tacky_tagsync {
     # The list here to the node, sealed; nothing while the session is down
     # (the next <Ready> catches up) or without an identity to seal with.
     method publish {} {
-        if {!$Ready || $Taco eq ""} return
-        lassign [$Taco tags snapshot] ts xml
+        if {!$Ready || $Backend eq ""} return
+        lassign [$Backend tags snapshot] ts xml
         set sealed [$client chatsync sealFor "tags" $NS $ITEM $ts $xml]
         if {$sealed eq ""} return
         $client pubsub publishPrivate $NS [j item -id $ITEM { j #as-is $sealed }] \

@@ -1,7 +1,7 @@
 # The XML the fake peer speaks: the reader that parses what the client writes
 # and the serialiser that answers it.
 #
-# These cases came from tests/taco/test_xmpprw.tcl on 2026-09-18, with the code
+# These cases came from tests/backend/test_xmpprw.tcl on 2026-09-18, with the code
 # they cover (tests/client/xmlpeer.tcl). They are not about the client: the
 # client handles no XML. They are about the test peer being a server that can
 # be trusted -- one that refuses a name carrying markup, survives a handler

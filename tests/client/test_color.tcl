@@ -1,6 +1,6 @@
 # XEP-0392 Consistent Color Generation (modules/color.tcl): the XEP's own
 # test vectors (v1.0.1, appendix) for the angle and for the HSLuv colour at
-# S=100 L=50, the JID preparation of §6.2, and the module on taco.
+# S=100 L=50, the JID preparation of §6.2, and the module on backend.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -94,7 +94,7 @@ test color-prepare-jid-not-a-jid {text that is no JID is hashed as it is} -body 
 } -result {not a jid}
 
 # =============================================================================
-# The module on taco
+# The module on backend
 # =============================================================================
 
 set color_env [tacky_env -mock none]

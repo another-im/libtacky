@@ -3,9 +3,9 @@
 # RTCPeerConnection, WebRTC.xcframework, Android's org.webrtc - on platforms
 # where the WebRTC stack belongs to the host and cannot be linked in.
 #
-# Every command becomes one event for the app (taco sends it as
+# Every command becomes one event for the app (backend sends it as
 # `media <HostCommand>`, with `op` naming the verb); every answer comes back
-# through `event` below (taco exposes it as `media host_event`). Nothing waits:
+# through `event` below (backend exposes it as `media host_event`). Nothing waits:
 # commands are fire and forget, answers arrive whenever the app gets to them,
 # and one for a pc that has gone is dropped.
 #

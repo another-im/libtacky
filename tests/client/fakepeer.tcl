@@ -144,8 +144,8 @@ package require tacky::xmpp
 # stopped handling XML at all; the peer is not the client (xmlpeer.tcl).
 package require tacky::xmlpeer
 # xsearch is xmpp's now (tacky/xmpp/xsearch.tcl), so a test that drives the
-# core without taco (tests/tcl/test_session.tcl) gets it from the
-# `package require tacky::xmpp` above, with no taco involved.
+# core without backend (tests/tcl/test_session.tcl) gets it from the
+# `package require tacky::xmpp` above, with no backend involved.
 
 snit::type fakepeer {
     option -username -default me
@@ -1176,8 +1176,8 @@ snit::type fakepeer {
 
 namespace eval fpeer {
     variable OAUTH_DISCOVERY_URL https://example.test/.well-known/oauth-authorization-server
-    # tackycrypto where it loads (the taco suites), tcllib's otherwise (the
-    # contract suite under test-core, which loads neither taco nor it).
+    # tackycrypto where it loads (the backend suites), tcllib's otherwise (the
+    # contract suite under test-core, which loads neither backend nor it).
     variable Crypto [expr {![catch {package require tacky::crypto}]}]
     if {!$Crypto} { package require sha1 }
 }

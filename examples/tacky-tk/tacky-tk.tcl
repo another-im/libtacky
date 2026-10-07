@@ -456,7 +456,7 @@ namespace eval conversation {
 
 # ---------------------------------------------------------------------------
 # Errors: a method that failed after answering nothing says so here; a
-# background error goes to taco's log, whose reporter `tacky_init` installed.
+# background error goes to backend's log, whose reporter `tacky_init` installed.
 
 tacky listen error <MethodError> {apply {{ev} {
     status "[dict get $ev -module] [dict get $ev -method]: [dict get $ev -message]"

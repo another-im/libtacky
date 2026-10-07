@@ -29,7 +29,7 @@ snit::type tacky_client {
     component iq -public iq
     component bus -public bus
 
-    # Per-account settings - the taco-level store is shared by all accounts
+    # Per-account settings - the backend-level store is shared by all accounts
     component setting -public setting
 
     # The per-account tacky-storage store (PLAN.md §7.3). Modules
@@ -61,7 +61,7 @@ snit::type tacky_client {
     delegate option -user-agent-id to conn
     delegate option -device-name to conn
     delegate option -software to conn
-    # What this client calls itself (taco's -client-name, e.g. "Example
+    # What this client calls itself (backend's -client-name, e.g. "Example
     # (Qt)") and what kind of device it runs on (-client-form: pc, phone,
     # tablet or web). The caps module advertises them as the disco#info
     # identity; "" keeps the defaults (Tacky, pc).
@@ -77,7 +77,7 @@ snit::type tacky_client {
     delegate option -oauth-token to conn
 
     # Tacky singleton for account persistence
-    option -taco -default ::taco
+    option -owner -default ::tacky::backend
 
     # Full JID assigned by the server after binding
     option -jid -default ""
@@ -240,7 +240,7 @@ snit::type tacky_client {
         }
 
         install setting using tacky_setting $self.setting \
-            -store $store -account [$self account_id] -taco $self
+            -store $store -account [$self account_id] -owner $self
 
         # Create IQ handler
         install iq using iq $self.iq -send-command [mymethod write] \
@@ -312,9 +312,9 @@ snit::type tacky_client {
     method OnReady {resumed} {
         set options(-jid) [$conn cget -bound-jid]
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
-        # renewed again (account.tcl OAuthTokenRejected). A taco without
+        # renewed again (account.tcl OAuthTokenRejected). A backend without
         # the account module (a test's) has nothing to tell.
-        catch {$options(-taco) account OAuthSignedIn [jid bare $options(-jid)]}
+        catch {$options(-owner) account OAuthSignedIn [jid bare $options(-jid)]}
         $iq live 1
         if {!$resumed} {
             # XEP-0280: ask the server to carbon-copy messages sent and
@@ -377,7 +377,7 @@ snit::type tacky_client {
     # synchronous) conn tells the session, whose redials present the new
     # token from then on. An error here leaves them on the old one.
     method OnFastToken {token mechanism expiry} {
-        $options(-taco) account store_fast_token -acc [jid bare $options(-jid)] \
+        $options(-owner) account store_fast_token -acc [jid bare $options(-jid)] \
             -token $token -mechanism $mechanism -expiry $expiry
     }
 
@@ -390,13 +390,13 @@ snit::type tacky_client {
     # here: the session keeps it, and conn <AuthError> -relink 1 is the
     # user's cue to link the device again (account add_from_uri).
     method OnFastTokenRejected {condition token} {
-        $options(-taco) account clear_fast_token -acc [jid bare $options(-jid)] -token $token
+        $options(-owner) account clear_fast_token -acc [jid bare $options(-jid)] -token $token
     }
 
     # The token went out with this count (XEP-0484): stored beside it, so
     # the next process's first presentation counts on from it.
     method OnFastTokenUsed {token count} {
-        $options(-taco) account fast_token_used -acc [jid bare $options(-jid)] \
+        $options(-owner) account fast_token_used -acc [jid bare $options(-jid)] \
             -token $token -count $count
     }
 
@@ -404,20 +404,20 @@ snit::type tacky_client {
     # object renews it with the refresh token when it holds one, and
     # forgets it otherwise.
     method OnOAuthTokenRejected {condition} {
-        $options(-taco) account OAuthTokenRejected [jid bare $options(-jid)] $condition
+        $options(-owner) account OAuthTokenRejected [jid bare $options(-jid)] $condition
     }
 
     # The session refused the server's certificate (CERTPIN): the account
     # object decides whether the user is asked again, and asks.
     method OnCertificateUntrusted {report} {
-        $options(-taco) account CertificateRejected [jid bare $options(-jid)] xmpp $report
+        $options(-owner) account CertificateRejected [jid bare $options(-jid)] xmpp $report
     }
 
     # Server rejected the bind with <conflict/> (our resource is already in
     # use): mint a fresh one, persist it, and reconnect with it.
     method OnResourceConflict {} {
         set acc [jid bare $options(-jid)]
-        set new [$options(-taco) account reroll_resource -acc $acc]
+        set new [$options(-owner) account reroll_resource -acc $acc]
         $conn configure -resource $new
         $conn connect
     }
@@ -475,7 +475,7 @@ snit::type tacky_client {
         }
         $conn configure -password $newPassword
         set acc [jid bare $options(-jid)]
-        $options(-taco) account set -acc $acc -password $newPassword
+        $options(-owner) account set -acc $acc -password $newPassword
         if {$command ne ""} {
             {*}$command ""
         }

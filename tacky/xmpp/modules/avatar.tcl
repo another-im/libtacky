@@ -738,7 +738,7 @@ snit::type tacky_avatar {
         }
         set acc [jid norm [jid bare [$client cget -jid]]]
         if {[catch {
-            [$client cget -taco] http download -id avatar-[incr UrlSeq]-$hash \
+            [$client cget -owner] http download -id avatar-[incr UrlSeq]-$hash \
                 -url $url -acc $acc -auto 1 -max_bytes $MaxBytes \
                 -command [mymethod OnUrlResult $jid $hash $url] \
                 -onerror [mymethod OnUrlError $jid $url]

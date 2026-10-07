@@ -258,7 +258,7 @@ proc ::t::events {name} {
 
 set ::t::common [tacky_env \
     -mock conn -capture-emit 1 \
-    -taco-client {-host capulet.lit -port 5222
+    -backend-client {-host capulet.lit -port 5222
                   -username juliet -password pass -resource balcony} \
     -extra-setup {
         omemo_fake_server create srv

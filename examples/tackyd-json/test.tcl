@@ -4,7 +4,7 @@
 #
 # The daemon is embed/tackyd.c, a plain C host of tacky.h linking
 # libtacky.a, speaking length-prefixed frames on stdin/stdout. The Tcl suites
-# drive taco from a checkout and never touch the archive, so this is the one
+# drive backend from a checkout and never touch the archive, so this is the one
 # check that the binary a GTK client spawns actually comes up: that every
 # extension it needs is registered, that its image carries the scripts, and
 # that it frames replies the way a host reads them. The Makefile saying
@@ -84,7 +84,7 @@ proc waited {} {
 while {$::done eq "" && ![waited]} { vwait ::frames }
 after cancel $timer
 
-# The daemon's stop is EOF on stdin: taco destroyed, every session closed
+# The daemon's stop is EOF on stdin: backend destroyed, every session closed
 # politely, exit status 0. The reader above sees the EOF and says so.
 set answered [expr {$::done eq ""}]
 if {$answered} {

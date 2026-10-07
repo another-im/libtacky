@@ -66,8 +66,8 @@ set stubs_env [tacky_env -mock conn -account $acc]
 # reply (the front end's one-shot callback token, tacky.tcl _callback) is
 # captured too, so stub_deliver hands those on as the front end would.
 set stubs_captured [tacky_env -mock conn -capture-emit 1 -account $acc \
-    -extra-setup {interp alias {} ::taco {} ::tacky} \
-    -extra-cleanup {interp alias {} ::taco {}}]
+    -extra-setup {interp alias {} ::tacky::backend {} ::tacky} \
+    -extra-cleanup {interp alias {} ::tacky::backend {}}]
 
 proc stub_deliver {keep} {
     set ns [info object namespace ::tacky]

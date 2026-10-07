@@ -3,7 +3,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-set muc_common [tacky_env -mock conn -taco-client {
+set muc_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
@@ -3689,7 +3689,7 @@ test muc-set-avatar-refuses-what-is-no-image {set_avatar with a type that is no 
 # the OnSubscribed* hooks; what puts us out of the room for good is told
 # back to it (OnRoomGone). The module is faked (mock_conn.tcl's mockmucsub).
 
-set mucsub_common [tacky_env -mock conn -taco-client {
+set mucsub_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -extra-setup {mockmucsub::install; mockmucsub::subscribe room@muc.example.com me} \

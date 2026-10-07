@@ -1112,7 +1112,7 @@ snit::type tacky_groupcall {
         if {[catch {::tacky::media capability preview} has] || !$has} return
         set name "groupcall:$client:$room"
         set cam ""
-        catch {set cam [[$client cget -taco] video get_preferred_camera]}
+        catch {set cam [[$client cget -owner] video get_preferred_camera]}
         dict set Rooms($room) preview $name
         # -emit and -room are for the remote backend, which tells the page
         # (calls <MediaPreviewOpen>) under the call's room.

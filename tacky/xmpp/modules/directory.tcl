@@ -1,4 +1,4 @@
-# tacky_directory -- the directory role: this taco as an XEP-0114 component
+# tacky_directory -- the directory role: this backend as an XEP-0114 component
 # that answers XEP-0055 Jabber Search with one field, the personal code.
 #
 # The account directory (ejabberd's vjud) lists what people published about
@@ -17,14 +17,14 @@
 # / `resource-constraint`; a broker that does not answer is
 # `remote-server-timeout`.
 #
-# Options (taco's -directory dict): domain, host, port, secret, name,
+# Options (backend's -directory dict): domain, host, port, secret, name,
 # broker (the base URL), token, rate (lookups per asker per minute,
 # default 10), domain-rate (per asker's domain, default 30) and global-rate
 # (for everyone together, default 100).
 package require tacky::core
 
 snit::type tacky_directory {
-    option -taco -default ""
+    option -owner -default ""
     option -domain -default ""
     option -host -default 127.0.0.1
     option -port -default 5347
@@ -38,7 +38,7 @@ snit::type tacky_directory {
     # A command prefix that stands in for the broker: called as
     # {*}$lookup $url $outfile $command, and expected to write the answer to
     # $outfile and run {*}$command TOKEN {status ok code N}. Empty: the
-    # taco's transfer object (modules/transfer.tcl, whichever backend it
+    # backend's transfer object (modules/transfer.tcl, whichever backend it
     # runs: builtin or host).
     option -lookup -default ""
     # Where the broker's answers land, one small file per lookup: a transfer
@@ -217,7 +217,7 @@ snit::type tacky_directory {
             {*}$options(-lookup) $url $out $command
             return
         }
-        $options(-taco) transfer request -method GET -url $url -file $out \
+        $options(-owner) transfer request -method GET -url $url -file $out \
             -timeout 10000 -headers [list Authorization "Bearer $options(-token)"] \
             -command $command
     }

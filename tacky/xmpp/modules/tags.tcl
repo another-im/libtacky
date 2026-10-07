@@ -67,7 +67,7 @@
 #   tags <Changed> -tags {...} -active I     the list or the active tag moved
 
 snit::type tacky_tags {
-    option -taco -readonly yes
+    option -owner -readonly yes
 
     typevariable NS urn:tacky:tags:0
     typevariable CUSTOM_KEY tags_custom
@@ -82,7 +82,7 @@ snit::type tacky_tags {
     typevariable FILTER_KEYS {accounts groups jid kind muted unread}
     typevariable LIST_KEYS {accounts groups}
 
-    variable taco
+    variable backend
     # The custom tags, each {id I name N filter F}, as made.
     variable Custom {}
     # The list's stamp, microseconds; 0 for a list never written.
@@ -92,7 +92,7 @@ snit::type tacky_tags {
 
     constructor args {
         $self configurelist $args
-        set taco $options(-taco)
+        set backend $options(-owner)
         $self Load
     }
 
@@ -151,7 +151,7 @@ snit::type tacky_tags {
         # tag would come back in front when another device restores it.
         set kept [$self Setting $ACTIVE_KEY]
         if {$id eq $kept || ($kept eq "" && $id eq "all")} { return "" }
-        $taco setting set -key $ACTIVE_KEY -value $id
+        $backend setting set -key $ACTIVE_KEY -value $id
         $self Emit
         return ""
     }
@@ -201,7 +201,7 @@ snit::type tacky_tags {
         if {$at < 0} { error "no such tag: $id" }
         set Custom [lreplace $Custom $at $at]
         set active [$self Setting $ACTIVE_KEY]
-        if {$active eq $id} { $taco setting set -key $ACTIVE_KEY -value all }
+        if {$active eq $id} { $backend setting set -key $ACTIVE_KEY -value all }
         $self Changed
         return ""
     }
@@ -307,10 +307,10 @@ snit::type tacky_tags {
         set tag [$self Find $id]
         if {$tag eq ""} { error "no such tag: $id" }
         set filter [dict get $tag filter]
-        set accounts [expr {$opts(-acc) ne "" ? [list $opts(-acc)] : [$taco account list]}]
+        set accounts [expr {$opts(-acc) ne "" ? [list $opts(-acc)] : [$backend account list]}]
         set out {}
         foreach acc $accounts {
-            set client [$taco account live_client -acc $acc]
+            set client [$backend account live_client -acc $acc]
             if {$client eq ""} continue
             foreach entry [$client chatlist get] {
                 if {[Matches $filter $acc $entry]} {
@@ -371,7 +371,7 @@ snit::type tacky_tags {
     # The installation setting $key, "" when unset or unreadable (a store
     # not open yet answers an error, which reads as nothing kept).
     method Setting {key} {
-        if {[catch {$taco setting get -key $key} v]} { return "" }
+        if {[catch {$backend setting get -key $key} v]} { return "" }
         return $v
     }
 
@@ -385,8 +385,8 @@ snit::type tacky_tags {
     }
 
     method Save {} {
-        $taco setting set -key $CUSTOM_KEY -value [$self Serialize]
-        $taco setting set -key $TS_KEY -value $Ts
+        $backend setting set -key $CUSTOM_KEY -value [$self Serialize]
+        $backend setting set -key $TS_KEY -value $Ts
     }
 
     # A change made here: a fresh stamp, saved, announced, published by
@@ -400,7 +400,7 @@ snit::type tacky_tags {
     }
 
     method Emit {} {
-        $taco emit tags <Changed> -tags [$self All] -active [$self ActiveId]
+        $backend emit tags <Changed> -tags [$self All] -active [$self ActiveId]
     }
 
     # The list's stamp, for an agent to tell an older item from a newer.

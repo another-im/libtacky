@@ -153,7 +153,7 @@ proc ::test::omemoclient::storedBodies {chat} {
 
 set ::test::omemoclient::common [tacky_env \
     -mock conn -capture-emit 1 \
-    -taco-client {-host capulet.lit -port 5222
+    -backend-client {-host capulet.lit -port 5222
                   -username juliet -password pass -resource balcony} \
     -extra-setup {
         omemo_fake_server create srv
@@ -816,7 +816,7 @@ snit::type omemo_session_probe {
     method clear {} { mocksession::clear [mocksession::last] }
 }
 
-set ::test::omemoclient::wire [tacky_env -capture-emit 1 -taco-args {-transfer host} \
+set ::test::omemoclient::wire [tacky_env -capture-emit 1 -backend-args {-transfer host} \
     -extra-setup {
         package require tacky::mocksession
         mocksession::install

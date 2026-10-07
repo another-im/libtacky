@@ -10,7 +10,7 @@ package require tacky::testhelpers
 
 set acc user@test.example.com
 set upf_env [tacky_env -mock conn -account $acc -capture-emit 1 \
-    -taco-args {-transfer host} -extra-setup {
+    -backend-args {-transfer host} -extra-setup {
         set ::upf_dir [makeDirectory upf]
         set ::upf_res NONE
     } -extra-cleanup {

@@ -4,14 +4,14 @@ What a frame ["module","method",{args},token?] reaches is decided in three
 places, and this module reads all three the way they route:
 
   tacky/wire/wire.tcl                `::tacky::wire::dispatch`: every frame becomes
-                                   `tacky_call ::taco <module> <method> -k v ...`
+                                   `tacky_call ::tacky::backend <module> <method> -k v ...`
   tacky/xmpp/client/client.tcl       tacky_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
                                    `method conn` fans five verbs out over the
                                    accounts and routes the rest; every
                                    other module goes through `delegate method
                                    *` to `_routeToClient`, i.e. to
-                                   `[taco client -acc] <module> <method>`
+                                   `[tacky::backend client -acc] <module> <method>`
   tacky/xmpp/modules/client.tcl
                                    tacky_client: its `mods` list (each a
                                    tacky_<mod> component) plus conn, iq and bus
@@ -59,7 +59,7 @@ ARG_RES = [
     re.compile(r'\$a\(-([A-Za-z][A-Za-z0-9_-]*[A-Za-z0-9_])\)'),
 ]
 FORWARD_RE = re.compile(
-    r'\$(client|self|taco|\w+)\s+([a-z]\w*)(?:\s+([a-z]\w*))?\s+\{\*\}'
+    r'\$(client|self|backend|\w+)\s+([a-z]\w*)(?:\s+([a-z]\w*))?\s+\{\*\}'
     r'(?:\$args|\[(?:dict\s+(?:set|remove|merge|replace)\s+\$?args|array\s+get\s+opts)[^\]]*\])')
 
 # A read of the caller's own -command or -onerror: out of the argument dict
@@ -188,13 +188,13 @@ class TclTree:
 
     def _route(self):
         """-> {wire module: [(scope, TclType)]} in routing order."""
-        taco = self.types['tacky_type']
+        backend = self.types['tacky_type']
         tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
         installs = {}
         for m in INSTALL_RE.finditer(tacky_src):
             installs[m.group(1)] = m.group(2)
         mods = {}
-        for comp, public in taco.components.items():
+        for comp, public in backend.components.items():
             tname = installs.get(comp)
             if public and tname in self.types:
                 mods.setdefault(public, []).append(('process', self.types[tname]))
@@ -207,7 +207,7 @@ class TclTree:
             mods.setdefault(comp, []).append(('account', self.types[tname]))
         # `gateway resolve -acc` is the client's delegate to search.
         self.client_delegates = client.delegates
-        self.tacky_delegates = taco.delegates
+        self.tacky_delegates = backend.delegates
         return mods
 
     def verbs(self):
@@ -253,7 +253,7 @@ class TclTree:
                                     'text': text}
                 out[(mod, verb)] = dict(info, scope=scope, owners=[src.name],
                                         path=self.rel(src.path), delegate=target)
-        # The taco's own fan-out verbs of `conn` (no -acc) answer nothing
+        # The backend's own fan-out verbs of `conn` (no -acc) answer nothing
         # (they return a count, which no -command ever hears); with -acc they
         # reach the connection's own method of the same name.
         tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
@@ -268,7 +268,7 @@ class TclTree:
             out[key] = dict(base, answers=False, scope='both', fanout=True)
         # `_routeToClient`'s own detour: the host's answers to `file
         # <Transfer>` (`file transfer_progress|transfer_done`) carry no -acc and
-        # reach the taco's transfer object as `progress` / `done`.
+        # reach the backend's transfer object as `progress` / `done`.
         m = re.search(r'method _routeToClient \{module method args\} \{(.*?)^    \}', tacky_src, re.S | re.M)
         if m:
             for dm in re.finditer(r'\$module eq "(\w+)" && \$method in \{([^}]*)\}', m.group(1)):

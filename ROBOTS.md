@@ -54,7 +54,7 @@ is `tacky/xmpp/session/` in Tcl over it: stream negotiation, SASL and SASL2,
 Bind 2, FAST, SCRAM with channel binding, stream management with resume,
 CSI, the liveness rules and reconnects, the XML console (the Rust session,
 tacky-xmpp, did this until 2026-10-07). Everything above the session
-(messages, archive, rooms, encryption, calls, files) is taco's Tcl too.
+(messages, archive, rooms, encryption, calls, files) is backend's Tcl too.
 
 **The store.** Each account has its own SQLCipher database (`<jid>.aps`); a
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
@@ -106,7 +106,7 @@ failures for the host for 7 days.
   CSI, liveness, console); its README is the contract with connection.tcl.
 - `tacky/xmpp/*.tcl`: JIDs (RFC 7622), the stanza node (`j`), `xsearch` and
   the XEP-0004 data form dict (`::tacky::forms::*`) -- pure protocol
-  helpers with no client, shared by taco and by `tacky/xmpp/component`.
+  helpers with no client, shared by backend and by `tacky/xmpp/component`.
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
@@ -250,7 +250,7 @@ responders. Nothing of it is in the wire schema -- a component is a Tcl
 package for server-side programs, not a tackyd method, so `schema/tacky.schema.json`
 and `make check-api` know nothing of it, and its README is the whole
 contract. No snit: a handle is a dict in one array, as the session's own
-is, and a component host loads no client to need taco's object system.
+is, and a component host loads no client to need backend's object system.
 Both rigs (Prosody 13.0, ejabberd 26.09) answer an XEP-0199 ping from a
 component to its server domain, so the session's liveness probes a
 component stream under `-ping-interval` exactly like a client one's,
@@ -312,13 +312,13 @@ tree itself, lib/ until then, is tacky/ since the evening of that day (the
 user's ruling: it holds the whole `tacky::` namespace), so the new names
 below are under tacky/; the zipfs image keeps the name lib/ inside the
 archive (embed/tclimage.tcl). The
-old names, each used until that date, and the new: lib/taco/session/
+old names, each used until that date, and the new: lib/backend/session/
 (`tacky::session`) is tacky/xmpp/session/ (`tacky::xmpp::session`, package and
-namespace); lib/taco/ (taco.tcl, redact.tcl, modules/; package `taco`) is
+namespace); lib/backend/ (backend.tcl, redact.tcl, modules/; package `backend`) is
 tacky/xmpp/client/ (client.tcl, redact.tcl; `tacky::xmpp::client`), its modules
 tacky/xmpp/modules/ (tacky/xmpp/client/modules/ until the shared-modules work of
 2026-10-07);
-the package `xmpp` is `tacky::xmpp`; tests/taco/ and tests/tacky_integration/
+the package `xmpp` is `tacky::xmpp`; tests/backend/ and tests/tacky_integration/
 are tests/client/ and tests/integration/. tacky/xmpp/pkgIndex.tcl registers
 `tacky::xmpp` and its three subpackages, since pkgUnknown looks only one
 level below tacky/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,

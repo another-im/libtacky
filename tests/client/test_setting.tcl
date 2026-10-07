@@ -190,9 +190,9 @@ test setting-tls-ca-file-reaches-every-connection {a readable tls_ca_file is han
     {*}$common \
     -body {
         set pem [makeFile "-----BEGIN CERTIFICATE-----\nAAECAwQF\n-----END CERTIFICATE-----\n" corp.pem]
-        set before [dict exists [[info object namespace ::tacky]::taco connOptions] -tls-ca]
+        set before [dict exists [[info object namespace ::tacky]::backend connOptions] -tls-ca]
         tacky setting set -key tls_ca_file -value $pem
-        set after [dict get [[info object namespace ::tacky]::taco connOptions] -tls-ca]
+        set after [dict get [[info object namespace ::tacky]::backend connOptions] -tls-ca]
         removeFile corp.pem
         list $before $after
     } -result [list 0 [list [file join [temporaryDirectory] corp.pem]]]
@@ -203,7 +203,7 @@ test setting-tls-ca-file-that-is-gone-is-left-out {a tls_ca_file that no longer 
         set warned {}
         jlog configure -logproc {apply {{msg} {lappend ::warned $msg}}}
         tacky setting set -key tls_ca_file -value /nonexistent/corp.pem
-        set opts [[info object namespace ::tacky]::taco connOptions]
+        set opts [[info object namespace ::tacky]::backend connOptions]
         jlog configure -logproc {apply {{msg} {}}}
         list [dict exists $opts -tls-ca] [expr {[llength $::warned] > 0}]
     } -result {0 1}
@@ -212,11 +212,11 @@ test setting-tls-ca-file-configures-transfer {the setting reaches the transfer o
     {*}$common \
     -body {
         set pem [makeFile "-----BEGIN CERTIFICATE-----\nAAECAwQF\n-----END CERTIFICATE-----\n" corp.pem]
-        set taco [info object namespace ::tacky]::taco
+        set backend [info object namespace ::tacky]::backend
         tacky setting set -key tls_ca_file -value $pem
-        set set [$taco transfer cget -ca-file]
+        set set [$backend transfer cget -ca-file]
         tacky setting set -key tls_ca_file -value ""
-        set cleared [$taco transfer cget -ca-file]
+        set cleared [$backend transfer cget -ca-file]
         removeFile corp.pem
         list [expr {$set eq $pem}] $cleared
     } -result {1 {}}
@@ -226,8 +226,8 @@ test setting-tls-ca-file-reaches-built-clients {a client built before the settin
     -body {
         set pem [makeFile "-----BEGIN CERTIFICATE-----\nAAECAwQF\n-----END CERTIFICATE-----\n" corp.pem]
         tacky account add -acc user@example.com
-        set taco [info object namespace ::tacky]::taco
-        set client [$taco client user@example.com]
+        set backend [info object namespace ::tacky]::backend
+        set client [$backend client user@example.com]
         set before [$client cget -tls-ca]
         tacky setting set -key tls_ca_file -value $pem
         set after [$client cget -tls-ca]

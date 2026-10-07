@@ -93,7 +93,7 @@ package require tacky::keyring
 package require sqlite3
 
 snit::type tacky_storage {
-    option -taco -default ""
+    option -owner -default ""
     # Path of the installation-wide store, or "" for an ephemeral one.
     option -store-path -default "" -readonly yes
     option -config-dir -default ""
@@ -622,7 +622,7 @@ snit::type tacky_storage {
         # to run it before normal boot proceeds, same as pending-encrypt
         # defers CompleteUnlock at construction time.
         $self Resume
-        $options(-taco) emit storage <Unlocked>
+        $options(-owner) emit storage <Unlocked>
         if {[llength $failed]} {
             error "storage is unlocked, but re-keying failed for: [join $failed {; }]"
         }
@@ -680,12 +680,12 @@ snit::type tacky_storage {
     # `lock`) only has to reconnect what `lock` tore down.
     method Resume {} {
         if {$Booted} {
-            $options(-taco) connect
+            $options(-owner) connect
             return
         }
         if {[$self status] eq "pending-decrypt"} return
         set Booted 1
-        $options(-taco) CompleteUnlock
+        $options(-owner) CompleteUnlock
     }
 
     # Drop the DEK and close the store: every account disconnected first,
@@ -705,12 +705,12 @@ snit::type tacky_storage {
             error "storage is already locked"
         }
         $self CancelTimer
-        $options(-taco) DisconnectAllAccounts
+        $options(-owner) DisconnectAllAccounts
         $self CloseStore
         $self InstallLockedStand-in
         set State locked
         set LockedBy $reason
-        $options(-taco) emit storage <Locked> -reason $reason
+        $options(-owner) emit storage <Locked> -reason $reason
     }
 
     # Destroy the store: the installation-wide database, every per-account
@@ -740,7 +740,7 @@ snit::type tacky_storage {
             error "storage is plaintext"
         }
         $self CancelTimer
-        $options(-taco) DisconnectAllAccounts
+        $options(-owner) DisconnectAllAccounts
         $self CloseStore
         file delete -force -- [$self KeyringPath]
         foreach suffix {"" -wal -shm -journal} {
@@ -761,7 +761,7 @@ snit::type tacky_storage {
         # Reopen at the same path so the backend is usable again rather than
         # needing a restart: what the client finds is a fresh, empty store.
         set State [$self OpenStore]
-        $options(-taco) emit storage <Destroyed>
+        $options(-owner) emit storage <Destroyed>
         return
     }
 
@@ -912,7 +912,7 @@ snit::type tacky_storage {
         }
         set r [tacky_backup export $path $passphrase $files -format $format -passwords $passwords \
             -generator "libtacky/[package present tacky::xmpp::client]" -rawkey [$self rawkey]]
-        $options(-taco) emit storage <Exported> -path $path -format $format \
+        $options(-owner) emit storage <Exported> -path $path -format $format \
             -bytes [dict get $r bytes] -entries [llength [dict get $r entries]] \
             -accounts [dict get $r accounts]
         return $r
@@ -964,7 +964,7 @@ snit::type tacky_storage {
             lappend slots [SecretDict pin [dict get $args -pin]]
         }
         $self CancelTimer
-        $options(-taco) DisconnectAllAccounts
+        $options(-owner) DisconnectAllAccounts
         $self CloseStore
         if {[catch {
             $self Unwrapping passphrase {
@@ -985,7 +985,7 @@ snit::type tacky_storage {
         $self RefreshAutolock
         $self ArmTimer
         $self Resume
-        $options(-taco) emit storage <Imported> -accounts [dict get $r accounts]
+        $options(-owner) emit storage <Imported> -accounts [dict get $r accounts]
         return $r
     }
 
@@ -1023,7 +1023,7 @@ snit::type tacky_storage {
         $self MarkerDelete
         if {$State ne "locked"} {
             set Booted 1
-            $options(-taco) CompleteUnlock
+            $options(-owner) CompleteUnlock
         }
         return
     }
@@ -1057,7 +1057,7 @@ snit::type tacky_storage {
     # or reconnects - no restart needed.
     method FinishMigration {direction secretKind secret newState} {
         $self CancelTimer
-        $options(-taco) DisconnectAllAccounts
+        $options(-owner) DisconnectAllAccounts
         $self Migrate $direction $secretKind $secret
         if {$direction eq "decrypt"} {
             # The plaintext files are live; the keyring that opened the
@@ -1088,7 +1088,7 @@ snit::type tacky_storage {
         # through the staged copy.
         lassign [$self SecretArg $args {passphrase pin}] kind secret
         $self FinishMigration encrypt $kind $secret unlocked
-        $options(-taco) emit storage <Unlocked>
+        $options(-owner) emit storage <Unlocked>
         return
     }
 
@@ -1313,7 +1313,7 @@ snit::type tacky_storage {
         # they are to be kept decrypted; one with a key row is ciphertext
         # already and is left alone, or it would be sealed twice. Decrypting
         # leaves them all as they are, in the now-plaintext store.
-        set keep [expr {[catch {$options(-taco) keepAttachmentsDecrypted} v] ? 0 : $v eq "1"}]
+        set keep [expr {[catch {$options(-owner) keepAttachmentsDecrypted} v] ? 0 : $v eq "1"}]
         # Two accounts holding one url hold one file: it is sealed once, under
         # the url's own key, and every account holding it gets that row
         # (`done`), where sealing it per account under a fresh key each time

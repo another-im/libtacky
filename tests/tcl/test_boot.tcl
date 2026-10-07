@@ -1,9 +1,9 @@
-# taco boots, keeps accounts and settings, and survives a restart -- over the
+# backend boots, keeps accounts and settings, and survives a restart -- over the
 # tree's own sqlite3 package (tacky::storage, LOCALSTORE.md), under Tcl 9. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_boot.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, keyring, omemo, rtc, rtcma);
-# taco needs the first three to load.
+# backend needs the first three to load.
 lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build ext *]]
 package require tacky::xmpp::client
@@ -19,7 +19,7 @@ set fails 0
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
 }
-set dir [file join /tmp taco-boot-[pid]]
+set dir [file join /tmp backend-boot-[pid]]
 file mkdir $dir
 if {[catch {tacky_type create ::t -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
     puts "BOOT FAILED: [string range $e 0 400]"
@@ -65,7 +65,7 @@ t2 destroy
 # An encrypted store must refuse to open without its passphrase, and must not
 # be mistaken for a corrupt one -- that distinction is why a wrong key has its
 # own error code all the way from SQLCipher to Tcl.
-set encdir [file join /tmp taco-boot-enc-[pid]]
+set encdir [file join /tmp backend-boot-enc-[pid]]
 file mkdir $encdir
 set st [tacky_store ${encdir}::s -path [file join $encdir a.db] -passphrase "right"]
 $st commit [list [::tacky::storage::op_app_put setting k v]]
@@ -80,14 +80,14 @@ file delete -force $encdir
 
 # A component host loads tacky::xmpp::component with no client: in a fresh
 # interpreter with only tacky/ and the extensions added to its own auto_path,
-# the package and the session load, and neither taco nor snit comes with them.
+# the package and the session load, and neither backend nor snit comes with them.
 set child [interp create]
 $child eval [list lappend auto_path [file join $root tacky] \
     {*}[glob -nocomplain -type d [file join $root _build ext *]]]
 set rc [catch {$child eval {package require tacky::xmpp::component}} e]
 check "tacky::xmpp::component loads alone ($e)" {$rc == 0 && $e eq "0.1"}
 check "the session came with it" {![catch {$child eval {package present tacky::xmpp::session}}]}
-check "taco did not" {[catch {$child eval {package present tacky::xmpp::client}}]}
+check "backend did not" {[catch {$child eval {package present tacky::xmpp::client}}]}
 check "nor snit" {[catch {$child eval {package present snit}}]}
 check "a component can be made there" {![catch {$child eval {
     tacky::xmpp::component destroy [tacky::xmpp::component new -domain c.example.test -secret s -host 127.0.0.1 -command list]

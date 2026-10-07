@@ -43,9 +43,9 @@ snit::type calls_omemo_probe {
 mockrtc::install
 
 set ::test::callsomemo::env [tacky_env -mock conn -capture-emit 1 \
-    -taco-client {-host capulet.lit -port 5222
+    -backend-client {-host capulet.lit -port 5222
                   -username juliet -password pass -resource balcony
-                  -taco ::tacky} \
+                  -owner ::tacky} \
     -extra-setup {
         mockrtc::reset
         omemo_fake_server create srv

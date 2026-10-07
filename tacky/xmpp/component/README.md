@@ -514,7 +514,7 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
 5. **Forms go out through `::tacky::forms::offer`** (serialize is the
    client's submit writer).
 6. **No snit, Tcl over the session.** A handle is a dict in one array, as the
-   session's is; nothing here needs taco's object system, and a component
+   session's is; nothing here needs backend's object system, and a component
    host loads no client.
 7. **The root's disco answer is conformant without the host's help.**
    XEP-0030 3.1 asks every entity for at least one identity, and section 8

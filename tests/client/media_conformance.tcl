@@ -58,7 +58,7 @@ proc mediaconform::run {backend args} {
         return [list "backend $backend is not registered"]
     }
     # A run takes the process-global backend over, so put back whatever was
-    # open: in a full suite a taco elsewhere has one, and it must survive.
+    # open: in a full suite a backend elsewhere has one, and it must survive.
     set was [::tacky::media backend]
     if {[catch {::tacky::media open $backend {*}[dict get $opts -open]} err]} {
         Restore $was

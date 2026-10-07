@@ -21,7 +21,7 @@
 package require tacky::media
 
 snit::type tacky_video {
-    option -taco -default ""
+    option -owner -default ""
 
     # Where a synchronous backend's camera list lands, see enumerate_cameras.
     variable Enumerated {}
@@ -55,20 +55,20 @@ snit::type tacky_video {
     }
 
     tackymethod get_preferred_camera {args} {
-        return [$options(-taco) setting get -key video_camera]
+        return [$options(-owner) setting get -key video_camera]
     }
 
     tackymethod set_preferred_camera {args} {
         array set opts {-id ""}
         array set opts $args
-        $options(-taco) setting set -key video_camera -value $opts(-id)
-        foreach jid [$options(-taco) account list] {
-            set client [$options(-taco) account live_client -acc $jid]
+        $options(-owner) setting set -key video_camera -value $opts(-id)
+        foreach jid [$options(-owner) account list] {
+            set client [$options(-owner) account live_client -acc $jid]
             if {$client eq ""} continue
             $client calls apply_preferred_camera -id $opts(-id)
             $client groupcall apply_preferred_camera -id $opts(-id)
         }
-        $options(-taco) emit video <PreferredCamera> -id $opts(-id)
+        $options(-owner) emit video <PreferredCamera> -id $opts(-id)
         return
     }
 }

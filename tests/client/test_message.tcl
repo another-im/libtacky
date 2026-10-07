@@ -4655,7 +4655,7 @@ test message-autoreceipt-disabled \
     {*}$msg_common \
     -body {
         msg_contact alice@example.com
-        [$::_client cget -taco] setting set -key send_chat_markers -value 0
+        [$::_client cget -owner] setting set -key send_chat_markers -value 0
         $::_client conn feed [j message -type chat -id m4 -from alice@example.com/phone {
             j body -body hi
             j request -ns urn:xmpp:receipts
@@ -4874,7 +4874,7 @@ test message-markdisplayed-disabled \
     {send_chat_markers=0 suppresses the displayed marker} \
     {*}$msg_common \
     -body {
-        [$::_client cget -taco] setting set -key send_chat_markers -value 0
+        [$::_client cget -owner] setting set -key send_chat_markers -value 0
         msg_store [list [msg_msg timestamp 7000000 origin_id oid7]]
         tacky message mark_displayed -acc $acc \
             -chat alice@example.com -timestamp 7000000
@@ -5909,7 +5909,7 @@ test message-chatstate-out-not-in-rooms {chat_state says nothing to a room we ar
 test message-chatstate-out-setting {send_chat_states=0 suppresses it} \
     {*}$msg_common \
     -body {
-        [$::_client cget -taco] setting set -key send_chat_states -value 0
+        [$::_client cget -owner] setting set -key send_chat_states -value 0
         set before [llength [$::_client conn get_written]]
         tacky message chat_state -acc $acc -chat alice@example.com -state composing
         expr {[llength [$::_client conn get_written]] - $before}
@@ -5997,7 +5997,7 @@ test message-mds-published-when-markers-are-off \
     {*}$msg_common \
     -body {
         msg_contact alice@example.com
-        [$::_client cget -taco] setting set -key send_chat_markers -value 0
+        [$::_client cget -owner] setting set -key send_chat_markers -value 0
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1 raw_xml $::msg_markable_xml]]
         tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5100000
         list [llength [mds_publishes]] [msg_written_marker_count displayed urn:xmpp:chat-markers:0]
