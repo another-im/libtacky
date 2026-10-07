@@ -405,7 +405,8 @@ proc ::tacky::session::sasl::Note {S mech cbtype sasl2} {
 
 # -- the start ---------------------------------------------------------------
 
-# The pre-authentication FEATURES: SASL2 when offered, else RFC 6120 SASL. 0
+# The pre-authentication FEATURES: SASL2 when offered, else RFC 6120 SASL
+# (`phase sasl`, the host's `authenticating`, once a mechanism is chosen). 0
 # when they offer neither, for the caller to hand them over (bare mode) or
 # end the stream (a client that cannot authenticate is not given a session).
 proc ::tacky::session::sasl::Begin {S features} {
@@ -419,13 +420,11 @@ proc ::tacky::session::sasl::Begin {S features} {
     set cbtypes [CbTypes $features]
     Put $S cbtypes $cbtypes
     if {$offer ne ""} {
-        stream::Phase $S sasl
         Start2 $S $offer 1
         return 1
     }
     set mechs [Child $features mechanisms $NS_SASL]
     if {$mechs eq ""} { return 0 }
-    stream::Phase $S sasl
     Start $S [Offered $mechs mechanism $NS_SASL 0]
     return 1
 }
@@ -439,6 +438,9 @@ proc ::tacky::session::sasl::Start {S offered} {
         Fail $S $pick
         return
     }
+    # Authenticating from the moment a mechanism is chosen: a refusal by the
+    # policy says no such state, as in the Rust session.
+    stream::Phase $S sasl
     set initial [Initial $S $pick]
     Begun $S $pick
     Note $S [dict get $pick mech] [dict get $pick cbtype] 0
@@ -477,6 +479,7 @@ proc ::tacky::session::sasl::Start2 {S offer allowToken} {
             Fail $S $pick
             return
         }
+        stream::Phase $S sasl
         set initial [Initial $S $pick]
         Begun $S $pick
         Note $S OAUTHBEARER "" 1
@@ -518,6 +521,7 @@ proc ::tacky::session::sasl::Start2 {S offer allowToken} {
         }
         set initial [Initial $S $pick]
     }
+    stream::Phase $S sasl
     Begun $S $pick
     set name [dict get $pick mech]
 

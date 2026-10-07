@@ -1127,3 +1127,17 @@ test ssdp-hash-over-the-names-as-written {RFC 6120 mechanism names go into XEP-0
     el [challenge $a $NS_SASL 4096 ",h=$h"]
     list [attr $a mechanism] [shape [out]] [types]
 } -result {SCRAM-SHA-256 response {}}
+
+test policy-refusal-says-no-authenticating {a policy refusal ends the sign-in with no `authenticating` state before it, on both paths; a mechanism chosen does say it (the Rust session set it from the stream's state, which a refusal never reached). sasl::Begin is called on the features directly, its own part of the change} -body {
+    set out {}
+    foreach f [list [mechs PLAIN] [sasl2 0 "" PLAIN] [mechs SCRAM-SHA-256]] {
+        arig::new
+        arig::open {encrypted 0 tls_version ""}
+        events
+        ::tacky::session::sasl::Begin $::arig::S [mockstream::Parse "<stream:features>$f</stream:features>"]
+        set ev [events]
+        lappend out [lmap e [lsearch -all -inline -index 1 $ev state] {dict get $e state}] \
+            [llength [of $ev auth_error]]
+    }
+    set out
+} -result {disconnected 1 disconnected 1 authenticating 0}
