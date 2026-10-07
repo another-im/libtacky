@@ -219,6 +219,74 @@ exists:
 The ensemble's `disco` and `adhoc` subcommands exist only when those files
 are loaded.
 
+What adhoc.tcl calls on disco.tcl, to put its commands node and each
+command's own node on disco without disco.tcl knowing what a command is:
+
+    disco::AddIdentity H NODE CATEGORY TYPE ?-name N? ?-lang L?
+    disco::RemoveIdentity H NODE CATEGORY TYPE
+                                       drops every identity of NODE matching
+                                       CATEGORY and TYPE (adhoc.tcl never
+                                       registers two alike on one node)
+    disco::AddFeature H NODE VAR
+    disco::RemoveFeature H NODE VAR
+    disco::SetItems H NODE LIST|CMD|"" as `items` below; "" clears NODE's
+                                       items (the same as never having set
+                                       any)
+
+Additive and removable, unlike the public ensemble's `identity`/`feature`
+(append-only) and `forget` (drops a whole node's identities, features, forms
+and items together): these change one identity, one feature or the items of
+one node at a time, leaving whatever else lives there (a host's own
+registrations, another command's node) alone. A node these build is not a
+different kind of node -- disco.tcl's table does not know who registered
+what -- so "http://jabber.org/protocol/commands" (or one command's node)
+answers disco#info and disco#items exactly as a node the host built through
+`tacky::xmpp::component disco H identity|feature|items` would. Remove*
+leaves a node that ends up with no identity, feature, form or items
+registration at all out of the table entirely, the same as `forget`: the
+next request for it is item-not-found again, as if it had never been
+registered. The root ("", the component's own JID with no node) is kept in
+the table like any node: removing adhoc.tcl's identity and feature from it
+leaves whatever the host registered there on its own (and its answer always
+carries the root defaults below).
+
+## Service discovery (XEP-0030)
+
+    tacky::xmpp::component disco H identity CATEGORY TYPE ?-name N? ?-lang L? ?-node NODE?
+    tacky::xmpp::component disco H feature VAR ?VAR ..? ?-node NODE?
+    tacky::xmpp::component disco H form FORMDICT ?-node NODE?     XEP-0128
+    tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
+    tacky::xmpp::component disco H entity CMD
+    tacky::xmpp::component disco H forget ?-node NODE?
+
+- disco#info answers a node's identities sorted by category, type, lang and
+  name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
+  its features sorted and unique, and each form through
+  `::tacky::forms::offer` as a result form. A node nobody registered is
+  item-not-found; disco#items on the root with nothing registered is an
+  empty list.
+- **The root** (D with no node) always lists the features
+  `http://jabber.org/protocol/disco#info` and `disco#items`, and while no
+  identity is registered there it carries `category component type
+  generic`, named by new's `-name` (no name attribute without one). Any
+  identity registered on the root replaces that default. Other nodes and
+  the entity callback's answers get neither.
+- `items`: LIST is `{{jid J ?name N? ?node X?} ..}`: empty, or every element
+  a dict whose keys are among jid, name and node, with a non-empty jid.
+  Anything else is CMD, a command prefix called `{*}CMD H FROM NODE -> LIST`
+  (FROM the prepared bare JID), which may `fail`. The shape test is a
+  security rule: a LIST misread as a prefix would be run with the
+  requester's data as arguments.
+- `entity`: a disco request to anything but D itself (user@D, D/res) goes to
+  `{*}CMD H info|items TO NODE FROM`; for info it returns a dict
+  `{identities {..} features {..} forms {..}}` in which any key may be left
+  out (empty), and an identity's name and lang too; for items a LIST. It may
+  `fail`. Without an entity callback those requests are item-not-found.
+- The disco#info and disco#items routes are installed when the handle is
+  made (`new` calls `disco::EnsureRoutes` when disco.tcl is loaded): every
+  entity answers disco#info, so a component whose host registers nothing
+  answers with the default identity and the two disco features.
+
 ## Decisions (2026-10-07)
 
 1. **Keepalive: an XEP-0199 ping to the server domain.** Both rigs were
@@ -250,3 +318,10 @@ are loaded.
 6. **No snit, Tcl over the session.** A handle is a dict in one array, as the
    session's is; nothing here needs taco's object system, and a component
    host loads no client.
+7. **The root's disco answer is conformant without the host's help.**
+   XEP-0030 3.1 asks every entity for at least one identity, and section 8
+   for the disco#info feature (and disco#items when it answers items, which
+   the root always does). So disco#info on D always lists both disco
+   features and, until the host registers an identity there, carries
+   `component generic` named by `-name`. Nodes and the entity callback's
+   answers are the host's (or adhoc.tcl's) as given.

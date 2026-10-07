@@ -166,6 +166,11 @@ proc ::tacky::xmpp::component::api::New {args} {
         state disconnected ready 0 ever_ready 0 fatal 0 \
         pending {} routes {} handlers {} timers {} tseq 0 \
         events {} deliver "" current {}]
+    # Every entity answers disco#info (XEP-0030), so the responder's routes
+    # are there from the start, before any disco call of the host's.
+    if {[info commands ::tacky::xmpp::component::disco::EnsureRoutes] ne ""} {
+        ::tacky::xmpp::component::disco::EnsureRoutes $H
+    }
     return $H
 }
 
