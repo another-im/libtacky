@@ -263,6 +263,31 @@ fn a_walk_whose_targets_all_refuse_is_closed_refused_even_after_host_meta() {
     assert_eq!(code, ClosedCode::Refused, "{reason}");
 }
 
+/// TACKY_STREAM_CLOSED_REFUSED is "every candidate refused us": a walk
+/// whose first target timed out and whose last refused is not that, and a
+/// host keying its retry on the code must not back off as if the domain
+/// were down. Nor is a last target that does not resolve CLOSED resolve,
+/// "no address for the domain", when the first one did.
+#[test]
+fn a_walk_with_one_refusal_among_timeouts_is_not_closed_refused() {
+    for (last, not) in [(record("127.0.0.1", closed_port(), false), ClosedCode::Refused), (record("no-such-host.invalid", 5222, false), ClosedCode::Resolve)] {
+        let (l, port) = listener();
+        let _server = stall_one(l);
+        let mut first = record("127.0.0.1", port, false);
+        first.priority = 0;
+        let mut last = last;
+        last.priority = 5;
+        let mut cfg = Config::new("localhost", Endpoint::Srv, TlsPolicy::Required);
+        cfg.step_timeout = Duration::from_millis(300);
+        cfg.srv_lookup = Some(srv(vec![first, last]));
+        let mut s = Stream::new(None);
+        s.connect(cfg).unwrap();
+        let (code, reason) = closed(&mut s);
+        assert_ne!(code, not, "{reason}");
+        assert_eq!(code, ClosedCode::Io, "{reason}");
+    }
+}
+
 /// A scripted pre-TLS server, answering the client's preamble header with
 /// `reply`.
 fn preamble_server(reply: &'static str, then: &'static str) -> u16 {

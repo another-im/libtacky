@@ -282,9 +282,14 @@ typedef void (*tacky_stream_wake_fn)(void *ud);
 #define TACKY_STREAM_CLOSED_CERT    3   /* the certificate was refused; a
                                          * CERT event came first */
 #define TACKY_STREAM_CLOSED_TIMEOUT 4   /* a step outlived its timeout */
-#define TACKY_STREAM_CLOSED_RESOLVE 5   /* no address for the domain */
+#define TACKY_STREAM_CLOSED_RESOLVE 5   /* no address for the domain:
+                                         * no candidate resolved */
 #define TACKY_STREAM_CLOSED_EOF     6   /* the server ended the connection */
-#define TACKY_STREAM_CLOSED_REFUSED 7   /* every candidate refused us */
+#define TACKY_STREAM_CLOSED_REFUSED 7   /* every candidate refused us. A
+                                         * walk whose candidates failed in
+                                         * different ways ends with the
+                                         * last one's code, io in place of
+                                         * refused or resolve */
 
 /* Channel bindings (tacky_stream_binding's `type`). */
 #define TACKY_STREAM_CB_EXPORTER       1   /* tls-exporter, RFC 9266 (TLS 1.3) */
@@ -332,12 +337,17 @@ typedef struct {
                                              * never an exception: what it
                                              * names is dialled verified for
                                              * its own host */
-    uint32_t step_timeout_ms;               /* each connect step: a TCP
-                                             * connect (per address), a
-                                             * WebSocket's handshake, the
+    uint32_t step_timeout_ms;               /* each connect step as a
+                                             * whole: resolving a host and
+                                             * connecting to it (all its
+                                             * addresses together, each
+                                             * started 250 ms after the one
+                                             * before, RFC 8305), the
                                              * STARTTLS preamble, a TLS
+                                             * handshake, a WebSocket's
                                              * handshake; 0 the default
-                                             * (10 s) */
+                                             * (10 s). The SRV lookup has
+                                             * its own 0.5 s per name. */
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */

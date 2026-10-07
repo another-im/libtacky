@@ -53,8 +53,8 @@ use super::common::{escape, header_event, header_text, nc};
 /// Unparsed input the queue holds before the thread stops reading.
 pub const INPUT_CAP: usize = 1 << 20;
 
-/// The default of each connect step: a TCP connect, the preamble, a
-/// handshake (`transport::CONNECT_TIMEOUT`).
+/// The default of each connect step, each bounded as a whole: a name and
+/// its addresses, the preamble, a handshake (`transport::CONNECT_TIMEOUT`).
 pub const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 const NS_TLS: &str = "urn:ietf:params:xml:ns:xmpp-tls";
@@ -796,8 +796,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
         Endpoint::WebSocket { url } => vec![Candidate::WebSocket { url: url.clone() }],
     };
     let source = if srv { "srv" } else { "manual" };
-    let mut last: Option<Fail> = None;
-    let mut all_refused = true;
+    let mut walk = Walk::default();
     for c in &candidates {
         if ctx.cut() {
             return Err(Fail::new(ClosedCode::Eof, "closed by the host"));
@@ -814,8 +813,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
                     // target: the walk ends here (runner.rs's rule).
                     return Err(f);
                 }
-                all_refused &= f.code == ClosedCode::Refused;
-                last = Some(f);
+                walk.failed(f);
             }
         }
     }
@@ -835,17 +833,51 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
                         return Ok(Dialled { t, source: "host-meta", clear });
                     }
                     Err(f) if f.code == ClosedCode::Cert => return Err(f),
-                    Err(f) => ctx.log(LogLevel::Warn, format!("{c}: {}", f.reason)),
+                    Err(f) => {
+                        ctx.log(LogLevel::Warn, format!("{c}: {}", f.reason));
+                        walk.failed(f);
+                    }
                 }
             }
             Err(e) => ctx.log(LogLevel::Debug, format!("XEP-0156: {e}")),
         }
     }
-    let mut f = last.unwrap_or_else(|| Fail::new(ClosedCode::Io, format!("{domain}: nothing to dial")));
-    if all_refused {
-        f.code = ClosedCode::Refused;
+    Err(walk.end(domain))
+}
+
+/// What the candidates of a walk said, for the CLOSED that ends it: the
+/// last failure's words, and a code that is the walk's, not the last
+/// candidate's. REFUSED is "every candidate refused us" and RESOLVE "no
+/// address for the domain" (tacky_stream.h): a walk whose first target
+/// timed out and whose last refused, or did not resolve, is neither, and
+/// a host keying its retry on the code (back off on refused, give up on
+/// resolve) must not act on one target's failure.
+#[derive(Default)]
+struct Walk {
+    last: Option<Fail>,
+    tried: usize,
+    refused: usize,
+    unresolved: usize,
+}
+
+impl Walk {
+    fn failed(&mut self, f: Fail) {
+        self.tried += 1;
+        self.refused += usize::from(f.code == ClosedCode::Refused);
+        self.unresolved += usize::from(f.code == ClosedCode::Resolve);
+        self.last = Some(f);
     }
-    Err(f)
+
+    fn end(self, domain: &str) -> Fail {
+        let Some(mut f) = self.last else { return Fail::new(ClosedCode::Io, format!("{domain}: nothing to dial")) };
+        f.code = match f.code {
+            _ if self.refused == self.tried => ClosedCode::Refused,
+            _ if self.unresolved == self.tried => ClosedCode::Resolve,
+            ClosedCode::Refused | ClosedCode::Resolve => ClosedCode::Io,
+            code => code,
+        };
+        f
+    }
 }
 
 /// One candidate: connect, and secure it as the policy says.

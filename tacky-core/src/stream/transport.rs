@@ -357,35 +357,68 @@ fn wrap_tls(
     Ok(Box::new(StreamOwned::new(conn, tcp)))
 }
 
-/// How long one TCP connect attempt may take before the next address is tried.
+/// How long one connect step may take: resolving a name and connecting to
+/// it, all its addresses together, by default.
 ///
 /// Without a bound, a host whose firewall drops SYNs silently holds the dial
 /// for the kernel's own timeout, which is minutes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Resolve and dial, trying every address the name resolves to,
-/// `per_attempt` each (the connection's step timeout, [`CONNECT_TIMEOUT`] by default), giving up
-/// between addresses once `stop` says so. `trace` hears what was resolved
-/// and which addresses failed, one line each.
+/// RFC 8305 §5's "Connection Attempt Delay": the head start one address's
+/// connect has over the next one's. A failure before it starts the next at
+/// once.
+pub const ATTEMPT_DELAY: Duration = Duration::from_millis(250);
+
+/// Resolve and dial within `step` (the connection's step timeout,
+/// [`CONNECT_TIMEOUT`] by default): the name's resolution and then every
+/// address it resolves to, RFC 8305's way ([`dial_addresses`]), giving up
+/// once `stop` says so. `trace` hears what was resolved and which
+/// addresses failed, one line each.
 fn dial_bounded(
     host: &str,
     port: u16,
-    per_attempt: Duration,
+    step: Duration,
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
-    let addrs = resolve(host, port, trace)?;
-    try_each(host, port, &addrs, per_attempt, stop, trace)
+    let deadline = std::time::Instant::now() + step;
+    let addrs = resolve(host, port, step, trace)?;
+    let left = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
+    try_each(host, port, &addrs, left, stop, trace)
 }
 
-fn resolve(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
-    let addrs: Vec<_> = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| Error::Io(Kind::Resolve, format!("resolving {host}: {e}")))?
-        .collect();
+/// The addresses of `host`, the families interleaved (RFC 8305 §4: the
+/// first address's family first, then the other, and so on), within
+/// `within`: getaddrinfo blocks for as long as the system's resolver
+/// likes, so it runs on a thread of its own and is given up on (left to
+/// finish by itself) at the bound. An address literal needs no thread.
+fn resolve(host: &str, port: u16, within: Duration, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
+    let found = if host.parse::<std::net::IpAddr>().is_ok() {
+        (host, port).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
+    } else {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let name = host.to_owned();
+        std::thread::Builder::new()
+            .name("tacky-resolve".into())
+            .spawn(move || {
+                let _ = tx.send((name.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>));
+            })
+            .map_err(|e| Error::io(format!("resolving {host}: {e}")))?;
+        match rx.recv_timeout(within) {
+            Ok(r) => r,
+            Err(_) => {
+                return Err(Error::Io(Kind::TimedOut, format!(
+                    "resolving {host}: no answer within {}s",
+                    within.as_secs_f32()
+                )));
+            }
+        }
+    };
+    let addrs = found.map_err(|e| Error::Io(Kind::Resolve, format!("resolving {host}: {e}")))?;
     if addrs.is_empty() {
         return Err(Error::Io(Kind::Resolve, format!("{host} resolved to no addresses")));
     }
+    let addrs = interleave(addrs);
     trace(format!(
         "{host}:{port} resolves to {}",
         addrs.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")
@@ -393,35 +426,123 @@ fn resolve(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<Vec<std::net
     Ok(addrs)
 }
 
-/// One connect attempt per address, `per_attempt` each, stopping at the
-/// first that succeeds.
+/// RFC 8305 §4's order: the first address's family, then the other, one of
+/// each in turn, each family in the order the resolver gave it.
+fn interleave(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAddr> {
+    let Some(first) = addrs.first().map(std::net::SocketAddr::is_ipv6) else { return addrs };
+    let (mut lead, mut other): (std::collections::VecDeque<_>, std::collections::VecDeque<_>) =
+        addrs.into_iter().partition(|a| a.is_ipv6() == first);
+    let mut out = Vec::with_capacity(lead.len() + other.len());
+    loop {
+        match (lead.pop_front(), other.pop_front()) {
+            (None, None) => return out,
+            (a, b) => out.extend(a.into_iter().chain(b)),
+        }
+    }
+}
+
+/// [`try_each`], for a test that names its addresses.
+#[doc(hidden)]
+pub fn dial_addresses(
+    host: &str,
+    port: u16,
+    addrs: &[std::net::SocketAddr],
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    try_each(host, port, addrs, step, stop, trace)
+}
+
+/// Connect to the first of `addrs` that answers, within `step` for all of
+/// them: RFC 8305's staggered attempts, each address's connect started
+/// [`ATTEMPT_DELAY`] after the one before (or as soon as that one failed),
+/// each on a thread of its own, the first to connect winning and the rest
+/// left to end by themselves (a socket that connects after the winner is
+/// closed). It was one address after another, the whole step each, so a
+/// broken IPv6 route cost every AAAA address ten seconds before the first
+/// IPv4 attempt. `stop` is asked between the waits.
 fn try_each(
     host: &str,
     port: u16,
     addrs: &[std::net::SocketAddr],
-    per_attempt: Duration,
+    step: Duration,
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
-    let mut last = None;
-    for addr in addrs {
+    use std::time::Instant;
+    type Outcome = (std::net::SocketAddr, Duration, std::io::Result<TcpStream>);
+    let deadline = Instant::now() + step;
+    let (tx, rx) = std::sync::mpsc::channel::<Outcome>();
+    let mut next = 0usize;
+    let mut next_at = Instant::now();
+    let mut pending = 0usize;
+    let mut last: Option<std::io::Error> = None;
+    let mut all_refused = true;
+    loop {
         if stop() {
             return Err(Error::io(format!("connecting to {host}:{port}: given up")));
         }
-        let t0 = std::time::Instant::now();
-        match TcpStream::connect_timeout(addr, per_attempt) {
-            Ok(s) => {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        if let Some(&addr) = addrs.get(next) {
+            if now >= next_at || pending == 0 {
+                next += 1;
+                next_at = now + ATTEMPT_DELAY;
+                let left = deadline - now;
+                let tx = tx.clone();
+                let spawned = std::thread::Builder::new().name("tacky-dial".into()).spawn(move || {
+                    let t0 = Instant::now();
+                    let r = TcpStream::connect_timeout(&addr, left);
+                    let _ = tx.send((addr, t0.elapsed(), r));
+                });
+                match spawned {
+                    Ok(_) => pending += 1,
+                    Err(e) => {
+                        trace(format!("tcp {addr}: {e}"));
+                        all_refused = false;
+                        last = Some(e);
+                    }
+                }
+                continue;
+            }
+        } else if pending == 0 {
+            break;
+        }
+        let until = if next < addrs.len() { next_at.min(deadline) } else { deadline };
+        let wait = until.saturating_duration_since(now).min(Duration::from_millis(100));
+        match rx.recv_timeout(wait) {
+            Ok((addr, took, Ok(s))) => {
                 let _ = s.set_nodelay(true);
-                trace(format!("tcp {addr}: connected in {}ms", t0.elapsed().as_millis()));
+                trace(format!("tcp {addr}: connected in {}ms", took.as_millis()));
                 return Ok(s);
             }
-            Err(e) => {
-                trace(format!("tcp {addr}: {e} after {}ms", t0.elapsed().as_millis()));
+            Ok((addr, took, Err(e))) => {
+                trace(format!("tcp {addr}: {e} after {}ms", took.as_millis()));
+                pending -= 1;
+                all_refused &= e.kind() == std::io::ErrorKind::ConnectionRefused;
                 last = Some(e);
+                // The next address need not wait out the head start.
+                next_at = Instant::now();
             }
+            Err(_) => {}
         }
     }
-    let kind = last.as_ref().map_or(Kind::Io, kind_of);
+    if pending > 0 || last.is_none() {
+        return Err(Error::Io(Kind::TimedOut, format!(
+            "connecting to {host}:{port}: no answer within {}s",
+            step.as_secs_f32()
+        )));
+    }
+    // Refused only when every address refused: one refusal among
+    // failures of another kind is not the host refusing us.
+    let kind = match last.as_ref().map(kind_of) {
+        _ if all_refused => Kind::Refused,
+        Some(Kind::Refused) | None => Kind::Io,
+        Some(k) => k,
+    };
     let e = last.map(|e| e.to_string()).unwrap_or_default();
     Err(Error::Io(kind, format!("connecting to {host}:{port}: {e}")))
 }
@@ -457,7 +578,7 @@ pub fn discover_websocket_at(
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
     let trust = trust.for_host_meta();
-    let addrs = resolve(host, port, trace)?;
+    let addrs = resolve(host, port, HOST_META_TIMEOUT, trace)?;
     let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
@@ -568,10 +689,10 @@ impl Transport {
     }
 
     /// [`Transport::connect_with`] with `step` in place of
-    /// [`CONNECT_TIMEOUT`] (each TCP connect, each read and write of a
-    /// WebSocket's handshake), and `stop` asked between the addresses a
-    /// name resolves to, so a driver that gave up on the dial is not held
-    /// for the rest of them (the stream core's).
+    /// [`CONNECT_TIMEOUT`] (resolving and connecting as a whole, and a
+    /// WebSocket's handshake as a whole), and `stop` asked while the
+    /// addresses a name resolves to are tried, so a driver that gave up on
+    /// the dial is not held for the rest of them (the stream core's).
     pub fn connect_bounded(
         endpoint: &Candidate,
         domain: &str,

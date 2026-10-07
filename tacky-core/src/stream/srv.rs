@@ -26,11 +26,15 @@
 //! names it with a host and port and never gets here; that is also the way
 //! round a broken or lying SRV set.
 //!
-//! One thing is not fallen back from: a single record whose target is `.`.
-//! RFC 2782 defines that as "the service is decidedly not available at this
-//! domain", and RFC 6120 says a client MUST abort on it, so [`candidates`]
-//! answers an empty list and the connection reports the domain as offering no
-//! service instead of knocking on a port the domain said is closed.
+//! One thing is not fallen back from: an `_xmpp-client` answer whose only
+//! target is `.`. RFC 2782 defines that as "the service is decidedly not
+//! available at this domain", and RFC 6120 says a client MUST abort on it,
+//! so [`candidates`] answers an empty list (unless `_xmpps-client` names a
+//! target of its own) and the connection reports the domain as offering no
+//! service instead of knocking on a port the domain said is closed. The
+//! same `.` under `_xmpps-client` is XEP-0368's way of saying "no direct
+//! TLS here" and withdraws only that: judged per name, it contributes
+//! nothing and the rest of the rules apply.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -118,35 +122,40 @@ pub fn order(mut records: Vec<SrvRecord>, random: &mut impl FnMut(u32) -> u32) -
 /// records up. `lookup` takes a name and answers its records or why not;
 /// an error or an empty answer for a name simply contributes nothing.
 ///
-/// * No records from either name (including both lookups failing): the
-///   fallback, the domain itself on 5222 with STARTTLS.
-/// * Records: their targets, each as a [`Candidate::DirectTls`] or
+/// * Usable records (a real target and a port other than 0) from either
+///   name: their targets, each as a [`Candidate::DirectTls`] or
 ///   [`Candidate::StartTls`] according to which name answered it.
-/// * Only `.` targets: an empty list -- the domain offers no service.
+/// * None, and `_xmpp-client` answered `.` alone: an empty list -- the
+///   domain offers no service.
+/// * None otherwise (no records, both lookups failing, `.` under
+///   `_xmpps-client` alone, records on port 0): the fallback, the domain
+///   itself on 5222 with STARTTLS.
 pub fn candidates(
     domain: &str,
     lookup: &mut impl FnMut(&str) -> Result<Vec<SrvRecord>, String>,
     random: &mut impl FnMut(u32) -> u32,
 ) -> Vec<Candidate> {
     let mut records = Vec::new();
+    let mut no_service = false;
     for (name, direct_tls) in names(domain) {
         if let Ok(mut found) = lookup(&name) {
+            // A "." is judged per name: under _xmpp-client the domain
+            // offers no XMPP, under _xmpps-client only no direct TLS.
+            let dot = !found.is_empty() && found.iter().all(|r| r.target == ".");
+            if dot && !direct_tls {
+                no_service = true;
+            }
             for r in &mut found {
                 r.direct_tls = direct_tls;
             }
-            records.append(&mut found);
+            records.extend(found.into_iter().filter(|r| r.target != "." && r.port != 0));
         }
     }
     if records.is_empty() {
-        return vec![fallback(domain)];
-    }
-    let refused = records.iter().all(|r| r.target == ".");
-    if refused {
-        return Vec::new();
+        return if no_service { Vec::new() } else { vec![fallback(domain)] };
     }
     order(records, random)
         .into_iter()
-        .filter(|r| r.target != ".")
         .map(|r| {
             let host = r.target.trim_end_matches('.').to_owned();
             if r.direct_tls {
@@ -206,7 +215,9 @@ fn resolve_from(domain: &str, conf: ResolveResult<ResolverConf>) -> Vec<Candidat
                 priority: srv.priority(),
                 weight: srv.weight(),
                 port: srv.port(),
-                target: srv.target().to_utf8(),
+                // As the system resolver will look it up: an IDN target
+                // stays punycode.
+                target: srv.target().to_ascii(),
                 direct_tls: false,
             })
             .collect())
@@ -362,6 +373,49 @@ mod tests {
             targets(&candidates("example.com", &mut mixed, &mut zero)),
             ["starttls xmpp.example.com:5222"]
         );
+    }
+
+    /// XEP-0368's own convention: `_xmpps-client` "." says only "no direct
+    /// TLS here". Beside an `_xmpp-client` that answers nothing (or fails)
+    /// that is no verdict on the domain, which falls back to itself on
+    /// 5222 as RFC 6120 §3.2.1 says; it was judged over the merged set and
+    /// aborted the dial. A "." under `_xmpp-client` with no usable direct
+    /// TLS record still aborts, and with one the direct TLS target is dialled.
+    #[test]
+    fn a_dot_under_xmpps_alone_still_falls_back_to_the_domain() {
+        let mut zero = |_bound: u32| 0;
+        for other in [Ok(Vec::new()), Err("NXDOMAIN".to_owned())] {
+            let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
+                if name.starts_with("_xmpps-") { Ok(vec![rec(0, 0, 0, ".")]) } else { other.clone() }
+            };
+            assert_eq!(targets(&candidates("example.com", &mut lookup, &mut zero)), ["starttls example.com:5222"]);
+        }
+        let mut starttls_dot = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            Ok(if name.starts_with("_xmpps-") { Vec::new() } else { vec![rec(0, 0, 0, ".")] })
+        };
+        assert!(candidates("example.com", &mut starttls_dot, &mut zero).is_empty());
+        let mut direct_only = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            Ok(if name.starts_with("_xmpps-") { vec![rec(0, 0, 5223, "tls.example.com.")] } else { vec![rec(0, 0, 0, ".")] })
+        };
+        assert_eq!(targets(&candidates("example.com", &mut direct_only, &mut zero)), ["direct-tls tls.example.com:5223"]);
+    }
+
+    /// A record with a real target and port 0 names no port to dial, and is
+    /// passed over; a target in punycode stays in punycode, which is what
+    /// the system resolver looks up (`to_utf8` made it Unicode).
+    #[test]
+    fn a_port_zero_record_is_skipped_and_a_punycode_target_stays_ascii() {
+        let mut zero = |_bound: u32| 0;
+        let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            Ok(if name.starts_with("_xmpps-") { Vec::new() } else { vec![rec(0, 0, 0, "real.example.com."), rec(5, 0, 5222, "xmpp.example.com.")] })
+        };
+        assert_eq!(targets(&candidates("example.com", &mut lookup, &mut zero)), ["starttls xmpp.example.com:5222"]);
+        let mut only_zero = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            Ok(if name.starts_with("_xmpps-") { Vec::new() } else { vec![rec(0, 0, 0, "real.example.com.")] })
+        };
+        assert_eq!(targets(&candidates("example.com", &mut only_zero, &mut zero)), ["starttls example.com:5222"]);
+        let (port, _) = name_server(vec![("_xmpp-client._tcp.idn.test.", 0, 0, 5222, "xn--bcher-kva.idn.test.")]);
+        assert_eq!(targets(&resolve_from("idn.test", Ok(resolver_at(port)))), ["starttls xn--bcher-kva.idn.test:5222"]);
     }
 
     /// The production draw stays inside the bound `order` asks for, a zero
