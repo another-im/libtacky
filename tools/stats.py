@@ -228,7 +228,8 @@ def file_counts(root):
 # is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
     # In the order the table lists them (the user's, 2026-10-07): embed/,
-    # ext/, the crates, then the whole Tcl tree. Nothing else is counted.
+    # ext/, the crates in name order, then the whole Tcl tree. Nothing else
+    # is counted.
     ('`embed/`', 'C, Tcl',
      '`tacky.h`: the three functions a host links against, the daemons `tackyd-json` (the wire on '
      'stdin/stdout) and `tackyd` (a Tcl program, or one appended to it), the image builder '
@@ -247,6 +248,9 @@ COMPONENTS = [
      'SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, '
      'with a C ABI',
      ('tacky-crypto/',)),
+    ('`tacky-keyring`', 'Rust',
+     'the key vault: the `.keys` file, Argon2id and XChaCha20-Poly1305',
+     ('tacky-keyring/',)),
     ('`tacky-media`', 'C, C++',
      'libtackymedia: the media C API over libdatachannel with the rtc-ma audio and rtc-mv video '
      'engines, or over libwebrtc',
