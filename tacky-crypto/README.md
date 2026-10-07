@@ -18,7 +18,7 @@ still reproduces.
 
 The SQLCipher provider itself lives in `sqlcipher/sqlcipher_tacky.c`, beside
 this crate rather than under it (it is Tcl-free C over `tacky_crypto.h`, not
-Rust); the sqlite3 Tcl package's build (`ext/sqlite3`, `mk/ext.mk`) compiles it
+Rust); the sqlite3 Tcl package's build (`ext/sqlite3`, `deps.mk`) compiles it
 into the `sqlite3` package alongside SQLCipher's own amalgamation.
 
 ## Layout
@@ -43,7 +43,7 @@ AES where the target has it.
 
 Its own workspace root, deliberately: there is no Cargo workspace in this
 repository since the restructure of 2026-10-07 (every crate here, this one
-included, stands alone, built into one shared target tree). `mk/rust.mk`
+included, stands alone, built into one shared target tree). `deps.mk`
 names this manifest (`TACKY_CRYPTO_CARGO`): `make tacky-crypto` builds
 `libtacky_crypto.a` in release, and `test-rust` runs the suite below.
 Alone, in the build image:
@@ -60,7 +60,7 @@ HMAC-SHA3 examples for HMAC, RFC 5869 for HKDF, RFC 6070 and RFC 7914 for
 PBKDF2 (Python's hashlib the referee where no vector is published: PBKDF2
 over SHA-3), NIST SP 800-38A for CBC and CTR, McGrew and Viega's GCM test
 vectors, RFC 7748 and RFC 8032 for the curve. Coverage is measured the way
-`mk/tests.mk`'s `coverage-rust` measures this crate, among the four
+`deps.mk`'s `coverage-rust` measures this crate, among the four
 (`-C instrument-coverage`, `llvm-profdata-19`, `llvm-cov-19`) and is 100 %
 of lines in every file.
 

@@ -91,7 +91,7 @@ A_PREFIX    := $(A_OUT)/prefix
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Rust crates are its submodules. No
 # crate is a Cargo workspace member since 2026-10-07: each stands alone with
-# its own Cargo.lock (mk/rust.mk says why), so this names tacky-core's own manifest.
+# its own Cargo.lock (deps.mk says why), so this names tacky-core's own manifest.
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
@@ -102,12 +102,12 @@ LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa9084
 LIBRESSL_TAR := $(abspath $(TACKY_DIR)/_build/libressl)/libressl-$(LIBRESSL_VER).tar.gz
 LIBRESSL_SRC := $(A_OUT)/libressl-$(LIBRESSL_VER)
 
-# SQLCipher, the source of the sqlite3 Tcl package (mk/ext.mk: SQLCIPHER_VER,
+# SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
 # `sqlcipher-sources`; LOCALSTORE.md §2). Not built here: the Makefile's
 # android-lib compiles the amalgamation, its tclsqlite.c and the tree's
 # tacky-crypto provider with the NDK clang (libsqlite3tcl.a in its cross
 # tree). The amalgamation itself is generated
-# C, platform-neutral, so the cross build shares the one mk/ext.mk generates at
+# C, platform-neutral, so the cross build shares the one deps.mk generates at
 # its default location -- the way the LibreSSL tarball above is shared --
 # rather than unpacking and configuring a second SQLCipher tree; the sub-make
 # generates it there when it is missing. That rule runs SQLCipher's configure
@@ -125,7 +125,7 @@ A_CRYPTO   := $(A_PREFIX)/lib/libcrypto.a
 A_CARGO_TARGET_DIR ?= $(A_OUT)/target
 A_RUST_PROFILE     ?= release
 A_RUST_FFI := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/$(A_RUST_PROFILE)/libtacky_core.a
-# tacky-crypto, always release (mk/rust.mk says why).
+# tacky-crypto, always release (deps.mk says why).
 A_TACKY_CRYPTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_crypto.a
 # The OMEMO ratchet (with tacky-crypto), a workspace of its own (its
 # Cargo.toml says why), always release; the same target tree as the two
@@ -199,7 +199,7 @@ A_CARGO_ENV := \
   AR_$(ANDROID_TRIPLE)=$(A_AR)
 
 CARGO ?= cargo
-# Cargo.lock is the pin (mk/rust.mk says why); CARGO_LOCKED= to re-resolve on purpose.
+# Cargo.lock is the pin (deps.mk says why); CARGO_LOCKED= to re-resolve on purpose.
 CARGO_LOCKED ?= --locked
 
 # Every Rust source either crate has, so a change anywhere in the two
@@ -239,7 +239,7 @@ $(A_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -n
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's android-lib, handed everything above.
 # ANDROID_DOCKER=0 because we are already inside the image that carries the NDK.
-# PATH carries the NDK's toolchain directory for this recipe only. mk/tcl.mk's
+# PATH carries the NDK's toolchain directory for this recipe only. tcl.mk's
 # Android target invokes the API-versioned wrappers by bare name
 # (aarch64-linux-android30-clang), so they have to be findable -- but that same
 # directory also holds ld, clang and the llvm binutils, which would shadow the

@@ -1,8 +1,8 @@
-# Build outputs. mk/tcl.mk writes the interpreter build under _build/ and the
-# archives at the root; mk/ext.mk drops the shared extensions into
+# Build outputs. tcl.mk writes the interpreter build under _build/ and the
+# archives at the root; deps.mk drops the shared extensions into
 # _build/ext/<name>/ (ext/README.md says what lands there).
 #
-# The glob covers the per-target trees mk/tcl.mk isolates by BUILDDIR: _build-win,
+# The glob covers the per-target trees tcl.mk isolates by BUILDDIR: _build-win,
 # _build-android, and _build-container for the containerised Tauri AppImage,
 # which needs a Tcl toolchain of the image's own glibc rather than the host's.
 _build*/
@@ -23,7 +23,7 @@ tests/taco/.tmp/
 *.serena
 
 # A coverage run without LLVM_PROFILE_FILE writes default_*.profraw where it
-# ran; mk/tests.mk's coverage-rust puts its profiles under COV_DIR.
+# ran; deps.mk's coverage-rust puts its profiles under COV_DIR.
 *.profraw
 
 # tools/api's byte code.

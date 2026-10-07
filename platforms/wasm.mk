@@ -12,7 +12,7 @@
 # source lists live in the backend, as android.mk's and ios.mk's do:
 #
 #   WASM_OUT/lib/libtcl9.0.a        Tcl 9 for wasm32-unknown-emscripten, static,
-#                                   no loading (mk/tcl.mk's pinned tarball)
+#                                   no loading (tcl.mk's pinned tarball)
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
 #                                   tackykeyring, tackycore (with tackyxml
 #                                   and tacky::stream; no tackytls, the
@@ -48,8 +48,8 @@
 # Nothing here writes into the checkout outside WASM_OUT and WASM_BUILD
 # (default dist/wasm and _build/wasm), so a host may build a read-only nested
 # checkout by naming both under its own tree. The source tarballs come
-# through the backend's own make -- mk/tcl.mk's DEPSDIR for Tcl and tcllib,
-# mk/media.mk's LIBRESSL_BUILD and mk/ext.mk's SQLCIPHER_BUILD for LibreSSL and SQLCipher --
+# through the backend's own make -- tcl.mk's DEPSDIR for Tcl and tcllib,
+# deps.mk's LIBRESSL_BUILD and deps.mk's SQLCIPHER_BUILD for LibreSSL and SQLCipher --
 # with their checksums; a caller names those trees the way it names them for
 # the native build, and one copy serves both.
 #
@@ -78,10 +78,10 @@ override SQLCIPHER_BUILD := $(abspath $(SQLCIPHER_BUILD))
 
 # The pins, read from the files that own them so the two cannot drift.
 pin = $(shell sed -n 's/^$(1) *:= *//p' $(TACKY_DIR)/$(2))
-TCL_VER          := $(call pin,TCL_VER,mk/tcl.mk)
-TCLLIB_VER       := $(call pin,TCLLIB_VER,mk/tcl.mk)
-LIBRESSL_VER     := $(call pin,LIBRESSL_VER,mk/media.mk)
-SQLCIPHER_VER    := $(call pin,SQLCIPHER_VER,mk/ext.mk)
+TCL_VER          := $(call pin,TCL_VER,tcl.mk)
+TCLLIB_VER       := $(call pin,TCLLIB_VER,tcl.mk)
+LIBRESSL_VER     := $(call pin,LIBRESSL_VER,deps.mk)
+SQLCIPHER_VER    := $(call pin,SQLCIPHER_VER,deps.mk)
 
 EMCC    ?= emcc
 EMAR    ?= emar
@@ -120,7 +120,7 @@ RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
 TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
                 $(TACKY_OMEMO)/Cargo.toml $(TACKY_OMEMO)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
-# Tcl, from the tarball mk/tcl.mk downloads, extracted and configured here:
+# Tcl, from the tarball tcl.mk downloads, extracted and configured here:
 # that tree carries the native build's objects, and a second architecture's
 # must not land beside them.
 TCL_TAR    := $(DEPSDIR)/tcl$(TCL_VER)-src.tar.gz
@@ -140,7 +140,7 @@ SSL_LIB := $(SSL_OBJ)/crypto/libcrypto.a
 
 OBJ          := $(WASM_BUILD)/obj
 
-# The sqlite3 package without the codec: mk/ext.mk's SQLCIPHER_CFLAGS minus
+# The sqlite3 package without the codec: deps.mk's SQLCIPHER_CFLAGS minus
 # SQLITE_HAS_CODEC, EXTRA_INIT and the provider; THREADSAFE=0 (one thread,
 # no pthreads), OMIT_LOAD_EXTENSION (nothing to dlopen). A `PRAGMA key`
 # against it is an unknown pragma, which lib/storage refuses up front.
@@ -237,8 +237,8 @@ $(WASM_BUILD)/emscripten.config: $(EM_DEB_CONF)
 	sed 's/^FROZEN_CACHE *=.*/FROZEN_CACHE = False/' $< > $@
 
 # ---------------------------------------------------------------------------
-# The sources, through the backend's own make (the Makefile includes mk/tcl.mk
-# and mk/floor.mk): their pins and checksums, one copy of each. MAKEOVERRIDES is
+# The sources, through the backend's own make (the Makefile includes tcl.mk
+# and deps.mk): their pins and checksums, one copy of each. MAKEOVERRIDES is
 # emptied so this file's command line (WASM_OUT=..., a caller's own names)
 # does not reach that make, where it would mean nothing or something else;
 # the trees it needs are passed by name.

@@ -8,7 +8,7 @@
 # C remains only as the Tcl glue over this crate's C ABI.
 #
 # Its own workspace root, like tacky-crypto: there is no Cargo workspace in
-# this repository since the restructure of 2026-10-07, and mk/rust.mk builds
+# this repository since the restructure of 2026-10-07, and deps.mk builds
 # this one by its own manifest into the shared target tree (CARGO_TARGET_DIR)
 # the other three crates build into too. Its only cryptography is
 # tacky-crypto's, plus curve25519-dalek for the Edwards arithmetic XEdDSA

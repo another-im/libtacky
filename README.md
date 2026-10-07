@@ -303,7 +303,7 @@ the archive and opened by path; what Android, iOS and Windows always use),
 with Opus and VP8 in process, for a build without libwebrtc: `make all test
 MEDIA_BACKEND=datachannel`, with the submodule
 `tacky-media/third_party/libdatachannel` checked out) or `none` (the
-host's or the page's stack only). mk/floor.mk has the details; a host names it
+host's or the page's stack only). deps.mk has the details; a host names it
 at run time with `-media-backend webrtc|datachannel|host|remote|auto`.
 
 Every `make` target runs in the image: on the host, `make <goals>` starts

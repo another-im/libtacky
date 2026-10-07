@@ -1,4 +1,4 @@
-# libtacky -- the Tcl client library, bundled by mk/tcl.mk into libtacky.a.
+# libtacky -- the Tcl client library, bundled by tcl.mk into libtacky.a.
 #
 # The hosts link that archive -- the anotherim-js Tauri shells, anotherim-swift
 # and this repository's daemon dist/tackyd-json: it holds a static Tcl
@@ -72,7 +72,7 @@ LIB_SHIM_SRC := embed/tacky.c
 SOURCES      := lib
 APP_EXCLUDE  := tests dist
 
-# What the interpreter carries besides Tcl itself (mk/tcl.mk): the tcllib
+# What the interpreter carries besides Tcl itself (tcl.mk): the tcllib
 # modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
@@ -81,7 +81,7 @@ APP_EXCLUDE  := tests dist
 # crate, and the Rust core; on a webrtc build the media binding
 # ext/tackymedia with no implementation linked in, which opens
 # libtackymedia_webrtc.so beside the archive by path (below). No media
-# library itself: both are tacky-media's (mk/floor.mk, MEDIA_BACKEND). No
+# library itself: both are tacky-media's (deps.mk, MEDIA_BACKEND). No
 # XML parser:
 # tacky-core's stream core parses and writes the stream, and the carried elements go
 # through tacky::xml (the tackyxml package of ext/tackycore);
@@ -94,19 +94,19 @@ TCLLIB_INCLUDE := snit base64 json control sha1 md5 uuid
 
 # The floor: LibreSSL, tacky-crypto, the Rust FFI and ratchet archives, the media
 # backend MEDIA_BACKEND names and the shared Tcl 9 extensions, with their
-# suites. mk/floor.mk builds
+# suites. deps.mk builds
 # all of it from this clone (README.md); the superproject's build.mk includes
 # the same file with TACKY_DIR=another-tacky and hands this Makefile its build
 # trees, so nothing is written twice. Included first: the archive rules below
 # name its outputs.
 TACKY_DIR ?= .
-# mk/rust.mk's grouped targets (&:) are GNU make 4.3's. 3.81, macOS's
+# deps.mk's grouped targets (&:) are GNU make 4.3's. 3.81, macOS's
 # /usr/bin/make, reads them as a target named & and fails much later on a
 # missing Tcl tree, so say it here.
 ifeq ($(filter grouped-target,$(.FEATURES)),)
 $(error GNU make 4.3 or later is needed (grouped targets); this is $(MAKE_VERSION). On macOS: brew install make, then gmake or $$(brew --prefix make)/libexec/gnubin first on PATH)
 endif
-include $(TACKY_DIR)/mk/floor.mk
+include $(TACKY_DIR)/deps.mk
 
 # The native backends' Tcl half -- the adapter over the binding
 # tackymedia::rtc, one file for webrtc and datachannel -- goes into an image
@@ -117,7 +117,7 @@ include $(TACKY_DIR)/mk/floor.mk
 APP_EXCLUDE += $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),,media_native.tcl)
 
 # The top-level make runs its own recipes in parallel too, JOBS at a time
-# (mk/floor.mk: every thread but one), unless the caller named -j itself. Before
+# (deps.mk: every thread but one), unless the caller named -j itself. Before
 # 2026-10-02 only the sub-builds were parallel (ninja, Tcl's make -j, ctest)
 # and this file's own C objects -- the ext/ extensions, embed/,
 # the coverage copies -- compiled one cc1 at a time (the user: "why cc1 is
@@ -126,34 +126,34 @@ ifeq ($(filter -j%,$(MAKEFLAGS)),)
 MAKEFLAGS += -j$(JOBS)
 endif
 
-# The interpreter, the image and the archive merge (mk/tcl.mk, this tree's own
+# The interpreter, the image and the archive merge (tcl.mk, this tree's own
 # since 2026-09-29; another-zippy before). It defines BUILDDIR, PREFIX,
 # DEPSDIR, TCLSH, the `lib` target and $(tclimage).
-include $(TACKY_DIR)/mk/tcl.mk
+include $(TACKY_DIR)/tcl.mk
 
-# mk/tcl.mk has no default goal; this repository's is the archive and the
+# tcl.mk has no default goal; this repository's is the archive and the
 # shared extensions (README.md, "From this clone").
 .DEFAULT_GOAL := all
 
 # ---------------------------------------------------------------------------
 # Our own Tcl extensions, bundled as static packages (ROBOTS.md §7.5).
 #
-# EXTRA_LIBS reaches mk/tcl.mk's `lib` rule (its link list is recursively
+# EXTRA_LIBS reaches tcl.mk's `lib` rule (its link list is recursively
 # expanded, so filling the variable here, after the include, is in time). Each
-# extension is compiled against the Tcl mk/tcl.mk just built (its headers are in
+# extension is compiled against the Tcl tcl.mk just built (its headers are in
 # $(PREFIX)/include, not the machine's Tcl 9), archived, and merged together with
 # what it links: the Rust staticlibs (the core with keyring and stream core;
 # tacky-crypto's, what tackycrypto and SQLCipher's provider call; the OMEMO
 # ratchet with its own tacky-crypto), the sqlite3 package (SQLCipher), and the
-# static LibreSSL mk/media.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- a
+# static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- a
 # host links only dl, z, m, rt and pthread beside the archive. There is no libzstd.a
 # any more: it rode along only because Debian's libcrypto.a was built with
 # zstd certificate compression, and LibreSSL has none.
 # embed/extensions.h lists them, and embed/tacky.c calls each one's _Init on
 # every backend interpreter.
 #
-# Where each piece comes from mk/rust.mk (its CARGO_TARGET_DIR, CARGO_PROFILE,
-# TACKY_OMEMO_TARGET_DIR) and mk/media.mk (LIBRESSL_BUILD, all `?=`), so a caller
+# Where each piece is comes from deps.mk (its CARGO_TARGET_DIR, CARGO_PROFILE
+# and LIBRESSL_BUILD, all `?=`), so a caller
 # moves a build tree once and both the rules that build it and the archive
 # that merges it follow. The names below stay overridable for a caller with
 # an archive built elsewhere.
@@ -172,7 +172,7 @@ $(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EX
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3: the SQLCipher amalgamation, its tclsqlite.c and our tacky-crypto
-# provider (mk/ext.mk: SQLCIPHER_AMALG, SQLITE3_PROVIDER, SQLCIPHER_CFLAGS), the
+# provider (deps.mk: SQLCIPHER_AMALG, SQLITE3_PROVIDER, SQLCIPHER_CFLAGS), the
 # same three objects the shared _build/ext/sqlite3/sqlite3.so is made of, as an
 # archive; tacky-crypto is merged below. -Wall -Wextra are left off
 # the two SQLite files (not ours to make warning-free), on for the provider.
@@ -185,9 +185,9 @@ $(EXT_STATIC_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACK
 	$(CC) $(SQLITE3_STATIC_CFLAGS) -Wall -Wextra -c -o $(@D)/sqlcipher_tacky.o $(SQLITE3_PROVIDER)
 	rm -f $@ && $(AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_tacky.o
 
-# The amalgamation's code generation wants a tclsh (mk/ext.mk's
+# The amalgamation's code generation wants a tclsh (deps.mk's
 # SQLCIPHER_TCLSH). A machine with no Tcl 9 of its own -- a Flatpak SDK, where
-# the manifests build libtacky offline -- gets the one mk/tcl.mk builds, which
+# the manifests build libtacky offline -- gets the one tcl.mk builds, which
 # is then a prerequisite (the 2026-09-29 review, H2: the rule named the
 # machine's tclsh9.0 unconditionally, and a Flatpak build could not finish).
 ifeq ($(shell command -v $(TCLSH9) 2>/dev/null),)
@@ -274,7 +274,7 @@ EXTRA_LIBS := $(TACKY_STATIC_LIBS)
 # here only moves a missing one to a clearer failure.
 $(LIBOUT): $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS)
 
-# The hosts' builds look for <TACKY_ROOT>/dist/libtacky.a; mk/tcl.mk writes it at
+# The hosts' builds look for <TACKY_ROOT>/dist/libtacky.a; tcl.mk writes it at
 # the project root. A file rule, so the copy -- and the mtime the clients' builds
 # relink on -- moves only when the archive did.
 .PHONY: dist
@@ -286,7 +286,7 @@ dist/lib$(LIB_NAME).a: $(LIBOUT)
 	@echo "$@ ready"
 
 # ---------------------------------------------------------------------------
-# The C ABI's test: tests/embed_host.c against the archive (mk/tests.mk's
+# The C ABI's test: tests/embed_host.c against the archive (deps.mk's
 # `test-lib` is the gate's name for it; this rule is the one that knows the
 # archive's Tcl headers). Two links of the one source:
 #
@@ -330,7 +330,7 @@ test-embed-host: $(EMBED_HOST) $(EMBED_HOST_HOOKS)
 	timeout 300 $(EMBED_HOST)
 	timeout 300 $(EMBED_HOST_HOOKS)
 
-# mk/tests.mk's test-lib runs the above in a make of its own; the archive is
+# deps.mk's test-lib runs the above in a make of its own; the archive is
 # brought up to date here first, so that make and this one (test-tackyd-json
 # links the same archive) never rewrite it at the same time.
 test-lib: dist/lib$(LIB_NAME).a
@@ -338,7 +338,7 @@ test-lib: dist/lib$(LIB_NAME).a
 # ---------------------------------------------------------------------------
 # What a clone of this repository builds and tests (README.md, "From this
 # clone"): the archive, plus the shared extensions the suites load into the
-# machine's own Tcl 9 (mk/floor.mk `floor`). `make test` is every suite of the
+# machine's own Tcl 9 (deps.mk `floor`). `make test` is every suite of the
 # floor and of Tacky itself, the media backend's own suites included
 # (test-media-webrtc, or test-media for datachannel, which a machine with no
 # sound card passes on the dummy devices).
@@ -348,25 +348,19 @@ all: floor dist
 test: floor-test
 
 ## help: list targets
-# The Makefile's own ## lines, then mk/floor.mk's and, in the order floor.mk
-# includes them, the parts'. mk/tcl.mk, mk/coverage.mk and mk/release.mk are
-# not named here, as the old deps.mk's help never named tcl.mk, coverage.mk
-# or release.mk either.
-HELP_MK_FILES := $(TACKY_DIR)/mk/floor.mk $(TACKY_DIR)/mk/rust.mk $(TACKY_DIR)/mk/ext.mk \
-    $(TACKY_DIR)/mk/media.mk $(TACKY_DIR)/mk/tests.mk $(TACKY_DIR)/mk/docs.mk
 help:
-	@grep -hE '^## ' $(firstword $(MAKEFILE_LIST)) $(HELP_MK_FILES) | sed 's/^## /  /'
+	@grep -hE '^## ' $(firstword $(MAKEFILE_LIST)) $(TACKY_DIR)/deps.mk | sed 's/^## /  /'
 
-## coverage-all: the whole-tree coverage run (mk/coverage.mk: every language counted
-##   from every suite, REPORT.md under COV_DIR); mk/coverage.mk's own header has the
-##   variables. It is `make -f mk/floor.mk -f mk/coverage.mk coverage-all`, which
-##   mk/coverage.mk is written for (its embed half runs this Makefile with
-##   mk/coverage.mk again), so it is not included here. COV_TACKY_FLAGS hands that
-##   half this make's trees, so embed/tacky.c and embed/tackyd.c are measured too.
+## coverage-all: the whole-tree coverage run (coverage.mk: every language counted
+##   from every suite, REPORT.md under COV_DIR); coverage.mk's own header has the
+##   variables. It is `make -f deps.mk -f coverage.mk coverage-all`, which coverage.mk
+##   is written for (its embed half runs this Makefile with coverage.mk again), so
+##   it is not included here. COV_TACKY_FLAGS hands that half this make's trees,
+##   so embed/tacky.c and embed/tackyd.c are measured too.
 COV_TACKY_FLAGS ?= BUILDDIR=$(BUILDDIR) DEPSDIR=$(DEPSDIR) CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) \
     CARGO_PROFILE=$(CARGO_PROFILE) LIBRESSL_BUILD=$(LIBRESSL_BUILD)
 coverage-all:
-	$(MAKE) -f $(TACKY_DIR)/mk/floor.mk -f $(TACKY_DIR)/mk/coverage.mk coverage-all COV_TACKY_FLAGS='$(COV_TACKY_FLAGS)'
+	$(MAKE) -f $(TACKY_DIR)/deps.mk -f $(TACKY_DIR)/coverage.mk coverage-all COV_TACKY_FLAGS='$(COV_TACKY_FLAGS)'
 
 ## wasm: the backend for the browser, dist/wasm (platforms/wasm.mk: Tcl,
 ##   our packages, the ratchet, libcrypto and the Rust core for
@@ -450,10 +444,10 @@ endif
 # ---------------------------------------------------------------------------
 # Android arm64 (README.md: the apk's backend archive).
 #
-# `include`ing mk/tcl.mk above fixes this makefile to the native target, so the
-# cross build is a *recursive* make into mk/tcl.mk with TARGET_OS=android -- the
+# `include`ing tcl.mk above fixes this makefile to the native target, so the
+# cross build is a *recursive* make into tcl.mk with TARGET_OS=android -- the
 # same shape upstream tacky used for its own android and windows targets.
-# mk/tcl.mk's android target is the shared `lib` rules with the NDK's toolchain;
+# tcl.mk's android target is the shared `lib` rules with the NDK's toolchain;
 # everything below is about handing that build the archives this tree merges,
 # cross-built for bionic.
 #
@@ -489,7 +483,7 @@ A_AR      := $(A_NDK_BIN)/llvm-ar
 A_NM      := $(A_NDK_BIN)/llvm-nm
 A_STRIP   := $(A_NDK_BIN)/llvm-strip
 
-# mk/tcl.mk puts its cross tree under BASEDIR, and gives each cross target a
+# tcl.mk puts its cross tree under BASEDIR, and gives each cross target a
 # build directory of its own so the native and cross objects never share one:
 # BUILDDIR=$(BASEDIR)/_build-android, PREFIX=$(BUILDDIR)/local. That is where
 # the bionic Tcl's headers and stub library land. Absolute, because the
@@ -523,7 +517,7 @@ $(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
-# host tclsh (mk/ext.mk).
+# host tclsh (deps.mk).
 $(A_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	mkdir -p $(@D)
 	$(A_CC) $(filter-out -Wall -Wextra,$(A_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
@@ -571,7 +565,7 @@ ANDROID_TCL_ARGS := \
     BASEDIR=$(A_BASEDIR)
 
 # Three passes, and they have to be three: our extensions compile against
-# the headers of the interpreter mk/tcl.mk cross-builds, and that interpreter is
+# the headers of the interpreter tcl.mk cross-builds, and that interpreter is
 # produced by the same recursive make that later merges them. So pass one
 # builds just the interpreter, pass two the extensions against it, and pass
 # three the archive with them all named. A single
@@ -590,9 +584,9 @@ android-lib:
 	    exit 1; }; \
 	done
 	mkdir -p $(ANDROID_BUILD)
-	$(MAKE) -f $(TACKY_DIR)/mk/tcl.mk $(ANDROID_TCL_ARGS) $(A_TCLSH)
+	$(MAKE) -f $(TACKY_DIR)/tcl.mk $(ANDROID_TCL_ARGS) $(A_TCLSH)
 	$(MAKE) android-ext-libs
-	$(MAKE) -f $(TACKY_DIR)/mk/tcl.mk $(ANDROID_TCL_ARGS) \
+	$(MAKE) -f $(TACKY_DIR)/tcl.mk $(ANDROID_TCL_ARGS) \
 	    EXTRA_LIBS="$(ANDROID_STATIC_LIBS)" \
 	    android-lib
 	@mkdir -p dist
@@ -604,9 +598,9 @@ android-lib:
 # iOS (ROBOTS.md 10.47: the Swift client's backend archive, one slice at a
 # time).
 #
-# The Android section's shape, from a Mac: `include`ing mk/tcl.mk above fixed
+# The Android section's shape, from a Mac: `include`ing tcl.mk above fixed
 # this makefile to the native target, so the cross build is three recursive
-# passes into mk/tcl.mk with TARGET_OS=ios -- the interpreter, our extensions
+# passes into tcl.mk with TARGET_OS=ios -- the interpreter, our extensions
 # against its headers, the merge with them all named through EXTRA_LIBS.
 # IOS_SDK picks the slice: iphoneos (the arm64 device) or iphonesimulator (the
 # arm64 simulator); each has its own tree and its own archive, and the
@@ -618,7 +612,7 @@ android-lib:
 # C++. The dependencies (LibreSSL, the Rust FFI, tacky-crypto and ratchet
 # archives) come from platforms/ios.mk, which calls this target with their paths.
 #
-# UNEXECUTED as of 2026-09-23 (no Xcode where this was written); mk/tcl.mk's
+# UNEXECUTED as of 2026-09-23 (no Xcode where this was written); tcl.mk's
 # iOS recipe says what to check on the Mac.
 IOS_SDK   ?= iphoneos
 IOS_MIN   ?= 18.1
@@ -663,7 +657,7 @@ $(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
-# host tclsh (mk/ext.mk).
+# host tclsh (deps.mk).
 $(I_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	mkdir -p $(@D)
 	$(I_CC) $(filter-out -Wall -Wextra,$(I_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
@@ -724,9 +718,9 @@ ios-lib:
 	    exit 1; }; \
 	done
 	mkdir -p $(IOS_BUILD)
-	$(MAKE) -f $(TACKY_DIR)/mk/tcl.mk $(IOS_TCL_ARGS) $(I_TCLSH)
+	$(MAKE) -f $(TACKY_DIR)/tcl.mk $(IOS_TCL_ARGS) $(I_TCLSH)
 	$(MAKE) ios-ext-libs IOS_SDK=$(IOS_SDK)
-	$(MAKE) -f $(TACKY_DIR)/mk/tcl.mk $(IOS_TCL_ARGS) \
+	$(MAKE) -f $(TACKY_DIR)/tcl.mk $(IOS_TCL_ARGS) \
 	    EXTRA_LIBS="$(IOS_STATIC_LIBS)" \
 	    ios-lib
 	@mkdir -p $(IOS_LIB_OUT)
@@ -736,11 +730,11 @@ ios-lib:
 # ---------------------------------------------------------------------------
 # Windows x64 (README.md: the MinGW client's backend archive).
 #
-# The Android section's shape again, for the same reason: `include`ing mk/tcl.mk
+# The Android section's shape again, for the same reason: `include`ing tcl.mk
 # above fixed this makefile to the native target, so the cross build is three
-# recursive passes into mk/tcl.mk with TARGET_OS=windows -- interpreter, then
+# recursive passes into tcl.mk with TARGET_OS=windows -- interpreter, then
 # our extensions against its headers, then the merge with
-# them all named through EXTRA_LIBS. mk/tcl.mk's Windows target is the shared
+# them all named through EXTRA_LIBS. tcl.mk's Windows target is the shared
 # `lib` rules with the MinGW binutils; it builds Tcl from win/ out of tree
 # with a *host* tclsh as its build tool, and merges a libz of its own beside
 # the core (natively Tcl's install provides it).
@@ -776,11 +770,11 @@ ios-lib:
 #     make docker-windows     (docker/run.sh windows docker/in-image-windows.sh)
 #
 # WIN_TCLSH, WIN_BUILD and WIN_DEPS_DIR are what platforms/windows.mk (and the
-# in-image script before it) already passed: the native tclsh mk/tcl.mk runs as
+# in-image script before it) already passed: the native tclsh tcl.mk runs as
 # a build tool, the object tree relative to this checkout, and the unpacked
 # Tcl/tcllib sources (shared with the AppImage build's; the Windows Tcl
 # builds out of tree so the two never share an object). Empty WIN_DEPS_DIR
-# leaves mk/tcl.mk its default under the object tree.
+# leaves tcl.mk its default under the object tree.
 WIN_TRIPLE     ?= x86_64-w64-mingw32
 WIN_BUILD      ?= build/windows
 WIN_TCLSH      ?= $(shell command -v tclsh9.0 || command -v tclsh || echo /usr/local/bin/tclsh9.0)
@@ -790,7 +784,7 @@ W_CC     := $(WIN_TRIPLE)-gcc
 W_CXX    := $(WIN_TRIPLE)-g++
 W_AR     := $(WIN_TRIPLE)-ar
 
-# mk/tcl.mk's Windows tree: BUILDDIR=$(BASEDIR)/_build-win, PREFIX under it,
+# tcl.mk's Windows tree: BUILDDIR=$(BASEDIR)/_build-win, PREFIX under it,
 # where the MinGW Tcl's headers and libtclstub.a land. Its Tcl "target" is a
 # stamp file, not a tclsh: the cross-built one cannot run here. Absolute, as
 # the recursive make runs from elsewhere.
@@ -826,7 +820,7 @@ $(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
-# host tclsh (mk/ext.mk).
+# host tclsh (deps.mk).
 $(W_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	mkdir -p $(@D)
 	$(W_CC) $(filter-out -Wall -Wextra,$(W_EXT_CFLAGS)) -I$(SQLCIPHER_SRC) $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlite3.o $(SQLCIPHER_AMALG)
@@ -891,16 +885,16 @@ win-lib:
 	    exit 1; }; \
 	done
 	mkdir -p $(WIN_BUILD)
-	$(MAKE) -f $(TACKY_DIR)/mk/tcl.mk $(WINDOWS_TCL_ARGS) $(W_TCL_STAMP)
+	$(MAKE) -f $(TACKY_DIR)/tcl.mk $(WINDOWS_TCL_ARGS) $(W_TCL_STAMP)
 	$(MAKE) win-ext-libs
-	$(MAKE) -f $(TACKY_DIR)/mk/tcl.mk $(WINDOWS_TCL_ARGS) \
+	$(MAKE) -f $(TACKY_DIR)/tcl.mk $(WINDOWS_TCL_ARGS) \
 	    EXTRA_LIBS="$(WINDOWS_STATIC_LIBS)" \
 	    win-lib
 	@mkdir -p dist
 	cp -f $(W_BASEDIR)/libtacky.a dist/libtacky-win.a
 	@echo "dist/libtacky-win.a ready"
 
-# The release archives (mk/release.mk: make release).
-include $(TACKY_DIR)/mk/release.mk
+# The release archives (release.mk: make release).
+include $(TACKY_DIR)/release.mk
 
 endif # DELEGATE: the rules above run in the container (or with HOST=1)

@@ -22,7 +22,7 @@
 #define DECLARE_INIT(name) extern int name##_Init(Tcl_Interp *);
 TACKY_EXTENSIONS(DECLARE_INIT)
 
-/* The script tree as a zip, parked in .rodata by mk/tcl.mk (ld -b binary)
+/* The script tree as a zip, parked in .rodata by tcl.mk (ld -b binary)
  * and mounted from there without a copy. */
 extern const unsigned char _binary_scripts_zip_start[];
 extern const unsigned char _binary_scripts_zip_end[];

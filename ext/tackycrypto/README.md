@@ -76,7 +76,7 @@ docker/run.sh docker/in-image.sh tackycrypto       # _build/ext/tackycrypto/tack
 docker/run.sh docker/in-image.sh test-tackycrypto  # tests/test_tackycrypto.tcl, then the fault suite
 ```
 
-`mk/rust.mk` builds tacky-crypto's static library first (`make tacky-crypto`,
+`deps.mk` builds tacky-crypto's static library first (`make tacky-crypto`,
 cargo in release) and links it into the extension, its symbols hidden, so the
 `.so` depends on the Tcl stubs and the C runtime alone (libgcc_s among it,
 for Rust's unwinder). The fault suite,

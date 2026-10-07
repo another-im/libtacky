@@ -99,7 +99,7 @@ callbacks drop the keys it skips.
 licence (`tests/picomemo/LICENSE`). It is compiled only with `oracle`, for
 the tests; the library has no C in it.
 
-Coverage is measured the way `mk/tests.mk`'s `coverage-rust` measures each of
+Coverage is measured the way `deps.mk`'s `coverage-rust` measures each of
 the four crates: `-C instrument-coverage`, `llvm-profdata-19` and
 `llvm-cov-19`, over every test binary with `--features oracle`. The result
 is 100 % of lines in every file of `src/`; regions fall short on `?` returns the tests

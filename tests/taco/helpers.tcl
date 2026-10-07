@@ -9,7 +9,7 @@ package require tacky::mockconn
 package require tacky::testwait
 
 # The libwebrtc implementation of the media header a webrtc build made:
-# $TACKY_WEBRTC_LIB (mk/tests.mk's test-tacky sets it to WEBRTC_SO), else
+# $TACKY_WEBRTC_LIB (deps.mk's test-tacky sets it to WEBRTC_SO), else
 # dist/'s, where `make webrtc` puts it.
 proc tacky_webrtc_lib {} {
     if {[info exists ::env(TACKY_WEBRTC_LIB)]} { return $::env(TACKY_WEBRTC_LIB) }

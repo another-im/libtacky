@@ -6,7 +6,7 @@ third retransmission of a handshake nobody answers (a call leg to a peer
 that went away) asserts mtu >= dtls1_min_mtu() in dtls1_do_write, and
 OpenSSLDie _exit(1)s the whole process. OpenSSL guards this with the same
 option check; so does this patch. Applied by the Makefile's libressl and
-win-libressl rules (from libtacky's patches/, where mk/media.mk applies it).
+win-libressl rules (from libtacky's patches/, where deps.mk applies it).
 
 --- a/ssl/d1_lib.c
 +++ b/ssl/d1_lib.c

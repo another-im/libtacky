@@ -1,7 +1,7 @@
 # ext/ — the Tcl 9 extensions
 
 The C that puts the native libraries in front of Tcl: each directory is one
-stubs-linked extension, built by `mk/ext.mk` into `_build/ext/<name>/` (`make
+stubs-linked extension, built by `deps.mk` into `_build/ext/<name>/` (`make
 <name>`, or `make floor` for all of them; inside the build container with
 `docker/run.sh`). Nothing under `_build/` is checked in, and nothing prebuilt
 is dropped there: if it does not build from source it is not reproducible.
@@ -9,7 +9,7 @@ is dropped there: if it does not build from source it is not reproducible.
 | source | package | built by | over |
 |---|---|---|---|
 | `common.h` | — | — | the header layer every binding shares |
-| `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`mk/ext.mk`, `SQLCIPHER_VER`), with our provider over `tacky-crypto` (`tacky-crypto/sqlcipher/sqlcipher_tacky.c`) |
+| `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `tacky-crypto` (`tacky-crypto/sqlcipher/sqlcipher_tacky.c`) |
 | `tackycore/` | `tackycore`, `tackyxml`, `tackytls` | `make tackycore` | the binding of `tacky-core`, one shared object (`tackycore/README.md`): the stream core (`tacky_stream.h`, `tacky::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `tackyomemo/` | `tackyomemo` | `make tackyomemo` | the OMEMO ratchet of `tacky-omemo` (`tacky_omemo.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
@@ -26,7 +26,7 @@ is loaded by the native media backends only (`webrtc` or `datachannel`; a
 build with neither has no `_build/ext/tackymedia/` at all). They are built under
 `_build/ext/` rather than into `lib/` because Tcl scans one level of
 subdirectories of every `auto_path` entry, and `lib/` is the script tree
-mk/tcl.mk bundles; the shared objects are the development form of what mk/tcl.mk
+tcl.mk bundles; the shared objects are the development form of what tcl.mk
 links statically into `libtacky.a` (ROBOTS.md §7.5), and each `lib/<name>/`
 index registers the static package inside the image and nothing from a
 checkout.
@@ -37,11 +37,11 @@ To use them:
     package require sqlite3; package require tackyomemo      ;# tclsh9.0
 
 `tests/run.tcl` does exactly that for the `tests/taco/` and
-`tests/taco_integration/` suites, and `mk/ext.mk`'s `test-tackykeyring` /
+`tests/taco_integration/` suites, and `deps.mk`'s `test-tackykeyring` /
 `test-tackycore` run the `tests/tcl/*.tcl` ones; each extension's own suite
 is under its `tests/` (`make test-<name>`). Their fault halves
 (`test_<name>_faults.tcl`) run under `tests/c/fault_shim.c`
-(`mk/ext.mk`'s `fault-shim`), preloaded so a suite reaches the binding's answer
+(`deps.mk`'s `fault-shim`), preloaded so a suite reaches the binding's answer
 to a panic below it rather than the real call.
 
 `libtackymedia.so.1` and the `libdatachannel.so` it links live beside

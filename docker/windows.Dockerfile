@@ -21,7 +21,7 @@
 #                        SQLCipher's amalgamation, and the cmake/ninja runs
 #                        that drive the cross compilers; nasm for libvpx
 #   mingw64-*            the cross toolchain (CRB)
-#   tclsh9.0             a native Tcl 9 built from its pinned tarball: mk/tcl.mk
+#   tclsh9.0             a native Tcl 9 built from its pinned tarball: tcl.mk
 #                        runs one as a build tool for the MinGW Tcl, and
 #                        SQLCipher's configure generates the amalgamation with
 #                        it; /usr/local/bin/tclsh9.0 is windows.mk's WIN_TCLSH

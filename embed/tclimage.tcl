@@ -1,6 +1,6 @@
 #!/usr/bin/env tclsh9.0
 #
-# tclimage.tcl - stage the zipfs image mk/tcl.mk embeds in libtacky.a and zip it.
+# tclimage.tcl - stage the zipfs image tcl.mk embeds in libtacky.a and zip it.
 #
 #   tclimage.tcl --prefix DIR --tclver 9.0 --root DIR --out FILE
 #                --libs {dir ...} --sources {path ...} --excludes {name ...}

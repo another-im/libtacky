@@ -51,7 +51,7 @@ test storage-store-has-codec {a store says whether its package carries the SQLCi
     } -cleanup {
         ::_codec destroy
     } -body {
-        # The build links SQLCipher (mk/ext.mk), whose cipher_version answers;
+        # The build links SQLCipher (deps.mk), whose cipher_version answers;
         # a plain SQLite answers nothing and the store would say 0.
         list [::_codec has_codec] [expr {[[::_codec db] eval {PRAGMA cipher_version}] ne ""}]
     } -result {1 1}

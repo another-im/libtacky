@@ -14,8 +14,8 @@
  * to the real function.
  *
  * Linked with the provider's object, the amalgamation's (sqlcipher_log
- * lives there) and libtacky_crypto.a, by mk/ext.mk's test-sqlite3 and
- * mk/coverage.mk's coverage-embed:
+ * lives there) and libtacky_crypto.a, by deps.mk's test-sqlite3 and
+ * coverage.mk's coverage-embed:
  *
  *     cc -I<sqlcipher-src> -I<tacky-crypto>/include -o test_provider test_provider.c \
  *        sqlcipher_tacky.o sqlite3.o libtacky_crypto.a -lpthread -lm -ldl \
@@ -98,7 +98,7 @@ int __wrap_tacky_crypto_aes_decrypt(int mode, const uint8_t *key, size_t key_len
 }
 
 /* SQLCipher 4.14.0's provider table (crypto.h), as the provider copies it;
- * mk/ext.mk pins the release, and a layout that drifted would show here as
+ * deps.mk pins the release, and a layout that drifted would show here as
  * the first check failing. */
 typedef struct sqlcipher_provider sqlcipher_provider;
 struct sqlcipher_provider {

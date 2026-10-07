@@ -1,4 +1,4 @@
-# mk/release.mk -- the release archives of libtacky (included by the Makefile).
+# release.mk -- the release archives of libtacky (included by the Makefile).
 #
 #   make release      -> dist/release/: what a frontend may consume instead of
 #                        building (ARCHITECTURE.md §9.1 in the workspace)

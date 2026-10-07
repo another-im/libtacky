@@ -1144,7 +1144,7 @@ set tlsServerBin ""
 if {[info exists ::env(TLS_TEST_SERVER)] && [file executable $::env(TLS_TEST_SERVER)]} {
     set tlsServerBin $::env(TLS_TEST_SERVER)
 } else {
-    # The cargo target dir: the build's (CARGO_TARGET_DIR, which mk/rust.mk
+    # The cargo target dir: the build's (CARGO_TARGET_DIR, which deps.mk
     # exports and the container build sets to _build/linux/target), else
     # the checkout's target/, else the container build's.
     set tackyRoot [file dirname [file dirname [file dirname [file normalize [info script]]]]]

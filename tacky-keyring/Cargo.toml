@@ -1,5 +1,5 @@
 # Its own workspace root: there is no Cargo workspace in this repository
-# since the restructure of 2026-10-07; mk/rust.mk builds each of the four
+# since the restructure of 2026-10-07; deps.mk builds each of the four
 # crates here (tacky-core, tacky-keyring, tacky-crypto, tacky-omemo) by its
 # own manifest, all into one shared target tree (CARGO_TARGET_DIR).
 [workspace]

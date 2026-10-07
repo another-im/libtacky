@@ -66,7 +66,7 @@
  *
  * The package keeps the name tackycrypto: lib/ requires it, and its errorcode
  * is part of what push.tcl reports. Built with -DUSE_TCL_STUBS against the
- * Tcl 9 stub library and libtacky_crypto.a (mk/ext.mk); an embedder that links
+ * Tcl 9 stub library and libtacky_crypto.a (deps.mk); an embedder that links
  * it statically compiles it without the define and registers
  * Tackycrypto_Init.
  */

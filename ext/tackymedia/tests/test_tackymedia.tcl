@@ -5,7 +5,7 @@
 #
 #   tclsh9.0 test_tackymedia.tcl <dir with tackymedia.so>
 #
-# mk/media.mk's test-media runs it with RTCMV_CAMERA=test (rtc-mv's synthetic
+# deps.mk's test-media runs it with RTCMV_CAMERA=test (rtc-mv's synthetic
 # camera: a container has none) and TACKYMEDIA_TESTNULL naming
 # libtackymedia_testnull.so, libtackymedia's source linked with rtc-ma's
 # null audio backend, which the suites that move audio load with -lib: the

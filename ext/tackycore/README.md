@@ -15,7 +15,7 @@ commands and error codes are unchanged.
 | `tackytls.c` | `tackytls` 0.1 | `tacky::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
 | `view.c` | -- | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the other three |
 
-`mk/ext.mk`'s `tackycore` (`make tackycore`) builds `_build/ext/tackycore/`:
+`deps.mk`'s `tackycore` (`make tackycore`) builds `_build/ext/tackycore/`:
 `tackycore.so`, linked against the one `libtacky_core.so` beside
 tackykeyring.so (RUNPATH `$ORIGIN/../tackykeyring`), and a `pkgIndex.tcl`
 that names the three packages, each loaded as `Tackycore`. In

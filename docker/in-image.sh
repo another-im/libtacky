@@ -9,7 +9,7 @@
 #   docker/run.sh docker/in-image.sh test-tacky        one corner of the gate
 #   docker/run.sh docker/in-image.sh all test MEDIA_BACKEND=datachannel
 #                     the datachannel backend instead of webrtc, from the libdatachannel
-#                     submodule once it is checked out (mk/floor.mk, MEDIA_BACKEND)
+#                     submodule once it is checked out (deps.mk, MEDIA_BACKEND)
 set -euo pipefail
 
 build=/src/_build/linux
