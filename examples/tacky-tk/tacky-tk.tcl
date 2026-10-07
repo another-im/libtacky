@@ -37,7 +37,7 @@ lappend auto_path [file join $root lib]
 lappend auto_path {*}[glob -nocomplain -type d [file join $root _build ext *]]
 
 package require Tk
-package require libtacky
+package require tackydriver
 
 # `-transient` keeps every store in RAM. Anything else is an error: the
 # point of a reference client is that its surface is small and exact.
@@ -455,7 +455,7 @@ namespace eval conversation {
 
 # ---------------------------------------------------------------------------
 # Errors: a method that failed after answering nothing says so here; a
-# background error is Tk's own dialog, as `tacky_init` arranged.
+# background error goes to taco's log, whose reporter `tacky_init` installed.
 
 tacky listen error <MethodError> {apply {{ev} {
     status "[dict get $ev -module] [dict get $ev -method]: [dict get $ev -message]"

@@ -1,17 +1,12 @@
-# The tacky test fixture: the three interchangeable front ends, and the
+# The tacky test fixture: tackydriver's in-process front end, and the
 # layered environment (mock conn, client, avatarcache) a test runs against.
 # Ways of blocking on the event loop live in wait.tcl.
 package provide tacky::testhelpers 0.1
 package require tcltest
-package require libtacky
+package require tackydriver
 package require taco
 package require tacky::mockconn
 package require tacky::testwait
-
-::tcltest::testConstraint hasThread [expr {
-    ![catch {package require Thread}]
-    && !([info exists ::env(NO_THREADED)] && $::env(NO_THREADED))
-}]
 
 # OMEMO 2 is behind a switch (omemo.tcl V2_ENABLED, off on master since
 # 2026-10-01): a test of :2 behaviour runs under `omemoV2` and is skipped
@@ -45,18 +40,13 @@ proc tacky_another_rtc_real {} {
 # the call suites drive -- and otherwise remote, which opens on every build
 # and needs nothing native (the page's backend: its commands leave as
 # events). Asked when the taco is made, so a suite that installs the mock
-# after building its tacky_env still gets another-rtc. -real 1 asks for the
-# real natives only: a taco in another thread (the threaded front end) sees
-# none of this interpreter's mock.
-proc tacky_test_backend {{real 0}} {
+# after building its tacky_env still gets another-rtc.
+proc tacky_test_backend {} {
     # taco requires the another-rtc adapter only when that backend is asked
     # for (its loader, lib/taco/modules/media.tcl); the question here is
     # whether to ask, so the adapter is loaded to answer it -- over the
     # real natives, mock_rtc.tcl's, or lib/stubs' stand-ins.
     catch {package require tackymedia::another_rtc}
-    if {$real} {
-        return [expr {[tacky_another_rtc_real] ? "another-rtc" : "remote"}]
-    }
     if {![catch {::tacky::media::another_rtc::Compiled} c] && $c} { return another-rtc }
     return remote
 }
@@ -65,19 +55,18 @@ proc tacky_test_backend {{real 0}} {
 # the arguments name one.
 proc tacky_fixture_create {type args} {
     if {"-media-backend" ni $args && "-media" ni $args} {
-        set args [list -media-backend \
-            [tacky_test_backend [expr {$type ne "tacky_type"}]] {*}$args]
+        set args [list -media-backend [tacky_test_backend] {*}$args]
     }
     return [$type create ::tacky {*}$args]
 }
 
-# The two interchangeable tacky front ends: the type that creates one, and
-# the constraint gating it. tacky_env builds a single mode; tacky_test fans a
-# test out over all of them.
+# The tacky front ends: the type that creates one, and the constraint gating
+# it. tacky_env builds a single mode; tacky_test fans a test out over all of
+# them. One is left since the threaded front end went (2026-10-07); the
+# suites' `-modes direct` and the direct/ prefix of every test name stay.
 proc tacky_modes {} {
     return {
         direct   {tacky_type          {}}
-        threaded {tacky_threaded_type hasThread}
     }
 }
 
@@ -87,10 +76,6 @@ proc tacky_modes {} {
 # with tacky_env, so the two fixtures no longer each create `tacky` their own
 # way. A test can now fan out over the front ends and take a captured emit
 # stream, or narrow itself to one front end with -modes.
-#
-# -mock and -account stay direct-only, and tacky_env says so: the threaded
-# front end holds the client in another interpreter. Pair them with
-# -modes direct.
 #
 # The caller's -setup/-cleanup become the env's extra layers: setup runs after
 # every layer is up, cleanup before any is torn down. Same order as before.
@@ -152,7 +137,7 @@ proc tacky_test {name desc args} {
 #   7. extra-setup    user script appended after all layers (no auto-undo)
 #
 # Options:
-#   -mode {direct|threaded|process}  Which tacky front end. Default: direct.
+#   -mode direct                  Which tacky front end (tacky_modes).
 #   -mock {none|conn}             Default: none.
 #   -stub-emit 0|1                Drop all emits.
 #   -capture-emit 0|1             Append emits to ::_emitted (list of {module event args}).
@@ -194,21 +179,6 @@ proc tacky_env {args} {
     if {![dict exists [tacky_modes] $opts(-mode)]} {
         error "tacky_env -mode: expected one of [dict keys [tacky_modes]],\
             got $opts(-mode)"
-    }
-    # The threaded and process front ends keep the client in another
-    # interpreter: there `tacky client` returns nothing, and a conn swapped in
-    # this one is never consulted. Both layers would come up quietly and then
-    # fail somewhere less obvious, so refuse the combination here.
-    if {$opts(-mode) ne "direct"} {
-        foreach {opt val unset_val} [list \
-            -mock    $opts(-mock)    none \
-            -account $opts(-account) ""] {
-            if {$val eq $unset_val} continue
-            error "tacky_env: $opt needs -mode direct, got $opts(-mode) — the\
-                $opts(-mode) front end keeps the client in another\
-                interpreter, where an in-process client or conn swap is\
-                invisible. From tacky_test, add -modes direct."
-        }
     }
     if {$opts(-bound-jid) ne "" && $opts(-account) eq "" && $opts(-taco-client) eq ""} {
         error "tacky_env: -bound-jid requires -account or -taco-client"

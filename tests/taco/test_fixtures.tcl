@@ -111,15 +111,6 @@ test env-rejects-unknown-mode {an unknown front end is refused} -body {
     tacky_env -mode bogus
 } -returnCodes error -match glob -result {tacky_env -mode: expected one of *}
 
-test env-mock-needs-direct {a conn swap is refused for an out-of-process tacky} -body {
-    tacky_env -mode threaded -mock conn
-} -returnCodes error -match glob \
-  -result {tacky_env: -mock needs -mode direct*another interpreter*}
-
-test env-account-needs-direct {so is an in-process client} -body {
-    tacky_env -mode threaded -account u@example.com
-} -returnCodes error -match glob -result {tacky_env: -account needs -mode direct*}
-
 test test-rejects-unknown-mode {tacky_test validates -modes} -body {
     tacky_test x {} -modes bogus -body {}
 } -returnCodes error -match glob -result {tacky_test -modes: unknown mode "bogus"*}

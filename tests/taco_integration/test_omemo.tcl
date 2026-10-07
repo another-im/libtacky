@@ -42,7 +42,7 @@
 package require tcltest
 package require tacky::testhelpers
 package require tacky::testhelpers::integration
-package require libtacky
+package require tackydriver
 package require taco
 
 namespace import ::tcltest::*

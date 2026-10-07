@@ -22,9 +22,8 @@ package require base64
 package require snit
 package require control
 package require jid
-# The redaction of every log and trace (lib/libtacky/redact.tcl), shared with
-# the front end's bgerror.
-package require tacky::redact
+# The redaction of every log and trace (redact.tcl): jlog and taco_bg use it.
+source [file join [file dirname [info script]] redact.tcl]
 # The keyring (docs/LOCALSTORE.md §3): the <store>.keys file the vault
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
 # layer, which requires the extension.
@@ -125,8 +124,7 @@ namespace eval ::taco_bg {
     }
 
     # A trace's secrets, a message's text and an aesgcm:// URL's key,
-    # blanked by the redaction the front end's own bgerror shares
-    # (lib/libtacky/redact.tcl): where they are named, and wherever else
+    # blanked (redact.tcl): where they are named, and wherever else
     # the values named in `text` or in the `context` beside it (the message
     # beside a trace, the failing call's arguments) turn up.
     proc redact {text args} {

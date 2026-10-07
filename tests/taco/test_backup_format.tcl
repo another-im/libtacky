@@ -1,6 +1,6 @@
 package require tcltest
 namespace import ::tcltest::*
-package require libtacky
+package require tackydriver
 package require taco
 
 # The portable backup's format (lib/taco/modules/backup.tcl), from the

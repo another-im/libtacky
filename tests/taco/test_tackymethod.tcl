@@ -5,7 +5,7 @@
 # -command -- never -command.
 package require tcltest
 namespace import ::tcltest::*
-package require libtacky
+package require tackydriver
 package require snit
 package require taco
 

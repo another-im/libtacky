@@ -1,6 +1,6 @@
 package require tcltest
 namespace import ::tcltest::*
-package require libtacky
+package require tackydriver
 
 set common {
     -setup   {tacky_type create ::tacky -media-backend remote}

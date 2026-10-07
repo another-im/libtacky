@@ -22,7 +22,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
-package require libtacky
+package require tackydriver
 package require taco
 
 namespace eval ::test::clients_int {

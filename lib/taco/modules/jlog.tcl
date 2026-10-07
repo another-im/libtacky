@@ -1,8 +1,7 @@
 package require snit
-package require tacky::redact
 
 # The one redaction of an aesgcm:// URL's key (::tacky::redact::url,
-# lib/libtacky/redact.tcl), for every log line, trace and debug view: the
+# lib/taco/redact.tcl), for every log line, trace and debug view: the
 # fragment becomes `#<redacted>`, the rest of the URL is kept.
 proc log_redact {text} {
     ::tacky::redact::url $text

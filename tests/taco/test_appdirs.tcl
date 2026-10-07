@@ -6,7 +6,7 @@
 
 package require tcltest
 namespace import ::tcltest::*
-package require libtacky
+package require tackydriver
 package require taco
 
 # Run $body with tcl_platform(os)/(platform) and a HOME/XDG/APPDATA

@@ -1,6 +1,6 @@
 package require tcltest
 namespace import ::tcltest::*
-package require libtacky
+package require tackydriver
 package require taco
 
 # Sample registration query with XEP-0004 form, media element, and inline BOB data
