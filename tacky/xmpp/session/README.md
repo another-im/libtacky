@@ -114,7 +114,7 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
     mode        client | bare | component, from `config` (-mode)
     encrypted   1 when the link is under TLS (the `open` event's link says)
     max_bytes   the server's XEP-0478 limit the last features set (stream.tcl's
-                Limits; 65536 when they advertised none), "" before any; kept
+                Limits; 262144 when they advertised none), "" before any; kept
                 across dials for `send` to check a held stanza against
 
 Namespaces: the seam's commands and `Get`/`Set` are `::tacky::xmpp::session::*`
@@ -144,7 +144,7 @@ may assume them):
                   Header S ATTRS               the header node to open with (component and
                                                bare modes included)
                   Limits S FEATURES            XEP-0478: the features' <max-bytes/>, else
-                                               65536, set on the stream (`limit`) and kept
+                                               262144, set on the stream (`limit`) and kept
                                                as `max_bytes`; called at every set of
                                                features (OnFeatures, sasl's PostAuth, the
                                                server's own after Ready), never for a

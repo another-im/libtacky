@@ -2,7 +2,7 @@
 # in session.tcl's send), over mock_stream.tcl, which refuses a send past
 # the limit the session set as the core does: the server's <max-bytes/> is
 # set on each dial's stream from the features in force (the post-auth set
-# over the pre-auth one), 64 KiB when none is advertised, a stanza over it
+# over the pre-auth one), 256 KiB when none is advertised, a stanza over it
 # is refused to its caller with nothing written, a resumed stream sets it
 # again, and a component's stream is never limited.
 package require tcltest
@@ -71,14 +71,14 @@ test limits-a-pre-auth-limit-holds-until-features-say-otherwise {before authenti
     mockstream::limit [rig::h]
 } -result 1500
 
-test limits-no-advertisement-is-the-64-KiB-fallback {features with no <limits/> set 65536: a stanza of 65536 bytes goes, one of 65537 is refused} -body {
+test limits-no-advertisement-is-the-256-KiB-fallback {features with no <limits/> set 262144: a stanza of 262144 bytes goes, one of 262145 is refused} -body {
     set S [ready "" ""]
     set out [list [mockstream::limit [rig::h]]]
-    lassign [try_send $S [sized over 65537]] c name msg
-    lappend out $c $name [string match "*65537 bytes written, over the 65536*" $msg]
-    lassign [try_send $S [sized edge 65536]] c
+    lassign [try_send $S [sized over 262145]] c name msg
+    lappend out $c $name [string match "*262145 bytes written, over the 262144*" $msg]
+    lassign [try_send $S [sized edge 262144]] c
     lappend out $c [string match *id='edge'* [rig::wire]]
-} -result {65536 1 ARG 1 0 1}
+} -result {262144 1 ARG 1 0 1}
 
 test limits-a-max-bytes-that-is-no-count-is-the-fallback {an empty, zero, negative or non-numeric max-bytes is no limit advertised; one past the core's own 1 MiB is clamped to it} -body {
     set out {}
@@ -88,12 +88,12 @@ test limits-a-max-bytes-that-is-no-count-is-the-fallback {an empty, zero, negati
     }
     ready "" [limits 99999999999999999999]
     lappend out [mockstream::limit [rig::h]]
-} -result {65536 65536 65536 65536 65536 1048576}
+} -result {262144 262144 262144 262144 262144 1048576}
 
 test limits-a-limits-element-in-another-namespace-is-ignored {only urn:xmpp:stream-limits:0 counts} -body {
     ready "" "<limits xmlns='urn:example:other'><max-bytes>100</max-bytes></limits>"
     mockstream::limit [rig::h]
-} -result 65536
+} -result 262144
 
 test limits-a-stanza-held-while-not-ready-is-checked-against-the-last-limit {sent while the stream is down, a stanza over the last stream's limit is refused at the call; one under it is held and goes out at the next Ready} -body {
     set S [ready "" [limits 4096] -autoreconnect 1 -backoff {100}]
@@ -107,9 +107,9 @@ test limits-a-stanza-held-while-not-ready-is-checked-against-the-last-limit {sen
     lset out 2 [string match "*5000 bytes written, over the 4096*" [lindex $out 2]]
 } -result {1 ARG 1 0 1 1}
 
-test limits-before-any-features-a-held-stanza-meets-the-fallback {a stanza sent before the first connection is checked against 64 KiB} -body {
+test limits-before-any-features-a-held-stanza-meets-the-fallback {a stanza sent before the first connection is checked against 256 KiB} -body {
     set S [rig::new]
-    lrange [try_send $S [sized early 70000]] 0 1
+    lrange [try_send $S [sized early 300000]] 0 1
 } -result {1 ARG}
 
 test limits-a-resumed-stream-keeps-the-limit {after a resume the new stream carries the limit its features advertise, and a stanza over it is refused there too} -body {
@@ -125,14 +125,14 @@ test limits-a-resumed-stream-keeps-the-limit {after a resume the new stream carr
         [lrange [try_send $S [sized after 5000]] 0 1] [lindex [try_send $S [sized ok 4000]] 0]
 } -result {1 1 4096 {1 ARG} 0}
 
-test limits-a-resumed-stream-without-limits-takes-the-fallback {a resumed stream whose features advertise nothing is held to 64 KiB, not to the last stream's higher limit} -body {
-    set S [ready "" [limits 200000] -autoreconnect 1 -backoff {100}]
+test limits-a-resumed-stream-without-limits-takes-the-fallback {a resumed stream whose features advertise nothing is held to 256 KiB, not to the last stream's higher limit} -body {
+    set S [ready "" [limits 500000] -autoreconnect 1 -backoff {100}]
     drop
     rig::advance 100
     rig::open
     signin "" ""
-    list [mockstream::limit [rig::h]] [lrange [try_send $S [sized after 70000]] 0 1]
-} -result {65536 {1 ARG}}
+    list [mockstream::limit [rig::h]] [lrange [try_send $S [sized after 300000]] 0 1]
+} -result {262144 {1 ARG}}
 
 test limits-features-after-ready-set-the-limit-again {the server's own features after Ready (once Bind 2's stood in) replace the limit} -body {
     set S [ready "" [limits 4096]]
@@ -140,7 +140,7 @@ test limits-features-after-ready-set-the-limit-again {the server's own features 
     list [mockstream::limit [rig::h]] [lindex [try_send $S [sized now 5000]] 0]
 } -result {9000 0}
 
-test limits-the-component-is-unaffected {a component's stream gets no limit, features or not, and a stanza past 64 KiB goes out} -body {
+test limits-the-component-is-unaffected {a component's stream gets no limit, features or not, and a stanza past 256 KiB goes out} -body {
     set S [rig::new -mode component -domain comp.example.test -password s]
     tacky::xmpp::session::connect $S
     mockstream::opened [rig::h] {encrypted 0}
@@ -150,7 +150,7 @@ test limits-the-component-is-unaffected {a component's stream gets no limit, fea
     rig::events
     rig::wire
     set out [list [mockstream::limit [rig::h]] [expr {"limit" in [mockstream::calls [rig::h]]}]]
-    lappend out [lindex [try_send $S [sized big 70000]] 0] [string match *id='big'* [rig::wire]]
+    lappend out [lindex [try_send $S [sized big 300000]] 0] [string match *id='big'* [rig::wire]]
 } -result {{} 0 0 1}
 
 test limits-the-bare-stream-takes-the-limit-too {a bare stream (registration) is a client's: its features' limit is set} -body {

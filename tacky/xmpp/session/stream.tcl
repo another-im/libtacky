@@ -32,9 +32,11 @@ namespace eval ::tacky::xmpp::session::stream {
     variable NS_BIND urn:ietf:params:xml:ns:xmpp-bind
     variable NS_LIMITS urn:xmpp:stream-limits:0
     # XEP-0478: the most one element may take when the features advertise
-    # no <limits/>: the smallest limit common on client streams, the
-    # max_stanza_size ejabberd's documentation recommends for c2s.
-    variable FALLBACK_MAX_BYTES 65536
+    # no <limits/>: 256 KiB, the c2s limit Prosody defaults to and
+    # ejabberd's shipped configuration sets (the user's ruling of
+    # 2026-10-08; 64 KiB, ejabberd's documented recommendation, refused
+    # ordinary avatars).
+    variable FALLBACK_MAX_BYTES 262144
     # RFC 6120 §4.9.3.19's redirects followed in a row before the next is
     # taken for a loop.
     variable MAX_REDIRECTS 5

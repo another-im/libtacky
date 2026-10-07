@@ -692,10 +692,12 @@ limit H BYTES`, 0 none). The session (stream.tcl's `Limits`) sets it from
 every set of stream features it reads -- the pre-authentication set, the
 post-authentication set that replaces it (a SASL2 sign-in announces none
 after itself, so its first set stands), the server's own after Ready, a
-resumed stream's -- and sets 65,536 when the features advertise none or a
-value that is no positive count (ejabberd's documented recommendation for
-c2s; Prosody's default is 256 KiB, ejabberd's shipped config 256 KiB too,
-so the fallback is the cautious end). A longer element is ARG at `send`
+resumed stream's -- and sets 262,144 (256 KiB) when the features
+advertise none or a value that is no positive count: Prosody's default
+c2s stanza limit and the `max_stanza_size` of ejabberd's shipped
+configuration (the user's ruling of 2026-10-08; 64 KiB, ejabberd's
+documented recommendation, was the first choice and refused ordinary
+avatars). A longer element is ARG at `send`
 with nothing written and the message naming both lengths; the session's
 `send` raises it to its caller, and checks a stanza it holds while no
 stream is ready against the last limit (the fallback before any). A
@@ -707,14 +709,16 @@ stream with a lower limit is dropped with a warning (session.tcl Flush),
 as before. The component (`-mode component`) reads no features and is
 never limited beyond the writer's own 1 MiB. `idle-seconds` is not read:
 the keepalive watches reads, not writes. What the fallback refuses on a
-server that advertises nothing, measured 2026-10-08: an XEP-0084 data item
-past about 48,972 raw bytes (base64 plus some 240 bytes of iq), so a PNG
-avatar of a photograph at 192 px (median 60 KB) or larger, while 128 px
-(at most 45 KB measured) passes; the vCard mirror and a room's vCard
-avatar alike; an OMEMO message to more than about 400 devices with
-sessions (160 bytes a key) or 230 needing a pre-key (278 bytes); a text
-body past some 64 KB, or 48 KB under OMEMO; a XEP-0231 thumbnail served
-whole past some 48 KB (the cap is 64 KiB raw).
+server that advertises nothing, measured 2026-10-08 on photographs: an
+XEP-0084 data item past about 196,428 raw bytes (base64 plus some 240
+bytes of iq), so PNG avatars up to 256 px (at most 174 KB measured) and
+JPEGs at 512 px (at most 103 KB) pass, while a PNG at 384 px (median 198
+KB, 8 of 15 over) or 512 px (median 289 KB, 12 of 15 over) is refused;
+the vCard mirror and a room's vCard avatar alike; an OMEMO message to more
+than about 1,630 devices with sessions (160 bytes a key) or 940 needing a
+pre-key (278 bytes); a text body past some 256 KB, or 192 KB under OMEMO.
+A XEP-0231 thumbnail (64 KiB raw at most, some 88 KB in base64), IBB
+blocks, Jingle offers and bookmarks lists all fit.
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
 `tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and
