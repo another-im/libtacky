@@ -18,16 +18,17 @@
 //! | `exists` | `{path}` | `{exists: bool}` |
 //! | `new` | `{path, secret, pending_rekey?}` | `{dek}`: a fresh random DEK wrapped under the one slot, the file written. Refused (`E_ARG`) when a keyring is already there: overwriting it would orphan a store's key. `pending_rekey` (default false) writes the adoption marker with the first slot, so the file is never on disk without it |
 //! | `info` | `{path}` | `{slots: [..], hardware: [..], autolock: n, pending_rekey: bool}` |
-//! | `unwrap` | `{path, secret}` | `{dek}`, or `E_WRONG_SECRET`; a keyring without a key check gets one, best effort |
+//! | `unwrap` | `{path, secret}` | `{dek, autolock_verified}`, or `E_WRONG_SECRET`; `E_IO` for a slot that opens to a key other than the one the keyring records (copied from another keyring). `autolock_verified` is false when the delay in the file is not the one last set with the key (edited by hand, or set while locked). The keyring is brought up to date, best effort: a key check and a policy recorded where they are missing, the slot wrapped again when it was written as format 1 or at cheaper Argon2 parameters than this build's |
 //! | `set_slot` | `{path, secret, dek}` | `{}`: wrap `dek` under `secret` in the slot it names, replacing what was there. Refused (`E_ARG`) when `dek` is not the key the keyring already wraps (its key check; a keyring from before the check records it at its next `unwrap`) |
 //! | `clear_slot` | `{path, slot}` | `{}`; refuses the last slot (`E_ARG`), as `Keyring::clear_slot` does |
-//! | `set_autolock` | `{path, seconds}` | `{}` |
+//! | `set_autolock` | `{path, seconds, dek?}` | `{}`; with `dek` (refused, `E_ARG`, unless it is the keyring's key) the delay is vouched for, without it it is not |
 //! | `set_pending_rekey` | `{path, pending}` | `{}` |
 //! | `delete` | `{path}` | `{}` (a missing file is not an error) |
 //! | `argon2id` | `{secret, salt, m, t, p}` | `{key}`: `secret` is text, `salt` bytes, `m` in KiB |
 //! | `seal` | `{key, nonce, aad, plain}` | `{sealed}` (XChaCha20-Poly1305; `key` 32 bytes, `nonce` 24) |
 //! | `open` | `{key, nonce, aad, sealed}` | `{plain}`, or `E_TAMPERED` |
 //! | `random` | `{n}` | `{bytes}` |
+//! | `params` | `{}` | `{argon2: {m_kib, t, p}}`: what this library writes new slots with, 65536/3/1 in every build that ships |
 //!
 //! A `secret` is `{kind, secret?, device?}`: `kind` is `passphrase`, `pin`,
 //! `device` or `pin_device`; `secret` the typed text (not for `device`);
@@ -275,7 +276,9 @@ fn dispatch(method: &str, args: &Value) -> CallResult {
             // any other from here on.
             let mut k = load(path_arg(args)?)?;
             let dek = k.unwrap_recording(&secret_arg(args)?)?;
-            Ok(answer("dek", dek.as_bytes()))
+            let mut v = answer("dek", dek.as_bytes());
+            v["autolock_verified"] = Value::Bool(k.autolock_verified(&dek));
+            Ok(v)
         }
         "set_slot" => {
             let mut k = load(path_arg(args)?)?;
@@ -291,7 +294,11 @@ fn dispatch(method: &str, args: &Value) -> CallResult {
         }
         "set_autolock" => {
             let mut k = load(path_arg(args)?)?;
-            k.set_autolock(u32_arg(args, "seconds")?)?;
+            let seconds = u32_arg(args, "seconds")?;
+            match args.get("dek") {
+                None | Some(Value::Null) => k.set_autolock(seconds)?,
+                Some(_) => k.set_autolock_vouched(seconds, &Dek::from_zeroizing(fixed::<32>(&bytes_arg(args, "dek")?, "dek")?))?,
+            }
             Ok(json!({}))
         }
         "set_pending_rekey" => {
@@ -328,6 +335,10 @@ fn dispatch(method: &str, args: &Value) -> CallResult {
             let n = args.get("n").and_then(Value::as_u64).ok_or_else(|| arg_err("missing argument: n (a count)"))?;
             let n = usize::try_from(n).ok().filter(|n| *n <= 1 << 20).ok_or_else(|| arg_err("n: at most 1 MiB at a time"))?;
             Ok(answer("bytes", &Zeroizing::new(tacky_keyring::random(n))))
+        }
+        "params" => {
+            let a = tacky_keyring::ARGON2;
+            Ok(json!({"argon2": {"m_kib": a.m_kib, "t": a.t, "p": a.p}}))
         }
         other => Err(arg_err(format!("unknown method: {other}"))),
     }
@@ -675,7 +686,10 @@ mod tests {
             ok("info", &format!(r#"{{"path":"{path}"}}"#)),
             json!({"slots": ["device"], "hardware": [], "autolock": 0, "pending_rekey": false})
         );
-        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{device}}}"#))["dek"], dek);
+        assert_eq!(
+            ok("unwrap", &format!(r#"{{"path":"{path}","secret":{device}}}"#)),
+            json!({"dek": dek, "autolock_verified": true})
+        );
         // A second `new` would orphan the store's key.
         let (rc, msg) = fails("new", &format!(r#"{{"path":"{path}","secret":{device}}}"#));
         assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
@@ -717,8 +731,14 @@ mod tests {
         assert_eq!(ok("info", &format!(r#"{{"path":"{path}"}}"#))["slots"], json!(["passphrase"]));
         assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{pass}}}"#))["dek"], dek);
 
-        // Metadata, readable while locked.
+        // Metadata, readable while locked; a delay set without the key is
+        // not vouched for, one set with it is, and a stranger's key is refused.
         ok("set_autolock", &format!(r#"{{"path":"{path}","seconds":60}}"#));
+        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{pass}}}"#))["autolock_verified"], false);
+        ok("set_autolock", &format!(r#"{{"path":"{path}","seconds":60,"dek":"{dek}"}}"#));
+        assert_eq!(ok("unwrap", &format!(r#"{{"path":"{path}","secret":{pass}}}"#))["autolock_verified"], true);
+        let (rc, msg) = fails("set_autolock", &format!(r#"{{"path":"{path}","seconds":5,"dek":"{stranger}"}}"#));
+        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "the key given is not the one this keyring wraps"));
         ok("set_pending_rekey", &format!(r#"{{"path":"{path}","pending":true}}"#));
         let info = ok("info", &format!(r#"{{"path":"{path}"}}"#));
         assert_eq!(info["autolock"], 60);
@@ -839,6 +859,16 @@ mod tests {
         let (rc, msg) = fails("argon2id", &format!(r#"{{"secret":"password","salt":"{salt}","m":256,"t":0,"p":1}}"#));
         assert_eq!(rc, TACKY_KEYRING_E_ARG, "{msg}");
         assert!(msg.contains("below what argon2 derives"), "{msg}");
+    }
+
+    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, S4: what a
+    /// library writes new slots with is asked of it, so a smoke test of the
+    /// library that ships can see it is not `fast-kdf`'s (this test binary
+    /// is built with that feature, so it sees the crate's constant).
+    #[test]
+    fn the_argon2_parameters_new_slots_get_are_reported() {
+        let a = tacky_keyring::ARGON2;
+        assert_eq!(ok("params", "{}"), json!({"argon2": {"m_kib": a.m_kib, "t": a.t, "p": a.p}}));
     }
 
     #[test]

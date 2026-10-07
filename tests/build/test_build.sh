@@ -252,6 +252,23 @@ test_the_wasm_backend_builds_the_release_rust_core_by_default() {
     return 0
 }
 
+# tacky-keyring's fast-kdf (8 MiB, one pass) never builds optimised or in
+# release (review of tacky-crypto and tacky-keyring, 2026-10-07, S4): its
+# build script refuses, whatever the profile's debug assertions. The one
+# case here that runs cargo, as a check (nothing is linked) into a scratch
+# target tree; the build script's own message is required, so a cargo that
+# failed for another reason (no registry, no network) does not pass.
+test_a_release_build_of_the_keyring_with_fast_kdf_is_refused() {
+    command -v cargo >/dev/null 2>&1 || { echo "no cargo on PATH"; return 1; }
+    for flags in "" "-C debug-assertions"; do
+        out=$(RUSTFLAGS="$flags" CARGO_TARGET_DIR="$tmp/fast-kdf-target" cargo check --release --locked \
+            --manifest-path tacky-keyring/Cargo.toml --features fast-kdf 2>&1) && {
+            echo "a release build with fast-kdf (RUSTFLAGS=$flags) succeeded"; return 1; }
+        case $out in *"it is refused in a release or optimised build"*) ;;
+            *) echo "RUSTFLAGS=$flags failed, but not by the build script: $out"; return 1 ;; esac
+    done
+}
+
 # The cases are read from this file by its absolute path: the cd above
 # made a relative $0 point nowhere (the gate's first run found none).
 cases=${*:-$(sed -n 's/^\(test_[a-z0-9_]*\)() {$/\1/p' "$self")}

@@ -142,6 +142,15 @@ check "deleting again is not an error" {[errname {tacky::keyring::delete $keys}]
 check "new on a path whose directory is missing is IO" {[errname {tacky::keyring::new [file join $dir nowhere deep.keys] $pass}] eq "IO"}
 
 # =============================================================================
+puts "-- the parameters this library writes slots with"
+# Review of tacky-crypto and tacky-keyring, 2026-10-07, S4: the library this
+# suite loads is the one deps.mk builds for the extensions, never with
+# fast-kdf, so new slots get the shipped cost: 64 MiB, three passes, one lane.
+set params [tacky::keyring::native::call params "{}"]
+check "params reports Argon2id at 65536 KiB, t=3, p=1" {
+    [regexp {"m_kib":65536\y} $params] && [regexp {"t":3\y} $params] && [regexp {"p":1\y} $params]
+}
+
 puts "-- argon2id"
 # The secret is text (a passphrase, as the crate derives from it), the
 # salt bytes.
