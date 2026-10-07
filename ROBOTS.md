@@ -154,11 +154,49 @@ failures for the host for 7 days.
   X25519) the tacky::crypto package, SQLCipher and the ratchet run on.
   `tacky-omemo`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
-- `ext/*`: the C Tcl bindings, four of them: `core` (tacky-core: the
-  stream, XML, JSON, net sockets and TLS, and the keyring with the profile
-  lock), `crypto`, `media` and `omemo`. `ext/core/tests` also holds the
-  `sqlite3` package's suites (the package itself is SQLCipher's
-  amalgamation, built into `_build/ext/sqlite3/`).
+- `ext/*`: four stubs-linked Tcl extensions over one shared header layer
+  (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
+  or `make floor` for all of them); nothing under `_build/` is checked in
+  and nothing prebuilt is dropped there -- what does not build from source
+  is not reproducible:
+
+  | source | package | built by | over |
+  |---|---|---|---|
+  | -- | `sqlite3` | `make sqlite3` (`_build/ext/sqlite3/`) | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`'s `SQLCIPHER_VER`), with Tacky's own provider over `tacky-crypto` (`tacky-crypto/sqlcipher/sqlcipher_tacky.c`) |
+  | `core/` | `tacky::core` | `make core` | `tacky-core`, one shared object: the stream (`core.c`), the XML fragments (`xml.c`), JSON (`json.c`), the keyring and the profile lock (`keyring.c`), a TCP connect handed over as a Tcl socket (`net.c`, not in the browser build) and the TLS channel (`tls.c`), with `view.c` converting the element view and the reports for the rest |
+  | `crypto/` | `tacky::crypto` | `make crypto` | `tacky-crypto`, its static library linked in |
+  | `media/` | `tacky::media::rtc` (and `::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI: on `datachannel`, linked against libtackymedia; on `webrtc`, opened by path at `dist/libtackymedia_webrtc.so` (built with `-DTACKYMEDIA_NO_LINKED`); `media.c` is the binding, `view.c` the Tk viewer of a frame stream |
+  | `omemo/` | `tacky::omemo` | `make omemo` | the OMEMO ratchet of `tacky-omemo`, one command per ABI function |
+
+  `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
+  `test_sqlite3_provider.c`, `fixtures/`; `make test-sqlite3`, against
+  `_build/ext/sqlite3/`). `tacky::xmpp::client` requires `sqlite3`,
+  `tacky::core`, `tacky::omemo` and `tacky::crypto` at load time, and the
+  Tcl library `tacky::http`; `tacky::media::rtc` loads only when a native
+  media backend is built (a build with neither has no `_build/ext/media/`
+  at all). The extensions build under `_build/ext/` rather than into
+  `tacky/` because Tcl's `auto_path` scans one level of subdirectories and
+  `tacky/` is the script tree `tcl.mk` bundles: the shared objects are the
+  development form of what `tcl.mk` links statically into `libtacky.a`
+  (one static library per extension, registered by `embed/tacky.c` directly
+  via `embed/extensions.h`'s `TACKY_EXTENSIONS` list, so `package require`
+  finds it already provided with no index at all), and each `tacky/<name>/`
+  index registers the static package inside the image, nothing from a
+  checkout. A Tcl program outside the image loads the built extensions by
+  hand (what `tests/run.tcl` does for `tests/client/` and
+  `tests/integration/`):
+
+      lappend auto_path {*}[glob -type d _build/ext/*]
+      package require sqlite3; package require tacky::omemo
+
+  The browser build (`platforms/wasm.mk`) compiles `core.c`, `xml.c`,
+  `json.c`, `keyring.c` and `view.c` with `-DTACKY_WITHOUT_TLS` (no
+  `tacky::core::net::tls`: the page's WebSocket does the TLS) and leaves
+  `net.c` out under `__EMSCRIPTEN__` (no sockets either); `tacky::core::stream`
+  is there as everywhere, over the browser's stream core under the same
+  ABI. `libtackymedia.so.1` and the `libdatachannel.so` it links live
+  beside `tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/media/`
+  can move as a unit.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
   hosts it on stdin/stdout, and `tclimage.tcl`, which zips `tacky/` into the
   archive.
@@ -653,7 +691,8 @@ problem on a test server is `<CertificateUntrusted>` with its reason and
 Build trees are under `_build/` (`_build/linux/` in the container), outputs
 under `dist/`. The floor (`make floor`) is the Rust crates, tacky-crypto,
 the media backend and the shared extensions under `_build/ext/`
-(`sqlite3`, `tackycore` as the package `tacky::core` with the keyring's commands,
+(`sqlite3`, `tackycore` as the package `tacky::core` 0.1 (one `Init`,
+`Tackycore_Init`) with the keyring's commands,
 `tackycrypto` as the package `tacky::crypto`, `tackyomemo` as the package `tacky::omemo` with the ratchet
 linked in). The archive also carries LibreSSL's libssl and libcrypto for
 the media stack's DTLS. The webrtc backend's libwebrtc is fetched by
@@ -665,8 +704,19 @@ them.
 
 **Tests, in detail.** `make test` is `floor-test`: `test-rust`, each
 extension's suite, the media backend's, `test-tacky`, `test-tackyd-json`,
-`test-tk-example`, `test-lib`, `test-build` and `check-api`.
-`tests/run.tcl -skips` names every skipped test. The peers are
+`test-tk-example`, `test-lib`, `test-build` and `check-api`. `test-core`
+runs six suites under `ext/core/tests/` (`test_stream`, `test_xml`,
+`test_json`, `test_keyring`, `test_tls`, `test_net`, each a plain script
+taking the extension's directory, e.g. `tclsh9.0 tests/test_stream.tcl
+_build/ext/core ?<relay>?`), each followed by its fault half under
+`tests/c/fault_shim.c` (`deps.mk`'s `fault-shim`, preloaded so a suite
+reaches the binding's answer to a panic below it rather than the real
+call), then `tests/tcl/test_session.tcl` and the store's suites
+(`test_storage_package.tcl`, `test_boot.tcl`, `test_profile_lock.tcl`,
+`test_driver.tcl`). `test-sqlite3` runs `test_sqlite3.tcl` through SQL
+against the reference databases in `ext/core/tests/fixtures/`, and
+`test_sqlite3_provider.c`, SQLCipher's crypto provider called through its
+table. `tests/run.tcl -skips` names every skipped test. The peers are
 `mock_conn.tcl` (the server's side of the stream), `fakepeer.tcl`,
 `xmlpeer.tcl` and `mock_rtc.tcl`. Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
