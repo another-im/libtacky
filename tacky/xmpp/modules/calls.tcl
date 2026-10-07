@@ -1205,9 +1205,19 @@ snit::type tacky_calls {
     # {failed $reason}; a verification lands on the call dict and goes out
     # as <Encryption>.
     method OpenFingerprints {sid jingle from} {
+        set sealedAny [jingle_has_sealed_fingerprint $jingle]
         set opened [jingle_open_fingerprints $client $jingle [jid bare $from]]
         if {[lindex $opened 0] eq "failed"} { return $opened }
         lassign $opened - jingle verified
+        # A peer that announced a device in JMI seals its fingerprint for
+        # us, as we seal ours for it (ShipDescription): a description
+        # carrying none sealed at all is one the server may have
+        # rewritten, and the call fails closed rather than verify DTLS
+        # against it. (One carrying both is read as plaintext, as before.)
+        if {$verified eq "" && !$sealedAny && [dict exists $Calls $sid]
+                && [$self WantsOmemo $sid]} {
+            return [list failed "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"]
+        }
         if {$verified ne ""} {
             lassign $verified dev fp trust
             dict set Calls $sid encryption omemo
@@ -1503,7 +1513,7 @@ snit::type tacky_calls {
                 # Advisory: one side found no device at all. The call
                 # runs on with the other, and picking a device
                 # (set_devices) opens it. A fatal one falls through.
-                if {![dict get $ev fatal]} {
+                if {![dict getdef $ev fatal 0]} {
                     $client emit calls <Warning> -sid $sid -reason \
                         "[$self AudioSide $ev] device could not be opened: $reason"
                     return
@@ -1548,7 +1558,7 @@ snit::type tacky_calls {
     }
 
     method AudioSide {ev} {
-        switch -- [dict get $ev kind] {
+        switch -- [dict getdef $ev kind ""] {
             capture { return input }
             camera  { return camera }
             default { return output }
@@ -1624,6 +1634,19 @@ snit::type tacky_calls {
         # <ringing/> -- telling the sender this device is online -- and
         # leave a missed-call row, as often as anyone cares to send one.
         set bare [jid bare $from]
+        # A room's occupant (room/nick of a room we are in, joining,
+        # bookmarked or subscribed to) is not a caller: a 1:1 call is
+        # placed between accounts, and the room's bare JID, which the
+        # stranger rule admits for the room's sake, would let anyone in a
+        # public room ring us, learn from our <ringing/> that this device
+        # is online and leave a missed call under the room, with a fresh
+        # sid as often as they like. Dropped unanswered, whatever the
+        # rule; a group call is the room's own (groupcall.tcl).
+        if {[jid resource $from] ne ""
+                && ![catch {$client message IsKnownRoom [jid norm $bare]} room] && $room} {
+            jlog debug "call propose from $from dropped: an occupant of a room, not an account"
+            return
+        }
         if {![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
             jlog debug "call propose from $bare dropped: no subscription and messages_from_strangers is off"
             $client emit message <Blocked> -from $bare -reason stranger
@@ -3089,6 +3112,21 @@ proc cancel_instance_timers {selfns} {
         if {[catch {lindex $script 1} ns] || $ns ne $selfns} continue
         after cancel $id
     }
+}
+
+# Whether any ICE transport of a jingle node carries a sealed
+# (OMEMO-verified DTLS) fingerprint.
+proc jingle_has_sealed_fingerprint {jingle} {
+    foreach content [dict getdef $jingle children {}] {
+        if {[dict get $content tag] ne "content"} continue
+        foreach k [dict getdef $content children {}] {
+            if {[dict get $k tag] eq "transport"
+                    && [xsearch $k fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS -get node] ne ""} {
+                return 1
+            }
+        }
+    }
+    return 0
 }
 
 proc jingle_open_fingerprints {client jingle peer} {

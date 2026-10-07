@@ -308,3 +308,21 @@ test strangers-archive-is-gated \
         list [st_rows stranger@example.org] [st_rows sealed@example.org] \
             [st_rows friend@example.org] [lsort -unique $::_opened] $done
     } -result {0 0 1 friend@example.org/pc friend@example.org}
+
+# A room's occupant is not a caller (audit S9): a bodyless JMI propose from
+# room/nick, which the room's bare JID would carry past the stranger rule,
+# rings nobody, sends no <ringing/> and logs no call, with the rule closed
+# or open; the same propose from a contact still rings.
+test strangers-call-propose-from-a-room-occupant-is-dropped \
+    {a propose from an occupant of a joined room does not ring, answer or log a call, whatever the rule} \
+    {*}$st_common -body {
+        st_join room@muc.example.com
+        st_closed
+        st_propose room@muc.example.com/eve st-r1
+        st_open
+        st_propose room@muc.example.com/eve st-r2
+        set out [list [st_ringing_sent] [st_events <Incoming>] \
+            [llength [$::_client calls list]] [st_blocked]]
+        st_propose friend@example.org/pc st-r3
+        lappend out [st_ringing_sent] [st_events <Incoming>]
+    } -result {0 0 0 {} 1 1}

@@ -467,6 +467,26 @@ test calls-omemo-accept-that-will-not-open-fails-closed {an accept whose seal ha
              [dict exists [calls_state] $sid]
     } -result {1 security-error 1 0 0}
 
+# Audit N4: romeo announced his device, so his description seals its
+# fingerprint; one with a plaintext fingerprint alone is what a server that
+# stripped the seal would hand us, and the call fails closed.
+test calls-omemo-accept-unsealed-after-announcing-fails-closed {an accept with only a plaintext fingerprint, from a peer that announced a device, ends the call with security-error} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls]
+        c conn clear
+        c conn feed [::test::callsomemo::session session-accept $sid \
+            [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+        ::test::callsomemo::settle
+        set term [::test::callsomemo::jingleSent session-terminate]
+        set failed [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
+        list [expr {[::test::callsomemo::remoteSdp] eq ""}] \
+             [expr {$term ne "" ? [xsearch $term reason * -get tag] : "no terminate"}] \
+             [regexp {unsealed} [dict getdef $failed -reason ""]] \
+             [dict exists [calls_state] $sid]
+    } -result {1 security-error 1 0}
+
 test calls-omemo-accept-with-both-is-plaintext {a transport carrying both fingerprints is taken as plaintext} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up

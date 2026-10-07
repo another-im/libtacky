@@ -423,6 +423,18 @@ test media-output-unopenable-warns {with no speaker at all the call warns and ru
             [dict exists [calls_state] $sid]]
     } -result {{<Warning> -sid SID -reason {output device could not be opened: no device}} 0 1}
 
+# Audit N6: media_host.tcl requires only op and reason of an error event,
+# so a host's attachAudio error with no `fatal` is advisory, not a throw out
+# of OnMediaError.
+test media-attach-error-without-fatal-warns {an attachAudio error that does not say fatal warns, and the call runs on} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] error op attachAudio kind playback reason "no device"
+        set events [calls_events]
+        string map [list $sid SID] [list \
+            [lindex $events end] [dict exists [calls_state] $sid]]
+    } -result {{<Warning> -sid SID -reason {output device could not be opened: no device}} 1}
+
 test media-attach-fatal-fails-the-call {an attach that breaks the track itself fails the call} \
     {*}$media_env -body {
         set sid [media_caller]
