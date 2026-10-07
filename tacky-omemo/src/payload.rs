@@ -15,7 +15,7 @@ use crate::Error;
 /// A sealed payload: what goes in `<payload>`, the IV, and the 32 bytes of
 /// key material to wrap for every device. The key material is wiped when
 /// it is dropped.
-#[derive(Debug, Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct Sealed {
     /// The 12-byte IV, in the `<iv>` element.
     pub iv: [u8; 12],
@@ -25,19 +25,30 @@ pub struct Sealed {
     pub key_material: [u8; 32],
 }
 
+/// The key material stays out of every debug print: the IV and the
+/// lengths are shown.
+impl std::fmt::Debug for Sealed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sealed")
+            .field("iv", &self.iv)
+            .field("ciphertext_len", &self.ciphertext.len())
+            .field("key_material_len", &self.key_material.len())
+            .finish()
+    }
+}
+
 /// Seal `plaintext` under a fresh key and IV from the operating system.
 pub fn seal(plaintext: &[u8]) -> Result<Sealed, Error> {
-    let mut key = [0; 16];
+    let mut key = zeroize::Zeroizing::new([0; 16]);
     let mut iv = [0; 12];
-    tacky_crypto::random::fill(&mut key).or(Err(Error::Random))?;
+    tacky_crypto::random::fill(&mut *key).or(Err(Error::Random))?;
     tacky_crypto::random::fill(&mut iv).or(Err(Error::Random))?;
     // GCM refuses only a plaintext past 64 GiB, which no stanza carries.
-    let mut ciphertext = gcm_seal(&key, &iv, &[], plaintext).or(Err(Error::Encoding))?;
+    let mut ciphertext = gcm_seal(&*key, &iv, &[], plaintext).or(Err(Error::Encoding))?;
     let tag = ciphertext.split_off(ciphertext.len() - 16);
     let mut key_material = [0; 32];
-    key_material[..16].copy_from_slice(&key);
+    key_material[..16].copy_from_slice(&*key);
     key_material[16..].copy_from_slice(&tag);
-    key.zeroize();
     Ok(Sealed { iv, ciphertext, key_material })
 }
 
@@ -121,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn the_key_material_is_wiped_when_dropped() {
+    fn sealed_is_zeroize_on_drop() {
         fn wiped_on_drop<T: ZeroizeOnDrop>(_: &T) {}
         wiped_on_drop(&seal(TEXT).unwrap());
     }

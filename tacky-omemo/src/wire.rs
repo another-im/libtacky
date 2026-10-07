@@ -122,17 +122,19 @@ pub fn encode_message<P: Profile>(header: &Header, ciphertext: &[u8], mac_key: &
 /// A ratchet message parsed, the MAC not yet checked (the session checks
 /// it with [`mac`] once it has the key). A wrong version byte, a missing
 /// field, a key of the wrong length or fewer bytes than a MAC is
-/// [`Error::Encoding`].
+/// [`Error::Encoding`]; but `pn` may be missing and is then 0, as
+/// libsignal's parser has it (`previousCounter` is the one optional field,
+/// and a writer that leaves out zero values leaves it out).
 pub fn parse_message<P: Profile>(bytes: &[u8]) -> Result<Message, Error> {
     let f = P::FIELDS;
     let signed_len = bytes.len().checked_sub(P::MAC_LEN).ok_or(Error::Encoding)?;
     let (signed, mac) = bytes.split_at(signed_len);
-    let fields = protobuf::fields(strip(P::VERSION, signed)?)?;
+    let fields = protobuf::fields(strip_version::<P>(signed)?)?;
     Ok(Message {
         header: Header {
             dh: decode_key::<P>(required(protobuf::bytes(&fields, f.message_dh))?)?,
             n: required(uint32(&fields, f.message_n))?,
-            pn: required(uint32(&fields, f.message_pn))?,
+            pn: uint32(&fields, f.message_pn)?.unwrap_or(0),
         },
         ciphertext: required(protobuf::bytes(&fields, f.message_ciphertext))?.to_vec(),
         signed: signed.to_vec(),
@@ -163,7 +165,7 @@ pub fn encode_prekey_message<P: Profile>(message: &PreKeyMessage) -> Vec<u8> {
 /// The inverse of [`encode_prekey_message`].
 pub fn parse_prekey_message<P: Profile>(bytes: &[u8]) -> Result<PreKeyMessage, Error> {
     let f = P::FIELDS;
-    let fields = protobuf::fields(strip(P::VERSION, bytes)?)?;
+    let fields = protobuf::fields(strip_version::<P>(bytes)?)?;
     Ok(PreKeyMessage {
         prekey_id: uint32(&fields, f.prekey_id)?,
         signed_prekey_id: required(uint32(&fields, f.signed_prekey_id))?,
@@ -173,14 +175,30 @@ pub fn parse_prekey_message<P: Profile>(bytes: &[u8]) -> Result<PreKeyMessage, E
     })
 }
 
+/// `bytes` without its version byte, when the profile has one. libsignal
+/// reads the message version from the high nibble and takes the low one,
+/// the sender's current version, as it comes; here the high nibble must be
+/// the profile's and the low one at least that, since a sender writing
+/// version 3 runs version 3 or later: 0x34 is a version 3 message as 0x33
+/// is, and 0x32, 0x43 or 0x23 is none. The MAC covers the byte as sent.
+fn strip_version<P: Profile>(bytes: &[u8]) -> Result<&[u8], Error> {
+    match P::VERSION {
+        Some(version) => match bytes.split_first() {
+            Some((&byte, rest)) if byte >> 4 == version >> 4 && byte & 0xf >= version & 0xf => Ok(rest),
+            _ => Err(Error::Encoding),
+        },
+        None => Ok(bytes),
+    }
+}
+
 /// The profile's version byte, if it has one, in front of `writer`'s
 /// protobuf.
 fn versioned<P: Profile>(writer: Writer) -> Vec<u8> {
     P::VERSION.into_iter().chain(writer.finish()).collect()
 }
 
-/// `bytes` without a leading `byte` (the profile's version byte or key
-/// prefix), which must be there when the profile has one.
+/// `bytes` without a leading `byte` (the profile's key prefix), which must
+/// be there when the profile has one.
 fn strip(byte: Option<u8>, bytes: &[u8]) -> Result<&[u8], Error> {
     match byte {
         Some(byte) => bytes.strip_prefix(&[byte]).ok_or(Error::Encoding),
@@ -229,6 +247,7 @@ mod tests {
     struct Bare;
 
     impl Profile for Bare {
+        const ID: u32 = 0xb0;
         const VERSION: Option<u8> = None;
         const KEY_PREFIX: Option<u8> = None;
         const MAC_LEN: usize = 16;
@@ -355,6 +374,13 @@ mod tests {
         assert!(prekey_refused(&prekey[1..]), "no version byte");
         assert!(prekey_refused(&[]), "nothing");
         assert!(refused(&[&message[..1], &[0x0f], &message[1..]].concat()), "a protobuf that does not parse");
+        // Version 3 is the high nibble, as libsignal reads it.
+        for byte in [0x43, 0x23, 0x32] {
+            assert!(refused(&[&[byte], &message[1..]].concat()) && prekey_refused(&[&[byte], &prekey[1..]].concat()), "{byte:#x}");
+        }
+        let newer = parse_message::<Legacy>(&[&[0x34], &message[1..]].concat()).unwrap();
+        assert_eq!((newer.header, newer.signed[0]), (parse_message::<Legacy>(&message).unwrap().header, 0x34), "0x34 read, its byte kept for the MAC");
+        assert!(parse_prekey_message::<Legacy>(&[&[0x34], &prekey[1..]].concat()).is_ok());
     }
 
     /// Each field of each message dropped in turn, and the keys and
@@ -375,9 +401,10 @@ mod tests {
             parse_message::<Legacy>(&[&[0x33], &writer.finish()[..], &[0; 8]].concat())
         };
         assert!(message(0, &dh, 1).is_ok());
-        for field in 1..=4 {
+        for field in [1, 2, 4] {
             assert_eq!(message(field, &dh, 1), Err(Error::Encoding), "field {field}");
         }
+        assert_eq!(message(3, &dh, 1).map(|message| message.header.pn), Ok(0), "pn missing is 0, as libsignal reads it");
         assert_eq!(message(0, &dh[1..], 1), Err(Error::Encoding), "a key of 32 bytes");
         assert_eq!(message(0, &dh, 1 << 32), Err(Error::Encoding), "a counter past a u32");
 

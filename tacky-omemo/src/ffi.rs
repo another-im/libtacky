@@ -32,6 +32,8 @@ pub const TACKY_OMEMO_E_STATE: c_int = -4;
 pub const TACKY_OMEMO_E_NULL: c_int = -5;
 /// An output buffer too small for the result.
 pub const TACKY_OMEMO_E_LENGTH: c_int = -6;
+/// [`Error::Identity`].
+pub const TACKY_OMEMO_E_IDENTITY: c_int = -7;
 
 /// The one profile the ABI speaks for now (`tacky_omemo_session_t`).
 type Omemo = Session<Legacy>;
@@ -52,6 +54,7 @@ fn code(error: Error) -> c_int {
         Error::Encoding => TACKY_OMEMO_E_ENCODING,
         Error::Crypto => TACKY_OMEMO_E_CRYPTO,
         Error::State => TACKY_OMEMO_E_STATE,
+        Error::Identity => TACKY_OMEMO_E_IDENTITY,
     }
 }
 
@@ -110,14 +113,20 @@ unsafe fn slice_mut<'a, T>(ptr: *mut T, len: usize) -> Result<&'a mut [T], c_int
 
 /// A result of a length only the call knows: its length to `*out_len`, and
 /// its items to `out` when `out_cap` holds them, else
-/// [`TACKY_OMEMO_E_LENGTH`] with nothing written.
+/// [`TACKY_OMEMO_E_LENGTH`] with only the length written. Both pointers are
+/// checked before either is written: a NULL `out` with an `out_cap` above 0
+/// is [`TACKY_OMEMO_E_NULL`] with nothing written.
 ///
 /// # Safety
 /// As [`slice_mut`] for `out` and `out_cap`; a non-null `out_len` must be
 /// writable.
 unsafe fn deliver<T: Copy>(result: &[T], out: *mut T, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
     // SAFETY: by this function's contract.
-    *unsafe { get_mut(out_len) }? = result.len();
+    let out_len = unsafe { get_mut(out_len) }?;
+    if out.is_null() && out_cap > 0 {
+        return Err(TACKY_OMEMO_E_NULL);
+    }
+    *out_len = result.len();
     if result.len() > out_cap {
         return Err(TACKY_OMEMO_E_LENGTH);
     }
@@ -246,6 +255,20 @@ pub unsafe extern "C" fn tacky_omemo_store_rotate_signed_prekey(store: *mut Stor
     run(|| unsafe { get_mut(store) }?.rotate_signed_prekey().map_err(code))
 }
 
+/// Forget the previous signed pre-key.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_store_forget_previous_signed_prekey`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_store_forget_previous_signed_prekey(store: *mut Store, forgotten: *mut c_int) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live store, not in use elsewhere, and a writable `forgotten`.
+        let (store, forgotten) = unsafe { (get_mut(store)?, get_mut(forgotten)?) };
+        *forgotten = store.forget_previous_signed_prekey().into();
+        Ok(())
+    })
+}
+
 /// The fingerprint of an identity key, 64 hex digits.
 ///
 /// # Safety
@@ -269,6 +292,11 @@ pub unsafe extern "C" fn tacky_omemo_store_sign(store: *const Store, message: *c
     run(|| {
         // SAFETY: the header asks for a live store, `len` readable bytes at `message` and 64 writable ones at `signature`.
         let (store, message, signature) = unsafe { (get(store)?, bytes(message, len)?, get_mut(signature)?) };
+        // A key as the wire encodes it is what the signed pre-key's
+        // signature covers: signing one here would vouch for it as ours.
+        if message.len() == 33 && message.first() == Some(&0x05) {
+            return Err(TACKY_OMEMO_E_ENCODING);
+        }
         let mut random = [0; 64];
         tacky_crypto::random::fill(&mut random).or(Err(TACKY_OMEMO_E_RANDOM))?;
         *signature = xeddsa::sign(&store.identity().secret, message, &random);
@@ -297,6 +325,10 @@ pub unsafe extern "C" fn tacky_omemo_verify(identity: *const Key, message: *cons
 pub unsafe extern "C" fn tacky_omemo_session_initiate(store: *const Store, identity: *const Key, signed_prekey_id: u32, signed_prekey: *const Key, signature: *const Signature, prekey_id: u32, prekey: *const Key, out: *mut *mut Omemo) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live store, the bundle's keys and signature readable, `prekey` NULL or readable, and a writable handle at `out`.
+        // Ids are never 0 (a bundle without a pre-key passes NULL).
+        if prekey_id == 0 && !prekey.is_null() {
+            return Err(TACKY_OMEMO_E_ENCODING);
+        }
         let (store, out, bundle) = unsafe {
             let bundle = PeerBundle {
                 identity: *get(identity)?,
@@ -361,6 +393,20 @@ pub unsafe extern "C" fn tacky_omemo_session_decrypt_key(session: *mut Omemo, st
         // SAFETY: the header asks for `key_cap` writable bytes at `key` and a writable `key_len`.
         unsafe { deliver(&unwrapped.key_material, key, key_cap, key_len) }?;
         (*session, *store, *used) = (next, next_store, unwrapped.used_prekey.unwrap_or(0));
+        Ok(())
+    })
+}
+
+/// The identity key a pre-key message claims.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_prekey_message_identity`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_prekey_message_identity(message: *const u8, len: usize, out: *mut Key) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `len` readable bytes at `message` and 32 writable ones at `out`.
+        let (message, out) = unsafe { (bytes(message, len)?, get_mut(out)?) };
+        *out = crate::wire::parse_prekey_message::<Legacy>(message).map_err(code)?.identity;
         Ok(())
     })
 }
@@ -468,7 +514,7 @@ mod tests {
 
     #[test]
     fn errors_map_to_their_codes() {
-        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State].map(code);
-        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE]);
+        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State, Error::Identity].map(code);
+        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE, TACKY_OMEMO_E_IDENTITY]);
     }
 }

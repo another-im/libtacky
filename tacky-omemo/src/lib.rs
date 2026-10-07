@@ -52,9 +52,9 @@ pub struct KeyPair {
 impl KeyPair {
     /// A fresh pair from the operating system's randomness.
     pub fn generate() -> Result<Self, Error> {
-        let mut secret = [0; 32];
-        tacky_crypto::random::fill(&mut secret).or(Err(Error::Random))?;
-        Ok(Self::from_secret(secret))
+        let mut secret = zeroize::Zeroizing::new([0; 32]);
+        tacky_crypto::random::fill(&mut *secret).or(Err(Error::Random))?;
+        Ok(Self::from_secret(*secret))
     }
 
     /// The pair a stored secret names.
@@ -70,9 +70,9 @@ impl std::fmt::Debug for KeyPair {
     }
 }
 
-/// What can go wrong. Four kinds, because a host acts differently on each:
+/// What can go wrong. Five kinds, because a host acts differently on each:
 /// retry randomness, drop a malformed message, treat a failed check as the
-/// peer's fault or ours, or start the session over.
+/// peer's fault or ours, start the session over, or ask whom to trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The operating system gave no random bytes.
@@ -86,8 +86,14 @@ pub enum Error {
     Crypto,
     /// The ratchet cannot take this step: a pre-key message for a pre-key
     /// the store no longer has, a counter too far ahead, a session asked to
-    /// encrypt before it was started.
+    /// encrypt before it was started, a pre-key message whose key exchange
+    /// was accepted before and is no longer the session's.
     State,
+    /// A pre-key message that would restart a session under another
+    /// identity key than the session's: it verified, and was refused with
+    /// nothing changed, so that a new identity reaches the host's trust
+    /// decision instead of replacing a session it trusts.
+    Identity,
 }
 
 impl std::fmt::Display for Error {
@@ -97,6 +103,7 @@ impl std::fmt::Display for Error {
             Error::Encoding => "malformed bytes",
             Error::Crypto => "a MAC, tag, signature or key agreement did not verify",
             Error::State => "the ratchet cannot take this step",
+            Error::Identity => "a key exchange under another identity than the session's",
         })
     }
 }
@@ -108,6 +115,9 @@ impl std::error::Error for Error {}
 /// `Session<Omemo2>` is a matter of a second `impl`. A profile is a marker
 /// type without state, hence the bounds: they let a session derive them.
 pub trait Profile: Clone + Eq {
+    /// The profile's number in a session's bytes, so that a record kept
+    /// under one profile is never read as another's: 1 for OMEMO 0.3.
+    const ID: u32;
     /// The byte in front of a message, when the profile has one:
     /// `(3 << 4) | 3` for OMEMO 0.3 (libsignal's current and minimum
     /// version), none for OMEMO 2.
@@ -134,6 +144,7 @@ pub trait Profile: Clone + Eq {
 pub struct Legacy;
 
 impl Profile for Legacy {
+    const ID: u32 = 1;
     const VERSION: Option<u8> = Some(0x33);
     const KEY_PREFIX: Option<u8> = Some(0x05);
     const MAC_LEN: usize = 8;
@@ -154,13 +165,43 @@ impl Profile for Legacy {
     };
 }
 
+/// Room for `additional` more items in `items`, in a new buffer when the
+/// one there is too small, the old one wiped before it is freed: a `Vec`
+/// left to grow on its own frees its old buffers as they were, secrets and
+/// all (protobuf's `Writer` does the same for its bytes).
+pub(crate) fn reserve_wiped<T: Zeroize>(items: &mut Vec<T>, additional: usize) {
+    if items.capacity() - items.len() >= additional {
+        return;
+    }
+    let wanted = (items.len() + additional).max(items.capacity() * 2).max(4);
+    let mut bigger = Vec::with_capacity(wanted);
+    bigger.extend(items.drain(..));
+    // Empty now, so zeroize wipes its whole capacity.
+    std::mem::replace(items, bigger).zeroize();
+}
+
+/// The items of `fields` numbered `number`, each read by `read`, into a
+/// vector sized for them at once, so that no secret is left behind in a
+/// buffer it outgrew.
+pub(crate) fn read_repeated<'a, T>(
+    fields: &[(u32, protobuf::Value<'a>)],
+    number: u32,
+    read: impl Fn(&protobuf::Value<'a>) -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    let mut items = Vec::with_capacity(fields.iter().filter(|(n, _)| *n == number).count());
+    for (_, value) in fields.iter().filter(|(n, _)| *n == number) {
+        items.push(read(value)?);
+    }
+    Ok(items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn errors_say_what_went_wrong() {
-        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "step")] {
+        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "step"), (Error::Identity, "identity")] {
             assert!(error.to_string().contains(word), "{error:?}: {error}");
         }
     }
