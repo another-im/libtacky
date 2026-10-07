@@ -335,7 +335,7 @@ test roster-ver-cleared-with-the-roster \
     {*}$roster_common \
     -body {
         rp_result {{-jid alice@example.com -subscription both}} v5
-        [$::_client store] commit [list [::tacky::storage::op_roster_clear [$::_client account_id]]]
+        [$::_client store] commit [list [::tacky::core::storage::op_roster_clear [$::_client account_id]]]
         $::_client.conn clear
         $::_client roster request
         list [rp_roster] [rp_stored_ver] [rp_sent_ver [rp_last_get]]

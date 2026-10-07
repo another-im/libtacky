@@ -170,14 +170,14 @@ snit::type tacky_nick {
     # Cache a JID's nick as the PEP item it is: publisher, the nick node, one
     # item. Committed, so the next `get` sees it.
     method Remember {jid nick} {
-        [$client store] commit [list [::tacky::storage::op_pep_put [$client account_id] \
+        [$client store] commit [list [::tacky::core::storage::op_pep_put [$client account_id] \
             $jid $NS current [encoding convertto utf-8 $nick]]]
     }
 
     # Drop a JID's cached nick, announcing it only when there was one.
     method Forget {jid} {
         if {[$self get -jid $jid] eq ""} return
-        [$client store] commit [list [::tacky::storage::op_pep_remove [$client account_id] \
+        [$client store] commit [list [::tacky::core::storage::op_pep_remove [$client account_id] \
             $jid $NS current]]
         $client emit nick <Changed> -jid $jid
     }

@@ -1,50 +1,52 @@
-# wire.tcl - the package `tacky::wire`: the JSON wire protocol every host
+# wire.tcl - the package `tacky::core::wire`: the JSON wire protocol every host
 # of the backend speaks: the schema conversion (jsonify), the emit sink
 # behind `tacky`, the request dispatcher, the argv and secret handling, and
 # a bgerror that reaches jlog. One proc,
-# ::tacky::wire::boot, brings the backend up behind a host's sink; the hosts
+# ::tacky::core::wire::boot, brings the backend up behind a host's sink; the hosts
 # are libtacky.a (embed/tacky.c, and the daemon dist/tackyd-json built on it)
 # and the browser worker (the entry platforms/wasm.mk stages), and only the
 # sink differs between them.
 #
 # Named tackyd / tackyd-json (two packages, after the daemon) until
-# 2026-09-29.
+# 2026-09-29, then `tackywire`, then `tacky::wire` (tacky/wire/) until
+# 2026-10-07, when it joined core's Tcl in tacky/core/ beside the generated
+# method table methods.tcl.
 #
-#   ::tacky::wire::boot SINK ?ARG ..?     bring the backend up behind SINK, a
-#                                         command prefix taking one JSON message;
-#                                         ARGs the host's argv (tacky_type's
-#                                         options, -debug-*, the secret files)
-#   ::tacky::wire::dispatch JSON          one request frame
-#                                         ["module","method",{args},token]; the
-#                                         answer goes to SINK
-#   ::tacky::wire::install_emit SINK      the `tacky` command (an ensemble over
-#                                         ::tacky::wire::out) that client events
-#                                         and replies leave by
+#   ::tacky::core::wire::boot SINK ?ARG ..?     bring the backend up behind SINK, a
+#                                               command prefix taking one JSON message;
+#                                               ARGs the host's argv (tacky_type's
+#                                               options, -debug-*, the secret files)
+#   ::tacky::core::wire::dispatch JSON          one request frame
+#                                               ["module","method",{args},token]; the
+#                                               answer goes to SINK
+#   ::tacky::core::wire::install_emit SINK      the `tacky` command (an ensemble over
+#                                               ::tacky::core::wire::out) that client events
+#                                               and replies leave by
 #   tacky emit MODULE EVENT ?-key value ..?   one event or callback result to SINK
 #
 # The pieces of the frame handling, public for the suites and the hosts'
 # entries:
 #
-#   ::tacky::wire::split_argv ARGV        -> {debugFlags backendArgs}, -x and --x alike
-#   ::tacky::wire::fill_secrets ARGS      -> ARGS without the *-file options, whose
-#                                         secrets (and the environment's) are read in
-#   ::tacky::wire::refusal MODULE METHOD ARGS   -> why the frame is refused, or ""
-#   ::tacky::wire::callback_key KEY       -> 1 when KEY names a command prefix
-#   ::tacky::wire::token_json TOKEN       -> TOKEN as JSON (a number stays one)
-#   ::tacky::wire::strip_dashes DICT      -> DICT with its keys' leading dashes off
-#   ::tacky::wire::add_dashes DICT        -> DICT with -keys, an `event` as <Name>
-#   ::tacky::wire::wire_event NAME        -> NAME without <>
-#   ::tacky::wire::tcl_event NAME         -> <NAME>
-#   ::tacky::wire::scrub_surrogates TEXT  -> TEXT with lone surrogates as U+FFFD
-#   ::tacky::wire::finite VALUE           -> VALUE as a finite double, or ""
-#   ::tacky::wire::jsonify to_json|convert|decode_args ..   the converter (below)
+#   ::tacky::core::wire::split_argv ARGV        -> {debugFlags backendArgs}, -x and --x alike
+#   ::tacky::core::wire::fill_secrets ARGS      -> ARGS without the *-file options, whose
+#                                               secrets (and the environment's) are read in
+#   ::tacky::core::wire::refusal MODULE METHOD ARGS   -> why the frame is refused, or ""
+#   ::tacky::core::wire::callback_key KEY       -> 1 when KEY names a command prefix
+#   ::tacky::core::wire::token_json TOKEN       -> TOKEN as JSON (a number stays one)
+#   ::tacky::core::wire::strip_dashes DICT      -> DICT with its keys' leading dashes off
+#   ::tacky::core::wire::add_dashes DICT        -> DICT with -keys, an `event` as <Name>
+#   ::tacky::core::wire::wire_event NAME        -> NAME without <>
+#   ::tacky::core::wire::tcl_event NAME         -> <NAME>
+#   ::tacky::core::wire::scrub_surrogates TEXT  -> TEXT with lone surrogates as U+FFFD
+#   ::tacky::core::wire::finite VALUE           -> VALUE as a finite double, or ""
+#   ::tacky::core::wire::jsonify to_json|convert|decode_args ..   the converter (below)
 
-package provide tacky::wire 0.1
+package provide tacky::core::wire 0.1
 package require tacky::core
 package require snit
 package require tacky::xmpp::client
 
-namespace eval ::tacky::wire {}
+namespace eval ::tacky::core::wire {}
 
 # -- jsonify: Tcl-to-JSON converter with schema-based type hints --------
 #
@@ -65,15 +67,15 @@ namespace eval ::tacky::wire {}
 # base64 is the only type.
 #
 # Usage:
-#   ::tacky::wire::jsonify to_json $value $type
-#   ::tacky::wire::jsonify convert $schema_key $value
-#   ::tacky::wire::jsonify decode_args $schema_key $args
+#   ::tacky::core::wire::jsonify to_json $value $type
+#   ::tacky::core::wire::jsonify convert $schema_key $value
+#   ::tacky::core::wire::jsonify decode_args $schema_key $args
 #
-# ::tacky::wire::jsonify is the shared instance the wire serialises with;
-# ::tacky::wire::jsonify_type makes private converters with tables of their own.
+# ::tacky::core::wire::jsonify is the shared instance the wire serialises with;
+# ::tacky::core::wire::jsonify_type makes private converters with tables of their own.
 
 # $value as a finite double, or "" when it is not a number or is Inf/NaN.
-proc ::tacky::wire::finite {value} {
+proc ::tacky::core::wire::finite {value} {
     if {![string is double -strict $value]
             || [catch {expr {double($value)}} d]
             || $d != $d || abs($d) == Inf} {
@@ -82,7 +84,7 @@ proc ::tacky::wire::finite {value} {
     return $d
 }
 
-snit::type ::tacky::wire::jsonify_type {
+snit::type ::tacky::core::wire::jsonify_type {
     variable types {}
     variable schemas {}
     variable argschemas {}
@@ -109,12 +111,12 @@ snit::type ::tacky::wire::jsonify_type {
                 if {[string is entier -strict $value]} {
                     return [expr {entier($value)}]
                 }
-                set d [::tacky::wire::finite $value]
+                set d [::tacky::core::wire::finite $value]
                 if {$d eq ""} { return "null" }
                 return [expr {entier($d)}]
             }
             double {
-                set d [::tacky::wire::finite $value]
+                set d [::tacky::core::wire::finite $value]
                 if {$d eq ""} { return "null" }
                 return $d
             }
@@ -214,7 +216,7 @@ snit::type ::tacky::wire::jsonify_type {
     }
 }
 
-::tacky::wire::jsonify_type ::tacky::wire::jsonify \
+::tacky::core::wire::jsonify_type ::tacky::core::wire::jsonify \
     -types {
         message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll}} links {list string} media string mentions {list {dict {begin int end int}}} expires_at int link_metadata {list {dict {}}} forward_timestamp int}
         styled_run  {styles list marker bool}
@@ -552,7 +554,7 @@ snit::type ::tacky::wire::jsonify_type {
 
 # -- helpers shared with entry-point dispatch ---------------------------
 
-namespace eval ::tacky::wire {
+namespace eval ::tacky::core::wire {
 
 # jlog configureDebug's options; anything else on the command line is a
 # tacky_type option.
@@ -572,7 +574,7 @@ proc split_argv {argv} {
     set rest {}
     foreach {k v} $argv {
         set norm -[string trimleft $k -]
-        if {$norm in $::tacky::wire::debug_flags} {
+        if {$norm in $::tacky::core::wire::debug_flags} {
             lappend debug $norm $v
         } else {
             lappend rest $norm $v
@@ -601,13 +603,13 @@ proc fill_secrets {backendArgs} {
     set files {}
     set rest {}
     foreach {k v} $backendArgs {
-        if {[lsearch -exact -index 2 $::tacky::wire::secret_slots $k] >= 0} {
+        if {[lsearch -exact -index 2 $::tacky::core::wire::secret_slots $k] >= 0} {
             dict set files $k $v
         } else {
             lappend rest $k $v
         }
     }
-    foreach slot $::tacky::wire::secret_slots {
+    foreach slot $::tacky::core::wire::secret_slots {
         lassign $slot role key fileOpt envName
         set value ""
         if {[info exists ::env($envName)]} {
@@ -630,7 +632,7 @@ proc fill_secrets {backendArgs} {
             set i [lsearch -exact -start [expr {$i + 1}] $rest $role]
         }
         if {$i < 0} {
-            ::jlog warn "tacky::wire: $envName / $fileOpt given but no $role role: ignored"
+            ::jlog warn "tacky::core::wire: $envName / $fileOpt given but no $role role: ignored"
             continue
         }
         set cfg [lindex $rest [expr {$i + 1}]]
@@ -754,11 +756,11 @@ variable token_schemas [dict create]
 # $sink is a command prefix taking one complete JSON message. Install before
 # creating tacky_type: the constructor emits for already-known accounts.
 #
-# The `tacky` command is an ensemble over the namespace ::tacky::wire::out;
+# The `tacky` command is an ensemble over the namespace ::tacky::core::wire::out;
 # deleting that namespace removes the command with it.
 proc install_emit {sink} {
-    namespace eval ::tacky::wire::out [list variable sink $sink]
-    namespace eval ::tacky::wire::out {
+    namespace eval ::tacky::core::wire::out [list variable sink $sink]
+    namespace eval ::tacky::core::wire::out {
         namespace export emit
         namespace ensemble create -command ::tacky
         proc emit {module event args} {
@@ -766,14 +768,14 @@ proc install_emit {sink} {
             # Callback results/errors -> ["result", token, data] / ["error", token, msg]
             if {$module eq "callback" && [dict exists $args -token]} {
                 set token [dict get $args -token]
-                if {[dict exists $::tacky::wire::token_schemas $token]} {
-                    set schema [dict get $::tacky::wire::token_schemas $token]
-                    dict unset ::tacky::wire::token_schemas $token
+                if {[dict exists $::tacky::core::wire::token_schemas $token]} {
+                    set schema [dict get $::tacky::core::wire::token_schemas $token]
+                    dict unset ::tacky::core::wire::token_schemas $token
                 } else {
                     set schema $module/$event
                 }
                 set result [dict get $args -result]
-                set token [::tacky::wire::token_json $token]
+                set token [::tacky::core::wire::token_json $token]
                 if {$event eq "<Error>"} {
                     {*}$sink [::tacky::core::json::array \
                         [::tacky::core::json::string error] \
@@ -783,18 +785,18 @@ proc install_emit {sink} {
                     {*}$sink [::tacky::core::json::array \
                         [::tacky::core::json::string result] \
                         $token \
-                        [::tacky::wire::jsonify convert $schema $result string]]
+                        [::tacky::core::wire::jsonify convert $schema $result string]]
                 }
                 return
             }
             # Broadcast events -> ["event", module, "Event", {args}]
             # $event stays bracketed as the schema key.
-            set args [::tacky::wire::strip_dashes $args]
-            set json_args [::tacky::wire::jsonify convert $module/$event $args]
+            set args [::tacky::core::wire::strip_dashes $args]
+            set json_args [::tacky::core::wire::jsonify convert $module/$event $args]
             {*}$sink [::tacky::core::json::array \
                 [::tacky::core::json::string event] \
                 [::tacky::core::json::string $module] \
-                [::tacky::core::json::string [::tacky::wire::wire_event $event]] \
+                [::tacky::core::json::string [::tacky::core::wire::wire_event $event]] \
                 $json_args]
         }
     }
@@ -812,7 +814,7 @@ proc boot {sink args} {
     # Before backend too: its constructor logs.
     jlog configureDebug {*}$debug
     # ::tacky::backend, not backend: inside this namespace the bare name would make
-    # ::tacky::wire::tacky::backend, and dispatch and the hosts call ::tacky::backend.
+    # ::tacky::core::wire::tacky::backend, and dispatch and the hosts call ::tacky::backend.
     tacky_type create ::tacky::backend {*}[fill_secrets $backendArgs]
 }
 

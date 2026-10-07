@@ -1092,29 +1092,29 @@ snit::type tacky_omemo {
             lassign $what kind jid dev
             switch -- $kind {
                 ratchet {
-                    lappend ops [::tacky::storage::op_module_put $accountId \
+                    lappend ops [::tacky::core::storage::op_module_put $accountId \
                         $::xmpp::client::omemo::MODULE ratchet [tacky::omemo::ratchet store to_bytes $Keys]]
                 }
                 own {
-                    lappend ops [::tacky::storage::op_module_put_text $accountId \
+                    lappend ops [::tacky::core::storage::op_module_put_text $accountId \
                         $::xmpp::client::omemo::MODULE own [dict create device $Device rotated $Rotated]]
                 }
                 session {
                     set key session/legacy/$jid/$dev
                     if {[dict exists $Sessions [list $jid $dev]]} {
-                        lappend ops [::tacky::storage::op_module_put $accountId $::xmpp::client::omemo::MODULE \
+                        lappend ops [::tacky::core::storage::op_module_put $accountId $::xmpp::client::omemo::MODULE \
                             $key [tacky::omemo::ratchet session to_bytes [dict get $Sessions [list $jid $dev]]]]
                     } else {
-                        lappend ops [::tacky::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
+                        lappend ops [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
                     }
                 }
                 device {
                     set key device/$jid/$dev
                     if {[dict exists $Devs $jid $dev]} {
-                        lappend ops [::tacky::storage::op_module_put_text $accountId \
+                        lappend ops [::tacky::core::storage::op_module_put_text $accountId \
                             $::xmpp::client::omemo::MODULE $key [dict get $Devs $jid $dev]]
                     } else {
-                        lappend ops [::tacky::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
+                        lappend ops [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
                     }
                 }
             }
@@ -1175,7 +1175,7 @@ snit::type tacky_omemo {
         set ops {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE] {
             if {[string match device/* $key]} continue
-            lappend ops [::tacky::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
+            lappend ops [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
         }
         if {[llength $ops]} { $store commit $ops }
         set Keys [tacky::omemo::ratchet store new]
@@ -2321,7 +2321,7 @@ snit::type tacky_omemo {
             dict for {dev at} $pruned {
                 if {$at < $cutoff} { dict unset pruned $dev }
             }
-            catch {$store commit [list [::tacky::storage::op_module_put_text $accountId \
+            catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
                 $::xmpp::client::omemo::OWN_MODULE idle $pruned]]}
         }
     }
@@ -2344,7 +2344,7 @@ snit::type tacky_omemo {
     }
 
     method StoreWatched {} {
-        catch {$store commit [list [::tacky::storage::op_module_put_text $accountId \
+        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
             $::xmpp::client::omemo::OWN_MODULE watched [clock seconds]]]}
     }
 
@@ -3783,7 +3783,7 @@ snit::type tacky_omemo {
 
     method SetRoomMemory {key value} {
         if {[$self RoomMemory $key] eq $value} return
-        $store commit [list [::tacky::storage::op_module_put_text $accountId \
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
             $::xmpp::client::omemo::MUC_MODULE $key $value]]
     }
 
@@ -4788,7 +4788,7 @@ snit::type tacky_omemo {
         set old $Device
         $self CloseKeys
         set Answered {}
-        $store commit [list [::tacky::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE ratchet]]
+        $store commit [list [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE ratchet]]
         jlog inform "OMEMO this device ($old) was wiped from our lists; making a new identity"
         $self EnsureAccount $taken
         foreach p $::xmpp::client::omemo::PROFILES {
@@ -5331,7 +5331,7 @@ snit::type tacky_omemo {
             if {$jid eq $accountJid && $dev == $Device} continue
             $self ForgetDevice $jid $dev
             dict unset PendingTrust [list $jid $dev]
-            catch {$store commit [list [::tacky::storage::op_module_put_text $accountId \
+            catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
                 $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" ""]]}
             incr n
         }
@@ -5381,7 +5381,7 @@ snit::type tacky_omemo {
     # anything else forgets it.
     method NoteVerified {jid dev state} {
         set fp [expr {$state eq "trusted" ? [$self Fingerprint $jid $dev] : ""}]
-        catch {$store commit [list [::tacky::storage::op_module_put_text $accountId \
+        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
             $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" $fp]]}
     }
 

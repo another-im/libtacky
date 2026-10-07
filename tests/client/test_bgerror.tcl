@@ -2,7 +2,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-# tacky_bg::report is what every boot of backend installs as bgerror (tacky::wire, tacky_init).
+# tacky_bg::report is what every boot of backend installs as bgerror (tacky::core::wire, tacky_init).
 # Drive it directly: provoking a real background error would need a real bug.
 
 proc _bgLogCapture {record} {
@@ -67,7 +67,7 @@ test bgerror-redacts-a-sensitive-value-wherever-it-is-quoted {the values of -bod
 \"::tacky::backend message send -acc a@b -chat r@m -body {wherefore art thou} -command x\"
     (\"after\" script)
     invoked from within
-\"::tacky::wire::dispatch {\[\"account\",\"add\",{\"acc\":\"a@b\",\"password\":\"hunter2-pw\",\"url\":\"aesgcm://h/x#$frag\",\"desc\":\"ok\"},3\]}\"
+\"::tacky::core::wire::dispatch {\[\"account\",\"add\",{\"acc\":\"a@b\",\"password\":\"hunter2-pw\",\"url\":\"aesgcm://h/x#$frag\",\"desc\":\"ok\"},3\]}\"
     invoked from within
 \"j body -body \$text -tag ok\""
         ::tacky_bg::report "expected integer but got \"wherefore art thou\" (got \"ok\")"
@@ -164,7 +164,7 @@ test bgerror-redacts-tokens-and-keys {-token, -fast_token, -key and -deviceKey a
     invoked from within
 \"::tacky::backend storage unlock -key SECRET3 -deviceKey SECRET4\"
     invoked from within
-\"::tacky::wire::dispatch {\[\"storage\",\"unlock\",{\"key\":\"SECRET5\",\"deviceKey\":\"SECRET6\",\"token\":\"SECRET7\"},3\]}\""
+\"::tacky::core::wire::dispatch {\[\"storage\",\"unlock\",{\"key\":\"SECRET5\",\"deviceKey\":\"SECRET6\",\"token\":\"SECRET7\"},3\]}\""
         ::tacky_bg::report boom
         set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
         list [regexp {SECRET} $info] [regexp {SECRET} [join $::_bgLog \n]] \
@@ -216,9 +216,9 @@ test bgerror-redacts-message-text {-body and -desc values and their JSON keys ar
     invoked from within
 \"::tacky::backend message edit -acc a@b -chat r@m -body SECRET2\"
     invoked from within
-\"::tacky::wire::dispatch {\[\"message\",\"send_file\",{\"acc\":\"a@b\",\"desc\":\"SECRET3 \\\"q\\\"\",\"url\":\"aesgcm://h/x#[string repeat ab 44]\"},3\]}\"
+\"::tacky::core::wire::dispatch {\[\"message\",\"send_file\",{\"acc\":\"a@b\",\"desc\":\"SECRET3 \\\"q\\\"\",\"url\":\"aesgcm://h/x#[string repeat ab 44]\"},3\]}\"
     invoked from within
-\"::tacky::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"SECRET4\"},4\]}\""
+\"::tacky::core::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"SECRET4\"},4\]}\""
         ::tacky_bg::report boom
         set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
         list [regexp {SECRET|wherefore|abab} $info] [regexp {SECRET|wherefore|abab} [join $::_bgLog \n]] \
@@ -264,7 +264,7 @@ test bgerror-redacts-a-json-value-as-it-reads {a body a JSON frame carries with 
     {*}$bgenv -body {
         set ::errorInfo "expected integer but got \"café SECRETTEXT\"
     invoked from within
-\"::tacky::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"caf\\u00e9 SECRETTEXT\"},4\]}\""
+\"::tacky::core::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"caf\\u00e9 SECRETTEXT\"},4\]}\""
         ::tacky_bg::report "expected integer but got \"café SECRETTEXT\""
         set eargs [lrange [lindex $::_emitted 0] 2 end]
         set info [dict get $eargs -errorinfo]

@@ -81,7 +81,7 @@
 # data `aimbak/stream` ‖ flag; the flag is 1 on the last chunk and 0 before
 # it, so a file cut short fails as truncated rather than as a shorter
 # document, and a chunk moved or repeated fails its tag. The primitives are
-# the keyring crate's (tacky::keyring argon2id / seal / open / random).
+# the keyring crate's (tacky::core::keyring argon2id / seal / open / random).
 #
 # Reading. `inspect` tells a sealed document from a plain one (gzipped or
 # not: a .xml.gz is read as the document it holds) without a passphrase, and
@@ -115,7 +115,7 @@
 # written on its own carries its xmlns where pie.rs's children inherited it,
 # which reads the same.
 
-package require tacky::keyring
+package require tacky::core::keyring
 package require tacky::core
 package require tacky::xmpp
 package require sqlite3
@@ -844,13 +844,13 @@ proc ::tacky_backup::export {out passphrase files args} {
         if {$format eq "plain"} {
             puts -nonewline $fh $doc
         } else {
-            set dek [::tacky::keyring::random 32]
-            set salt [::tacky::keyring::random $SaltLen]
-            set kek [::tacky::keyring::argon2id $passphrase $salt \
+            set dek [::tacky::core::keyring::random 32]
+            set salt [::tacky::core::keyring::random $SaltLen]
+            set kek [::tacky::core::keyring::argon2id $passphrase $salt \
                 [dict get $Argon2 m] [dict get $Argon2 t] [dict get $Argon2 p]]
-            set nonce [::tacky::keyring::random $NonceLen]
-            set ct [::tacky::keyring::seal $kek $nonce [Utf8 $AadDek] $dek]
-            set stream [::tacky::keyring::random $StreamLen]
+            set nonce [::tacky::core::keyring::random $NonceLen]
+            set ct [::tacky::core::keyring::seal $kek $nonce [Utf8 $AadDek] $dek]
+            set stream [::tacky::core::keyring::random $StreamLen]
             set header [HeaderJson [dict create v $Version created [NowSecs] \
                 accounts [llength $accounts] format $NS_PIE compression gzip \
                 kdf [dict create alg argon2id m [dict get $Argon2 m] t [dict get $Argon2 t] \
@@ -889,7 +889,7 @@ proc ::tacky_backup::WriteChunk {fh dek stream counter flag plain} {
     variable AadStream
     set nonce "$stream[binary format W $counter]"
     set aad "[Utf8 $AadStream][binary format c $flag]"
-    set ct [::tacky::keyring::seal $dek $nonce $aad $plain]
+    set ct [::tacky::core::keyring::seal $dek $nonce $aad $plain]
     puts -nonewline $fh [binary format cI $flag [string length $ct]]
     puts -nonewline $fh $ct
 }
@@ -1026,7 +1026,7 @@ proc ::tacky_backup::OpenStream {bytes pos dek stream} {
         incr pos $len
         set nonce "$stream[binary format W $counter]"
         set aad "[Utf8 $AadStream][binary format c $flag]"
-        if {[catch {::tacky::keyring::open $dek $nonce $aad $ct} plain]} {
+        if {[catch {::tacky::core::keyring::open $dek $nonce $aad $ct} plain]} {
             Tampered "chunk $counter"
         }
         append out $plain
@@ -1442,7 +1442,7 @@ proc ::tacky_backup::DocumentText {bytes} {
 # Restore the file at `path` -- a sealed document or a plain one -- onto a
 # fresh installation: `accounts` is where accounts.db goes, `accountDir`
 # where the <jid>.aps files go. `passphrase` opens a sealed file and is
-# ignored for a plain one. `slots` lists the secrets (tacky::keyring's
+# ignored for a plain one. `slots` lists the secrets (tacky::core::keyring's
 # dicts) the restored installation's keyring wraps its fresh DEK under,
 # the first of them written first; empty means one passphrase slot with
 # `passphrase`, which a plain document does not otherwise need and which is
@@ -1469,9 +1469,9 @@ proc ::tacky_backup::import {path passphrase accounts accountDir {slots {}}} {
         sealed {
             lassign [ReadSealedHeader $bytes] h pos
             CheckArgon2 [dict get $h kdf]
-            set kek [::tacky::keyring::argon2id $passphrase [dict get $h kdf salt] \
+            set kek [::tacky::core::keyring::argon2id $passphrase [dict get $h kdf salt] \
                 [dict get $h kdf m] [dict get $h kdf t] [dict get $h kdf p]]
-            if {[catch {::tacky::keyring::open $kek [dict get $h dek nonce] [Utf8 $AadDek] [dict get $h dek ct]} dek]} {
+            if {[catch {::tacky::core::keyring::open $kek [dict get $h dek nonce] [Utf8 $AadDek] [dict get $h dek ct]} dek]} {
                 Fail WRONG_KEY "the passphrase does not open this backup"
             }
             if {[string length $dek] != 32} { Format "the wrapped key is not 32 bytes" }
@@ -1493,7 +1493,7 @@ proc ::tacky_backup::import {path passphrase accounts accountDir {slots {}}} {
 proc ::tacky_backup::CheckFresh {accounts accountDir names} {
     variable AccountsEntry
     set keyring [KeyringPath $accounts]
-    if {[::tacky::keyring::exists $keyring]} { Fail TARGET_NOT_EMPTY "$keyring exists" }
+    if {[::tacky::core::keyring::exists $keyring]} { Fail TARGET_NOT_EMPTY "$keyring exists" }
     if {[file exists $accounts] && [file size $accounts] > 0} {
         sqlite3 ::tacky_backup::probe $accounts
         try {
@@ -1556,8 +1556,8 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
     variable st
     # This device's keyring and key.
     set stagedKeyring [file join $stage [file tail [KeyringPath $accounts]]]
-    set dek [::tacky::keyring::new $stagedKeyring [lindex $slots 0]]
-    foreach s [lrange $slots 1 end] { ::tacky::keyring::set_slot $stagedKeyring $s $dek }
+    set dek [::tacky::core::keyring::new $stagedKeyring [lindex $slots 0]]
+    foreach s [lrange $slots 1 end] { ::tacky::core::keyring::set_slot $stagedKeyring $s $dek }
 
     # The accounts store: every user's row and settings, and the
     # installation's own state.

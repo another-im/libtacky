@@ -474,12 +474,12 @@ test styling-me-send-goes-as-typed {message send sends "/me waves" as the body, 
 test styling-me-crosses-the-wire {me is a JSON boolean on a history row and on a chat entry's last_message, me_text a string} \
     {*}$st_me \
     -body {
-        package require tacky::wire
+        package require tacky::core::wire
         st_feed_chat m1 "/me waves"
         set row [st_live_latest alice@example.com]
         set entry [st_chat_entry alice@example.com]
-        set history [::tacky::wire::jsonify convert message/history [list $row]]
-        set item [::tacky::wire::jsonify convert chatlist/<Item> \
+        set history [::tacky::core::wire::jsonify convert message/history [list $row]]
+        set item [::tacky::core::wire::jsonify convert chatlist/<Item> \
             [dict create jid alice@example.com item $entry]]
         list [string match {*"me":true*} $history] \
             [string match {*"body":"/me waves"*} $history] \

@@ -292,7 +292,7 @@ snit::type tacky_account {
             }
             set id [$self Id $jid]
             if {[$options(-store) module_get_text $id account fast_token_invalidate] ne ""} {
-                $options(-store) commit [list [::tacky::storage::op_module_delete \
+                $options(-store) commit [list [::tacky::core::storage::op_module_delete \
                     $id account fast_token_invalidate]]
             }
         }
@@ -433,7 +433,7 @@ snit::type tacky_account {
         }
         if {[llength $changes]} {
             $options(-store) commit \
-                [list [::tacky::storage::op_account_settings $id {*}$changes]]
+                [list [::tacky::core::storage::op_account_settings $id {*}$changes]]
         }
     }
 
@@ -471,7 +471,7 @@ snit::type tacky_account {
         if {$want ne $res} {
             set res $want
             $options(-store) commit [list \
-                [::tacky::storage::op_account_settings [$self Id $jid] -resource $res]]
+                [::tacky::core::storage::op_account_settings [$self Id $jid] -resource $res]]
         }
         return $res
     }
@@ -485,7 +485,7 @@ snit::type tacky_account {
         set row [$self Require $jid]
         set res [$self NextResource [dict get $row resource]]
         $options(-store) commit [list \
-            [::tacky::storage::op_account_settings [$self Id $jid] -resource $res]]
+            [::tacky::core::storage::op_account_settings [$self Id $jid] -resource $res]]
         return $res
     }
 
@@ -532,7 +532,7 @@ snit::type tacky_account {
         if {$ua eq ""} {
             set ua [GenUserAgentId]
             $options(-store) commit [list \
-                [::tacky::storage::op_account_settings [$self Id $jid] -user_agent_id $ua]]
+                [::tacky::core::storage::op_account_settings [$self Id $jid] -user_agent_id $ua]]
         }
         return $ua
     }
@@ -568,7 +568,7 @@ snit::type tacky_account {
         set expiry ""
         if {[dict exists $args -expiry]} { set expiry [dict get $args -expiry] }
         $options(-store) commit [list \
-            [::tacky::storage::op_account_settings [$self Id $jid] \
+            [::tacky::core::storage::op_account_settings [$self Id $jid] \
                 -fast_token [dict get $args -token] \
                 -fast_token_mechanism [dict get $args -mechanism] \
                 -fast_token_expiry $expiry -fast_token_count 0]]
@@ -589,7 +589,7 @@ snit::type tacky_account {
             return ""
         }
         $options(-store) commit [list \
-            [::tacky::storage::op_account_settings [$self Id $jid] \
+            [::tacky::core::storage::op_account_settings [$self Id $jid] \
                 -fast_token "" -fast_token_mechanism "" -fast_token_expiry "" \
                 -fast_token_count ""]]
         return ""
@@ -609,13 +609,13 @@ snit::type tacky_account {
         # Presented, with invalidate='true' when that was asked for: the
         # request is done.
         if {[$self InvalidatePending $jid]} {
-            $options(-store) commit [list [::tacky::storage::op_module_delete \
+            $options(-store) commit [list [::tacky::core::storage::op_module_delete \
                 [$self Id $jid] account fast_token_invalidate]]
         }
         set held [dict get $row fast_token_count]
         if {$held ne "" && $held >= $count} { return "" }
         $options(-store) commit [list \
-            [::tacky::storage::op_account_settings [$self Id $jid] -fast_token_count $count]]
+            [::tacky::core::storage::op_account_settings [$self Id $jid] -fast_token_count $count]]
         return ""
     }
 
@@ -633,7 +633,7 @@ snit::type tacky_account {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
         if {[dict get $row fast_token] eq ""} { return 0 }
-        $options(-store) commit [list [::tacky::storage::op_module_put_text \
+        $options(-store) commit [list [::tacky::core::storage::op_module_put_text \
             [$self Id $jid] account fast_token_invalidate [dict get $row fast_token]]]
         set client [$self live_client -acc $jid]
         if {$client ne ""} { $client configure -fast-token-invalidate 1 }
@@ -1398,7 +1398,7 @@ snit::type tacky_account {
         }
 
         # Cascades: everything keyed by this account id goes with it.
-        $options(-store) commit [list [::tacky::storage::op_account_remove $id]]
+        $options(-store) commit [list [::tacky::core::storage::op_account_remove $id]]
 
         # The account's own files go too: its store (history, OMEMO keys,
         # roster, settings -- the client above has closed it) with
@@ -1441,7 +1441,7 @@ snit::type tacky_account {
 
         if {![dict get $row enabled]} {
             $options(-store) commit [list \
-                [::tacky::storage::op_account_settings [$self Id $jid] -enabled 1]]
+                [::tacky::core::storage::op_account_settings [$self Id $jid] -enabled 1]]
             $options(-owner) emit account <Enabled> -acc $jid
         }
     }
@@ -1501,7 +1501,7 @@ snit::type tacky_account {
             catch {$client disconnect}
         }
         $options(-store) commit [list \
-            [::tacky::storage::op_account_settings [$self Id $jid] -enabled 0]]
+            [::tacky::core::storage::op_account_settings [$self Id $jid] -enabled 0]]
     }
 
     # ---- certificates that do not verify (the header's CERTPIN) ----------
@@ -1526,7 +1526,7 @@ snit::type tacky_account {
     }
 
     method PutCert {jid host rec} {
-        $options(-store) commit [list [::tacky::storage::op_module_put_text \
+        $options(-store) commit [list [::tacky::core::storage::op_module_put_text \
             [$self Id $jid] certificate $host $rec]]
     }
 
@@ -1613,7 +1613,7 @@ snit::type tacky_account {
             $options(-owner) register Unhold $jid $host
             return ""
         }
-        $options(-store) commit [list [::tacky::storage::op_module_delete \
+        $options(-store) commit [list [::tacky::core::storage::op_module_delete \
             [$self Id $jid] certificate $host]]
         array unset LastCert $jid
         set client [$self live_client -acc $jid]

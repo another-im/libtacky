@@ -671,7 +671,7 @@ test message-live-offline-floor-is-stored-across-sessions \
         # ago and keeps one from an hour ago. The drop then writes the
         # floor the next session will read.
         set dayAgo [expr {[clock microseconds] - 86400 * 1000000}]
-        [$::_client store] commit [list [::tacky::storage::op_module_put_text \
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$::_client account_id] message activity $dayAgo]]
         msg_ready
         set before [clock microseconds]
@@ -684,7 +684,7 @@ test message-live-offline-floor-is-stored-across-sessions \
         set forged [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}]
         $::_client conn fire_disconnect gone
         set stored [msg_stored_activity]
-        [$::_client store] commit [list [::tacky::storage::op_module_put_text \
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$::_client account_id] message activity $dayAgo]]
         msg_ready
         set stamp [msg_recent_stamp 3600]

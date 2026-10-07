@@ -940,7 +940,7 @@ test file-thumbnail-cap-drops-oldest {over the cap, the least recently used thum
             # Back-date it: the stamps are seconds, the test is not.
             set hash [attachment_url_hash https://h/cap/$name]
             set stamp [expr {[clock seconds] - $age}]
-            $store commit [list [::tacky::storage::op_module_put_text $accId thumbnail_meta $hash "10 $stamp"]]
+            $store commit [list [::tacky::core::storage::op_module_put_text $accId thumbnail_meta $hash "10 $stamp"]]
         }
         # Re-read the index with those stamps; then a is used, so b is oldest.
         set [$::_client file info vars ThumbLoaded] 0
@@ -1612,7 +1612,7 @@ test file-plaintext-omemo-files-are-sealed-once-at-start \
         # As a store from before the flag existed.
         set store [$::_client store]
         set accId [$::_client account_id]
-        $store commit [list [::tacky::storage::op_module_delete $accId file sealed]]
+        $store commit [list [::tacky::core::storage::op_module_delete $accId file sealed]]
         start_client ::_c2
         drain_sweeps ::_c2
         set res [list ondisk=[expr {[up_readb $full] eq $ct}] \
@@ -1653,7 +1653,7 @@ test file-at-rest-walk-runs-on-the-event-loop \
             lassign [image_share walk$i.png] png ct url
             lappend shares [plant_omemo_plaintext $url $png] $ct $url
         }
-        $store commit [list [::tacky::storage::op_module_delete $accId file sealed]]
+        $store commit [list [::tacky::core::storage::op_module_delete $accId file sealed]]
         set sealed {apply {{shares} {
             set n 0
             foreach {full ct url} $shares { if {[up_readb $full] eq $ct} { incr n } }
@@ -1702,7 +1702,7 @@ test file-seal-records-old-files-verified \
         plant_omemo_plaintext $url3 $png3
         $::_client file RecordUnchecked [$::_client file UrlHash $url3]
         set before [list [$::_client file Verified [$::_client file UrlHash $url]]]
-        $store commit [list [::tacky::storage::op_module_delete $accId file sealed]]
+        $store commit [list [::tacky::core::storage::op_module_delete $accId file sealed]]
         start_client ::_c2
         drain_sweeps ::_c2
         lappend before {*}[lmap u [list $url $url2 $url3] {dict get [::_c2 file describe -url $u] verified}]
@@ -1718,7 +1718,7 @@ test file-start-keeping-decrypted-seals-nothing \
         set store [$::_client store]
         set accId [$::_client account_id]
         keep_decrypted 1
-        $store commit [list [::tacky::storage::op_module_put_text $accId file sealed 1]]
+        $store commit [list [::tacky::core::storage::op_module_put_text $accId file sealed 1]]
         start_client ::_c2
         set res [list plain=[expr {[up_readb $full] eq $png}] \
             keyrow=[expr {[::_c2 file AttachKeyRow $hash] eq {}}] \
@@ -1727,7 +1727,7 @@ test file-start-keeping-decrypted-seals-nothing \
         # Off again, written straight to the store so no client sweeps:
         # the next start seals.
         [tacky storage store] commit [list \
-            [::tacky::storage::op_app_put setting keep_attachments_decrypted 0]]
+            [::tacky::core::storage::op_app_put setting keep_attachments_decrypted 0]]
         start_client ::_c3
         drain_sweeps ::_c3
         lappend res sealed=[expr {[up_readb $full] eq $ct}] \
@@ -1851,7 +1851,7 @@ test file-read-cache-and-uncache {read keeps one decrypt per file until uncache,
 
 test file-read-crosses-the-json-wire {tackyd-json carries the raw bytes of `file read` as one base64 string} \
     {*}$file_env -body {
-        package require tacky::wire
+        package require tacky::core::wire
         # 0.15.0-alpha1 on the desktop: no picture showed, every picture
         # request failed with "dict element in braces followed by ..." -- the
         # wire schema said the verb answers {bytes b64} while it answers
@@ -1859,7 +1859,7 @@ test file-read-crosses-the-json-wire {tackyd-json carries the raw bytes of `file
         set src [file join $::_upcache wire.png]
         set png $::png8
         set fh [open $src wb]; puts -nonewline $fh $png; close $fh
-        set rj [::tacky::wire::jsonify convert file/read [$::_client file read -path $src]]
+        set rj [::tacky::core::wire::jsonify convert file/read [$::_client file read -path $src]]
         list read=[expr {[binary decode base64 [::tacky::core::json::parse $rj]] eq $png}] \
             strings=[expr {[string index $rj 0] eq "\""}]
     } -result {read=1 strings=1}
@@ -3120,7 +3120,7 @@ test file-uncache-drops-the-urls-advertised-hashes \
         set url https://up.test.example.com/h/forgotten.bin
         $::_client file ExpectHashes -url $url -hashes [list [sha_pair sha-256 "bogus"]] \
             -from mallory@example.com
-        [$::_client store] commit [list [::tacky::storage::op_module_put_text \
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$::_client account_id] attachment_hash [$::_client file UrlHash $url] \
             [list [sha_pair sha-256 "old bogus"]]]]
         set before [llength [$::_client file ExpectedHashes $url]]
@@ -3132,7 +3132,7 @@ test file-uncache-drops-the-urls-advertised-hashes \
 test file-expect-hashes-of-a-record-from-before-per-sender {a url's hashes recorded before they were kept per sender still judge a download that names no sender, and do not refuse one that names a sender with none} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
         set url https://up.test.example.com/h/old.bin
-        [$::_client store] commit [list [::tacky::storage::op_module_put_text \
+        [$::_client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$::_client account_id] attachment_hash [$::_client file UrlHash $url] \
             [list [sha_pair sha-256 "old bytes"]]]]
         set a [land $url "other bytes"]

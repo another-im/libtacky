@@ -1138,7 +1138,7 @@ snit::type tacky_chatsync {
     }
 
     method SaveOwnKeyDevices {devs} {
-        [$client store] commit [list [::tacky::storage::op_module_put_text \
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] chatsync drafts_key_devices [lsort -unique -integer $devs]]]
     }
 

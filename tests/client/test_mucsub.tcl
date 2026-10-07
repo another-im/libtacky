@@ -2,7 +2,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tacky::wire
+package require tacky::core::wire
 
 set NS urn:xmpp:mucsub:0
 set ROOM coven@conference.test.example.com
@@ -574,14 +574,14 @@ test mucsub-own-subscription-announced-before-the-result-is-taken \
 test mucsub-wire-types-the-lists-and-events \
     {subscriptions and subscribers cross as arrays of objects with an events array; the bools as bools} \
     -body {
-        list [::tacky::wire::jsonify convert mucsub/subscriptions \
+        list [::tacky::core::wire::jsonify convert mucsub/subscriptions \
                 [list [dict create jid $ROOM nick hag events {messages subject}]] string] \
-            [::tacky::wire::jsonify convert mucsub/subscribers \
+            [::tacky::core::wire::jsonify convert mucsub/subscribers \
                 [list [dict create jid bob@server.com nick bob events messages]] string] \
-            [::tacky::wire::jsonify convert mucsub/subscribed 1 string] \
-            [::tacky::wire::jsonify convert mucsub/<Subscribed> \
+            [::tacky::core::wire::jsonify convert mucsub/subscribed 1 string] \
+            [::tacky::core::wire::jsonify convert mucsub/<Subscribed> \
                 [dict create jid $ROOM nick hag events messages]] \
-            [::tacky::wire::jsonify convert mucsub/<SubscriberChanged> \
+            [::tacky::core::wire::jsonify convert mucsub/<SubscriberChanged> \
                 [dict create jid $ROOM user_jid bob@server.com nick bob subscribed 0]]
     } -result [list \
         {[{"jid":"coven@conference.test.example.com","nick":"hag","events":["messages","subject"]}]} \

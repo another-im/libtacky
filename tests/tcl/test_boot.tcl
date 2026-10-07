@@ -1,5 +1,5 @@
 # backend boots, keeps accounts and settings, and survives a restart -- over the
-# tree's own sqlite3 package (tacky::storage, LOCALSTORE.md), under Tcl 9. Run from anywhere:
+# tree's own sqlite3 package (tacky::core::storage, LOCALSTORE.md), under Tcl 9. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_boot.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, keyring, omemo, rtc, rtcma);
@@ -8,7 +8,7 @@ lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build ext *]]
 package require tacky::xmpp::client
 
-# tacky_type's `emit` hands events to the tacky::wire transport's global `tacky`
+# tacky_type's `emit` hands events to the tacky::core::wire transport's global `tacky`
 # command. The transport is not under test here, so record instead of dispatch.
 set ::events {}
 proc tacky {sub args} {
@@ -68,7 +68,7 @@ t2 destroy
 set encdir [file join /tmp backend-boot-enc-[pid]]
 file mkdir $encdir
 set st [tacky_store ${encdir}::s -path [file join $encdir a.db] -passphrase "right"]
-$st commit [list [::tacky::storage::op_app_put setting k v]]
+$st commit [list [::tacky::core::storage::op_app_put setting k v]]
 $st destroy
 set rc [catch {tacky_store ${encdir}::s2 -path [file join $encdir a.db] -passphrase "wrong"} e]
 check "wrong passphrase is refused" {$rc == 1}

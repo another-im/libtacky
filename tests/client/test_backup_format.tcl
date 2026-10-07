@@ -56,7 +56,7 @@ proc bf_utf8 {s} { encoding convertto utf-8 $s }
 # The restored installation's DEK, from its new keyring.
 proc bf_restored_key {target secret} {
     lassign $target accounts data
-    ::tacky::keyring::unwrap $accounts.keys $secret
+    ::tacky::core::keyring::unwrap $accounts.keys $secret
 }
 
 # Run `script` with `db` the sqlite3 command of the store at `path`.
@@ -85,12 +85,12 @@ proc bf_installation {cfg data} {
     set foo [$s account_id foo@example.com]
     set bar [$s account_id bar@example.org]
     $s commit [list \
-        [::tacky::storage::op_account_settings $foo -resource laptop -enabled 1 \
+        [::tacky::core::storage::op_account_settings $foo -resource laptop -enabled 1 \
             -password "s3cret & <odd>" -host xmpp.example.com -port 5223 -tls direct \
             -user_agent_id ua-1 -fast_token tok -fast_token_mechanism HT-SHA-256-NONE] \
-        [::tacky::storage::op_account_settings $bar -enabled 0 -password pw2 \
+        [::tacky::core::storage::op_account_settings $bar -enabled 0 -password pw2 \
             -websocket_url wss://example.org/ws] \
-        [::tacky::storage::op_app_put setting notify_floor [bf_utf8 2]]]
+        [::tacky::core::storage::op_app_put setting notify_floor [bf_utf8 2]]]
     $s destroy
 
     set acctPath [file join $data foo@example.com.aps]
@@ -166,7 +166,7 @@ proc bf_small_installation {root password} {
     set accounts [file join $cfg accounts.db]
     set s [tacky_store %AUTO% -path $accounts]
     set a [$s account_id juliet@capulet.lit]
-    $s commit [list [::tacky::storage::op_account_settings $a -enabled 1 -password $password]]
+    $s commit [list [::tacky::core::storage::op_account_settings $a -enabled 1 -password $password]]
     $s destroy
     set acct [file join $data juliet@capulet.lit.aps]
     set s [tacky_store %AUTO% -path $acct]
@@ -428,7 +428,7 @@ test backup-format-restores-as-a-new-device \
             [list [dict create kind passphrase secret "new pw"] [dict create kind pin secret 482913]]]
         lappend results accounts=[dict get $summary accounts]
         lappend results staging-gone=[expr {![file exists [file join [file dirname $accounts] .aimbak-import]]}]
-        set info [::tacky::keyring::info $accounts.keys]
+        set info [::tacky::core::keyring::info $accounts.keys]
         lappend results slots=[dict get $info slots]
         set dek [bf_restored_key $target [dict create kind pin secret 482913]]
         bf_with_db $accounts $dek {

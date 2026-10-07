@@ -8324,7 +8324,7 @@
           "since": "0.18.0-alpha1",
           "args": {},
           "reply": "StorageStatus",
-          "notes": "A bare string, not an object: there is no tacky::wire schema entry, so it crosses as a JSON string."
+          "notes": "A bare string, not an object: there is no tacky::core::wire schema entry, so it crosses as a JSON string."
         },
         "touch": {
           "kind": "request",

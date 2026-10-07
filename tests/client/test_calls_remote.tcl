@@ -427,13 +427,13 @@ test remote-url-decode {percent escapes decode as UTF-8 and brackets stay litera
 # -- The JSON face --
 
 test remote-media-open-json {the far side reads typed fields, not strings} \
-    -setup {package require tacky::wire} -body {
-        ::tacky::wire::jsonify convert calls/<MediaOpen> {sid tk-1 role offer video 1 \
+    -setup {package require tacky::core::wire} -body {
+        ::tacky::core::wire::jsonify convert calls/<MediaOpen> {sid tk-1 role offer video 1 \
             ice_servers {{urls stun:s:3478 username {} credential {}}}}
     } -result {{"sid":"tk-1","role":"offer","video":true,"ice_servers":[{"urls":"stun:s:3478","username":"","credential":""}]}}
 
 test remote-incoming-json {<Incoming> carries video as a bool} \
-    -setup {package require tacky::wire} -body {
-        list [::tacky::wire::jsonify convert calls/<Incoming> {sid tk-1 from a@b video 0}] \
-            [::tacky::wire::jsonify convert calls/list {{sid tk-1 peer a@b direction outgoing state proposed peer_ringing 0 video_local 1 video_remote 0}}]
+    -setup {package require tacky::core::wire} -body {
+        list [::tacky::core::wire::jsonify convert calls/<Incoming> {sid tk-1 from a@b video 0}] \
+            [::tacky::core::wire::jsonify convert calls/list {{sid tk-1 peer a@b direction outgoing state proposed peer_ringing 0 video_local 1 video_remote 0}}]
     } -result {{{"sid":"tk-1","from":"a@b","video":false}} {[{"sid":"tk-1","peer":"a@b","direction":"outgoing","state":"proposed","peer_ringing":false,"video_local":true,"video_remote":false}]}}

@@ -142,7 +142,7 @@ test mentions-nick-with-punctuation-at-its-ends-is-found \
 
 test mentions-reach-the-wire-as-numbers \
     {a row's mentions cross the JSON wire as objects with integer offsets} \
-    -setup {package require tacky::wire} -body {
-        ::tacky::wire::jsonify convert message/<New> [dict create jid a@b \
+    -setup {package require tacky::core::wire} -body {
+        ::tacky::core::wire::jsonify convert message/<New> [dict create jid a@b \
             message [dict create timestamp 1 mentions [list [dict create begin 3 end 6 uri xmpp:bob@example.com]]]]
     } -result {{"jid":"a@b","message":{"timestamp":1,"mentions":[{"begin":3,"end":6,"uri":"xmpp:bob@example.com"}]}}}

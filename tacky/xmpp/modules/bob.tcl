@@ -126,7 +126,7 @@ snit::type tacky_bob {
         }
         lassign $text mime b64 expires
         if {![string is entier -strict $expires] || $expires <= [clock seconds]} {
-            catch {[$client store] commit [list [::tacky::storage::op_module_delete \
+            catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
                 [$client account_id] bob $cid]]}
             return {}
         }
@@ -154,7 +154,7 @@ snit::type tacky_bob {
         if {![string is entier -strict $age] || $age < 0} { set age $BOB_MAX_AGE }
         # XEP-0231 §3: max-age 0 is not to be cached.
         if {$age > 0 && [::tacky::bob::store get $Store $cid] eq {} && [$self HasStore]} {
-            catch {[$client store] commit [list [::tacky::storage::op_module_put_text \
+            catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
                 [$client account_id] bob $cid [list $mime $b64 [expr {[clock seconds] + $age}]]]]}
         }
         return [list $mime $b64]

@@ -7,7 +7,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tacky::wire
+package require tacky::core::wire
 
 proc until {script {ms 5000}} {
     set deadline [expr {[clock milliseconds] + $ms}]
@@ -443,7 +443,7 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
 test http-verbs-as-json-frames {upload's data and download's data cross as base64, the answers are typed, <Progress> carries numbers and cancel is a notify} \
     -setup {
         set ::jsonFrames {}
-        ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
+        ::tacky::core::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-httpverbs-[pid]]
         file mkdir $::jdir
         tacky_type create ::tacky::backend -media-backend remote -transient 1 -transfer builtin \
@@ -455,11 +455,11 @@ test http-verbs-as-json-frames {upload's data and download's data cross as base6
     } -body {
         set srv [srv_start]
         set b64 [binary encode base64 $::BIN]
-        ::tacky::wire::dispatch [format {["http","upload",{"id":"j1","method":"POST","url":"http://127.0.0.1:%d/echo","data":"%s"},1]} $::_port $b64]
-        ::tacky::wire::dispatch [format {["http","download",{"id":"j2","url":"http://127.0.0.1:%d/bin","max_bytes":0},2]} $::_port]
-        ::tacky::wire::dispatch [format {["http","download",{"id":"j3","url":"http://127.0.0.1:%d/slow","path":"%s"},3]} $::_port [file join $::jdir slow.bin]]
+        ::tacky::core::wire::dispatch [format {["http","upload",{"id":"j1","method":"POST","url":"http://127.0.0.1:%d/echo","data":"%s"},1]} $::_port $b64]
+        ::tacky::core::wire::dispatch [format {["http","download",{"id":"j2","url":"http://127.0.0.1:%d/bin","max_bytes":0},2]} $::_port]
+        ::tacky::core::wire::dispatch [format {["http","download",{"id":"j3","url":"http://127.0.0.1:%d/slow","path":"%s"},3]} $::_port [file join $::jdir slow.bin]]
         until {[lsearch -glob $::jsonFrames {*"Progress"*"j3"*}] >= 0}
-        ::tacky::wire::dispatch {["http","cancel",{"id":"j3"}]}
+        ::tacky::core::wire::dispatch {["http","cancel",{"id":"j3"}]}
         set got [until {[lsearch -glob $::jsonFrames {*"result",1,*}] >= 0
             && [lsearch -glob $::jsonFrames {*"result",2,*}] >= 0
             && [lsearch -glob $::jsonFrames {*"error",3,*}] >= 0}]

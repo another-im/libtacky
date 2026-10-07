@@ -584,12 +584,12 @@ test push-decrypt-envelope-refuses-an-envelope-that-does-not-open \
     } -result 1
 
 test push-decrypt-envelope-is-typed-on-the-wire \
-    {tacky::wire decodes the base64 envelope argument and types the reply: numbers, a list, absent fields absent} \
+    {tacky::core::wire decodes the base64 envelope argument and types the reply: numbers, a list, absent fields absent} \
     -body {
-        package require tacky::wire
-        list [dict get [::tacky::wire::jsonify decode_args push/decrypt_envelope \
+        package require tacky::core::wire
+        list [dict get [::tacky::core::wire::jsonify decode_args push/decrypt_envelope \
                 {envelope aGk=}] envelope] \
-            [::tacky::wire::jsonify convert push/decrypt_envelope \
+            [::tacky::core::wire::jsonify convert push/decrypt_envelope \
                 {v 2 kind call account a@b chat c@d id c1 media {audio video}}]
     } -result {hi {{"v":2,"kind":"call","account":"a@b","chat":"c@d","id":"c1","media":["audio","video"]}}}
 

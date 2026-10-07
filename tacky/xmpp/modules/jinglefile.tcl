@@ -1046,11 +1046,11 @@ snit::type tacky_jinglefile {
         return $v
     }
     method StatePut {module key value} {
-        catch {[$client store] commit [list [::tacky::storage::op_module_put_text \
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] $module $key $value]]}
     }
     method StateDrop {module key} {
-        catch {[$client store] commit [list [::tacky::storage::op_module_delete \
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
             [$client account_id] $module $key]]}
     }
     method StateList {module} {

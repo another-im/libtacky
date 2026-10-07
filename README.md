@@ -39,14 +39,14 @@ Version 1.0.0, alpha: the wire API is frozen but may still change before
    ▼
  embed/tacky.c      one backend thread, one Tcl interpreter
    ▼
- tacky/wire         dispatch through the schema's allow-list; replies and events
+ tacky/core/wire    dispatch through the schema's allow-list; replies and events
    ▼
  tacky/xmpp/client  the client: one module per area (account, roster, message,
    │                muc, omemo, calls, groupcall, file, …)
    ├── tacky/xmpp/session   the XMPP session, in Tcl
    │     └── tacky::core    tacky-core (Rust): resolve, connect, TLS, XML, JSON
-   ├── tacky/storage        one SQLCipher store per account (ext/sqlite3)
-   ├── tacky::keyring       tacky-keyring (Rust): the key vault
+   ├── tacky/core/storage   one SQLCipher store per account (ext/sqlite3)
+   ├── tacky::core::keyring tacky-keyring (Rust): the key vault
    ├── tacky::omemo         tacky-omemo (Rust): the OMEMO ratchet
    ├── tacky/https          HTTP/1.1 over tacky::core::tls
    └── tacky::media         calls: webrtc | datachannel | host | remote

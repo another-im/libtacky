@@ -806,9 +806,9 @@ snit::type tacky_caps {
             dict for {old _} $Order break
             dict unset Order $old
             unset -nocomplain Known($old)
-            lappend ops [::tacky::storage::op_module_delete [$client account_id] caps $old]
+            lappend ops [::tacky::core::storage::op_module_delete [$client account_id] caps $old]
         }
-        lappend ops [::tacky::storage::op_module_put_text \
+        lappend ops [::tacky::core::storage::op_module_put_text \
             [$client account_id] caps $ver $row]
         [$client store] commit $ops
         dict set Order $ver 1

@@ -298,7 +298,7 @@ snit::type tacky_avatar {
     method Forget {jid} {
         lassign [$self CachedRow $jid] old
         set had [expr {$old ne ""}]
-        [$client store] commit [list [::tacky::storage::op_module_delete [$client account_id] \
+        [$client store] commit [list [::tacky::core::storage::op_module_delete [$client account_id] \
             avatar_meta $jid]]
         $self Release $old
         if {$had} {
@@ -508,14 +508,14 @@ snit::type tacky_avatar {
         set meta [dict create hash $hash type $mime bytes $bytes \
             width $width height $height source $source]
         if {$url ne ""} { dict set meta url $url }
-        ::tacky::storage::op_module_put_text [$client account_id] avatar_meta $jid $meta
+        ::tacky::core::storage::op_module_put_text [$client account_id] avatar_meta $jid $meta
     }
 
     # Bytes and metadata in one group.
     method Cache {jid hash data mime bytes width height source} {
         set old [lindex [$self CachedRow $jid] 0]
         [$client store] commit [list \
-            [::tacky::storage::op_module_put [$client account_id] avatar_data $hash $data] \
+            [::tacky::core::storage::op_module_put [$client account_id] avatar_data $hash $data] \
             [$self MetaOp $jid $hash $mime $bytes $width $height $source]]
         $self Release $old $hash
     }
@@ -530,7 +530,7 @@ snit::type tacky_avatar {
             if {[dict exists $meta hash] && [dict get $meta hash] eq $old} return
         }
         [$client store] commit [list \
-            [::tacky::storage::op_module_delete [$client account_id] avatar_data $old]]
+            [::tacky::core::storage::op_module_delete [$client account_id] avatar_data $old]]
     }
 
     # Base64 of $b64 decoded, or "" with a log line when it is past MaxBytes;
@@ -547,7 +547,7 @@ snit::type tacky_avatar {
 
     method PutData {hash data} {
         [$client store] commit [list \
-            [::tacky::storage::op_module_put [$client account_id] avatar_data $hash $data]]
+            [::tacky::core::storage::op_module_put [$client account_id] avatar_data $hash $data]]
     }
 
     # The re-ask normally rides a mark, and a reconnect provokes none: the

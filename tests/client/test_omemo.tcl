@@ -1331,7 +1331,7 @@ test omemo-trust-survives-an-import {peer and trust rows without an identity bin
         set ops {}
         foreach {key value} [$store module_prefix $acct omemo] {
             if {![string match device/* $key]} {
-                lappend ops [::tacky::storage::op_module_delete $acct omemo $key]
+                lappend ops [::tacky::core::storage::op_module_delete $acct omemo $key]
             }
         }
         $store commit $ops
@@ -1730,7 +1730,7 @@ test omemo-spk-stamp-ahead-of-the-clock-counts-from-now {a signed pre-key rotati
     {*}$common -body {
         ::test::omemo::up
         set dev [c omemo device_id]
-        [c store] commit [list [::tacky::storage::op_module_put_text [c account_id] omemo own \
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] omemo own \
             [dict create device $dev rotated [expr {[clock seconds] + 30 * 86400}]]]]
         omemo_test_client create c2 -jid $::test::omemo::JULIET -store [c store]
         c2 ready

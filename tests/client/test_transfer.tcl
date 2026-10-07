@@ -1,13 +1,13 @@
 # The transfer object (tacky/xmpp/modules/transfer.tcl, TRANSFER.md): the
 # request/cancel API over its three backends. The host backend against the
 # captured emit stream and the two notifies, the same frames through
-# tacky::wire's JSON front, `none`, and the builtin backend (Tacky's own
+# tacky::core::wire's JSON front, `none`, and the builtin backend (Tacky's own
 # client, TRANSFER.md §8) with the `http request` verb over it -- against an
 # in-process HTTP server.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tacky::wire
+package require tacky::core::wire
 
 
 proc until {script {ms 4000}} {
@@ -201,7 +201,7 @@ test transfer-bad-backend {an unknown -transfer is refused at construction} -bod
 test transfer-json-frames {the event is JSON with numbers and an object, the notify routes back} \
     -setup {
         set ::jsonFrames {}
-        ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
+        ::tacky::core::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-[pid]]
         file mkdir $::jdir
         tacky_type create ::tacky::backend -media-backend remote -transient 1 -transfer host \
@@ -216,8 +216,8 @@ test transfer-json-frames {the event is JSON with numbers and an object, the not
             -timeout 5000 -max-bytes 10 -headers {X-One 1} \
             -command {apply {{tok r} {set ::_res $r}}}]
         set ev [lsearch -inline $::jsonFrames {*"Transfer"*}]
-        ::tacky::wire::dispatch [format {["file","transfer_progress",{"id":"%s","received":5,"total":10}]} $tok]
-        ::tacky::wire::dispatch [format {["file","transfer_done",{"id":"%s","status":200,"error":""}]} $tok]
+        ::tacky::core::wire::dispatch [format {["file","transfer_progress",{"id":"%s","received":5,"total":10}]} $tok]
+        ::tacky::core::wire::dispatch [format {["file","transfer_done",{"id":"%s","status":200,"error":""}]} $tok]
         set d [lindex [::tacky::core::json::parse $ev] 3]
         list [string match {*"timeout_ms":5000*"max_bytes":10*} $ev] \
             [string match {*"headers":\{"X-One":"1"\}*} $ev] [dict get $d id] $::_res
@@ -508,7 +508,7 @@ test transfer-http-request-verb {http request answers -command with {status body
 test transfer-http-request-json {the same verb through tackyd-json: a typed result, an error frame for a failure} \
     -setup {
         set ::jsonFrames {}
-        ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
+        ::tacky::core::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-http-[pid]]
         file mkdir $::jdir
         tacky_type create ::tacky::backend -media-backend remote -transient 1 -transfer builtin \
@@ -519,18 +519,18 @@ test transfer-http-request-json {the same verb through tackyd-json: a typed resu
         file delete -force $::jdir
     } -body {
         lassign [http_start] srv port
-        ::tacky::wire::dispatch [format {["http","request",{"method":"POST","url":"http://127.0.0.1:%d/echo","body":"{\"a\":1}","type":"application/json","headers":{"X-Two":"2"},"timeout_ms":5000},7]} $port]
+        ::tacky::core::wire::dispatch [format {["http","request",{"method":"POST","url":"http://127.0.0.1:%d/echo","body":"{\"a\":1}","type":"application/json","headers":{"X-Two":"2"},"timeout_ms":5000},7]} $port]
         set got [until {[lsearch -glob $::jsonFrames {*"result",7,*}] >= 0} 10000]
         http_stop $srv
         set frame [lsearch -inline -glob $::jsonFrames {*"result",7,*}]
-        ::tacky::wire::dispatch [format {["http","request",{"method":"GET","url":"http://127.0.0.1:%d/echo"},8]} $port]
+        ::tacky::core::wire::dispatch [format {["http","request",{"method":"GET","url":"http://127.0.0.1:%d/echo"},8]} $port]
         set failed [until {[lsearch -glob $::jsonFrames {*"error",8,*}] >= 0} 10000]
         set d [lindex [::tacky::core::json::parse $frame] 2]
         # A request the transfer object refuses before any socket (a PUT
         # with neither -file nor -body, a CR in a header) is an error frame
         # on the same token, not a background error and not a hang.
-        ::tacky::wire::dispatch [format {["http","request",{"method":"PUT","url":"http://127.0.0.1:%d/put"},9]} $port]
-        ::tacky::wire::dispatch [format {["http","request",{"method":"GET","url":"http://127.0.0.1:%d/echo","headers":{"X-Bad":"a\r\nInjected: 1"}},10]} $port]
+        ::tacky::core::wire::dispatch [format {["http","request",{"method":"PUT","url":"http://127.0.0.1:%d/put"},9]} $port]
+        ::tacky::core::wire::dispatch [format {["http","request",{"method":"GET","url":"http://127.0.0.1:%d/echo","headers":{"X-Bad":"a\r\nInjected: 1"}},10]} $port]
         set refused [until {[lsearch -glob $::jsonFrames {*"error",9,*}] >= 0
             && [lsearch -glob $::jsonFrames {*"error",10,*}] >= 0} 4000]
         list $got [string match {*"status":200*} $frame] [expr {[dict get $d body] eq {echo:{"a":1}}}] $failed $refused

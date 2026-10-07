@@ -5,7 +5,7 @@ if 0 {
     "not implemented: webxdc <method> (XEP-0491; reserved in the API at
     0.9.9-alpha6)" and does nothing else. No disco feature is advertised.
 
-    The storage is already there (tacky/storage/storage.tcl, schema v10):
+    The storage is already there (tacky/core/storage.tcl, schema v10):
     webxdc_update keeps an app instance's state updates, numbered per
     instance in arrival order (`serial`), with sender, payload, info,
     document and summary; webxdc_instance keeps what a launcher shows

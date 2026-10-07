@@ -148,9 +148,9 @@ test clients-revoke-password-client-says-change-the-password \
     } -match glob -result {pw1 {*signed in with the account's password*account change_password*}}
 
 test clients-list-reply-crosses-the-wire-typed \
-    {tacky::wire sends connected as a JSON bool and auth as an array, one name or none included} \
+    {tacky::core::wire sends connected as a JSON bool and auth as an array, one name or none included} \
     -body {
-        package require tacky::wire
-        ::tacky::wire::jsonify convert clients/list \
+        package require tacky::core::wire
+        ::tacky::core::wire::jsonify convert clients/list \
             {{id a type session connected 1 auth password} {id b type access connected 0 auth {}}}
     } -result {[{"id":"a","type":"session","connected":true,"auth":["password"]},{"id":"b","type":"access","connected":false,"auth":[]}]}

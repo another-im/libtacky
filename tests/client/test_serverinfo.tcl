@@ -5,7 +5,7 @@
 # console's text) runs for real in test_conn_console.tcl.
 package require tcltest
 namespace import ::tcltest::*
-package require tacky::wire
+package require tacky::core::wire
 package require tacky::testhelpers
 
 set ACC me@example.test
@@ -241,7 +241,7 @@ test serverinfo-an-upload-service-without-a-limit-has-none \
             [disco_info {{store file HTTP}} {urn:xmpp:http:upload:0}]
         serve
         set info [server_info]
-        set json [::tacky::wire::jsonify convert account/server_info $info string]
+        set json [::tacky::core::wire::jsonify convert account/server_info $info string]
         list [dict get $info http_upload] \
             [dict get [::tacky::core::json::parse $json] http_upload]
     } -result {{service upload.example.test max_file_size {}} {service upload.example.test max_file_size null}}
@@ -334,7 +334,7 @@ test serverinfo-the-wire-writes-the-schemas-types \
         full_server
         modern_link
         serve
-        set json [::tacky::wire::jsonify convert account/server_info [server_info] string]
+        set json [::tacky::core::wire::jsonify convert account/server_info [server_info] string]
         list [regexp {"sasl2":true} $json] [regexp {"port":5223} $json] \
             [regexp {"supported":true} $json] [regexp {"max_file_size":104857600} $json] \
             [regexp {"targets":0} $json]
@@ -436,7 +436,7 @@ test serverinfo-console-event-serialises-with-the-schemas-types \
     {an <XmlConsole> goes on the wire with bytes and ts as numbers} \
     {*}$si_console \
     -body {
-        ::tacky::wire::jsonify convert account/<XmlConsole> \
+        ::tacky::core::wire::jsonify convert account/<XmlConsole> \
             {acc me@example.test dir in xml <a/> bytes 4 ts 1700000000000}
     } -result {{"acc":"me@example.test","dir":"in","xml":"<a/>","bytes":4,"ts":1700000000000}}
 
@@ -510,6 +510,6 @@ test serverinfo-console-state-serialises-with-the-schemas-types \
     {xml_console's reply goes on the wire with enabled a boolean and each backlog line's bytes and ts numbers} \
     {*}$si_console \
     -body {
-        ::tacky::wire::jsonify convert account/xml_console \
+        ::tacky::core::wire::jsonify convert account/xml_console \
             {enabled 1 backlog {{dir in xml <a/> bytes 4 ts 1700000000000}}}
     } -result {{"enabled":true,"backlog":[{"dir":"in","xml":"<a/>","bytes":4,"ts":1700000000000}]}}

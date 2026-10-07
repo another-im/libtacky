@@ -281,7 +281,7 @@ snit::type tacky_push {
     }
 
     # The wire's decryptEnvelope: -envelope is the raw envelope (base64 on
-    # the wire, tacky::wire's argument table decodes it).
+    # the wire, tacky::core::wire's argument table decodes it).
     tackymethod decrypt_envelope {args} {
         if {![dict exists $args -envelope] || [dict get $args -envelope] eq ""} {
             error "push decrypt_envelope: -envelope is required"
@@ -380,9 +380,9 @@ snit::type tacky_push {
 
     method PersistTargets {} {
         [$client store] commit [list \
-            [::tacky::storage::op_module_put_text \
+            [::tacky::core::storage::op_module_put_text \
                 [$client account_id] $STORE_MODULE $STORE_KEY $Targets] \
-            [::tacky::storage::op_module_put_text \
+            [::tacky::core::storage::op_module_put_text \
                 [$client account_id] $STORE_MODULE $STORE_KEY_REMOVED $Removed]]
     }
 
@@ -505,7 +505,7 @@ snit::type tacky_push {
     }
 
     method PersistMutedAt {} {
-        [$client store] commit [list [::tacky::storage::op_module_put_text \
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] $STORE_MODULE $STORE_KEY_MUTED_AT $MutedAt]]
     }
 
