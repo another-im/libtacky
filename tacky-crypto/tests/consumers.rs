@@ -19,47 +19,79 @@ fn flipped(bytes: &[u8], at: usize) -> Vec<u8> {
 
 // ---- the push envelope, as the host's binding seals and opens it ------------
 // version || ephemeral public key || nonce || tag || ciphertext, 1 + 32 + 12 +
-// 16 + n bytes; the label is both the HKDF info and the GCM AAD.
+// 16 + n bytes; the label is the GCM AAD, and the HKDF info is the label
+// alone in version 1 (what the push server seals) and the label, the
+// ephemeral and the recipient's public keys in version 2 (what box_seal
+// writes since 2026-10-07: ext/crypto/crypto.c's header says why).
 
 // fpush's label, the one the fixed vector below was sealed under.
 const FPUSH_LABEL: &[u8] = b"anotherim-fpush-encrypted-v1";
 const HEADER_LEN: usize = 1 + 32 + 12 + 16;
 
-/// `hkdf_sha256_32`: HKDF-SHA256 under 32 zero bytes of salt, 32 bytes out.
-fn envelope_key(shared: &[u8; 32], label: &[u8]) -> [u8; 32] {
+/// `envelope_key`: HKDF-SHA256 under 32 zero bytes of salt, 32 bytes out,
+/// with the info the version names.
+fn envelope_key(version: u8, shared: &[u8; 32], label: &[u8], ephemeral: &[u8; 32], recipient: &[u8; 32]) -> [u8; 32] {
+    let info = match version {
+        1 => label.to_vec(),
+        _ => [label, ephemeral, recipient].concat(),
+    };
     let mut key = [0; 32];
-    hash::hkdf_sha256(&[0; 32], shared, label, &mut key).unwrap();
+    hash::hkdf_sha256(&[0; 32], shared, &info, &mut key).unwrap();
     key
 }
 
-/// `BoxSealCmd`: a fresh ephemeral key and nonce for every envelope.
-fn seal(label: &[u8], public: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, Error> {
-    let (mut ephemeral, mut nonce) = ([0; 32], [0; 12]);
-    random::fill(&mut ephemeral)?;
+/// `BoxSealCmd` for either version, around an ephemeral secret the caller
+/// gives (box_seal draws a fresh one every time).
+fn seal_with(version: u8, ephemeral: &[u8; 32], label: &[u8], public: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut nonce = [0; 12];
     random::fill(&mut nonce)?;
-    let key = envelope_key(&curve::x25519(&ephemeral, public)?, label);
+    let ephemeral_public = curve::x25519_public(ephemeral);
+    let key = envelope_key(version, &curve::x25519(ephemeral, public)?, label, &ephemeral_public, public);
     let sealed = aes::gcm_seal(&key, &nonce, label, plain)?;
     // The crate puts the tag after the ciphertext; the envelope puts it before.
     let (ciphertext, tag) = sealed.split_at(plain.len());
-    Ok([&[1][..], &curve::x25519_public(&ephemeral), &nonce, tag, ciphertext].concat())
+    Ok([&[version][..], &ephemeral_public, &nonce, tag, ciphertext].concat())
 }
 
-/// `box_open`: the envelope opened under its label.
+/// `BoxSealCmd`: version 2 under a fresh ephemeral key and nonce.
+fn seal(label: &[u8], public: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut ephemeral = [0; 32];
+    random::fill(&mut ephemeral)?;
+    seal_with(2, &ephemeral, label, public, plain)
+}
+
+/// `canonical_u`: below p = 2^255 - 19, bit 255 clear.
+fn canonical_u(u: &[u8; 32]) -> bool {
+    let p_minus_1 = {
+        let mut p = [0xff; 32];
+        p[0] = 0xec;
+        p[31] = 0x7f;
+        p
+    };
+    // Little-endian: compare from the top byte down.
+    u.iter().rev().cmp(p_minus_1.iter().rev()) != std::cmp::Ordering::Greater
+}
+
+/// `box_open`: either version opened under its label.
 fn open(label: &[u8], private: &[u8; 32], envelope: &[u8]) -> Result<Vec<u8>, Error> {
-    if envelope.len() < HEADER_LEN || envelope[0] != 1 {
+    if envelope.len() < HEADER_LEN || !matches!(envelope[0], 1 | 2) {
         return Err(Error::Length);
     }
-    let ephemeral = envelope[1..33].try_into().unwrap();
-    let nonce = envelope[33..45].try_into().unwrap();
+    let ephemeral: &[u8; 32] = envelope[1..33].try_into().unwrap();
+    if !canonical_u(ephemeral) {
+        return Err(Error::Invalid);
+    }
+    let nonce = &envelope[33..45];
     let (tag, ciphertext) = (&envelope[45..HEADER_LEN], &envelope[HEADER_LEN..]);
-    let key = envelope_key(&curve::x25519(private, ephemeral)?, label);
+    let shared = curve::x25519(private, ephemeral)?;
+    let key = envelope_key(envelope[0], &shared, label, ephemeral, &curve::x25519_public(private));
     aes::gcm_open(&key, nonce, label, &[ciphertext, tag].concat())
 }
 
 #[test]
 fn tackycrypto_opens_the_pinned_push_envelope() {
     // The host binding's suite's fixed vector, sealed once by an
-    // independent implementation of the push server's seal.
+    // independent implementation of the push server's seal: version 1.
     let private = hex("0f861ecb838d61aee6f0e098e154ee9cf121f1a118bf0dd6533df3a84e6b6eb3").try_into().unwrap();
     let envelope = hex(concat!(
         "01b26ee3664dfdd416156a28ac0c051496cff3e3b46598788c4f858984befde81f8cb5633a3ecc4",
@@ -75,17 +107,19 @@ fn tackycrypto_opens_the_pinned_push_envelope() {
     // crate's HKDF has to be exactly those two HMACs for the swap to be one.
     let prk = hash::hmac(Hash::Sha256, &[0; 32], &[7; 32]);
     let block = hash::hmac(Hash::Sha256, &prk, &[FPUSH_LABEL, &[1]].concat());
-    assert_eq!(envelope_key(&[7; 32], FPUSH_LABEL)[..], block);
+    assert_eq!(envelope_key(1, &[7; 32], FPUSH_LABEL, &[0; 32], &[0; 32])[..], block);
 }
 
+/// The Rust mirror of the box (`seal` and `open` above), not the binding
+/// itself: ext/crypto/tests/test_crypto.tcl runs `box_seal` and `box_open`.
 #[test]
-fn tackycrypto_box_round_trips_and_refuses_what_it_must() {
+fn the_box_mirror_round_trips_and_refuses_what_it_must() {
     // `box_seal` and `box_open` under a label, as the drafts store calls them.
     let private = [3; 32];
     let public = curve::x25519_public(&private);
     let plain = b"\x00\x01\x02\xff\xfe\x00";
     let envelope = seal(b"drafts-v1", &public, plain).unwrap();
-    assert_eq!(envelope.len(), HEADER_LEN + plain.len());
+    assert_eq!((envelope[0], envelope.len()), (2, HEADER_LEN + plain.len()));
     assert_eq!(open(b"drafts-v1", &private, &envelope).unwrap(), plain);
     assert_eq!(open(b"drafts-v1", &private, &seal(b"drafts-v1", &public, b"").unwrap()).unwrap(), b"");
 
@@ -97,6 +131,60 @@ fn tackycrypto_box_round_trips_and_refuses_what_it_must() {
         assert_eq!(open(b"drafts-v1", &private, &flipped(&envelope, at)), Err(Error::Invalid));
     }
     assert_eq!(seal(b"drafts-v1", &[0; 32], plain), Err(Error::Invalid));
+}
+
+/// Review of tacky-crypto, S1: every encoding X25519 reads as the same
+/// shared secret is a twin of an envelope. Bit 255 and u + p are refused in
+/// both versions by the canonical check; P + T, for T of low order, is a
+/// canonical u that only version 2's key derivation tells apart.
+#[test]
+fn an_envelope_has_no_twin_under_version_2_and_only_the_low_order_one_under_version_1() {
+    use curve25519_dalek::montgomery::MontgomeryPoint;
+    let private = [3; 32];
+    let public = curve::x25519_public(&private);
+    // A point of order 8, from the low-order list src/curve.rs refuses.
+    let torsion = MontgomeryPoint(hex("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800").try_into().unwrap())
+        .to_edwards(0)
+        .unwrap();
+    for version in [1, 2] {
+        let mut ephemeral = [0; 32];
+        random::fill(&mut ephemeral).unwrap();
+        let envelope = seal_with(version, &ephemeral, b"drafts-v1", &public, b"one plaintext").unwrap();
+        assert_eq!(open(b"drafts-v1", &private, &envelope).unwrap(), b"one plaintext");
+        let twin = |u: [u8; 32]| [&envelope[..1], &u, &envelope[33..]].concat();
+        let u: [u8; 32] = envelope[1..33].try_into().unwrap();
+        let mut high = u;
+        high[31] |= 0x80;
+        assert_eq!(open(b"drafts-v1", &private, &twin(high)), Err(Error::Invalid), "v{version}: bit 255");
+        // P + T: the clamped scalar is a multiple of 8, so it agrees as P does.
+        let p_plus_t = (MontgomeryPoint(u).to_edwards(0).unwrap() + torsion).to_montgomery().to_bytes();
+        assert_ne!(p_plus_t, u);
+        assert!(canonical_u(&p_plus_t));
+        assert_eq!(curve::x25519(&private, &p_plus_t), curve::x25519(&private, &u));
+        let opened = open(b"drafts-v1", &private, &twin(p_plus_t));
+        if version == 1 {
+            assert_eq!(opened.unwrap(), b"one plaintext", "the residue version 1 keeps");
+        } else {
+            assert_eq!(opened, Err(Error::Invalid), "version 2 binds the ephemeral key");
+        }
+    }
+    // u + p for a u below 19: u = 9, the base point, whose shared secret
+    // with `private` is `public` itself, so a version 1 envelope can be made
+    // around it without an ephemeral secret.
+    let mut nonce = [0; 12];
+    random::fill(&mut nonce).unwrap();
+    let mut nine = [0; 32];
+    nine[0] = 9;
+    let key = envelope_key(1, &public, b"drafts-v1", &nine, &public);
+    let sealed = aes::gcm_seal(&key, &nonce, b"drafts-v1", b"nine").unwrap();
+    let (ciphertext, tag) = sealed.split_at(4);
+    let at = |u: &[u8; 32]| [&[1][..], u, &nonce, tag, ciphertext].concat();
+    assert_eq!(open(b"drafts-v1", &private, &at(&nine)).unwrap(), b"nine");
+    let mut nine_plus_p = [0xff; 32];
+    nine_plus_p[0] = 0xf6;
+    nine_plus_p[31] = 0x7f;
+    assert_eq!(curve::x25519(&private, &nine_plus_p), curve::x25519(&private, &nine), "the same point");
+    assert_eq!(open(b"drafts-v1", &private, &at(&nine_plus_p)), Err(Error::Invalid));
 }
 
 // ---- tacky-omemo's payload (native/tacky-omemo/src/payload.c) ----------------

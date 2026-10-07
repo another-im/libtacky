@@ -11,17 +11,35 @@
  *       implementation of the same call loads unchanged.
  *   tacky::crypto::box_seal LABEL PUB PLAIN     -> envelopeBytes
  *   tacky::crypto::box_open LABEL PRIV ENVELOPE -> plaintextBytes
- *       An envelope sealed to an X25519 public key, version 1:
+ *       An envelope sealed to an X25519 public key:
  *
  *         version(1) || ephemeral X25519 public key(32) || nonce(12)
  *           || AES-256-GCM tag(16) || ciphertext
  *
  *       (the tag before the ciphertext). Key agreement X25519, refused when
  *       the shared secret is all zero; KDF HKDF-SHA256 with a salt of 32
- *       zero bytes, info = LABEL (1 to 255 bytes) and 32 bytes out; AEAD
- *       AES-256-GCM with LABEL as the AAD too, so one purpose's envelope
- *       never opens as another's (a push summary's is "apush-v2").
- *       box_seal draws a fresh ephemeral key and nonce.
+ *       zero bytes and 32 bytes out; AEAD AES-256-GCM with LABEL (1 to 255
+ *       bytes) as the AAD, so one purpose's envelope never opens as
+ *       another's (a push summary's is "apush-v2"). The HKDF info is what
+ *       the version byte says:
+ *
+ *         version 2  LABEL || ephemeral public key || recipient public key
+ *         version 1  LABEL alone
+ *
+ *       box_seal writes version 2 since 2026-10-07 (review of tacky-crypto,
+ *       S1): with both public keys in the key derivation, an envelope is
+ *       the one encoding of its contents, as HPKE's key schedule makes it.
+ *       Version 1 bound neither, and X25519 maps several encodings of the
+ *       ephemeral key to one shared secret (bit 255 is ignored, u and u + p
+ *       are the same point, and P + T for a point T of low order agrees as
+ *       P does), so one version 1 envelope had a handful of twins that
+ *       opened to the same plaintext. box_open still reads version 1:
+ *       the push server seals it, and drafts' wrapped keys sealed before
+ *       the change sit in the account's PEP nodes. It refuses an ephemeral
+ *       key that is not the canonical encoding of a u below p, in either
+ *       version, which removes the first two kinds of twin from version 1;
+ *       only version 2 removes the third. box_seal draws a fresh ephemeral
+ *       key and nonce.
  *   tacky::crypto::aead_seal KEY IV AAD PLAIN   -> ciphertext || tag(16)
  *   tacky::crypto::aead_open KEY IV AAD SEALED  -> plaintextBytes
  *       AES-GCM, AES-128 or AES-256 by KEY's length (16 or 32 bytes), under
@@ -84,7 +102,10 @@
 #define TACKYCRYPTO_E_CRYPTO   2
 #define TACKYCRYPTO_E_NOTFOUND 3
 
-#define ENV_VERSION   1
+/* The envelope's versions (the header comment): box_seal writes the
+ * newest, box_open reads both. */
+#define ENV_VERSION_1 1
+#define ENV_VERSION   2
 #define KEY_LEN       32
 #define NONCE_LEN     12
 #define TAG_LEN       16
@@ -141,18 +162,48 @@ GenerateKeypairCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
 
 /* ---- the envelope --------------------------------------------------------- */
 
-/* The envelope's AES key: X25519(mine, theirs), refused when all zero (a
- * low-order public key), then HKDF-SHA256 under 32 zero bytes of salt
- * with the label as info. 1 on success. */
+/* 1 when the 32 bytes are an X25519 u in its canonical encoding: below
+ * p = 2^255 - 19, so bit 255 clear as well. RFC 7748 has a receiver mask
+ * bit 255 and reduce u, which is what lets several encodings name one
+ * point; an envelope's ephemeral key is made by X25519 itself, which only
+ * ever writes the canonical one, so another is a re-encoding and refused.
+ * Not secret: the key is on the wire. */
 static int
-envelope_key(const unsigned char *mine, const unsigned char *theirs,
-             const unsigned char *label, size_t labelLen, unsigned char *key)
+canonical_u(const unsigned char *u)
+{
+    int i;
+    if (u[31] & 0x80) return 0;
+    if (u[31] != 0x7f) return 1;
+    for (i = 30; i >= 1; i--) {
+        if (u[i] != 0xff) return 1;
+    }
+    return u[0] < 0xed;
+}
+
+/* The envelope's AES key: X25519(mine, theirs), refused when all zero (a
+ * low-order public key), then HKDF-SHA256 under 32 zero bytes of salt with
+ * the info the version names (the header comment): the label, then for
+ * version 2 the ephemeral and the recipient's public keys. 1 on success. */
+static int
+envelope_key(int version, const unsigned char *mine, const unsigned char *theirs,
+             const unsigned char *label, size_t labelLen,
+             const unsigned char *ephPub, const unsigned char *recipientPub,
+             unsigned char *key)
 {
     static const unsigned char salt[32];
     unsigned char shared[KEY_LEN];
-    int ok = tacky_crypto_x25519(mine, theirs, shared) == 0
+    unsigned char info[LABEL_MAX + 2 * KEY_LEN];
+    size_t infoLen = labelLen;
+    int ok;
+    memcpy(info, label, labelLen);
+    if (version == ENV_VERSION) {
+        memcpy(info + infoLen, ephPub, KEY_LEN);
+        memcpy(info + infoLen + KEY_LEN, recipientPub, KEY_LEN);
+        infoLen += 2 * KEY_LEN;
+    }
+    ok = tacky_crypto_x25519(mine, theirs, shared) == 0
         && tacky_crypto_hkdf_sha256(salt, sizeof salt, shared, sizeof shared,
-                                    label, labelLen, key, KEY_LEN) == 0;
+                                    info, infoLen, key, KEY_LEN) == 0;
     tacky_crypto_memzero(shared, sizeof shared);
     return ok;
 }
@@ -165,7 +216,7 @@ box_open(Tcl_Interp *interp, const unsigned char *label, size_t labelLen,
 {
     const unsigned char *priv, *env;
     Tcl_Size privLen, envLen;
-    unsigned char key[KEY_LEN];
+    unsigned char key[KEY_LEN], myPub[KEY_LEN];
     unsigned char *sealed, *pt;
     size_t ctLen, ptLen = 0;
     int ok;
@@ -176,12 +227,17 @@ box_open(Tcl_Interp *interp, const unsigned char *label, size_t labelLen,
     if (envLen < HEADER_LEN) {
         return fail(interp, TACKYCRYPTO_E_ARG, "envelope shorter than its fixed header");
     }
-    if (env[0] != ENV_VERSION) {
+    if (env[0] != ENV_VERSION && env[0] != ENV_VERSION_1) {
         snprintf(msg, sizeof msg, "unsupported envelope version %u", (unsigned) env[0]);
         return fail(interp, TACKYCRYPTO_E_ARG, msg);
     }
     if (privLen != KEY_LEN) return fail(interp, TACKYCRYPTO_E_ARG, "invalid private key");
-    if (!envelope_key(priv, env + 1, label, labelLen, key)) {
+    if (!canonical_u(env + 1)) {
+        return fail(interp, TACKYCRYPTO_E_CRYPTO, "the ephemeral key is not canonical");
+    }
+    /* Version 2's info names the recipient's public key: ours. */
+    tacky_crypto_x25519_public(priv, myPub);
+    if (!envelope_key(env[0], priv, env + 1, label, labelLen, env + 1, myPub, key)) {
         return fail(interp, TACKYCRYPTO_E_CRYPTO, "key agreement failed");
     }
     /* tacky-crypto takes the tag after the ciphertext; the envelope carries
@@ -252,7 +308,7 @@ BoxSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         return fail(interp, TACKYCRYPTO_E_CRYPTO, "key generation failed");
     }
     tacky_crypto_x25519_public(ephPriv, env + 1);
-    ok = envelope_key(ephPriv, pub, label, (size_t) labelLen, key);
+    ok = envelope_key(ENV_VERSION, ephPriv, pub, label, (size_t) labelLen, env + 1, pub, key);
     tacky_crypto_memzero(ephPriv, sizeof ephPriv);
     if (!ok) {
         Tcl_Free((char *) env);
