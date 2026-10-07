@@ -8,7 +8,7 @@
 # any syntactically valid service JID regardless of whether anything answers
 # there, which is exactly the tacky_push <-> server contract this checks --
 # actual delivery to a Push Service is mod_apush/apushd's contract, tested
-# nowhere near this in-process suite (ROADMAP-another-tacky.md #13).
+# nowhere near this in-process suite.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

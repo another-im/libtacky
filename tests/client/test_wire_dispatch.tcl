@@ -137,6 +137,52 @@ test dispatch-null-or-empty-stands-for-an-optional-argument-left-out \
         llength $::dwCalls
     } -result 2
 
+test dispatch-a-required-argument-sent-null-is-refused-on-the-token \
+    {change_password with a null password is answered with an error and never reaches the account (it set the password to "null")} \
+    {*}$dw -body {
+        ::tacky::core::wire::dispatch {["account","change_password",{"acc":"a@b","password":null},1]}
+        list $::dwCalls {*}$::dwFrames
+    } -result {{} {["error",1,"account change_password: missing argument \"password\""]}}
+
+test dispatch-the-string-null-is-a-value \
+    {a JSON string "null" is the four letters, told from a JSON null: a password may be them} \
+    {*}$dw -body {
+        ::tacky::core::wire::dispatch {["account","change_password",{"acc":"a@b","password":"null"},1]}
+        lrange [lindex $::dwCalls 0] 0 5
+    } -result {account change_password -acc a@b -password null}
+
+test dispatch-an-optional-null-is-left-out \
+    {an optional argument sent as null reaches the method as not given, not as -before null} \
+    {*}$dw -body {
+        ::tacky::core::wire::dispatch {["calls","history",{"acc":"a@b","before":null,"limit":5}]}
+        lindex $::dwCalls 0
+    } -result {calls history -acc a@b -limit 5}
+
+test dispatch-a-null-inside-a-value-stays-the-word \
+    {a null nested in an argument's value is read as before, the word null} \
+    {*}$dw -body {
+        ::tacky::core::wire::dispatch {["tags","set",{"name":"W","filter":{"muted":null,"accounts":[null]}}]}
+        dict get [lrange [lindex $::dwCalls 0] 2 end] -filter
+    } -result {muted null accounts null}
+
+test dispatch-an-empty-string-is-a-value \
+    {"" is never taken for null: a draft's empty text retracts it, a setting's clears it, a room's subject is cleared, and an optional "" reaches the method as given} \
+    {*}$dw -body {
+        ::tacky::core::wire::dispatch {["chats","draft",{"acc":"a@b","jid":"c@d","text":""}]}
+        ::tacky::core::wire::dispatch {["setting","set",{"key":"k","value":""}]}
+        ::tacky::core::wire::dispatch {["muc","subject",{"acc":"a@b","jid":"r@m","body":""}]}
+        ::tacky::core::wire::dispatch {["roster","item",{"acc":"a@b","jid":"c@d","name":""}]}
+        lmap c $::dwCalls { lrange $c 0 [expr {[lindex $c 0] eq "roster" ? 7 : 1}] }
+    } -result {{chats draft} {setting set} {muc subject} {roster item -acc a@b -jid c@d -name {}}}
+
+test dispatch-a-required-empty-list-or-object-is-a-value \
+    {polls vote with "choices":[] (a vote withdrawn) and tags set with "filter":{} reach the method: the empty list and object are values of their type, not missing} \
+    {*}$dw -body {
+        ::tacky::core::wire::dispatch {["polls","vote",{"acc":"a@b","jid":"c@d","id":"p1","choices":[]},1]}
+        ::tacky::core::wire::dispatch {["tags","set",{"name":"W","filter":{}}]}
+        list [lmap c $::dwCalls { lrange $c 0 1 }] {*}$::dwFrames
+    } -result {{{polls vote} {tags set}} {["result",1,"ok"]}}
+
 test dispatch-a-schema-method-reaches-backend-with-dashed-args-and-the-token-wired \
     {a listed method goes on to tacky_call with its keys as options and the token's -command answering} \
     {*}$dw -body {
@@ -189,3 +235,19 @@ test dispatch-a-lone-surrogate-reaches-backend-as-the-replacement-character \
         list [lmap c [split $v ""] { format %X [scan $c %c] }] \
             [binary encode hex [encoding convertto utf-8 $v]]
     } -result {{61 FFFD 62 FFFD 63 1F600} 61efbfbd62efbfbd63f09f9880}
+
+# -- event frames ----------------------------------------------------------------
+
+test wire-a-debugtap-stanza-is-a-json-object \
+    {debugtap <Stanza> carries the stanza as a Node object, its attrs a map and its children nodes, not the node dict's text as a string} \
+    {*}$dw -body {
+        set node [::tacky::core::xml::parse {<iq xmlns='jabber:client' type='get' id='c1'><ping xmlns='urn:xmpp:ping'/></iq>}]
+        tacky emit debugtap <Stanza> -tap 3 -dir in -stanza $node
+        set f [lindex $::dwFrames 0]
+        set ev [lindex [::tacky::core::json::parse $f] 3]
+        set st [dict get $ev stanza]
+        list [lrange [::tacky::core::json::parse $f] 0 2] \
+            [string match {*"stanza":\{"tag":"iq",*} $f] [string match {*"attrs":\{*} $f] \
+            [dict get $ev tap] [dict get $st tag] [dict get $st attrs id] [dict get [lindex [dict get $st children] 0] ns]
+    } -result {{event debugtap Stanza} 1 1 3 iq c1 urn:xmpp:ping}
+

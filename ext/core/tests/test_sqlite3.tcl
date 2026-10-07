@@ -24,7 +24,7 @@ proc check {name cond} {
 proc fresh {path} {
     foreach f [list $path $path-wal $path-shm $path-journal] { file delete -force $f }
 }
-# A 32-byte key as `PRAGMA key` takes it raw: x'<64 hex>' (LOCALSTORE.md 2).
+# A 32-byte key as `PRAGMA key` takes it raw: x'<64 hex>' (tacky/core/storage.tcl).
 proc rawkey {hex} { return "x'$hex'" }
 set key1 [rawkey [string repeat ab 32]]
 set key2 [rawkey [string repeat cd 32]]
@@ -97,7 +97,7 @@ check "the right key reads the rows back" {[db eval {SELECT body FROM t ORDER BY
 check "the right key reads the FTS index back" {[db eval {SELECT rowid FROM t_fts WHERE t_fts MATCH 'dog'}] == 2}
 check "WAL persisted on the file" {[db eval {PRAGMA journal_mode}] eq "wal"}
 
-# ---- PRAGMA rekey: the copy's rekey the export path uses (LOCALSTORE.md 5)
+# ---- PRAGMA rekey: the copy's rekey the export path uses (tacky/core/storage.tcl)
 db eval "PRAGMA rekey = \"$key2\""
 db close
 sqlite3 db $db1

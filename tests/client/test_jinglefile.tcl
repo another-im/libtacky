@@ -1,4 +1,4 @@
-# tacky_jinglefile (JINGLE-FT.md): two real clients -- juliet (c) and romeo
+# tacky_jinglefile: two real clients -- juliet (c) and romeo
 # (d) -- each on a mock conn, this file playing both servers by carrying
 # every stanza one wrote for the other and answering the XEP-0215 fetch.
 # The data channel is tacky::mockrtc: the SDP a real libdatachannel would
@@ -323,7 +323,7 @@ test jinglefile-features {the client advertises XEP-0234, the data channel and I
 
 # ---- the policy -----------------------------------------------------------
 #
-# Since 2026-09-28 (JINGLE-FT.md §0.1) a contact's chat uploads however
+# Since 2026-09-28 a contact's chat uploads however
 # capable its devices are. The harness sets
 # DirectEverywhereForTest so the cases below this section keep exercising
 # the plain-chat path (the announcement, the IBB floor, the HTTP fallback),

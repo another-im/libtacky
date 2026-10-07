@@ -8,7 +8,7 @@ snit::type mock_conn {
     variable mockState disconnected
     variable mockLastError ""
     # How many times the client said everything it was handed is on disk
-    # (the real conn's `durable`, LOCALSTORE.md §4).
+    # (the real conn's `durable`).
     variable durables 0
     # The stanzas fed so far, counted as the real conn reports them handled
     # (as -onstanza returns), and that count at each durable.
@@ -49,7 +49,7 @@ snit::type mock_conn {
     option -oncertificate -default ""
     option -autoreconnect -default 0
     option -connect-timeout -default 20000
-    # The liveness knobs and the interruption callback (LIVENESS.md §3-§4),
+    # The liveness knobs and the interruption callback (session/liveness.tcl),
     # as conn takes them; the mock only holds them.
     option -ack-timeout -default 60000
     option -probe-grace -default 1000

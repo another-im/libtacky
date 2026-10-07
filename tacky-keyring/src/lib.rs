@@ -2,8 +2,8 @@
 //! of unlocking it, in a JSON file beside the database -- and the primitives
 //! that file and the sealed backup are made of.
 //!
-//! This is `tacky-storage/src/keyring.rs` on its own (LOCALSTORE.md §3,
-//! 2026-09-29): the storage crate is gone, the host owns SQLite, and what
+//! This is `tacky-storage/src/keyring.rs` on its own (2026-09-29):
+//! the storage crate is gone, the host owns SQLite, and what
 //! Rust keeps is the one piece that has to be the same on every host and
 //! must not be re-implemented in one -- Argon2id
 //! at a memory-hard cost, XChaCha20-Poly1305, an atomic save. The file

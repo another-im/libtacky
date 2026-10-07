@@ -1,6 +1,6 @@
 # What test_conn.tcl and test_conn_peer.tcl leave out of connection.tcl:
 # bareconn's close and its connState reader over the recording session, and
-# tacky::xmpp::session::online -- LIVENESS.md §9's "is there a network" word -- on
+# tacky::xmpp::session::online -- the host's "is there a network" word -- on
 # the real Rust session, where the answer says whether it acted on it.
 package require tcltest
 namespace import ::tcltest::*

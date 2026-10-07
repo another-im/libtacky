@@ -532,7 +532,7 @@ TACKY_MEDIA_API int tacky_media_set_remote_description(tacky_media_pc *pc, const
 TACKY_MEDIA_API int tacky_media_add_remote_candidate(tacky_media_pc *pc, const char *candidate, const char *mid);
 
 /* ------------------------------------------------------------------ */
-/* The data channel (JINGLE-FT.md §2)                                   */
+/* The data channel                                                     */
 /* ------------------------------------------------------------------ */
 
 /* Open the data channel, label NULL for "file" (openDataChannel; the

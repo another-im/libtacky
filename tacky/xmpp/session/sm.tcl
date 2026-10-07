@@ -5,7 +5,7 @@
 # the acks the host releases, resumption and the replay after it, and the
 # checks on what the server says it handled.
 #
-# Inbound, the ack is the host's to release (LOCALSTORE.md §4): a stanza
+# Inbound, the ack is the host's to release (ROBOTS.md's "The store"): a stanza
 # reported `handled` is not acknowledged until the host says everything it
 # handled is on disk (`durable`), and only then does an <a/> carry it. The
 # count the host sees is one count across every session of the account: the

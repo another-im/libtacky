@@ -4,7 +4,7 @@ The client's keyring: a store's random 256-bit data-encryption key (DEK)
 wrapped once per way of unlocking it, in a JSON file beside the database
 (`<store>.keys`), plus the primitives that file and the sealed XEP-0227
 backup are built from. It is `tacky-storage/src/keyring.rs` on its own
-(LOCALSTORE.md §3, 2026-09-29): the host owns SQLite now, and this is what
+(2026-09-29): the host owns SQLite now, and this is what
 Rust keeps. Pure Rust, `#![forbid(unsafe_code)]`, no dependency that touches a
 database, so the wasm worker takes it unchanged.
 

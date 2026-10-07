@@ -1,4 +1,4 @@
-# The stranger rule (MEDIA.md §5.4) at the MUC module's door: what it claims
+# The stranger rule at the MUC module's door: what it claims
 # outside a joined room's traffic -- invitations, declines, voice requests, an
 # affiliation change while out -- passes only on the word of the party that
 # really sent it, and only as the normal message XEP-0045 and XEP-0249 send;

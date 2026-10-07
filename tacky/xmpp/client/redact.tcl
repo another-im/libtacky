@@ -25,7 +25,7 @@ namespace eval ::tacky::redact {
     variable secretKeys {secret|password|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|body|desc}
 }
 
-# The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md §6), for
+# The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), for
 # every log line, trace and debug view: the fragment is the file's iv and
 # key, and is never written anywhere but the message and the row it came
 # in. It becomes `#<redacted>`; the rest of the URL, and any other URL, is

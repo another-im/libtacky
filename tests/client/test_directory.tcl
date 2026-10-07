@@ -1,6 +1,6 @@
 # The directory role end to end: a backend connects to the Tcl fake peer as an
 # XEP-0114 component and answers XEP-0055 with a personal-code field, asking
-# a stand-in broker for the JID (docs/discovery.md, another-xmpp-server README §1.0).
+# a stand-in broker for the JID (another-xmpp-server README §1.0).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::client

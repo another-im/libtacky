@@ -1,4 +1,4 @@
-# The HTTP client in Tcl (tacky/http, HTTP-TCL.md §3): the one-call
+# The HTTP client in Tcl (tacky/http, its README.md): the one-call
 # verbs tacky::http::get/post/put/cancel, the engine's handle
 # API tacky::http::open/start/cancel/close, the events, and
 # every rule of the Rust client it replaces -- tacky-core's src/http.rs and
@@ -14,7 +14,7 @@ namespace import ::tcltest::*
 
 package require tacky::http
 
-# The https cases need tacky::core with its TLS commands and a TLS server (T1's, HTTP-TCL.md §5).
+# The https cases need tacky::core with its TLS commands and a TLS server (T1's).
 testConstraint coreTls [expr {![catch {package require tacky::core}] && [info commands ::tacky::core::net::tls::import] ne ""}]
 # Loaded above only to learn whether it exists: the lazy-load test below
 # asks a fresh interpreter.
@@ -1291,7 +1291,7 @@ test http-background-error {an error in the command is a background error, and d
 
 # ===========================================================================
 # https, against tacky-core's tls-test-server (examples/tls_test_server.rs,
-# `make tls-test-server`; HTTP-TCL.md §2): the Rust unit tests'
+# `make tls-test-server`): the Rust unit tests'
 # rcgen arrangement, the certificate trusted with ca_file. TLS_TEST_SERVER
 # names the binary, else the checkout's target/{debug,release}/examples/.
 

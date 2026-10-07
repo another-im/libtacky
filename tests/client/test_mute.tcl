@@ -1,5 +1,5 @@
-# Tests for the mute policy synced over PEP (chatsync.tcl + notify.tcl,
-# NOTIFY.md 2): the verbs, the expiry, the published list, a remote list
+# Tests for the mute policy synced over PEP (chatsync.tcl + notify.tcl):
+# the verbs, the expiry, the published list, a remote list
 # applied without republishing, the chat-list row fields.
 package require tcltest
 namespace import ::tcltest::*

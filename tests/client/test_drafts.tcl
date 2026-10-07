@@ -1,4 +1,4 @@
-# Tests for drafts synced over PEP (chatsync.tcl, NOTIFY.md 3): publish on
+# Tests for drafts synced over PEP (chatsync.tcl): publish on
 # change only, retraction, the event and the row fields, a remote draft
 # applied when newer, `message send` clearing the draft. The account comes
 # up with an OMEMO identity, so what it publishes is sealed to this device

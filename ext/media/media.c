@@ -84,7 +84,7 @@
  * LOAD for a library that would not load. What goes wrong after a call was
  * accepted is an `error` event, as the header says.
  *
- * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
+ * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
  */
 #if !defined(_WIN32) && !defined(__APPLE__)
 #  define _DEFAULT_SOURCE 1

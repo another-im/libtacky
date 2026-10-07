@@ -14,8 +14,8 @@
 # _build/windows/). The host has no MinGW, and nothing here is meant to build
 # outside an image that has.
 #
-# Moved here from the workspace's windows.mk on 2026-09-29 (ARCHITECTURE.md
-# §9.2 there): the paths are inside this repository, the build tree is
+# Moved here from the workspace's windows.mk on 2026-09-29 (the backend is
+# self-contained): the paths are inside this repository, the build tree is
 # _build/windows/ (WIN_OUT), the MinGW toolchain file is
 # platforms/mingw-w64-toolchain.cmake (a copy of the one in
 # anotherim-desktop/cmake).
@@ -45,7 +45,7 @@
 #   OMEMO ratchet     libtacky_omemo.a                  the same, its own workspace (with tacky-crypto)
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
-# 2026-09-22; see docs/DEPLOY.md) takes every path below the way `android-lib`
+# 2026-09-22) takes every path below the way `android-lib`
 # takes android.mk's, compiles the Tcl extensions against the MinGW Tcl
 # tcl.mk builds, and merges the lot into
 # another-tacky/dist/libtacky-win.a. Nothing in this file runs libtacky's
@@ -55,7 +55,7 @@
 # The Rust FFI archive is tacky-core's: the keyring and the stream core (its
 # `net` feature, with the Windows wakeup and wait of
 # src/stream/wakeup.rs); see "The Rust FFI archive" below for what is checked. The
-# store is not in it: since 2026-09-29 (LOCALSTORE.md) it is the sqlite3 Tcl
+# store is not in it: since 2026-09-29 it is the sqlite3 Tcl
 # package, SQLCipher over tacky-crypto, which the Makefile's win-lib
 # compiles from the shared amalgamation -- see SQLCIPHER_BUILD below.
 
@@ -111,7 +111,7 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 # The sources, shared with the native and the Android builds: the same
 # checkouts and the same pinned tarballs, so a cross build cannot drift from
 # what the tree tests.
-# The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
+# The floor is under libtacky since 2026-09-24: the
 # C library, the Tcl extensions and the Rust crates are its submodules. No
 # crate is a Cargo workspace member since 2026-10-07: each stands alone with
 # its own Cargo.lock (deps.mk says why), so this names tacky-core's own manifest.
@@ -126,7 +126,7 @@ LIBRESSL_TAR := $(abspath $(TACKY_DIR)/_build/libressl)/libressl-$(LIBRESSL_VER)
 LIBRESSL_SRC := $(W_OUT)/libressl-$(LIBRESSL_VER)
 
 # SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
-# `sqlcipher-sources`; LOCALSTORE.md §2). Not built here: the Makefile's
+# `sqlcipher-sources`). Not built here: the Makefile's
 # win-lib compiles the amalgamation, its tclsqlite.c and the tree's
 # tacky-crypto provider with MinGW (libsqlite3tcl.a in its cross tree). The amalgamation itself is generated C, platform-neutral, so
 # the cross build shares the one deps.mk generates at its default location
@@ -321,7 +321,7 @@ $(W_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -n
 # The archive itself: libtacky's win-lib, handed everything above under
 # the names below -- one place for the paths, so docker/in-image-windows.sh
 # names none of them. The check below dates from before that target existed
-# (2026-09-22, docs/DEPLOY.md) and stays so a stale libtacky checkout fails
+# (2026-09-22) and stays so a stale libtacky checkout fails
 # here rather than with an opaque "No rule to make target".
 #
 # WIN_TCLSH, WIN_BUILD and WIN_DEPS_DIR are the three the script already
@@ -344,7 +344,7 @@ libtacky-win: windows-deps
 	@grep -q '^win-lib:' $(TACKY_DIR)/Makefile 2>/dev/null || { \
 	  echo "windows.mk: $(TACKY_DIR)/Makefile has no win-lib target yet."; \
 	  echo "  The dependencies are built ($(W_OUT)); merging them into"; \
-	  echo "  dist/libtacky-win.a needs libtacky at or after 2026-09-22 (docs/DEPLOY.md)."; \
+	  echo "  dist/libtacky-win.a needs libtacky at or after 2026-09-22."; \
 	  exit 1; }
 	ac_cv_path_tclsh=$(WIN_TCLSH) $(MAKE) -C $(TACKY_DIR) win-lib \
 	    WIN_TCLSH=$(WIN_TCLSH) \

@@ -57,7 +57,7 @@ and none of rustls, tungstenite or hickory.
   `set_pending_rekey`, `delete`, and the primitives `argon2id`, `seal`,
   `open`, `random`) and the `secret` object are the module's table. The
   store itself is the host's; this is the `.keys` file beside it
-  (LOCALSTORE.md §3). JSON text, its bytes base64 inside it.
+  (tacky-keyring/README.md). JSON text, its bytes base64 inside it.
 - **Net** (`src/ffi/net/`, over `src/net/`): what a host needs for a
   protocol of its own, over the stream core's resolver, dial and trust.
   - **Socket** (`socket.rs`; the `net` feature, not in the browser

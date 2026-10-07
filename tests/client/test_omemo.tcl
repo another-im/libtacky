@@ -1455,13 +1455,32 @@ test omemo-accept-identity-requires-compromised {accept_identity on a healthy de
         ::test::omemo::errcode {c omemo accept_identity -jid $::test::omemo::ROMEO -device 4242}
     } -result {OMEMO TRUST_TRANSITION}
 
+# $acct learns juliet's keys as romeoLearnsJuliet has it, with the one-time
+# pre-key at index $i of her bundle alone, so two peers learning the same
+# bundle never spend the same pre-key.
+proc ::test::omemo::learnsJulietWithPrekey {acct i} {
+    variable JBARE
+    romeoLearnsJuliet legacy $acct
+    set dev [c omemo device_id]
+    set b [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+    $acct set_bundle $JBARE $dev [dict replace $b prekeys [lrange [dict get $b prekeys] $i $i]]
+}
+
+# The impostor spends another one-time pre-key than romeo did: both learn
+# the bundle before romeo's exchange is read (the cases below learn it after
+# a settle, from the bundle republished without the spent one), and each
+# picked one at random from it; when both picked the same (about one run in
+# a hundred) the impostor's exchange met a spent pre-key, which the ratchet
+# refuses before it compares identities, so it was dropped as a replay and
+# the case failed with no body and no trust change.
 test omemo-inbound-from-changed-identity-is-refused {a key exchange under a new identity is not decrypted} \
     {*}$common -body {
         ::test::omemo::up
-        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::learnsJulietWithPrekey $::R 0
         c feed [::test::omemo::romeoSends first]
         set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
-        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        ::test::omemo::learnsJulietWithPrekey $::R2 1
         c clear
         c feed [::test::omemo::romeoSends impostor legacy $::R2]
         list [::test::omemo::bodies] [lmap e [c events <TrustChanged>] { dict get $e -state }] \
@@ -1477,18 +1496,6 @@ proc ::test::omemo::romeoBundleIs {acct {dev 4242}} {
         [::xmpp::client::omemo::bundleToNode [$acct bundle legacy]]
     c omemo FetchBundle $ROMEO $dev legacy [list apply {args {}}]
     settle
-}
-
-# $acct learns juliet's keys as romeoLearnsJuliet has it, with the one-time
-# pre-key at index $i of her bundle alone, so two peers learning the same
-# bundle never spend the same pre-key.
-proc ::test::omemo::learnsJulietWithPrekey {acct i} {
-    variable JBARE
-    romeoLearnsJuliet legacy $acct
-    set dev [c omemo device_id]
-    set b [::xmpp::client::omemo::bundleFromNode \
-        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
-    $acct set_bundle $JBARE $dev [dict replace $b prekeys [lrange [dict get $b prekeys] $i $i]]
 }
 
 proc ::test::omemo::romeoRow {{dev 4242}} {
@@ -1985,8 +1992,8 @@ test omemo-disabled-without-the-extension {a stub build reports OMEMO off} \
 # XEP-0420: the server's side of a stanza travels in the clear, the content
 # inside the envelope. The synthesised plaintext node is what tacky_message
 # reads as the sender's word, so an outer <replace/> or <x oob/> that a server
-# on the path put beside an authentic ciphertext must not reach it -- it did
-# (reviews/2026-09-23/tcl-tacky.md H1) -- while the routing children still do.
+# on the path put beside an authentic ciphertext must not reach it (it did),
+# while the routing children still do.
 # The legacy profile keeps an outer <replace/> and <reply/>, having nowhere
 # else for them; see LEGACY_OUTSIDE in omemo.tcl.
 
@@ -2069,7 +2076,7 @@ test omemo-legacy-outer-thread-kept {under legacy an outer XEP-0201 <thread/> is
     } -result {{threaded text} T1 P1}
 
 
-# The legacy profile's share (reviews/2026-09-28/tacky.md M1): the XEP-0447
+# The legacy profile's share: the XEP-0447
 # metadata and a direct file's <p2p/> stand beside the ciphertext, the share
 # stripped of its <sources/> (the file is the body's, which the ratchet
 # covered -- never one a server wrote beside it); the share's whole-body
@@ -2161,7 +2168,7 @@ test omemo-decrypted-message-is-not-dumped-in-the-log {a stanza dump of a decryp
             [regexp {<message[^>]* from='romeo@montague.lit/garden'[^>]*><body>\[redacted\]</body>} $text]
     } -result {2 0 0 1}
 
-# ---- which <encrypted/> is read (reports/OMEMO_issues.md §6) ------------------
+# ---- which <encrypted/> is read ----------------------------------------------
 #
 # A dual-stack sender puts a legacy and a :2 element in one message. The 0.3
 # one is read, the profile spoken here; a :2 one alone reads as not keyed for
@@ -2282,7 +2289,7 @@ proc ::test::omemo::withDecryptSaying {amend body} {
     }] $body]
 }
 
-# ---- the outside of a heal or a heartbeat (reports/OMEMO_issues.md §8) --------
+# ---- the outside of a heal or a heartbeat --------------------------------------
 #
 # An empty message under 0.3 carries no EME hint, but <store/>, so it reaches
 # a device that is offline, and no body: the fallback text is a message's
@@ -2312,7 +2319,7 @@ test omemo-rx-heal-under-legacy-has-no-eme {a legacy heal's key transport carrie
     } -result {{{} {} 1 eu.siacs.conversations.axolotl 0}}
 
 
-# ---- answering a key exchange (reports/OMEMO_issues.md §8) --------------------
+# ---- answering a key exchange --------------------------------------------------
 #
 # Unwrap says `ack_due` when a key exchange read from a peer wants an answer;
 # the answer is the heartbeat's empty message, held during an archive query

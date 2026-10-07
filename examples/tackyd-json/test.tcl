@@ -60,7 +60,7 @@ send {["storage","status",{},1]}
 send {["account","add",{"acc":"alice@example.com","password":"s"}]}
 send {["account","list",{},2]}
 send {["audio","enumerate_devices",{},3]}
-# The media browser's two calls (MEDIA.md §4) answer typed and empty for an
+# The media browser's two calls (message media, media_counts) answer typed and empty for an
 # account with no history: proof the request reaches the store's v12 vocabulary.
 send {["message","media",{"acc":"alice@example.com","chat":"","kind":"media"},4]}
 send {["message","media_counts",{"acc":"alice@example.com","chat":""},5]}

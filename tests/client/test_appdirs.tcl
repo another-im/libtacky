@@ -1,6 +1,6 @@
 # Where a profile lives (tacky/xmpp/modules/appdirs.tcl): tacky's three roots
 # per platform, and the product's leaf under them once backend is given an
-# -app-name (ONE-CLIENT.md): ~/.config/libtacky/<name> and its siblings, so two
+# -app-name: ~/.config/libtacky/<name> and its siblings, so two
 # products on one machine share nothing. The platform and the environment
 # are faked per test; nothing here touches the real home.
 

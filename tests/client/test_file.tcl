@@ -467,7 +467,7 @@ test file-discover-answer-from-before-a-drop-is-dropped \
     list $::_svc [expr {[llength [$::_client conn get_written]] - $before}]
 } -result {{} 1}
 
-# --- two slot services (STORAGE.md 6.1) ----------------------------------
+# --- two slot services --------------------------------------------------
 
 proc file_seed_two_services {} {
     $::_client conn clear
@@ -749,7 +749,7 @@ test file-upload-success-patches-pending {a completed upload emits a <Status> fl
 } -result pending
 
 # The url reaches the live row too: a host that dropped its local copy when
-# the upload landed (MEDIA.md §0.5) fetches the picture back by it, and the
+# the upload landed fetches the picture back by it, and the
 # <Status> that follows carries no attachment (2026-09-27).
 test file-upload-success-announces-the-row-with-its-url {a completed upload emits the row as <Edited> with the url on its attachment, before the <Status>} {*}$file_env -body {
     up_store_uploading bob@example.com 7320000
@@ -2829,7 +2829,7 @@ test file-sims-audio-with-length-is-a-note {a SIMS share has no disposition: aud
 } -result {{kind voice mime audio/ogg duration 1500} {} {} video_note}
 
 
-# --- The host that answered (reviews/2026-09-28/rust.md M-1, tacky.md §8) ----
+# --- The host that answered ----------------------------------------------------
 #
 # The builtin client's `done` names the URL that answered after redirects;
 # the host gate judged the URL the message named. An automatic fetch a
@@ -3171,7 +3171,7 @@ test sims-received-hash-is-checked-on-download {the <hash/> of an incoming XEP-0
         [dict get [land $url "the file" "" bob@example.com] -state]
 } -result {failed done}
 
-# --- Keys never reach a log (XEP-0454, ROBOTS.md §6) -----------------------
+# --- Keys never reach a log (XEP-0454, ROBOTS.md rule 6) --------------------
 
 test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never shown; other URLs are} -body {
     set frag [string repeat ab 44]

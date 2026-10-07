@@ -24,7 +24,7 @@ package require control
 package require tacky::xmpp
 # The redaction of every log and trace (redact.tcl): jlog and tacky_bg use it.
 source [file join [file dirname [info script]] redact.tcl]
-# The keyring (docs/LOCALSTORE.md §3): the <store>.keys file the vault
+# The keyring (tacky-keyring/README.md): the <store>.keys file the vault
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
 # layer, which requires the extension.
 package require tacky::core::keyring
@@ -56,7 +56,7 @@ proc stanza_error {stanza} {
 }
 
 # `PRAGMA key` is issued by tacky/core/storage.tcl (tacky::core::storage over the sqlite3
-# package, LOCALSTORE.md §5) as the connection's first statement, before
+# package) as the connection's first statement, before
 # anything else touches the file -- which is the only order that works against
 # an encrypted database. The key reaches it as `-rawkey` (a DEK, bound as a raw
 # key) or a passphrase quoted there once; no module here assembles SQL.
@@ -261,11 +261,11 @@ snit::type tacky_type {
     component audio -public audio
     component video -public video
     component register -public register
-    # The HTTP transfers (modules/transfer.tcl, TRANSFER.md): Tacky's own
+    # The HTTP transfers (modules/transfer.tcl, tacky/http/README.md): Tacky's own
     # client (builtin), the host's stack, or none.
     component transfer -public transfer
     # The small HTTP exchanges a host asks for by the wire (modules/http.tcl,
-    # TRANSFER.md §8): `http request`, over the same transfer object.
+    # ROBOTS.md's HTTP): `http request`, over the same transfer object.
     component http -public http
     component directory -public directory
     component debugtap -public debugtap
@@ -288,7 +288,7 @@ snit::type tacky_type {
     # OMEMO attachment is kept as ciphertext on disk and decrypted in memory
     # for each view, or decrypted once at download time, is the installation
     # setting `keep_attachments_decrypted` alone (default 0, ciphertext;
-    # MEDIA.md §0.2, modules/file.tcl). The option once chose it, as the
+    # modules/file.tcl). The option once chose it, as the
     # earlier setting `attachment_decrypt_on_the_fly`, ignored as well, did.
     option -decrypt-on-the-fly -default 1 -readonly yes
     # The product that owns the profile (modules/appdirs.tcl): with a name the
@@ -304,8 +304,7 @@ snit::type tacky_type {
     # Which media backend calls run on: webrtc, datachannel, host, remote or auto,
     # exactly one, and required -- the embedder was built for one of them and
     # names it (auto: whichever of webrtc and datachannel this build carries);
-    # nothing here remembers or falls back (ROBOTS.md §10.80,
-    # tacky/xmpp/modules/media.tcl). Constructing without it, or naming a
+    # nothing here remembers or falls back (tacky/xmpp/modules/media.tcl). Constructing without it, or naming a
     # backend that will not open, is an error. The datachannel backend's old
     # names (tacky_media's OLD_NAMES: its first name, another-rtc and rtc) are
     # read as datachannel for one release.
@@ -336,9 +335,9 @@ snit::type tacky_type {
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/> -- normally a fatal downgrade an active MITM could force by
     # stripping the feature. Off by default; the one legitimate use is a
-    # domain already known to need no XMPP-level TLS, such as .onion/.i2p
-    # (ROADMAP-another-tacky.md #13), or a test server that never offers TLS
-    # at all (tests/servers/, tacky::fakepeer).
+    # domain already known to need no XMPP-level TLS, such as .onion/.i2p,
+    # or a test server that never offers TLS at all (tests/servers/,
+    # tacky::fakepeer).
     option -allow-plain -readonly yes -default 0
     # XEP-0388 <device/>: what this installation's sessions are called in a
     # session list ("Ann's phone"). The hostname when empty (connection.tcl).
@@ -355,7 +354,7 @@ snit::type tacky_type {
     # The client's home page (https), shown on an OAuth consent page beside
     # -client-name (account oauth_begin); libtacky's own page when empty.
     option -client-uri -readonly yes -default ""
-    # Who moves the bytes of an HTTP transfer (TRANSFER.md §1, §8, §9):
+    # Who moves the bytes of an HTTP transfer (ROBOTS.md's HTTP):
     # `builtin`, the default since 2026-09-27, Tacky itself
     # (tacky::http::*, the Tcl library tacky/http, dialing over
     # tacky::core::net::socket::connect and, for https, wrapping the
@@ -575,7 +574,7 @@ snit::type tacky_type {
         tacky emit $module $event {*}$args
     }
 
-    # Whether OMEMO attachments are kept decrypted on disk (MEDIA.md §0.2):
+    # Whether OMEMO attachments are kept decrypted on disk (modules/file.tcl):
     # the installation setting `keep_attachments_decrypted`, 0 unless set
     # to 1. Readable before the setting module exists (the pre-boot
     # migration) straight from the store.
@@ -703,7 +702,7 @@ snit::type tacky_type {
                 # per account, keyed with the same DEK as accounts.db -- handed
                 # out by the storage module while the store is unlocked and
                 # dropped at `storage lock`. (Upstream Tacky's $jid.db, a
-                # sqlite history, is not read: ROBOTS.md §2.1.)
+                # sqlite history, is not read.)
                 lappend extra -store-path [file join $options(-data-dir) $jid.aps] \
                     -rawkey [$storage rawkey]
             }
@@ -802,7 +801,7 @@ snit::type tacky_type {
     # An installation-wide setting was written (tacky_setting -onchange): the
     # one that names a file this process holds open state for is re-read,
     # the file modules react to `keep_attachments_decrypted` by sweeping
-    # their files (MEDIA.md §0.2), and the sessions take a new
+    # their files (modules/file.tcl), and the sessions take a new
     # `xml_console_backlog` -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
@@ -849,7 +848,7 @@ snit::type tacky_type {
     #   conn set_active -active 0|1 ?-acc A?   XEP-0352; remembered for
     #                                   accounts built later in this process
     #   conn set_online -online 0|1 ?-acc A?   whether the host has a network
-    #                                   (LIVENESS.md §9); remembered likewise
+    #                                   (session/liveness.tcl); remembered likewise
     #
     # Each replies with the number of accounts it did something to.
     variable Active 1

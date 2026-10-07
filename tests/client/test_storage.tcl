@@ -764,7 +764,7 @@ proc up_readb_storage {path} {
 }
 
 # OMEMO files are ciphertext under their key rows in every storage mode
-# (MEDIA.md §0.2), so `encrypt` seals only what is still plaintext and
+# (modules/file.tcl), so `encrypt` seals only what is still plaintext and
 # `decrypt` leaves every file as it is.
 test storage-encrypt-keeping-decrypted-leaves-files-plaintext \
     {with keep_attachments_decrypted on, encrypt leaves a plaintext OMEMO file as it is, with no key row} \
@@ -1076,7 +1076,7 @@ test storage-failed-decrypt-leaves-no-plaintext-copy {a decrypt whose staging fa
 
 # ============================================================================
 # The lock: a DEK wrapped in accounts.db.keys, PIN and device slots, `lock`
-# and the inactivity timer. the Qt client's docs/storage-lock.md is the contract.
+# and the inactivity timer, the contract the hosts keep.
 # ============================================================================
 
 # A `tacky` stand-in that records emits, for the <Locked>/<Unlocked> events.

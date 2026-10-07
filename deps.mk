@@ -121,7 +121,7 @@ JOBS          ?= $(shell nproc 2>/dev/null || echo 4)  # every thread, for every
 # interpreter is the one tcl.mk builds, and is not this). The build
 # images state theirs in the environment (docker/linux.Dockerfile:
 # ANOTHER_IM_TCLSH9 and the two beside it), so a plain `make` there finds
-# Debian's 9.0, which is also the default: the one interpreter (ROBOTS.md §2.2).
+# Debian's 9.0, which is also the default: the one interpreter.
 TCLSH9        ?= $(if $(ANOTHER_IM_TCLSH9),$(ANOTHER_IM_TCLSH9),tclsh9.0)
 TCL9_INCLUDE  ?= $(if $(ANOTHER_IM_TCL9_INCLUDE),$(ANOTHER_IM_TCL9_INCLUDE),/usr/include/tcl9.0)
 TCL9_STUB     ?= $(if $(ANOTHER_IM_TCL9_STUB),$(ANOTHER_IM_TCL9_STUB),/usr/lib/x86_64-linux-gnu/libtclstub9.0.a)
@@ -164,7 +164,7 @@ skip = { if [ "$(REQUIRE)" = 1 ]; then echo "FAIL (REQUIRE=1): $(1)" >&2; exit 1
 floor: rust tacky-crypto media sqlite3 core crypto omemo another-tacky
 
 # ---------------------------------------------------------------------------
-# The suites. Every one runs in-process and needs no network (ROBOTS.md §8);
+# The suites. Every one runs in-process and needs no network (ROBOTS.md, rule 2);
 # the media suites run on each implementation's stand-in devices (rtc-ma's
 # null backend and rtc-mv's test camera; libwebrtc's dummy audio module and
 # its synthetic camera), so a container without a sound card or a camera
@@ -237,8 +237,8 @@ CARGO_LOCKED  ?= --locked
 cargo-in       = --manifest-path $(1)/Cargo.toml $(CARGO_LOCKED)
 
 # The four crates are directories of this repository (plain directories with
-# their history since 2026-09-29, ARCHITECTURE.md §9.1): the keyring (what
-# remains of the storage crate since Tcl took SQLite, LOCALSTORE.md) and the
+# their history since 2026-09-29, ROBOTS.md's "The shape"): the keyring (what
+# remains of the storage crate since Tcl took SQLite, tacky-keyring/README.md) and the
 # core, the stream core whose `ffi` module (src/ffi/, the crate
 # another-xmpp-ffi until then) is the C ABI every host links, one Rust
 # library: libtacky_core.a and libtacky_core.so. The XMPP session was the
@@ -448,8 +448,8 @@ doc: check-headers
 # (another-tacky). Each extension's own suite sits beside the rules it
 # tests.
 
-# Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
-# each lives since 2026-09-29), all stubs-linked:
+# Tcl extensions of our own (ROBOTS.md's "Where things are" and "The shape"
+# for where each lives since 2026-09-29), all stubs-linked:
 #   ext/<name>        the bindings of this repository's own components --
 #                     core (the package tacky::core, the keyring's commands
 #                     with it) over the FFI, and omemo over the
@@ -459,7 +459,7 @@ doc: check-headers
 #   sqlite3           the `sqlite3` Tcl package itself, with no directory
 #                     under ext/ (its suites are in ext/core/tests): SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
-#                     with our tacky-crypto provider (LOCALSTORE.md §2);
+#                     with our tacky-crypto provider (## sqlite3 below);
 #   ext/media    tacky::media::rtc, the binding of tacky-media's C
 #                     ABI (tacky_media.h), for either backend (`media`), and
 #                     tacky::media::view, the Tk viewer of a frame stream
@@ -496,7 +496,7 @@ SQLITE3_PROVIDER := $(TACKY_CRYPTO_DIR)/sqlcipher/sqlcipher_tacky.c
 # What the amalgamation, tclsqlite.c and the provider are compiled with, in
 # every build of the package (the shared object here, the static archives in
 # the Makefile, native and cross); the wasm worker compiles the same two
-# files without the codec and the provider (LOCALSTORE.md §2).
+# files without the codec and the provider (platforms/wasm.mk).
 #   SQLITE_HAS_CODEC, TEMP_STORE=2, THREADSAFE=1, EXTRA_INIT/EXTRA_SHUTDOWN:
 #     what SQLCipher 4.14 #errors without.
 #   SQLCIPHER_CRYPTO_CUSTOM: our provider fills the table (no OpenSSL 3 EVP_MAC).
@@ -519,7 +519,7 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
         test-sqlite3 test-core test-crypto test-omemo
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over tacky-crypto -> _build/ext/sqlite3/
-##   Tcl owns SQLite (the user's ruling, 2026-09-29; LOCALSTORE.md §2): the
+##   Tcl owns SQLite (the user's ruling, 2026-09-29): the
 ##   SQLCipher amalgamation and its tclsqlite.c from the pinned tarball,
 ##   compiled with SQLCIPHER_CFLAGS and our provider
 ##   tacky-crypto/sqlcipher/sqlcipher_tacky.c against tacky_crypto.h, into one
@@ -593,14 +593,14 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ##   (tacky::core::net::socket::connect / cancel, net.c, over tacky_net_socket_*:
 ##   the stream core's resolve and RFC 8305 dial; not in the browser build);
 ##   TLS as a Tcl stacked channel
-##   (tacky::core::net::tls::import/socket/handshake/status, HTTP-TCL.md §2;
+##   (tacky::core::net::tls::import/socket/handshake/status, ROBOTS.md's HTTP;
 ##   tacky::core::tls until 2026-10-07) over
 ##   the sans-io rustls object, the transport of tacky/http's https with the
 ##   XMPP connection's roots. The XML and TLS halves were extensions of their
 ##   own until 2026-10-07, then the packages tackyxml and tackytls beside
 ##   tackycore until the rename that day. The keyring (keyring.c:
 ##   tacky::core::keyring::native::call, one stateless JSON call per method
-##   over tacky_keyring_call, LOCALSTORE.md §3, and the profile lock,
+##   over tacky_keyring_call, tacky-keyring/README.md, and the profile lock,
 ##   lock_profile and unlock_profile) was the extension
 ##   tacky::keyring::native, tackykeyring.so in _build/ext/keyring/, until the
 ##   core/net regrouping later that day; it provides no package of its own.
@@ -1063,7 +1063,7 @@ $(LIBRESSL_PREFIX)/lib/libcrypto.a: $(LIBRESSL_LIB) ;
 # by GCC 16 (2026-09-19, before every build moved into the containers) was
 # linked by the image's ld 2.44 into every executable with its GOTPCRELX
 # pushes relaxed into calls, so AES-CTR/CFB/OFB ran off a garbage `num` and
-# the OTR engine's AKE died in the C suite (ROBOTS.md §10.113). A shared
+# the OTR engine's AKE died in the C suite. A shared
 # object was fine, which is why every Tcl suite stayed green. The prefix
 # records who built it; a mismatch is refused with the way out.
 LIBRESSL_TOOLCHAIN := $(LIBRESSL_PREFIX)/.toolchain
@@ -1205,7 +1205,7 @@ test-tclemnotify-native:
 ## test-tacky: Tacky's own suite, one process per suite, under Tcl 9.
 ##   Green since Phase 3 (2026-09-17). `tclsh9.0 tests/run.tcl -v` in this
 ##   directory prints each failure's detail. The file suites transfer over
-##   Tacky's own client (TRANSFER.md §8), tacky/http over tacky::core::net.
+##   Tacky's own client (tacky/http/README.md), tacky/http over tacky::core::net.
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/client/helpers.tcl: TACKY_WEBRTC_LIB).
 TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
@@ -1217,7 +1217,7 @@ test-tacky: another-tacky stream-relay
 		$(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
-# Coverage (docs/STABILIZE.md §5 in the superproject). One target per
+# Coverage. One target per
 # language and `coverage` for all three, which ends in one table,
 # $(COV_DIR)/REPORT.md (tools/stats.py coverage): lines per Rust crate and per C
 # file of the Tcl extensions, procedures per Tcl module. Each target builds
@@ -1345,7 +1345,7 @@ test-tacky-ejabberd: $(INTEGRATION_TREE)
 		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
 
 ## test-integration: the integration suites against a server already running
-##   (ARCHITECTURE.md §9.1 in the workspace: every suite stays under tests/,
+##   (every suite stays under tests/,
 ##   `make test` is the ones that need no server, this is the ones that do).
 ##   Starts nothing: the server is named by variables, and the target refuses
 ##   without them --

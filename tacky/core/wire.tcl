@@ -37,6 +37,8 @@
 #   ::tacky::core::wire::add_dashes DICT        -> DICT with -keys, an `event` as <Name>
 #   ::tacky::core::wire::wire_event NAME        -> NAME without <>
 #   ::tacky::core::wire::tcl_event NAME         -> <NAME>
+#   ::tacky::core::wire::unnull FRAME           -> FRAME with null arguments dropped, other
+#                                               nulls (the parser's null_mark) the word null
 #   ::tacky::core::wire::scrub_surrogates TEXT  -> TEXT with lone surrogates as U+FFFD
 #   ::tacky::core::wire::finite VALUE           -> VALUE as a finite double, or ""
 #   ::tacky::core::wire::jsonify to_json|convert|decode_args ..   the converter (below)
@@ -266,6 +268,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         server_form {fields {map list}}
         xmpp_link   {ibr bool}
         xep_support {supported bool}
+        node        {attrs {map string} children {list node}}
     } \
     -schemas {
         message/history         {list message}
@@ -539,7 +542,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<Invited>     {dict {timestamp int video bool}}
         tags/<Changed>          {dict {tags {list tag}}}
         media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
-        debugtap/<Stanza>       {dict {tap int}}
+        debugtap/<Stanza>       {dict {tap int stanza node}}
     } \
     -argschemas {
         avatar/publish          {data base64 png base64}
@@ -714,6 +717,10 @@ proc refusal {module method d} {
     }
     # The schema's required arguments and the types it can check
     # (methods.tcl), so a method never meets an argument it cannot read.
+    # A JSON null never gets here: dispatch drops a null member (unnull),
+    # so a required one is missing and an optional one not given. "" is a
+    # value (a draft's text, a setting's, a room subject cleared, [] and {}
+    # as Tcl reads them).
     variable required
     variable argtypes
     foreach a [dict getdef $required $module/$method {}] {
@@ -721,14 +728,16 @@ proc refusal {module method d} {
             return "$module $method: missing argument \"$a\""
         }
     }
-    set req [dict getdef $required $module/$method {}]
     dict for {a type} [dict getdef $argtypes $module/$method {}] {
         if {![dict exists $d $a]} continue
         set v [dict get $d $a]
-        # null and "" mean "not given": fine for an optional argument, missing
-        # for a required one.
-        if {$v in {"" null}} {
-            if {$a in $req} { return "$module $method: missing argument \"$a\"" }
+        # "" is the empty list or object, a value of its type; for a scalar
+        # it is no number or boolean, so a required one is missing and an
+        # optional one skips the check, as hosts send it for "not given".
+        if {$v eq "" && $type in {int double bool}} {
+            if {$a in [dict getdef $required $module/$method {}]} {
+                return "$module $method: missing argument \"$a\""
+            }
             continue
         }
         switch -- $type {
@@ -833,10 +842,33 @@ proc scrub_surrogates {s} {
     regsub -all {[\uD800-\uDFFF]} $s \uFFFD
 }
 
+# What dispatch has the parser read a JSON null as: a lone surrogate, which
+# no JSON string gives (json.c), so null is told from the string "null".
+variable null_mark \uDFFF
+
+# A parsed frame with its nulls placed: a member of the arguments object
+# whose value is null is not given, so it is dropped (and a required one is
+# then refused as missing); a null anywhere else is the word `null`, as the
+# backend has always read it. Before scrub_surrogates, which would make the
+# mark U+FFFD.
+proc unnull {parts} {
+    variable null_mark
+    if {[string first $null_mark $parts] < 0} { return $parts }
+    set d [lindex $parts 2]
+    if {[llength $parts] > 2 && ![catch {dict size $d}]} {
+        dict for {k v} $d {
+            if {$v eq $null_mark} { dict unset d $k }
+        }
+        lset parts 2 $d
+    }
+    string map [list $null_mark null] $parts
+}
+
 # Dispatch one JSON request array.
 #   ["chatlist","search",{"acc":"a@b"},5] -> backend chatlist search -acc a@b (token 5)
 proc dispatch {msg} {
-    set parts [::tacky::core::json::parse $msg]
+    variable null_mark
+    set parts [unnull [::tacky::core::json::parse -null $null_mark $msg]]
     # A lone UTF-16 surrogate (JSON.stringify writes one for a string cut
     # with .slice, and tcllib's parser decodes `\ud83d` to it) is no
     # character: stored, it made every reply and event that later carried the

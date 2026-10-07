@@ -18,7 +18,7 @@
 # builds another-im-build:* images never retags or thrashes these.
 #
 # Nothing outside the checkout is visible inside: the backend builds from its
-# own clone (ARCHITECTURE.md §9.2 in the workspace), so a path that reaches
+# own clone, so a path that reaches
 # `../` fails here rather than quietly working on one machine. The command
 # runs at /src as the invoking user, so nothing lands root-owned; HOME is /tmp.
 # Either podman or docker will do; $CONTAINER_ENGINE picks one outright.

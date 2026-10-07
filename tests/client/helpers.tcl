@@ -41,7 +41,7 @@ if {[tacky_native_backend] eq "webrtc"} {
 ::tcltest::testConstraint nativeMedia [expr {[tacky_native_backend] ne ""}]
 
 # The media backend a fixture runs on when the suite names none (tacky_type
-# takes none for granted, ROBOTS.md §10.80): datachannel where it opens --
+# takes none for granted): datachannel where it opens --
 # libtackymedia linked into the binding, or tests/client/mock_rtc.tcl
 # installed in its place, which the call suites drive -- else webrtc where
 # the build carries that, and otherwise remote, which opens on every build
@@ -223,12 +223,12 @@ proc tacky_env {args} {
     # namespace (e.g. ::test::omemo_int), oo creates the instance there
     # and downstream snit code that hard-references "tacky" fails.
     lassign [dict get [tacky_modes] $opts(-mode)] modeType
-    # tacky_type takes no media backend for granted (ROBOTS.md §10.80): a
+    # tacky_type takes no media backend for granted: a
     # fixture that names none runs on tacky_test_backend's, chosen when the
     # backend is made (tacky_fixture_create).
     set backendArgs $opts(-backend-args)
     # The bytes of a transfer move through Tacky's own client, the backend's
-    # default (TRANSFER.md §8, `builtin`); named here all the same so a
+    # default (`builtin`); named here all the same so a
     # suite that reads the fixture sees the choice. A suite names another
     # backend (test_transfer.tcl: host, none) with -backend-args.
     if {"-transfer" ni $backendArgs} {
@@ -241,7 +241,7 @@ proc tacky_env {args} {
     # the open door, and the rule's own suite closes it again.
     lappend layers [list {catch {tacky setting set -key messages_from_strangers -value 1}} {}]
     # A new account's first archive walk waits for the bookmarks result or
-    # 3 s (LIVENESS.md §5); the suites fire ready and read the query at
+    # 3 s (session/liveness.tcl); the suites fire ready and read the query at
     # once, so the fixtures walk at once. The wait has tests of its own in
     # test_message.tcl, which set the knob back for their span.
     lappend layers [list {set ::tacky_message::FirstWalkWaitMs 0} {set ::tacky_message::FirstWalkWaitMs 3000}]

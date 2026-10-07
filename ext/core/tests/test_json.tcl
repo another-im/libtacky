@@ -46,6 +46,16 @@ check "an object is a dict" {[P {{"a":1,"b":"x"}}] eq {a 1 b x}}
 check "an array is a list" {[P {[1,"two",[3]]}] eq {1 two 3}}
 check "nested" {[dict get [P {{"a":{"b":[{"c":true}]}}}] a b] eq {{c true}}}
 check "the words stay words" {[P {[true,false,null]}] eq {true false null}}
+
+puts "-- parse -null"
+set N \uDFFF
+check "-null: a null is VALUE, at any depth" {[tacky::core::json::parse -null $N {[null,{"a":null,"b":[null]}]}] eq [list $N [list a $N b [list $N]]]}
+check "-null: the string \"null\" stays the word" {[tacky::core::json::parse -null $N {{"p":"null","q":null}}] eq [list p null q $N]}
+check "-null: a null at the top" {[tacky::core::json::parse -null $N null] eq $N}
+check "-null: no JSON string gives a lone surrogate" {[tacky::core::json::parse -null $N {"\udfff"}] eq "�"}
+check "-null: the default is the word" {[tacky::core::json::parse null] eq "null"}
+check "-null without TEXT" {[string match {wrong # args*} [errmsg {tacky::core::json::parse -null x}]]}
+check "an option other than -null" {[string match {wrong # args*} [errmsg {tacky::core::json::parse -nul x null}]]}
 check "empties" {[P {{}}] eq "" && [P {[]}] eq "" && [P {""}] eq "" && [P {{"":""}}] eq [list {} {}]}
 check "a scalar at the top" {[P { 42 }] eq 42 && [P {"s"}] eq "s"}
 check "members keep their order" {[dict keys [P {{"z":1,"a":2,"m":3}}]] eq {z a m}}
@@ -63,6 +73,12 @@ puts "-- parse: strings"
 check "escapes" {[P {"q\"b\\s\/t\tn\nr\rb\bf\f"}] eq "q\"b\\s/t\tn\nr\rb\bf\f"}
 check "\\u escapes, a pair past the BMP" {[P {"\u00e9\u20ac\ud83d\ude00"}] eq "é€\U0001F600"}
 check "raw UTF-8" {[P "\"é€\U0001F600\""] eq "é€\U0001F600"}
+# A byte array with no string form (an HTTP body or a file read as bytes)
+# is UTF-8, as tacky::core::xml::parse takes one, not one character a byte.
+set bytes [encoding convertto utf-8 "{\"café\":\"€ \U0001F600\"}"]
+check "a byte array of UTF-8 parses as the text it encodes" {[P $bytes] eq [list café "€ \U0001F600"]}
+check "bytes that are not UTF-8 are ARG" {[errname {P [binary format a* "\"\xff\""]}] eq "ARG"}
+check "a byte array with -null too" {[tacky::core::json::parse -null N [encoding convertto utf-8 "\[null,\"é\"\]"]] eq [list N é]}
 check "U+0000 is a character Tcl holds" {[P {"a\u0000b"}] eq "a\x00b" && [string length [P {"a\u0000b"}]] == 3}
 check "a key with U+0000" {[dict keys [P {{"k\u0000":1}}]] eq [list "k\x00"]}
 check "a lone surrogate escape reads as U+FFFD, a pair as its character" {[P {"a\ud83db\ud83d\ude00\udc00"}] eq "a\ufffdb\U0001F600\ufffd"}

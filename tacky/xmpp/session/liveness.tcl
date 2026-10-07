@@ -6,8 +6,8 @@
 # round trip), the idle keepalive, the clock-jump detector, the redial at
 # once after a silent probe or an unanswered resume, and the host's words
 # about the network: `network_changed`, `online`, `active`. The rules and
-# the numbers are the Rust session's (its session.rs and LIVENESS.md as
-# runner.rs restates it, until 2026-10-07); this file is where they live now.
+# the numbers are the Rust session's (its session.rs and runner.rs, until
+# 2026-10-07); this file is where they live now.
 #
 # Every deadline is a moment on `tacky::core::stream now`, the monotonic clock,
 # and is checked against it whenever anything happens (Settle, after every
@@ -301,7 +301,7 @@ proc ::tacky::xmpp::session::liveness::NetworkChanged {S} {
     return 1
 }
 
-# The host says whether there is a network at all (LIVENESS.md §9).
+# The host says whether there is a network at all (`conn set_online`).
 proc ::tacky::xmpp::session::liveness::Online {S on} {
     set was [G $S online]
     P $S online $on

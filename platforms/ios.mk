@@ -4,8 +4,8 @@
 #
 #   make -f platforms/ios.mk libtacky-ios     (on a Mac with Xcode)
 #
-# Moved here from the workspace's ios.mk on 2026-09-29 (ARCHITECTURE.md §9.2
-# there): the paths are inside this repository, the build tree is
+# Moved here from the workspace's ios.mk on 2026-09-29 (the backend is
+# self-contained): the paths are inside this repository, the build tree is
 # _build/ios/ (IOS_OUT). The workspace's ios.mk is a wrapper over this file
 # (as its android.mk, windows.mk and webrtc.mk are over theirs), and
 # anotherim-swift's own Makefile runs it into that client's build/backend
@@ -34,7 +34,7 @@
 # WHAT IS HERE: the desktop archive's set minus the a/v stack. On the phone
 # media belongs to WebRTC.xcframework under Tacky's `host` media backend --
 # the app starts tacky with `-media-backend host`, the one backend an iOS
-# build has (ROBOTS.md §10.82; anotherim-swift/TACKY-MIGRATION.md) -- so
+# build has (anotherim-swift/TACKY-MIGRATION.md) -- so
 # none of the in-process stack (libdatachannel, rtc-ma, rtc-mv, Opus and
 # libvpx: tacky-media's libtackymedia) is built, and the archive
 # carries no C++. Android and Windows are webrtc-only the same way since
@@ -46,8 +46,8 @@
 #   tacky-crypto      libtacky_crypto.a         cargo --target aarch64-apple-ios[-sim]
 #   OMEMO ratchet     libtacky_omemo.a        cargo, its own workspace (with tacky-crypto)
 #
-# The store is none of these: it is the sqlite3 Tcl package (LOCALSTORE.md
-# §2), SQLCipher over tacky-crypto, which the Makefile's ios-lib
+# The store is none of these: it is the sqlite3 Tcl package (deps.mk's
+# sqlite3), SQLCipher over tacky-crypto, which the Makefile's ios-lib
 # compiles per slice from the shared amalgamation -- see SQLCIPHER_BUILD
 # below. The Rust archive is tacky-core: the keyring and the stream core.
 #
@@ -83,7 +83,7 @@ I_OUT   := $(abspath $(IOS_OUT))
 # default, elsewhere for a host that builds the nested checkout read-only.
 IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 
-# The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
+# The floor is under libtacky since 2026-09-24: the
 # C library, the Tcl extensions and the Rust crates (with the FFI crate
 # this build takes) are its submodules. No crate is a Cargo workspace
 # member since 2026-10-07: each stands alone with its own Cargo.lock

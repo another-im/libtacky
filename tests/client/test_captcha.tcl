@@ -1,6 +1,6 @@
 # Tests for tacky_captcha: XEP-0158 challenges that arrive in a message, the
 # <Challenge> the host hears, and the answer it sends back; and who may ask
-# (the stranger rule, MEDIA.md §5.4, which the fixture leaves open and the
+# (the stranger rule, which the fixture leaves open and the
 # tests about it close).
 package require tcltest
 namespace import ::tcltest::*
@@ -237,7 +237,7 @@ test captcha-another-rooms-challenge-does-not-hold-the-join \
         }
     } -result {{The room did not answer} 0}
 
-# -- Who may ask (the stranger rule, MEDIA.md §5.4) -----------------------------
+# -- Who may ask (the stranger rule) ---------------------------------------------
 
 test captcha-from-our-server-and-a-joining-room-is-taken \
     {with the stranger rule closed a challenge from our server, and one from a room we are joining (from its bare JID or room/nick, before it has answered the join), are taken as known, and nothing is told as blocked} \

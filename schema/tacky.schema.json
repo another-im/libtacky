@@ -877,6 +877,18 @@
         "nick": {"type": "string", "required": true, "doc": "The nick of the subscription."}
       }
     },
+    "Node": {
+      "doc": "An XML element as the backend holds a stanza (tacky/xmpp/node.tcl): no prefixes, the namespace apart from the attributes. Sent to the backend, every field but tag may be left out.",
+      "kind": "object",
+      "fields": {
+        "attrs": {"type": "map<string>", "doc": "Its attributes, name to value."},
+        "body": {"type": "string", "doc": "The text before the first child."},
+        "children": {"type": "list<Node>", "doc": "The child elements, in order."},
+        "ns": {"type": "string", "doc": "Its namespace; \"\" for the stream's own (a stanza's)."},
+        "tag": {"type": "string", "required": true, "doc": "The element's local name."},
+        "tail": {"type": "string", "doc": "The text after this element, inside its parent."}
+      }
+    },
     "NotifyGetReply": {
       "doc": "A reply or event object; fields not listed arrive as strings.",
       "kind": "object",
@@ -3638,7 +3650,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "dir": {"type": "string"},
-            "stanza": {"type": "string"},
+            "stanza": {"type": "Node", "doc": "The stanza as the log has it (secrets blanked), a node, not XML text."},
             "tap": {"type": "int"}
           }
         }

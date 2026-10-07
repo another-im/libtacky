@@ -47,7 +47,7 @@ package require tacky::chaospeer
 
 set ::chaos_backoff {20 40 80 160 320}
 
-# Findings recorded in CHAOS-FINDINGS.md: a scenario constrained on one of
+# Findings recorded: a scenario constrained on one of
 # these is a known failure and skips. Flip one to 1, or set
 # TACKY_CHAOS_OPEN=1, to see it fail again. None is open: findings 1-5 were
 # fixed on 2026-09-29; a new one adds `N 0` to the list below.
@@ -547,7 +547,7 @@ test chaos-resume-h-too-high {<resumed h/> claims more than the client ever sent
         # whole queue again: after a count it cannot trust it has none, and
         # the four the server did hold come twice (the same @id, which
         # XEP-0359 lets it recognise). The two it never counted come once
-        # (CHAOS-FINDINGS.md §1: not a second time from RetryPending), and
+        # (not a second time from RetryPending), and
         # every row ends confirmed by an ack that covered it.
         set v [chaos_check -waits 2 -skip outbound]
         set said 0

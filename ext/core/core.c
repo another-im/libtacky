@@ -73,7 +73,7 @@
  * Until 2026-10-07 the same delivery carried the frames of `tacky::core`,
  * the Rust session's commands, which went with that session.
  *
- * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
+ * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
  */
 #include <stdint.h>
 #include <stdio.h>

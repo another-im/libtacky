@@ -66,7 +66,7 @@ namespace eval ::tacky::media::host {
         dataLow          {}
     }
 
-    # Whether the app has data channels (JINGLE-FT.md §2.4): `open
+    # Whether the app has data channels: `open
     # -data-channel 1` says so; an app that never said is taken to have none,
     # and a transfer offers IBB alone.
     variable DataChannel 0
@@ -159,7 +159,7 @@ proc ::tacky::media::host::CreatePeer {h args} {
     return
 }
 
-# The data channel (JINGLE-FT.md §2.4): three commands out, the bytes base64;
+# The data channel (media.tcl's, over the app): three commands out, the bytes base64;
 # the app answers with dataChannel / dataMessage / dataLow events.
 proc ::tacky::media::host::OpenDataChannel {h args} {
     set opts [dict merge {-label file} $args]

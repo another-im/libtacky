@@ -1,7 +1,7 @@
 /*
  * common.h - the shared layer every another-* Tcl extension is built on.
  *
- * ROBOTS.md §7.1 (Phase 0): settle the binding pattern once. Three rules:
+ * Phase 0: settle the binding pattern once. Three rules:
  *
  *  1. Stubs, not direct linking. Every extension is compiled with
  *     -DUSE_TCL_STUBS against libtclstub9.1.a, so one binary loads into any

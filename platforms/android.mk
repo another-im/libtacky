@@ -4,7 +4,7 @@
 #   make -f platforms/android.mk libtacky-android    (in an image with the NDK)
 #
 # Moved here from the workspace's android.mk on 2026-09-29 (the backend is
-# self-contained, ARCHITECTURE.md §9.2 there): every path is inside this
+# self-contained): every path is inside this
 # repository, the build tree is _build/android/ (ANDROID_OUT moves it), and
 # the workspace's android.mk now calls this file. Not run in this
 # repository's own image, which has no NDK: the workspace's android image is
@@ -88,7 +88,7 @@ A_PREFIX    := $(A_OUT)/prefix
 # ---------------------------------------------------------------------------
 # The sources, shared with the native build: the same checkouts and the same
 # pinned tarballs, so a cross build cannot drift from what the tree tests.
-# The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
+# The floor is under libtacky since 2026-09-24: the
 # C library, the Tcl extensions and the Rust crates are its submodules. No
 # crate is a Cargo workspace member since 2026-10-07: each stands alone with
 # its own Cargo.lock (deps.mk says why), so this names tacky-core's own manifest.
@@ -103,7 +103,7 @@ LIBRESSL_TAR := $(abspath $(TACKY_DIR)/_build/libressl)/libressl-$(LIBRESSL_VER)
 LIBRESSL_SRC := $(A_OUT)/libressl-$(LIBRESSL_VER)
 
 # SQLCipher, the source of the sqlite3 Tcl package (deps.mk: SQLCIPHER_VER,
-# `sqlcipher-sources`; LOCALSTORE.md §2). Not built here: the Makefile's
+# `sqlcipher-sources`). Not built here: the Makefile's
 # android-lib compiles the amalgamation, its tclsqlite.c and the tree's
 # tacky-crypto provider with the NDK clang (libsqlite3tcl.a in its cross
 # tree). The amalgamation itself is generated
@@ -264,7 +264,7 @@ libtacky-android: android-deps
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)
 
 # ---------------------------------------------------------------------------
-# No OpenSSL for Qt in the apk any more (TRANSFER.md §8, 2026-09-27). From
+# No OpenSSL for Qt in the apk any more (2026-09-27; tacky/http/README.md). From
 # 0.16.0 to 0.16.2 the client moved tacky's bytes over QNetworkAccessManager
 # and fetched KDAB's prebuilt libssl_3/libcrypto_3 pair here for Qt's
 # qopensslbackend to dlopen. Tacky moves its own bytes now, over the TLS it

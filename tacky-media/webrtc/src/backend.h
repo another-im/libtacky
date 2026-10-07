@@ -125,7 +125,7 @@ class Peer : public webrtc::PeerConnectionObserver {
 
     PeerVideo* video = nullptr;  // owned by video.cc
 
-    // The one data channel of a data pc (JINGLE-FT.md §2.5): the one
+    // The one data channel of a data pc (tacky_media.h): the one
     // OpenDataChannel created, or the peer's, whichever SetChannel's glare
     // rule keeps. Set by the op or on the signaling thread by OnDataChannel;
     // read by the ops, so it is reached through the lock. The lock covers the

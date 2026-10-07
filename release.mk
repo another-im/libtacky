@@ -1,7 +1,7 @@
 # release.mk -- the release archives of libtacky (included by the Makefile).
 #
 #   make release      -> dist/release/: what a frontend may consume instead of
-#                        building (ARCHITECTURE.md §9.1 in the workspace)
+#                        building
 #
 #   libtacky-<ver>-linux-x86_64.tar.gz  lib/libtacky.a (the interpreter, the
 #                        script tree as a zipfs image, every extension, the

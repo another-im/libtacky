@@ -529,7 +529,7 @@ test omemo-client-own-pointers-beside-legacy {BuildMessageStanza puts our <repla
     } -result {ok fixed m1 r1 1}
 
 # The double envelope (the user's ruling of 2026-10-01, reversing 929d098's
-# "one send, one stanza, one envelope"; reports/OMEMO_issues.md §5): one
+# "one send, one stanza, one envelope"): one
 # stanza, and in it an OMEMO 2 element for every device on the :2 lists and,
 # when some device is on a legacy list alone, a 0.3 element for those
 # devices, legacy first. A device on both lists -- romeo's RDEV here, and

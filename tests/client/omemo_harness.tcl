@@ -5,9 +5,9 @@
 # file provides exactly that, with the real `iq`, `tacky_client_bus`,
 # `tacky_store` and `tacky_setting` underneath. It was written because tacky_client
 # could not be constructed under Tcl 9 at all until Phase 3 removed its sqlite
-# handle (ROBOTS.md §7.4).
+# handle.
 #
-# It stays now that it can (ROBOTS.md §10.25). test_omemo.tcl asserts on one
+# It stays now that it can. test_omemo.tcl asserts on one
 # stanza or one event at a time and a whole client underneath would only get in
 # the way. What a stand-in cannot vouch for -- that tacky_client installs the
 # module, that the client's own dispatch routes an <encrypted/> message to it,

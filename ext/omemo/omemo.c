@@ -45,7 +45,7 @@
  * ENCODING, CRYPTO, STATE, NULL, LENGTH, IDENTITY; OTHER for a code this file does
  * not know), and BAD_HANDLE for a handle this interpreter does not have.
  *
- * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
+ * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
  */
 #include <stdint.h>
 #include <stdio.h>

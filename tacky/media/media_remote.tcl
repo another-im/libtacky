@@ -21,7 +21,7 @@
 #   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
 #   calls media_failed     -sid $sid -reason $text
 #
-# The data channel (JINGLE-FT.md §2.3): a pc created with `-data 1` is a
+# The data channel (media.tcl's, over the page): a pc created with `-data 1` is a
 # file transfer's. Its <MediaOpen> carries `-data 1` (and no -video); for
 # `role offer` the page creates the channel (label `file`, protocol
 # `xmpp-jingle`) before its offer, for `role answer` it takes the one that
