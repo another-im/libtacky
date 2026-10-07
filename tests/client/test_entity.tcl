@@ -415,6 +415,29 @@ test entity-a-module-hears-the-bus-and-goes-with-destroy {a loaded module hears 
     list $::etest [info commands $E.etest]
 } -result {{made component {} ready gone} {}}
 
+test entity-a-part-that-fails-takes-the-handle {a part whose New fails makes new fail with its error, and the handle, its entity and the modules the part loaded are gone} -body {
+    set ::etest {}
+    namespace eval ::tacky::xmpp::component::zzpart {}
+    proc ::tacky::xmpp::component::zzpart::New {H} {
+        set ::zzH $H
+        ::tacky::xmpp::component::component::LoadModule $H etest -x z
+        error "the part refused"
+    }
+    set saved $::tacky::xmpp::component::Parts
+    lappend ::tacky::xmpp::component::Parts zzpart
+    fakepeer create ::peer -domain $::D -component-secret $::SECRET
+    try {
+        set code [catch {tacky::xmpp::component new -domain $::D -secret $::SECRET -host 127.0.0.1 \
+            -port [peer port] -command onEvent} msg]
+    } finally {
+        set ::tacky::xmpp::component::Parts $saved
+        namespace delete ::tacky::xmpp::component::zzpart
+        peer destroy
+    }
+    list $code $msg $::etest [::tacky::xmpp::component::Exists $::zzH] \
+        [info commands ::tacky::xmpp::component::entity::$::zzH*]
+} -result {1 {the part refused} {made component z gone} 0 {}}
+
 # -- the rule itself ---------------------------------------------------------------------------------
 
 test entity-fail-checks-its-arguments {fail raises the rule's errorcode with the condition's own type by default, its text as the message; a condition outside RFC 6120, a type outside its five and an odd option are TACKY XMPP ARG} -body {
