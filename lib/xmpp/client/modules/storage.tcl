@@ -419,7 +419,7 @@ snit::type taco_storage {
         set name ${selfns}::store
         if {[info commands $name] ne ""} return
         proc $name {args} {
-            return -code error -errorcode {TACKY tackystorage 11 LOCKED} "storage is locked"
+            return -code error -errorcode {TACKY tacky::storage 11 LOCKED} "storage is locked"
         }
     }
 

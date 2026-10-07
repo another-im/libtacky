@@ -84,10 +84,11 @@
 # trust as the XMPP connection. It is required at the first https request
 # only, so a build without it (the browser worker) loads this package.
 #
-# Errors raise with -errorcode {TACKY http <code> <NAME>}: ARG (1) for a
+# Errors raise with -errorcode {TACKY tacky::https <code> <NAME>}: ARG (1) for a
 # refused spec or option, BAD_HANDLE (-1) for an unknown handle; a spec that
 # is not a dict, a count that is not an integer or headers that are not a
-# dict are plain Tcl errors, as the C binding had them.
+# dict are plain Tcl errors, as the C binding had them. Until 2026-10-07 the
+# errorcode was {ATCL http <code> <NAME>}.
 
 package require Tcl 9.0
 
@@ -347,13 +348,13 @@ proc ::tacky::https::VerbEvents {handle events} {
 # Helpers of the command surface
 
 proc ::tacky::https::Raise {code name msg} {
-    return -code error -level 2 -errorcode [list TACKY http $code $name] $msg
+    return -code error -level 2 -errorcode [list TACKY tacky::https $code $name] $msg
 }
 
 proc ::tacky::https::Handle {handle} {
     variable Hcmd
     if {![info exists Hcmd($handle)]} {
-        return -code error -level 2 -errorcode {TACKY http -1 BAD_HANDLE} \
+        return -code error -level 2 -errorcode {TACKY tacky::https -1 BAD_HANDLE} \
             "no such http handle \"$handle\""
     }
 }
