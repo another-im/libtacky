@@ -141,6 +141,41 @@ test avatar-metadata-from-a-stranger-is-ignored {avatar metadata from a bare JID
         list [c avatar metadata -jid stranger@example.com] [c.conn get_written]
     } -result {{} {}}
 
+# The server pushes a contact's last metadata the moment our initial
+# presence carries the +notify, ahead of the session's roster fetch; on a
+# store with no roster yet (a first sign-in) the contact is no contact until
+# the fetch lands, and the push is judged then (pubsub.tcl Held).
+proc avf_roster_lands {args} {
+    c roster StoreResult [j iq -type result {
+        j query -ns jabber:iq:roster -ver 1 {
+            foreach who $args { j item -jid $who -subscription both }
+        }
+    }]
+}
+
+test avatar-metadata-before-the-roster-waits-for-it {a contact's metadata pushed before the session's roster has landed is taken once it lands, not dropped as a stranger's} \
+    {*}$avatar_common \
+    -body {
+        c avatar visible -jid dave@example.com
+        c.conn clear
+        c.conn feed [avf_metadata_push dave@example.com $::avf_h1]
+        set before [list [c avatar metadata -jid dave@example.com] [avf_request urn:xmpp:avatar:data]]
+        avf_roster_lands dave@example.com
+        set req [avf_request urn:xmpp:avatar:data]
+        list $before [dict get [c avatar metadata -jid dave@example.com] hash] [xsearch $req -get @to]
+    } -result [list {{} {}} $avf_h1 dave@example.com]
+
+test avatar-metadata-held-for-the-roster-from-a-stranger-is-dropped {a push held for the roster from a JID the roster does not name is dropped when it lands, and once it has landed a stranger's is dropped at once} \
+    {*}$avatar_common \
+    -body {
+        c avatar visible -jid stranger@example.com
+        c.conn clear
+        c.conn feed [avf_metadata_push stranger@example.com $::avf_h1]
+        avf_roster_lands dave@example.com
+        c.conn feed [avf_metadata_push stranger@example.com $::avf_h2]
+        list [c avatar metadata -jid stranger@example.com] [c.conn get_written]
+    } -result {{} {}}
+
 test avatar-data-error-stores-nothing {a refused data fetch stores no bytes and announces nothing} \
     {*}$avatar_common \
     -body {
