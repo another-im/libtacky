@@ -1,6 +1,6 @@
-# The fpush mute lists (push.tcl MuteLists): an fpush target's enable
-# carries fpushMuted and fpushMentionsOnly from the account's notification
-# policy, and every fpush target is enabled again, once, when they change.
+# The apush mute lists (push.tcl MuteLists): an apush target's enable
+# carries apushMuted and apushMentionsOnly from the account's notification
+# policy, and every apush target is enabled again, once, when they change.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -71,13 +71,13 @@ proc mute_join {room nick} {
     }]
 }
 
-proc fpush_target {node} {
+proc apush_target {node} {
     $::_client push set_target -serviceJid push.example.org -node $node \
-        -options {pushModule exampleIOSprod fpushEncryptionPublicKey KEY=}
+        -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=}
 }
 
 test push-mute-enable-carries-both-lists-from-the-mute-state \
-    {an fpush target's enable carries fpushMuted (a 1:1 muted for good, a room muted entirely until a time) and fpushMentionsOnly (a room on mentions with the bookmark's nick) as list-multi fields, and a plain XEP-0357 target neither} \
+    {an apush target's enable carries apushMuted (a 1:1 muted for good, a room muted entirely until a time) and apushMentionsOnly (a room on mentions with the bookmark's nick) as list-multi fields, and a plain XEP-0357 target neither} \
     {*}$mute_common -body {
         set until [expr {[clock seconds] + 3600}]
         $::_client chats mute -jid alice@example.com
@@ -85,18 +85,18 @@ test push-mute-enable-carries-both-lists-from-the-mute-state \
             -mentions 0 -until $until
         $::_client bookmarks item -jid quiet@conf.example.com -nick bob
         $::_client conn clear
-        fpush_target tok
+        apush_target tok
         set iq [lindex [$::_client conn get_written] end]
         $::_client push set_target -serviceJid other.example.org -node plain \
             -options {secret s}
         lassign [lindex [mute_enables] 0] node fields
-        list $node [string map [list $until UNTIL] [lsort [mute_field $fields fpushMuted]]] \
-            [mute_field $fields fpushMentionsOnly] \
+        list $node [string map [list $until UNTIL] [lsort [mute_field $fields apushMuted]]] \
+            [mute_field $fields apushMentionsOnly] \
             [lsort -unique [lmap f [xsearch $iq enable x field] {
-                if {[xsearch $f -get @var] ni {fpushMuted fpushMentionsOnly}} continue
+                if {[xsearch $f -get @var] ni {apushMuted apushMentionsOnly}} continue
                 xsearch $f -get @type
             }]] \
-            [expr {[lsort [mute_field $fields fpushMuted]] eq
+            [expr {[lsort [mute_field $fields apushMuted]] eq
                 [lsort [list alice@example.com "loud@conf.example.com $until"]]}] \
             [dict keys [lindex [mute_enables] 1 1]]
     } -result {tok {alice@example.com {loud@conf.example.com UNTIL}} {{quiet@conf.example.com bob}} list-multi 1 {FORM_TYPE secret}}
@@ -113,15 +113,15 @@ test push-mute-a-room-xep0492-always-stays-off-the-lists \
         $::_client bookmarks set_notification -jid mine@conf.example.com -value always
         $::_client notify set -chat mine@conf.example.com?join -muted 1 -mentions 1
         $::_client conn clear
-        fpush_target tok
+        apush_target tok
         lassign [lindex [mute_enables] 0] node fields
-        list [lsort [mute_field $fields fpushMentionsOnly]] [mute_field $fields fpushMuted]
+        list [lsort [mute_field $fields apushMentionsOnly]] [mute_field $fields apushMuted]
     } -result {{{mine@conf.example.com bob} {never@conf.example.com bob} {plain@conf.example.com bob}} -}
 
-test push-mute-room-mute-and-unmute-re-enable-an-fpush-target-once \
-    {muting and then unmuting a room enables the fpush target again once each after the debounce, coalescing two changes, and never the plain XEP-0357 target} \
+test push-mute-room-mute-and-unmute-re-enable-an-apush-target-once \
+    {muting and then unmuting a room enables the apush target again once each after the debounce, coalescing two changes, and never the plain XEP-0357 target} \
     {*}$mute_common -body {
-        fpush_target fp
+        apush_target fp
         $::_client push set_target -serviceJid other.example.org -node plain
         $::_client conn clear
         $::_client notify set -chat room@conf.example.com?join -muted 1 -mentions 0
@@ -137,16 +137,16 @@ test push-mute-room-mute-and-unmute-re-enable-an-fpush-target-once \
         set unmuted [mute_enables]
         list $early \
             [lmap e $muted { lindex $e 0 }] \
-            [lsort [mute_field [lindex $muted 0 1] fpushMuted]] \
+            [lsort [mute_field [lindex $muted 0 1] apushMuted]] \
             [lmap e $unmuted { lindex $e 0 }] \
-            [mute_field [lindex $unmuted 0 1] fpushMuted]
+            [mute_field [lindex $unmuted 0 1] apushMuted]
     } -result {0 fp {bob@example.com room@conf.example.com} fp bob@example.com}
 
 test push-mute-an-ending-mute-re-enables-without-its-entry \
-    {when a mute's end passes the fpush target is enabled again without that chat, the field left out once it is empty} \
+    {when a mute's end passes the apush target is enabled again without that chat, the field left out once it is empty} \
     {*}$mute_common -body {
         $::_client conn clear
-        fpush_target fp
+        apush_target fp
         set until [expr {[clock seconds] + 2}]
         $::_client notify set -chat alice@example.com -muted 1 -until $until
         mute_await 2 "the re-send with the mute"
@@ -154,10 +154,10 @@ test push-mute-an-ending-mute-re-enables-without-its-entry \
         mute_quiet
         set all [mute_enables]
         list [llength $all] \
-            [expr {[mute_field [lindex $all 1 1] fpushMuted]
+            [expr {[mute_field [lindex $all 1 1] apushMuted]
                 eq [list "alice@example.com $until"]}] \
             [lindex $all 2 0] [dict keys [lindex $all 2 1]]
-    } -result {3 1 fp {FORM_TYPE pushModule fpushEncryptionPublicKey}}
+    } -result {3 1 fp {FORM_TYPE pushModule apushEncryptionPublicKey}}
 
 # Answer the latest push enable written: a result, or an error.
 proc mute_answer {type} {
@@ -173,12 +173,12 @@ proc mute_answer {type} {
 }
 
 test push-mute-a-refused-enable-is-sent-again-with-the-same-lists \
-    {an fpush enable the server refused does not count as sent: the next look at the lists sends it again though they did not change, while one the server took is not repeated} \
+    {an apush enable the server refused does not count as sent: the next look at the lists sends it again though they did not change, while one the server took is not repeated} \
     {*}$mute_common -body {
-        fpush_target refused
+        apush_target refused
         mute_answer error
         $::_client push set_target -serviceJid push.example.org -node taken \
-            -options {pushModule exampleIOSprod fpushEncryptionPublicKey KEY=}
+            -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=}
         mute_answer result
         $::_client conn clear
         # A settings event that changes nothing: the lists are looked at again.
@@ -193,8 +193,8 @@ test push-mute-mentions-only-carries-our-nick-in-the-room \
     {*}$mute_common -body {
         $::_client bookmarks item -jid room@conf.example.com -nick booknick
         mute_join room@conf.example.com joinednick
-        fpush_target fp
-        mute_field [lindex [mute_enables] end 1] fpushMentionsOnly
+        apush_target fp
+        mute_field [lindex [mute_enables] end 1] apushMentionsOnly
     } -result {{room@conf.example.com joinednick}}
 
 test push-mute-xep0492-never-leaves-a-room-on-our-default \
@@ -202,49 +202,49 @@ test push-mute-xep0492-never-leaves-a-room-on-our-default \
     {*}$mute_common -body {
         $::_client bookmarks item -jid a@conf.example.com -nick me
         $::_client bookmarks set_notification -jid a@conf.example.com -value never
-        fpush_target fp
+        apush_target fp
         lassign [lindex [mute_enables] end] node fields
-        list [mute_field $fields fpushMuted] [mute_field $fields fpushMentionsOnly]
+        list [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
     } -result {- {{a@conf.example.com me}}}
 
 test push-mute-own-mute-outranks-xep0492-always \
-    {a room we muted entirely is on fpushMuted although its bookmark's XEP-0492 setting says always} \
+    {a room we muted entirely is on apushMuted although its bookmark's XEP-0492 setting says always} \
     {*}$mute_common -body {
         $::_client bookmarks item -jid b@conf.example.com -nick me
         $::_client bookmarks set_notification -jid b@conf.example.com -value always
         $::_client notify set -chat b@conf.example.com?join -muted 1 -mentions 0
-        fpush_target fp
+        apush_target fp
         lassign [lindex [mute_enables] end] node fields
-        list [mute_field $fields fpushMuted] [mute_field $fields fpushMentionsOnly]
+        list [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
     } -result {b@conf.example.com -}
 
 test push-mute-no-mutes-means-no-fields \
-    {once the last mute goes the fpush target is enabled again with neither field, rather than empty ones} \
+    {once the last mute goes the apush target is enabled again with neither field, rather than empty ones} \
     {*}$mute_common -body {
         $::_client chats mute -jid alice@example.com
-        fpush_target fp
+        apush_target fp
         $::_client conn clear
         $::_client chats unmute -jid alice@example.com
         mute_await 1 "the re-send after the unmute"
         mute_quiet
         lmap e [mute_enables] { list [lindex $e 0] [dict keys [lindex $e 1]] }
-    } -result {{fp {FORM_TYPE pushModule fpushEncryptionPublicKey}}}
+    } -result {{fp {FORM_TYPE pushModule apushEncryptionPublicKey}}}
 
 test push-mute-caller-may-not-set-the-lists \
-    {fpushMuted and fpushMentionsOnly are the module's to fill: a caller's -options naming either is refused} \
+    {apushMuted and apushMentionsOnly are the module's to fill: a caller's -options naming either is refused} \
     {*}$mute_common -body {
-        list [catch {fpush_target x; $::_client push set_target -serviceJid p.example.org \
-                -node n -options {pushModule m fpushMuted a@b.c}} err] $err
-    } -result {1 {push set_target: -options must not set fpushMuted (the push module fills it)}}
+        list [catch {apush_target x; $::_client push set_target -serviceJid p.example.org \
+                -node n -options {pushModule m apushMuted a@b.c}} err] $err
+    } -result {1 {push set_target: -options must not set apushMuted (the push module fills it)}}
 
 test push-mute-latest-mute-comes-first \
-    {fpushMuted lists the latest mute first} \
+    {apushMuted lists the latest mute first} \
     {*}$mute_common -body {
         $::_client chats mute -jid alice@example.com
         after 5
         $::_client chats mute -jid bob@example.com
-        fpush_target fp
-        mute_field [lindex [mute_enables] end 1] fpushMuted
+        apush_target fp
+        mute_field [lindex [mute_enables] end 1] apushMuted
     } -result {bob@example.com alice@example.com}
 
 test push-mute-lists-are-capped-at-1000-latest-first \

@@ -7,7 +7,7 @@
 # with_prosody.sh). Registration only: mod_push accepts enable/disable for
 # any syntactically valid service JID regardless of whether anything answers
 # there, which is exactly the taco_push <-> server contract this checks --
-# actual delivery to a Push Service is mod_fpush/fpush's contract, tested
+# actual delivery to a Push Service is mod_apush/apushd's contract, tested
 # nowhere near this in-process suite (ROADMAP-another-tacky.md #13).
 package require tcltest
 namespace import ::tcltest::*
@@ -131,9 +131,9 @@ namespace eval ::test::push_int {
 
     test push-int-settarget-is-accepted-and-reflected-in-targets \
         {set_target succeeds against a vanilla server even carrying an
-         fpush-only option (pushModule) it has never heard of -- the
+         apush-only option (pushModule) it has never heard of -- the
          reverse-compat fallback this suite exists to check, since neither
-         mod_fpush nor fpush is anywhere near this rig} \
+         mod_apush nor apushd is anywhere near this rig} \
         {*}$common \
         -body {
             variable ROMEO

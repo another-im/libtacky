@@ -252,30 +252,6 @@ test push-enable-not-blocked-while-unknown \
         llength [c.conn get_written]
     } -result 1
 
-# -- call-push feature tracking (ROADMAP #13) --------------------------------
-
-test push-callpush-supported-tracks-second-feature \
-    {a disco result advertising both features marks call-push supported too} \
-    {*}$push_ready_common \
-    -body {
-        set discoIq [last_push_disco_iq]
-        c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
-            user@test.example.com {urn:xmpp:push:0 urn:xmpp:call-push:0}]
-        update idletasks
-        list [c push supported] [c push call_push_supported]
-    } -result {supported supported}
-
-test push-callpush-unsupported-when-only-push-feature \
-    {a disco result with only urn:xmpp:push:0 leaves call-push unsupported} \
-    {*}$push_ready_common \
-    -body {
-        set discoIq [last_push_disco_iq]
-        c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
-            user@test.example.com {urn:xmpp:push:0}]
-        update idletasks
-        list [c push supported] [c push call_push_supported]
-    } -result {supported unsupported}
-
 # -- declarative multi-target registration (ROADMAP #13) ---------------------
 
 test push-settarget-requires-node \
@@ -366,7 +342,7 @@ test push-flush-all-targets-on-fresh-ready \
     -body {
         c push set_target -serviceJid push.example.org -node regular-token
         c push set_target -serviceJid push.example.org -node voip-token \
-            -options {call-push exclusive}
+            -options {apushCalls only}
         c.conn configure -bound-jid user@test.example.com/res
         c.conn fire_ready 0
         lsort [push_enabled_nodes]
@@ -500,11 +476,15 @@ test push-targets-persist-across-clients-sharing-a-store \
         list [llength $targets] [dict get [lindex $targets 0] node]
     } -result {1 regular-token}
 
-# -- fpush envelope encryption (ROADMAP #13) ----------------------------------
-# The crypto math itself (X25519/HKDF/AES-256-GCM) is tested where it lives:
-# ext/tackycrypto/tests (the tackycrypto extension, C over libcrypto). What
-# belongs here is the wiring push.tcl owns on top of it -- key persistence and
-# error propagation -- not re-proving the algorithm.
+# -- envelope encryption --------------------------------------------------
+# The crypto itself is tackycrypto's (ext/tackycrypto/tests). What belongs
+# here is push.tcl's part: the key kept, the label, the summary read.
+
+# An envelope sealed to the account's key as mod_apush seals it.
+proc sealed_summary {json {label apush-v2}} {
+    set pub [binary decode base64 [c push encryption_public_key_base64]]
+    tackycrypto::box_seal $label $pub [encoding convertto utf-8 $json]
+}
 
 test push-encryption-public-key-is-stable-across-calls \
     {encryption_public_key_base64 generates once and persists for the account} \
@@ -541,6 +521,41 @@ test push-encryption-key-persists-across-clients-sharing-a-store \
         expr {$pub1 eq $pub2}
     } -result 1
 
+test push-decrypt-envelope-opens-a-message-summary \
+    {a summary sealed under apush-v2 opens to its fields, non-ASCII names as the characters they were} \
+    {*}$push_common \
+    -body {
+        set sealed [sealed_summary "{\"v\":2,\"kind\":\"message\",\"account\":\"user@test.example.com\",\"chat\":\"juergen@example.com\",\"name\":\"Jürgen Тарту \U1f44b\",\"count\":3,\"id\":\"m1\"}"]
+        set s [c push decryptEnvelope $sealed]
+        list [dict get $s kind] [dict get $s chat] [dict get $s name] [dict get $s count]
+    } -result [list message juergen@example.com "Jürgen Тарту \U1f44b" 3]
+
+test push-decrypt-envelope-opens-a-call \
+    {a call's summary carries its id and media} \
+    {*}$push_common \
+    -body {
+        set s [c push decryptEnvelope [sealed_summary {{"v":2,"kind":"call","account":"user@test.example.com","chat":"romeo@example.com","id":"c1","media":["audio","video"]}}]]
+        list [dict get $s kind] [dict get $s id] [dict get $s media]
+    } -result {call c1 {audio video}}
+
+test push-decrypt-envelope-refuses-another-label \
+    {an envelope sealed under fpush's old label (or any other purpose's) does not open as a push} \
+    {*}$push_common \
+    -body {
+        set rc [catch {c push decryptEnvelope [sealed_summary {{"v":2,"kind":"wake"}} anotherim-fpush-encrypted-v1]}]
+        list $rc [lindex $::errorCode 1]
+    } -result {1 tackycrypto}
+
+test push-decrypt-envelope-refuses-a-summary-that-is-no-json-object \
+    {a plaintext that opens but is no JSON object with a kind is {ATCL push SUMMARY}} \
+    {*}$push_common \
+    -body {
+        lmap plain {{<x xmlns='jabber:x:data'/>} {[1,2]} {{"v":2}}} {
+            catch {c push decryptEnvelope [sealed_summary $plain]}
+            lrange $::errorCode 0 2
+        }
+    } -result {{ATCL push SUMMARY} {ATCL push SUMMARY} {ATCL push SUMMARY}}
+
 test push-decrypt-envelope-propagates-tackycrypto-errors \
     {a garbage envelope surfaces tackycrypto's own error, not a generic one} \
     {*}$push_common \
@@ -549,58 +564,13 @@ test push-decrypt-envelope-propagates-tackycrypto-errors \
         list $rc [lindex $::errorCode 1] [lindex $::errorCode 3]
     } -result {1 tackycrypto ARG}
 
-test push-decrypt-envelope-reads-the-plaintext-as-utf-8 \
-    {fpush_decrypt hands back the UTF-8 bytes of the plaintext; a non-ASCII sender name and body come out of decryptEnvelope as the characters they were, not one character per byte} \
+test push-decrypt-envelope-answers-the-summary-on-the-wire \
+    {decrypt_envelope answers the summary itself} \
     {*}$push_common \
     -body {
-        # The seal itself is tackycrypto's to test; here the plaintext bytes
-        # stand in for a real open, which nothing in this tree can seal.
-        rename ::tackycrypto::fpush_decrypt ::tackycrypto::_real_fpush_decrypt
-        proc ::tackycrypto::fpush_decrypt {priv envelope} {
-            encoding convertto utf-8 "<x xmlns='jabber:x:data' type='submit'><field var='last-message-sender'><value>J\u00fcrgen \u0422\u0430\u0440\u0442\u0443</value></field><field var='last-message-body'><value>Tere, s\u00f5ber! \U1f44b</value></field></x>"
-        }
-        try {
-            set x [c push decryptEnvelope "any envelope"]
-        } finally {
-            rename ::tackycrypto::fpush_decrypt {}
-            rename ::tackycrypto::_real_fpush_decrypt ::tackycrypto::fpush_decrypt
-        }
-        lmap f [xsearch $x field] { xsearch $f value -get body }
-    } -result [list "J\u00fcrgen \u0422\u0430\u0440\u0442\u0443" "Tere, s\u00f5ber! \U1f44b"]
-
-# The wire's decrypt_envelope: the plaintext's shape, not a node dict.
-proc with_plaintext {xml body} {
-    rename ::tackycrypto::fpush_decrypt ::tackycrypto::_real_fpush_decrypt
-    proc ::tackycrypto::fpush_decrypt {priv envelope} [list encoding convertto utf-8 $xml]
-    try {
-        uplevel 1 $body
-    } finally {
-        rename ::tackycrypto::fpush_decrypt {}
-        rename ::tackycrypto::_real_fpush_decrypt ::tackycrypto::fpush_decrypt
-    }
-}
-
-test push-decrypt-envelope-answers-a-call-with-its-attributes \
-    {decrypt_envelope answers a call-push plaintext as kind call with its id and from} \
-    {*}$push_common \
-    -body {
-        with_plaintext "<call xmlns='urn:xmpp:call-push:0' id='a1' from='juliet@example.com'/>" {
-            set r [c push decrypt_envelope -envelope sealed]
-        }
-        list [dict get $r kind] [dict get $r ns] [dict get $r attrs id] \
-            [dict get $r attrs from] [dict get $r fields] \
-            [string match "<call *" [dict get $r xml]]
-    } -result {call urn:xmpp:call-push:0 a1 juliet@example.com {} 1}
-
-test push-decrypt-envelope-answers-a-summary-form-by-field \
-    {decrypt_envelope answers a jabber:x:data summary as kind form, its fields by var without FORM_TYPE} \
-    {*}$push_common \
-    -body {
-        with_plaintext "<x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>urn:xmpp:push:summary</value></field><field var='message-count'><value>2</value></field><field var='last-message-sender'><value>Jürgen</value></field></x>" {
-            set r [c push decrypt_envelope -envelope sealed]
-        }
-        list [dict get $r kind] [dict get $r fields]
-    } -result [list form [list message-count 2 last-message-sender Jürgen]]
+        set r [c push decrypt_envelope -envelope [sealed_summary {{"v":2,"kind":"wake","account":"user@test.example.com"}}]]
+        list [dict get $r v] [dict get $r kind] [dict get $r account]
+    } -result {2 wake user@test.example.com}
 
 test push-decrypt-envelope-refuses-an-envelope-that-does-not-open \
     {decrypt_envelope with a garbage envelope answers -onerror with tackycrypto's error} \
@@ -614,12 +584,12 @@ test push-decrypt-envelope-refuses-an-envelope-that-does-not-open \
     } -result 1
 
 test push-decrypt-envelope-is-typed-on-the-wire \
-    {tackywire decodes the base64 envelope argument and types the reply's maps} \
+    {tackywire decodes the base64 envelope argument and types the reply: numbers, a list, absent fields absent} \
     -body {
         package require tackywire
         list [dict get [::tacky::wire::jsonify decode_args push/decrypt_envelope \
                 {envelope aGk=}] envelope] \
             [::tacky::wire::jsonify convert push/decrypt_envelope \
-                {kind call ns urn:xmpp:call-push:0 attrs {id a1} fields {} xml <call/>}]
-    } -result {hi {{"kind":"call","ns":"urn:xmpp:call-push:0","attrs":{"id":"a1"},"fields":{},"xml":"<call/>"}}}
+                {v 2 kind call account a@b chat c@d id c1 media {audio video}}]
+    } -result {hi {{"v":2,"kind":"call","account":"a@b","chat":"c@d","id":"c1","media":["audio","video"]}}}
 

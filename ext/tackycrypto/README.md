@@ -8,8 +8,7 @@ JSON: a Tcl byte array is the whole marshalling layer.
 ```tcl
 package require tackycrypto
 lassign [tackycrypto::generate_keypair] priv pub          ;# X25519, 32 raw bytes each
-set plain [tackycrypto::fpush_decrypt $priv $envelope]    ;# one push envelope, version 1
-set env [tackycrypto::box_seal $label $pub $plain]        ;# the same envelope, own label
+set env [tackycrypto::box_seal $label $pub $plain]        ;# an envelope, version 1
 set plain [tackycrypto::box_open $label $priv $env]
 set sealed [tackycrypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
 set plain [tackycrypto::aead_open $key $iv $aad $sealed]
@@ -23,15 +22,15 @@ if {[tackycrypto::equal $t $expected]} { ... }            ;# constant time
 
 - `generate_keypair` -- a fresh X25519 keypair; the private half is the raw
   scalar.
-- `fpush_decrypt PRIV ENVELOPE` -- opens `version(1) || ephemeral X25519
+- `box_seal LABEL PUB PLAIN` / `box_open LABEL PRIV ENVELOPE` -- an
+  envelope sealed to an X25519 public key, `version(1) || ephemeral X25519
   public key(32) || nonce(12) || AES-256-GCM tag(16) || ciphertext`: X25519,
-  HKDF-SHA256 (32 zero bytes of salt), AES-256-GCM. An all-zero shared secret
-  is refused; an AEAD failure never says which check failed.
-- `box_seal LABEL PUB PLAIN` / `box_open LABEL PRIV ENVELOPE` -- that
-  envelope under a caller's label (1 to 255 bytes) as the HKDF info and the
-  AAD, so one purpose's envelope never opens as another's. `fpush_decrypt` is
-  `box_open anotherim-fpush-encrypted-v1`; `box_seal` draws a fresh ephemeral
-  key and nonce each time.
+  HKDF-SHA256 (32 zero bytes of salt, LABEL as info), AES-256-GCM with LABEL
+  as the AAD, so one purpose's envelope never opens as another's (a push
+  summary's label is `apush-v2`). `box_seal` draws a fresh ephemeral key and
+  nonce each time. An all-zero shared secret is refused; an AEAD failure
+  never says which check failed. Until 2026-10-07 `fpush_decrypt PRIV
+  ENVELOPE` was `box_open anotherim-fpush-encrypted-v1`.
 - `aead_seal KEY IV AAD PLAIN` / `aead_open KEY IV AAD SEALED` -- AES-GCM,
   AES-128 or AES-256 as KEY is 16 or 32 bytes, under a 12-byte IV or a
   16-byte one (the size older OMEMO clients and XEP-0454 files carry: GCM

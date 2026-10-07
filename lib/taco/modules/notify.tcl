@@ -173,7 +173,7 @@ snit::type taco_notify {
     }
 
     # Our own policy (OwnPolicy) as one level for the whole chat, for the
-    # fpush mute lists (push.tcl): {level all|mentions|none until U}. Only
+    # apush mute lists (push.tcl): {level all|mentions|none until U}. Only
     # what this account set, synced over chatsync, or the default of the
     # chat's kind: a room's XEP-0492 setting is left to the client that
     # fetches its messages, never put in a server's push filter. A 1:1 chat

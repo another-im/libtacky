@@ -9,15 +9,13 @@ if 0 {
     talks to the Push Service directly, this only tells our own server where
     to forward.
 
-    Nothing here knows about `call-push`/`pushModule`/`fpushEncryptionPublicKey`
-    by name -- those are just entries in the caller's generic -options, same
-    as any other XEP-0004 field. A plain vanilla XEP-0357 server that has
-    never heard of them ignores what it doesn't recognise; that's the
-    reverse-compat failover the ProtoXEP itself promises, and it falls out of
-    not hardcoding any one push service's fields here, not from anything this
-    module has to actively do. The one exception is the fpush mute lists
-    (below): pushModule and fpushEncryptionPublicKey are read only to tell
-    an fpush registration from any other, which alone gets them.
+    Nothing here sets `pushModule`/`apushCalls`/`apushEncryptionPublicKey`
+    -- those are entries in the caller's generic -options, as any other
+    XEP-0004 field, and a plain XEP-0357 server ignores what it does not
+    know. The one exception is the mute lists (below): pushModule and
+    apushEncryptionPublicKey are read only to tell an apush registration
+    (anotherim-server's mod_apush, the apushd App Server) from any other,
+    which alone gets them.
 
     What this module *does* own, and what a caller must not reimplement
     itself (see the iOS session-correlation bug this was written to fix):
@@ -34,9 +32,6 @@ if 0 {
     Tacky API:
         tacky push supported -acc $acc
             -> unknown|unsupported|supported (urn:xmpp:push:0)
-        tacky push call_push_supported -acc $acc
-            -> unknown|unsupported|supported (urn:xmpp:call-push:0, the
-               ProtoXEP feature of the fpush App Server -- soft signal only, see #13)
         tacky push enable -acc $acc -serviceJid $jid -node $n
             ?-options {var1 val1 var2 val2 ...}? ?-command $cb? ?-onerror $ecb?
             -node is required: XEP-0357 §5 puts a node on every enable (the
@@ -59,60 +54,58 @@ if 0 {
             up. Replaces a prior declaration for the same (serviceJid, node).
         tacky push remove_target -acc $acc -serviceJid $jid -node $n
             Un-declares a target and sends its disable immediately if ready.
-        Mute lists (fpush only): an enable for a target whose -options
-        carry pushModule or fpushEncryptionPublicKey (an fpush registration;
-        both hosts set them) also carries two list-multi fields this module
+        Mute lists (apush only): an enable for a target whose -options
+        carry pushModule or apushEncryptionPublicKey (an apush registration;
+        the hosts set them) also carries two list-multi fields this module
         fills from the account's own notification policy (notify ownLevel:
         chats mute/unmute, synced over urn:libtacky:mute:0, or a room's
         default of mentions only; a bookmark's XEP-0492 setting only ever
         takes a room off the lists, when it says `always` and nothing here
         set a policy for the room):
-        fpushMuted, one "<bare-jid>" or "<bare-jid> <unix-until>" per chat
-        muted entirely, and fpushMentionsOnly, one "<room-bare-jid> <nick>"
+        apushMuted, one "<bare-jid>" or "<bare-jid> <unix-until>" per chat
+        muted entirely, and apushMentionsOnly, one "<room-bare-jid> <nick>"
         per room that alerts on mentions only (our nick there, or the
         bookmark's), each at most 1000 entries, latest mutes first, and
         either one left out when it is empty. A caller may not set them
         itself. When the lists change (a mute, an unmute, a bookmark
         added or changed, a room joined or left, a mute's end passing),
-        every declared fpush target is enabled again with the new lists,
+        every declared apush target is enabled again with the new lists,
         once, after push_mute_debounce_ms (2000) of quiet. Other XEP-0357
         services get none of this.
-        What that discloses: the enable's form goes, through our server, to
-        the App Server as the publish-options of every push (XEP-0357 §5).
-        A room's default level is mentions only, so with no setting of the
-        user's at all fpushMentionsOnly names every room bookmarked or
-        joined, with our nick in each, and fpushMuted every chat muted: the
-        App Server (and the push service operator behind it) learns the
-        account's rooms, its nicks there and whom it muted, kept fresh on
-        every change. A host that must keep these from it registers no
-        fpush target (neither option) or sets those rooms to `all`.
+        What that discloses: mod_apush keeps every apush* field on the
+        server, so the App Server never sees them; the user's own server
+        learns the account's rooms, its nicks there and whom it muted, kept
+        fresh on every change. A plain XEP-0357 server would forward the
+        form to its App Server as publish-options (XEP-0357 §5): a host
+        registers apush targets with an apush server only.
         tacky push targets -acc $acc
             -> declared targets, as a list of {serviceJid ... node ... options ...}
             dicts (introspection/tests).
         tacky push encryption_public_key_base64 -acc $acc
-            -> this account's fpushEncryptionPublicKey value (base64),
+            -> this account's apushEncryptionPublicKey value (base64),
             generating and persisting the keypair on first call.
         tacky push decrypt_envelope -acc $acc -envelope $bytes
-            (the wire form; -envelope is base64 there) -> {kind ns attrs
-            fields xml}: kind `form` for an <x jabber:x:data> (fields: each
-            var's values, newline-joined), `call` for a <call
-            urn:xmpp:call-push:0> (attrs: its attributes), `other` for
-            anything else; xml is the plaintext as sent. An envelope that
-            does not open is an error.
+            (-envelope is base64 on the wire) -> the summary mod_apush
+            sealed, as a dict: v (2), kind (message, call or wake), account,
+            and as the kind has them chat, name, nick, count, id,
+            archive_id, media. An envelope that does not open is an error.
         $client push decryptEnvelope $envelope
-            -> the decrypted `fpushEncrypted` payload, parsed as a node dict
-            (an `<x jabber:x:data>` or `<call urn:xmpp:call-push:0>` element,
-            per fpush-protocol.ru.md §9.1 -- caller tells them apart by tag,
-            same as any other xsearch consumer). Raises a Tcl error
-            (-errorcode {ATCL tackycrypto ARG|CRYPTO ...}) on a malformed or
-            forged envelope.
+            -> the same dict. Raises a Tcl error (-errorcode {ATCL
+            tackycrypto ARG|CRYPTO ...}) on a malformed or forged envelope,
+            or one that is not a JSON object.
+
+    The envelope is tackycrypto's box under the label "apush-v2":
+    version 1 || ephemeral X25519 key (32) || nonce (12) || AES-256-GCM
+    tag (16) || ciphertext, sealed to the key registered as
+    apushEncryptionPublicKey.
 }
 
 package require tackycrypto
+package require json
 
 snit::type taco_push {
     typevariable NS urn:xmpp:push:0
-    typevariable NS_CALL_PUSH urn:xmpp:call-push:0
+    typevariable ENVELOPE_LABEL apush-v2
     typevariable PUBLISH_OPTIONS_NS http://jabber.org/protocol/pubsub#publish-options
     typevariable UNSET __push_node_unset__
     typevariable STORE_MODULE push
@@ -121,15 +114,16 @@ snit::type taco_push {
     typevariable STORE_KEY_PRIV encryption_private_key
     typevariable STORE_KEY_PUB encryption_public_key
     typevariable STORE_KEY_MUTED_AT muted_at
-    # The fields the module fills on an fpush target's enable, never the
+    # The fields the module fills on an apush target's enable, never the
     # caller's.
-    typevariable MUTE_FIELDS {fpushMuted fpushMentionsOnly}
+    typevariable MUTE_FIELDS {apushMuted apushMentionsOnly}
+    # The fields the server writes itself (mod_apush), never the caller's.
+    typevariable SERVER_FIELDS {apushAccount apushResource}
     typevariable MUTE_CAP 1000
     typevariable DefaultMuteDebounceMs 2000
 
     variable client
     variable Support unknown
-    variable CallPushSupport unknown
     variable Ready 0
     # Declared targets: dict, key = "$serviceJid\x1f$node" (\x1f so a JID or
     # node containing an ordinary separator can never collide), value = dict
@@ -143,13 +137,12 @@ snit::type taco_push {
     # Without it a device that dropped its token offline stayed registered
     # on the server for good (review 2026-09-29, L23).
     variable Removed
-    # This account's fpush envelope-decryption keypair (fpush-protocol.ru.md
-    # §9.1), raw 32-byte values. "" until EnsureEncryptionKeypair has run
+    # This account's push envelope keypair, raw 32-byte values. "" until EnsureEncryptionKeypair has run
     # once; generated and persisted on first use, not at construction, since
     # most accounts on most sessions never touch encrypted push at all.
     variable EncPriv ""
     variable EncPub ""
-    # Mute lists (fpush targets only, see the module doc). MutedAt: chat ->
+    # Mute lists (apush targets only, see the module doc). MutedAt: chat ->
     # when this device first saw it muted (milliseconds), persisted, so the
     # 1000-entry cap keeps the latest mutes. Sent: target key -> the lists
     # the server last took that target's enable with, so a change that
@@ -200,7 +193,6 @@ snit::type taco_push {
 
     method OnDisconnect {args} {
         set Support unknown
-        set CallPushSupport unknown
         set Ready 0
     }
 
@@ -210,7 +202,6 @@ snit::type taco_push {
     # never got a conclusive answer last time.
     method OnReady {args} {
         set Support unknown
-        set CallPushSupport unknown
         set Ready 1
         $self Probe
         $self FlushAllTargets
@@ -240,43 +231,25 @@ snit::type taco_push {
             set condition [dict get [stanza_error $stanza] condition]
             if {$condition in {feature-not-implemented service-unavailable item-not-found}} {
                 set Support unsupported
-                set CallPushSupport unsupported
             }
             return
         }
         set found 0
-        set foundCallPush 0
         xsearch $stanza query feature -script f {
-            set var_ [xsearch $f -get @var]
-            if {$var_ eq $NS} { set found 1 }
-            if {$var_ eq $NS_CALL_PUSH} { set foundCallPush 1 }
+            if {[xsearch $f -get @var] eq $NS} { set found 1 }
         }
         set Support [expr {$found ? "supported" : "unsupported"}]
-        set CallPushSupport [expr {$foundCallPush ? "supported" : "unsupported"}]
     }
 
     tackymethod supported {args} { return $Support }
 
-    # Soft signal only: the account's server advertising
-    # urn:xmpp:call-push:0 on our bare JID says it can wake this device for
-    # a call (the fpush App Server's extension; its protocol text is
-    # the push service's, not in this tree). Its absence is not an
-    # error and never blocks set_target/enable -- a target registered with a
-    # `call-push` option against a server that doesn't advertise this simply
-    # never receives a call push, same as any other unrecognised option on a
-    # vanilla XEP-0357 server.
-    method call_push_supported {args} { return $CallPushSupport }
-
-    # ---- fpush envelope encryption (ROADMAP #13, fpush-protocol.ru.md §9) --
+    # ---- envelope encryption ----------------------------------------------
     #
-    # The math (X25519 + HKDF-SHA256 + AES-256-GCM) lives in Rust
-    # (the tackycrypto extension, C over libcrypto);
-    # this is exactly the thin bytes-in/bytes-out wrapper the module doc
-    # promises, plus persisting the one piece of state a wrapper cannot avoid
-    # owning -- the private key has to live somewhere between sessions, or
-    # every restart would need every push service re-registered. The pair is
-    # made and kept by keypair.tcl, which the drafts key (chatsync.tcl) also
-    # uses, under its own rows.
+    # The math (X25519, HKDF-SHA256, AES-256-GCM) is tackycrypto's box; this
+    # keeps the one piece of state a wrapper cannot avoid owning: the private
+    # key has to live between sessions, or every restart would need every
+    # push target registered again. keypair.tcl makes and keeps the pair,
+    # as it does the drafts key (chatsync.tcl) under its own rows.
 
     method EnsureEncryptionKeypair {} {
         if {$EncPriv ne ""} { return }
@@ -284,55 +257,36 @@ snit::type taco_push {
             $STORE_KEY_PRIV $STORE_KEY_PUB] EncPriv EncPub
     }
 
-    # The value to register as the `fpushEncryptionPublicKey` -options field
-    # (base64, per fpush-protocol.ru.md §9.1) -- registering it is the
-    # caller's decision, same as `call-push`/`pushModule`, not this module's.
+    # The value to register as apushEncryptionPublicKey (base64);
+    # registering it is the caller's decision, as pushModule is.
     method encryption_public_key_base64 {args} {
         $self EnsureEncryptionKeypair
         return [binary encode base64 $EncPub]
     }
 
-    # Decrypts one `fpushEncrypted` envelope and parses the result as XML,
-    # the same way an OMEMO SCE envelope is (lib/xmpp/node.tcl's own doc comment):
-    # a node dict, ready for xsearch, not a second payload format for the
-    # caller to learn. Raises a Tcl error (-errorcode {ATCL tackycrypto ARG|
-    # CRYPTO ...}) on a malformed or forged envelope -- unchanged from
-    # tackycrypto's own error reporting, not translated into this module's
-    # vocabulary, since a caller two frames up can tell nothing apart if it
-    # crossed a language boundary the moment it got here.
+    # Opens one apushEncrypted envelope: the summary as a dict. A Tcl error
+    # (-errorcode {ATCL tackycrypto ...}) when it does not open, unchanged
+    # from tackycrypto's; one whose plaintext is not a JSON object is
+    # {ATCL push SUMMARY}.
     method decryptEnvelope {envelope} {
         $self EnsureEncryptionKeypair
-        # fpush_decrypt answers the plaintext's UTF-8 bytes; the parser takes
-        # characters, so they are decoded first, as omemo.tcl does with an
-        # SCE envelope (review 2026-09-29, c M1).
-        return [::tacky::xml::parse [encoding convertfrom utf-8 \
-            [tackycrypto::fpush_decrypt $EncPriv $envelope]]]
+        set text [encoding convertfrom utf-8 \
+            [tackycrypto::box_open $ENVELOPE_LABEL $EncPriv $envelope]]
+        if {[catch {json::json2dict $text} summary] || [catch {dict size $summary}]
+                || ![dict exists $summary kind]} {
+            return -code error -errorcode {ATCL push SUMMARY} \
+                "push: the envelope's summary is not a JSON object with a kind"
+        }
+        return $summary
     }
 
     # The wire's decryptEnvelope: -envelope is the raw envelope (base64 on
-    # the wire, tackywire's argument table decodes it), answered with the
-    # plaintext's shape (see the module doc) so a host never parses XML.
+    # the wire, tackywire's argument table decodes it).
     tackymethod decrypt_envelope {args} {
         if {![dict exists $args -envelope] || [dict get $args -envelope] eq ""} {
             error "push decrypt_envelope: -envelope is required"
         }
-        set node [$self decryptEnvelope [dict get $args -envelope]]
-        set ns [dict get $node ns]
-        set tag [dict get $node tag]
-        set kind other
-        set fields [dict create]
-        if {$tag eq "x" && $ns eq "jabber:x:data"} {
-            set kind form
-            foreach f [xsearch $node field] {
-                set var [xsearch $f -get @var]
-                if {$var eq "" || $var eq "FORM_TYPE"} continue
-                dict set fields $var [join [xsearch $f value -gather body] \n]
-            }
-        } elseif {$tag eq "call" && $ns eq $NS_CALL_PUSH} {
-            set kind call
-        }
-        return [dict create kind $kind ns $ns attrs [dict get $node attrs] \
-            fields $fields xml [::tacky::xml::write $node]]
+        return [$self decryptEnvelope [dict get $args -envelope]]
     }
 
     # A caller racing the probe is not made to wait for it (axc's "enable
@@ -373,13 +327,13 @@ snit::type taco_push {
     # Shared wire-building for enable, used by both the imperative `enable`
     # method and the declarative target-flush path below. $command is called
     # with the response stanza, same shape as `iq request -command`.
-    # An fpush target's enable also carries the mute lists ($lists as
+    # An apush target's enable also carries the mute lists ($lists as
     # MuteLists answers them, worked out here when not given).
     method SendEnable {serviceJid node optList command {lists ""}} {
         set attrs [list -ns $NS -jid [jid norm $serviceJid]]
         if {$node ne $UNSET} { lappend attrs -node $node }
         set multi {}
-        if {[IsFpush $optList]} {
+        if {[IsApush $optList]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
             foreach var_ $MUTE_FIELDS key {muted mentions} {
                 set vals [dict get $lists $key]
@@ -503,7 +457,7 @@ snit::type taco_push {
         }
         set lists ""
         dict for {key target} $Targets {
-            if {$lists eq "" && [IsFpush [dict get $target options]]} {
+            if {$lists eq "" && [IsApush [dict get $target options]]} {
                 set lists [$self MuteLists]
             }
             $self SendTarget $key $target $lists
@@ -514,7 +468,7 @@ snit::type taco_push {
     # with until the server answers (OnTargetFlushResult).
     method SendTarget {key target {lists ""}} {
         set optList [dict get $target options]
-        if {[IsFpush $optList]} {
+        if {[IsApush $optList]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
             dict set Pending $key $lists
         }
@@ -522,13 +476,13 @@ snit::type taco_push {
             $optList [mymethod OnTargetFlushResult $key $lists] $lists
     }
 
-    # ---- fpush mute lists (see the module doc) ------------------------------
+    # ---- apush mute lists (see the module doc) ------------------------------
 
-    # An fpush registration names its module or its envelope key; the mute
+    # An apush registration names its module or its envelope key; the mute
     # fields mean nothing to any other push service.
-    proc IsFpush {optList} {
+    proc IsApush {optList} {
         expr {[dict exists $optList pushModule]
-            || [dict exists $optList fpushEncryptionPublicKey]}
+            || [dict exists $optList apushEncryptionPublicKey]}
     }
 
     # notify <Settings>: remember when a chat became muted, for the cap's
@@ -564,7 +518,7 @@ snit::type taco_push {
         set MuteTimer [after $ms [mymethod MuteFire]]
     }
 
-    # The lists moved: every declared fpush target is enabled again, in the
+    # The lists moved: every declared apush target is enabled again, in the
     # session it is registered in. Without a session (or push) nothing goes
     # out; the next <Ready> sends every target with the lists as they are.
     method MuteFire {} {
@@ -573,7 +527,7 @@ snit::type taco_push {
         if {!$Ready || $Support eq "unsupported"} return
         set sent 0
         dict for {key target} $Targets {
-            if {![IsFpush [dict get $target options]]} continue
+            if {![IsApush [dict get $target options]]} continue
             if {[dict getdef $Sent $key ""] eq $lists
                 || [dict getdef $Pending $key ""] eq $lists} continue
             $self SendTarget $key $target $lists
@@ -583,7 +537,7 @@ snit::type taco_push {
         # Counts only: the lists are JIDs, personal data.
         jlog debug "push: mute lists changed ([llength [dict get $lists muted]]\
             muted, [llength [dict get $lists mentions]] mentions-only),\
-            $sent fpush targets enabled again"
+            $sent apush targets enabled again"
     }
 
     # {muted {...} mentions {...}}, the two fields' values, from every chat
@@ -771,6 +725,9 @@ snit::type taco_push {
             }
             if {$var_ in $MUTE_FIELDS} {
                 return "-options must not set $var_ (the push module fills it)"
+            }
+            if {$var_ in $SERVER_FIELDS} {
+                return "-options must not set $var_ (the server fills it)"
             }
             if {$var_ in $seen} {
                 return "-options repeats variable $var_"

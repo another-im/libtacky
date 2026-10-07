@@ -20,7 +20,7 @@ lassign [tackycrypto::generate_keypair] priv2 pub2
 check "two calls do not repeat the private key" {$priv1 ne $priv2}
 check "two calls do not repeat the public key" {$pub1 ne $pub2}
 
-# -- fpush_decrypt: a fixed vector, sealed once by an independent
+# -- box_open, fpush's label: a fixed vector, sealed once by an independent
 #    implementation of the server's seal and pinned here -- the only way to
 #    check a *real* decrypt: nothing here can encrypt, by design (a client
 #    only ever needs to decrypt what the server sends it). ------------------
@@ -34,10 +34,10 @@ set fixedEnvelope [binary decode hex [join {
 } ""]]
 set fixedPlaintext {<x xmlns='jabber:x:data' type='submit'/>}
 
-set decrypted [tackycrypto::fpush_decrypt $fixedPriv $fixedEnvelope]
+set decrypted [tackycrypto::box_open anotherim-fpush-encrypted-v1 $fixedPriv $fixedEnvelope]
 check "a real envelope decrypts to its plaintext" {$decrypted eq $fixedPlaintext}
 
-# -- fpush_decrypt: argument errors --------------------------------------------
+# -- box_open, fpush's label: argument errors --------------------------------------------
 
 # Byte-level edits go through binary scan/format, not string index/range:
 # these values are Tcl byte arrays, and only binary's own commands are
@@ -54,26 +54,26 @@ proc flip_last_byte {bytes} {
     return [binary format c* $vals]
 }
 
-set rc [catch {tackycrypto::fpush_decrypt $fixedPriv [string range $fixedEnvelope 0 10]} msg]
+set rc [catch {tackycrypto::box_open anotherim-fpush-encrypted-v1 $fixedPriv [string range $fixedEnvelope 0 10]} msg]
 check "a too-short envelope is an error" {$rc == 1}
 check "errorcode names ARG" {[lindex $::errorCode 3] eq "ARG"}
 
 set badVersion [replace_byte $fixedEnvelope 0 2]
-set rc [catch {tackycrypto::fpush_decrypt $fixedPriv $badVersion} msg]
+set rc [catch {tackycrypto::box_open anotherim-fpush-encrypted-v1 $fixedPriv $badVersion} msg]
 check "an unsupported version is an error" {$rc == 1}
 check "errorcode names ARG for a bad version" {[lindex $::errorCode 3] eq "ARG"}
 
-# -- fpush_decrypt: a wrong key authenticates as garbage -----------------------
+# -- box_open, fpush's label: a wrong key authenticates as garbage -----------------------
 
 lassign [tackycrypto::generate_keypair] wrongPriv wrongPub
-set rc [catch {tackycrypto::fpush_decrypt $wrongPriv $fixedEnvelope} msg]
+set rc [catch {tackycrypto::box_open anotherim-fpush-encrypted-v1 $wrongPriv $fixedEnvelope} msg]
 check "the wrong private key fails closed" {$rc == 1}
 check "errorcode names CRYPTO for the wrong key" {[lindex $::errorCode 3] eq "CRYPTO"}
 
-# -- fpush_decrypt: a tampered envelope is rejected ----------------------------
+# -- box_open, fpush's label: a tampered envelope is rejected ----------------------------
 
 set tampered [flip_last_byte $fixedEnvelope]
-set rc [catch {tackycrypto::fpush_decrypt $fixedPriv $tampered} msg]
+set rc [catch {tackycrypto::box_open anotherim-fpush-encrypted-v1 $fixedPriv $tampered} msg]
 check "a tampered envelope fails closed" {$rc == 1}
 check "errorcode names CRYPTO for tampering" {[lindex $::errorCode 3] eq "CRYPTO"}
 
@@ -103,12 +103,12 @@ set c4 [tackycrypto::hashcash_solve gosplan.ee 1234]
 check "difficulty 4 is solved" {[string match "*1234" [::sha2::sha256 -hex "gosplan.ee$c4"]]}
 puts "     difficulty 4 in [expr {[clock milliseconds] - $t0}] ms (counter $c4)"
 
-# -- fpush_decrypt: a small-order ephemeral key -------------------------------
+# -- box_open, fpush's label: a small-order ephemeral key -------------------------------
 # An all-zero X25519 point makes an all-zero shared secret whatever our key;
 # the envelope is refused before any key is derived from it.
 binary scan $fixedEnvelope c* vals
 set zeroEph [binary format c* [concat [lindex $vals 0] [lrepeat 32 0] [lrange $vals 33 end]]]
-set rc [catch {tackycrypto::fpush_decrypt $fixedPriv $zeroEph} msg]
+set rc [catch {tackycrypto::box_open anotherim-fpush-encrypted-v1 $fixedPriv $zeroEph} msg]
 check "an all-zero ephemeral key fails the key agreement" {$rc == 1 && $msg eq "key agreement failed"}
 check "errorcode names CRYPTO for the key agreement" {[lindex $::errorCode 3] eq "CRYPTO"}
 
@@ -169,7 +169,7 @@ check "box_open under the push label opens the fixed push envelope" \
 lassign [tackycrypto::generate_keypair] bPriv bPub
 set sealed [tackycrypto::box_seal $FPUSH_LABEL $bPub "hello push"]
 check "a box sealed under the push label is a push envelope" \
-    {[tackycrypto::fpush_decrypt $bPriv $sealed] eq "hello push"}
+    {[tackycrypto::box_open anotherim-fpush-encrypted-v1 $bPriv $sealed] eq "hello push"}
 check "a box is the plaintext plus the 61-byte header" {[string length $sealed] == 61 + 10}
 set boxPlain [binary format c* {0 1 2 255 254 0}]
 set sealed [tackycrypto::box_seal drafts-v1 $bPub $boxPlain]
@@ -179,7 +179,7 @@ check "two seals of one plaintext differ (fresh ephemeral key and nonce)" \
     {[tackycrypto::box_seal drafts-v1 $bPub $boxPlain] ne $sealed}
 set rc [catch {tackycrypto::box_open drafts-v2 $bPriv $sealed} msg]
 check "a box does not open under another label" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
-set rc [catch {tackycrypto::fpush_decrypt $bPriv $sealed} msg]
+set rc [catch {tackycrypto::box_open anotherim-fpush-encrypted-v1 $bPriv $sealed} msg]
 check "a box under another label is no push envelope" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
 set rc [catch {tackycrypto::box_open drafts-v1 $wrongPriv $sealed} msg]
 check "a box does not open under another key" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}

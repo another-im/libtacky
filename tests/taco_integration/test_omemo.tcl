@@ -488,7 +488,7 @@ namespace eval ::test::omemo_int {
         } -result {devices compromised send_failed 1}
 
     # 9. Manual distrust round-trip + sticky compromised assertions.
-    test omemo-int-manual-distrust {user distrust + flip back; compromised sticky} \
+    test omemo-int-manual-distrust {user distrust + flip back; a changed key keeps the user's trust and is recorded} \
         {*}$common -body {
             set client [tacky client $::test::omemo_int::TESTER]
             set bot $::test::omemo_int::BOT
@@ -527,20 +527,19 @@ namespace eval ::test::omemo_int {
                     set comprRefused 1
                 }
             }
-            # Force compromised (a changed identity key, the one thing that
-            # sets it); compromised -> trusted refused.
-            ::test::omemo_int::compromiseDevices $client $bot
-            set stickyRefused 0
-            if {[catch {$client omemo trust -jid $bot -device $botDev -state trusted} \
-                    _ opts]} {
-                set ecode [dict get $opts -errorcode]
-                if {$ecode eq {OMEMO TRUST_TRANSITION}} {
-                    set stickyRefused 1
-                }
+            # A changed identity key on a device the user trusted keeps the
+            # user's choice and records the new key for accept_identity
+            # (KeyChanged since 2026-10-07; only an undecided device turns
+            # compromised, which test_omemo.tcl covers).
+            set states [::test::omemo_int::compromiseDevices $client $bot]
+            set newKey 0
+            foreach row [$client omemo trust_list -jid $bot] {
+                if {[dict get $row device] == $botDev
+                        && [dict get $row new_fingerprint] ne ""} { set newKey 1 }
             }
             list send_failed_when_untrusted $sendFailed \
                 roundtrip_after_retrust $recv \
                 api_refuses_compromised $comprRefused \
-                compromised_sticky $stickyRefused
-        } -result {send_failed_when_untrusted 1 roundtrip_after_retrust {after re-trust} api_refuses_compromised 1 compromised_sticky 1}
+                changed_key_keeps_trust $states new_key_recorded $newKey
+        } -result {send_failed_when_untrusted 1 roundtrip_after_retrust {after re-trust} api_refuses_compromised 1 changed_key_keeps_trust trusted new_key_recorded 1}
 }
