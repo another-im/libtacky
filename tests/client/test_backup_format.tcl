@@ -1205,3 +1205,114 @@ test backup-format-export-of-nothing-or-of-a-store-that-will-not-open-leaves-no-
         lappend results exists=[lindex [bf_refusal {tacky_backup export $junk pw [dict create accounts.db $junk]}] 0]
         set results
     } -result [list {nothing=FORMAT {nothing to back up}} 0 junk=1 0 1 exists=IO]
+
+# -- the audit of 2026-10-08 ----------------------------------------------------
+
+# S8: a document's installation certificate exceptions are anyone's text: one
+# ending years ahead is restored ending at most the seven days the method
+# gives; a pin is kept as given; a value that is no record is left out.
+test backup-format-certificate-exception-is-clamped-on-import \
+    {an imported certificate exception past seven days ends at now plus seven days, a pin is kept, a junk record is dropped} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set fp [join [lrepeat 32 AB] :]
+        set far [dict create sha256 "" trusted_at "" ignore_until [expr {[clock seconds] + 10 * 365 * 86400}] ignored_at 1]
+        set pin [dict create sha256 $fp trusted_at 5 ignore_until "" ignored_at ""]
+        set states ""
+        foreach {host rec} [list far.example $far pin.example $pin junk.example "not a \{dict"] {
+            append states "<app-state module='certificate' key='$host'>[binary encode base64 [bf_utf8 $rec]]</app-state>"
+        }
+        set file [file join $root cert.xml]
+        bf_write_text $file [bf_doc "<installation xmlns='urn:tacky:pie:0'>$states</installation><host jid='capulet.lit'><user name='juliet'/></host>"]
+        set t [bf_fresh $root restored]
+        set secret [dict create kind passphrase secret pw]
+        tacky_backup import $file "" {*}$t [list $secret]
+        set before [clock seconds]
+        bf_with_db [lindex $t 0] [bf_restored_key $t $secret] {
+            set rows [dict create]
+            $db eval {SELECT key, value FROM app_state WHERE module = 'certificate'} {
+                dict set rows $key [encoding convertfrom utf-8 $value]
+            }
+        }
+        set until [dict get $rows far.example ignore_until]
+        list [lsort [dict keys $rows]] \
+            [expr {$until <= $before + [::tacky_cert::ignore_seconds] && $until > $before}] \
+            [dict get $rows pin.example sha256] [dict get $rows pin.example trusted_at]
+    } -result [list {far.example pin.example} 1 [join [lrepeat 32 AB] :] 5]
+
+# S28: rows at one (chat, stamp) are placed a microsecond apart without
+# walking every earlier one again: the number of lookups grows with the rows,
+# not with their square.
+test backup-format-rows-at-one-stamp-cost-linear-lookups \
+    {N archived messages at one instant land at N consecutive microseconds with O(N) collision lookups} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set ::bf_exists 0
+        array unset ::bf_traced
+        set ::bf_spy {apply {{cmd op} {
+            set db $::tacky_backup::st(db)
+            if {$db ne "" && ![info exists ::bf_traced($db)]} {
+                set ::bf_traced($db) 1
+                trace add execution $db enter {apply {{c o} {
+                    if {[lindex $c 1] eq "exists"} { incr ::bf_exists }
+                }}}
+            }
+        }}}
+        trace add execution ::tacky_backup::InsertRow enter $::bf_spy
+    } -cleanup {
+        trace remove execution ::tacky_backup::InsertRow enter $::bf_spy
+        file delete -force $root
+    } -body {
+        set n 200
+        set results ""
+        for {set i 0} {$i < $n} {incr i} {
+            append results "<result xmlns='urn:xmpp:mam:2' id='r$i'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/><message xmlns='jabber:client' from='romeo@montague.lit/orchard' to='juliet@capulet.lit' type='chat'><body>m$i</body></message></forwarded></result>"
+        }
+        set file [file join $root many.xml]
+        bf_write_text $file [bf_doc "<host jid='capulet.lit'><user name='juliet'><archive xmlns='urn:xmpp:pie:0#mam'>$results</archive></user></host>"]
+        set t [bf_fresh $root restored]
+        set secret [dict create kind passphrase secret pw]
+        tacky_backup import $file "" {*}$t [list $secret]
+        set stamp [::tacky_backup::ParseStamp 2010-07-10T23:08:25Z]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] [bf_restored_key $t $secret] {
+            set got [$db eval {SELECT count(DISTINCT timestamp), min(timestamp), max(timestamp) FROM chat_message}]
+        }
+        list [lindex $got 0] [expr {[lindex $got 1] == $stamp}] [expr {[lindex $got 2] == $stamp + $n - 1}] \
+            [expr {$::bf_exists <= 3 * $n}]
+    } -result {200 1 1 1}
+
+# S29: a move that fails part way through the swap undoes the ones before it;
+# the target is fresh again and the same import then succeeds.
+test backup-format-failed-swap-leaves-the-target-as-it-was \
+    {when a per-account store cannot be moved into place, the keyring and accounts.db already moved are taken back, and a retry restores} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        rename ::tacky_backup::Destination ::tacky_backup::Destination_real
+        proc ::tacky_backup::Destination {accounts accountDir name} {
+            if {$::bf_break && $name ne $::tacky_backup::AccountsEntry} {
+                # A parent that is a regular file: the move cannot happen.
+                return [file join $::bf_blocker $name]
+            }
+            ::tacky_backup::Destination_real $accounts $accountDir $name
+        }
+    } -cleanup {
+        rename ::tacky_backup::Destination {}
+        rename ::tacky_backup::Destination_real ::tacky_backup::Destination
+        file delete -force $root
+    } -body {
+        set ::bf_blocker [file join $root blocker]
+        bf_write $::bf_blocker x
+        set file [file join $root one.xml]
+        bf_write_text $file [bf_doc "<host jid='capulet.lit'><user name='juliet'/></host>"]
+        set t [bf_fresh $root restored]
+        set secret [dict create kind passphrase secret pw]
+        set ::bf_break 1
+        set failed [catch {tacky_backup import $file "" {*}$t [list $secret]}]
+        set fresh [bf_is_fresh $t]
+        set ::bf_break 0
+        set ok [dict get [tacky_backup import $file "" {*}$t [list $secret]] accounts]
+        list $failed $fresh $ok
+    } -result {1 1 juliet@capulet.lit}
