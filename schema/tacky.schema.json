@@ -784,6 +784,29 @@
         "thread": {"type": "string", "required": true, "doc": "The id a reply in a thread opened from this message carries (a room's stanza-id, else the origin-id, else our own id), or \"\" while the message has none and so cannot anchor a thread."}
       }
     },
+    "MicroblogPost": {
+      "doc": "A XEP-0277 microblog post or comment: an Atom entry (RFC 4287) published as a pubsub item, a post on its author's urn:xmpp:microblog:0 PEP node, a comment on the post's comments node. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "atom_id": {"type": "string", "required": true, "doc": "The Atom <id/>, as the publisher wrote it (a tag: URI or the xmpp: one)."},
+        "author": {"type": "string", "required": true, "doc": "The Atom <author><name/>, '' when none."},
+        "author_jid": {"type": "jid", "required": true, "doc": "The author from the Atom <author><uri/> (xmpp:), '' when none; for a comment, who wrote it, which the node's owner may not be."},
+        "categories": {"type": "list<string>", "doc": "The Atom <category term/> values."},
+        "comments": {"type": "string", "doc": "The comments node's xmpp: URI (<link rel='replies' title='comments'/>), '' when comments are not open."},
+        "content": {"type": "string", "required": true, "doc": "The Atom <content/> as plain text, '' when none."},
+        "id": {"type": "string", "required": true, "doc": "The pubsub item id, what retract, comments and comment take."},
+        "jid": {"type": "jid", "required": true, "doc": "The node's owner: the bare JID of the post's author, or for a comment the comments node's service."},
+        "links": {"type": "list<string>", "doc": "The other links' URIs (rel alternate, related and enclosure), in the entry's order."},
+        "published": {"type": "timestamp_s", "required": true, "doc": "The Atom <published/>."},
+        "reply_to": {"type": "string", "doc": "The entry it answers (<thr:in-reply-to href/>, RFC 4685), as an xmpp: URI; '' when none."},
+        "title": {"type": "string", "required": true, "doc": "The Atom <title/> as plain text: a post's text when it has no content (the XEP's short-post form)."},
+        "updated": {"type": "timestamp_s", "required": true, "doc": "The Atom <updated/>, later than published once the post was edited."},
+        "uri": {"type": "string", "required": true, "doc": "The entry's own xmpp: URI (xmpp:<jid>?;node=<node>;item=<id>), what publish's reply_to takes."},
+        "via": {"type": "string", "doc": "For a repost, the original's URI (<link rel='via'/>); '' when none."},
+        "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text."}
+      }
+    },
     "MucHistory": {
       "doc": "How much of a room's history to ask for on joining (XEP-0045 §7.2.13); every field is optional, and the room applies all that are given.",
       "kind": "object",
@@ -5798,6 +5821,148 @@
             "path": {"type": "string"},
             "timestamp": {"type": "int"}
           }
+        }
+      }
+    },
+    "microblog": {
+      "doc": "XEP-0277 Microblogging over XMPP (Deferred, version 0.6.5): posts as Atom entries on the account's urn:xmpp:microblog:0 PEP node, read by contacts through urn:xmpp:microblog:0+notify and by others through a subscription, each with a comments node urn:xmpp:microblog:0:comments/<id> linked from the entry. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: microblog <method> (XEP-0277; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature (no urn:xmpp:microblog:0+notify) is advertised.",
+      "scope": "account",
+      "tcl": ["lib/taco/modules/microblog.tcl"],
+      "methods": {
+        "comment": {
+          "kind": "request",
+          "doc": "Publish a comment, an Atom entry naming the account as its author, on a post's comments node. Answers the comment's item id.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "content": {"type": "string", "required": true, "doc": "The comment's text."},
+            "id": {"type": "string", "required": true, "doc": "The post's item id."},
+            "jid": {"type": "jid", "required": true, "doc": "The post's author."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog comment (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "comments": {
+          "kind": "request",
+          "doc": "The comments on a post, oldest first, read from the comments node its <link rel='replies'/> names.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
+            "id": {"type": "string", "required": true, "doc": "The post's item id."},
+            "jid": {"type": "jid", "required": true, "doc": "The post's author."},
+            "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."}
+          },
+          "reply": "list<MicroblogPost>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog comments (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "posts": {
+          "kind": "request",
+          "doc": "The posts on a microblog node, newest first: a contact's, or the account's own when -jid is left out.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "before": {"type": "string", "required": false, "doc": "Page backwards from this item id (the oldest the previous page answered), as an RSM <before/>; the newest page when left out."},
+            "jid": {"type": "jid", "required": false, "doc": "Whose posts; the account's own when left out."},
+            "max": {"type": "int", "required": false, "doc": "At most this many, newest first (XEP-0060 max_items, or an RSM <max/> where the service pages); 20 when left out."}
+          },
+          "reply": "list<MicroblogPost>",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog posts (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Publish a post on the account's urn:xmpp:microblog:0 PEP node as an Atom entry, with a comments node (urn:xmpp:microblog:0:comments/<id>) linked from it unless -comments 0. Given -id it replaces that post (an edit: the same item, a later <updated/>). Answers the item id.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "access": {"type": "string", "required": false, "doc": "Who may read the node: presence (the roster's subscribers, the default) or open (anyone), set once by publish-options."},
+            "categories": {"type": "list<string>", "required": false, "doc": "Tags (<category term/>)."},
+            "comments": {"type": "bool", "required": false, "doc": "Whether to open a comments node for the post; 1 when left out."},
+            "content": {"type": "string", "required": false, "doc": "The longer text below the title."},
+            "id": {"type": "string", "required": false, "doc": "The post to replace; a new post when left out."},
+            "links": {"type": "list<string>", "required": false, "doc": "URIs to link from the post (<link rel='related'/>)."},
+            "reply_to": {"type": "string", "required": false, "doc": "The post or comment this answers, as its MicroblogPost.uri (<thr:in-reply-to/>)."},
+            "title": {"type": "string", "required": true, "doc": "The post's text, or its title when content is given."},
+            "via": {"type": "string", "required": false, "doc": "Repost: the original's MicroblogPost.uri (<link rel='via'/>), its author kept as the entry's."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog publish (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "retract": {
+          "kind": "request",
+          "doc": "Retract one of the account's posts (with notify_retract, so subscribers drop it) and delete its comments node.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "id": {"type": "string", "required": true, "doc": "The post's item id."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog retract (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "subscribe": {
+          "kind": "request",
+          "doc": "Follow the microblog of an entity that is not a contact (a contact's arrives already, through urn:xmpp:microblog:0+notify): an explicit XEP-0060 subscription to its node, kept on the server.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose microblog."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog subscribe (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        },
+        "unsubscribe": {
+          "kind": "request",
+          "doc": "Stop following a microblog subscribe followed.",
+          "since": "1.0.0-beta2",
+          "hosts": ["desktop", "swift", "web"],
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose microblog."}
+          },
+          "reply": "string",
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: microblog unsubscribe (XEP-0277; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+        }
+      },
+      "events": {
+        "Comment": {
+          "doc": "A comment arrived on a post whose comments node the account follows (its own posts' always).",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "comment": {"type": "MicroblogPost", "required": true, "doc": "The comment."},
+            "id": {"type": "string", "required": true, "doc": "The post's item id."},
+            "jid": {"type": "jid", "required": true, "doc": "The post's author."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "Post": {
+          "doc": "A post was published or edited, by a contact or a followed entity (a PEP notification) or by the account (here or on another device).",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose post it is."},
+            "post": {"type": "MicroblogPost", "required": true, "doc": "The post."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        },
+        "Retracted": {
+          "doc": "A post was retracted by its author.",
+          "since": "1.0.0-beta2",
+          "dead": true,
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "required": true, "doc": "The post's item id."},
+            "jid": {"type": "jid", "required": true, "doc": "Whose post it was."}
+          },
+          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
         }
       }
     },

@@ -416,6 +416,13 @@
     </implements>
     <implements>
       <xmpp:SupportedXep>
+        <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0277.html"/>
+        <xmpp:status>planned</xmpp:status>
+        <xmpp:note>Microblogging over XMPP</xmpp:note>
+      </xmpp:SupportedXep>
+    </implements>
+    <implements>
+      <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0280.html"/>
         <xmpp:status>complete</xmpp:status>
         <xmpp:note>Message Carbons</xmpp:note>
@@ -712,7 +719,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0420.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>planned</xmpp:status>
         <xmpp:note>Stanza Content Encryption</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

@@ -208,6 +208,7 @@ snit::type ::tacky::wire::jsonify_type {
         invoice     {expires int options {list payment_option}}
         payment_option {}
         receipt     {settled int}
+        microblog_post {published int updated int links list categories list}
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool approved bool groups list idle_since int}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
@@ -294,6 +295,8 @@ snit::type ::tacky::wire::jsonify_type {
         jinglefile/transports   list
         payment/invoices        {list invoice}
         payment/get_invoice     invoice
+        microblog/posts         {list microblog_post}
+        microblog/comments      {list microblog_post}
         roster/last_activity    {dict {seconds int}}
         blocking/supported      bool
         blocking/list           list
@@ -497,6 +500,8 @@ snit::type ::tacky::wire::jsonify_type {
         payment/<InvoiceRequired> {dict {expires int options {list payment_option} retry_after int}}
         payment/<PaymentPending> {dict {retry_after int}}
         payment/<Receipt>       {dict {settled int}}
+        microblog/<Post>        {dict {post microblog_post}}
+        microblog/<Comment>     {dict {comment microblog_post}}
         stories/<Published>     {dict {story story}}
         chats/<PinnedMessages>  {dict {pins {list pinned_message}}}
         groupcall/<Changed>     {dict {active bool count int joined bool}}

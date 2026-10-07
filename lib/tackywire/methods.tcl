@@ -113,6 +113,9 @@ namespace eval ::tacky::wire {
             send_contact send_file send_location thread_id threads upload_slot
             uploaded
         }
+        microblog {
+            comment comments posts publish retract subscribe unsubscribe
+        }
         muc {
             accept_invite affiliation answer_voice_request cancel_config
             create_instant create_invite_link decline decline_invite

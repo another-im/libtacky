@@ -147,6 +147,13 @@ proc isArgs {module method} {
         message/send_contact        { return [list acc $A jid $P contact_jid carol@example.com name Carol] }
         message/send_location       { return [list acc $A jid $P lat 52.52 lon 13.40 accuracy 20 text Berlin] }
         message/upload_slot         { return [list acc $A chat $P name a.png size 10 mime image/png] }
+        microblog/comment           { return [list acc $A jid $P id post1 content Agreed] }
+        microblog/comments          { return [list acc $A jid $P id post1 max 20] }
+        microblog/posts             { return [list acc $A jid $P max 20] }
+        microblog/publish           { return [list acc $A title {Hello, world}] }
+        microblog/retract           { return [list acc $A id post1] }
+        microblog/subscribe         { return [list acc $A jid $P] }
+        microblog/unsubscribe       { return [list acc $A jid $P] }
         muc/create_invite_link      { return [list acc $A jid $R expires 3600 reusable 1] }
         muc/join_by_link            { return [list acc $A uri "xmpp:$R?join;token=t0k" nick me] }
         muc/revoke_invite_link      { return [list acc $A jid $R token t0k] }
@@ -333,6 +340,8 @@ proc isScalarReplies {} {
         spaces/join spaces/leave stickers/import_pack stickers/remove_pack
         stickers/send stories/delete stories/mark_viewed stories/publish
         webxdc/send_app webxdc/send_update
+        microblog/comment microblog/publish microblog/retract
+        microblog/subscribe microblog/unsubscribe
         log/get_native_level message/p2p_target tags/active tags/remove tags/select
     }
 }
