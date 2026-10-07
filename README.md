@@ -89,6 +89,31 @@ calls are XEP-0272 Muji: a room and a mesh of one-to-one legs.
 they are believed; a certificate is accepted only through verification, a
 pin or a time-limited exception; secrets never reach a log.
 
+**Boundaries.** Three languages, each where it earns its place, and a
+rule for every crossing.
+
+| layer | language | why there |
+|---|---|---|
+| the stream core, the socket dial and TLS, the XML and JSON parsers, the keyring, the crypto primitives, the OMEMO ratchet | Rust | these are the parts that read bytes from strangers and hold keys: parsers under bounds, rustls instead of OpenSSL, Argon2id, X3DH and the Double Ratchet, all memory-safe and written once for desktop, mobile and the browser (the same crates build as static libraries and as wasm) |
+| the Tcl bindings in `ext/`, the media engines in `tacky-media`, the host entry in `embed/`, SQLCipher | C and C++ | Tcl's extension API is C, so each native part has one thin binding that turns its ABI into commands, channels and events; libwebrtc and libdatachannel are C++ and C and real-time media wants no interpreter in the path; `tacky.h` is what a host links |
+| the session, the client, the component, the wire, the store's logic, HTTP | Tcl | everything that means something is a state machine over elements and dicts, where an event loop, introspection and fast tests pay; one script tree serves every host, and 4,700 tests run it without a server |
+
+The crossings are narrow and all alike. A crate exports a C ABI
+(`tacky_core.h`, `tacky_ffi.h`): plain C structs and byte views, no JSON,
+no text parsed twice, and nothing under a crate knows Tcl
+(`check-native-neutral` enforces it). A binding in `ext/` wraps that ABI
+once: a stream or a keyring call becomes a Tcl command, TLS becomes a
+stacked channel on any Tcl channel, a connected socket becomes an ordinary
+Tcl channel, and anything that completes later arrives as an event source
+on the Tcl event loop, polled, never a callback from a foreign thread. The
+Tcl packages (`tacky::core`, `tacky::crypto`, `tacky::omemo`,
+`tacky::media::rtc`) are those commands, and the rest of `tacky/` is Tcl
+over them. Above it all sits one more crossing, the wire: a host, in any
+language, speaks JSON frames to `embed/tacky.c` or to `tackyd`, and the
+browser worker speaks the same frames to the wasm build. So a host never
+links a crate directly, a crate never sees an interpreter, and the schema
+is the only contract a host has to know.
+
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
