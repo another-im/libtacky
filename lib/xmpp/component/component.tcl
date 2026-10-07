@@ -5,11 +5,14 @@
 # reconnects and the keepalive (-mode component, -ping-to the server). This
 # file is what a component adds: the handle and its events, `send` with the
 # default `from` and the no-spoofing rule, the iq router (requests and their
-# answers matched on (from, id) with timeouts, handlers by type and payload
+# answers matched by id, then checked against the entity asked, with
+# timeouts, handlers by type and payload
 # namespace, service-unavailable for the rest, the error rule for handlers
 # that fail or throw), the addressing check on every inbound request, the
-# refusals that stop the redials (a wrong secret), and the timers of every
-# file of the package, so that destroy leaves none behind.
+# refusals that stop the redials (a wrong secret; a conflict after three
+# redials of its own), and the timers of every file of the package, so that
+# destroy leaves none of the handle behind (a stream that is up is closed
+# politely, its session kept for the close's grace).
 #
 # Events and request callbacks are queued and delivered from the event loop,
 # never from inside the call that caused them, as the session's are.
@@ -41,7 +44,16 @@ namespace eval ::tacky::xmpp::component {
     variable ErrorTypes {auth cancel continue modify wait}
     # The stream errors that refuse the component while its stream is not
     # ready (the handshake): no redial fixes them.
-    variable FATAL {not-authorized host-unknown conflict}
+    variable FATAL {not-authorized host-unknown}
+    # `conflict` may be the server still holding this component's own old
+    # stream (a daemon restarted before the server noticed): retried under
+    # -backoff this many times in a row before it is fatal.
+    variable CONFLICT_RETRIES 3
+    # Sessions whose handle was destroyed while their stream was open: each
+    # is closed politely and destroyed once the session's grace for that
+    # close is over. S -> the after id.
+    variable Retired
+    array set Retired {}
     # Options new takes for itself, with their defaults; the session's
     # timing options are passed through as they are.
     variable Defaults {
@@ -147,6 +159,8 @@ proc ::tacky::xmpp::component::api::New {args} {
         if {![string is entier -strict $v]} { Arg "$k: expected integer but got \"$v\"" }
         if {$v < 1} { Arg "$k must be >= 1" }
     }
+    set backoff [dict get $::tacky::xmpp::session::Defaults -backoff]
+    if {[dict exists $passed -backoff]} { set backoff [dict get $passed -backoff] }
     set S [tacky::xmpp::session::open -command [list ::tacky::xmpp::component::component::OnSession tackycomponent[expr {$N + 1}]]]
     if {[catch {
         tacky::xmpp::session::configure $S -mode component -domain $domain \
@@ -162,8 +176,8 @@ proc ::tacky::xmpp::component::api::New {args} {
         opts [dict create name [dict get $o -name] reconnect $reconnect \
             request_timeout [dict get $o -request-timeout] \
             session_timeout [dict get $o -session-timeout] \
-            max_sessions [dict get $o -max-sessions]] \
-        state disconnected ready 0 ever_ready 0 fatal 0 \
+            max_sessions [dict get $o -max-sessions] backoff $backoff] \
+        state disconnected ready 0 ever_ready 0 fatal 0 conflicts 0 redial "" redial_at "" \
         pending {} routes {} handlers {} timers {} tseq 0 \
         events {} deliver "" current {}]
     # Every entity answers disco#info (XEP-0030), so the responder's routes
@@ -174,23 +188,34 @@ proc ::tacky::xmpp::component::api::New {args} {
     return $H
 }
 
+# The session's own state, not the module's: a close in the same call stack
+# has already ended the session, though its `state` event is still queued.
 proc ::tacky::xmpp::component::api::Connect {H} {
     Check $H
-    if {[Get $H state] in {connecting connected}} return
+    set st [tacky::xmpp::session::status [Get $H session]]
+    if {[dict get $st state] in {connecting authenticating binding connected}} return
+    component::CancelRedial $H
     Set $H fatal 0
     Set $H ever_ready 0
+    Set $H conflicts 0
     tacky::xmpp::session::connect [Get $H session]
     return
 }
 
+# The module says disconnected here and now, not when the session's queued
+# `state` event arrives: a connect right after must see it, and a second
+# close says nothing.
 proc ::tacky::xmpp::component::api::Close {H} {
     Check $H
     set was [Get $H state]
+    component::CancelRedial $H
     tacky::xmpp::session::close [Get $H session]
     Set $H ready 0
     component::FailPending $H "closed by the host"
     if {$was ne "disconnected"} {
         component::Emit $H [dict create type disconnected reason "closed by the host" condition ""]
+        Set $H state disconnected
+        component::Emit $H [dict create type state state disconnected]
     }
     return
 }
@@ -203,7 +228,15 @@ proc ::tacky::xmpp::component::api::Destroy {H} {
             catch {::tacky::xmpp::component::${f}::Destroy $H}
         }
     }
-    catch {tacky::xmpp::session::destroy [Get $H session]}
+    # A stream that is up ends politely, its footer written; the session
+    # is kept for the session's own grace for that close, then destroyed.
+    set S [Get $H session]
+    if {![catch {tacky::xmpp::session::status $S} st] && [dict get $st state] eq "connected"} {
+        catch {tacky::xmpp::session::close $S}
+        component::Retire $S
+    } else {
+        catch {tacky::xmpp::session::destroy $S}
+    }
     dict for {tid t} [Get $H timers] { after cancel [lindex $t 0] }
     set d [Get $H deliver]
     if {$d ne ""} { after cancel $d }
@@ -225,7 +258,7 @@ proc ::tacky::xmpp::component::api::Status {H} {
         domain [Get $H domain] \
         server [Get $H server] \
         attempt [dict get $st attempt] \
-        retry_in_ms [dict get $st retry_in_ms] \
+        retry_in_ms [component::RetryIn $H [dict get $st retry_in_ms]] \
         last_error [dict get $st last_error] \
         link [dict get $st link] \
         pending [dict get $st pending] \
@@ -394,6 +427,45 @@ proc ::tacky::xmpp::component::component::Fire {H tid} {
     }
 }
 
+# -- the conflict's redial, and the retired sessions -------------------------------
+
+proc ::tacky::xmpp::component::component::CancelRedial {H} {
+    set r [Get $H redial]
+    if {$r ne ""} { Cancel $H $r }
+    Set $H redial ""
+    Set $H redial_at ""
+}
+
+proc ::tacky::xmpp::component::component::Redial {H} {
+    Set $H redial ""
+    Set $H redial_at ""
+    if {[Get $H fatal]} return
+    tacky::xmpp::session::connect [Get $H session]
+}
+
+# status's retry_in_ms: the conflict's redial when one waits, else the
+# session's.
+proc ::tacky::xmpp::component::component::RetryIn {H session} {
+    set at [Get $H redial_at]
+    if {$at eq ""} { return $session }
+    return [expr {max(0, $at - [clock milliseconds])}]
+}
+
+proc ::tacky::xmpp::component::component::Retire {S} {
+    variable ::tacky::xmpp::component::Retired
+    set grace 3000
+    if {[info exists ::tacky::xmpp::session::stream::DYING_MS]} {
+        set grace $::tacky::xmpp::session::stream::DYING_MS
+    }
+    set Retired($S) [after $grace [list ::tacky::xmpp::component::component::Reap $S]]
+}
+
+proc ::tacky::xmpp::component::component::Reap {S} {
+    variable ::tacky::xmpp::component::Retired
+    unset -nocomplain Retired($S)
+    catch {tacky::xmpp::session::destroy $S}
+}
+
 # -- events ------------------------------------------------------------------------
 
 proc ::tacky::xmpp::component::component::Emit {H ev} {
@@ -444,7 +516,10 @@ proc ::tacky::xmpp::component::component::OnSession {H S ev} {
                 connecting - authenticating - binding { set word connecting }
                 connected {}
                 waiting - offline { set word waiting }
-                default { set word disconnected }
+                default {
+                    # A conflict's redial waits under -backoff (Ended).
+                    set word [expr {[Get $H redial] ne "" ? "waiting" : "disconnected"}]
+                }
             }
             if {$word ne [Get $H state]} {
                 Set $H state $word
@@ -455,6 +530,7 @@ proc ::tacky::xmpp::component::component::OnSession {H S ev} {
             Set $H ready 1
             Set $H ever_ready 1
             Set $H fatal 0
+            Set $H conflicts 0
             Emit $H [dict create type ready domain [Get $H domain]]
         }
         stanza { Inbound $H [dict get $ev node] }
@@ -471,17 +547,33 @@ proc ::tacky::xmpp::component::component::OnSession {H S ev} {
     }
 }
 
-# The stream ended: a refusal of the component stops here, anything else is
-# the session's to retry (or not, under -reconnect 0).
+# The stream ended: a refusal of the component stops here, a conflict is
+# redialled here under -backoff (the session stops at one) a few times in a
+# row first, anything else is the session's to retry (or not, under
+# -reconnect 0).
 proc ::tacky::xmpp::component::component::Ended {H ev} {
     variable ::tacky::xmpp::component::FATAL
+    variable ::tacky::xmpp::component::CONFLICT_RETRIES
     set kind [dict get $ev type]
     set reason [dict get $ev reason]
     set cond [dict get $ev condition]
     set wasReady [Get $H ready]
     Set $H ready 0
     if {[Get $H fatal]} return
-    set fatal [expr {$kind eq "auth_error"
+    set conflict [expr {$kind eq "auth_error" || $cond eq "conflict"}]
+    if {$conflict && [Opt $H reconnect] && [Get $H conflicts] < $CONFLICT_RETRIES} {
+        set n [dict get [dict incr ::tacky::xmpp::component::State($H) conflicts] conflicts]
+        set backoff [Opt $H backoff]
+        set delay [lindex $backoff [expr {min($n, [llength $backoff]) - 1}]]
+        if {$delay eq ""} { set delay 5000 }
+        FailPending $H $reason
+        CancelRedial $H
+        Set $H redial [After $H $delay [list ::tacky::xmpp::component::component::Redial $H]]
+        Set $H redial_at [expr {[clock milliseconds] + $delay}]
+        Emit $H [dict create type error reason $reason condition $cond retry_in_ms $delay fatal 0]
+        return
+    }
+    set fatal [expr {$conflict
         || (!$wasReady && $cond in $FATAL)
         || ($cond eq "improper-addressing" && ![Get $H ever_ready])}]
     FailPending $H $reason
@@ -490,6 +582,11 @@ proc ::tacky::xmpp::component::component::Ended {H ev} {
         catch {tacky::xmpp::session::close [Get $H session]}
         Emit $H [dict create type error reason $reason condition $cond retry_in_ms "" fatal 1]
         Emit $H [dict create type disconnected reason $reason condition $cond]
+        # The close drops the session's queued `state` events: say it here.
+        if {[Get $H state] ne "disconnected"} {
+            Set $H state disconnected
+            Emit $H [dict create type state state disconnected]
+        }
         return
     }
     if {$kind eq "conn_error"} {

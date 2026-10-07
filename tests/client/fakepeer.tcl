@@ -38,6 +38,8 @@
 #                                    $peer handled-count read the two counters
 #   $peer drop-after-write ?lost?    cut the connection right after the next
 #                                    byte goes out (a mid-stanza loss)
+#   $peer footers                    how many streams the client ended with its
+#                                    own footer (a polite close)
 #
 # The server side of XEP-0198 that the suites did not need until the chaos
 # harness (chaospeer.tcl), all opt-in:
@@ -167,6 +169,10 @@ snit::type fakepeer {
     # "" refuses components. The header it answers is the client one (the
     # component ignores features), as the Rust fake peer does.
     option -component-secret -default ""
+    # A stream error condition every component handshake is refused with,
+    # whatever its secret ("" accepts the right secret): a server that
+    # still holds the component's old stream says `conflict`.
+    option -refuse-handshake-with -default ""
     # The server side of XEP-0198 and the fault hooks; see the header.
     option -replay -default 0
     option -resume-h-command -default ""
@@ -209,6 +215,7 @@ snit::type fakepeer {
     variable Tick 0
     variable Sessions      ;# sid -> {handled H sent S queue Q}, for resumption
     variable Sid ""
+    variable Footers 0
     variable Handled 0
     variable SmOn 0
     variable NextSid 1
@@ -265,6 +272,7 @@ snit::type fakepeer {
     method events {} { return $Events }
 
     method forget {} { set Cursor [llength $Events] }
+    method footers {} { return $Footers }
 
     method Record {ev} {
         lappend Events $ev
@@ -529,6 +537,7 @@ snit::type fakepeer {
 
     method OnFooter {args} {
         # The client closed politely: answer in kind. The session is over.
+        incr Footers
         $self Write "</stream:stream>"
         $self Teardown
         $self Record closed
@@ -558,13 +567,16 @@ snit::type fakepeer {
                 if {$tag eq "handshake"} {
                     package require sha1
                     set want [::sha1::sha1 -hex "peer$options(-component-secret)"]
-                    if {$options(-component-secret) ne "" && [dict get $node body] eq $want} {
+                    if {$options(-refuse-handshake-with) eq "" && $options(-component-secret) ne ""
+                            && [dict get $node body] eq $want} {
                         $self Write "<handshake/>"
                         set Phase active
                         $self Record authenticated
                         $self Record {ready 0}
                     } else {
-                        $self Write "<stream:error><not-authorized\
+                        set refusal [expr {$options(-refuse-handshake-with) ne ""
+                            ? $options(-refuse-handshake-with) : "not-authorized"}]
+                        $self Write "<stream:error><$refusal\
                             xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error></stream:stream>"
                         $self Teardown
                         $self Record closed

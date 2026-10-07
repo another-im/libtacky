@@ -74,6 +74,26 @@ proc cleanup {} {
     catch {tacky::xmpp::component destroy $::H}
     catch {peer destroy}
     set ::H ""
+    set ::tacky::xmpp::session::stream::DYING_MS $::DYING_MS
+}
+set ::DYING_MS $::tacky::xmpp::session::stream::DYING_MS
+
+# The timers of the handle H, of its session S, or of the package naming no
+# other handle or session (test_component.tcl's leftTimers): whole words of
+# the script taken as a list, so `... Deliver $S` is seen too.
+proc leftTimers {H S} {
+    set left {}
+    foreach a [after info] {
+        set script [lindex [after info $a] 0]
+        if {[catch {llength $script}]} { lappend left $script; continue }
+        if {[lsearch -exact $script $H] >= 0 || [lsearch -exact $script $S] >= 0} {
+            lappend left $script
+        } elseif {[string match *::tacky::xmpp::* $script]
+                && [lsearch -regexp $script {^tacky(component|session)[0-9]+$}] < 0} {
+            lappend left $script
+        }
+    }
+    return $left
 }
 
 proc got {{timeout 2000}} {
@@ -504,7 +524,8 @@ test adhoc-forget-removes-its-disco-registrations {forgetting the only command d
 
 # -- destroy leaves no timer ----------------------------------------------------------
 
-test adhoc-destroy-leaves-no-timer {destroy with a session's timeout timer still pending cancels it; nothing of the package is left in after info} {*}$common -body {
+test adhoc-destroy-leaves-no-timer {destroy with a session's timeout timer still pending cancels it; once the grace of the stream's polite close is over nothing of the package, the handle or its session is left in after info} {*}$common -body {
+    set ::tacky::xmpp::session::stream::DYING_MS 200
     up
     reset
     tacky::xmpp::component adhoc $::H command d -name D -command scriptedCmd
@@ -512,11 +533,9 @@ test adhoc-destroy-leaves-no-timer {destroy with a session's timeout timer still
     peer send-xml [commandXml z1 d -action execute]
     readReply
     set H $::H
+    set S [::tacky::xmpp::component::Get $H session]
     tacky::xmpp::component destroy $::H
-    set left {}
-    foreach a [after info] {
-        set script [lindex [after info $a] 0]
-        if {[string match *::tacky::xmpp::component::* $script]} { lappend left $script }
-    }
-    list $left [catch {tacky::xmpp::component status $H}]
-} -result {{} 1}
+    set atOnce [lsearch -all -inline -glob [leftTimers $H -] *$H*]
+    settle 400
+    list $atOnce [leftTimers $H $S] [catch {tacky::xmpp::component status $H}]
+} -result {{} {} 1}

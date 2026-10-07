@@ -27,7 +27,9 @@ its own procs are defined. Each file is one `namespace eval
 ::tacky::xmpp::component::<file>` of procs taking the handle `H` first, each opened
 with `namespace path ::tacky::xmpp::component`, so `Get`, `Set`, `component::Route`
 and the rest resolve from any of them. No file keeps state outside
-`::tacky::xmpp::component::State(H)`.
+`::tacky::xmpp::component::State(H)`, except component.tcl's
+`Retired` array: the sessions of destroyed handles still in their polite
+close's grace (`destroy` below).
 
 ## Public commands
 
@@ -39,7 +41,7 @@ and the rest resolve from any of them. No file keeps state outside
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
-    tacky::xmpp::component destroy H      close if needed, cancel every timer, forget H
+    tacky::xmpp::component destroy H      polite close if up, cancel every timer, forget H
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
                                        retry_in_ms last_error link pending requests sessions
     tacky::xmpp::component send H NODE    a message, presence or iq
@@ -62,6 +64,19 @@ and the rest resolve from any of them. No file keeps state outside
   with its leftmost label removed (component.example.local ->
   example.local); a `-domain` with no dot needs `-server` ("-server is
   required when -domain has no parent").
+- `connect` reads the session's own state, not the last `state` event:
+  a `close` and a `connect` in one call stack dial again. A connect also
+  cancels a conflict's redial (Events) and starts its count over.
+- `close` emits `disconnected` and then `state disconnected` at once (not
+  when the session's queued event arrives), and a second close emits
+  nothing.
+- `destroy` of a component whose stream is up (state `connected`) closes
+  it politely, the footer written, and keeps the session for the
+  session's grace for that close (`tacky::xmpp::session`'s DYING_MS, 3 s)
+  before destroying it; H is gone at once and nothing of H is left in
+  `after info`, the session's own timers and component.tcl's `Reap` of it
+  being the only ones until the grace is over. Any other destroy drops
+  the session at once.
 - `send`: NODE is a node dict (`j message ...`, no `-ns` needed). It must
   carry a `to` (a stanza with none is refused: Prosody answers it with
   bad-request and ejabberd ends the stream with improper-addressing). A
@@ -111,12 +126,21 @@ A transport failure is `error` with `fatal 0` and the session's
 daemon), then `state waiting`; with `-reconnect 0` it is `disconnected`.
 
 `fatal 1` means the module stopped retrying on its own, because the server
-refused the component: a `<stream:error/>` of not-authorized, host-unknown
-or conflict while the stream was not ready (the handshake), improper-
-addressing before the first ready, or the session's `auth_error` (a
-conflict). The module then closes the session (no redial) and emits `error
-... fatal 1` once, then `disconnected` with the same reason and condition.
-`connect` starts over.
+refused the component: a `<stream:error/>` of not-authorized or
+host-unknown while the stream was not ready (the handshake), improper-
+addressing before the first ready, or a fourth conflict in a row. The
+module then closes the session (no redial) and emits `error ... fatal 1`
+once, then `disconnected` with the same reason and condition, then `state
+disconnected`. `connect` starts over.
+
+`conflict` (a stream error, which the session reports as `auth_error` and
+does not redial) is often the server still holding this component's own
+old stream: a daemon restarted before the server noticed the dead one. So
+under `-reconnect 1` the module redials it itself, under `-backoff` (its
+first wait for the first conflict, the next for the next), three times in
+a row: each is `error ... fatal 0` with `retry_in_ms`, then `state
+waiting`. A ready stream starts the count over; the fourth conflict in a
+row is fatal. Under `-reconnect 0` a conflict is fatal at once.
 
 ## The error rule
 
@@ -161,12 +185,16 @@ one key of a file's own dict). component.tcl's keys:
     session      the tacky::xmpp::session handle
     domain       D, as given
     server       the server's domain
-    opts         {name reconnect request_timeout session_timeout max_sessions}
+    opts         {name reconnect request_timeout session_timeout max_sessions backoff}
     state        the module's state word (the last `state` event)
     ready        1 while the stream is ready
     ever_ready   1 once any dial of this connect has been ready
     fatal        1 after a fatal refusal, until the next connect
-    pending      id -> {to CB timer} : requests waiting for their answer
+    conflicts    conflicts in a row since the last ready or connect
+    redial redial_at   the timer of a conflict's redial and when it fires
+    pending      id -> {to WANT server 0|1 cmd CB timer TID} : requests
+                 waiting for their answer (WANT the prepared `to`; server 1
+                 when it is the server domain, see `request`)
     routes       {iq TYPE NS} -> CMD : the handler table
     handlers     message|presence -> CMD
     timers       timer id -> {after CMD} : every timer of every file
@@ -204,7 +232,8 @@ component.tcl provides, in `::tacky::xmpp::component::component` (called as
     Opt H KEY -> request_timeout | session_timeout | max_sessions | name | reconnect
 
 Every timer of every file goes through After/Cancel, so `destroy` cancels
-them all: after `destroy`, `after info` holds nothing of this package.
+them all: after `destroy`, `after info` holds nothing of this handle, and
+nothing of this package once a retired session's grace is over (above).
 
 What component.tcl calls on the other files, each only when the proc
 exists:
@@ -382,7 +411,10 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
    `<stream:error><not-authorized/>` and close. The session reports a stream
    error as a transport failure (a conflict as an auth one) and would redial
    for ever; the module recognises the refusal by its condition and stops
-   (see Events). The session's retry policy is unchanged.
+   (see Events). The session's retry policy is unchanged. A conflict is
+   retried three times first (an audit, 2026-10-07: Prosody refuses a
+   restarted component with conflict while it still holds the old stream,
+   and a daemon that stopped for good there would stay down).
 5. **Forms go out through `::tacky::forms::offer`** (serialize is the
    client's submit writer).
 6. **No snit, Tcl over the session.** A handle is a dict in one array, as the

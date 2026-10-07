@@ -5,7 +5,8 @@
 # stops the redials, `send` and its addressing, requests with their answers,
 # timeouts and the end of the stream, the handler table and its error rule,
 # the addressing check on inbound requests, messages and presences, the
-# reconnect, close, and destroy leaving no timer behind.
+# reconnect, close (and connect right after it), the conflict retried under
+# -backoff, and destroy closing politely and leaving no timer behind.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::component
@@ -101,6 +102,35 @@ proc cleanup {} {
     catch {tacky::xmpp::component destroy $::H}
     catch {peer destroy}
     set ::H ""
+    set ::tacky::xmpp::session::stream::DYING_MS $::DYING_MS
+}
+set ::DYING_MS $::tacky::xmpp::session::stream::DYING_MS
+
+# The scripts in `after info` that belong to the handle H or to its session
+# S, or to the package without naming another handle or session (an
+# earlier case's session still in its grace is that case's): H and S are
+# matched as whole words of the script taken as a list, so a timer whose
+# script ends with the session's name (`... Deliver $S`) is seen too.
+proc leftTimers {H S} {
+    set left {}
+    foreach a [after info] {
+        set script [lindex [after info $a] 0]
+        if {[catch {llength $script}]} { lappend left $script; continue }
+        if {[lsearch -exact $script $H] >= 0 || [lsearch -exact $script $S] >= 0} {
+            lappend left $script
+        } elseif {[string match *::tacky::xmpp::* $script]
+                && [lsearch -regexp $script {^tacky(component|session)[0-9]+$}] < 0} {
+            lappend left $script
+        }
+    }
+    return $left
+}
+
+# Turn the event loop until the peer has seen N footers, or MS ms went by.
+proc footers {n {ms 2000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {[peer footers] < $n && [clock milliseconds] < $end} { settle 20 }
+    return [peer footers]
 }
 
 # The next stanza the peer received from the component.
@@ -288,6 +318,65 @@ test component-close-says-disconnected-and-stays-down {close is a polite close: 
     settle 300
     list [dict get $d reason] [seen] [peer wait connected 0] [dict get [tacky::xmpp::component status $::H] state]
 } -result {{closed by the host} disconnected {} disconnected}
+
+test component-close-then-connect-at-once-dials-again {a connect in the same call stack as the close of a ready stream dials again (the close is not waited for), and the component is ready once more} {*}$common -body {
+    up
+    tacky::xmpp::component close $::H
+    tacky::xmpp::component connect $::H
+    set r [next ready]
+    list [expr {$r ne ""}] [expr {[peer wait connected 0] ne ""}] [dict get [tacky::xmpp::component status $::H] state]
+} -result {1 1 connected}
+
+test component-close-twice-says-disconnected-once {a second close right after the first adds no second disconnected} {*}$common -body {
+    up
+    tacky::xmpp::component close $::H
+    tacky::xmpp::component close $::H
+    settle 200
+    set types [lmap ev [lrange $::events $::cursor end] {dict get $ev type}]
+    list [llength [lsearch -all $types disconnected]] [llength [lsearch -all $types state]]
+} -result {1 1}
+
+test component-a-conflict-at-the-handshake-is-retried-under-the-backoff {a server still holding the component's old stream refuses the handshake with conflict: error fatal 0 with the backoff's wait, then waiting, a redial, and ready once the server lets go} {*}$common -body {
+    mk
+    peer configure -refuse-handshake-with conflict
+    tacky::xmpp::component connect $::H
+    set e [next error]
+    peer configure -refuse-handshake-with ""
+    set r [next ready]
+    list [dict get $e fatal] [dict get $e condition] [dict get $e retry_in_ms] [expr {$r ne ""}] [seen 0]
+} -result {0 conflict 50 1 {connecting error waiting connecting connected ready}}
+
+test component-a-conflict-ending-a-ready-stream-is-retried {a conflict stream error on a ready stream is error fatal 0, and the component is ready again} {*}$common -body {
+    up
+    peer send-xml "<stream:error><conflict xmlns='urn:ietf:params:xml:ns:xmpp-streams'/></stream:error></stream:stream>"
+    set e [next error]
+    set r [next ready]
+    list [dict get $e condition] [dict get $e fatal] [expr {$r ne ""}]
+} -result {conflict 0 1}
+
+test component-conflict-three-times-in-a-row-is-fatal {three conflicts in a row are retried; the fourth is error fatal 1, then disconnected, and nothing dials after} {*}$common -body {
+    mk
+    peer configure -refuse-handshake-with conflict
+    tacky::xmpp::component connect $::H
+    set d [next disconnected 5000]
+    settle 300
+    set fatals {}
+    foreach ev $::events {
+        if {[dict get $ev type] eq "error"} { lappend fatals [dict get $ev fatal] }
+    }
+    list $fatals [llength [lsearch -all -index 0 [peer events] connected]] [dict get $d condition] \
+        [dict get [tacky::xmpp::component status $::H] state]
+} -result {{0 0 0 1} 4 conflict disconnected}
+
+test component-close-stops-a-conflict-retry {a close while a conflict's redial waits cancels it: nothing dials again} {*}$common -body {
+    mk -backoff {200}
+    peer configure -refuse-handshake-with conflict
+    tacky::xmpp::component connect $::H
+    next error
+    tacky::xmpp::component close $::H
+    settle 500
+    list [llength [lsearch -all -index 0 [peer events] connected]] [dict get [tacky::xmpp::component status $::H] state]
+} -result {1 disconnected}
 
 test component-pings-the-server-domain-when-idle {an idle component stream is probed with an XEP-0199 ping from its domain to the server domain} {*}$common -body {
     up -ping-interval 200
@@ -529,7 +618,15 @@ test component-a-message-handler-takes-messages-instead {with a message handler 
 
 # -- destroy ---------------------------------------------------------------------------------
 
-test component-destroy-leaves-no-timer {destroy with a request pending and events queued cancels every timer the component and its session made, and the handle is gone} {*}$common -body {
+test component-destroy-of-a-ready-component-ends-its-stream-politely {destroy of a ready component writes the stream's footer before the socket goes, and the handle is gone at once} {*}$common -body {
+    up
+    set H $::H
+    tacky::xmpp::component destroy $::H
+    list [footers 1] [catch {tacky::xmpp::component status $H}]
+} -result {1 1}
+
+test component-destroy-leaves-no-timer {destroy with a request pending and events queued leaves no timer naming the handle, and once the session's grace for the polite close is over, none of the package or its session either, and the session is gone} {*}$common -body {
+    set ::tacky::xmpp::session::stream::DYING_MS 200
     up
     set ::answers {}
     tacky::xmpp::component request $::H [j iq -type get -id z1 -to u@example.test { j q -ns urn:x }] -command answered -timeout 60000
@@ -537,14 +634,16 @@ test component-destroy-leaves-no-timer {destroy with a request pending and event
     set H $::H
     set S [::tacky::xmpp::component::Get $H session]
     tacky::xmpp::component destroy $::H
-    set left {}
-    foreach a [after info] {
-        set script [lindex [after info $a] 0]
-        if {[string match *tackycomponent* $script] || [string match *::tacky::xmpp::component::* $script]
-            || [string match "*$S *" $script]} {
-            lappend left $script
-        }
-    }
-    list $left [catch {tacky::xmpp::component status $H} e] $e
-} -result {{} 1 {no such component: tackycomponent*}} -match glob
+    set atOnce [lsearch -all -inline -glob [leftTimers $H -] *$H*]
+    settle 400
+    list $atOnce [leftTimers $H $S] [info exists ::tacky::xmpp::session::State($S)] \
+        [catch {tacky::xmpp::component status $H} e] $e
+} -result {{} {} 0 1 {no such component: tackycomponent*}} -match glob
 
+test component-destroy-before-connect-leaves-no-timer-at-once {destroy of a component that never dialled drops its session at once, leaving nothing in after info} {*}$common -body {
+    mk
+    set H $::H
+    set S [::tacky::xmpp::component::Get $H session]
+    tacky::xmpp::component destroy $::H
+    list [leftTimers $H $S] [info exists ::tacky::xmpp::session::State($S)]
+} -result {{} 0}
