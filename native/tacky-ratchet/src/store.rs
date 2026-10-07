@@ -4,6 +4,8 @@
 //! The host persists what [`Store::to_bytes`] gives it after every change
 //! and never sees a secret otherwise; the bundle is what it publishes.
 
+use zeroize::Zeroizing;
+
 use crate::protobuf::{self, Value, Writer};
 use crate::{Error, Key, KeyPair, Legacy, Signature, wire, xeddsa};
 
@@ -124,8 +126,9 @@ impl Store {
     }
 
     /// The store as bytes for the host to keep: a protobuf of this
-    /// module's own field numbers, documented in the function.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// module's own field numbers, documented in the function. Every secret
+    /// of the device is in it, so it wipes itself when dropped.
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         // Only secrets are kept, never the public halves: each public key
         // is X25519 of its secret and is computed again on reading, so a
         // record cannot hold a pair that does not belong together.
@@ -143,10 +146,10 @@ impl Store {
         for prekey in &self.prekeys {
             let mut message = Writer::new();
             message.uint(1, prekey.id.into()).bytes(2, &prekey.pair.secret);
-            store.bytes(4, &message.finish());
+            store.bytes(4, &message.finish_secret());
         }
         store.uint(5, self.next_id.into());
-        store.finish()
+        store.finish_secret()
     }
 
     /// The inverse of [`Store::to_bytes`]; anything else is
@@ -195,10 +198,10 @@ impl SignedPreKey {
     }
 
     /// The nested message of fields 2 and 3 of [`Store::to_bytes`].
-    fn to_bytes(&self) -> Vec<u8> {
+    fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         let mut message = Writer::new();
         message.uint(1, self.id.into()).bytes(2, &self.pair.secret).bytes(3, &self.signature);
-        message.finish()
+        message.finish_secret()
     }
 
     fn from_bytes(message: &[u8]) -> Result<Self, Error> {
@@ -241,6 +244,15 @@ mod tests {
         store.rotate_signed_prekey().unwrap();
         store.take_prekey(50).unwrap();
         assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
+    }
+
+    /// The bytes hold every secret of the device, and wipe themselves.
+    #[test]
+    fn the_bytes_are_wiped_when_dropped() {
+        fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let store = Store::generate().unwrap();
+        wiped_on_drop(&store.to_bytes());
+        wiped_on_drop(&store.signed.to_bytes());
     }
 
     #[test]

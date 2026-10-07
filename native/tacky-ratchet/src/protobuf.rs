@@ -6,6 +6,8 @@
 //! whole encoding. Field numbers belong to the callers ([`crate::wire`],
 //! [`crate::store`], [`crate::session`]).
 
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
 use crate::Error;
 
 /// The wire types in a tag's low three bits that OMEMO writes.
@@ -13,6 +15,10 @@ const VARINT: u64 = 0;
 const LENGTH_DELIMITED: u64 = 2;
 
 /// A message being written, field by field, in the order of the calls.
+///
+/// Stores and sessions are written with it, secrets and all, so its buffer
+/// is wiped when it is dropped, and so is each smaller one it outgrows: a
+/// `Vec` left to grow on its own frees its old buffers as they were.
 #[derive(Debug, Default)]
 pub struct Writer(Vec<u8>);
 
@@ -33,25 +39,53 @@ impl Writer {
     pub fn bytes(&mut self, field: u32, data: &[u8]) -> &mut Self {
         self.varint(u64::from(field) << 3 | LENGTH_DELIMITED);
         self.varint(data.len() as u64);
+        self.reserve(data.len());
         self.0.extend_from_slice(data);
         self
     }
 
     /// The encoded message.
-    pub fn finish(self) -> Vec<u8> {
-        self.0
+    pub fn finish(mut self) -> Vec<u8> {
+        std::mem::take(&mut self.0)
+    }
+
+    /// The encoded message, for one that holds secrets: wiped when the
+    /// caller drops it.
+    pub fn finish_secret(self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(self.finish())
     }
 
     /// LEB128: seven bits a byte, least significant first, the high bit set
     /// on every byte but the last.
     fn varint(&mut self, mut value: u64) {
+        self.reserve(10);
         while value >= 0x80 {
             self.0.push(value as u8 | 0x80);
             value >>= 7;
         }
         self.0.push(value as u8);
     }
+
+    /// Room for `additional` bytes more, in a new buffer when the one there
+    /// is too small; the old one is wiped before it is freed.
+    fn reserve(&mut self, additional: usize) {
+        if self.0.capacity() - self.0.len() >= additional {
+            return;
+        }
+        let wanted = (self.0.len() + additional).max(self.0.capacity() * 2).max(64);
+        let mut bigger = Vec::with_capacity(wanted);
+        bigger.extend_from_slice(&self.0);
+        std::mem::replace(&mut self.0, bigger).zeroize();
+    }
 }
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for Writer {}
 
 /// One field read from a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +213,18 @@ mod tests {
         assert_eq!(bytes(&fields, 3), Ok(Some(&long[..])));
         assert_eq!(uint(&fields, 7), Ok(None));
         assert_eq!(bytes(&fields, 7), Ok(None));
+    }
+
+    /// What a store or a session is written with wipes what it held, and
+    /// its secret form hands over a buffer that wipes itself too.
+    #[test]
+    fn the_writer_wipes_its_buffers() {
+        fn wiped_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+        let mut writer = Writer::new();
+        writer.bytes(1, &[0xab; 300]);
+        wiped_on_drop(&writer);
+        let secret: Zeroizing<Vec<u8>> = writer.finish_secret();
+        assert_eq!(fields(&secret), Ok(vec![(1, Value::Bytes(&[0xab; 300]))]));
     }
 
     #[test]

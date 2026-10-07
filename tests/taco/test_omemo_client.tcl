@@ -410,6 +410,12 @@ foreach ::p $::taco::omemo::PROFILES {
             ::test::omemoclient::up
             ::test::omemoclient::romeoOffers $::p
             set me [c omemo device_id]
+            # The phone is on our list, as a device of ours is: a key
+            # exchange from a device no list names is not read.
+            srv put $::test::omemoclient::JBARE [::taco::omemo::devicesNode $::p] current \
+                [::taco::omemo::deviceListToNode $::p [list $me 777]]
+            c omemo FetchDevicelist $::test::omemoclient::JBARE $::p [list apply {args {}}]
+            ::test::omemoclient::settleClient
             set J2 [omemo_peer $::test::omemoclient::JBARE 777]
             $J2 set_device_list $::test::omemoclient::JBARE $::p [list 777 $me]
             $J2 set_device_list $::test::omemoclient::ROMEO $::p [list $::test::omemoclient::RDEV]

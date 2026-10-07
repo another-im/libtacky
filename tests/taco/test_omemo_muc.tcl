@@ -405,6 +405,21 @@ test omemo-muc-untrusted-member-fails-closed {a member whose every device is unt
         list [::t::say "secret"] [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
     } -result [list {} [list [list jid $::t::MERC reason no_usable_device]]]
 
+test omemo-muc-member-bundle-published-after-its-list-still-gets-the-send {a member's device whose bundle was not there when its list was read, and is published just after, is fetched again by the send that finds the member unreachable, and the send goes out to it} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::device $::t::MERC 21
+        ::t::publish $::t::ROMEO $::t::P {11}
+        srv put $::t::MERC [::taco::omemo::devicesNode $::t::P] current \
+            [::taco::omemo::deviceListToNode $::t::P {21}]
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member $::t::MERC admin]
+        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        ::t::publish $::t::MERC $::t::P {21}
+        set s [::t::say "late keys"]
+        ::t::learnJuliet $::t::H($::t::MERC,21) $::t::P
+        list [::t::readAs $::t::H($::t::MERC,21) $s] [::t::events <MembersUnreachable>]
+    } -result {{{late keys}} {}}
+
 test omemo-muc-refused-member-list-uses-the-occupants {a room that will not show its affiliation lists is encrypted to the members it shows in it} \
     {*}$::t::common -body {
         ::t::up
@@ -497,6 +512,18 @@ test omemo-muc-unknown-real-jid-is-not-decrypted {a message from an occupant who
     } -result [list {[OMEMO] Could not decrypt message: the room did not say who sent it} \
         unknown_sender $::t::ROOM/ghost $::t::ROOM]
 
+test omemo-muc-two-elements-of-one-namespace-leave-a-placeholder {a room message carrying two <encrypted/> of one namespace is refused unread, and the room gets the malformed placeholder and a <DecryptFailed> rather than nothing} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
+        set one [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "one" $::t::P]
+        set two [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "two" $::t::P]
+        dict lappend one children [lindex [xsearch $two encrypted] 0]
+        c conn feed $one
+        ::t::settle
+        list [::t::bodies] [lmap e [::t::events <DecryptFailed>] { dict get $e -reason }]
+    } -result {{{[OMEMO] Could not read message payload}} malformed}
+
 test omemo-muc-occupant-id-mismatch-is-not-decrypted {a message under a nick whose presence carried another occupant-id is not read as that occupant's} \
     {*}$::t::common -body {
         ::t::privateRoom legacy
@@ -530,6 +557,11 @@ test omemo-muc-our-other-device-is-read {a message our other device wrote to the
     {*}$::t::common -body {
         ::t::privateRoom $::t::P
         set h [::t::device $::t::JBARE 77]
+        # On our list, as a device of ours is.
+        srv put $::t::JBARE [::taco::omemo::devicesNode $::t::P] current \
+            [::taco::omemo::deviceListToNode $::t::P [list [c omemo device_id] 77]]
+        c omemo FetchDevicelist $::t::JBARE $::t::P [list apply {args {}}]
+        ::t::settle
         ::t::learnJuliet $h $::t::P
         c conn feed [::t::presence juliet-phone $::t::JBARE/phone owner occ-juliet]
         c conn feed [::t::groupchat $h $::t::JBARE juliet-phone occ-juliet "from my phone" $::t::P]
@@ -596,6 +628,11 @@ unset ::p
 test omemo-muc-legacy-from-a-v2-device-in-a-mixed-room {where a member speaks only 0.3, the room is written in 0.3 by everyone and a v2 device's 0.3 message is read} \
     {*}$::t::common -body {
         ::t::privateRoom v2 legacy
+        # The device writing 0.3 is on Romeo's 0.3 list too: a key exchange
+        # from a device no list names is not read.
+        ::t::publish $::t::ROMEO legacy {11}
+        c omemo FetchDevicelist $::t::ROMEO legacy [list apply {args {}}]
+        ::t::settle
         ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
         c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "for everyone" legacy]
         ::t::settle

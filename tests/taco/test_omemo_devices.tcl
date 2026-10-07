@@ -1035,6 +1035,48 @@ test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard f
             [::test::omdev::listPublishes legacy] [::test::omdev::listPublishes v2]
     } -result {1 1 1 0}
 
+# A connect at which our bundle has to go out again (the server lost it) and
+# our list does not name this device: the list waits for the bundle
+# (ListHeld), and so does any other publish of it. $bundleHeld leaves the
+# bundle's publish unanswered until the test lets it go.
+proc ::test::omdev::reconnectWithBundleGoingOut {listed} {
+    variable JBARE
+    set dev [c omemo device_id]
+    srv drop $JBARE [::taco::omemo::bundlesNode legacy $dev]
+    srv put $JBARE [dnode legacy] current [listNode legacy $listed]
+    srv hold [::taco::omemo::bundlesNode legacy $dev]
+    c disconnect
+    up
+}
+
+test omemo-own-device-prune-waits-for-our-bundle {a prune of our list that falls while this device's bundle is still going out waits for it, as the list that adds this device does, and then goes out with this device on it and the pruned one off} \
+    {*}$idle -body {
+        ::test::omdev::up
+        set dev [c omemo device_id]
+        ::test::omdev::ownDevice 777
+        ::test::omdev::ownLists {777}
+        ::test::omdev::reconnectAndWait
+        c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
+        c omemo decryptForwarded [::test::omdev::ownSends 777 old] \
+            [expr {[::test::omdev::daysAgo 100] * 1000000}]
+        ::test::omdev::reconnectWithBundleGoingOut {777}
+        set held [::test::omdev::served $::test::omdev::JBARE legacy]
+        srv unhold [::taco::omemo::bundlesNode legacy $dev]
+        ::test::omdev::settle
+        list $held [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [list $dev]}]
+    } -result {777 1}
+
+test omemo-own-device-retired-is-not-put-back-by-the-held-list {a device retired while its bundle is still going out stays off our list when the bundle is published: the list held for it does not put it back} \
+    {*}$idle -body {
+        ::test::omdev::up
+        set dev [c omemo device_id]
+        ::test::omdev::reconnectWithBundleGoingOut {777}
+        c omemo retireDevice
+        srv unhold [::taco::omemo::bundlesNode legacy $dev]
+        ::test::omdev::settle
+        ::test::omdev::served $::test::omdev::JBARE legacy
+    } -result {777}
+
 # This device back after a long time offline: what our other devices did
 # meanwhile was not seen here, so the time away does not count towards their
 # idleness, and a device first watched before it is not pruned at the first

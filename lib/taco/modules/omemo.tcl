@@ -23,7 +23,8 @@
 #   tacky omemo own_fingerprint -acc $jid                    -> hex or {}
 #   tacky omemo device_list      -acc $jid -jid $j            -> list of dev ids
 #   tacky omemo trust           -acc $jid -jid $j -device $d -state $s
-#   tacky omemo accept_identity -acc $jid -jid $j -device $d -> accept a changed key
+#   tacky omemo accept_identity -acc $jid -jid $j -device $d ?-fingerprint F?
+#                     -> accept a changed key, the one shown (F) if given
 #   tacky omemo reset_sessions  -acc $jid -jid $j            -> devices re-keyed
 #   tacky omemo trust_list      -acc $jid -jid $j            -> list of OmemoTrust
 #   tacky omemo blind_trust     -acc $jid                    -> 0|1 (BTBV)
@@ -104,8 +105,9 @@
 #                             proven {legacy} first_seen S last_active S},
 #                             K the identity key pinned at first sight (hex,
 #                             which is also its fingerprint), T undecided,
-#                             trusted, untrusted or compromised, K2 the key a
-#                             compromised device now claims
+#                             trusted, untrusted or compromised, K2 the key
+#                             the device now claims when it changed ("" when
+#                             it did not), until accept_identity pins it
 # A backup carries the device/ rows alone (backup.tcl): a restored install
 # is a new device that keeps what the user decided about others. Blind trust
 # and the per-chat switches are settings (omemo.blind_trust,
@@ -114,12 +116,28 @@
 # they are what the server said this connection.
 #
 # Security invariants:
-#   1. A changed identity key sticks as `compromised` until the user accepts it
-#      (accept_identity); nothing here clears it on its own.
+#   1. A pinned key is replaced only by the user (accept_identity, with the
+#      fingerprint they were shown). A changed key -- in a key exchange from
+#      whoever can send from the peer's JID, or in a bundle its server
+#      serves -- is recorded beside the pin (new_key, <FingerprintChanged>)
+#      and its messages are not read. An undecided device becomes
+#      `compromised` until then, and nothing here clears that on its own; a
+#      trusted or untrusted one keeps what the user decided, still pinned to
+#      its old key (KeyChanged).
 #   2. encrypt never falls back to cleartext: it returns an <encrypted/> node
 #      or raises. taco_message surfaces the error as a send failure.
 #   3. A key is pinned only once its signature (a bundle) or the ratchet (a
 #      message) vouched for it, so a forged first sighting chooses nothing.
+#   4. A device id is the sender's to choose: a key exchange makes a device
+#      known only when the sender's list names it (or, read before the list,
+#      provisionally, until the list comes), and only a listed device is
+#      healed (Unwrap, Heal).
+#
+# Blind trust follows the server's device list: what is encrypted to under
+# it is every undecided device the peer's list names, as the peer's server
+# serves the list. A device the server adds, with a bundle of its own, is
+# encrypted to until the user verifies a device of that peer (see "The
+# account" below).
 
 # A build without the ratchet still loads this module: its methods sit on the
 # message path whether or not anything is encrypted (extension_present).
@@ -131,7 +149,10 @@ package require tackycrypto
 # whose key and IV travel in an aesgcm:// URL or a JET key transport. A
 # 32-byte key is AES-256, a 16-byte one (JET's aes-128-gcm-nopadding)
 # AES-128; the IV is 12 bytes, or the 16 older XEP-0454 senders used. The
-# tag follows the ciphertext.
+# tag follows the ciphertext. media_encrypt draws its own key and IV;
+# media_encrypt_with seals under the caller's, and a key and IV used twice
+# give GCM's authentication away, so a fresh pair per file is the caller's
+# duty (keyTransport draws one per transfer).
 namespace eval ::tacky::omemo {
     proc random {n} { tackycrypto::random $n }
     proc sha256 {bytes} { tackycrypto::digest sha-256 $bytes }
@@ -169,6 +190,7 @@ namespace eval ::taco::omemo {
         payload    {[OMEMO] Could not decrypt message}
         malformed  {[OMEMO] Could not read message payload}
         untrusted  {[OMEMO] Sender's identity key changed - possible MITM}
+        unlisted   {[OMEMO] Message from a device the sender does not list}
         unknown_sender {[OMEMO] Could not decrypt message: the room did not say who sent it}
     }
     # The module name of the group-chat rows (RoomMemory).
@@ -242,6 +264,12 @@ namespace eval ::taco::omemo {
     # Minimum interval between heals of one peer device. Kept across
     # reconnects (HealAt), so two confused clients cannot re-key in a loop.
     variable HEAL_WINDOW_MS 60000
+    # How many devices may be inside their heal window at once (Heal).
+    variable HEAL_MAX 512
+    # How many devices of one JID a key exchange may make known while that
+    # JID's device list is not (Unwrap's provisional devices): the list, once
+    # read, forgets those it does not name.
+    variable PROVISIONAL_MAX 8
 
     # Whether there is a real ratchet behind `tackyomemo`.
     #
@@ -401,16 +429,21 @@ namespace eval ::taco::omemo {
 
     # Ids out of an already-located <list/> or <devices/>. One unusable id does
     # not condemn the rest: dropping the whole list would make every other
-    # device of that peer unreachable.
+    # device of that peer unreachable. An id listed twice is one device, kept
+    # once, so nothing is wrapped for it twice.
     proc deviceListFromNode {node {skippedVar ""} {labelsVar ""}} {
         if {$skippedVar ne ""} { upvar 1 $skippedVar skipped }
         if {$labelsVar ne ""} { upvar 1 $labelsVar labels }
         set skipped [list]
         set labels [dict create]
         set ids [list]
+        set seen [dict create]
         foreach d [xsearch $node device] {
             set id [xsearch $d -get @id]
             if {[string is entier -strict $id] && $id > 0 && $id <= 0x7fffffff} {
+                set id [expr {$id + 0}]
+                if {[dict exists $seen $id]} continue
+                dict set seen $id 1
                 lappend ids $id
                 # XEP-0384 0.9: a label counts only with its labelsig (the
                 # signature is checked later, against the device's identity
@@ -902,8 +935,15 @@ snit::type taco_omemo {
     # A trust the user chose for a device whose key was not in yet (trust):
     # {jid device} -> the state, applied once its bundle lands.
     variable PendingTrust {}
+    # jid -> device -> 1: the devices a key exchange made known while the
+    # JID's device list was not (Unwrap), until the list comes
+    # (SettleProvisional). Kept across reconnects, as the rows are.
+    variable Provisional {}
     variable OwnPruned {}
     variable OwnPruneToken ""
+    # Whether this device took itself off our lists (retireDevice), until
+    # the next <Ready>.
+    variable Retired 0
     # Profile -> held while our bundle under it is being checked and
     # published at a connect (PublishBundle with holdList), and our list
     # under it waits until then: published first, the list had peers fetch
@@ -1151,10 +1191,18 @@ snit::type taco_omemo {
     # Rotate the signed pre-key once it is SPK_ROTATE_SECONDS old, and bring
     # the one-time pre-keys back to the ratchet's hundred: at each connect,
     # before our bundle is checked against the server's, so what goes out is
-    # current.
+    # current. A stamp ahead of the clock (the clock set back since, or
+    # running ahead when it was taken) would hold rotation until the clock
+    # caught up, for as long as the step: the key's age is counted from now
+    # instead, so it rotates SPK_ROTATE_SECONDS later at the latest.
     method Maintain {} {
         set now [clock seconds]
         set changed 0
+        if {$Rotated > $now} {
+            jlog inform "OMEMO signed pre-key stamp is ahead of the clock; its age counts from now"
+            set Rotated $now
+            set changed 1
+        }
         if {$now - $Rotated >= $::taco::omemo::SPK_ROTATE_SECONDS} {
             tacky::ratchet store rotate_signed_prekey $Keys
             set Rotated $now
@@ -1171,6 +1219,7 @@ snit::type taco_omemo {
     method OnReady {args} {
         if {$Connected} { $self OnDisconnect }
         set Connected 1
+        set Retired 0
         set accountJid [jid bare [$client cget -jid]]
         $self NoteWatching
         if {![$self LoadAccount]} {
@@ -1507,9 +1556,10 @@ snit::type taco_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
+        if {$p eq "legacy"} { $self SettleProvisional $jid $devices }
 
         if {$jid eq $accountJid} {
-            if {$Device ni $devices} {
+            if {$Device ni $devices && !$Retired} {
                 if {[dict exists $ListHeld $p]} {
                     # Our bundle is not published yet: ReleaseOwnList does it.
                     dict set ListHeld $p 1
@@ -1542,6 +1592,24 @@ snit::type taco_omemo {
         $self WakeRoomsOf $jid
     }
 
+    # The list of $jid is in: the devices a key exchange made known before it
+    # (Unwrap's provisional ones) that it does not name are forgotten, as
+    # long as the user has not decided about them; those it names are
+    # devices like any other now.
+    method SettleProvisional {jid devices} {
+        if {![dict exists $Provisional $jid]} return
+        set gone 0
+        foreach dev [dict keys [dict get $Provisional $jid]] {
+            if {$dev in $devices || [$self trustOf $jid $dev] ni {"" undecided}} continue
+            jlog inform "OMEMO $jid/$dev: its key exchange came before a device list that\
+                does not name it; forgotten"
+            $self ForgetDevice $jid $dev
+            set gone 1
+        }
+        dict unset Provisional $jid
+        if {$gone} { $self EmitTrustList $jid }
+    }
+
     # Fetch the bundle of every listed device we cannot yet talk to, so the
     # trust UI has fingerprints before any message, and encrypt finds the
     # bundle cached instead of holding the send for a round trip per device.
@@ -1564,8 +1632,14 @@ snit::type taco_omemo {
     # fetches. The bundles themselves are left: an orphaned bundle costs a
     # peer nothing once the list no longer names it. Nothing happens before
     # the lists have been seen, since there is nothing to take the id out of.
+    #
+    # Retired, the device stays off: a list held for our bundle (ListHeld)
+    # goes out without it (ReleaseOwnList), and our list's +notify without
+    # it is not answered by putting it back (ApplyDevicelist), until the
+    # next <Ready>.
     method retireDevice {} {
         if {$Keys eq "" || $accountJid eq ""} return
+        set Retired 1
         set own $Device
         foreach p $::taco::omemo::PROFILES {
             set key [list $accountJid $p]
@@ -1814,16 +1888,19 @@ snit::type taco_omemo {
 
     # Our bundle under $p is published (or will not be): the list held for
     # it goes out now if one was waiting, built from the list as it stands
-    # then, so a +notify applied meanwhile is in it.
+    # then, so a +notify applied meanwhile is in it, with this connection's
+    # prunes left out (FlushOwnPrunes) and this device on it unless it was
+    # retired (retireDevice).
     method ReleaseOwnList {p} {
         if {![dict exists $ListHeld $p]} return
         set waiting [dict get $ListHeld $p]
         dict unset ListHeld $p
         if {!$waiting || $Keys eq ""} return
         set devices [dict getdef $Lists [list $accountJid $p] {}]
-        if {$Device ni $devices} {
-            $self PublishDevicelist $p [linsert $devices end $Device]
-        }
+        set pruned [dict getdef $OwnPruned $p {}]
+        set out [lmap d $devices { if {$d in $pruned} continue; set d }]
+        if {!$Retired && $Device ni $out} { lappend out $Device }
+        if {$out ne $devices} { $self PublishDevicelist $p $out }
     }
 
     # One republish per burst: a run of inbound pre-key messages would
@@ -1947,6 +2024,7 @@ snit::type taco_omemo {
                 set unavailable 1
             } else {
                 set before [$self Fingerprint $jid $dev]
+                set rowBefore [$self Row $jid $dev]
                 set skipped [list]
                 if {[catch {
                     set parsed [::taco::omemo::bundleFromNode $bnode $p skipped]
@@ -1960,8 +2038,9 @@ snit::type taco_omemo {
                 } err opts]} {
                     set ec [dict get $opts -errorcode]
                     if {$ec eq {TACO_OMEMO UNTRUSTED}} {
-                        jlog warn "OMEMO $jid/$dev: identity key changed; device compromised"
-                        $self OnIdentityChanged $jid $dev
+                        jlog warn "OMEMO $jid/$dev: its bundle carries another identity key\
+                            than the one pinned; refused"
+                        if {[$self Row $jid $dev] ne $rowBefore} { $self OnIdentityChanged $jid $dev }
                     } elseif {[lrange $ec 0 1] eq {TACO_OMEMO EMPTY_BUNDLE}} {
                         # Nothing on our side to fix: that device published a
                         # bundle it never filled in. Skipping it is the whole
@@ -2159,6 +2238,13 @@ snit::type taco_omemo {
         dict for {p pruned} $OwnPruned {
             set key [list $accountJid $p]
             if {![dict exists $Lists $key]} continue
+            # Our bundle under $p still going out: the prune waits for it,
+            # as a list that adds this device does, and ReleaseOwnList puts
+            # it out.
+            if {[dict exists $ListHeld $p]} {
+                dict set ListHeld $p 1
+                continue
+            }
             set devices [lmap d [dict get $Lists $key] {
                 if {$d in $pruned} continue
                 set d
@@ -2167,7 +2253,7 @@ snit::type taco_omemo {
             # The server's list may not have this device yet (its republish
             # is in flight): what goes out has it, as that republish's has.
             set own $Device
-            if {$own ni $devices} { lappend devices $own }
+            if {$own ni $devices && !$Retired} { lappend devices $own }
             $self PublishDevicelist $p $devices
         }
     }
@@ -2332,6 +2418,13 @@ snit::type taco_omemo {
     # decides, and an undecided one is encrypted to while blind trust is on
     # and no device of that peer has been verified; a key that changes makes
     # the device compromised until the user accepts the new one.
+    #
+    # Blind trust follows the server's device list: what it encrypts to is
+    # every undecided device the peer's list names, and the list is what the
+    # peer's server serves. A server (or whoever runs it) that adds a device
+    # of its own to the list, with a bundle of its own, is encrypted to under
+    # blind trust until the user verifies a device of that peer; that is the
+    # bargain BTBV makes, and verifying one device is what ends it.
 
     # What we know of a device (its row, see the header; "" for nothing),
     # and a change of it, written through.
@@ -2473,9 +2566,11 @@ snit::type taco_omemo {
     #                           is recorded, so a forged first bundle cannot
     #                           choose the pin
     #   {TACO_OMEMO UNTRUSTED}  the key is not the one pinned for the device,
-    #                           which is now compromised (sticky: a peer cannot
-    #                           clear the warning by publishing again), or the
-    #                           device already was
+    #                           and is recorded as its new key (KeyChanged:
+    #                           an undecided device is now compromised, a
+    #                           trusted or untrusted one keeps the user's
+    #                           decision), or the device already was
+    #                           compromised
     method SetBundle {jid dev bundle} {
         set p [dict get $bundle profile]
         set ik [::taco::omemo::raw [dict get $bundle identity_key]]
@@ -2488,7 +2583,7 @@ snit::type taco_omemo {
         set key [binary encode hex $ik]
         set row [$self Row $jid $dev]
         if {$row ne "" && [dict get $row key] ne $key} {
-            $self PutRow $jid $dev [dict replace $row trust compromised new_key $key]
+            $self KeyChanged $jid $dev $key
             return -code error -errorcode {TACO_OMEMO UNTRUSTED} "the identity key changed"
         }
         if {[dict getdef $row trust ""] eq "compromised"} {
@@ -2618,12 +2713,14 @@ snit::type taco_omemo {
     #   status              ok, not_for_us (no key for this device; or ours,
     #                       which nothing here reads back), untrusted (the
     #                       device is untrusted, compromised, or its key just
-    #                       changed: trust_changed), duplicate (read before),
+    #                       changed: key_changed), duplicate (read before),
     #                       no_session, crypto (both: heal), payload (the key
     #                       opened, the payload did not: altered on the way,
-    #                       the session is fine)
+    #                       the session is fine), unlisted (a key exchange from
+    #                       a device the sender does not list, not read)
     #   sender_device sender_fingerprint sender_trust
     #   trust_changed       its row was made or changed what trust_list shows
+    #   key_changed         it came under another key than the one pinned
     #   is_key_transport    no payload; `key` the material it carried
     #   plaintext           the payload's bytes
     #   session_established a key exchange built the session
@@ -2638,8 +2735,8 @@ snit::type taco_omemo {
             error "sender device $dev is no device id"
         }
         set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
-            trust_changed 0 is_key_transport 0 plaintext "" key "" session_established 0 \
-            bundle_changed 0 heartbeat_due 0 ack_due 0]
+            trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
+            session_established 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
         set mine ""
         foreach k [dict get $enc keys] {
             if {[dict get $k device] == $Device && [dict get $k jid] in [list "" $accountJid]} {
@@ -2659,6 +2756,23 @@ snit::type taco_omemo {
         set kex [dict get $mine kex]
         set sess [$self Session $jid $dev]
         if {$sess eq "" && !$kex} { return [dict set d status no_session] }
+        # A key exchange from a device we have neither a row nor a session
+        # for makes both, under an id the sender chose: only a device the
+        # sender's list names may. While that list is unknown (a message
+        # read before it, the archive's above all) the device is provisional,
+        # PROVISIONAL_MAX of them per JID, and the list forgets those it does
+        # not name when it comes (ApplyDevicelist).
+        set provisional 0
+        if {$kex && $sess eq "" && $row eq ""} {
+            set listKey [list $jid legacy]
+            if {[dict exists $Lists $listKey]} {
+                if {$dev ni [dict get $Lists $listKey]} { return [dict set d status unlisted] }
+            } elseif {[dict size [dict getdef $Provisional $jid {}]] >= $::taco::omemo::PROVISIONAL_MAX} {
+                return [dict set d status unlisted]
+            } else {
+                set provisional 1
+            }
+        }
         # A key exchange may start the session over and spends a pre-key, and
         # the key it claims is checked against the pin only once the ratchet
         # has read it: what it moves is kept aside until then.
@@ -2685,14 +2799,14 @@ snit::type taco_omemo {
         set key [binary encode hex [tacky::ratchet session remote_identity $sess]]
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
-            # the device is compromised until the user accepts the new key.
+            # the key is recorded, never pinned (KeyChanged).
             lassign $kept storeBytes sessBytes
             tacky::ratchet store free $Keys
             set Keys [tacky::ratchet store from_bytes $storeBytes]
             $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::ratchet session from_bytes $sessBytes]}]
-            $self PutRow $jid $dev [dict replace $row trust compromised new_key $key]
-            return [dict replace $d status untrusted sender_trust compromised trust_changed 1 \
-                sender_fingerprint $key]
+            set changed [$self KeyChanged $jid $dev $key]
+            return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
+                trust_changed $changed key_changed $changed sender_fingerprint $key]
         }
         if {$row eq ""} {
             set row [dict create key $key trust undecided new_key "" proven legacy first_seen 0 last_active 0]
@@ -2735,6 +2849,10 @@ snit::type taco_omemo {
             lappend saves [list device $jid $dev]
         }
         $self Save {*}$saves
+        if {$provisional} {
+            dict set Provisional $jid $dev 1
+            $self FetchDevicelist $jid legacy [list apply {args {}}]
+        }
         return $d
     }
 
@@ -2786,12 +2904,36 @@ snit::type taco_omemo {
         return ok
     }
 
-    # A device was flipped to compromised: surface it. The state is sticky
-    # until accept_identity.
+    # A device of $jid claims $key, which is not the one pinned for it.
+    # The key is never pinned here: it is recorded as the device's new_key,
+    # for the user to accept (accept_identity), and the trust is what the
+    # user decided -- an undecided device, which blind trust alone was
+    # encrypting to, becomes compromised; a trusted or untrusted one keeps
+    # the user's choice, still pinned to its old key, so whoever can send
+    # from the peer's JID or serve its bundle cannot undo that choice with a
+    # key of their own. Whether the row changed.
+    method KeyChanged {jid dev key} {
+        set row [$self Row $jid $dev]
+        set trust [dict get $row trust]
+        if {$trust eq "undecided"} { set trust compromised }
+        set new [dict replace $row trust $trust new_key $key]
+        if {$new eq $row} { return 0 }
+        jlog warn "OMEMO $jid/$dev: identity key changed; [expr {$trust eq [dict get $row trust]
+            ? "still $trust, the new key recorded" : "now $trust"}]"
+        $self PutRow $jid $dev $new
+        return 1
+    }
+
+    # A device's key changed (KeyChanged): surface it. <FingerprintChanged>
+    # carries the key it now claims; <TrustChanged> is told when it made the
+    # device compromised, which is sticky until accept_identity.
     method OnIdentityChanged {jid dev} {
+        set row [$self Row $jid $dev]
         $client emit omemo <FingerprintChanged> -jid $jid -device $dev \
-            -fingerprint [dict getdef [$self Row $jid $dev] new_key ""]
-        $client emit omemo <TrustChanged> -jid $jid -device $dev -state compromised
+            -fingerprint [dict getdef $row new_key ""]
+        if {[dict getdef $row trust ""] eq "compromised"} {
+            $client emit omemo <TrustChanged> -jid $jid -device $dev -state compromised
+        }
         $self EmitTrustList $jid
     }
 
@@ -3272,7 +3414,9 @@ snit::type taco_omemo {
     }
 
     # Result shapes of DoDecrypt, as {kind body fingerprint profile device reason}:
-    #   {}                       malformed wire; silent drop
+    #   {}                       malformed wire (or two elements of one
+    #                            namespace): the chat gets the `malformed`
+    #                            placeholder (Malformed), not silence
     #   plaintext                a body to render
     #   decrypt_error            a user-facing placeholder body; `reason` is
     #                            its DECRYPT_FAILED word
@@ -3280,8 +3424,8 @@ snit::type taco_omemo {
     method DispatchDecrypt {stanza encNode peerJid} {
         set result [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza]]
         if {$result eq ""} {
-            jlog warn "OMEMO drop: malformed <encrypted/>" -stanza $stanza
-            return
+            jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
+            set result [Malformed $encNode]
         }
         lassign $result kind body fp p dev reason
         if {$kind in {keytransport duplicate dropped}} {
@@ -3299,6 +3443,15 @@ snit::type taco_omemo {
     proc Failed {reason fp p dev} {
         return [list decrypt_error [dict get $::taco::omemo::DECRYPT_FAILED $reason] \
             $fp $p $dev $reason]
+    }
+
+    # The decrypt_error a live message gets for an <encrypted/> DoDecrypt
+    # refused unread: a message the sender meant us to see is not to vanish
+    # with a log line. Its sid when it is a device id, else 0.
+    proc Malformed {encNode} {
+        set sid [xsearch $encNode header -get @sid]
+        if {![string is entier -strict $sid] || $sid <= 0 || $sid > 0x7fffffff} { set sid 0 }
+        return [Failed malformed "" [::taco::omemo::profileOf $encNode] $sid]
     }
 
     # One <encrypted/> through Unwrap, with every side effect: trust events
@@ -3335,12 +3488,10 @@ snit::type taco_omemo {
         # For openKeyTransport, which needs Unwrap's word on a payload-less
         # element the outcome table below folds into one kind.
         set KtStatus $status
-        if {[dict get $d trust_changed]} {
-            if {[dict get $d sender_trust] eq "compromised"} {
-                $self OnIdentityChanged $peerJid $dev
-            } else {
-                $self EmitTrustList $peerJid
-            }
+        if {[dict get $d key_changed]} {
+            $self OnIdentityChanged $peerJid $dev
+        } elseif {[dict get $d trust_changed]} {
+            $self EmitTrustList $peerJid
         }
         if {$isMam} { set mamHadOmemo 1 }
         jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}]"
@@ -3387,6 +3538,14 @@ snit::type taco_omemo {
             }
             duplicate {
                 return [list duplicate "" $fp $p $dev ""]
+            }
+            unlisted {
+                # Asked for again, so a device that has only just listed
+                # itself is read from its next message on (it repeats the
+                # key exchange until it is answered).
+                $self FetchDevicelist $peerJid $p [list apply {args {}}]
+                if {!$hasPayload} { return [list keytransport "" $fp $p $dev ""] }
+                return [Failed unlisted $fp $p $dev]
             }
             payload {
                 # The key opened and the ratchet moved on; only the payload
@@ -3919,8 +4078,8 @@ snit::type taco_omemo {
         set room [::taco::omemo::roomOf $room]
         set r [$self RoomDecrypt $room $stanza $encNode 0 [$self SentAt ${room}?join $stanza]]
         if {$r eq ""} {
-            jlog warn "OMEMO drop: malformed <encrypted/> in $room" -stanza $stanza
-            return ""
+            jlog warn "OMEMO: malformed <encrypted/> in $room; a placeholder in its place" -stanza $stanza
+            set r [list {*}[Malformed $encNode] ""]
         }
         lassign $r kind body fp p dev reason sender
         switch -- $kind {
@@ -4030,7 +4189,18 @@ snit::type taco_omemo {
                     return $r
                 }
             }
-            foreach m [dict get $r unreached] { dict set left $m no_usable_device }
+            # As for a chat (EncryptWith): a member reached by no device,
+            # perhaps only because one had not published its bundle when we
+            # asked, is asked once more before the send fails.
+            set wait 0
+            foreach m [dict get $r unreached] {
+                if {[$self RefetchForSend $m legacy]} { set wait 1 }
+                dict set left $m no_usable_device
+            }
+            if {$wait} {
+                return -code error -errorcode TACO_OMEMO_NOT_READY \
+                    "fetching keys for $room's members again"
+            }
         }
         $self RoomLeftOut $room $left
         return -code error -errorcode {TACO_OMEMO_TERMINAL MEMBERS} \
@@ -4104,17 +4274,52 @@ snit::type taco_omemo {
     # share. Rate-limited per device and profile (HEAL_WINDOW_MS), so two
     # confused clients cannot re-key in a loop; `force` is the user's reset
     # (reset_sessions), which goes past the window.
+    #
+    # Only a device the peer lists is healed, its list read first when it is
+    # not known: the sid is the sender's to choose, and each heal fetches a
+    # bundle and keeps a deadline (HealAt). The deadlines are kept small:
+    # one that has passed is forgotten at the next heal, and so is one
+    # further ahead than a window, which only a clock set back since can
+    # have made (it would otherwise block the device's heals for the whole
+    # step back); past HEAL_MAX of them a heal is not run.
     method Heal {jid dev p {force 0}} {
         if {$p ni $::taco::omemo::PROFILES} return
+        set listKey [list $jid $p]
+        if {![dict exists $Lists $listKey]} {
+            $self FetchDevicelist $jid $p [mymethod HealIfListed $dev $force]
+            return
+        }
+        if {$dev ni [dict get $Lists $listKey]} {
+            jlog debug "OMEMO heal $jid/$dev ($p): not on the $p device list, not healed"
+            return
+        }
         set key [list $jid $dev $p]
         set now [clock milliseconds]
-        if {!$force && [dict exists $HealAt $key] && $now < [dict get $HealAt $key]} {
+        set window $::taco::omemo::HEAL_WINDOW_MS
+        set HealAt [dict filter $HealAt script {k at} {
+            expr {$at > $now && $at - $now <= $window}
+        }]
+        if {!$force && [dict exists $HealAt $key]} {
             jlog debug "OMEMO heal $jid/$dev: inside the window, skipped"
             return
         }
-        dict set HealAt $key [expr {$now + $::taco::omemo::HEAL_WINDOW_MS}]
+        if {![dict exists $HealAt $key] && [dict size $HealAt] >= $::taco::omemo::HEAL_MAX} {
+            jlog warn "OMEMO heal $jid/$dev ($p): [dict size $HealAt] heals inside the window, skipped"
+            return
+        }
+        dict set HealAt $key [expr {$now + $window}]
         jlog debug "OMEMO heal $jid/$dev ($p): fetching bundle[expr {$force ? " (reset)" : ""}]"
         $self FetchBundle $jid $dev $p [mymethod AfterHealBundle]
+    }
+
+    # The list a heal waited for (Heal): the heal goes ahead when it names
+    # the device.
+    method HealIfListed {dev force jid p devices known {final 1}} {
+        if {!$known || $dev ni $devices} {
+            jlog debug "OMEMO heal $jid/$dev ($p): not on the $p device list, not healed"
+            return
+        }
+        $self Heal $jid $dev $p $force
     }
 
     method AfterHealBundle {jid dev p ok} {
@@ -4784,7 +4989,9 @@ snit::type taco_omemo {
     # trust_list -jid $peerJid -> an OmemoTrust per device the account knows
     # for that peer (Devices): {jid device trust active fingerprint
     # new_fingerprint label profiles downgrade last_active verified},
-    # new_fingerprint being the key a compromised device now claims,
+    # new_fingerprint being the key a device now claims when its key changed
+    # (a compromised one, or a trusted or untrusted one that kept its trust:
+    # KeyChanged), "" otherwise,
     # profiles the generations it speaks that we speak too (listed now, or
     # proven before), last_active when its latest message that decrypted was
     # sent (unix seconds, 0 for none; DoDecrypt's $when). A label is an
@@ -5173,24 +5380,41 @@ snit::type taco_omemo {
         return $n
     }
 
-    # accept_identity -jid $peerJid -device $peerDev
+    # accept_identity -jid $peerJid -device $peerDev ?-fingerprint F?
     # The user has checked the new fingerprint: the old key, session and the
-    # bundle held for it go, and the device starts over, undecided, pinned to
-    # the key it now claims -- at once, rather than at its next bundle, so no
-    # third key can slip in between. What it was proven to speak and when it
-    # was active are the device's, and stay.
+    # bundle held for it go, and the device starts over pinned to the key it
+    # now claims -- at once, rather than at its next bundle, so no third key
+    # can slip in between. F is the fingerprint the user was shown (hex, as
+    # trust_list's new_fingerprint): when the device has claimed another key
+    # since, the call is refused ({OMEMO FINGERPRINT_MISMATCH}) and nothing
+    # changes, so what is pinned is what the user saw; without it the key
+    # last claimed is pinned. A device with a new key is one whose key
+    # changed (KeyChanged): compromised, or trusted or untrusted with the
+    # change recorded. It starts over undecided, or untrusted if the user
+    # had said so: a new key does not undo a refusal. What it was proven to
+    # speak and when it was active are the device's, and stay.
     tackymethod accept_identity {args} {
         set peerJid [dict get $args -jid]
         set peerDev [dict get $args -device]
-        if {[$self trustOf $peerJid $peerDev] ne "compromised"} {
-            return -code error -errorcode {OMEMO TRUST_TRANSITION} \
-                "$peerJid/$peerDev is not compromised"
-        }
         set row [$self Row $peerJid $peerDev]
+        if {$row eq "" || [dict getdef $row new_key ""] eq ""} {
+            return -code error -errorcode {OMEMO TRUST_TRANSITION} \
+                "$peerJid/$peerDev has no new key to accept"
+        }
+        set newKey [dict get $row new_key]
+        set shown [string tolower [regsub -all {[\s:]} [dict getdef $args -fingerprint ""] ""]]
+        if {$shown ne "" && $shown ne $newKey} {
+            return -code error -errorcode {OMEMO FINGERPRINT_MISMATCH} \
+                "$peerJid/$peerDev now claims another key than the one shown"
+        }
+        set before [dict get $row trust]
+        set trust [expr {$before eq "untrusted" ? "untrusted" : "undecided"}]
         $self ForgetDevice $peerJid $peerDev legacy
-        $self PutRow $peerJid $peerDev [dict replace $row \
-            key [dict get $row new_key] trust undecided new_key ""]
-        $client emit omemo <TrustChanged> -jid $peerJid -device $peerDev -state undecided
+        $self PutRow $peerJid $peerDev [dict replace $row key $newKey trust $trust new_key ""]
+        $self NoteVerified $peerJid $peerDev $trust
+        if {$trust ne $before} {
+            $client emit omemo <TrustChanged> -jid $peerJid -device $peerDev -state $trust
+        }
         $self EmitTrustList $peerJid
     }
 

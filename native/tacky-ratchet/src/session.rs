@@ -84,8 +84,8 @@ pub struct PeerBundle {
 pub struct Unwrapped {
     /// The key material the sender wrapped: empty for our heartbeats, not
     /// for every client's (picomemo's are 32 zero bytes); a heartbeat is
-    /// known by the stanza's missing payload.
-    pub key_material: Vec<u8>,
+    /// known by the stanza's missing payload. Wiped when dropped.
+    pub key_material: Zeroizing<Vec<u8>>,
     /// The one-time pre-key of ours a pre-key message used and consumed,
     /// for the host to refill the bundle.
     pub used_prekey: Option<u32>,
@@ -131,8 +131,10 @@ struct State {
 }
 
 /// A message key derived ahead of its message: the ratchet key and number
-/// that will name it, and the seed its keys come from.
-#[derive(Clone, PartialEq, Eq, Zeroize)]
+/// that will name it, and the seed its keys come from. Wiped when dropped:
+/// one used, or the oldest dropped past [`MAX_SKIPPED_KEYS`], goes on its
+/// own, not with the state.
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 struct SkippedKey {
     dh: Key,
     n: u32,
@@ -219,8 +221,9 @@ impl<P: Profile> Session<P> {
     /// exchange (a message of 1 the base key, 2 the one-time pre-key id if
     /// any, 3 the signed pre-key id), 12 the accepted base key, 13 the
     /// messages received since our last send. The keys are 32 raw bytes,
-    /// the counts varints. Nothing in it depends on the profile.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// the counts varints. Nothing in it depends on the profile. It wipes
+    /// itself when dropped.
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         let state = &self.state;
         let mut writer = protobuf::Writer::new();
         writer
@@ -239,7 +242,7 @@ impl<P: Profile> Session<P> {
         for skipped in &state.skipped {
             let mut entry = protobuf::Writer::new();
             entry.bytes(1, &skipped.dh).uint(2, skipped.n.into()).bytes(3, &skipped.seed);
-            writer.bytes(10, &entry.finish());
+            writer.bytes(10, &entry.finish_secret());
         }
         if let Some(pending) = &state.pending {
             let mut entry = protobuf::Writer::new();
@@ -252,7 +255,7 @@ impl<P: Profile> Session<P> {
         if let Some(base) = &state.accepted_base {
             writer.bytes(12, base);
         }
-        writer.finish()
+        writer.finish_secret()
     }
 
     /// The inverse of [`Session::to_bytes`]; anything else is
@@ -417,7 +420,7 @@ impl State {
     /// RatchetDecrypt: the key material of a ratchet message, the state
     /// advanced past it. On failure the state is left half-stepped, so the
     /// callers run this on a copy.
-    fn receive<P: Profile>(&mut self, our_identity: &Key, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    fn receive<P: Profile>(&mut self, our_identity: &Key, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
         let message = wire::parse_message::<P>(bytes)?;
         let Header { dh: their_ratchet, n, pn } = message.header;
         let seed = match self.take_skipped(&their_ratchet, n) {
@@ -440,7 +443,7 @@ impl State {
         if !tacky_crypto::ct_eq(&mac, &message.mac) {
             return Err(Error::Crypto);
         }
-        let key_material = aes::decrypt(Mode::CbcPkcs7, &keys[..32], &iv(&keys), &message.ciphertext).map_err(crypto)?;
+        let key_material = Zeroizing::new(aes::decrypt(Mode::CbcPkcs7, &keys[..32], &iv(&keys), &message.ciphertext).map_err(crypto)?);
         // The peer has the session: our messages need not carry the key
         // exchange any longer.
         self.pending = None;
@@ -543,8 +546,11 @@ fn hkdf<const N: usize>(salt: &[u8], ikm: &[u8], info: &[u8]) -> Result<Zeroizin
 
 /// KDF_CK: a chain key gives a message key seed (HMAC over 0x01) and the
 /// next chain key (HMAC over 0x02).
+/// The HMACs' own buffers are wiped once the keys are out of them.
 fn chain_step(chain: &Key) -> (Key, Key) {
-    (key(&hash::hmac(Hash::Sha256, chain, &[1])), key(&hash::hmac(Hash::Sha256, chain, &[2])))
+    let seed = Zeroizing::new(hash::hmac(Hash::Sha256, chain, &[1]));
+    let next = Zeroizing::new(hash::hmac(Hash::Sha256, chain, &[2]));
+    (key(&seed), key(&next))
 }
 
 /// A seed's 80 bytes of message keys: the AES-256 key, the MAC key and the
@@ -611,7 +617,7 @@ mod tests {
         let (first, prekey) = a.encrypt_key(&alice, b"first").unwrap();
         assert!(prekey);
         let (b, unwrapped) = Omemo::accept(&mut bob, &first).unwrap();
-        assert_eq!(unwrapped.key_material, b"first");
+        assert_eq!(*unwrapped.key_material, b"first");
         (alice, a, bob, b)
     }
 
@@ -626,7 +632,7 @@ mod tests {
     /// pre-key message or not as the sender says.
     fn deliver(from_store: &Store, from: &mut Omemo, to_store: &mut Store, to: &mut Omemo, material: &[u8]) {
         let (bytes, prekey) = from.encrypt_key(from_store, material).unwrap();
-        assert_eq!(to.decrypt_key(to_store, &bytes, prekey).unwrap().key_material, material);
+        assert_eq!(*to.decrypt_key(to_store, &bytes, prekey).unwrap().key_material, material);
     }
 
     #[test]
@@ -645,7 +651,7 @@ mod tests {
             assert!(prekey);
 
             let (mut b, unwrapped) = Omemo::accept(&mut bob, &first).unwrap();
-            assert_eq!(unwrapped, Unwrapped { key_material: b"one".to_vec(), used_prekey: bundle.prekey.map(|(id, _)| id) });
+            assert_eq!(unwrapped, Unwrapped { key_material: Zeroizing::new(b"one".to_vec()), used_prekey: bundle.prekey.map(|(id, _)| id) });
             assert_eq!(b.remote_identity(), &alice.identity().public);
             if let Some((id, _)) = bundle.prekey {
                 assert!(bob.bundle().prekeys.iter().all(|(other, _)| *other != id), "the pre-key is consumed");
@@ -654,15 +660,15 @@ mod tests {
 
             // The repeat is taken by the session it started, consuming nothing.
             let unwrapped = b.decrypt_key(&mut bob, &second, true).unwrap();
-            assert_eq!(unwrapped, Unwrapped { key_material: b"two".to_vec(), used_prekey: None });
+            assert_eq!(unwrapped, Unwrapped { key_material: Zeroizing::new(b"two".to_vec()), used_prekey: None });
 
             // Bob answers; from then on Alice sends plain ratchet messages.
             let (reply, prekey) = b.encrypt_key(&bob, b"three").unwrap();
             assert!(!prekey);
-            assert_eq!(a.decrypt_key(&mut alice, &reply, false).unwrap().key_material, b"three");
+            assert_eq!(*a.decrypt_key(&mut alice, &reply, false).unwrap().key_material, b"three");
             let (next, prekey) = a.encrypt_key(&alice, b"four").unwrap();
             assert!(!prekey);
-            assert_eq!(b.decrypt_key(&mut bob, &next, false).unwrap().key_material, b"four");
+            assert_eq!(*b.decrypt_key(&mut bob, &next, false).unwrap().key_material, b"four");
         }
     }
 
@@ -686,15 +692,15 @@ mod tests {
         let (mut alice, mut a, mut bob, mut b) = established();
         let sent: Vec<_> = (0..3u8).map(|i| a.encrypt_key(&alice, &[i]).unwrap().0).collect();
         for i in [2, 0, 1] {
-            assert_eq!(b.decrypt_key(&mut bob, &sent[i], false).unwrap().key_material, [i as u8]);
+            assert_eq!(*b.decrypt_key(&mut bob, &sent[i], false).unwrap().key_material, [i as u8]);
         }
 
         // One more in Alice's old chain, held back while she ratchets.
         let (late, _) = a.encrypt_key(&alice, b"late").unwrap();
         deliver(&bob, &mut b, &mut alice, &mut a, b"answer");
         let (new, _) = a.encrypt_key(&alice, b"new chain").unwrap();
-        assert_eq!(b.decrypt_key(&mut bob, &new, false).unwrap().key_material, b"new chain");
-        assert_eq!(b.decrypt_key(&mut bob, &late, false).unwrap().key_material, b"late");
+        assert_eq!(*b.decrypt_key(&mut bob, &new, false).unwrap().key_material, b"new chain");
+        assert_eq!(*b.decrypt_key(&mut bob, &late, false).unwrap().key_material, b"late");
         assert!(b.state.skipped.is_empty());
     }
 
@@ -762,7 +768,7 @@ mod tests {
             assert_eq!(b.decrypt_key(&mut bob, &bad, true).unwrap_err(), Error::Encoding);
             assert_eq!((b.to_bytes(), &bob), (session.clone(), &store));
         }
-        assert_eq!(b.decrypt_key(&mut bob, &bytes, false).unwrap().key_material, b"intact");
+        assert_eq!(*b.decrypt_key(&mut bob, &bytes, false).unwrap().key_material, b"intact");
     }
 
     #[test]
@@ -839,7 +845,7 @@ mod tests {
         assert!(b.wants_heartbeat());
         let (heartbeat, prekey) = b.encrypt_key(&bob, &[]).unwrap();
         assert!(!prekey && !b.wants_heartbeat());
-        assert_eq!(a.decrypt_key(&mut alice, &heartbeat, false).unwrap().key_material, b"");
+        assert_eq!(*a.decrypt_key(&mut alice, &heartbeat, false).unwrap().key_material, b"");
     }
 
     #[test]
@@ -856,7 +862,7 @@ mod tests {
         assert_eq!(a2.clone(), a2);
         assert_eq!(format!("{a2:?}"), "Session { .. }");
 
-        assert_eq!(b2.decrypt_key(&mut bob, &held, true).unwrap().key_material, b"held back");
+        assert_eq!(*b2.decrypt_key(&mut bob, &held, true).unwrap().key_material, b"held back");
         deliver(&bob, &mut b2, &mut alice, &mut a2, b"answer");
         deliver(&alice, &mut a2, &mut bob, &mut b2, b"onwards");
         let mut a3 = Omemo::from_bytes(&a2.to_bytes()).unwrap();
@@ -872,7 +878,7 @@ mod tests {
         let with = |field: fn(&mut protobuf::Writer)| {
             let mut writer = protobuf::Writer::new();
             field(&mut writer);
-            [good.clone(), writer.finish()].concat()
+            [good.to_vec(), writer.finish()].concat()
         };
         let bad = [
             b"\xff".to_vec(),
@@ -906,10 +912,25 @@ mod tests {
         let (bytes, prekey) = again.encrypt_key(&alice, b"from the top").unwrap();
         assert!(prekey);
         let unwrapped = b.decrypt_key(&mut bob, &bytes, true).unwrap();
-        assert_eq!(unwrapped, Unwrapped { key_material: b"from the top".to_vec(), used_prekey: bundle.prekey.map(|(id, _)| id) });
+        assert_eq!(unwrapped, Unwrapped { key_material: Zeroizing::new(b"from the top".to_vec()), used_prekey: bundle.prekey.map(|(id, _)| id) });
 
         let (reply, _) = b.encrypt_key(&bob, b"welcome back").unwrap();
         assert_eq!(a.decrypt_key(&mut alice, &reply, false).unwrap_err(), Error::Crypto, "the old session is over");
-        assert_eq!(again.decrypt_key(&mut alice, &reply, false).unwrap().key_material, b"welcome back");
+        assert_eq!(*again.decrypt_key(&mut alice, &reply, false).unwrap().key_material, b"welcome back");
+    }
+
+    /// What holds a secret wipes it when dropped: the state, a skipped key
+    /// taken out of it or dropped as the oldest, what a message unwrapped,
+    /// and the session's bytes.
+    #[test]
+    fn secrets_are_wiped_when_dropped() {
+        fn wiped_on_drop<T: ZeroizeOnDrop>() {}
+        wiped_on_drop::<State>();
+        wiped_on_drop::<SkippedKey>();
+        wiped_on_drop::<Zeroizing<Vec<u8>>>();
+        let (alice, mut a, mut bob, mut b) = started();
+        let (bytes, _) = a.encrypt_key(&alice, b"second").unwrap();
+        let _: Zeroizing<Vec<u8>> = b.decrypt_key(&mut bob, &bytes, true).unwrap().key_material;
+        let _: Zeroizing<Vec<u8>> = b.to_bytes();
     }
 }

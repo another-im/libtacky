@@ -393,16 +393,21 @@ test calls-omemo-accept-is-opened {romeo's sealed accept reaches the backend in 
              [dict get [lindex [c.calls list] 0] encryption]
     } -result [list 1 omemo $::test::callsomemo::RDEV 1 undecided omemo]
 
-test calls-omemo-accept-from-a-new-device-is-undecided {a device never seen before opens a session as any first message does, and is reported undecided} \
+test calls-omemo-accept-from-a-new-device-is-undecided {a device listed but never seen before opens a session as any first message does, and is reported undecided} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
         ::test::callsomemo::romeoOffers
         set sid [::test::callsomemo::juliet_calls]
-        # A second romeo device juliet has never heard of seals the answer
+        # A second romeo device juliet has never heard from seals the answer
         # with a pre-key message built from her published bundle -- which is
         # exactly how a first message from a new device arrives, so it
         # opens; blind trust before verification leaves it undecided, and
-        # the badge says so.
+        # the badge says so. It is on romeo's list, as a device that writes
+        # is: a key exchange from a device no list names is not read.
+        srv put $::test::callsomemo::ROMEO [::taco::omemo::devicesNode legacy] current \
+            [::taco::omemo::deviceListToNode legacy [list $::test::callsomemo::RDEV 777]]
+        c omemo FetchDevicelist $::test::callsomemo::ROMEO legacy [list apply {args {}}]
+        ::test::callsomemo::settle
         set newcomer [omemo_peer $::test::callsomemo::ROMEO 777]
         set dev [c omemo device_id]
         $newcomer set_device_list $::test::callsomemo::JBARE legacy [list $dev]

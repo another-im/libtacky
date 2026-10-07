@@ -621,6 +621,15 @@ SessionFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
 
 /* ---- payloads ------------------------------------------------------------ */
 
+/* Zero a secret the C stack held, through a volatile pointer, so the
+ * stores are not dropped as dead before the function returns. */
+static void
+wipe(void *p, size_t n)
+{
+    volatile unsigned char *v = (volatile unsigned char *) p;
+    while (n-- > 0) *v++ = 0;
+}
+
 /* tacky::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES} */
 static int
 PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -636,9 +645,13 @@ PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     if ((plain = atcl_bytes(interp, objv[1], &plen)) == NULL) return TCL_ERROR;
     rc = tacky_ratchet_payload_seal(plain, (size_t) plen, iv, material, NULL, 0, &len);
     if (rc == TACKY_RATCHET_E_LENGTH) rc = tacky_ratchet_payload_seal(plain, (size_t) plen, iv, material, room(&out, len), len, &len);
-    if (rc != 0) return fail_fetch(interp, objv, rc, out);
+    if (rc != 0) {
+        wipe(material, sizeof material);
+        return fail_fetch(interp, objv, rc, out);
+    }
     result = pair_dict("iv", atcl_new_bytes(iv, sizeof iv), "ciphertext", fetched(out, len));
     Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("key_material", -1), atcl_new_bytes(material, sizeof material));
+    wipe(material, sizeof material);
     Tcl_SetObjResult(interp, result);
     return TCL_OK;
 }
