@@ -667,10 +667,15 @@ impl Stream {
                 self.bytes_in += b.len() as u64;
                 self.last_read_ms = now_ms();
                 if self.state == State::Closing {
-                    // After our <close/>: only the server's is looked for.
+                    // After our <close/>: only the server's is looked for,
+                    // and only the last bytes are kept between frames, so a
+                    // flood in the grace costs neither memory nor a rescan.
                     self.seen.extend_from_slice(&b);
                     if self.seen.windows(6).any(|w| w == b"<close") {
                         self.finish_close();
+                    } else if self.seen.len() > 5 {
+                        let cut = self.seen.len() - 5;
+                        self.seen.drain(..cut);
                     }
                 } else if let Some(r) = self.reader.as_mut() {
                     r.feed(&b);
@@ -782,6 +787,14 @@ impl Stream {
                 Some(Event::Closed(ClosedCode::Io, e.to_string()))
             }
         }
+    }
+
+    /// End the connection from the host's side for a reason of the core's
+    /// own (an element the C view cannot hold): the socket goes, what was
+    /// queued goes, and the handle is done. The caller reports the CLOSED.
+    pub fn abort(&mut self) {
+        self.end(ClosedCode::Io, String::new());
+        let _ = self.deliver(Event::Closed(ClosedCode::Io, String::new()));
     }
 
     /// Write an `<open/>` and restart the reader at the element boundary,

@@ -424,9 +424,10 @@ unsafe fn items<'a, T>(p: *const T, n: usize, what: &str) -> Result<&'a [T], Str
 /// count, strings that are not UTF-8; a tree nested past [`MAX_DEPTH`] or
 /// holding more than [`MAX_ELEMENTS`] elements; a tag or attribute name that
 /// is not an `NcName`; text (body, tail, attribute value, namespace) with a
-/// character outside XML's `Char`; an attribute named `xmlns` or in
-/// [`NS_XMLNS`], or an element in that namespace, which the writer would
-/// serialise as XML no parser reads.
+/// character outside XML's `Char`; an attribute given twice (one namespace,
+/// one name), of which the writer would keep one; an attribute named
+/// `xmlns` or in [`NS_XMLNS`], or an element in that namespace, which the
+/// writer would serialise as XML no parser reads.
 ///
 /// # Safety
 ///
@@ -474,12 +475,19 @@ unsafe fn build(
     let (wire_ns, mapped) = NsMap::apply(map, Cow::Borrowed(ns), within);
     let wire_ns = wire_ns.into_owned();
     let mut b = Element::builder(name.as_str(), wire_ns);
-    for a in unsafe { items(n.attrs, n.n_attrs, "attrs") }? {
+    let attrs = unsafe { items(n.attrs, n.n_attrs, "attrs") }?;
+    let mut names = std::collections::HashSet::with_capacity(attrs.len());
+    for a in attrs {
         let aname = unsafe { a.name.as_str("attribute name") }?;
         let ans = unsafe { a.ns.as_str("attribute ns") }?;
         let value = unsafe { a.value.as_str("attribute value") }?;
         let nc = ncname("attribute", aname)?;
         check_text(&format!("attribute {aname}"), value)?;
+        // minidom keeps one of two attributes of one name, and the wire
+        // would carry the other: refused, as the reader refuses it inbound.
+        if !names.insert((ans, aname)) {
+            return Err(format!("attribute {aname} given twice on {tag}"));
+        }
         if ans.is_empty() {
             if aname == "xmlns" {
                 return Err(format!("attribute xmlns: {DECLARED_BY_NS}"));

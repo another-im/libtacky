@@ -491,6 +491,18 @@ impl Stream {
         }
     }
 
+    /// End the connection from the host's side for a reason of the core's
+    /// own (an element the C view cannot hold): the I/O thread is cut, what
+    /// was queued goes, and the handle is done, as when the reader's bounds
+    /// end it. The caller reports the CLOSED (`io`, `reason`) itself.
+    pub fn abort(&mut self) {
+        self.inner.cut();
+        lock(&self.inner.shared).items.clear();
+        self.reader = None;
+        self.dirty = false;
+        self.state = State::Done;
+    }
+
     /// Write a stream header and restart the reader at the element
     /// boundary, keeping the input not yet parsed. Answers the bytes it
     /// took on the wire.
@@ -1232,6 +1244,9 @@ fn await_footer(t: &mut Transport, framing: Framing, deadline: Instant) {
         Framing::Open => b"</stream:stream>",
         Framing::Framed => b"<close",
     };
+    // What was read, searched for the footer: only its last bytes are kept
+    // between reads (a footer split across two still matches), so a server
+    // that floods during the grace costs a bounded buffer and no rescan.
     let mut seen: Vec<u8> = Vec::new();
     let mut buf = Vec::new();
     loop {
@@ -1246,6 +1261,10 @@ fn await_footer(t: &mut Transport, framing: Framing, deadline: Instant) {
                 seen.extend_from_slice(&buf);
                 if seen.windows(footer.len()).any(|w| w == footer) {
                     return;
+                }
+                let keep = footer.len() - 1;
+                if seen.len() > keep {
+                    seen.drain(..seen.len() - keep);
                 }
             }
             Err(Error::Timeout) => {}

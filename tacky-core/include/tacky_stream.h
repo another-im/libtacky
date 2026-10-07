@@ -122,8 +122,12 @@ extern "C" {
  * them is TACKY_STREAM_E_ARG before a byte is written. So is, outbound, a
  * tag or attribute name that is not an XML NCName, text (a body, a tail, an
  * attribute value, a namespace) holding a character outside XML's Char
- * production, an attribute named xmlns or in the namespace
- * "http://www.w3.org/2000/xmlns/", or a node in that namespace.
+ * production, an attribute given twice (one ns, one name), an attribute
+ * named xmlns or in the namespace "http://www.w3.org/2000/xmlns/", or a
+ * node in that namespace. Inbound, an attribute given twice (by its name as
+ * written, or by its resolved name under two prefixes of one namespace) is
+ * not well-formed, and so is a stream whose root is not the RFC 6120
+ * stream header: CLOSED io.
  */
 
 /* UTF-8 text, not NUL-terminated. len 0 is "", whatever p is. */
@@ -222,7 +226,9 @@ typedef struct {
  *      tacky_stream_open on the same handle.
  *   4. tacky_stream_send writes one element; inbound ones keep arriving.
  *   5. The end is one CLOSED event, whatever ended it; FOOTER first when
- *      the server closed its stream in good order.
+ *      the server closed its stream in good order. Nothing the server
+ *      sends after its footer is kept or shown, and past 1 MiB of it the
+ *      connection ends, CLOSED io.
  *
  * Threading: wake runs on the I/O thread. It fires when poll goes from
  * having nothing to having something, and again only after poll has once

@@ -230,11 +230,16 @@ pub(crate) fn pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, String> {
 /// The text of a stream header in `framing` from the host's `header`
 /// (only its attributes are read; an unqualified `xmlns` is the content
 /// namespace, `jabber:client` when absent), and whether that namespace is
-/// `jabber:component:accept`.
+/// `jabber:component:accept`. An attribute given twice is refused.
 pub(crate) fn header_text(header: &Header, framing: Framing) -> Result<(String, bool), StreamError> {
     let mut content = NS_CLIENT.to_owned();
     let mut attrs = String::new();
+    let mut names = std::collections::HashSet::new();
     for (ns, name, value) in &header.attrs {
+        // Written as given, a name twice is a header no server parses.
+        if !names.insert((ns.as_str(), name.as_str())) {
+            return Err(StreamError::Arg(format!("open: attribute {name} given twice")));
+        }
         if ns.is_empty() && name == "xmlns" {
             content.clone_from(value);
             continue;

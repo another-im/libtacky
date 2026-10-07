@@ -309,6 +309,16 @@ fn views_the_writer_refuses_are_refused_with_nothing_written() {
     assert_eq!(c.send(&OwnedNode::new("bad name", "jabber:client")).0, E_ARG);
     assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").attr("xmlns", "x")).0, E_ARG);
     assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").text("\u{1}")).0, E_ARG);
+    // An attribute given twice is not well-formed, and minidom would keep
+    // one of them: refused, as the reader refuses it inbound.
+    assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").attr("to", "a@b").attr("to", "c@d")).0, E_ARG);
+    assert!(last_error().contains("given twice"), "{}", last_error());
+    assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").attr_ns("urn:x", "k", "1").attr_ns("urn:x", "k", "2")).0, E_ARG);
+    let doubled = OwnedNode::new("stream", STREAMS).attr("to", "localhost").attr("to", "elsewhere");
+    let v = doubled.view();
+    // SAFETY: a live handle, a readable view.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_open(c.s, v.root()) }, E_ARG);
+    assert!(last_error().contains("given twice"), "{}", last_error());
     let header_with_child = OwnedNode::new("stream", STREAMS).child(OwnedNode::new("x", ""));
     let v = header_with_child.view();
     // SAFETY: a live handle, a readable view.

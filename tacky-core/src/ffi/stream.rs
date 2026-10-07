@@ -461,16 +461,7 @@ pub unsafe extern "C" fn tacky_stream_poll(s: *mut tacky_stream, ev: *mut tacky_
                 ev.node = view.root();
                 h.last = Last::View(view);
             }
-            Event::Element(el) => match View::from_element(&el, inbound) {
-                Ok(view) => {
-                    ev.kind = EV_ELEMENT;
-                    ev.node = view.root();
-                    h.last = Last::View(view);
-                }
-                // The reader stops at the view's own bounds, so this is a
-                // tree no reader built; refused rather than half shown.
-                Err(m) => return fail(TACKY_STREAM_E_ARG, m),
-            },
+            Event::Element(el) => element_event(h, ev, &el, inbound),
             Event::Footer(el) => {
                 ev.kind = EV_FOOTER;
                 if let Some(el) = el {
@@ -493,6 +484,24 @@ pub unsafe extern "C" fn tacky_stream_poll(s: *mut tacky_stream, ev: *mut tacky_
         }
         TACKY_STREAM_OK
     })
+}
+
+/// An ELEMENT, or the end of the connection when the view cannot hold the
+/// element: the reader stops at the view's own bounds, so that is a tree no
+/// reader built, and poll's answer stays what the header says it is (OK,
+/// with the event), never a refusal that leaves the stream half alive.
+fn element_event(h: &mut tacky_stream, ev: &mut tacky_stream_event_t, el: &minidom::Element, map: Option<NsMap>) {
+    match View::from_element(el, map) {
+        Ok(view) => {
+            ev.kind = EV_ELEMENT;
+            ev.node = view.root();
+            h.last = Last::View(view);
+        }
+        Err(m) => {
+            h.stream.abort();
+            text_event(h, ev, EV_CLOSED, crate::stream::ClosedCode::Io as c_int, format!("an element the view cannot hold: {m}"));
+        }
+    }
 }
 
 fn text_event(h: &mut tacky_stream, ev: &mut tacky_stream_event_t, kind: c_int, code: c_int, text: String) {
@@ -720,6 +729,31 @@ mod tests {
         assert_eq!(offset_of!(tacky_stream_link_t, opened), offset_of!(tacky_stream_link_t, port) + 6);
         assert_eq!(size_of::<tacky_stream_stats_t>(), 32);
         assert_eq!(offset_of!(tacky_stream_event_t, node), 8);
+    }
+
+    /// An element past the view's bounds ends the connection as CLOSED io,
+    /// and poll answers OK with it and nothing ever after, as the header's
+    /// poll contract says: no E_ARG that consumed the event and left the
+    /// stream to a binding that reads any failure as a dead stream.
+    #[test]
+    fn an_element_the_view_cannot_hold_is_closed_io_not_a_failed_poll() {
+        let mut deep = minidom::Element::builder("a", "urn:x").build();
+        for _ in 0..crate::view::MAX_DEPTH {
+            deep = minidom::Element::builder("a", "urn:x").append(deep).build();
+        }
+        unsafe {
+            let s = tacky_stream_new(None, ptr::null_mut());
+            let h = &mut *s;
+            let mut ev = tacky_stream_event_t::NONE;
+            element_event(h, &mut ev, &deep, None);
+            assert_eq!((ev.kind, ev.code), (EV_CLOSED, 1));
+            let text = std::str::from_utf8(std::slice::from_raw_parts(ev.text.p.cast::<u8>(), ev.text.len)).unwrap();
+            assert!(text.contains("100 levels"), "{text}");
+            let mut next = tacky_stream_event_t::NONE;
+            assert_eq!(tacky_stream_poll(s, &mut next), TACKY_STREAM_OK);
+            assert_eq!(next.kind, 0);
+            tacky_stream_destroy(s);
+        }
     }
 
     #[test]
