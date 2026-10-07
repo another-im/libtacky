@@ -1455,13 +1455,32 @@ test omemo-accept-identity-requires-compromised {accept_identity on a healthy de
         ::test::omemo::errcode {c omemo accept_identity -jid $::test::omemo::ROMEO -device 4242}
     } -result {OMEMO TRUST_TRANSITION}
 
+# $acct learns juliet's keys as romeoLearnsJuliet has it, with the one-time
+# pre-key at index $i of her bundle alone, so two peers learning the same
+# bundle never spend the same pre-key.
+proc ::test::omemo::learnsJulietWithPrekey {acct i} {
+    variable JBARE
+    romeoLearnsJuliet legacy $acct
+    set dev [c omemo device_id]
+    set b [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
+    $acct set_bundle $JBARE $dev [dict replace $b prekeys [lrange [dict get $b prekeys] $i $i]]
+}
+
+# The impostor spends another one-time pre-key than romeo did: both learn
+# the bundle before romeo's exchange is read (the cases below learn it after
+# a settle, from the bundle republished without the spent one), and each
+# picked one at random from it; when both picked the same (about one run in
+# a hundred) the impostor's exchange met a spent pre-key, which the ratchet
+# refuses before it compares identities, so it was dropped as a replay and
+# the case failed with no body and no trust change.
 test omemo-inbound-from-changed-identity-is-refused {a key exchange under a new identity is not decrypted} \
     {*}$common -body {
         ::test::omemo::up
-        ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::learnsJulietWithPrekey $::R 0
         c feed [::test::omemo::romeoSends first]
         set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
-        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        ::test::omemo::learnsJulietWithPrekey $::R2 1
         c clear
         c feed [::test::omemo::romeoSends impostor legacy $::R2]
         list [::test::omemo::bodies] [lmap e [c events <TrustChanged>] { dict get $e -state }] \
@@ -1477,18 +1496,6 @@ proc ::test::omemo::romeoBundleIs {acct {dev 4242}} {
         [::xmpp::client::omemo::bundleToNode [$acct bundle legacy]]
     c omemo FetchBundle $ROMEO $dev legacy [list apply {args {}}]
     settle
-}
-
-# $acct learns juliet's keys as romeoLearnsJuliet has it, with the one-time
-# pre-key at index $i of her bundle alone, so two peers learning the same
-# bundle never spend the same pre-key.
-proc ::test::omemo::learnsJulietWithPrekey {acct i} {
-    variable JBARE
-    romeoLearnsJuliet legacy $acct
-    set dev [c omemo device_id]
-    set b [::xmpp::client::omemo::bundleFromNode \
-        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
-    $acct set_bundle $JBARE $dev [dict replace $b prekeys [lrange [dict get $b prekeys] $i $i]]
 }
 
 proc ::test::omemo::romeoRow {{dev 4242}} {
