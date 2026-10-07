@@ -1,5 +1,5 @@
-# The builtin transfer backend's HTTP client in Tcl (lib/http,
-# HTTP-TCL.md §3): tacky::http::open/start/cancel/close, the events, and every
+# The builtin transfer backend's HTTP client in Tcl (lib/https,
+# HTTP-TCL.md §3): tacky::https::request::open/start/cancel/close, the events, and every
 # rule of the Rust client it replaces -- tacky-core's src/http.rs and its
 # unit tests, ffi/http.rs's tests, tests/cov_http*.rs and
 # ext/tackyhttp/tests/test_tackyhttp.tcl, ported one behaviour at a time
@@ -9,7 +9,7 @@
 package require tcltest
 namespace import ::tcltest::*
 
-package require tacky::http
+package require tacky::https::request
 
 # The https cases need tackytls and a TLS server (T1's, HTTP-TCL.md §5).
 testConstraint tackytls [expr {![catch {package require tackytls}]}]
@@ -216,13 +216,13 @@ proc wait_done {handle id {ms 5000}} {
 }
 proc reset {} { set ::deliveries {}; unset -nocomplain ::hook }
 
-set H [tacky::http::open -command on_events]
+set H [tacky::https::request::open -command on_events]
 set ::seq 0
 # Start SPEC (a dict, id added) on the shared handle and wait for its done;
 # the id is left in ::last.
 proc run {spec {ms 5000}} {
     set ::last r[incr ::seq]
-    tacky::http::start $::H [dict merge [list id $::last method GET] $spec]
+    tacky::https::request::start $::H [dict merge [list id $::last method GET] $spec]
     return [wait_done $::H $::last $ms]
 }
 proc err {d} { dict get $d error }
@@ -260,18 +260,18 @@ proc redirect_to {loc {code 302}} {
 # ===========================================================================
 # The package and the command surface (this suite's first half)
 
-test http-package-is-tcl {tacky::http 0.2 is the Tcl package, four commands in ::tacky::http} -body {
-    set public [lmap c [info commands ::tacky::http::*] {
+test http-package-is-tcl {tacky::https::request 0.2 is the Tcl package, four commands in ::tacky::https::request} -body {
+    set public [lmap c [info commands ::tacky::https::request::*] {
         expr {[string is lower [string index [namespace tail $c] 0]] ? $c : [continue]}
     }]
-    list [package present tacky::http] [expr {[info procs ::tacky::http::start] ne ""}] \
-        [expr {[lsort $public] eq [lsort {::tacky::http::open ::tacky::http::start ::tacky::http::cancel ::tacky::http::close}]}]
+    list [package present tacky::https::request] [expr {[info procs ::tacky::https::request::start] ne ""}] \
+        [expr {[lsort $public] eq [lsort {::tacky::https::request::open ::tacky::https::request::start ::tacky::https::request::cancel ::tacky::https::request::close}]}]
 } -result {0.2 1 1}
 
 test http-tackytls-is-lazy {the package loads without tackytls and an http transfer never asks for it} -body {
     set i [interp create]
     $i eval [list set auto_path $::auto_path]
-    $i eval {package require tacky::http}
+    $i eval {package require tacky::https::request}
     set loaded [$i eval {expr {"tackytls" in [package names] && ![catch {package present tackytls}]}}]
     interp delete $i
     set port [srv_new [list [list send $::OK2]]]
@@ -280,23 +280,23 @@ test http-tackytls-is-lazy {the package loads without tackytls and an http trans
 } -result {0 200 0}
 
 test http-open-surface {open's arguments, as the C binding took them} -body {
-    list [string match {wrong # args*} [errmsg {tacky::http::open}]] \
-        [string match {wrong # args*} [errmsg {tacky::http::open -command}]] \
-        [errname {tacky::http::open -bogus x}] \
-        [string match {wrong # args*} [errmsg {tacky::http::start}]] \
-        [string match {wrong # args*} [errmsg {tacky::http::start x}]] \
-        [string match {wrong # args*} [errmsg {tacky::http::cancel x}]] \
-        [string match {wrong # args*} [errmsg {tacky::http::close}]]
+    list [string match {wrong # args*} [errmsg {tacky::https::request::open}]] \
+        [string match {wrong # args*} [errmsg {tacky::https::request::open -command}]] \
+        [errname {tacky::https::request::open -bogus x}] \
+        [string match {wrong # args*} [errmsg {tacky::https::request::start}]] \
+        [string match {wrong # args*} [errmsg {tacky::https::request::start x}]] \
+        [string match {wrong # args*} [errmsg {tacky::https::request::cancel x}]] \
+        [string match {wrong # args*} [errmsg {tacky::https::request::close}]]
 } -result {1 1 ARG 1 1 1 1}
 
 test http-bad-handle {an unknown or closed handle is BAD_HANDLE for all three} -body {
-    set h2 [tacky::http::open -command on_events]
+    set h2 [tacky::https::request::open -command on_events]
     set distinct [expr {$h2 ne $::H}]
-    tacky::http::close $h2
-    for {set i 0} {$i < 200} {incr i} { tacky::http::close [tacky::http::open -command on_events] }
-    list $distinct [errname {tacky::http::close $h2}] \
-        [errname {tacky::http::start $h2 {id a method GET url http://127.0.0.1:1/}}] \
-        [errname {tacky::http::cancel $h2 a}] [errname {tacky::http::close nosuch}]
+    tacky::https::request::close $h2
+    for {set i 0} {$i < 200} {incr i} { tacky::https::request::close [tacky::https::request::open -command on_events] }
+    list $distinct [errname {tacky::https::request::close $h2}] \
+        [errname {tacky::https::request::start $h2 {id a method GET url http://127.0.0.1:1/}}] \
+        [errname {tacky::https::request::cancel $h2 a}] [errname {tacky::https::request::close nosuch}]
 } -result {1 BAD_HANDLE BAD_HANDLE BAD_HANDLE BAD_HANDLE}
 
 # ffi/http.rs a_bad_spec_is_refused_at_start_with_the_reason_and_starts_nothing,
@@ -319,8 +319,8 @@ test http-spec-refusals {a bad spec is refused at start with the reason and star
         {id a method GET url http://127.0.0.1:1/ max_bytes 18446744073709551616} TCL {}
         {id a method GET url http://127.0.0.1:1/ headers {a}}     TCL {}
     } {
-        set got [errname {tacky::http::start $::H $spec}]
-        set msg [errmsg {tacky::http::start $::H $spec}]
+        set got [errname {tacky::https::request::start $::H $spec}]
+        set msg [errmsg {tacky::https::request::start $::H $spec}]
         if {$got ne $name || ![string match *$why* $msg]} { lappend out [list $spec $got $msg] }
     }
     pump 100
@@ -329,13 +329,13 @@ test http-spec-refusals {a bad spec is refused at start with the reason and star
 
 test http-spec-accepted-edges {max_bytes 2^63-1 and an unknown key are accepted, and end in a done} -setup reset -body {
     set port [dead_port]
-    list [errname {tacky::http::start $::H [list id big method GET url [url $port] max_bytes 9223372036854775807]}] \
-        [errname {tacky::http::start $::H [list id extra method GET url [url $port] colour blue]}] \
+    list [errname {tacky::https::request::start $::H [list id big method GET url [url $port] max_bytes 9223372036854775807]}] \
+        [errname {tacky::https::request::start $::H [list id extra method GET url [url $port] colour blue]}] \
         [expr {[wait_done $::H big] ne "" && [wait_done $::H extra] ne ""}] [llength [events $::H]]
 } -result {OK OK 1 2}
 
 test http-nothing-from-inside-start {no event is delivered from inside start, even for a URL refused at once} -setup reset -body {
-    tacky::http::start $::H {id n1 method GET url "nota url"}
+    tacky::https::request::start $::H {id n1 method GET url "nota url"}
     set during [llength $::deliveries]
     set d [wait_done $::H n1]
     list $during [status $d] [err $d] [dict get $d body] [dict get $d url]
@@ -345,18 +345,18 @@ test http-nothing-from-inside-start {no event is delivered from inside start, ev
 # URLs (http.rs urls_parse, urls_with_userinfo_ipv6_and_odd_shapes,
 # a_query_only_location_and_a_fragment_resolve_as_a_browser_would)
 
-proc P {s} { ::tacky::http::ParseUrl $s }
+proc P {s} { ::tacky::https::request::ParseUrl $s }
 proc Perr {s} { catch {P $s} m; return $m }
 
 test http-url-parse {the parts of a URL} -body {
     list [P https://up.example/a/b?c=1] [P http://127.0.0.1:8080] \
-        [::tacky::http::HostHeader [P http://127.0.0.1:8080]] [P {http://[::1]:81/x}] \
+        [::tacky::https::request::HostHeader [P http://127.0.0.1:8080]] [P {http://[::1]:81/x}] \
         [P http://user:pw@127.0.0.1:81/x] [dict get [P HTTPS://h/] https] [dict get [P http://h?x=1] target]
 } -result {{https 1 host up.example port 443 target /a/b?c=1} {https 0 host 127.0.0.1 port 8080 target /} 127.0.0.1:8080 {https 0 host ::1 port 81 target /x} {https 0 host 127.0.0.1 port 81 target /x} 1 /?x=1}
 
 test http-url-host-header {Host carries brackets for IPv6 and the port only when not the default} -body {
     lmap u {{https://[2001:db8::1]/x} {https://[2001:db8::1]:8443/x} https://h/ http://h:80/ http://h:8080/} {
-        ::tacky::http::HostHeader [P $u]
+        ::tacky::https::request::HostHeader [P $u]
     }
 } -result {{[2001:db8::1]} {[2001:db8::1]:8443} h h h:8080}
 
@@ -370,13 +370,13 @@ test http-url-resolve {a Location against the URL that answered} -body {
     set base [P https://h/a/b]
     set q [P https://h:8443/a/b?q]
     set f [P https://h/a/b?old#frag]
-    list [dict get [::tacky::http::Resolve $base /c] target] \
-        [dict get [::tacky::http::Resolve $base c] target] \
-        [dict get [::tacky::http::Resolve $base http://o:81/z] port] \
-        [::tacky::http::Resolve $q c] [dict get [::tacky::http::Resolve $q /c?z] target] \
-        [dict get $f target] [dict get [::tacky::http::Resolve $f ?x] target] \
-        [dict get [::tacky::http::Resolve $f c?y] target] [::tacky::http::Render $f] \
-        [::tacky::http::Render [P {http://[::1]:81/x}]]
+    list [dict get [::tacky::https::request::Resolve $base /c] target] \
+        [dict get [::tacky::https::request::Resolve $base c] target] \
+        [dict get [::tacky::https::request::Resolve $base http://o:81/z] port] \
+        [::tacky::https::request::Resolve $q c] [dict get [::tacky::https::request::Resolve $q /c?z] target] \
+        [dict get $f target] [dict get [::tacky::https::request::Resolve $f ?x] target] \
+        [dict get [::tacky::https::request::Resolve $f c?y] target] [::tacky::https::request::Render $f] \
+        [::tacky::https::request::Render [P {http://[::1]:81/x}]]
 } -result {/c /a/c 81 {https 1 host h port 8443 target /a/c} /c?z /a/b?old /a/b?x /a/c?y https://h/a/b?old {http://[::1]:81/x}}
 
 # RFC 3986 §5.2 (review 2026-09-29 tcl L1): a `://` in the query is not a
@@ -384,22 +384,22 @@ test http-url-resolve {a Location against the URL that answered} -body {
 # and dot segments go.
 test http-url-resolve-rfc3986 {a query holding a URL, a path after a query, a network path and dot segments resolve as RFC 3986 has them} -body {
     set base [P https://h:8443/a/b?next=/x/y]
-    list [dict get [::tacky::http::Resolve $base /login?next=https://x] target] \
-        [dict get [::tacky::http::Resolve $base c] target] \
-        [::tacky::http::Resolve $base //other/p] \
-        [dict get [::tacky::http::Resolve $base ../c] target] \
-        [dict get [::tacky::http::Resolve $base ./c/./d/../e?q=../z] target] \
-        [dict get [::tacky::http::Resolve $base ..] target] \
-        [dict get [::tacky::http::Resolve $base #only] target] \
-        [dict get [::tacky::http::Resolve [P https://h/a/b] /../../x] target] \
-        [catch {::tacky::http::Resolve $base mailto:x} e] $e
+    list [dict get [::tacky::https::request::Resolve $base /login?next=https://x] target] \
+        [dict get [::tacky::https::request::Resolve $base c] target] \
+        [::tacky::https::request::Resolve $base //other/p] \
+        [dict get [::tacky::https::request::Resolve $base ../c] target] \
+        [dict get [::tacky::https::request::Resolve $base ./c/./d/../e?q=../z] target] \
+        [dict get [::tacky::https::request::Resolve $base ..] target] \
+        [dict get [::tacky::https::request::Resolve $base #only] target] \
+        [dict get [::tacky::https::request::Resolve [P https://h/a/b] /../../x] target] \
+        [catch {::tacky::https::request::Resolve $base mailto:x} e] $e
 } -result {/login?next=https://x /a/c {https 1 host other port 443 target /p} /c /a/c/e?q=../z / /a/b?next=/x/y /x 1 {bad url: mailto:x}}
 
 test http-url-same-origin {same scheme, host (any case) and port} -body {
     set base [P https://h/a/b?old#frag]
-    list [::tacky::http::SameOrigin $base [P HTTPS://H:443/other]] \
-        [::tacky::http::SameOrigin $base [P http://h/other]] \
-        [::tacky::http::SameOrigin $base [P https://h:8443/other]]
+    list [::tacky::https::request::SameOrigin $base [P HTTPS://H:443/other]] \
+        [::tacky::https::request::SameOrigin $base [P http://h/other]] \
+        [::tacky::https::request::SameOrigin $base [P https://h:8443/other]]
 } -result {1 0 0}
 
 # ===========================================================================
@@ -835,20 +835,20 @@ test http-good-headers {any token, any printable value, UTF-8 included, goes as 
 # ffi/http.rs a_running_id_is_refused_cancel_ends_it_as_cancelled_and_the_id_is_free_again
 test http-cancel {cancel ends a transfer at once as cancelled; the id is refused while it runs and free after} -setup reset -body {
     set hold [srv_new [list [list hold "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nstart"]]]
-    tacky::http::start $::H [list id c1 method GET url [url $hold] timeout_ms 20000]
+    tacky::https::request::start $::H [list id c1 method GET url [url $hold] timeout_ms 20000]
     until {[llength [events_of $::H c1]] > 0}
-    set again [errname {tacky::http::start $::H [list id c1 method GET url [url $hold]]}]
-    set why [errmsg {tacky::http::start $::H [list id c1 method GET url [url $hold]]}]
-    set never [errname {tacky::http::cancel $::H nobody}]
+    set again [errname {tacky::https::request::start $::H [list id c1 method GET url [url $hold]]}]
+    set why [errmsg {tacky::https::request::start $::H [list id c1 method GET url [url $hold]]}]
+    set never [errname {tacky::https::request::cancel $::H nobody}]
     set t0 [clock milliseconds]
-    tacky::http::cancel $::H c1
+    tacky::https::request::cancel $::H c1
     set d [wait_done $::H c1]
     set took [expr {[clock milliseconds] - $t0}]
-    set after [errname {tacky::http::cancel $::H c1}]
+    set after [errname {tacky::https::request::cancel $::H c1}]
     set cut [until {[srv_open] == 0} 2000]
     set p2 [srv_new [list [list send $::OK2]]]
     reset
-    tacky::http::start $::H [list id c1 method GET url [url $p2]]
+    tacky::https::request::start $::H [list id c1 method GET url [url $p2]]
     list $again $why $never [status $d] [err $d] [dict get $d body] [dict get $d url] [expr {$took < 1000}] \
         $after $cut [status [wait_done $::H c1]]
 } -result {ARG {c1 is already running} OK 0 cancelled {} {} 1 OK 1 200}
@@ -856,8 +856,8 @@ test http-cancel {cancel ends a transfer at once as cancelled; the id is refused
 # http.rs a_cancelled_handle_fails_before_any_connection_is_made
 test http-cancel-before-begin {a transfer cancelled before the loop ran never dials} -setup reset -body {
     set port [srv_new [list [list send $::OK2]]]
-    tacky::http::start $::H [list id cb method GET url [url $port]]
-    tacky::http::cancel $::H cb
+    tacky::https::request::start $::H [list id cb method GET url [url $port]]
+    tacky::https::request::cancel $::H cb
     set d [wait_done $::H cb]
     pump 100
     list [err $d] [srv_accepts $port] [llength [events_of $::H cb]]
@@ -867,9 +867,9 @@ test http-cancel-before-begin {a transfer cancelled before the loop ran never di
 test http-cancel-mid-body {cancel during a body, the file left for the caller} -setup reset -body {
     set out [file join $::tmp slow.part]
     set port [srv_new [list [list dribble "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n" 1000000]]]
-    tacky::http::start $::H [list id cm method GET url [url $port] path $out]
+    tacky::https::request::start $::H [list id cm method GET url [url $port] path $out]
     until {[llength [progress_of $::H cm]] >= 2}
-    tacky::http::cancel $::H cm
+    tacky::https::request::cancel $::H cm
     set d [wait_done $::H cm]
     list [err $d] [lindex [progress_of $::H cm] 0] [file exists $out] [until {[srv_open] == 0} 2000]
 } -cleanup { file delete $out } -result {cancelled {0 1000000} 1 1}
@@ -880,10 +880,10 @@ test http-cancel-from-progress {a cancel from the first progress of an upload st
     set total [expr {32 << 20}]
     set ::hook [list apply {{h evs} {
         foreach ev $evs {
-            if {[dict get $ev id] eq "cp" && [dict get $ev type] eq "progress"} { tacky::http::cancel $h cp }
+            if {[dict get $ev id] eq "cp" && [dict get $ev type] eq "progress"} { tacky::https::request::cancel $h cp }
         }
     }}]
-    tacky::http::start $::H [list id cp method PUT url [url $port /slot] body [string repeat z $total]]
+    tacky::https::request::start $::H [list id cp method PUT url [url $port /slot] body [string repeat z $total]]
     set d [wait_done $::H cp 10000]
     until {[llength $::srv($port,drained)] > 0} 5000
     list [err $d] [llength [progress_of $::H cp]] [expr {[lindex $::srv($port,drained) 0] < $total}]
@@ -892,10 +892,10 @@ test http-cancel-from-progress {a cancel from the first progress of an upload st
 # cov_http_client.rs a_cancel_during_a_blocked_upload_reads_as_cancelled
 test http-cancel-blocked-upload {a cancel breaks an upload the server never reads} -setup reset -body {
     set port [srv_new [list {noread 2000}]]
-    tacky::http::start $::H [list id cu method PUT url [url $port /slot] body [string repeat z [expr {32 << 20}]]]
+    tacky::https::request::start $::H [list id cu method PUT url [url $port /slot] body [string repeat z [expr {32 << 20}]]]
     pump 300
     set t0 [clock milliseconds]
-    tacky::http::cancel $::H cu
+    tacky::https::request::cancel $::H cu
     set d [wait_done $::H cu]
     list [err $d] [expr {[clock milliseconds] - $t0 < 1000}]
 } -result {cancelled 1}
@@ -963,17 +963,17 @@ test http-connect-deadline-and-cancel {the deadline, a cancel and a close all en
     set t0 [clock milliseconds]
     set d [run [list url [url $port] timeout_ms 300]]
     set r [list $isHole [err $d] [expr {[clock milliseconds] - $t0 < 1500}]]
-    tacky::http::start $::H [list id hc method GET url [url $port] timeout_ms 20000]
+    tacky::https::request::start $::H [list id hc method GET url [url $port] timeout_ms 20000]
     pump 100
     set t0 [clock milliseconds]
-    tacky::http::cancel $::H hc
+    tacky::https::request::cancel $::H hc
     set d [wait_done $::H hc]
     lappend r [err $d] [expr {[clock milliseconds] - $t0 < 1000}]
-    set h2 [tacky::http::open -command on_events]
-    tacky::http::start $h2 [list id hd method GET url [url $port] timeout_ms 20000]
+    set h2 [tacky::https::request::open -command on_events]
+    tacky::https::request::start $h2 [list id hd method GET url [url $port] timeout_ms 20000]
     pump 100
     set t0 [clock milliseconds]
-    tacky::http::close $h2
+    tacky::https::request::close $h2
     pump 200
     lappend r [expr {[clock milliseconds] - $t0 < 1000}] [llength [events $h2]]
 } -cleanup black_hole_close -result {1 timeout 1 cancelled 1 1 0}
@@ -1007,12 +1007,12 @@ test http-unresolvable-host {a host that does not resolve is a done error} -setu
 # any error in a step, a bug included, is one done error and the id is free.
 test http-step-error-is-a-done {an error inside a step ends in one done error and frees the id} -setup reset -body {
     set port [srv_new [list [list send $::OK2]]]
-    tacky::http::start $::H [list id boom method GET url [url $port]]
-    set t [dict get $::tacky::http::Hactive($::H) boom]
-    ::tacky::http::Step $t NoSuchStep
+    tacky::https::request::start $::H [list id boom method GET url [url $port]]
+    set t [dict get $::tacky::https::request::Hactive($::H) boom]
+    ::tacky::https::request::Step $t NoSuchStep
     set d [wait_done $::H boom]
     reset
-    tacky::http::start $::H [list id boom method GET url [url $port]]
+    tacky::https::request::start $::H [list id boom method GET url [url $port]]
     set d2 [wait_done $::H boom]
     list [status $d] [string match {invalid command name*} [err $d]] [llength [lsearch -all -index 1 [events_of $::H boom] done]] [status $d2]
 } -result {0 1 1 200}
@@ -1055,41 +1055,41 @@ test http-server-timers-keep-to-their-connection {a noread timer left by an earl
 test http-close-in-flight {close cuts every transfer at once, nothing is delivered after, the handle is gone} -setup reset -body {
     set hang [srv_new [list [list hold ""]]]
     set slow [srv_new [list [list dribble "HTTP/1.1 200 OK\r\nContent-Length: 50000\r\n\r\n" 50000]]]
-    set h3 [tacky::http::open -command on_events]
-    tacky::http::start $h3 [list id x1 method GET url [url $hang]]
-    tacky::http::start $h3 [list id x2 method GET url [url $slow]]
+    set h3 [tacky::https::request::open -command on_events]
+    tacky::https::request::start $h3 [list id x1 method GET url [url $hang]]
+    tacky::https::request::start $h3 [list id x2 method GET url [url $slow]]
     set under [until {[llength [events_of $h3 x2]] > 0} 3000]
     set n0 [llength $::deliveries]
     set t0 [clock milliseconds]
-    tacky::http::close $h3
+    tacky::https::request::close $h3
     set took [expr {[clock milliseconds] - $t0}]
     pump 500
     list $under [expr {$took < 500}] [expr {[llength $::deliveries] == $n0}] \
-        [until {[srv_open] == 0} 2000] [errname {tacky::http::cancel $h3 x1}]
+        [until {[srv_open] == 0} 2000] [errname {tacky::https::request::cancel $h3 x1}]
 } -result {1 1 1 1 BAD_HANDLE}
 
 test http-close-from-the-callback {a callback that closes its handle gets no further delivery} -setup reset -body {
     set ok [srv_new [list [list send $::OK2]]]
     set slow [srv_new [list [list dribble "HTTP/1.1 200 OK\r\nContent-Length: 50000\r\n\r\n" 50000]]]
-    set h5 [tacky::http::open -command on_events]
-    set ::hook [list apply {{closing h evs} { if {$h eq $closing} { tacky::http::close $h } }} $h5]
-    tacky::http::start $h5 [list id i1 method GET url [url $ok]]
-    tacky::http::start $h5 [list id i2 method GET url [url $slow]]
+    set h5 [tacky::https::request::open -command on_events]
+    set ::hook [list apply {{closing h evs} { if {$h eq $closing} { tacky::https::request::close $h } }} $h5]
+    tacky::https::request::start $h5 [list id i1 method GET url [url $ok]]
+    tacky::https::request::start $h5 [list id i2 method GET url [url $slow]]
     set first [until {[llength [events $h5]] > 0} 3000]
     pump 500
-    list $first [errname {tacky::http::close $h5}] [llength [lsearch -all -index 0 $::deliveries $h5]] \
+    list $first [errname {tacky::https::request::close $h5}] [llength [lsearch -all -index 0 $::deliveries $h5]] \
         [until {[srv_open] == 0} 2000]
 } -result {1 BAD_HANDLE 1 1}
 
 test http-handles-are-not-reused {a handle opened after a close is a new name and hears only its own} -setup reset -body {
     set port [srv_new [list [list send $::OK2]] -many]
-    set h6 [tacky::http::open -command on_events]
-    tacky::http::start $h6 [list id l1 method GET url [url $port]]
-    tacky::http::close $h6
-    set h7 [tacky::http::open -command on_events]
-    tacky::http::start $h7 [list id l2 method GET url [url $port]]
+    set h6 [tacky::https::request::open -command on_events]
+    tacky::https::request::start $h6 [list id l1 method GET url [url $port]]
+    tacky::https::request::close $h6
+    set h7 [tacky::https::request::open -command on_events]
+    tacky::https::request::start $h7 [list id l2 method GET url [url $port]]
     set d [wait_done $h7 l2]
-    tacky::http::close $h7
+    tacky::https::request::close $h7
     list [expr {$h7 ne $h6}] [status $d] [llength [events $h6]] \
         [expr {[llength [events_of $h7 l2]] == [llength [events $h7]]}]
 } -result {1 200 0 1}
@@ -1099,16 +1099,16 @@ test http-interp-teardown {deleting an interpreter with transfers in flight cuts
     set slow [srv_new [list [list dribble "HTTP/1.1 200 OK\r\nContent-Length: 50000\r\n\r\n" 50000]] -many]
     set kid [interp create]
     $kid eval [list set auto_path $::auto_path]
-    $kid eval {package require tacky::http}
+    $kid eval {package require tacky::https::request}
     $kid eval [list set hang [url $hang]]
     $kid eval [list set slow [url $slow]]
     $kid eval {
         set ::kidevents 0
-        set c [tacky::http::open -command {apply {{h evs} { incr ::kidevents }}}]
-        tacky::http::start $c [dict create id k1 method GET url $hang]
-        tacky::http::start $c [dict create id k2 method GET url $slow]
-        set c2 [tacky::http::open -command {apply {{h evs} { incr ::kidevents }}}]
-        tacky::http::start $c2 [dict create id k3 method GET url $slow]
+        set c [tacky::https::request::open -command {apply {{h evs} { incr ::kidevents }}}]
+        tacky::https::request::start $c [dict create id k1 method GET url $hang]
+        tacky::https::request::start $c [dict create id k2 method GET url $slow]
+        set c2 [tacky::https::request::open -command {apply {{h evs} { incr ::kidevents }}}]
+        tacky::https::request::start $c2 [dict create id k3 method GET url $slow]
     }
     pump 300
     set t0 [clock milliseconds]
@@ -1123,13 +1123,13 @@ test http-background-error {an error in the command is a background error, and d
     set ::bg {}
     set old [interp bgerror {}]
     interp bgerror {} {apply {{msg opts} { lappend ::bg $msg }}}
-    set h8 [tacky::http::open -command {apply {{h evs} { lappend ::h8evs $evs; error "from the command" }}}]
+    set h8 [tacky::https::request::open -command {apply {{h evs} { lappend ::h8evs $evs; error "from the command" }}}]
     set ::h8evs {}
-    tacky::http::start $h8 [list id b1 method GET url [url $port]]
+    tacky::https::request::start $h8 [list id b1 method GET url [url $port]]
     until {[llength $::bg] > 0}
-    tacky::http::start $h8 [list id b2 method GET url [url $port]]
+    tacky::https::request::start $h8 [list id b2 method GET url [url $port]]
     until {[llength $::bg] > 1}
-    tacky::http::close $h8
+    tacky::https::request::close $h8
     interp bgerror {} $old
     list [lsort -unique $::bg] [llength $::h8evs]
 } -result {{{from the command}} 2}
@@ -1181,14 +1181,14 @@ test https-trusted-root {https needs the anchor: refused without it, answered wi
 test https-lazy-tackytls {an https request is what loads tackytls} -constraints tlsServer -setup reset -body {
     set i [interp create]
     $i eval [list set auto_path $::auto_path]
-    $i eval {package require tacky::http}
+    $i eval {package require tacky::https::request}
     set before [$i eval {catch {package present tackytls}}]
     $i eval [list set url [surl /hello]]
     $i eval [list set ca $::tlsCert]
     $i eval {
         set ::d ""
-        set h [tacky::http::open -command {apply {{h evs} { foreach e $evs { if {[dict get $e type] eq "done"} { set ::d $e } } }}}]
-        tacky::http::start $h [list id a method GET url $url ca_file $ca]
+        set h [tacky::https::request::open -command {apply {{h evs} { foreach e $evs { if {[dict get $e type] eq "done"} { set ::d $e } } }}}]
+        tacky::https::request::start $h [list id a method GET url $url ca_file $ca]
         set t [after 5000 {set ::d timeout}]
         vwait ::d
         after cancel $t
@@ -1243,9 +1243,9 @@ test https-timeout-and-cancel {over TLS: the deadline and a cancel end a server 
     set t0 [clock milliseconds]
     set d1 [srun [list url [surl /hang] timeout_ms 300]]
     set took [expr {[clock milliseconds] - $t0}]
-    tacky::http::start $::H [list id hc2 method GET url [surl /hang] ca_file $::tlsCert]
+    tacky::https::request::start $::H [list id hc2 method GET url [surl /hang] ca_file $::tlsCert]
     pump 200
-    tacky::http::cancel $::H hc2
+    tacky::https::request::cancel $::H hc2
     set d2 [wait_done $::H hc2]
     list [err $d1] [expr {$took < 2000}] [err $d2]
 } -result {timeout 1 cancelled}
@@ -1291,13 +1291,13 @@ test http-trust-options-of-the-dialled-host {the tls_overrides entry for the hos
         [dict create host exception.test sha256 "" ignore_until 42] \
         [dict create host bare.test]]
     lmap h {UP.EXAMPLE pinonly.test exception.test bare.test nowhere.test} {
-        ::tacky::http::TrustOptions $o $h
+        ::tacky::https::request::TrustOptions $o $h
     }
 } -result {{-pin AA:BB -ignore-until 1700000000} {-pin EE:FF} {-ignore-until 42} {} {}}
 
 if {[info exists tlsPipe]} { catch {close $tlsPipe} }
 file delete $tlsCert
 
-tacky::http::close $H
+tacky::https::request::close $H
 srv_close_all
 file delete [file join $::tmp blackhole.tcl]

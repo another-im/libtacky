@@ -4361,7 +4361,7 @@
       }
     },
     "http": {
-      "doc": "The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- over lib/http and rustls, with the account's or the installation's certificate answers and Tacky's redirect rules (TRANSFER.md §8, §10). Every host but the browser tab: its worker has no sockets, and the page keeps its own fetch.",
+      "doc": "The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- over lib/https and rustls, with the account's or the installation's certificate answers and Tacky's redirect rules (TRANSFER.md §8, §10). Every host but the browser tab: its worker has no sockets, and the page keeps its own fetch.",
       "scope": "process",
       "tcl": ["lib/xmpp/client/modules/http.tcl"],
       "methods": {

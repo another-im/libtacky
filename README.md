@@ -22,7 +22,7 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `lib/http` | Tcl | HTTP/1.1 over libtacky's TLS channel | 726 | 1,075 | -- |
+| `lib/https` | Tcl | HTTP/1.1 over libtacky's TLS channel | 726 | 1,075 | -- |
 | `lib/media` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 990 | 1,769 | -- |
 | `lib/storage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 864 | 1,005 | -- |
 | `lib/xmpp/client` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,509 | 67,049 | Tcl 99.8 % procs |

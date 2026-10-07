@@ -119,7 +119,7 @@ that is no node is Tcl's own error.
 TLS as a stacked channel over any byte channel, in the manner of `zlib
 push`, with the XMPP connection's roots and the user's accepted
 certificates (`-pin`, `-ignore-until`; CERTPIN): the transport of
-lib/http's https (HTTP-TCL.md §2), which loads it at its first https
+lib/https's https (HTTP-TCL.md §2), which loads it at its first https
 request. `socket` is `::socket` and then `import`, what `http::register
 https 443 tacky::tls::socket` calls. Non-blocking mode and the readable and
 writable events work as on a socket; a TLS failure is a channel error with

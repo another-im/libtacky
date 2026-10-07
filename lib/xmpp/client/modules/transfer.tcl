@@ -8,7 +8,7 @@
 #   builtin  the default (TRANSFER.md §8, 2026-09-27). Tacky moves the bytes
 #            itself: the session crate's HTTP client, over the same rustls,
 #            the same platform roots and the same user anchor as the XMPP
-#            connection, reached as tacky::http::* -- one client handle, one
+#            connection, reached as tacky::https::request::* -- one client handle, one
 #            thread per transfer, events back on the interpreter's thread.
 #            No host stack, no child, no OpenSSL anywhere.
 #   host     The transfer is handed to the host program as the
@@ -76,11 +76,11 @@
 #   file transfer_done    id status error ?url?    (status 0 when none; url the
 #                                                  one that answered, if known)
 
-# The builtin backend's client is tacky::http::* (package tacky::http,
-# lib/http), Tcl over the interpreter's own sockets; its https is
+# The builtin backend's client is tacky::https::request::* (package tacky::https::request,
+# lib/https), Tcl over the interpreter's own sockets; its https is
 # tacky::tls (the tackytls channel over tacky-core's rustls, the XMPP
 # connection's roots and anchors), loaded at the first https request only.
-package require tacky::http
+package require tacky::https::request
 
 # Where this file is, for finding a checkout's dist/ (snit compiles the type
 # body in an interpreter of its own, where [info script] is empty).
@@ -99,7 +99,7 @@ snit::type taco_transfer {
 
     variable Transfers -array {}
     variable Seq 0
-    # The builtin backend's client (tacky::http::open), made on the first
+    # The builtin backend's client (tacky::https::request::open), made on the first
     # request: a taco that transfers nothing opens nothing.
     variable Http ""
 
@@ -112,14 +112,14 @@ snit::type taco_transfer {
 
     destructor {
         foreach tok [array names Transfers] { catch {$self forget $tok} }
-        if {$Http ne ""} { catch {tacky::http::close $Http} }
+        if {$Http ne ""} { catch {tacky::https::request::close $Http} }
     }
 
     method backend {} { return $options(-backend) }
 
     method HttpClient {} {
         if {$Http eq ""} {
-            set Http [tacky::http::open -command [mymethod OnHttpEvents]]
+            set Http [tacky::https::request::open -command [mymethod OnHttpEvents]]
         }
         return $Http
     }
@@ -190,7 +190,7 @@ snit::type taco_transfer {
                 if {$o(-redirect-allowed) ne ""} {
                     dict set spec redirect_allowed $o(-redirect-allowed)
                 }
-                if {[catch {tacky::http::start [$self HttpClient] $spec} err]} {
+                if {[catch {tacky::https::request::start [$self HttpClient] $spec} err]} {
                     after 0 [mymethod done -id $tok -status 0 -error $err]
                 }
             }
@@ -216,7 +216,7 @@ snit::type taco_transfer {
 
     method Withdraw {tok} {
         switch -- $options(-backend) {
-            builtin { if {$Http ne ""} { catch {tacky::http::cancel $Http $tok} } }
+            builtin { if {$Http ne ""} { catch {tacky::https::request::cancel $Http $tok} } }
             host    { catch {$options(-taco) emit file <TransferCancel> -id $tok} }
         }
     }

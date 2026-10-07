@@ -31,7 +31,7 @@ Dates are when a decision was made; check `git log` for what landed since.
    │                      per handle (resolve, connect, TLS, XML)
    ├── tackykeyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ lib/storage: one encrypted store per account
-   ├── tackytls ─ lib/http: HTTP uploads and downloads
+   ├── tackytls ─ lib/https: HTTP uploads and downloads
    ├── tackyomemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
@@ -59,7 +59,7 @@ tacky-xmpp, did this until 2026-10-07). Everything above the session
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
 Acks to the server are released only after a stanza is stored.
 
-**HTTP.** Every HTTP exchange is Tacky's: lib/http (HTTP/1.1 in Tcl)
+**HTTP.** Every HTTP exchange is Tacky's: lib/https (HTTP/1.1 in Tcl)
 over tacky::tls (rustls, the connection's roots and the user's anchor).
 Tacky's own transfers (file.tcl, the directory) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
@@ -288,7 +288,10 @@ lib/xmpp/client/ (client.tcl, redact.tcl, modules/; `tacky::xmpp::client`);
 the package `xmpp` is `tacky::xmpp`; tests/taco/ and tests/taco_integration/
 are tests/client/ and tests/integration/. lib/xmpp/pkgIndex.tcl registers
 `tacky::xmpp` and its three subpackages, since pkgUnknown looks only one
-level below lib/.
+level below lib/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,
+handles httpN) is lib/https/request.tcl (`tacky::https::request`,
+`::tacky::https::request::*`, handles httpsN), its suite
+tests/client/test_https_request.tcl.
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

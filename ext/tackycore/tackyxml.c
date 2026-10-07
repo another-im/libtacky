@@ -13,8 +13,8 @@
  * defines; it crosses as the element view, read and built by view.c, with
  * no text between (until 2026-10-07 it crossed as JSON, through
  * ../common/atcl_json.h). Until 2026-09-29 these two commands were half of
- * the `axs` extension, whose other half became tacky::http (tackyhttp
- * until 2026-10-07; the same day as this split, Tcl in lib/http).
+ * the `axs` extension, whose other half became tacky::https::request (tackyhttp
+ * until 2026-10-07; the same day as this split, Tcl in lib/https).
  *
  * Errors raise with -errorcode {ATCL tackyxml <code> <NAME>}: ARG (1) for
  * XML or a node the core refuses, PANIC (4), OTHER for a code this file
