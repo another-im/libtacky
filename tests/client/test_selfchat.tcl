@@ -1,4 +1,4 @@
-# Saved messages: the chat with one's own bare JID (STORAGE.md 6.2).
+# Saved messages: the chat with one's own bare JID.
 #
 # Nothing here is a new protocol. A message to one's own bare JID is delivered
 # to every resource of the account and, to the resources that did not send

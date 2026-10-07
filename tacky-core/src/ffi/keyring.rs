@@ -1,4 +1,4 @@
-//! The keyring: a C ABI over `tacky-keyring` (LOCALSTORE.md §3).
+//! The keyring: a C ABI over `tacky-keyring` (its README.md).
 //!
 //! One stateless call. There is no handle: every method names the `.keys`
 //! file by path, reads it, does one thing and (for the writing methods)

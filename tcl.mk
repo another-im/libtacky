@@ -1,4 +1,4 @@
-# tcl.mk -- the embeddable interpreter, built here (ARCHITECTURE.md §9.1).
+# tcl.mk -- the embeddable interpreter, built here.
 #
 # What it produces: a static Tcl 9 and a tcllib whitelist, the script tree as
 # a zipfs image, and `lib`: libtacky.a -- the shim (LIB_SHIM_SRC,

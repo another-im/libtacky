@@ -1,7 +1,6 @@
 # libtacky's own build image: the backend compiled and tested against Debian
-# stable with nothing of the machine it runs on (ARCHITECTURE.md §9.2 in the
-# workspace: the backend is self-contained and depends on nothing outside
-# this repository). The toolchain layers of the workspace's
+# stable with nothing of the machine it runs on (the backend is
+# self-contained and depends on nothing outside this repository). The toolchain layers of the workspace's
 # docker/linux.Dockerfile, without the clients' (no Qt, no AppImage tooling,
 # no Go, no PostgreSQL):
 #

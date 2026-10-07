@@ -65,8 +65,8 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
         lappend ::frt_rtclog "[clock format [clock seconds] -format %T] $level $msg"
     }}}
     catch {tacky setting set -key file_transfer_p2p -value ""}
-    # The plain-chat direct path, kept behind the switch (JINGLE-FT.md
-    # §0.1, 2026-09-28): this suite is what exercises it.
+    # The plain-chat direct path, kept behind the switch (2026-09-28): this
+    # suite is what exercises it.
     set ::tacky_message::DirectEverywhereForTest 1
     catch {tacky setting set -key attachment_autofetch_max -value ""}
     # Contacts of each other, so an offer is accepted by itself.

@@ -337,7 +337,7 @@ test presence-changed-carries-show-and-status {<Changed> says the best resource'
     } -result {{peer@example.com away brb} {peer@example.com offline {}}}
 
 # A set made while the link is down is kept for the bind -- and a resumed
-# stream has no bind (reviews/2026-09-28/tacky.md L2): it goes out on
+# stream has no bind: it goes out on
 # <Resumed>, once, and a resume with nothing set writes nothing.
 proc own_presences_written {} {
     lmap st [c.conn get_written] {

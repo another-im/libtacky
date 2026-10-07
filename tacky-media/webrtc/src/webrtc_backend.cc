@@ -272,7 +272,7 @@ class ChannelObs : public DataChannelObserver {
 namespace {
 
 // The glare rule. Both sides may open a channel before the descriptions are
-// exchanged (JINGLE-FT.md §2.5 has only the initiator open one, but nothing
+// exchanged (tacky_media.h has only the initiator open one, but nothing
 // stops the other end); each side then holds one of its own and gets the
 // peer's through OnDataChannel, and whatever each keeps, the two must keep
 // the same one. The SCTP stream id is what both see alike -- the DTLS client
@@ -1169,7 +1169,7 @@ int tacky_media_add_remote_candidate(tacky_media_pc* pc, const char* candidate, 
     });
 }
 
-// Data channel (JINGLE-FT.md §2.5). The initiator opens one before its offer;
+// Data channel (tacky_media.h). The initiator opens one before its offer;
 // the responder gets the peer's through OnDataChannel. Label `file`, protocol
 // `xmpp-jingle`, ordered and reliable, which is DataChannelInit's default.
 int tacky_media_open_data_channel(tacky_media_pc* pc, const char* label) {

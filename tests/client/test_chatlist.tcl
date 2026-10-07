@@ -800,7 +800,7 @@ test chatlist-callable-any-one-resource {one calling device among text-only ones
 
 # The first presence lands before its hash resolves, so the dot comes
 # first (callable still 0) and the caps a moment later.
-test chatlist-callable-flip-reemits-once {a caps change re-emits the entry, a show change too (CHATLIST.md 4), a repeat of the same presence not} \
+test chatlist-callable-flip-reemits-once {a caps change re-emits the entry, a show change too, a repeat of the same presence not} \
     {*}$chatlist_common \
     -body {
         roster_insert alice@example.com name Alice
@@ -889,7 +889,7 @@ test chatlist-json-kind-and-encrypted-typed {kind is a string and encrypted_poss
             jid a@b unread 0 last_activity 0 kind muc encrypted_possible 0]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"kind":"muc","encrypted_possible":false}}}
 
-# --- presence and notify: what the row's dot and bell are drawn from (CHATLIST.md 4) ---
+# --- presence and notify: what the row's dot and bell are drawn from ---
 
 test chatlist-presence-of-contact {a contact carries the best resource's show; offline is ""} \
     {*}$chatlist_common \

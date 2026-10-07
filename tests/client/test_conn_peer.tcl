@@ -85,7 +85,7 @@ test connpeer-stanzas-both-ways {a written stanza reaches the peer, the peer's r
             [xsearch [lindex [lindex [lindex $acks 0] 3] 0] -get @id]
     } -result {out1 in1 out1}
 
-test connpeer-inbound-is-acked-after-durable {the peer's <r/> is answered with the stanza once -onstanza has run and the host said durable, not before (LOCALSTORE.md §4)} \
+test connpeer-inbound-is-acked-after-durable {the peer's <r/> is answered with the stanza once -onstanza has run and the host said durable, not before} \
     {*}$common \
     -body {
         c connect
@@ -138,7 +138,7 @@ test connpeer-auth-failure {a wrong password fires -onautherror with the conditi
             [expr {[peer wait connected 300] eq ""}]
     } -match glob -result {1 disconnected {conn <AuthError> -message *not-authorized*} 1}
 
-# LIVENESS.md §3: the four knobs reach the session through conn, and the
+# The four knobs reach the session through conn, and the
 # modules hear an interruption the session retries by itself.
 
 test connpeer-idle-keepalive {with nothing sent, -ping-interval has the session ask the peer for an <a/>} \

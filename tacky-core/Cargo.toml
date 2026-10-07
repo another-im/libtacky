@@ -51,7 +51,7 @@ path = "examples/stream_relay.rs"
 
 [dependencies]
 # The keyring (src/ffi/keyring.rs): what remains of the storage crate on
-# the Rust side since 2026-09-29 (LOCALSTORE.md §3). Pure Rust, so the
+# the Rust side since 2026-09-29 (tacky-keyring/README.md). Pure Rust, so the
 # browser build has it too.
 tacky-keyring = { path = "../tacky-keyring" }
 # The keyring ABI's bytes (base64 inside JSON, the alphabet the keyring file

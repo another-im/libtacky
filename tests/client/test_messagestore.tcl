@@ -229,7 +229,7 @@ test messagestore-dedup-content-different-from-not-deduped {same timestamp+body 
 
 # XEP-0359 origin-id (or the stanza's @id) from the same full sender: a
 # XEP-0198 replay from a server that adds no stanza-id arrives seconds later,
-# past the content check's one second (CHAOS-FINDINGS.md §4).
+# past the content check's one second.
 test messagestore-dedup-origin-id {same origin_id from the same sender, seconds apart, is stored once} \
     {*}$ms_common \
     -body {

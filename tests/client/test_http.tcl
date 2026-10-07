@@ -1,4 +1,4 @@
-# The wire's HTTP verbs (tacky/xmpp/modules/http.tcl, TRANSFER.md §10): `http
+# The wire's HTTP verbs (tacky/xmpp/modules/http.tcl): `http
 # upload`, `http download`, `http request` and `http cancel` with the
 # `http <Progress>` event, over the builtin transfer backend -- the verbs
 # every host but the browser tab makes its HTTP with. Against an in-process

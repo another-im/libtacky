@@ -1426,7 +1426,7 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
     rtcSetSignalingStateChangeCallback(pc->pc, cb_signaling);
     rtcSetTrackCallback(pc->pc, cb_track);
     /* A data pc takes the peer's channel as it arrives (the responder's
-     * side of JINGLE-FT.md §2); a call's pc has no use for one. */
+     * side of the data channel above, tacky_media.h); a call's pc has no use for one. */
     if (pc->data) rtcSetDataChannelCallback(pc->pc, cb_data_channel);
     pc->next = b->pcs;
     b->pcs = pc;

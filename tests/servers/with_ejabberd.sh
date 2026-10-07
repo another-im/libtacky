@@ -223,7 +223,7 @@ modules:
       allow_subscription: true
   mod_ping: {}
   mod_private: {}
-  # XEP-0357 (ROADMAP-another-tacky.md #13): a real server to confirm
+  # XEP-0357: a real server to confirm
   # tacky_push's disco#info + enable/disable against, not just fakepeer.
   mod_push: {}
   mod_pubsub:

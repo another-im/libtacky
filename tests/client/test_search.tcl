@@ -1,5 +1,5 @@
 # Tests for tacky_search: XEP-0030 discovery of the domain's services and
-# XEP-0055 Jabber Search against one of them (docs/discovery.md).
+# XEP-0055 Jabber Search against one of them.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

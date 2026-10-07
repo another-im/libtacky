@@ -190,7 +190,7 @@ proc msg_mam_fail {iqStanza condition} {
 }
 
 # Helper: end the account run under way short of now -- its latest page
-# errors, and so does the one retry (LIVENESS.md §4).
+# errors, and so does the one retry.
 proc msg_catchup_stop_short {} {
     msg_mam_fail [msg_last_mam_iq] remote-server-timeout
     msg_mam_fail [msg_last_mam_iq] remote-server-timeout
@@ -1691,7 +1691,7 @@ test message-fresh-ready-releases-previous-stream \
 
 # A row the session holds under SM stays in flight across a fresh <Ready>:
 # the session replays its unacknowledged queue onto the new stream itself
-# (a refused resume, CHAOS-FINDINGS.md §1), so RetryPending must not send
+# (a refused resume), so RetryPending must not send
 # it a second time. It leaves when an ack covers it.
 test message-fresh-ready-keeps-sm-held \
     {a row SM holds is not resent by the catch-up after a fresh Ready, and an ack releases it} \
@@ -2944,7 +2944,7 @@ test message-catchup-emits-done {catchup emits CatchupDone with correct count} \
         dict get $_done -count
     } -result {2}
 
-# An errored page is asked for once more (LIVENESS.md §4), then the run
+# An errored page is asked for once more, then the run
 # settles with what it has; the next connect walks again from the same
 # anchor.
 test message-catchup-mam-error {a MAM error is retried once, then CatchupDone carries count 0} \
@@ -3370,7 +3370,7 @@ test message-catchup-incomplete-places-hole {catchup with complete=false places 
     } -result {1}
 
 # =============================================================================
-# Reconnect holes (LIVENESS.md §4: placed when a forward walk stops short)
+# Reconnect holes (placed when a forward walk stops short)
 # =============================================================================
 
 test message-reconnect-places-holes {a forward walk that stops short places a newer-hole after each chat's newest citizen} \
@@ -3443,7 +3443,7 @@ test message-reconnect-idempotent {repeated walks that stop short don't pile up 
     } -result {1}
 
 # =============================================================================
-# The link stays honest (LIVENESS.md §4-§5, §7)
+# The link stays honest
 # =============================================================================
 
 test message-catchup-on-resumed {a resumed stream runs the catch-up too} \
@@ -5702,7 +5702,7 @@ test message-retrysend-omemo-without-extension \
 
 # =============================================================================
 # A bounced message: the error stanza the server echoes marks our row failed
-# with its condition, which is how the stranger rule shows (docs/discovery.md).
+# with its condition, which is how the stranger rule shows.
 # =============================================================================
 
 test message-bounce-marks-failed-with-condition \
@@ -6662,7 +6662,7 @@ test message-strip-fallback-several-namespaces \
             [reply::strip_fallback $node $body {urn:example:prefix:0 urn:xmpp:reply:0}]
     } -result {{bob: real text} {> quoted
 real text} {real text}}
-# XEP-0201 threads (THREADS.md): the <thread parent/> child is a row's
+# XEP-0201 threads: the <thread parent/> child is a row's
 # thread and parent, a send carries it and replies to the thread's root, a
 # page scopes on it, `threads` lists a chat's threads, `thread_id` names the
 # thread a message would open.
@@ -6834,7 +6834,7 @@ test message-thread-goto-scopes {goto -thread anchors on the nearest row in scop
         list [dict get $::_goto anchor] [lmap m [dict get $::_goto messages] { dict get $m content body }]
     } -result {1000000 {root main}}
 
-# ---- the legacy OMEMO profile and the share (reviews/2026-09-28/tacky.md M1) --
+# ---- the legacy OMEMO profile and the share ------------------------------------
 #
 # The legacy profile has no envelope: `encrypt` takes the body text alone,
 # so a share's metadata and a direct file's <p2p/> ride beside the
@@ -7422,7 +7422,7 @@ test message-mds-item-by-a-third-party-resolves-nothing \
         dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp
     } -result {0}
 
-# ---- the outside of an OMEMO message (reports/OMEMO_issues.md §7) ------------
+# ---- the outside of an OMEMO message ------------------------------------------
 #
 # XEP-0384's fallback body (the user, 2026-10-01: "OMEMO message should
 # carry a fallback body") -- never the text --, a <store/> hint, one XEP-0380

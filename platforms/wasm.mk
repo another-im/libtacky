@@ -22,8 +22,9 @@
 #                                   omemo, crypto (ext/crypto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
-#                                   WITHOUT the codec: LOCALSTORE.md §2's wasm
-#                                   paragraph) and the Emscripten notifier
+#                                   WITHOUT the codec: see "The sqlite3
+#                                   package without the codec" below) and the
+#                                   Emscripten notifier
 #                                   (tclemnotify)
 #   WASM_OUT/lib/libtacky_omemo.a the OMEMO ratchet (tacky-omemo with
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE

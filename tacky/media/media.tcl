@@ -156,7 +156,7 @@
 #   error          op openPreview reason <text> fatal 1   ;# no camera opened
 # The camera stays open while the preview or any pc's sender holds it.
 #
-# The data channel (JINGLE-FT.md §2). A pc created with `-data 1` carries one
+# The data channel (tacky-media/include/tacky_media.h). A pc created with `-data 1` carries one
 # data channel and no media: the initiator opens it before its offer, the
 # responder learns of it from the event. Only a backend declaring the
 # `dataChannel` capability accepts `-data 1`; the others throw at createPeer.

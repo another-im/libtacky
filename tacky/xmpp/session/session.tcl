@@ -326,7 +326,7 @@ proc ::tacky::xmpp::session::handled {S n} {
 }
 
 # Everything this session handed to the host and the host reported handled
-# is on disk: the acks held for it go out (LOCALSTORE.md §4).
+# is on disk: the acks held for it go out (ROBOTS.md's "The store").
 proc ::tacky::xmpp::session::durable {S} {
     Check $S
     sm::Durable $S

@@ -422,7 +422,7 @@ test client-unregister-routes-through-account {tacky account unregister reaches 
         llength [xsearch $iq query -ns jabber:iq:register remove]
     } -result 1
 
-# -- durable (LOCALSTORE.md §4) ----------------------------------------------
+# -- durable (ROBOTS.md's "The store") ---------------------------------------
 
 test client-durable-once-per-batch {a batch of inbound stanzas is followed by one durable, from the idle callback} \
     -setup [dict get $common -setup] -cleanup [dict get $common -cleanup] \

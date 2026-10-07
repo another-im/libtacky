@@ -114,7 +114,7 @@ check "send refuses a kind XMPP does not have" {[catch {peer send stream} e] && 
 
 # An <r/> before we have handled it is answered with what *is* durable, and
 # again once we report the stanza handled AND durable: handled alone moves
-# nothing (LOCALSTORE.md §4), the host's durable releases what it handled.
+# nothing (ROBOTS.md's "The store"), the host's durable releases what it handled.
 peer request-ack
 set a0 [peer wait ack]
 check "unhandled stanza is not acked" {$a0 ne "" && [lindex $a0 1] == 0}
@@ -181,7 +181,7 @@ peer request-ack
 check "not acked before handled" {[lindex [peer wait ack] 1] == 0}
 tacky::xmpp::session::handled $h 1
 # Handled is not durable: the host says when its store has the stanza
-# (LOCALSTORE.md §4), and only then does the count move.
+# (ROBOTS.md's "The store"), and only then does the count move.
 peer request-ack
 check "handled alone does not ack" {[lindex [peer wait ack] 1] == 0}
 tacky::xmpp::session::durable $h

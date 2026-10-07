@@ -1,4 +1,4 @@
-# The stranger rule (MEDIA.md §5.4): with the installation setting
+# The stranger rule: with the installation setting
 # `messages_from_strangers` at "0" (the default), a 1:1 stanza from a bare
 # JID we have no subscription with is not stored and not shown, only told
 # as message <Blocked>; what mod_block_strangers would admit -- a roster

@@ -1,4 +1,4 @@
-# The media browser's query side (MEDIA.md §3, §4): the media-kinds set a
+# The media browser's query side: the media-kinds set a
 # stored row gets, `message media` paging and kinds with the file module's
 # facts folded in, `message media_counts`, and the body's links.
 package require tcltest

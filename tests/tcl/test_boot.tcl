@@ -1,5 +1,5 @@
 # backend boots, keeps accounts and settings, and survives a restart -- over the
-# tree's own sqlite3 package (tacky::core::storage, LOCALSTORE.md), under Tcl 9. Run from anywhere:
+# tree's own sqlite3 package (tacky::core::storage), under Tcl 9. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_boot.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, keyring, omemo, rtc, rtcma);

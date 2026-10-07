@@ -90,7 +90,7 @@ APP_EXCLUDE  := tests dist
 # checkout with the system tdom.
 #
 # Transitive deps are not resolved automatically, so every tcllib module backend
-# requires has to be listed. See the `package require` scan in ROBOTS.md §9.
+# requires has to be listed.
 TCLLIB_INCLUDE := snit base64 control sha1 md5 uuid
 
 # The floor: LibreSSL, tacky-crypto, the Rust FFI and ratchet archives, the media
@@ -137,7 +137,7 @@ include $(TACKY_DIR)/tcl.mk
 .DEFAULT_GOAL := all
 
 # ---------------------------------------------------------------------------
-# Our own Tcl extensions, bundled as static packages (ROBOTS.md §7.5).
+# Our own Tcl extensions, bundled as static packages (embed/extensions.h).
 #
 # EXTRA_LIBS reaches tcl.mk's `lib` rule (its link list is recursively
 # expanded, so filling the variable here, after the include, is in time). Each
@@ -800,7 +800,7 @@ ios-lib:
 #   records no such thing.
 # * The transfers' HTTP client is Tcl (tacky/http, in the image) over
 #   tacky::core::net and its tls (in the archive), as on every other target; which backend a
-#   Windows host picks is TRANSFER.md §3's.
+#   Windows host picks is client.tcl's -transfer option's (ROBOTS.md's HTTP).
 #
 # Run the whole thing with
 #
