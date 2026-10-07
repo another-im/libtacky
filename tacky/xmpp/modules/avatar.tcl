@@ -60,6 +60,15 @@ snit::type tacky_avatar {
     # than decoded and stored.
     typevariable MaxBytes 1048576
 
+    # Hashes parked for JIDs not on screen (OnVCardPresence), most of them
+    # room occupants: an entry per room@muc/nick that announced one, which
+    # nick or photo cycling in a big room grew for the whole session (the
+    # audit of 2026-10-08, S25). An occupant's goes when it leaves or
+    # changes nick; past this many the oldest goes, and a JID shown later
+    # without its parked hash only waits for its next presence. 512 covers
+    # the occupants of the rooms a user keeps open.
+    typevariable MaxPendingVCard 512
+
     variable client
     variable ServerConvertsVCard 0
     variable VisibleJids
@@ -86,6 +95,58 @@ snit::type tacky_avatar {
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
+        $client bus subscribe $self muc:<Unavailable> [mymethod OnOccupantGone]
+        $client bus subscribe $self muc:<NickChanged> [mymethod OnOccupantNick]
+        $client bus subscribe $self muc:<Left> [mymethod OnRoomLeft]
+    }
+
+    # An occupant gone, or gone from its old nick: nothing parked for that
+    # room@muc/nick will be shown.
+    method OnOccupantGone {args} {
+        set jid [jid norm "[dict get $args -jid]/[dict get $args -nick]"]
+        dict unset PendingVCardHash $jid
+    }
+
+    method OnOccupantNick {args} {
+        set jid [jid norm "[dict get $args -jid]/[dict get $args -oldNick]"]
+        dict unset PendingVCardHash $jid
+    }
+
+    # We left a room: its occupants' metadata goes with it (their
+    # room@muc/nick names nobody once we are out), and the bytes no other
+    # JID names. Every occupant marked visible used to leave an avatar_meta
+    # row for ever, and Release walks every row (S25).
+    method OnRoomLeft {args} {
+        set room [jid norm [dict get $args -jid]]
+        set ops {}
+        set olds {}
+        dict for {jid _} $PendingVCardHash {
+            if {[string first "$room/" $jid] == 0} { dict unset PendingVCardHash $jid }
+        }
+        foreach {key value} [[$client store] module_prefix [$client account_id] avatar_meta "$room/"] {
+            lappend ops [::tacky::core::storage::op_module_delete [$client account_id] avatar_meta $key]
+            set meta [encoding convertfrom utf-8 $value]
+            if {[dict exists $meta hash]} { lappend olds [dict get $meta hash] }
+        }
+        if {![llength $ops]} return
+        [$client store] commit $ops
+        $self ReleaseAll [lsort -unique $olds]
+    }
+
+    # Release for several hashes with one walk.
+    method ReleaseAll {olds} {
+        if {![llength $olds]} return
+        set named [dict create]
+        foreach {key value} [[$client store] module_prefix [$client account_id] avatar_meta] {
+            set meta [encoding convertfrom utf-8 $value]
+            if {[dict exists $meta hash]} { dict set named [dict get $meta hash] 1 }
+        }
+        set ops {}
+        foreach old $olds {
+            if {$old eq "" || [dict exists $named $old]} continue
+            lappend ops [::tacky::core::storage::op_module_delete [$client account_id] avatar_data $old]
+        }
+        if {[llength $ops]} { [$client store] commit $ops }
     }
 
     # VisibleJids survives: it tracks what the frontend displays, not the session.
@@ -596,7 +657,11 @@ snit::type tacky_avatar {
         if {[$self IsVisible $jid]} {
             $self FetchVCard $jid
         } else {
+            dict unset PendingVCardHash $jid
             dict set PendingVCardHash $jid $hash
+            if {[dict size $PendingVCardHash] > $MaxPendingVCard} {
+                dict unset PendingVCardHash [lindex [dict keys $PendingVCardHash] 0]
+            }
         }
     }
 

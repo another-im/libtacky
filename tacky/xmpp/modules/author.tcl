@@ -26,13 +26,25 @@ snit::type tacky_author {
     # Populated lazily on first `get` for a chat.
     variable State
 
+    # dict chatJid -> dict from_jid -> 1: the room entries of State that are
+    # there because the occupant is present, not because the store holds a
+    # message from it. Such an entry goes when the occupant leaves or
+    # changes nick unless the store has a message from it by then: every
+    # nick a room ever showed used to stay for the life of the client (the
+    # audit of 2026-10-08, S32).
+    variable PresenceOnly
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
         set State [dict create]
+        set PresenceOnly [dict create]
         $client bus subscribe $self roster:<Changed>  [mymethod OnRosterChanged]
         $client bus subscribe $self nick:<Changed>    [mymethod OnNickChanged]
         $client bus subscribe $self muc:<Presence>    [mymethod OnMucPresence]
+        $client bus subscribe $self muc:<Unavailable> [mymethod OnMucUnavailable]
+        $client bus subscribe $self muc:<NickChanged> [mymethod OnMucNickChanged]
+        $client bus subscribe $self muc:<Left>        [mymethod OnMucLeft]
     }
 
     destructor {
@@ -57,16 +69,20 @@ snit::type tacky_author {
                 set roomJid [jid bare $chatJid]
             }
             # Currently-joined occupants
+            set present [dict create]
             foreach occ [$client muc occupants -jid $roomJid] {
                 set nick [dict get $occ nick]
                 dict set d $roomJid/$nick $nick
+                dict set present $roomJid/$nick 1
             }
             # Historical authors from message store (occupants who left
             # but whose messages we still display).
             foreach f [$client message messagestore authors $chatJid] {
+                dict unset present $f
                 if {[dict exists $d $f]} continue
                 dict set d $f [jid resource $f]
             }
+            dict set PresenceOnly $chatJid $present
         } else {
             # 1:1: own + peer. Both stored from_jids are bare after
             # Phase 1 normalization.
@@ -129,8 +145,9 @@ snit::type tacky_author {
 
     # New MUC participant (or presence update): add an entry if missing.
     # NickChanged is handled implicitly — the new nick generates a fresh
-    # <Presence>; the old nick's entry stays so historical messages keep
-    # rendering correctly.
+    # <Presence>; the old nick's entry stays while the store has messages
+    # from it, so historical messages keep rendering correctly
+    # (OccupantGone).
     method OnMucPresence {args} {
         set roomJid [dict get $args -jid]
         set nick    [dict get $args -nick]
@@ -147,8 +164,55 @@ snit::type tacky_author {
             if {$chatRoom ne $roomJid} continue
             if {[dict exists $entries $fromJid]} continue
             dict set State $chatJid $fromJid $nick
+            dict set PresenceOnly $chatJid $fromJid 1
             $client emit author <Changed> \
                 -chat $chatJid -from $fromJid -name $nick
         }
+    }
+
+    method OnMucUnavailable {args} {
+        $self OccupantsGone [dict get $args -jid] [list "[dict get $args -jid]/[dict get $args -nick]"]
+    }
+
+    method OnMucNickChanged {args} {
+        $self OccupantsGone [dict get $args -jid] [list "[dict get $args -jid]/[dict get $args -oldNick]"]
+    }
+
+    # We left the room: nobody in it is present any more.
+    method OnMucLeft {args} {
+        $self OccupantsGone [dict get $args -jid] *
+    }
+
+    # Occupants of $roomJid gone ($fromJids, or * for all): a presence-only
+    # entry of theirs goes from every tracked chat of the room, unless the
+    # store has a message from it now. The store is asked once per chat,
+    # and only when such an entry is there.
+    method OccupantsGone {roomJid fromJids} {
+        dict for {chatJid marks} $PresenceOnly {
+            if {[$self RoomOf $chatJid] ne $roomJid} continue
+            if {$fromJids eq "*"} {
+                set gone [dict keys $marks]
+            } else {
+                set gone {}
+                foreach f $fromJids {
+                    if {[dict exists $marks $f]} { lappend gone $f }
+                }
+            }
+            if {![llength $gone]} continue
+            set authors [$client message messagestore authors $chatJid]
+            foreach f $gone {
+                dict unset PresenceOnly $chatJid $f
+                if {$f in $authors} continue
+                if {[dict exists $State $chatJid]} { dict unset State $chatJid $f }
+            }
+        }
+    }
+
+    method RoomOf {chatJid} {
+        if {[string match {*\?join} $chatJid]} {
+            regsub {\?join$} $chatJid {} room
+            return $room
+        }
+        return [jid bare $chatJid]
     }
 }

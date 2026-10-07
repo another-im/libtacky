@@ -62,6 +62,29 @@ test presence-resource-cap {resources past the cap are dropped, not tracked} \
         }
     } -result 3
 
+# S26 (the audit of 2026-10-08): JIDs nothing vouches for are tracked up to
+# MaxStrangers; past it a new one is not, a roster contact always is, and a
+# stranger that goes unavailable makes room.
+test presence-stranger-cap {presence from strangers past the cap is not tracked; contacts are; an unavailable stranger frees its slot} \
+    {*}$presence_common -body {
+        set saved $::tacky_presence::MaxStrangers
+        set ::tacky_presence::MaxStrangers 3
+        try {
+            c roster StoreItem [j item -jid friend@example.com -subscription both]
+            for {set i 0} {$i < 5} {incr i} {
+                c.conn feed [presence_available s$i@example.com/r]
+            }
+            c.conn feed [presence_available friend@example.com/r]
+            set first [lmap i {0 1 2 3 4} {c presence is_online -jid s$i@example.com}]
+            set friend [c presence is_online -jid friend@example.com]
+            c.conn feed [j presence -type unavailable -from s0@example.com/r]
+            c.conn feed [presence_available s4@example.com/r]
+            list $first $friend [c presence is_online -jid s4@example.com]
+        } finally {
+            set ::tacky_presence::MaxStrangers $saved
+        }
+    } -result {{1 1 1 0 0} 1 1}
+
 test presence-room-occupant-is-not-a-resource {a room occupant's presence is the room's (muc.tcl), not a device of a contact} \
     {*}$presence_common -body {
         set events {}

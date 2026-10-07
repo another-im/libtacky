@@ -855,6 +855,29 @@ test jinglefile-hash-verified-before-the-file-is-taken {a file whose offered has
         [dict get [d file describe -url [dict get $att url]] verified]
 } -result {{session-accept received session-terminate/success} received done 1 {} 1 1 1}
 
+# S30 (the audit of 2026-10-08): the offers kept for asking again are trimmed
+# past OFFER_MAX, the oldest rows' first, as the sent side's are.
+test jinglefile-kept-offers-are-trimmed \
+    {past OFFER_MAX kept offers, a new one pushes out the oldest rows'} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set saved $::tacky_jinglefile::OFFER_MAX
+    set ::tacky_jinglefile::OFFER_MAX 2
+    try {
+        foreach {k ts} {old1 100 old2 200 old3 300} {
+            d jinglefile StatePut p2p_offer "$::ftt::JBARE|$ts" [dict create peer $::ftt::JFULL \
+                name $k size 1 mime "" hashes {} ts $ts]
+        }
+        set payload [::ftt::bytes 6000]
+        ::ftt::hand_offer ft-trim trim.bin 6000 [list [::ftt::sha sha-256 $payload]]
+        set kept [dict keys [d jinglefile StateList p2p_offer]]
+        set ts [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] timestamp]
+        list [llength $kept] [expr {"$::ftt::JBARE|$ts" in $kept}] [expr {"$::ftt::JBARE|300" in $kept}]
+    } finally {
+        set ::tacky_jinglefile::OFFER_MAX $saved
+    }
+} -result {2 1 1}
+
 # One offer per test: two id-less offer rows from one sender in the same
 # second are taken for one by the store's content fallback (messagestore
 # IsDuplicate), which is the messaging module's to fix.

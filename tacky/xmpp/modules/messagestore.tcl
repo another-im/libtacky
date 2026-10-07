@@ -923,9 +923,44 @@ snit::type tacky_messagestore {
             $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id,
                     sender_id, sender_label, is_own, emojis, ts)
                 VALUES ($account, $chatJid, $targetId, $senderId, $senderLabel, $isOwn, $emojis, $ts)}
+            if {$targetTs eq ""} {
+                CapOrphanReactions $db $account $chatJid $senderId \
+                    $MaxOrphanReactionsPerSender $MaxOrphanReactions
+            }
             set out $targetTs
         }
         return $out
+    }
+
+    # A reaction whose target is not stored is kept for when it is, as a
+    # pending correction is (addPendingPatch), and capped the same way: at
+    # most MaxOrphanReactionsPerSender of one reactor's in a chat and
+    # MaxOrphanReactions in all, the oldest going first. A contact, or an
+    # occupant with an occupant-id, naming fresh ids added a row each that
+    # only clearChat removed, and backups carried them (the audit of
+    # 2026-10-08, S21). Run only when an orphan is filed.
+    typevariable MaxOrphanReactions 500
+    typevariable MaxOrphanReactionsPerSender 100
+    proc OrphanReactions {db account chatJid {senderId ""}} {
+        set bySender [expr {$senderId ne ""}]
+        $db eval {SELECT target_id, sender_id FROM message_reaction r
+            WHERE account_id=$account AND chat_jid=$chatJid
+              AND (NOT $bySender OR sender_id=$senderId)
+              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.server_id=r.target_id)
+              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.origin_id=r.target_id)
+              AND NOT EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
+                    AND m.chat_jid=$chatJid AND m.own_id=r.target_id)
+            ORDER BY ts DESC}
+    }
+    proc CapOrphanReactions {db account chatJid senderId perSender perChat} {
+        foreach {cap who} [list $perSender $senderId $perChat ""] {
+            foreach {target sender} [lrange [OrphanReactions $db $account $chatJid $who] [expr {2 * $cap}] end] {
+                $db eval {DELETE FROM message_reaction WHERE account_id=$account
+                    AND chat_jid=$chatJid AND target_id=$target AND sender_id=$sender}
+            }
+        }
     }
 
     # Every wire id the message at $targetTs goes by -- its stanza-id,

@@ -28,13 +28,15 @@
 # to lift that, not to re-add it elsewhere.
 #
 #   $E bob keep DATA                      -> {mime base64} of an inbound
-#       <data/> checked against its own cid and kept for its max-age, or {}
-#       for one refused (not base64, too big, the wrong hash, not a type we
-#       draw). XEP-0231 §3: max-age 0 is not cached.
+#       <data/> checked against its own cid and kept for its max-age (a day
+#       at most, BOB_MAX_AGE), or {} for one refused (not base64, too big,
+#       the wrong hash, no type or not a type we draw). XEP-0231 §3:
+#       max-age 0 is not cached. Expired blobs are swept on a keep.
 #   $E bob fetch FULL CID CB                     -> CB gets {mime base64}
 #       or {}; a kept blob (served or fetched already) answers at once, a
 #       second fetch of a cid already in flight from the same peer waits on
-#       the first.
+#       the first, and past BOB_FETCH_MAX_PER_PEER in flight to one bare JID
+#       the answer is {} without asking.
 #
 # `keep`/`fetch`'s cache survives a reconnect only for a client (module state
 # `bob`, [$client store]); a component has none, so what it is asked for by
@@ -54,11 +56,28 @@ snit::type tacky_bob {
     option -client -readonly yes
 
     typevariable NS urn:xmpp:bob
+    # How long a kept blob lives: the default for a <data/> without a
+    # max-age, and the most a peer's max-age is taken for. A peer's own
+    # max-age was kept as given, so a contact's thumbnails could stay for
+    # years (the audit of 2026-10-08, S31); a thumbnail is fetched again
+    # after a day at worst.
     typevariable BOB_MAX_AGE 86400
+    # Expired blobs are swept from the store at most this often (on a
+    # `keep`), since one is deleted on reading only when that exact cid is
+    # asked for again.
+    typevariable BOB_SWEEP_SECONDS 3600
+    # Fetches in flight to one bare JID: each distinct cid a peer names is an
+    # IQ, held for the IQ timeout, so a peer naming many could keep that many
+    # requests of ours waiting (N18). A message carries a thumbnail or a
+    # few; past 8 a fetch answers {} at once.
+    typevariable BOB_FETCH_MAX_PER_PEER 8
 
     variable client
     variable Store
     variable Waiters -array {}
+    # bare JID -> fetches in flight to it.
+    variable InFlight -array {}
+    variable LastSweep 0
     # Whether the feature is announced yet: a client's is, from the start
     # (caps.addFeature below); a component's waits for Announce, called by
     # the first successful `put`.
@@ -145,19 +164,39 @@ snit::type tacky_bob {
     method keep {node} {
         set cid [xsearch $node -get @cid]
         set mime [string tolower [xsearch $node -get @type]]
-        if {$mime ne "" && ![is_thumb_mime $mime]} { return {} }
+        if {$mime eq "" || ![is_thumb_mime $mime]} { return {} }
         if {[catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} {
             return {}
         }
         set b64 [binary encode base64 $bytes]
         set age [xsearch $node -get @max-age]
-        if {![string is entier -strict $age] || $age < 0} { set age $BOB_MAX_AGE }
+        if {![string is entier -strict $age] || $age < 0 || $age > $BOB_MAX_AGE} {
+            set age $BOB_MAX_AGE
+        }
         # XEP-0231 §3: max-age 0 is not to be cached.
         if {$age > 0 && [::tacky::bob::store get $Store $cid] eq {} && [$self HasStore]} {
+            $self Sweep
             catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
                 [$client account_id] bob $cid [list $mime $b64 [expr {[clock seconds] + $age}]]]]}
         }
         return [list $mime $b64]
+    }
+
+    # Delete the kept blobs whose time has passed, once per
+    # BOB_SWEEP_SECONDS.
+    method Sweep {} {
+        set now [clock seconds]
+        if {$now - $LastSweep < $BOB_SWEEP_SECONDS} return
+        set LastSweep $now
+        set ops {}
+        if {[catch {[$client store] module_prefix [$client account_id] bob} rows]} return
+        foreach {cid value} $rows {
+            set expires [lindex [encoding convertfrom utf-8 $value] 2]
+            if {![string is entier -strict $expires] || $expires <= $now} {
+                lappend ops [::tacky::core::storage::op_module_delete [$client account_id] bob $cid]
+            }
+        }
+        if {[llength $ops]} { catch {[$client store] commit $ops} }
     }
 
     method fetch {from cid cmd} {
@@ -171,13 +210,23 @@ snit::type tacky_bob {
             lappend Waiters($key) $cmd
             return
         }
+        set peer [jid norm [jid bare $from]]
+        if {[info exists InFlight($peer)] && $InFlight($peer) >= $BOB_FETCH_MAX_PER_PEER} {
+            catch {jlog inform "bob: $BOB_FETCH_MAX_PER_PEER fetches already in flight to $peer; not asking for $cid"}
+            if {$cmd ne ""} { after idle [list {*}$cmd {}] }
+            return
+        }
+        incr InFlight($peer)
         set Waiters($key) [list $cmd]
         $client iq request -type get -to $from \
             -payload [j data -ns $NS -cid $cid] \
-            -command [mymethod OnFetched $key $cid]
+            -command [mymethod OnFetched $key $cid $peer]
     }
 
-    method OnFetched {key cid stanza} {
+    method OnFetched {key cid peer stanza} {
+        if {[info exists InFlight($peer)] && [incr InFlight($peer) -1] <= 0} {
+            unset InFlight($peer)
+        }
         set waiters [expr {[info exists Waiters($key)] ? $Waiters($key) : {}}]
         unset -nocomplain Waiters($key)
         set got {}
