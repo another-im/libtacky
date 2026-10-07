@@ -10,7 +10,7 @@ package provide tacky::driver 0.1
 #                provides _send and a constructor.
 #   tacky_type   taco in this interpreter.
 #
-# The package was `tackydriver` until 2026-10-07 (this file keeps the name).
+# The package was `tackydriver` (this file tackydriver.tcl) until 2026-10-07.
 # Named libtacky, after the repository, before that, with a front end
 # for taco in a Tcl thread beside this one; that went with the Thread package.
 #

@@ -297,8 +297,13 @@ and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
 `tacky::media::native`, `::host` and `::remote` (the files keep their
 names); lib/storage/tackystorage.tcl and lib/keyring/tackykeyring.tcl are
 storage.tcl and keyring.tcl (the packages `tacky::storage` and
-`tacky::keyring` as before). The in-process driver under tests/driver
-(tackydriver.tcl) is the package `tacky::driver`, `tackydriver` until then.
+`tacky::keyring` as before). The in-process driver
+tests/driver/tackydriver.tcl (`tackydriver`) is tests/driver/driver.tcl
+(`tacky::driver`). The suites named after those packages follow them:
+test_tackywire*.tcl are test_wire*.tcl, test_tackydriver*.tcl
+test_driver*.tcl, test_tackykeyring_layer.tcl test_keyring_layer.tcl, and
+test_tackystorage*.tcl test_storage_package*.tcl (test_storage*.tcl being
+the client module's); the bindings' suites under ext/ keep theirs.
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

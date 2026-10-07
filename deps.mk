@@ -751,10 +751,10 @@ endef
 ##   test_tackykeyring.tcl covers the C binding, test_tackykeyring_faults.tcl
 ##   (under the fault shim) its answers to a panic, an unknown code, an OK
 ##   with no document and a refused flock; then the store's suites,
-##   which ran under test-tackystorage until 2026-09-29: test_tackystorage.tcl
+##   which ran under test-tackystorage until 2026-09-29: test_storage_package.tcl
 ##   the typed Tcl API over sqlite3, test_boot.tcl boots taco itself
 ##   (accounts, settings, surviving a restart), test_profile_lock.tcl holds
-##   one profile against a second process, and test_tackydriver.tcl drives the
+##   one profile against a second process, and test_driver.tcl drives the
 ##   whole stack through the in-process driver (tests/driver).
 # tackykeyring-suite: $(call tackykeyring-suite,DIR) runs the binding's own
 # suite and its fault half against the tackykeyring built in DIR; deps.mk's
@@ -767,10 +767,10 @@ endef
 
 test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 	$(call tackykeyring-suite,$(abspath $(EXT_DIR)/tackykeyring))
-	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_tackystorage.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_storage_package.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_profile_lock.tcl
-	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_tackydriver.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_driver.tcl
 
 ## test-tackycore: the binding of tacky-core and the sessions on it. Its
 ##   three suites, each followed by its fault suite under the fault shim

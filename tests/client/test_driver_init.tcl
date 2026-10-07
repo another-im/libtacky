@@ -1,4 +1,4 @@
-# tacky::driver's one-call boot, tacky_init (tests/driver/tackydriver.tcl).
+# tacky::driver's one-call boot, tacky_init (tests/driver/driver.tcl).
 # The other suites build tacky_type directly (helpers.tcl), so this is where
 # the boot examples/tacky-tk uses is shown to leave a working ::tacky and
 # taco's background-error reporter.

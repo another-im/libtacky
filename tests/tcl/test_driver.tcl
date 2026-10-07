@@ -2,7 +2,7 @@
 # taco module emits through, which the test suites (helpers.tcl) and
 # examples/tacky-tk build with it.
 # Run from anywhere:
-#   tclsh9.0 tests/tcl/test_tackydriver.tcl
+#   tclsh9.0 tests/tcl/test_driver.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, tackykeyring, tackyomemo, rtc, rtcma);
 # taco needs the first three to load.

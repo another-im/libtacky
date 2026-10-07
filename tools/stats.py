@@ -315,12 +315,12 @@ REST = ('everything else', 'Tcl, Python, sh, make, CMake',
 # name says it is about another component; tests/integration/ drives
 # the client against a real server.
 TEST_RULES = [
-    (r'^tests/client/test_tackywire', '`lib/wire`'),
+    (r'^tests/client/test_wire', '`lib/wire`'),
     (r'^tests/client/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/xmpp/session`'),
-    (r'^tests/(client|tcl)/test_tackystorage', '`lib/storage`, `ext/sqlite3`'),
+    (r'^tests/(client|tcl)/test_storage_package', '`lib/storage`, `ext/sqlite3`'),
     (r'^tests/client/test_https_request', '`lib/https`'),
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
-    (r'^tests/client/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
+    (r'^tests/client/test_(jid|xmppnode|driver_init)\.tcl$|^tests/tcl/test_driver\.tcl$',
      '`lib/xmpp`, `tests/driver`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/c/fault_shim\.c$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
