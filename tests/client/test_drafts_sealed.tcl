@@ -45,7 +45,7 @@ proc ds_texts {} {
 # Whether $text appears anywhere in what went over the wire.
 proc ds_on_wire {text} {
     foreach st [$::_client conn get_written] {
-        if {[string first $text [::tacky::xml::write $st]] >= 0} { return 1 }
+        if {[string first $text [::tacky::core::xml::write $st]] >= 0} { return 1 }
     }
     return 0
 }

@@ -160,7 +160,7 @@ snit::type mock_conn {
     }
     method Console {dir stanza} {
         if {!$consoleOn && !$backlogN} return
-        set xml [::tacky::xml::write $stanza]
+        set xml [::tacky::core::xml::write $stanza]
         $self console_line $dir $xml [string length [encoding convertto utf-8 $xml]]
     }
     method console_line {dir xml bytes} {

@@ -66,9 +66,9 @@ snit::type taco_debugtap {
     method OnDebugStanza {connKey dir stanza} {
         if {![info exists ConnTaps($connKey)]} return
         set stanza [log_redact_node $stanza]
-        if {![catch {::tacky::xml::write $stanza} xml]} {
+        if {![catch {::tacky::core::xml::write $stanza} xml]} {
             set redacted [jlog RedactXml $xml]
-            if {$redacted ne $xml && [catch {::tacky::xml::parse $redacted} parsed]} {
+            if {$redacted ne $xml && [catch {::tacky::core::xml::parse $redacted} parsed]} {
                 set stanza [log_blank_node $stanza 1]
             } elseif {$redacted ne $xml} {
                 set stanza $parsed

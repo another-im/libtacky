@@ -32,10 +32,10 @@ set doc "{\"path\":\"[file join $dir none.keys]\"}"
 
 puts "-- tacky_keyring_call"
 check "the call answers when nothing is faulted" {[string match {*"exists":false*} [tackykeyring::call exists $doc]]}
-check "a panic below the boundary is PANIC" {[lindex [faulted tacky_keyring_call=5 {tackykeyring::call exists $doc}] 0] eq {ATCL tackykeyring 5 PANIC}}
-check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_keyring_call=42 {tackykeyring::call exists $doc}] 0] eq {ATCL tackykeyring 42 OTHER}}
+check "a panic below the boundary is PANIC" {[lindex [faulted tacky_keyring_call=5 {tackykeyring::call exists $doc}] 0] eq {TACKY tackykeyring 5 PANIC}}
+check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_keyring_call=42 {tackykeyring::call exists $doc}] 0] eq {TACKY tackykeyring 42 OTHER}}
 set r [faulted tacky_keyring_call=0 {tackykeyring::call exists $doc}]
-check "OK with no document is a PANIC, never an empty answer" {[lindex $r 0] eq {ATCL tackykeyring 5 PANIC} && [string match {*returned OK and no document*} [lindex $r 1]]}
+check "OK with no document is a PANIC, never an empty answer" {[lindex $r 0] eq {TACKY tackykeyring 5 PANIC} && [string match {*returned OK and no document*} [lindex $r 1]]}
 
 puts "-- the profile lock"
 set r [faulted flock=5 {tackykeyring::lock_profile $dir}]

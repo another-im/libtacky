@@ -593,7 +593,7 @@ snit::type taco_chatsync {
             return $payload
         }
         return [$self SealPte $node $MUTE_ITEM [clock microseconds] \
-            [::tacky::xml::write $payload] $recipients]
+            [::tacky::core::xml::write $payload] $recipients]
     }
 
     # The payload of an item of a single-item state node as this device
@@ -617,7 +617,7 @@ snit::type taco_chatsync {
             return {skip ""}
         }
         set xml [lindex $r 1]
-        if {[catch {::tacky::xml::parse $xml} payload]
+        if {[catch {::tacky::core::xml::parse $xml} payload]
                 || [dict get $payload tag] ne $tag || [dict get $payload ns] ne $node} {
             jlog inform "chatsync: $what on the server was not read: not a <$tag/> of $node"
             return {skip ""}
@@ -735,7 +735,7 @@ snit::type taco_chatsync {
     # The plaintext is the draft as the first clients wrote it in clear,
     # <draft xmlns='urn:libtacky:drafts:0' ts usec><body/></draft>.
     method PublishDraft {jid ts text} {
-        set xml [::tacky::xml::write [j draft -ns $NS_DRAFT \
+        set xml [::tacky::core::xml::write [j draft -ns $NS_DRAFT \
             -ts [EpochToRfc3339 [expr {$ts / 1000000}]] -usec [expr {$ts % 1000000}] {
                 j body -body $text
             }]]
@@ -872,7 +872,7 @@ snit::type taco_chatsync {
         if {$enc ne ""} {
             # Under PTE the plaintext is the <draft/> of drafts:0; its own
             # stamp is not read, the sealed (and signed) one is.
-            if {[catch {::tacky::xml::parse $text} inner]
+            if {[catch {::tacky::core::xml::parse $text} inner]
                     || [dict get $inner tag] ne "draft" || [dict get $inner ns] ne $NS_DRAFT} {
                 jlog inform "chatsync: draft for $jid was not read: not a <draft/> of $NS_DRAFT"
                 return

@@ -41,7 +41,7 @@ proc pte_logged {pattern} { lsearch -all -inline -glob $::pte_log $pattern }
 
 # The mute list's XML for {jid muted} pairs.
 proc pte_mutes_xml {pairs} {
-    ::tacky::xml::write [j chats -ns $::NS_MUTE {
+    ::tacky::core::xml::write [j chats -ns $::NS_MUTE {
         foreach {jid muted} $pairs { j chat -jid $jid -muted $muted -mentions 1 }
     }]
 }
@@ -67,11 +67,11 @@ test pte-mutes-go-out-sealed {the mute list is published as a PTE item by this a
         ::drafts_h::settle $acc
         set item [::drafts_srv item $acc $NS_MUTE current]
         set w [::taco::pte::unwrap $item]
-        set list [::tacky::xml::parse [pte_open $NS_MUTE current $item $other]]
+        set list [::tacky::core::xml::parse [pte_open $NS_MUTE current $item $other]]
         list [dict get $item ns] [dict get $w by] [dict get $w type] \
             [dict get [dict get $w inner] tag] [expr {777 in [::drafts_h::rids $item]}] [llength [::drafts_h::rids $item]] \
             [dict get $list ns] [xsearch $list chat -get @jid] [xsearch $list chat -get @muted] \
-            [string first bob@ [::tacky::xml::write $item]]
+            [string first bob@ [::tacky::core::xml::write $item]]
     } -result {urn:xmpp:pte:0 user@example.com urn:libtacky:sealed:1 sealed 1 2 urn:libtacky:mute:0 bob@example.com 1 -1}
 
 test pte-pins-go-out-sealed {the pins are published as a PTE item the other own device opens to the <pins/> list} \
@@ -80,13 +80,13 @@ test pte-pins-go-out-sealed {the pins are published as a PTE item the other own 
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
         ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_PINS current [pte_later] [::tacky::xml::write [j pins -ns $NS_PINS {
+            $NS_PINS current [pte_later] [::tacky::core::xml::write [j pins -ns $NS_PINS {
                 j chat -jid alice@example.com { j message -id sid-1 -at 2026-10-05T12:00:00Z }
             }]]]
         $::_client chatsync PublishPins
         ::drafts_h::settle $acc
         set item [::drafts_srv item $acc $NS_PINS current]
-        set list [::tacky::xml::parse [pte_open $NS_PINS current $item $other]]
+        set list [::tacky::core::xml::parse [pte_open $NS_PINS current $item $other]]
         list [xsearch $item -get @type] [dict get $list tag] [xsearch $list chat message -get @id]
     } -result {urn:libtacky:sealed:1 pins sid-1}
 
@@ -183,7 +183,7 @@ test pte-item-moved-to-another-node-or-id-is-refused {a sealed mute list copied 
         ::drafts_h::up $::_client $acc laptop
         set ts [pte_later]
         ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
-            $NS_MUTE current $ts [::tacky::xml::write [j pins -ns $NS_PINS {
+            $NS_MUTE current $ts [::tacky::core::xml::write [j pins -ns $NS_PINS {
                 j chat -jid alice@example.com { j message -id x -at 2026-10-05T12:00:00Z }
             }]]]
         ::drafts_h::event $::_client $acc $NS_DRAFT carol@example.com \
@@ -217,7 +217,7 @@ test pte-plaintext-mutes-still-read {a mute list in clear, as v0.9.9-alpha3 and 
     {*}$pte_env -body {
         ::drafts_h::up $::_client $acc laptop
         ::drafts_h::event $::_client $acc $NS_MUTE current \
-            [::tacky::xml::parse [pte_mutes_xml {bob@example.com 1}]]
+            [::tacky::core::xml::parse [pte_mutes_xml {bob@example.com 1}]]
         pte_muted bob@example.com
     } -result 1
 
@@ -227,7 +227,7 @@ test pte-wrap-and-unwrap {wrap puts by and type on the element around the mechan
     -body {
         set e [::taco::pte::wrap juliet@capulet.lit urn:example:m [j inner -ns urn:example:m]]
         set w [::taco::pte::unwrap $e]
-        list [::tacky::xml::write $e] [dict get $w by] [dict get $w type] [dict get $w inner tag] \
+        list [::tacky::core::xml::write $e] [dict get $w by] [dict get $w type] [dict get $w inner tag] \
             [expr {[::taco::pte::find [j item -id x { j #as-is $e }]] eq $e}] \
             [::taco::pte::find [j item -id x { j other -ns urn:example:m }]]
     } -result {{<encrypted xmlns='urn:xmpp:pte:0' by='juliet@capulet.lit' type='urn:example:m'><inner xmlns='urn:example:m'/></encrypted>} juliet@capulet.lit urn:example:m inner 1 {}}

@@ -149,7 +149,7 @@ test debugtap-stanza-carries-no-aesgcm-key {a stanza with an aesgcm:// URL reach
             if {[lindex $e 0] ne "debugtap"} continue
             dict get [lrange $e 2 end] -stanza
         }]
-        set xml [lmap s $stanzas {::tacky::xml::write $s}]
+        set xml [lmap s $stanzas {::tacky::core::xml::write $s}]
         list [tapped] [regexp $frag $stanzas] \
             [xsearch [lindex $stanzas 0] body -get body] \
             [xsearch [lindex $stanzas 1] x url -get body] \

@@ -68,14 +68,14 @@ proc mocksession::Cmd {c args} {
     }
     set h [lindex $args 0]
     if {![info exists S($h)]} {
-        return -code error -errorcode {ATCL tackycore -1 BAD_HANDLE} "no such session: $h"
+        return -code error -errorcode {TACKY tacky::core -1 BAD_HANDLE} "no such session: $h"
     }
     dict lappend S($h) calls $c
     switch -- $c {
         configure { dict set S($h) config [lrange $args 1 end] }
         connect   {
             if {[dict get $S($h) config] eq ""} {
-                return -code error -errorcode {ATCL tackycore 1 ERROR} "not configured"
+                return -code error -errorcode {TACKY tacky::core 1 ERROR} "not configured"
             }
             dict set S($h) live 1
         }

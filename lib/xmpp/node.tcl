@@ -10,13 +10,13 @@ namespace eval ::jab {}
 # stream (ROBOTS.md 7.3; SASL and the state machine too, until 2026-10-07,
 # when the session came back to Tcl over the stream core), so a stanza
 # reaches Tcl as a node and leaves as a node -- the session's `send` takes the
-# dict (lib/xmpp/session over tacky::stream) and Rust does the writing.
+# dict (lib/xmpp/session over tacky::core::stream) and Rust does the writing.
 #
 # The last two callers that still held text were the XML a stanza *carries*
 # rather than the stanza itself: an OMEMO SCE envelope out of a decrypted
 # payload, and a bookmark's <extensions/> blob kept verbatim for another
-# client. The envelope goes through `tacky::xml::parse` / `tacky::xml::write`
-# now (the tackyxml package, ext/tackycore), over the same minidom the wire uses; the bookmark keeps the node it
+# client. The envelope goes through `tacky::core::xml::parse` / `tacky::core::xml::write`
+# now (the package tacky::core, ext/tackycore), over the same minidom the wire uses; the bookmark keeps the node it
 # arrived as, because a row is a Tcl value already. With those gone the reader,
 # the serialiser, `xesc`, `xname` and the tdom dependency went too.
 #

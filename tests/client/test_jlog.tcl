@@ -148,7 +148,7 @@ test jlog-format-blanks-stanza-secrets \
             {<iq xmlns='jabber:client' type='set' id='c'><command xmlns='http://jabber.org/protocol/commands'><x xmlns='jabber:x:data' type='submit'><field var='passphrase'><value>SECRET4</value></field><field var='device' type='text-private'><value>SECRET5</value></field><field var='nick'><value>kept</value></field></x></command></iq>}
         } {
             lappend lines [jprobe FormatLine [list -level debug -text "stanza out" -obj ::c \
-                -stanza [::tacky::xml::parse $xml]]]
+                -stanza [::tacky::core::xml::parse $xml]]]
         }
         set all [join $lines \n]
         list [regexp {SECRET} $all] [regexp {<value>kept</value>} $all] \
@@ -163,7 +163,7 @@ test jlog-format-blanks-fields-named-for-a-secret \
     {*}$probe -body {
         set xml {<iq xmlns='jabber:client' type='set' id='d' to='room@muc'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'><field var='muc#roomconfig_roomsecret' type='text-single'><value>SECRET6</value></field><field var='Old_Password'><value>SECRET7</value></field><field var='muc#roomconfig_passwordprotectedroom' type='boolean'><value>1</value></field><field var='muc#roomconfig_roomname'><value>Balcony</value></field></x></query></iq>}
         set line [jprobe FormatLine [list -level debug -text "stanza out" -obj ::c \
-            -stanza [::tacky::xml::parse $xml]]]
+            -stanza [::tacky::core::xml::parse $xml]]]
         list [regexp {SECRET} $line] [regexp {<value>1</value>} $line] \
             [regexp {<value>Balcony</value>} $line]
     } -result {0 1 1}
@@ -190,7 +190,7 @@ test jlog-record-carries-no-aesgcm-key \
         jprobe set_file -path $path
         jprobe log debug "aesgcm://up.example/pic.png#$frag" -obj ::c -stanza $stanza
         set fh [open $path r]; set text [read $fh]; close $fh
-        set dumps [lmap r $recs {expr {[dict exists $r -stanza] ? [::tacky::xml::write [dict get $r -stanza]] : ""}}]
+        set dumps [lmap r $recs {expr {[dict exists $r -stanza] ? [::tacky::core::xml::write [dict get $r -stanza]] : ""}}]
         list [regexp $frag $recs] [regexp $frag $dumps] [regexp $frag $lines] [regexp $frag $text] \
             [regexp $frag [dict get [jprobe read] text]] \
             [string match {*aesgcm://up.example/pic.png#<redacted>*} $text]

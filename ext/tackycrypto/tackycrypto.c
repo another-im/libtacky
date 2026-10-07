@@ -60,7 +60,7 @@
  *       lengths alone: for comparing a MAC or a server signature.
  *
  * No handle, no state, no JSON: the Tcl byte array is the whole marshalling
- * layer. Errors raise with -errorcode {ATCL tackycrypto <code> <NAME>}, NAME
+ * layer. Errors raise with -errorcode {TACKY tackycrypto <code> <NAME>}, NAME
  * one of ARG, CRYPTO, NOTFOUND. An AEAD failure never says which check
  * failed.
  *
@@ -548,7 +548,7 @@ EqualCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 TACKYCRYPTO_EXPORT int
 Tackycrypto_Init(Tcl_Interp *interp)
 {
-    ATCL_INIT_STUBS(interp, "9.0");
+    TACKY_INIT_STUBS(interp, "9.0");
     Tcl_CreateObjCommand2(interp, "::tackycrypto::generate_keypair", GenerateKeypairCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::box_seal", BoxSealCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::box_open", BoxOpenCmd, NULL, NULL);

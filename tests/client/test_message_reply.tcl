@@ -236,5 +236,5 @@ test reply-legacy-omemo-fallback-from-the-clear-is-read-as-a-quote \
         list [reply::strip_fallback $legacy $plain] \
             [dict exists [lindex [xsearch $legacy fallback -ns urn:xmpp:fallback:0] 0] outside] \
             [llength [xsearch $v2 fallback -ns urn:xmpp:fallback:0]] \
-            [string first outside [::tacky::xml::write $legacy]]
+            [string first outside [::tacky::core::xml::write $legacy]]
     } -result {hello 1 0 -1}

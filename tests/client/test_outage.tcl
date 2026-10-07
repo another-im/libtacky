@@ -28,7 +28,7 @@ proc pump {ms} { after $ms {set ::_pumped 1}; vwait ::_pumped }
 
 # -- the HTTPS server ------------------------------------------------------------
 
-testConstraint tackytls [expr {![catch {package require tackytls}]}]
+testConstraint coreTls [expr {![catch {package require tacky::core}] && [info commands ::tacky::core::tls::import] ne ""}]
 set tlsServerBin ""
 if {[info exists ::env(TLS_TEST_SERVER)] && [file executable $::env(TLS_TEST_SERVER)]} {
     set tlsServerBin $::env(TLS_TEST_SERVER)
@@ -48,7 +48,7 @@ if {[info exists ::env(TLS_TEST_SERVER)] && [file executable $::env(TLS_TEST_SER
 }
 set tlsPort ""
 set tlsCert [file join [temporaryDirectory] tls-outage-[pid].pem]
-if {[testConstraint tackytls] && $tlsServerBin ne ""} {
+if {[testConstraint coreTls] && $tlsServerBin ne ""} {
     set tlsPipe [open |[list $tlsServerBin --cert $tlsCert] r+]
     fconfigure $tlsPipe -buffering line
     if {[gets $tlsPipe line] > 0 && [regexp {^port (\d+)$} $line -> tlsPort]} {

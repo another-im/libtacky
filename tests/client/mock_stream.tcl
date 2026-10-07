@@ -1,4 +1,4 @@
-# mock_stream.tcl - a stand-in for `tacky::stream` (the stream core's
+# mock_stream.tcl - a stand-in for `tacky::core::stream` (the stream core's
 # binding in ext/tackycore), so the Tcl session in lib/xmpp/session/ is
 # tested without a socket: the test plays the server by delivering the
 # events the core would (open, header, element, footer, cert, log, closed)
@@ -6,10 +6,10 @@
 # those lib/xmpp/session/README.md gives for the binding.
 #
 #   mockstream::install / mockstream::uninstall
-#       put the mock in place of ::tacky::stream (the real one, when loaded,
+#       put the mock in place of ::tacky::core::stream (the real one, when loaded,
 #       is renamed aside and comes back on uninstall)
 #   mockstream::clock virtual|real
-#       virtual (the default): `tacky::stream now` is a counter the test moves
+#       virtual (the default): `tacky::core::stream now` is a counter the test moves
 #       with mockstream::advance; real: milliseconds since install
 #   mockstream::advance MS
 #       move the virtual clock (and the wall clock the session reads, unless
@@ -30,7 +30,7 @@
 #                                    out once the event loop turns), as
 #                                    XML text: a header as <stream:stream ...>
 #                                    (or <open/>), each element as
-#                                    tacky::xml::write has it, a close as
+#                                    tacky::core::xml::write has it, a close as
 #                                    </stream:stream>; forgets them
 #   mockstream::binding H TYPE BYTES what `binding` answers (else UNAVAILABLE)
 #   mockstream::onsend H CMD         {*}CMD H NODE after every element sent: a
@@ -50,7 +50,7 @@
 #                                    version 1.0, id s1, xmlns jabber:client
 #                                    unless ATTRS says otherwise
 #   mockstream::element H XML|NODE   one element; text is parsed with
-#                                    tacky::xml::parse (the stream's default
+#                                    tacky::core::xml::parse (the stream's default
 #                                    namespace is jabber:client, so a stanza
 #                                    written without xmlns gets it)
 #   mockstream::features H XML       <stream:features>XML</stream:features>
@@ -59,7 +59,7 @@
 #   mockstream::log H LEVEL TEXT
 #   mockstream::closed H ?REASON? ?TEXT?   the end (eof by default)
 package provide tacky::mockstream 0.1
-package require tackycore
+package require tacky::core
 
 namespace eval mockstream {
     variable Installed 0
@@ -87,10 +87,10 @@ proc mockstream::install {} {
     variable Last
     variable WallOffset
     if {$Installed} return
-    if {[info commands ::tacky::stream] ne ""} {
-        rename ::tacky::stream ::tacky::stream__real
+    if {[info commands ::tacky::core::stream] ne ""} {
+        rename ::tacky::core::stream ::tacky::stream__real
     }
-    proc ::tacky::stream {sub args} { tailcall ::mockstream::Cmd $sub {*}$args }
+    proc ::tacky::core::stream {sub args} { tailcall ::mockstream::Cmd $sub {*}$args }
     set Base [::clock milliseconds]
     set Last ""
     set WallOffset 0
@@ -104,9 +104,9 @@ proc mockstream::uninstall {} {
     variable Installed
     variable H
     if {!$Installed} return
-    rename ::tacky::stream {}
+    rename ::tacky::core::stream {}
     if {[info commands ::tacky::stream__real] ne ""} {
-        rename ::tacky::stream__real ::tacky::stream
+        rename ::tacky::stream__real ::tacky::core::stream
     }
     set ::tacky::xmpp::session::liveness::WallCmd {clock milliseconds}
     array unset H
@@ -149,7 +149,7 @@ proc mockstream::wall {ms} {
 
 proc mockstream::Fail {code msg} {
     set n [dict get {ARG -1 STATE -2 CLOSED -3 UNAVAILABLE -5 BAD_HANDLE -1} $code]
-    return -code error -level 2 -errorcode [list ATCL tackycore $n $code] $msg
+    return -code error -level 2 -errorcode [list TACKY tacky::core $n $code] $msg
 }
 
 proc mockstream::Cmd {sub args} {
@@ -163,7 +163,7 @@ proc mockstream::Cmd {sub args} {
     switch -- $sub {
         new {
             if {[llength $args] != 2 || [lindex $args 0] ne "-command"} {
-                Fail ARG "wrong # args: should be \"tacky::stream new -command prefix\""
+                Fail ARG "wrong # args: should be \"tacky::core::stream new -command prefix\""
             }
             set h tackystream[incr N]
             set H($h) [dict create command [lindex $args 1] config {} calls new \
@@ -268,7 +268,7 @@ proc mockstream::Xml {node} {
     foreach k {attrs body tail children} {
         if {![dict exists $node $k]} { dict set node $k {} }
     }
-    return [tacky::xml::write $node]
+    return [tacky::core::xml::write $node]
 }
 
 # Writes are the I/O thread's: queued by the call and on the wire once the
@@ -403,7 +403,7 @@ proc mockstream::header {h {attrs {}}} {
 proc mockstream::Parse {xml} {
     variable NS_STREAM
     set wrapped "<w xmlns='jabber:client' xmlns:stream='$NS_STREAM'>$xml</w>"
-    set w [tacky::xml::parse $wrapped]
+    set w [tacky::core::xml::parse $wrapped]
     set kids [dict get $w children]
     if {[llength $kids] != 1} { error "mockstream: expected one element in $xml" }
     set node [lindex $kids 0]

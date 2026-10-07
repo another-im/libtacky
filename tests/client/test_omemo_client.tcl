@@ -106,7 +106,7 @@ proc ::test::omemoclient::romeoLearnsJuliet {{p legacy}} {
 proc ::test::omemoclient::romeoSends {text {p legacy} {outer {}} {inner {}} {affixes default}} {
     variable JFULL; variable JBARE; variable ROMEO
     if {$p eq "v2"} {
-        set pt [::tacky::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
             j content {
                 j body -ns jabber:client -body $text
                 foreach n $inner { j #as-is $n }
@@ -383,7 +383,7 @@ proc ::test::omemoclient::carbon {kind inner} {
 
 # The :2 envelope a client writes; `to` is the bare JID it is for.
 proc ::test::omemoclient::envelope {text from to} {
-    ::tacky::xml::write [j envelope -ns urn:xmpp:sce:1 {
+    ::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
         j content { j body -ns jabber:client -body $text }
         j rpad -body xyz
         j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
@@ -605,7 +605,7 @@ proc ::test::omemoclient::readsAs {h s p} {
         set d [$h decrypt $JBARE [::taco::omemo::encFromNode $e]]
         if {[dict get $d status] ne "ok"} { return [dict get $d status] }
         set text [encoding convertfrom utf-8 [dict get $d plaintext]]
-        if {$p eq "v2"} { return [xsearch [::tacky::xml::parse $text] content body -get body] }
+        if {$p eq "v2"} { return [xsearch [::tacky::core::xml::parse $text] content body -get body] }
         return $text
     }
     return "no $p element"
@@ -911,7 +911,7 @@ test omemo-client-file-message-leaves-no-key-or-text-in-any-log \
         set logs [list $text [dict get [jlog read] text]]
         set tapped [lmap e $::_emitted {
             if {[lrange $e 0 1] ne {debugtap <Stanza>}} continue
-            ::tacky::xml::write [dict get [lrange $e 2 end] -stanza]
+            ::tacky::core::xml::write [dict get [lrange $e 2 end] -stanza]
         }]
         set leaks {}
         foreach secret [list {*}$keys {*}$texts] {

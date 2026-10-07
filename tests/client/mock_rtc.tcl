@@ -147,7 +147,7 @@ proc mockrtc::Dispatch {name args} {
     foreach rule $Fail {
         lassign $rule failName pattern msg
         if {$name eq $failName && [string match $pattern $args]} {
-            return -code error -errorcode {ATCL tackymedia::rtc -8 FAILURE} $msg
+            return -code error -errorcode {TACKY tackymedia::rtc -8 FAILURE} $msg
         }
     }
     # The answers are libtackymedia's, so the adapter and taco see the
@@ -180,7 +180,7 @@ proc mockrtc::Dispatch {name args} {
         }
         buffered-amount { return $Buffered }
         open-preview {
-            return -code error -errorcode {ATCL tackymedia::rtc -3 UNSUPPORTED} \
+            return -code error -errorcode {TACKY tackymedia::rtc -3 UNSUPPORTED} \
                 "open-preview: not supported by this backend"
         }
     }

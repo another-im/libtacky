@@ -1,5 +1,5 @@
-# Test of the tackyxml package under tclsh 9: the XML fragments
-# (tacky::xml::parse / tacky::xml::write), both ways. Plain asserts like the
+# Test of tacky::core's XML commands under tclsh 9: the XML fragments
+# (tacky::core::xml::parse / tacky::core::xml::write), both ways. Plain asserts like the
 # sibling suites. Self-contained: nothing from another-tacky/lib is needed.
 # The two commands were the `axs` extension's parse_element/write_element
 # until 2026-09-29, and crossed as JSON until 2026-10-07; now a node crosses
@@ -15,17 +15,17 @@
 # Usage: tclsh9.0 test_tackyxml.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
-package require tackyxml
+package require tacky::core
 
 set fails 0
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
 }
 # The symbolic error name a script raised with, "OK" when it did not raise,
-# "TCL" for an error with no ATCL errorcode.
+# "TCL" for an error with no TACKY errorcode.
 proc errname {script} {
     if {[catch [list uplevel 1 $script] msg]} {
-        if {[lindex $::errorCode 0] eq "ATCL"} { return [lindex $::errorCode 3] }
+        if {[lindex $::errorCode 0] eq "TACKY"} { return [lindex $::errorCode 3] }
         return TCL
     }
     return OK
@@ -36,8 +36,8 @@ proc errmsg {script} {
 }
 
 puts "-- package and command surface"
-check "package version" {[package present tackyxml] eq "0.1"}
-check "two commands in ::tacky::xml" {[lsort [info commands ::tacky::xml::*]] eq {::tacky::xml::parse ::tacky::xml::write}}
+check "package version" {[package present tacky::core] eq "0.1"}
+check "two commands in ::tacky::core::xml" {[lsort [info commands ::tacky::core::xml::*]] eq {::tacky::core::xml::parse ::tacky::core::xml::write}}
 
 
 # The XML a stanza carries, which never reaches the parser as an element: an
@@ -45,7 +45,7 @@ check "two commands in ::tacky::xml" {[lsort [info commands ::tacky::xml::*]] eq
 # another client. Tcl parsed those itself until 2026-09-18; now the only XML
 # it handles is what these two commands hand it.
 puts "-- carried elements"
-set envNode [tacky::xml::parse "<envelope xmlns='urn:xmpp:sce:1'><content><body\
+set envNode [tacky::core::xml::parse "<envelope xmlns='urn:xmpp:sce:1'><content><body\
     xmlns='jabber:client'>meet me</body></content><rpad>xyz</rpad></envelope>"]
 check "parse gives a node dict" {[dict get $envNode tag] eq "envelope" && [dict get $envNode ns] eq "urn:xmpp:sce:1"}
 check "children are nodes too" {
@@ -53,48 +53,48 @@ check "children are nodes too" {
     [dict get [lindex [dict get [lindex [dict get $envNode children] 0] children] 0] body] eq "meet me"
 }
 check "attrs arrive as a dict" {
-    [dict get [tacky::xml::parse "<x xmlns='urn:x' a='1' b='2'/>"] attrs] eq {a 1 b 2}
+    [dict get [tacky::core::xml::parse "<x xmlns='urn:x' a='1' b='2'/>"] attrs] eq {a 1 b 2}
 }
 check "an entity is text by the time we see it" {
-    [dict get [tacky::xml::parse "<x xmlns='urn:x'>a &amp; b</x>"] body] eq "a & b"
+    [dict get [tacky::core::xml::parse "<x xmlns='urn:x'>a &amp; b</x>"] body] eq "a & b"
 }
 check "write takes a node back to text" {
-    [string match {<x xmlns=*urn:x*>a &amp; b</x>} [tacky::xml::write \
-        [tacky::xml::parse "<x xmlns='urn:x'>a &amp; b</x>"]]]
+    [string match {<x xmlns=*urn:x*>a &amp; b</x>} [tacky::core::xml::write \
+        [tacky::core::xml::parse "<x xmlns='urn:x'>a &amp; b</x>"]]]
 }
 check "text survives the round trip" {
-    [tacky::xml::parse [tacky::xml::write $envNode]] eq $envNode
+    [tacky::core::xml::parse [tacky::core::xml::write $envNode]] eq $envNode
 }
 # A node built by hand, the way taco's `j` builds one (this suite has no taco).
 check "a node nobody parsed still writes" {
-    [tacky::xml::write {tag x ns urn:x attrs {} body hi tail {} children {}}] \
-        eq [tacky::xml::write [tacky::xml::parse "<x xmlns='urn:x'>hi</x>"]]
+    [tacky::core::xml::write {tag x ns urn:x attrs {} body hi tail {} children {}}] \
+        eq [tacky::core::xml::write [tacky::core::xml::parse "<x xmlns='urn:x'>hi</x>"]]
 }
-check "unparseable xml is ARG" {[errname {tacky::xml::parse "<open"}] eq "ARG"}
-check "a node with no tag is an error" {[catch {tacky::xml::write {ns urn:x}}]}
-check "wrong arity" {[string match {wrong # args*} [errmsg {tacky::xml::parse}]]}
+check "unparseable xml is ARG" {[errname {tacky::core::xml::parse "<open"}] eq "ARG"}
+check "a node with no tag is an error" {[catch {tacky::core::xml::write {ns urn:x}}]}
+check "wrong arity" {[string match {wrong # args*} [errmsg {tacky::core::xml::parse}]]}
 
 # The awkward text between the two JSON halves: the core escapes quotes,
 # backslashes and the controls XML allows, and the binding writes them back.
 puts "-- awkward text both ways"
-set odd [tacky::xml::parse "<x xmlns='urn:x' q='a&quot;b'>q\"b\\s&#9;t&#13;r&#10;n é \U0001F600</x>"]
+set odd [tacky::core::xml::parse "<x xmlns='urn:x' q='a&quot;b'>q\"b\\s&#9;t&#13;r&#10;n é \U0001F600</x>"]
 check "quotes, backslashes, tab, CR and LF come out of parse as they were" {[dict get $odd body] eq "q\"b\\s\tt\rr\nn é \U0001F600"}
 check "a quote in an attribute too" {[dict get $odd attrs q] eq {a"b}}
-check "and they survive write and parse again" {[tacky::xml::parse [tacky::xml::write $odd]] eq $odd}
-set lang [tacky::xml::parse "<x xmlns='urn:x' xmlns:p='urn:p' xml:lang='et' p:a='1'/>"]
+check "and they survive write and parse again" {[tacky::core::xml::parse [tacky::core::xml::write $odd]] eq $odd}
+set lang [tacky::core::xml::parse "<x xmlns='urn:x' xmlns:p='urn:p' xml:lang='et' p:a='1'/>"]
 check "xml:lang and a prefixed attribute arrive as namespace pairs" {[dict get $lang attrs {http://www.w3.org/XML/1998/namespace lang}] eq "et" && [dict get $lang attrs {urn:p a}] eq "1"}
-check "and write gives them back" {[tacky::xml::parse [tacky::xml::write $lang]] eq $lang}
-check "an attribute spelled xml:lang in a hand-built node is the xml namespace" {[string match {*xml:lang=*fr*} [tacky::xml::write {tag x ns urn:x attrs {xml:lang fr}}]]}
+check "and write gives them back" {[tacky::core::xml::parse [tacky::core::xml::write $lang]] eq $lang}
+check "an attribute spelled xml:lang in a hand-built node is the xml namespace" {[string match {*xml:lang=*fr*} [tacky::core::xml::write {tag x ns urn:x attrs {xml:lang fr}}]]}
 set deep {tag leaf ns urn:x}
 for {set i 0} {$i < 210} {incr i} { set deep [list tag n ns urn:x children [list $deep]] }
-check "a tree too deep to write is refused before the core sees it" {[errmsg {tacky::xml::write $deep}] eq "stanza tree too deep"}
-check "attrs that are not a dict are a Tcl error" {[errname {tacky::xml::write {tag x attrs {a}}}] eq "TCL"}
-check "children that are not a list are a Tcl error" {[errname [list tacky::xml::write [list tag x children "\{"]]] eq "TCL"}
+check "a tree too deep to write is refused before the core sees it" {[errmsg {tacky::core::xml::write $deep}] eq "stanza tree too deep"}
+check "attrs that are not a dict are a Tcl error" {[errname {tacky::core::xml::write {tag x attrs {a}}}] eq "TCL"}
+check "children that are not a list are a Tcl error" {[errname [list tacky::core::xml::write [list tag x children "\{"]]] eq "TCL"}
 
 # The view both ways: what a node dict says survives view.c's walk into the
 # core's view, the writer, the reader and the walk back out.
 puts "-- the view round trips"
-proc rt {node} { tacky::xml::parse [tacky::xml::write $node] }
+proc rt {node} { tacky::core::xml::parse [tacky::core::xml::write $node] }
 set mixed {tag p ns urn:x body lead tail {} attrs {} children {{tag b ns urn:x body bold tail { middle } attrs {} children {}} {tag i ns urn:x body {} tail end attrs {} children {}}}}
 check "mixed content: body, then each child's tail, exactly (and the keys in the stanza dict's order)" {[rt $mixed] eq $mixed}
 check "missing fields are empty ones" {[rt {tag x ns urn:x}] eq {tag x ns urn:x body {} tail {} attrs {} children {}}}
@@ -104,27 +104,27 @@ set nsattrs {tag x ns urn:x body {} tail {} attrs {{urn:p a} 1 {urn:q a} 2 a 3 {
 check "namespaced attributes of one name in two namespaces, and a plain one" {[lsort -stride 2 [dict get [rt $nsattrs] attrs]] eq [lsort -stride 2 [dict get $nsattrs attrs]]}
 check "an empty attribute value, an empty body" {[dict get [rt {tag x ns urn:x attrs {a {}}}] attrs] eq {a {}}}
 check "a tail on the root is not the root's to write" {[dict get [rt {tag x ns urn:x tail after}] tail] eq ""}
-check "a root with no ns still writes, as it did" {[string match {<x*/>} [tacky::xml::write {tag x}]] || [string match {<x*></x>} [tacky::xml::write {tag x}]]}
-check "an element in the xmlns namespace is ARG" {[errname {tacky::xml::write {tag x ns http://www.w3.org/2000/xmlns/}}] eq "ARG"}
-check "an xmlns attribute is ARG" {[errname {tacky::xml::write {tag x ns urn:x attrs {xmlns urn:y}}}] eq "ARG"}
-check "a tag that is no NCName is ARG" {[errname {tacky::xml::write {tag {a b} ns urn:x}}] eq "ARG" && [errname {tacky::xml::write {tag 1x ns urn:x}}] eq "ARG"}
-check "an attribute name that is no NCName is ARG" {[errname {tacky::xml::write {tag x ns urn:x attrs {{a b c} 1}}}] eq "ARG"}
-check "Tcl 9's C0 80 for U+0000 is ARG: a body, an attribute, a tail" {[errname [list tacky::xml::write [list tag x ns urn:x body "a\u0000"]]] eq "ARG" && [errname [list tacky::xml::write [list tag x ns urn:x attrs [list a "\u0000"]]]] eq "ARG" && [errname [list tacky::xml::write [list tag x ns urn:x children [list [list tag y tail "\u0000"]]]]] eq "ARG"}
-check "and in the text parsed" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>\u0000</x>"]] eq "ARG"}
-check "a control character XML has no place for is ARG" {[errname [list tacky::xml::write [list tag x ns urn:x body "\u0001"]]] eq "ARG"}
+check "a root with no ns still writes, as it did" {[string match {<x*/>} [tacky::core::xml::write {tag x}]] || [string match {<x*></x>} [tacky::core::xml::write {tag x}]]}
+check "an element in the xmlns namespace is ARG" {[errname {tacky::core::xml::write {tag x ns http://www.w3.org/2000/xmlns/}}] eq "ARG"}
+check "an xmlns attribute is ARG" {[errname {tacky::core::xml::write {tag x ns urn:x attrs {xmlns urn:y}}}] eq "ARG"}
+check "a tag that is no NCName is ARG" {[errname {tacky::core::xml::write {tag {a b} ns urn:x}}] eq "ARG" && [errname {tacky::core::xml::write {tag 1x ns urn:x}}] eq "ARG"}
+check "an attribute name that is no NCName is ARG" {[errname {tacky::core::xml::write {tag x ns urn:x attrs {{a b c} 1}}}] eq "ARG"}
+check "Tcl 9's C0 80 for U+0000 is ARG: a body, an attribute, a tail" {[errname [list tacky::core::xml::write [list tag x ns urn:x body "a\u0000"]]] eq "ARG" && [errname [list tacky::core::xml::write [list tag x ns urn:x attrs [list a "\u0000"]]]] eq "ARG" && [errname [list tacky::core::xml::write [list tag x ns urn:x children [list [list tag y tail "\u0000"]]]]] eq "ARG"}
+check "and in the text parsed" {[errname [list tacky::core::xml::parse "<x xmlns='urn:x'>\u0000</x>"]] eq "ARG"}
+check "a control character XML has no place for is ARG" {[errname [list tacky::core::xml::write [list tag x ns urn:x body "\u0001"]]] eq "ARG"}
 set deep {tag leaf ns urn:x}
 for {set i 1} {$i < 100} {incr i} { set deep [list tag n ns urn:x children [list $deep]] }
-check "100 levels go both ways" {[rt $deep] eq [rt [rt $deep]] && [string length [tacky::xml::write $deep]] > 0}
-check "101 are ARG writing" {[errname [list tacky::xml::write [list tag n ns urn:x children [list $deep]]]] eq "ARG"}
-check "and parsing" {[errname [list tacky::xml::parse "<n xmlns='urn:x'>[tacky::xml::write $deep]</n>"]] eq "ARG"}
+check "100 levels go both ways" {[rt $deep] eq [rt [rt $deep]] && [string length [tacky::core::xml::write $deep]] > 0}
+check "101 are ARG writing" {[errname [list tacky::core::xml::write [list tag n ns urn:x children [list $deep]]]] eq "ARG"}
+check "and parsing" {[errname [list tacky::core::xml::parse "<n xmlns='urn:x'>[tacky::core::xml::write $deep]</n>"]] eq "ARG"}
 set wide [list tag x ns urn:x children [lrepeat 65535 {tag y}]]
 set back [rt $wide]
 check "65,536 elements go both ways" {[llength [dict get $back children]] == 65535}
-check "65,537 are ARG writing" {[errname [list tacky::xml::write [list tag x ns urn:x children [lrepeat 65536 {tag y}]]]] eq "ARG"}
-check "and parsing" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>[string repeat <y/> 65536]</x>"]] eq "ARG"}
-check "more than 1 MiB of text is ARG" {[errname [list tacky::xml::parse "<x xmlns='urn:x'>[string repeat a 1048577]</x>"]] eq "ARG"}
-check "two elements are not one" {[errname {tacky::xml::parse "<a xmlns='urn:x'/><b xmlns='urn:x'/>"}] eq "ARG"}
-check "the ARG errorcode is the one the calls before 2026-10-07 gave: {ATCL tackyxml 1 ARG}" {[catch {tacky::xml::parse "<open"}] && $::errorCode eq {ATCL tackyxml 1 ARG}}
+check "65,537 are ARG writing" {[errname [list tacky::core::xml::write [list tag x ns urn:x children [lrepeat 65536 {tag y}]]]] eq "ARG"}
+check "and parsing" {[errname [list tacky::core::xml::parse "<x xmlns='urn:x'>[string repeat <y/> 65536]</x>"]] eq "ARG"}
+check "more than 1 MiB of text is ARG" {[errname [list tacky::core::xml::parse "<x xmlns='urn:x'>[string repeat a 1048577]</x>"]] eq "ARG"}
+check "two elements are not one" {[errname {tacky::core::xml::parse "<a xmlns='urn:x'/><b xmlns='urn:x'/>"}] eq "ARG"}
+check "the ARG errorcode is the one the calls before 2026-10-07 gave: {TACKY tacky::core 1 ARG}" {[catch {tacky::core::xml::parse "<open"}] && $::errorCode eq {TACKY tacky::core 1 ARG}}
 
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }

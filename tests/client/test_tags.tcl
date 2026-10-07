@@ -76,7 +76,7 @@ proc tags_stored {} { ::drafts_srv item $::acc $::NS_TAGS current }
 # Whether $text appears anywhere in what went over the wire.
 proc tags_on_wire {text} {
     foreach st [$::_client conn get_written] {
-        if {[string first $text [::tacky::xml::write $st]] >= 0} { return 1 }
+        if {[string first $text [::tacky::core::xml::write $st]] >= 0} { return 1 }
     }
     return 0
 }
@@ -85,7 +85,7 @@ proc tags_on_wire {text} {
 # {id name filter}), sealed to this client and to that device $o and
 # signed by it, stamped $ts.
 proc tags_from_other {o ts tags} {
-    set xml [::tacky::xml::write [j tags -ns $::NS_TAGS {
+    set xml [::tacky::core::xml::write [j tags -ns $::NS_TAGS {
         foreach t $tags {
             lassign $t id name filter
             j tag -id $id -name $name {

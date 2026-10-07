@@ -9,7 +9,7 @@
 # the numbers are the Rust session's (its session.rs and LIVENESS.md as
 # runner.rs restates it, until 2026-10-07); this file is where they live now.
 #
-# Every deadline is a moment on `tacky::stream now`, the monotonic clock,
+# Every deadline is a moment on `tacky::core::stream now`, the monotonic clock,
 # and is checked against it whenever anything happens (Settle, after every
 # command and every event of the stream) and when the one timer a session
 # keeps fires. `after` itself only wakes the session; a timer that fires
@@ -50,7 +50,7 @@ namespace eval ::tacky::xmpp::session::liveness {
     variable WAITS {waiting connecting offline}
 }
 
-proc ::tacky::xmpp::session::liveness::Now {} { return [tacky::stream now] }
+proc ::tacky::xmpp::session::liveness::Now {} { return [tacky::core::stream now] }
 
 proc ::tacky::xmpp::session::liveness::Wall {} {
     variable WallCmd
@@ -161,11 +161,11 @@ proc ::tacky::xmpp::session::liveness::Probe {S} {
     P $S probe [Now]
 }
 
-# When the core last read from the socket (tacky::stream stats, on the
-# clock of tacky::stream now), or "" when it cannot say.
+# When the core last read from the socket (tacky::core::stream stats, on the
+# clock of tacky::core::stream now), or "" when it cannot say.
 proc ::tacky::xmpp::session::liveness::CoreRead {S} {
     set h [Get $S stream]
-    if {$h eq "" || [catch {tacky::stream stats $h} st] || ![dict exists $st last_read_ms]} { return "" }
+    if {$h eq "" || [catch {tacky::core::stream stats $h} st] || ![dict exists $st last_read_ms]} { return "" }
     set ms [dict get $st last_read_ms]
     return [expr {$ms > 0 ? $ms : ""}]
 }

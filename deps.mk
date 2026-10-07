@@ -34,7 +34,7 @@
 # XMPP stream's TLS is rustls inside
 # tacky-core's stream core. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
 # the builtin transfer backend's client (lib/https, Tcl) runs its https
-# over tackytls, the same rustls.
+# over tacky::core::tls, the same rustls.
 # Nothing here needs mbedtls.
 
 TACKY_DIR     ?= .
@@ -317,7 +317,7 @@ tacky-crypto: $(TACKY_CRYPTO_A)
 $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
-## tls-test-server: the HTTPS peer of the tackytls and tacky::https suites (the
+## tls-test-server: the HTTPS peer of the tacky::core::tls and tacky::https suites (the
 ##   latter is tests/client/test_https.tcl, lib/https's)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
@@ -328,7 +328,7 @@ tls-test-server:
 
 ## stream-relay: the stream core's TLS and WebSocket relay
 ##   (tacky-core/examples/stream_relay.rs) -> $(STREAM_RELAY): the
-##   server end of the tacky::stream suites (`--echo`) and the TLS in front of
+##   server end of the tacky::core::stream suites (`--echo`) and the TLS in front of
 ##   the Tcl peer (`--peer HOST:PORT`). Run as `stream-relay --mode
 ##   plain|starttls|direct|ws|wss (--echo | --peer HOST:PORT) [--cert PEM]`:
 ##   it prints `port N` and exits when its stdin ends.
@@ -451,7 +451,7 @@ doc: check-headers
 # Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
 # each lives since 2026-09-29), all stubs-linked:
 #   ext/<name>        the bindings of this repository's own components --
-#                     tackycore (with its tackyxml and tackytls packages),
+#                     tackycore (the package tacky::core),
 #                     tackykeyring -- over the FFI, and tackyomemo over the
 #                     ratchet's, on the shared header layer in ext/common.h;
 #   ext/tackycrypto   the `tackycrypto` package over tacky-crypto;
@@ -615,16 +615,17 @@ $(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c 
 	    > $(EXT_DIR)/tackykeyring/pkgIndex.tcl
 
 ## tackycore: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/tackycore/
-##   One shared object, three packages from its one Init (ext/tackycore/):
-##   `tackycore`, the stream core's connections (`tacky::stream`, over
-##   tacky_stream.h, the elements crossing as the C view view.c reads and
-##   builds, the events delivered on the Tcl event loop); `tackyxml`, the XML
-##   fragments (tacky::xml::parse / tacky::xml::write: the XML a stanza
-##   carries, over tacky_xml_*); `tackytls`, TLS as a Tcl
-##   stacked channel (tacky::tls::import/socket/handshake/status,
-##   HTTP-TCL.md §2) over the sans-io rustls object, the transport of
-##   lib/https's https with the XMPP connection's roots. The last two
-##   were extensions of their own until 2026-10-07. The C ABI (tacky_stream_*,
+##   One shared object, one package `tacky::core` from its one Init
+##   (ext/tackycore/): the stream core's connections (`tacky::core::stream`,
+##   over tacky_stream.h, the elements crossing as the C view view.c reads
+##   and builds, the events delivered on the Tcl event loop); the XML
+##   fragments (tacky::core::xml::parse / write: the XML a stanza carries,
+##   over tacky_xml_*); TLS as a Tcl stacked channel
+##   (tacky::core::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
+##   the sans-io rustls object, the transport of lib/https's https with the
+##   XMPP connection's roots. The XML and TLS halves were extensions of their
+##   own until 2026-10-07, then the packages tackyxml and tackytls beside
+##   tackycore until the rename that day. The C ABI (tacky_stream_*,
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   tackykeyring (RUNPATH $ORIGIN/../tackykeyring), headers
 ##   tacky-core/include/tacky_stream.h and tacky_ffi.h.
@@ -637,8 +638,8 @@ $(EXT_DIR)/tackycore/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackyc
 	mkdir -p $(EXT_DIR)/tackycore
 	$(CC) $(TCLEXT_CFLAGS) -shared -o $@ $(TACKYCORE_SRCS) \
 	    -L$(EXT_DIR)/tackykeyring -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN/../tackykeyring'
-	printf 'package ifneeded %s 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
-	    tackycore tackyxml tackytls > $(EXT_DIR)/tackycore/pkgIndex.tcl
+	printf 'package ifneeded tacky::core 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
+	    > $(EXT_DIR)/tackycore/pkgIndex.tcl
 
 ## tackycrypto: the `tackycrypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
 ##   ext/tackycrypto/tackycrypto.c: the push envelope's X25519/HKDF-SHA256/
@@ -778,7 +779,7 @@ test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 ##   the XML boundary both ways (test_tackyxml.tcl); the TLS channel against
 ##   tls-test-server (test_tackytls.tcl: the commands, handshakes blocking
 ##   and not, verification failures as channel errors, truncation against
-##   close_notify, the http package over tacky::tls::socket, a channel below
+##   close_notify, the http package over tacky::core::tls::socket, a channel below
 ##   that stalls, takes part, fails or is a pipe); the stream commands
 ##   (test_tackystream.tcl: the handle table, connect's config, a
 ##   connection's events and their shapes, the element view both ways and

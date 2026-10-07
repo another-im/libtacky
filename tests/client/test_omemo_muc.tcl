@@ -179,7 +179,7 @@ proc ::t::groupchat {h real nick occ text p {affixFrom ""} {outer {}}} {
     variable ROOM; variable JBARE; variable JFULL
     if {$affixFrom eq ""} { set affixFrom $real }
     if {$p eq "v2"} {
-        set pt [::tacky::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
             j content { j body -ns jabber:client -body $text }
             j rpad -body abc
             j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
@@ -239,7 +239,7 @@ proc ::t::readAs {h stanza} {
     if {[dict get $d status] ne "ok"} { return [dict get $d status] }
     set text [encoding convertfrom utf-8 [dict get $d plaintext]]
     if {[dict get $enc ns] eq "urn:xmpp:omemo:2"} {
-        set env [::tacky::xml::parse $text]
+        set env [::tacky::core::xml::parse $text]
         return [list [xsearch $env content body -get body] [xsearch $env to -get @jid] \
             [xsearch $env from -get @jid]]
     }
@@ -378,7 +378,7 @@ test omemo-muc-room-message-carries-the-fallback-body {an OMEMO room message goe
                 list [expr {[xsearch $e -get @namespace] eq [::taco::omemo::ns $::t::P]}] [xsearch $e -get @name]
             }] \
             [llength [xsearch $s store -ns urn:xmpp:hints]] \
-            [string first "fair verona" [::tacky::xml::write $s]] \
+            [string first "fair verona" [::tacky::core::xml::write $s]] \
             [::t::bodies]
     } -result {1 {{1 OMEMO}} 1 -1 {{fair verona}}}
 
@@ -704,7 +704,7 @@ test omemo-muc-withheld-v2-keys-in-a-mixed-room-go-out-legacy {where a member sp
 proc ::t::pm {h real nick text p} {
     variable ROOM; variable JBARE; variable JFULL
     if {$p eq "v2"} {
-        set pt [::tacky::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
             j content { j body -ns jabber:client -body $text }
             j rpad -body abc
             j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]

@@ -24,7 +24,7 @@ proc check {name cond} {
 }
 proc errname {script} {
     if {[catch [list uplevel 1 $script] msg]} {
-        if {[lindex $::errorCode 0] eq "ATCL"} { return [lindex $::errorCode 3] }
+        if {[lindex $::errorCode 0] eq "TACKY"} { return [lindex $::errorCode 3] }
         return TCL
     }
     return OK
@@ -49,7 +49,7 @@ check "three commands from the extension" {[lsort [info commands ::tackykeyring:
 check "call is wrong # args without a document" {[string match {wrong # args*} [errmsg {tackykeyring::call exists}]]}
 check "call is wrong # args with a third argument" {[string match {wrong # args*} [errmsg {tackykeyring::call exists {{}} x}]]}
 check "an unknown method is ARG" {[errname {tackykeyring::call nope {{}}}] eq "ARG"}
-check "errorcode is {ATCL tackykeyring <int> NAME}" {[catch {tackykeyring::call nope {{}}}] && [lrange $::errorCode 0 1] eq {ATCL tackykeyring} && [string is integer [lindex $::errorCode 2]] && [lindex $::errorCode 2] == 1}
+check "errorcode is {TACKY tackykeyring <int> NAME}" {[catch {tackykeyring::call nope {{}}}] && [lrange $::errorCode 0 1] eq {TACKY tackykeyring} && [string is integer [lindex $::errorCode 2]] && [lindex $::errorCode 2] == 1}
 check "what is not JSON is ARG" {[errname {tackykeyring::call exists {not json}}] eq "ARG"}
 check "a document missing its fields is ARG" {[errname {tackykeyring::call exists {{}}}] eq "ARG"}
 check "the raw call answers JSON" {[string match {*"exists":false*} [tackykeyring::call exists "{\"path\":\"$keys\"}"]]}
@@ -196,7 +196,7 @@ check "lock_profile hands back a handle" {[regexp {^tackykeyringlock\d+$} $L]}
 set f [open [file join $dir .lock]]; set stamp [split [string trim [read $f]] \n]; close $f
 check "and stamps the holder's pid and label" {[lindex $stamp 0] == [pid] && [lindex $stamp 1] eq "label-one"}
 check "a second lock on the same profile is LOCK_HELD, naming the holder" {[errname {tackykeyring::lock_profile $dir label-two}] eq "LOCK_HELD" && [string match "*label-one (pid [pid])*" [errmsg {tackykeyring::lock_profile $dir label-two}]]}
-check "the errorcode's package is tackykeyring" {[catch {tackykeyring::lock_profile $dir}] && [lrange $::errorCode 0 1] eq {ATCL tackykeyring}}
+check "the errorcode's package is tackykeyring" {[catch {tackykeyring::lock_profile $dir}] && [lrange $::errorCode 0 1] eq {TACKY tackykeyring}}
 tackykeyring::unlock_profile $L
 check "after unlock the profile can be taken again" {[errname {set L2 [tackykeyring::lock_profile $dir]}] eq "OK"}
 check "unlock of an unknown handle is BAD_HANDLE" {[errname {tackykeyring::unlock_profile tackykeyringlock999}] eq "BAD_HANDLE"}

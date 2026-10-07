@@ -21,7 +21,7 @@
 # the bytes it is; the tables are STRICT and would refuse text in a BLOB
 # column otherwise.
 #
-# Errors carry -errorcode {ATCL tackystorage <code> <NAME>}, the shape the C
+# Errors carry -errorcode {TACKY tackystorage <code> <NAME>}, the shape the C
 # extension this replaces used, so `[lindex $::errorCode 3] eq "WRONG_KEY"`
 # in the callers keeps working.
 
@@ -49,7 +49,7 @@ namespace eval ::tacky::storage {
 
 proc ::tacky::storage::fail {name msg} {
     variable Codes
-    return -code error -errorcode [list ATCL tackystorage [dict get $Codes $name] $name] $msg
+    return -code error -errorcode [list TACKY tackystorage [dict get $Codes $name] $name] $msg
 }
 
 # ---- the schema --------------------------------------------------------------
@@ -693,7 +693,7 @@ snit::type taco_store {
                 foreach op $ops { $self Apply $op }
             }
         } on error {msg opts} {
-            if {[lindex [dict get $opts -errorcode] 0] eq "ATCL"} {
+            if {[lindex [dict get $opts -errorcode] 0] eq "TACKY"} {
                 return -options $opts $msg
             }
             ::tacky::storage::fail BACKEND "storage backend error: $msg"

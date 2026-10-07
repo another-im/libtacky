@@ -445,7 +445,7 @@ snit::type taco_tags {
     # The custom list as the item carries it (the module header).
     method Serialize {} {
         set custom $Custom
-        return [::tacky::xml::write [j tags -ns $NS {
+        return [::tacky::core::xml::write [j tags -ns $NS {
             foreach t $custom {
                 j tag -id [dict get $t id] -name [dict get $t name] {
                     dict for {key value} [dict get $t filter] {
@@ -467,7 +467,7 @@ snit::type taco_tags {
     # <account/> gathering into their lists, and a key this version does
     # not know kept as its text (Normalize, lenient).
     method Parse {xml} {
-        set node [::tacky::xml::parse $xml]
+        set node [::tacky::core::xml::parse $xml]
         if {[dict get $node tag] ne "tags" || [dict get $node ns] ne $NS} {
             error "not a tags list"
         }

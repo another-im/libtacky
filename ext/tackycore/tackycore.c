@@ -1,22 +1,23 @@
 /*
- * tackycore.c - the `tackycore` Tcl 9 extension, the binding of tacky-core:
- * the stream core through the commands here, and two more of the crate's C
- * ABIs as packages of their own from the same Init -- `tackyxml`
- * (tackyxml.c, the XML fragments) and `tackytls` (tackytls.c, the TLS
- * channel) -- so a `package require` of any of the three loads the one
- * shared object and provides all three. view.c converts the element view
- * and the reports for all of them.
+ * tackycore.c - the `tackycore` Tcl 9 extension, the binding of tacky-core,
+ * which provides the one package `tacky::core`: the stream core through the
+ * commands here (::tacky::core::stream), and two more of the crate's C ABIs
+ * from the same Init -- ::tacky::core::xml (tackyxml.c, the XML fragments)
+ * and ::tacky::core::tls (tackytls.c, the TLS channel). view.c converts the
+ * element view and the reports for all of them. Until 2026-10-07 these were
+ * the packages `tackycore`, `tackyxml` and `tackytls`, with the commands
+ * ::tacky::stream, ::tacky::xml and ::tacky::tls and the errorcode word ATCL.
  *
- *   tacky::stream new -command PREFIX                 -> handle
- *   tacky::stream connect HANDLE CONFIG
- *   tacky::stream open HANDLE ATTRS                   header; restart
- *   tacky::stream send HANDLE NODE                    -> wire bytes
- *   tacky::stream close HANDLE ?polite?
- *   tacky::stream binding HANDLE exporter|tls12-exporter|end-point -> bytes
- *   tacky::stream info HANDLE                         -> link dict
- *   tacky::stream stats HANDLE                        -> counters dict
- *   tacky::stream destroy HANDLE
- *   tacky::stream now                                 -> monotonic ms
+ *   tacky::core::stream new -command PREFIX                 -> handle
+ *   tacky::core::stream connect HANDLE CONFIG
+ *   tacky::core::stream open HANDLE ATTRS                   header; restart
+ *   tacky::core::stream send HANDLE NODE                    -> wire bytes
+ *   tacky::core::stream close HANDLE ?polite?
+ *   tacky::core::stream binding HANDLE exporter|tls12-exporter|end-point -> bytes
+ *   tacky::core::stream info HANDLE                         -> link dict
+ *   tacky::core::stream stats HANDLE                        -> counters dict
+ *   tacky::core::stream destroy HANDLE
+ *   tacky::core::stream now                                 -> monotonic ms
  *
  * One handle is one connection of the stream core (tacky_stream.h): CONFIG
  * is tacky_stream_config_t as a dict (domain, endpoint srv|tcp|websocket,
@@ -37,11 +38,11 @@
  * `vwait` or `update` gets no further event of its own stream until it
  * returns (the delivery pass it runs in is that stream's), though other
  * handles' events and the loop's timers do run.
- * Errors raise {ATCL tackycore <code> <NAME>} with the header's codes and
+ * Errors raise {TACKY tacky::core <code> <NAME>} with the header's codes and
  * names: ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER, and
  * BAD_HANDLE. Every build has them, the browser's too: its core is the
  * stream core over the page's WebSocket (TACKY_WITHOUT_TLS leaves out only
- * the tackytls package, tackytls.c).
+ * the TLS commands, tackytls.c).
  *
  * Delivery. The stream's wake (which runs on the stream's I/O thread)
  * marks the handle as having events and alerts the interpreter's thread
@@ -76,7 +77,7 @@
 #include "tackycore.h"
 #include "view.h"
 
-#define PKG "tackycore"
+#define PKG "tacky::core"
 #define PKG_VERSION "0.1"
 
 /* How many events one wakeup delivers before yielding the thread. */
@@ -218,7 +219,7 @@ handle_free(void *p)
     Tcl_Free((char *) h);
 }
 
-/* One tacky::stream event as {*}PREFIX H KIND DATA's KIND and DATA, built
+/* One tacky::core::stream event as {*}PREFIX H KIND DATA's KIND and DATA, built
  * from the view before the next poll drops it; NULL for a kind this file
  * does not know (skipped). */
 static Tcl_Obj *
@@ -383,7 +384,7 @@ DeliverEvents(Tcl_Event *evPtr, int flags)
 }
 
 /* ------------------------------------------------------------------------- */
-/* tacky::stream: one connection of the stream core per handle               */
+/* tacky::core::stream: one connection of the stream core per handle               */
 
 static const char *
 ts_code_name(int rc)
@@ -423,7 +424,7 @@ get_stream(Tcl_Interp *interp, Tcl_Obj *nameObj)
     return (tc_handle *) atcl_handle_get(interp, stream_handles(interp), nameObj, PKG);
 }
 
-/* tacky::stream new -command PREFIX */
+/* tacky::core::stream new -command PREFIX */
 static int
 StreamNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -513,7 +514,7 @@ ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o)
     return TCL_OK;
 }
 
-/* tacky::stream connect H DICT
+/* tacky::core::stream connect H DICT
  *
  * DICT's keys are tacky_stream_config_t's: domain, endpoint srv|tcp|
  * websocket, host, port, url, direct_tls, tls required|prefer|none, ca_pem,
@@ -594,7 +595,7 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     return rc;
 }
 
-/* tacky::stream open H ATTRS -- the header (to from id version xml:lang
+/* tacky::core::stream open H ATTRS -- the header (to from id version xml:lang
  * xmlns), first and at every restart */
 static int
 StreamOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -611,7 +612,7 @@ StreamOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
 }
 
-/* tacky::stream send H NODE -> the bytes it took on the wire */
+/* tacky::core::stream send H NODE -> the bytes it took on the wire */
 static int
 StreamSendCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -630,7 +631,7 @@ StreamSendCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     return TCL_OK;
 }
 
-/* tacky::stream close H ?polite? -- polite (the default) writes the footer
+/* tacky::core::stream close H ?polite? -- polite (the default) writes the footer
  * and waits for the server's; 0 cuts at once */
 static int
 StreamCloseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -645,7 +646,7 @@ StreamCloseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
 }
 
-/* tacky::stream binding H exporter|tls12-exporter|end-point -> bytes */
+/* tacky::core::stream binding H exporter|tls12-exporter|end-point -> bytes */
 static int
 StreamBindingCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -676,7 +677,7 @@ StreamBindingCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
 }
 
-/* tacky::stream info H -> the link dict */
+/* tacky::core::stream info H -> the link dict */
 static int
 StreamInfoCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -692,7 +693,7 @@ StreamInfoCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     return TCL_OK;
 }
 
-/* tacky::stream stats H -> {bytes_in bytes_out last_read_ms queued_out} */
+/* tacky::core::stream stats H -> {bytes_in bytes_out last_read_ms queued_out} */
 static int
 StreamStatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -709,7 +710,7 @@ StreamStatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::stream destroy H */
+/* tacky::core::stream destroy H */
 static int
 StreamDestroyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -721,7 +722,7 @@ StreamDestroyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     return TCL_OK;
 }
 
-/* tacky::stream now -> ms on a monotonic clock */
+/* tacky::core::stream now -> ms on a monotonic clock */
 static int
 StreamNowCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -740,19 +741,19 @@ StreamNowCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 TC_EXPORT int
 Tackycore_Init(Tcl_Interp *interp)
 {
-    ATCL_INIT_STUBS(interp, "9.0");
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::new",     StreamNewCmd,     NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::connect", StreamConnectCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::open",    StreamOpenCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::send",    StreamSendCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::close",   StreamCloseCmd,   NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::binding", StreamBindingCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::info",    StreamInfoCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::stats",   StreamStatsCmd,   NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::destroy", StreamDestroyCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::stream::now",     StreamNowCmd,     NULL, NULL);
+    TACKY_INIT_STUBS(interp, "9.0");
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::new",     StreamNewCmd,     NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::connect", StreamConnectCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::open",    StreamOpenCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::send",    StreamSendCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::close",   StreamCloseCmd,   NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::binding", StreamBindingCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::info",    StreamInfoCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::stats",   StreamStatsCmd,   NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::destroy", StreamDestroyCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::now",     StreamNowCmd,     NULL, NULL);
     if (Tcl_EvalEx(interp,
-            "namespace eval ::tacky::stream {"
+            "namespace eval ::tacky::core::stream {"
             " namespace export new connect open send close binding info stats destroy now;"
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;

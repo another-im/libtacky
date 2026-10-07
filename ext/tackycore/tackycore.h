@@ -9,8 +9,8 @@
 #include "../../tacky-core/include/tacky_stream.h"
 #include "../../tacky-core/include/tacky_ffi.h"
 
-/* The `tackyxml` and `tackytls` packages (tackyxml.c, tackytls.c): their
- * commands and their `package provide`, called from Tackycore_Init. A build
+/* The XML and TLS halves of `tacky::core` (tackyxml.c, tackytls.c): their
+ * commands, created from Tackycore_Init. A build
  * whose core has no TLS object (the browser's: tacky-core without `net`)
  * defines TACKY_WITHOUT_TLS and leaves tackytls.c out. */
 int tackyxml_init(Tcl_Interp *interp);

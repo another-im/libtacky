@@ -1707,7 +1707,7 @@ test message-fresh-ready-keeps-sm-held \
         set kept [$::_client message IsWired oid-held]
         $::_client message RetryPending "" 1
         set resent [msg_written_messages]
-        $::_client message OnSmAck -stanzas [list [::tacky::xml::parse \
+        $::_client message OnSmAck -stanzas [list [::tacky::core::xml::parse \
             "<message xmlns='jabber:client' id='oid-held' to='alice@example.com'/>"]]
         list kept $kept resent $resent after [$::_client message IsWired oid-held]
     } -result {kept 1 resent 0 after 0}
@@ -6505,7 +6505,7 @@ test message-forward-omemo-wire-keeps-the-original-inside \
             $::_client conn clear
             tacky message forward -acc $acc -chat alice@example.com -timestamp 3000000 -to bob@example.com
             set stanza [lindex [$::_client conn get_written] end]
-            set xml [::tacky::xml::write $stanza]
+            set xml [::tacky::core::xml::write $stanza]
             lassign $::_enc_seen plain extra
             list [string first "secret original" $xml] [string first alice@example.com $xml] \
                  [llength [xsearch $stanza forwarded -ns urn:xmpp:forward:0]] \
@@ -6601,7 +6601,7 @@ test message-forward-aesgcm-reupload-completes \
             [dict create name "" from alice@example.com date 2 peer "" id ""] "" \
             https://dl.example/GET/fresh.png
         set stanza [lindex [$::_client conn get_written] end]
-        set xml [::tacky::xml::write $stanza]
+        set xml [::tacky::core::xml::write $stanza]
         set row [fwd_row bob@example.com]
         set res [list [string first aesgcm $xml] [xsearch $stanza body -get body] \
             [xsearch $stanza x -ns jabber:x:oob url -get body] \
@@ -6875,7 +6875,7 @@ test message-legacy-omemo-share-rides-outside {under the legacy profile a voice 
             set stanza [$::_client message BuildMessageStanza wire bob@example.com \
                 $legacy_note_url o1 chat bob@example.com omemo "" "" 0 "" "" $share]
         }
-        set xml [::tacky::xml::write $stanza]
+        set xml [::tacky::core::xml::write $stanza]
         set ms [lindex [xsearch $stanza reference -ns urn:xmpp:reference:0 media-sharing -ns urn:xmpp:sims:1] 0]
         set seen [$::_client omemo SynthesisePlain $stanza $legacy_note_url fp legacy]
         set att [lindex [ExtractAttachments $seen $legacy_note_url] 0]
@@ -7447,7 +7447,7 @@ test message-omemo-wire-has-the-fallback-body \
         foreach p {v2 legacy} {
             set s [msg_omemo_wire $p]
             lappend out [lmap b [xsearch $s body] {dict get $b body}] \
-                [string first "the real text" [::tacky::xml::write $s]]
+                [string first "the real text" [::tacky::core::xml::write $s]]
         }
         list {*}$out [xsearch $readable body -get body]
     } -result [list [list $::taco::omemo::FALLBACK_BODY] -1 [list $::taco::omemo::FALLBACK_BODY] -1 {the real text}]
@@ -7561,7 +7561,7 @@ test message-omemo-wire-drops-a-cleartext-oob-url \
                     $url o1 chat bob@example.com omemo "" "" 0 "" $url]
             }
             lappend out [llength [xsearch $s x -ns jabber:x:oob]] \
-                [string first $url [::tacky::xml::write $s]]
+                [string first $url [::tacky::core::xml::write $s]]
         }
         set plain [$::_client message BuildMessageStanza wire bob@example.com \
             $url o2 chat bob@example.com "" "" "" 0 "" $url]

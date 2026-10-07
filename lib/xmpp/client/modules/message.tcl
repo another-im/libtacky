@@ -2611,7 +2611,7 @@ snit::type taco_message {
             thread $thread \
             thread_parent $threadParent \
             raw_xml [expr {$stanza eq "" ? "" \
-                : [::tacky::xml::write [$self BuildMessageStanza readable $opts(-chat) \
+                : [::tacky::core::xml::write [$self BuildMessageStanza readable $opts(-chat) \
                     $wireBody $oid $msgType $toJid $encMode \
                     $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent]]}] \
             mentions $mentions \
@@ -2873,7 +2873,7 @@ snit::type taco_message {
         lassign [$self AlbumWire $atts $caption] wireBody extra
         set stanza [$self BuildMessageStanza wire $chatJid $wireBody $oid \
             $msgType $toJid "" "" "" 0 "" "" {} $extra $thread $threadParent]
-        $messagestore markUploaded $chatJid $oid $caption [::tacky::xml::write $stanza] \
+        $messagestore markUploaded $chatJid $oid $caption [::tacky::core::xml::write $stanza] \
             $atts ""
         $self EmitMessagePatch $chatJid $ts
         $client emit message <Status> -jid $chatJid \
@@ -3037,7 +3037,7 @@ snit::type taco_message {
         set body [p2p_fallback_body [dict get $share name]]
         if {$encMode eq "omemo"} {
             $messagestore markUploaded $chatJid $oid $url \
-                [::tacky::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
+                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
                     $msgType $toJid omemo "" "" 0 "" "" $share {} $thread $threadParent]] \
                 [list $share] omemo
             $client emit message <Status> -jid $chatJid \
@@ -3048,7 +3048,7 @@ snit::type taco_message {
         }
         set stanza [$self BuildMessageStanza wire $chatJid $body $oid \
             $msgType $toJid "" "" "" 0 "" "" $share {} $thread $threadParent]
-        $messagestore markUploaded $chatJid $oid $url [::tacky::xml::write $stanza] \
+        $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [list $share] ""
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
@@ -3239,7 +3239,7 @@ snit::type taco_message {
         # it and parks the row pending if the session isn't ready yet.
         if {$encMode eq "omemo"} {
             $messagestore markUploaded $chatJid $oid $url \
-                [::tacky::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
+                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
                     $msgType $toJid omemo "" "" 0 "" "" [dict replace $att url $url] {} \
                     $thread $threadParent]] \
                 [ShareAttachments $att $url] omemo
@@ -3262,7 +3262,7 @@ snit::type taco_message {
         set stanza [$self BuildMessageStanza wire $chatJid $url $oid \
             $msgType $toJid "" "" "" 0 "" $url [dict replace $att url $url] {} \
             $thread $threadParent]
-        $messagestore markUploaded $chatJid $oid $url [::tacky::xml::write $stanza] \
+        $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [ShareAttachments $att $url] ""
         $self EmitMessagePatch $chatJid $ts
         $client emit message <Status> -jid $chatJid \
@@ -3623,7 +3623,7 @@ snit::type taco_message {
         jlog debug "RetrySend $chatJid oid=$oid: built stanza, writing to wire"
         # raw_xml is refreshed only as a debug record (readable form, not
         # the wire ciphertext).
-        set xml [::tacky::xml::write [$self BuildMessageStanza readable \
+        set xml [::tacky::core::xml::write [$self BuildMessageStanza readable \
             $chatJid $body $oid $msgType $toJid $encMode \
             $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent]]
         $messagestore setRawXml $chatJid $oid $xml
@@ -4129,7 +4129,7 @@ snit::type taco_message {
             return
         }
         $client write $stanza
-        set readable [::tacky::xml::write [$self BuildMessageStanza readable $chatJid \
+        set readable [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid \
             $newBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} {} $thread $threadParent]]
         # No sender_fp on our own rows: we never decrypt our own sends, and
         # is_own already authorizes correcting them from any of our devices.
@@ -4251,7 +4251,7 @@ snit::type taco_message {
             from_jid $fromJid from_resource $fromRes \
             body $origBody server_id "" own_id $oid origin_id $oid \
             raw_xml [expr {$stanza eq "" ? "" \
-                : [::tacky::xml::write [$self BuildMessageStanza readable $target \
+                : [::tacky::core::xml::write [$self BuildMessageStanza readable $target \
                     $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl \
                     $share $extra]]}] \
             server_status $status encryption $encMode fail_reason $failReason \
@@ -4299,7 +4299,7 @@ snit::type taco_message {
         set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
             $msgType $toJid "" "" "" 0 "" $url $share $extra]
         $messagestore markUploaded $target $oid $url \
-            [::tacky::xml::write [$self BuildMessageStanza readable $target \
+            [::tacky::core::xml::write [$self BuildMessageStanza readable $target \
                 $wireBody $oid $msgType $toJid "" "" "" 0 "" $url $share $extra]] \
             [ShareAttachments $att $url] ""
         $client emit message <Status> -jid $target \
@@ -5705,7 +5705,7 @@ snit::type taco_message {
         set corr [dict create target_id $targetId new_body $body \
             encryption $enc sender_fp $senderFp sender $sender \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
-            raw_xml [::tacky::xml::write $plainNode]]
+            raw_xml [::tacky::core::xml::write $plainNode]]
         set row [$messagestore rowByTarget $chatJid $targetId]
         if {$row eq ""} {
             dict set corr pending 1
@@ -6149,7 +6149,7 @@ snit::type taco_message {
             reply_to   $replyTo \
             thread     $thread \
             thread_parent $threadParent \
-            raw_xml    [::tacky::xml::write $msgNode] \
+            raw_xml    [::tacky::core::xml::write $msgNode] \
             attachments $attachments \
             forward    $forward \
             server_status "" \
@@ -7172,7 +7172,7 @@ proc DiscoFeatures {stanza} {
 # to read, which is the @id wherever the sender sent no <origin-id/>.
 proc RowStanzaId {row} {
     set xml [dict getdef $row raw_xml ""]
-    if {$xml ne "" && ![catch {::tacky::xml::parse "<w xmlns='jabber:client'>$xml</w>"} wrap]} {
+    if {$xml ne "" && ![catch {::tacky::core::xml::parse "<w xmlns='jabber:client'>$xml</w>"} wrap]} {
         set node [lindex [dict get $wrap children] 0]
         if {$node ne ""} {
             set id [xsearch $node -get @id]
@@ -7190,7 +7190,7 @@ proc RowStanzaId {row} {
 proc RowMarkable {row} {
     set xml [dict getdef $row raw_xml ""]
     if {$xml eq ""} { return 0 }
-    if {[catch {::tacky::xml::parse "<w xmlns='jabber:client'>$xml</w>"} wrap]} { return 0 }
+    if {[catch {::tacky::core::xml::parse "<w xmlns='jabber:client'>$xml</w>"} wrap]} { return 0 }
     set node [lindex [dict get $wrap children] 0]
     if {$node eq ""} { return 0 }
     expr {[llength [xsearch $node markable -ns urn:xmpp:chat-markers:0]] > 0}

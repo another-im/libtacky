@@ -253,7 +253,7 @@ snit::type taco_pubsub {
         switch -- $mech {
             urn:libtacky:sealed:1 {
                 set enc [$client chatsync sealFor "$node items" $node $itemId \
-                    [clock microseconds] [::tacky::xml::write $payload]]
+                    [clock microseconds] [::tacky::core::xml::write $payload]]
                 if {$enc eq ""} {
                     return -code error -errorcode {TACO_PTE NO_IDENTITY} \
                         "no OMEMO identity to seal the item with"
@@ -284,7 +284,7 @@ snit::type taco_pubsub {
                     return -code error -errorcode {TACO_PTE BY} "a sealed item on another account's service"
                 }
                 lassign [$client chatsync openPte $node [xsearch $itemNode -get @id] $enc] ts xml
-                if {[catch {::tacky::xml::parse $xml} payload]} {
+                if {[catch {::tacky::core::xml::parse $xml} payload]} {
                     return -code error -errorcode {TACO_PTE MALFORMED} "the plaintext is no XML element"
                 }
             }

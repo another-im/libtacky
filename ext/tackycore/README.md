@@ -1,32 +1,33 @@
 # ext/tackycore -- the Tcl 9 binding of tacky-core
 
 One stubs-linked extension over the C ABI of `tacky-core`
-(`tacky_stream.h`, and `tacky_ffi.h`, which includes it), with three
-packages
-from its one Init, `Tackycore_Init`: a `package require` of any of them
-loads the one shared object and provides all three. tackyxml and tackytls
-were extensions of their own until 2026-10-07; their package names,
-commands and error codes are unchanged.
+(`tacky_stream.h`, and `tacky_ffi.h`, which includes it), providing one
+package, `tacky::core` 0.1, from its one Init, `Tackycore_Init`. Its errors
+are `{TACKY tacky::core <code> <NAME>}`. Until 2026-10-07 it provided three
+packages, `tackycore`, `tackyxml` and `tackytls` (the last two extensions
+of their own until earlier that day), with the commands `tacky::stream`,
+`tacky::xml::*` and `tacky::tls::*` and errorcodes `{ATCL <package> ...}`;
+the codes and names are unchanged.
 
-| file | package | commands | over |
-|---|---|---|---|
-| `tackycore.c` | `tackycore` 0.1 | `tacky::stream new/connect/open/send/close/binding/info/stats/destroy/now` | the stream core (`tacky_stream_*`), each handle an event source of its thread |
-| `tackyxml.c` | `tackyxml` 0.1 | `tacky::xml::parse`, `tacky::xml::write` | the XML fragments (`tacky_xml_*`) |
-| `tackytls.c` | `tackytls` 0.1 | `tacky::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
-| `view.c` | -- | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the other three |
+| file | commands | over |
+|---|---|---|
+| `tackycore.c` | `tacky::core::stream new/connect/open/send/close/binding/info/stats/destroy/now` | the stream core (`tacky_stream_*`), each handle an event source of its thread |
+| `tackyxml.c` | `tacky::core::xml::parse`, `tacky::core::xml::write` | the XML fragments (`tacky_xml_*`) |
+| `tackytls.c` | `tacky::core::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
+| `view.c` | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the other three |
 
 `deps.mk`'s `tackycore` (`make tackycore`) builds `_build/ext/tackycore/`:
 `tackycore.so`, linked against the one `libtacky_core.so` beside
 tackykeyring.so (RUNPATH `$ORIGIN/../tackykeyring`), and a `pkgIndex.tcl`
-that names the three packages, each loaded as `Tackycore`. In
+that names `tacky::core`, loaded as `Tackycore`. In
 `libtacky.a` it is one static library, `libtackycore.a` of four objects,
 registered by `embed/tacky.c` directly (`embed/extensions.h`'s
 `TACKY_EXTENSIONS` list), so `package require` finds it already provided
 with no index at all. The browser build (`platforms/wasm.mk`) compiles
 `tackycore.c`, `tackyxml.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
-means only "no `tackytls`": the browser's core has no sans-io TLS object
+means only "no `tacky::core::tls`": the browser's core has no sans-io TLS object
 (the page's WebSocket does the TLS), so `tackytls.c` is left out, while
-`tacky::stream` is there as everywhere, over the browser's stream core
+`tacky::core::stream` is there as everywhere, over the browser's stream core
 under the same ABI. No JSON crosses into the binding: an element is the
 element view both ways. Until 2026-10-07 the extension also carried the
 Rust session's frame commands, over the same delivery; the Tcl session
@@ -41,18 +42,18 @@ plain script that takes the extension's directory:
     tclsh9.0 tests/test_tackyxml.tcl    _build/ext/tackycore
     tclsh9.0 tests/test_tackytls.tcl    _build/ext/tackycore <tls-test-server>
 
-## tackycore: the stream
+## tacky::core::stream: the stream
 
-    tacky::stream new -command PREFIX            -> handle (tackystreamN)
-    tacky::stream connect H CONFIG
-    tacky::stream open H ATTRS                   the header; again to restart
-    tacky::stream send H NODE                    -> bytes on the wire
-    tacky::stream close H ?polite?               polite (1) writes the footer
-    tacky::stream binding H exporter|tls12-exporter|end-point   -> bytes
-    tacky::stream info H                         -> link dict
-    tacky::stream stats H                        -> {bytes_in bytes_out last_read_ms queued_out}
-    tacky::stream destroy H
-    tacky::stream now                            -> ms on a monotonic clock
+    tacky::core::stream new -command PREFIX            -> handle (tackystreamN)
+    tacky::core::stream connect H CONFIG
+    tacky::core::stream open H ATTRS                   the header; again to restart
+    tacky::core::stream send H NODE                    -> bytes on the wire
+    tacky::core::stream close H ?polite?               polite (1) writes the footer
+    tacky::core::stream binding H exporter|tls12-exporter|end-point   -> bytes
+    tacky::core::stream info H                         -> link dict
+    tacky::core::stream stats H                        -> {bytes_in bytes_out last_read_ms queued_out}
+    tacky::core::stream destroy H
+    tacky::core::stream now                            -> ms on a monotonic clock
 
 One handle is one connection of the stream core (`tacky_stream.h`): it
 resolves, connects, secures and turns bytes into elements and back; what an
@@ -83,7 +84,7 @@ each DATA built from the core's view before the next poll:
     closed   {reason io|tls|cert|timeout|resolve|eof|refused text T}
 
 `binding` hands out the channel-binding bytes, which no event carries, or
-raises UNAVAILABLE. Errors: `{ATCL tackycore <code> <NAME>}` with the
+raises UNAVAILABLE. Errors: `{TACKY tacky::core <code> <NAME>}` with the
 header's names, ARG, STATE, CLOSED, LENGTH, UNAVAILABLE, PANIC, OTHER
 (a code the binding does not know, with its number), and BAD_HANDLE.
 Destroying a handle (or the interpreter, which destroys all of its
@@ -95,36 +96,36 @@ polled no more. Events arrive between callbacks: a callback that runs
 `vwait` or `update` gets no further event of its own stream until it
 returns, though other handles and the loop's timers go on.
 
-## tackyxml: the XML boundary
+## tacky::core::xml: the XML boundary
 
-    tacky::xml::parse TEXT   -> node
-    tacky::xml::write NODE   -> text
+    tacky::core::xml::parse TEXT   -> node
+    tacky::core::xml::write NODE   -> text
 
 The XML a stanza carries rather than the stream (an OMEMO SCE envelope, a
 bookmark's extension blob, a decrypted push payload), parsed under the
 stream reader's bounds and written by its writer, the node crossing as the
-element view as `tacky::stream`'s do. A node is the `{tag ns attrs children
-body tail}` dict of `lib/xmpp`. Errors: `{ATCL tackyxml <code> <NAME>}`,
+element view as `tacky::core::stream`'s do. A node is the `{tag ns attrs children
+body tail}` dict of `lib/xmpp`. Errors: `{TACKY tacky::core <code> <NAME>}`,
 ARG (1), PANIC (4), the numbers these calls had before 2026-10-07; a value
 that is no node is Tcl's own error.
 
-## tackytls: the TLS channel
+## tacky::core::tls: the TLS channel
 
-    tacky::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
+    tacky::core::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
                             ?-ignore-until SECONDS? ?-close-wait-ms MS?   -> CHAN
-    tacky::tls::socket ?options...? HOST PORT                             -> CHAN
-    tacky::tls::handshake CHAN   -> 1 done, 0 in progress
-    tacky::tls::status CHAN      -> dict
+    tacky::core::tls::socket ?options...? HOST PORT                             -> CHAN
+    tacky::core::tls::handshake CHAN   -> 1 done, 0 in progress
+    tacky::core::tls::status CHAN      -> dict
 
 TLS as a stacked channel over any byte channel, in the manner of `zlib
 push`, with the XMPP connection's roots and the user's accepted
 certificates (`-pin`, `-ignore-until`; CERTPIN): the transport of
 lib/https's https (HTTP-TCL.md §2), which loads it at its first https
 request. `socket` is `::socket` and then `import`, what `http::register
-https 443 tacky::tls::socket` calls. Non-blocking mode and the readable and
-writable events work as on a socket; a TLS failure is a channel error with
-`-errorcode {ATCL tackytls 2 TLS}`, and the commands raise
-`{ATCL tackytls <code> <NAME>}`: ARG, TLS, PANIC, UNAVAILABLE, IO,
+https 443 tacky::core::tls::socket` calls. Non-blocking mode and the readable
+and writable events work as on a socket; a TLS failure is a channel error with
+`-errorcode {TACKY tacky::core 2 TLS}`, and the commands raise
+`{TACKY tacky::core <code> <NAME>}`: ARG, TLS, PANIC, UNAVAILABLE, IO,
 BAD_CHANNEL. The suite (`tests/test_tackytls.tcl`) runs against
 tacky-core's `tls-test-server` (`make tls-test-server`).
 

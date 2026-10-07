@@ -171,7 +171,7 @@ proc ::drafts_h::fromOther {client o chat ts text} {
 # The plaintext of a draft under PTE: the <draft/> of drafts:0.
 proc ::drafts_h::draftXml {ts text} {
     variable NS_DRAFT
-    ::tacky::xml::write [j draft -ns $NS_DRAFT \
+    ::tacky::core::xml::write [j draft -ns $NS_DRAFT \
         -ts [clock format [expr {$ts / 1000000}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] \
         -usec [expr {$ts % 1000000}] { j body -body $text }]
 }
@@ -223,5 +223,5 @@ proc ::drafts_h::open {what draft o} {
     }
     set text [::taco::drafts::open $context [stamp $draft] [inner $draft] [dict get $o dev] [dict get $o priv]]
     if {[lindex $context 0] ne $NS_DRAFT} { return $text }
-    return [xsearch [::tacky::xml::parse $text] body -get body]
+    return [xsearch [::tacky::core::xml::parse $text] body -get body]
 }

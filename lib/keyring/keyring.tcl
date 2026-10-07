@@ -31,7 +31,7 @@
 # passphrase or pin, argon2id's TEXT -- is a Tcl string and crosses as
 # UTF-8, the way the crate derives from it.
 #
-# Errors are the extension's: -errorcode {ATCL tackykeyring <code> <NAME>},
+# Errors are the extension's: -errorcode {TACKY tackykeyring <code> <NAME>},
 # NAME one of ARG IO WRONG_SECRET TAMPERED PANIC OTHER, so a caller does
 #     if {[lindex $::errorCode 3] eq "WRONG_SECRET"} ...
 # The argument checks done here raise ARG the same way.
@@ -52,7 +52,7 @@ namespace eval ::tackykeyring {
 # -- helpers ---------------------------------------------------------------
 
 proc ::tackykeyring::Arg {msg} {
-    return -code error -errorcode {ATCL tackykeyring 1 ARG} $msg
+    return -code error -errorcode {TACKY tackykeyring 1 ARG} $msg
 }
 
 # A base64 JSON string of a byte array.

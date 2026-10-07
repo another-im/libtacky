@@ -84,7 +84,7 @@ as they were.
 
 ## Errors
 
-A refusal from the ratchet is a Tcl error with `-errorcode {ATCL tackyomemo
+A refusal from the ratchet is a Tcl error with `-errorcode {TACKY tackyomemo
 CODE NAME}`, CODE the ABI's status and NAME its `TACKY_OMEMO_E_*` without
 the prefix; scripts match on NAME (`lindex $::errorCode 3`):
 

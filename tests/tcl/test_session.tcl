@@ -1,5 +1,5 @@
 # A session (tacky::xmpp::session, lib/xmpp/session over the tackycore
-# extension's tacky::stream) under tclsh9.0,
+# extension's tacky::core::stream) under tclsh9.0,
 # against the in-process transcript peer in tests/client/fakepeer.tcl. Real
 # SCRAM, real sockets on loopback, no network and nothing external. What the
 # old session extension's commands were tested for here until 2026-09-29, through the

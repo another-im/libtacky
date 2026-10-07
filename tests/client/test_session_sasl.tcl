@@ -1001,7 +1001,7 @@ test upgrade-peer-performed-inside-the-login {against the peer: a SCRAM login as
 
 # -- over the stream core's relay: real TLS, real channel bindings -------------------
 #
-# The real tacky::stream dials the relay (tacky-core/examples/
+# The real tacky::core::stream dials the relay (tacky-core/examples/
 # stream_relay.rs), which terminates TLS with a test certificate for
 # example.test and forwards the plaintext to the peer, telling it the
 # exporter, the TLS 1.2 exporter and the end point of the connection: the

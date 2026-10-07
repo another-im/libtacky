@@ -131,7 +131,7 @@ proc ::tacky::xmpp::session::console::Record {S dir node {bytes ""}} {
     Line $S $dir [Truncated $xml $bytes] $bytes
 }
 
-# A stream header, ours (ATTRS, as tacky::stream open took them) or the
+# A stream header, ours (ATTRS, as tacky::core::stream open took them) or the
 # server's (a childless node): shown as an opening tag, as written.
 proc ::tacky::xmpp::session::console::Header {S dir what} {
     variable NS_STREAM
@@ -179,7 +179,7 @@ proc ::tacky::xmpp::session::console::Trace {S dir text} {
 
 proc ::tacky::xmpp::session::console::Write {node} {
     if {[dict get $node ns] eq ""} { dict set node ns jabber:client }
-    if {[catch {tacky::xml::write $node} xml]} {
+    if {[catch {tacky::core::xml::write $node} xml]} {
         return "<!-- an element not shown: $xml -->"
     }
     return $xml

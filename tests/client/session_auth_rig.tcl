@@ -11,7 +11,7 @@
 #   arig::open ?LINK? ?BINDINGS?   connect, the core's `open` with LINK over
 #                                  an encrypted TLS 1.3 link, BINDINGS
 #                                  ({exporter BYTES end-point BYTES ...}) for
-#                                  `tacky::stream binding`, the server's header
+#                                  `tacky::core::stream binding`, the server's header
 #   arig::feats XML                <stream:features>XML</stream:features>
 #   arig::el XML                   one element from the server
 #   arig::out                      the elements the session wrote since the
@@ -28,7 +28,7 @@
 #   arig::relay                    the stream core's relay binary, "" when none
 #                                  is built ($STREAM_RELAY, else target/'s)
 #   arig::relayed PEER MODE ?RELAYARGS? ?OPTIONS?
-#                                  the real tacky::stream (the mock put
+#                                  the real tacky::core::stream (the mock put
 #                                  aside), a new session dialling a relay in
 #                                  MODE (direct|starttls) in front of PEER
 #                                  (which gets the relay's line), connected;
@@ -303,9 +303,9 @@ set ::arig::RelayBin [arig::relay]
 # gate, make test-tacky) their absence fails the suite rather than skipping
 # the relay's cases.
 set ::arig::HaveRelay [expr {$::arig::RelayBin ne ""
-    && ![catch {package require tackycore}] && [info commands ::tacky::stream] ne ""}]
+    && ![catch {package require tacky::core}] && [info commands ::tacky::core::stream] ne ""}]
 if {!$::arig::HaveRelay && [info exists ::env(REQUIRE)] && $::env(REQUIRE) eq "1"} {
-    error "REQUIRE=1: the stream core's relay (STREAM_RELAY) or the real tacky::stream is missing"
+    error "REQUIRE=1: the stream core's relay (STREAM_RELAY) or the real tacky::core::stream is missing"
 }
 ::tcltest::testConstraint relay $::arig::HaveRelay
 

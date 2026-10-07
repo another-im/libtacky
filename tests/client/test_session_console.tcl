@@ -96,7 +96,7 @@ test console-upload-slot {an upload slot's Authorization header is hidden, Expir
 
 test console-a-plain-message-as-it-is {a message with nothing secret in it is shown as it is} -body {
     set xml "<message xmlns='jabber:client' to='you@example.test' id='m1'><body>a password is fine in a body? no: hello</body></message>"
-    expr {[shown $xml] eq [tacky::xml::write [mockstream::Parse $xml]]}
+    expr {[shown $xml] eq [tacky::core::xml::write [mockstream::Parse $xml]]}
 } -result 1
 
 test console-handshake {a component's <handshake/> is hidden} -body {

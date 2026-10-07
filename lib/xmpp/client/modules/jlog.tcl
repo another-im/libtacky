@@ -448,7 +448,7 @@ snit::type jlog_type {
             # Serialised by the same writer the stream uses. It lands on one
             # line: the indenting version was the old Tcl serialiser's, and Tcl no longer
             # writes XML.
-            append line \n [$self RedactXml [::tacky::xml::write [log_redact_node $opts(-stanza)]]]
+            append line \n [$self RedactXml [::tacky::core::xml::write [log_redact_node $opts(-stanza)]]]
         }
         # A record that came some other way than through Log, whose text or
         # stanza was never redacted, still writes no key.

@@ -34,7 +34,7 @@
  * even of a decrypt that would advance a session), then into a byte array
  * of that size.
  *
- * Errors raise with -errorcode {ATCL tackyomemo <code> <NAME>}, the ABI's
+ * Errors raise with -errorcode {TACKY tackyomemo <code> <NAME>}, the ABI's
  * status and its TACKY_OMEMO_E_* name without the prefix (RANDOM,
  * ENCODING, CRYPTO, STATE, NULL, LENGTH; OTHER for a code this file does
  * not know), and BAD_HANDLE for a handle this interpreter does not have.
@@ -713,7 +713,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::ratchet::payload::open",               PayloadOpenCmd},
     };
     size_t i;
-    ATCL_INIT_STUBS(interp, "9.0");
+    TACKY_INIT_STUBS(interp, "9.0");
     for (i = 0; i < sizeof commands / sizeof commands[0]; i++) {
         Tcl_CreateObjCommand2(interp, commands[i].name, commands[i].proc, NULL, NULL);
     }

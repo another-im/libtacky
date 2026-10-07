@@ -6,7 +6,7 @@ package require tacky::keyring
 # The typed layer over the keyring (lib/keyring/keyring.tcl,
 # package tacky::keyring) as Tacky loads it: the checks it makes before a
 # document reaches the crate, each refused with the extension's own
-# -errorcode {ATCL tackykeyring 1 ARG} and nothing written, and the file's
+# -errorcode {TACKY tackykeyring 1 ARG} and nothing written, and the file's
 # whole life through the procedures storage.tcl calls. The extension's own
 # suite (ext/tackykeyring/tests/test_tackykeyring.tcl) drives the crate
 # through every secret kind; storage's suites drive these procedures only
@@ -41,11 +41,11 @@ test keyring-layer-refuses-a-secret-it-cannot-spell \
             [kl_refusal {::tackykeyring::unwrap $keys [dict create kind device device [string repeat k 31]]}] \
             [file exists $keys]
     } -result [list \
-        {{ATCL tackykeyring 1 ARG} {secret: expected a dict with a kind}} \
-        {{ATCL tackykeyring 1 ARG} {secret: expected a dict with a kind}} \
-        {{ATCL tackykeyring 1 ARG} {secret: unknown kind "token": expected passphrase, pin, device, pin_device}} \
-        {{ATCL tackykeyring 1 ARG} {secret: a pin_device secret needs its device key}} \
-        {{ATCL tackykeyring 1 ARG} {secret: the device key is 32 bytes, got 31}} \
+        {{TACKY tackykeyring 1 ARG} {secret: expected a dict with a kind}} \
+        {{TACKY tackykeyring 1 ARG} {secret: expected a dict with a kind}} \
+        {{TACKY tackykeyring 1 ARG} {secret: unknown kind "token": expected passphrase, pin, device, pin_device}} \
+        {{TACKY tackykeyring 1 ARG} {secret: a pin_device secret needs its device key}} \
+        {{TACKY tackykeyring 1 ARG} {secret: the device key is 32 bytes, got 31}} \
         0]
 
 test keyring-layer-refuses-arguments-out-of-shape \
@@ -68,13 +68,13 @@ test keyring-layer-refuses-arguments-out-of-shape \
             [kl_refusal {::tackykeyring::argon2id pw [string repeat s 16] 64 2 -1}] \
             [::tackykeyring::info $keys]
     } -result [list \
-        {{ATCL tackykeyring 1 ARG} {set_slot: the dek is 32 bytes, got 31}} \
-        {{ATCL tackykeyring 1 ARG} {clear_slot: unknown slot "pin_device": expected passphrase, pin, device}} \
-        {{ATCL tackykeyring 1 ARG} {seconds: expected a non-negative integer, got "-1"}} \
-        {{ATCL tackykeyring 1 ARG} {seconds: expected a non-negative integer, got "soon"}} \
-        {{ATCL tackykeyring 1 ARG} {set_pending_rekey: expected a boolean, got "maybe"}} \
-        {{ATCL tackykeyring 1 ARG} {n: expected a non-negative integer, got "1.5"}} \
-        {{ATCL tackykeyring 1 ARG} {p: expected a non-negative integer, got "-1"}} \
+        {{TACKY tackykeyring 1 ARG} {set_slot: the dek is 32 bytes, got 31}} \
+        {{TACKY tackykeyring 1 ARG} {clear_slot: unknown slot "pin_device": expected passphrase, pin, device}} \
+        {{TACKY tackykeyring 1 ARG} {seconds: expected a non-negative integer, got "-1"}} \
+        {{TACKY tackykeyring 1 ARG} {seconds: expected a non-negative integer, got "soon"}} \
+        {{TACKY tackykeyring 1 ARG} {set_pending_rekey: expected a boolean, got "maybe"}} \
+        {{TACKY tackykeyring 1 ARG} {n: expected a non-negative integer, got "1.5"}} \
+        {{TACKY tackykeyring 1 ARG} {p: expected a non-negative integer, got "-1"}} \
         {slots passphrase hardware {} autolock 0 pending_rekey 0}]
 
 test keyring-layer-delete \

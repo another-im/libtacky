@@ -9,10 +9,10 @@
  *
  *   X(Sqlite3)       sqlite3: SQLCipher over tacky-crypto, the store (ext/sqlite3)
  *   X(Tackykeyring)  the keyring over the Rust core (ext/tackykeyring)
- *   X(Tackycore)     tacky::stream, the Rust stream core, with the
- *                    packages tackyxml (tacky::xml, the carried stanzas'
- *                    XML) and tackytls (TLS as a stacked channel, for
- *                    lib/https) from the same Init (ext/tackycore)
+ *   X(Tackycore)     the package tacky::core: tacky::core::stream, the Rust
+ *                    stream core, tacky::core::xml (the carried stanzas'
+ *                    XML) and tacky::core::tls (TLS as a stacked channel,
+ *                    for lib/https) (ext/tackycore)
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/tackyomemo)
  *   X(Tackycrypto)     the tackycrypto package, hashes and ciphers over
  *                    tacky-crypto (ext/tackycrypto)

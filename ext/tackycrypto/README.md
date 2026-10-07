@@ -65,7 +65,7 @@ if {[tackycrypto::equal $t $expected]} { ... }            ;# constant time
   comparing a MAC, a SCRAM server signature or any other secret-derived
   value. Strings of different lengths are unequal.
 
-Errors raise with `-errorcode {ATCL tackycrypto <code> <NAME>}`, NAME one of
+Errors raise with `-errorcode {TACKY tackycrypto <code> <NAME>}`, NAME one of
 `ARG` (1), `CRYPTO` (2), `NOTFOUND` (3). Every `CRYPTO` error leaves no bytes
 behind: nothing half-made is returned.
 

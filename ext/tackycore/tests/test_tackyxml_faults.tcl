@@ -1,4 +1,4 @@
-# The tackyxml package's answers to what no XML or node can make the FFI
+# tacky::core's XML commands' answers to what no XML or node can make the FFI
 # say: tacky_xml_parse's codes mapped to the names and numbers the XML
 # calls had until 2026-10-07 -- ARG (1) and PANIC (4, a Rust panic caught at
 # the boundary) -- and one this file does not know (OTHER, with the core's
@@ -10,7 +10,7 @@
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyxml_faults.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
-package require tackyxml
+package require tacky::core
 
 set fails 0
 proc check {name cond} {
@@ -25,11 +25,11 @@ proc faulted {spec script} {
 }
 
 puts "-- the shim is in place"
-check "a parse fails when the shim says so, and only then" {[faulted tacky_xml_parse=-1 {tacky::xml::parse {<a xmlns='urn:t'/>}}] ne "" && [dict get [tacky::xml::parse {<a xmlns='urn:t'/>}] tag] eq "a"}
+check "a parse fails when the shim says so, and only then" {[faulted tacky_xml_parse=-1 {tacky::core::xml::parse {<a xmlns='urn:t'/>}}] ne "" && [dict get [tacky::core::xml::parse {<a xmlns='urn:t'/>}] tag] eq "a"}
 
 puts "-- every code has its name"
 foreach {code want} {-1 {1 ARG} -6 {4 PANIC} -9 {-9 OTHER} 7 {7 OTHER}} {
-    check "code $code is $want" {[faulted tacky_xml_parse=$code {tacky::xml::parse {<a xmlns='urn:t'/>}}] eq [list ATCL tackyxml {*}$want]}
+    check "code $code is $want" {[faulted tacky_xml_parse=$code {tacky::core::xml::parse {<a xmlns='urn:t'/>}}] eq [list TACKY tacky::core {*}$want]}
 }
 
 puts ""

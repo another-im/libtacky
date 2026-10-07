@@ -445,7 +445,7 @@ snit::type omemo_test_peer {
             } else {
                 return [dict set d status no_session]
             }
-        } trap {ATCL tackyomemo} {err opts} {
+        } trap {TACKY tackyomemo} {err opts} {
             return [dict set d status [dict get {CRYPTO crypto STATE duplicate ENCODING crypto} \
                 [lindex [dict get $opts -errorcode] 3]]]
         }

@@ -84,7 +84,7 @@ APP_EXCLUDE  := tests dist
 # library itself: both are tacky-media's (deps.mk, MEDIA_BACKEND). No
 # XML parser:
 # tacky-core's stream core parses and writes the stream, and the carried elements go
-# through tacky::xml (the tackyxml package of ext/tackycore);
+# through tacky::core::xml (the package tacky::core, ext/tackycore);
 # tests/client/xmlpeer.tcl, which plays the *server*, runs against the
 # checkout with the system tdom.
 #
@@ -195,7 +195,7 @@ SQLCIPHER_TCLSH := $(abspath $(TCLSH))
 $(SQLCIPHER_AMALG): $(TCLSH)
 endif
 
-# tackycore: the binding of tacky-core, its three packages (the core's
+# tackycore: the binding of tacky-core, the package tacky::core (the core's
 # commands, the XML boundary, the TLS channel) over the same Rust archive.
 $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_SRC)/tackycore/view.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
@@ -762,7 +762,7 @@ ios-lib:
 #   them is the host's business (the Tauri shell's Windows link); an archive
 #   records no such thing.
 # * The transfers' HTTP client is Tcl (lib/https, in the image) over
-#   tackytls (in the archive), as on every other target; which backend a
+#   tacky::core::tls (in the archive), as on every other target; which backend a
 #   Windows host picks is TRANSFER.md §3's.
 #
 # Run the whole thing with

@@ -2788,7 +2788,7 @@ snit::type taco_omemo {
             } else {
                 set r [tacky::ratchet session decrypt_key $sess $Keys [dict get $mine data] $kex]
             }
-        } trap {ATCL tackyomemo} {err opts} {
+        } trap {TACKY tackyomemo} {err opts} {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
                 STATE  { return [dict set d status duplicate] }

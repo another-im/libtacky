@@ -99,7 +99,7 @@ proc ::os::romeoSeals {text {to ""}} {
     variable JBARE; variable ROMEO; variable P
     if {$to eq ""} { set to $JBARE }
     if {$P eq "v2"} {
-        set pt [::tacky::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
             j content { j body -ns jabber:client -body $text }
             j rpad -body abc
             j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
@@ -298,7 +298,7 @@ test omemo-strangers-our-other-devices-copy-to-a-stranger-is-read \
         set text "sent from the phone"
         set pt $text
         if {$::os::P eq "v2"} {
-            set pt [::tacky::xml::write [j envelope -ns urn:xmpp:sce:1 {
+            set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
                 j content { j body -ns jabber:client -body $text }
                 j rpad -body xyz
                 j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]

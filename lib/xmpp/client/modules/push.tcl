@@ -90,7 +90,7 @@ if 0 {
             and as the kind has them chat, name, nick, count, id,
             archive_id, media. An envelope that does not open is an error.
         $client push decryptEnvelope $envelope
-            -> the same dict. Raises a Tcl error (-errorcode {ATCL
+            -> the same dict. Raises a Tcl error (-errorcode {TACKY
             tackycrypto ARG|CRYPTO ...}) on a malformed or forged envelope,
             or one that is not a JSON object.
 
@@ -265,16 +265,16 @@ snit::type taco_push {
     }
 
     # Opens one apushEncrypted envelope: the summary as a dict. A Tcl error
-    # (-errorcode {ATCL tackycrypto ...}) when it does not open, unchanged
+    # (-errorcode {TACKY tackycrypto ...}) when it does not open, unchanged
     # from tackycrypto's; one whose plaintext is not a JSON object is
-    # {ATCL push SUMMARY}.
+    # {TACKY push SUMMARY}.
     method decryptEnvelope {envelope} {
         $self EnsureEncryptionKeypair
         set text [encoding convertfrom utf-8 \
             [tackycrypto::box_open $ENVELOPE_LABEL $EncPriv $envelope]]
         if {[catch {json::json2dict $text} summary] || [catch {dict size $summary}]
                 || ![dict exists $summary kind]} {
-            return -code error -errorcode {ATCL push SUMMARY} \
+            return -code error -errorcode {TACKY push SUMMARY} \
                 "push: the envelope's summary is not a JSON object with a kind"
         }
         return $summary

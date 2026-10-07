@@ -1,4 +1,4 @@
-# The tacky::stream commands' answers to what no config or network can make
+# The tacky::core::stream commands' answers to what no config or network can make
 # the stream core say: a handle that cannot be made (tacky_stream_new's NULL,
 # out of memory), tacky_stream_connect's code for a panic caught at the
 # boundary (PANIC) and one this file does not know (OTHER), and a poll that
@@ -9,7 +9,7 @@
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackystream_faults.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
-package require tackycore
+package require tacky::core
 
 set fails 0
 proc check {name cond} {
@@ -24,17 +24,17 @@ proc faulted {spec script} {
 }
 
 puts "-- new"
-check "a stream that cannot be made is PANIC" {[faulted tacky_stream_new=1 {tacky::stream new -command list}] eq {ATCL tackycore -6 PANIC}}
-set h [tacky::stream new -command list]
-check "and nothing of it is left: the next new is a handle, and answers" {[regexp {^tackystream\d+$} $h] && [dict get [tacky::stream stats $h] bytes_in] == 0}
+check "a stream that cannot be made is PANIC" {[faulted tacky_stream_new=1 {tacky::core::stream new -command list}] eq {TACKY tacky::core -6 PANIC}}
+set h [tacky::core::stream new -command list]
+check "and nothing of it is left: the next new is a handle, and answers" {[regexp {^tackystream\d+$} $h] && [dict get [tacky::core::stream stats $h] bytes_in] == 0}
 
 puts "-- connect"
 set cfg {domain example.test endpoint tcp host 127.0.0.1 port 1 tls none}
-check "a panic below the boundary is PANIC" {[faulted tacky_stream_connect=-6 {tacky::stream connect $h $cfg}] eq {ATCL tackycore -6 PANIC}}
-check "a code the binding does not know is OTHER, with its number" {[faulted tacky_stream_connect=-42 {tacky::stream connect $h $cfg}] eq {ATCL tackycore -42 OTHER}}
-check "LENGTH has its name (no connect answers it; the table is one)" {[faulted tacky_stream_connect=-4 {tacky::stream connect $h $cfg}] eq {ATCL tackycore -4 LENGTH}}
-check "the handle is still unconnected after them" {[catch {tacky::stream info $h}] && [lindex $::errorCode 3] eq "STATE"}
-tacky::stream destroy $h
+check "a panic below the boundary is PANIC" {[faulted tacky_stream_connect=-6 {tacky::core::stream connect $h $cfg}] eq {TACKY tacky::core -6 PANIC}}
+check "a code the binding does not know is OTHER, with its number" {[faulted tacky_stream_connect=-42 {tacky::core::stream connect $h $cfg}] eq {TACKY tacky::core -42 OTHER}}
+check "LENGTH has its name (no connect answers it; the table is one)" {[faulted tacky_stream_connect=-4 {tacky::core::stream connect $h $cfg}] eq {TACKY tacky::core -4 LENGTH}}
+check "the handle is still unconnected after them" {[catch {tacky::core::stream info $h}] && [lindex $::errorCode 3] eq "STATE"}
+tacky::core::stream destroy $h
 
 puts "-- a poll that fails"
 # A port nobody listens on: the core has a CLOSED to deliver, and the wake
@@ -47,9 +47,9 @@ set ::evs {}
 set ::tick 0
 interp bgerror {} [list apply {{msg opts} { lappend ::bg [dict get $opts -errorcode] $msg; set ::tick 1 }}]
 proc on_ev {h kind data} { lappend ::evs [list $kind $data]; set ::tick 1 }
-set h [tacky::stream new -command on_ev]
+set h [tacky::core::stream new -command on_ev]
 set ::env(TACKY_FAULT) tacky_stream_poll=-6
-tacky::stream connect $h [list domain example.test endpoint tcp host 127.0.0.1 port $deadport tls none]
+tacky::core::stream connect $h [list domain example.test endpoint tcp host 127.0.0.1 port $deadport tls none]
 set tid [after 5000 {set ::tick timeout}]
 while {[llength $::evs] == 0 && $::tick ne "timeout"} { vwait ::tick }
 after cancel $tid
@@ -58,10 +58,10 @@ check "and the stream's end: closed {reason io}, poll failed" {[llength $::evs] 
 after 300 {set ::tick done}
 vwait ::tick
 # A background error is reported when the loop is idle, after the event.
-check "the failed poll is a background error, PANIC, with the core's words" {[lindex $::bg 0] eq {ATCL tackycore -6 PANIC} && [lindex $::bg 1] ne ""}
+check "the failed poll is a background error, PANIC, with the core's words" {[lindex $::bg 0] eq {TACKY tacky::core -6 PANIC} && [lindex $::bg 1] ne ""}
 check "nothing more from that handle: its real CLOSED is not polled" {[llength $::evs] == 1}
-check "and the handle still answers" {[dict exists [tacky::stream stats $h] bytes_in]}
-tacky::stream destroy $h
+check "and the handle still answers" {[dict exists [tacky::core::stream stats $h] bytes_in]}
+tacky::core::stream destroy $h
 
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }

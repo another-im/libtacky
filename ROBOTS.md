@@ -27,11 +27,11 @@ Dates are when a decision was made; check `git log` for what landed since.
    │             connection, roster, message, muc, omemo, calls, groupcall,
    │             file, …)
    ├── lib/xmpp/session: the XMPP session, Tcl
-   │     └── tackycore  ─ tacky-core (Rust): the stream core, one connection
+   │     └── tacky::core ─ tacky-core (Rust): the stream core, one connection
    │                      per handle (resolve, connect, TLS, XML)
    ├── tackykeyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ lib/storage: one encrypted store per account
-   ├── tackytls ─ lib/https: HTTP uploads and downloads
+   ├── tacky::core::tls ─ lib/https: HTTP uploads and downloads
    ├── tackyomemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
@@ -48,7 +48,7 @@ one connection per handle: it resolves the domain (SRV, XEP-0156
 host-meta), walks the candidates (STARTTLS, direct TLS, WebSocket),
 verifies the certificate (rustls, the system roots plus the user's pins
 and exceptions), and turns bytes into elements and back under bounds,
-handing them to Tcl as plain C structs (`tacky::stream`). The XMPP session
+handing them to Tcl as plain C structs (`tacky::core::stream`). The XMPP session
 is `lib/xmpp/session/` in Tcl over it: stream negotiation, SASL and SASL2,
 Bind 2, FAST, SCRAM with channel binding, stream management with resume,
 CSI, the liveness rules and reconnects, the XML console (the Rust session,
@@ -60,10 +60,11 @@ data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
 Acks to the server are released only after a stanza is stored.
 
 **HTTP.** Every HTTP exchange is Tacky's: lib/https (`tacky::https`,
-HTTP/1.1 in Tcl) over tacky::tls (rustls, the connection's roots and the
-user's anchor), which sends plain http only to this machine and never
+HTTP/1.1 in Tcl) over tacky::core::tls (rustls, the connection's roots and
+the user's anchor), which sends plain http only to this machine and never
 follows https down to http. A Tcl program calls its one-call verbs
-(`tacky::https::get`, `post`, `put`, `cancel ID`). Tacky's own transfers (file.tcl, the directory) use it through the
+(`tacky::https::get`, `post`, `put`, `cancel ID`). Tacky's own transfers
+(file.tcl, the directory) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
 `http` module: `http upload` (a file or bytes, PUT or POST), `http
 download` (to a file or into the answer, with a size cap), `http request`
@@ -204,7 +205,7 @@ keeps only what Tcl cannot do well, in tacky-core's `stream/`: resolving
 (SRV, host-meta), connecting (TCP, STARTTLS, direct TLS, WebSocket, and the
 page's WebSocket in the browser build), TLS (rustls, pins, exporter bytes
 for channel binding and FAST), the bounded XML reader and writer, a
-monotonic clock (`tacky::stream now`), the keyring, the sans-io TLS object
+monotonic clock (`tacky::core::stream now`), the keyring, the sans-io TLS object
 for HTTP. Everything from stream features on is Tcl under
 `lib/xmpp/session/` (its README is the contract between its files): SASL
 and SASL2, SCRAM, FAST, OAuth, bind and Bind 2, stream management, CSI,
@@ -468,7 +469,7 @@ problem on a test server is `<CertificateUntrusted>` with its reason and
 Build trees are under `_build/` (`_build/linux/` in the container), outputs
 under `dist/`. The floor (`make floor`) is the Rust crates, tacky-crypto,
 the media backend and the shared extensions under `_build/ext/`
-(`sqlite3`, `tackykeyring`, `tackycore` with `tackyxml` and `tackytls`,
+(`sqlite3`, `tackykeyring`, `tackycore` as the package `tacky::core`,
 `tackycrypto` as the package `tackycrypto`, `tackyomemo` with the ratchet
 linked in). The archive also carries LibreSSL's libssl and libcrypto for
 the media stack's DTLS. The webrtc backend's libwebrtc is fetched by

@@ -508,8 +508,8 @@ test relay-wrong-binding-refused {over the relay, a token bound to another conne
     # The session's binding bytes are another connection's: the real stream
     # is wrapped before the dial so that `binding` answers wrong.
     mockstream::uninstall
-    rename ::tacky::stream ::tacky::stream__relaytest
-    proc ::tacky::stream {sub args} {
+    rename ::tacky::core::stream ::tacky::stream__relaytest
+    proc ::tacky::core::stream {sub args} {
         if {$sub eq "binding"} { return [binary format cu* [lrepeat 32 1]] }
         tailcall ::tacky::stream__relaytest $sub {*}$args
     }
@@ -518,8 +518,8 @@ test relay-wrong-binding-refused {over the relay, a token bound to another conne
     list [dict get $e condition] [dict get $e relink]
 } -cleanup {
     if {[info commands ::tacky::stream__relaytest] ne ""} {
-        rename ::tacky::stream {}
-        rename ::tacky::stream__relaytest ::tacky::stream
+        rename ::tacky::core::stream {}
+        rename ::tacky::stream__relaytest ::tacky::core::stream
     }
     arig::unrelay
     catch {::arig::rpeer destroy}

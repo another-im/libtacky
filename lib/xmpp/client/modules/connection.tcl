@@ -2,7 +2,7 @@
 #
 # The session behind it is lib/xmpp/session/ (a Rust session from Phase 2,
 # ROBOTS.md §7.3, until 2026-10-07): `tacky::xmpp::session`,
-# in Tcl over the stream core's tacky::stream, owns SASL, binding, XEP-0198
+# in Tcl over the stream core's tacky::core::stream, owns SASL, binding, XEP-0198
 # (counters, acks gated on storage durability, resumption and replay), the
 # connect watchdog, the reconnect schedule and the unified state machine,
 # and the stream core owns the socket, TLS and the XML stream. Nothing here
@@ -282,7 +282,7 @@
 #       -autoreconnect 1
 #   c connect
 
-package require tackycore
+package require tacky::core
 
 # -- the session ---------------------------------------------------------------
 #

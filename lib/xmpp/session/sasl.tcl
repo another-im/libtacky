@@ -127,11 +127,11 @@ proc ::tacky::xmpp::session::sasl::Exception {S} {
                   && !([dict exists $link pinned] && [string is true -strict [dict get $link pinned]])}]
 }
 
-# The bytes of a channel binding this stream has, or "" (tacky::stream says
+# The bytes of a channel binding this stream has, or "" (tacky::core::stream says
 # UNAVAILABLE for one it has not).
 proc ::tacky::xmpp::session::sasl::Binding {S type} {
     set h [Get $S stream]
-    if {$h eq "" || [catch {tacky::stream binding $h $type} bytes]} { return "" }
+    if {$h eq "" || [catch {tacky::core::stream binding $h $type} bytes]} { return "" }
     return $bytes
 }
 

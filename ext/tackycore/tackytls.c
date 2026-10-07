@@ -1,16 +1,17 @@
 /*
- * tackytls.c - the `tackytls` package of the tackycore extension: TLS as a
- * stacked channel, over tacky-core's sans-io rustls object (tacky_tls_*, src/ffi/tls.rs). The transport under
+ * tackytls.c - the TLS commands of the `tacky::core` package (the tackycore
+ * extension): TLS as a stacked channel, over tacky-core's sans-io rustls
+ * object (tacky_tls_*, src/ffi/tls.rs). The transport under
  * the transfers' HTTP client (lib/https, in Tcl over a plain socket,
  * HTTP-TCL.md §2): the XMPP connection's own roots and anchors, from Tcl.
  *
- *   tacky::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
+ *   tacky::core::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?
  *                           ?-ignore-until SECONDS? ?-close-wait-ms MS? -> CHAN
- *   tacky::tls::socket ?-cafile PATH? ?-servername HOST? ?-pin SHA256?
+ *   tacky::core::tls::socket ?-cafile PATH? ?-servername HOST? ?-pin SHA256?
  *                      ?-ignore-until SECONDS? ?-close-wait-ms MS?
  *                      ?socket options...? HOST PORT                -> CHAN
- *   tacky::tls::handshake CHAN   -> 1 done, 0 in progress; raises on failure
- *   tacky::tls::status CHAN      -> dict {handshake done|pending protocol
+ *   tacky::core::tls::handshake CHAN   -> 1 done, 0 in progress; raises on failure
+ *   tacky::core::tls::status CHAN      -> dict {handshake done|pending protocol
  *                                   cipher alpn server_name peer_closed error
  *                                   certificate}
  *
@@ -28,7 +29,7 @@
  *
  * `socket` is `::socket` (options passed through, -async included) and then
  * `import -servername HOST`: what `http::register https 443
- * tacky::tls::socket` calls. `-server` is refused: this is a client.
+ * tacky::core::tls::socket` calls. `-server` is refused: this is a client.
  * `-close-wait-ms` is how long a close waits for the channel below to take
  * the ciphertext still held here (CLOSE_FLUSH_MS, 3 s, when not given; 0 to
  * 600000): a test sets it short so the bound, not the clock, is what it
@@ -39,7 +40,7 @@
  * reads ciphertext below with Tcl_ReadRaw, feeds it and answers plaintext;
  * the output proc hands plaintext to rustls and writes what it produced
  * below with Tcl_WriteRaw. The handshake is driven by I/O: a first read or
- * write, `tacky::tls::handshake`, or (with an interest registered) the
+ * write, `tacky::core::tls::handshake`, or (with an interest registered) the
  * readable events below. Non-blocking mode works: EAGAIN is EAGAIN, and
  * ciphertext the socket would not take waits here, watched for writable.
  *
@@ -53,10 +54,10 @@
  *
  * Errors. A TLS failure (a certificate that does not verify, a bad record,
  * an alert, a truncated stream) is a channel error whose message names the
- * reason and whose -errorcode is {ATCL tackytls 2 TLS}: `read`, `gets`,
+ * reason and whose -errorcode is {TACKY tacky::core 2 TLS}: `read`, `gets`,
  * `puts` and `flush` raise it, and the http package reports it as the
  * transfer's error. The commands raise with -errorcode
- * {ATCL tackytls <code> <NAME>}: ARG, TLS, PANIC, UNAVAILABLE, IO (the
+ * {TACKY tacky::core <code> <NAME>}: ARG, TLS, PANIC, UNAVAILABLE, IO (the
  * channel below failed, errno's message), BAD_CHANNEL (not a TLS channel).
  *
  * Close. A full close queues close_notify and writes it below behind any
@@ -65,8 +66,10 @@
  * right after one must still send it), then the whole stack closes.
  * Half-closes are refused (EINVAL), as `zlib push` refuses them.
  *
- * Its own extension until 2026-10-07; now one of the three packages
- * Tackycore_Init provides (tackycore.c).
+ * Its own extension until 2026-10-07, then the package `tackytls` beside
+ * `tackycore` from the same Init, with the commands ::tacky::tls::* and the
+ * errorcode {ATCL tackytls ...}, until the rename later that day; now part
+ * of the one package `tacky::core` Tackycore_Init provides (tackycore.c).
  */
 #include <errno.h>
 #include <stdint.h>
@@ -81,8 +84,7 @@
 #include "tackycore.h"
 #include "view.h"
 
-#define PKG "tackytls"
-#define PKG_VERSION "0.1"
+#define PKG "tacky::core"
 
 /* One read below: a whole TLS record (16 KiB and its overhead) fits. */
 #define READ_CHUNK 18432
@@ -157,14 +159,14 @@ set_failed_msg(tls_chan *c, const char *msg)
 }
 
 /* The failure as the channel's error (the message a read or write raises,
- * with the ATCL errorcode), and -1 with EIO for the generic layer. Only
+ * with the TACKY errorcode), and -1 with EIO for the generic layer. Only
  * from inside a driver proc. */
 static int
 report_failure(tls_chan *c, int *errorCodePtr)
 {
     Tcl_Obj *opts = Tcl_NewListObj(0, NULL);
     Tcl_Obj *ec = Tcl_NewListObj(0, NULL);
-    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("ATCL", -1));
+    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("TACKY", -1));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj(PKG, -1));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewIntObj(TACKY_TLS_E_TLS));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("TLS", -1));
@@ -391,7 +393,7 @@ TlsHandler(void *cd, int mask)
     timer_kill(c);
     if (mask & TCL_WRITABLE) (void) flush_below(c, &err);
     /* The handshake's records are read here, so a host that waits for
-     * readable to call tacky::tls::handshake still hears of each step (its
+     * readable to call tacky::core::tls::handshake still hears of each step (its
      * read answers EAGAIN meanwhile), and one waiting for writable hears
      * of the end. */
     if ((mask & TCL_READABLE) && !c->failed && handshaking(c)) {
@@ -828,7 +830,7 @@ SocketCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             i++;
         } else if (strcmp(opt, "-server") == 0) {
             Tcl_DecrRefCount(cmd);
-            return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "tacky::tls::socket is a client: no -server");
+            return atcl_error(interp, PKG, TACKY_TLS_E_ARG, "ARG", "tacky::core::tls::socket is a client: no -server");
         } else {
             Tcl_ListObjAppendElement(NULL, cmd, objv[i]);
         }
@@ -926,9 +928,9 @@ StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 int
 tackytls_init(Tcl_Interp *interp)
 {
-    Tcl_CreateObjCommand2(interp, "::tacky::tls::import",    ImportCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::tls::socket",    SocketCmd,    NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::tls::handshake", HandshakeCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::tls::status",    StatusCmd,    NULL, NULL);
-    return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::tls::import",    ImportCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::tls::socket",    SocketCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::tls::handshake", HandshakeCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::tls::status",    StatusCmd,    NULL, NULL);
+    return TCL_OK;
 }

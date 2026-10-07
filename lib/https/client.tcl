@@ -50,13 +50,13 @@
 # the response text of a memory GET/POST; `url` the URL that answered (the
 # spec's or the last redirect's), empty on an error. A done whose error is a
 # certificate the verifier refused also carries `certificate`, the refused
-# leaf's report (tacky::tls::status's: host reason sha256 subject issuer
+# leaf's report (tacky::core::tls::status's: host reason sha256 subject issuer
 # not_before not_after detail).
 #
 # `tls_overrides` (CERTPIN) is the list of dicts {host ?sha256? ?ignore_until?}
 # an account keeps for the certificates its user accepted although they do
 # not verify (account.tcl): the entry whose host is the one being dialled --
-# the origin's, or a redirect's -- is handed to tacky::tls as -pin and
+# the origin's, or a redirect's -- is handed to tacky::core::tls as -pin and
 # -ignore-until. Nothing is excused for any other host. Delivered from the
 # event loop (`after 0`), never from inside a command; nothing is delivered
 # for a handle once it is closed.
@@ -79,12 +79,12 @@
 # the form type, and neither bounds a response head nor tells a truncated
 # body from a whole one (HTTP-TCL.md §5).
 #
-# TLS is rustls through `tackytls` (tacky::tls::import over the TCP socket,
+# TLS is rustls through tacky::core (tacky::core::tls::import over the TCP socket,
 # with the spec's ca_file trusted beside the platform's roots): the same
 # trust as the XMPP connection. It is required at the first https request
 # only, so a build without it (the browser worker) loads this package.
 #
-# Errors raise with -errorcode {ATCL http <code> <NAME>}: ARG (1) for a
+# Errors raise with -errorcode {TACKY http <code> <NAME>}: ARG (1) for a
 # refused spec or option, BAD_HANDLE (-1) for an unknown handle; a spec that
 # is not a dict, a count that is not an integer or headers that are not a
 # dict are plain Tcl errors, as the C binding had them.
@@ -347,13 +347,13 @@ proc ::tacky::https::VerbEvents {handle events} {
 # Helpers of the command surface
 
 proc ::tacky::https::Raise {code name msg} {
-    return -code error -level 2 -errorcode [list ATCL http $code $name] $msg
+    return -code error -level 2 -errorcode [list TACKY http $code $name] $msg
 }
 
 proc ::tacky::https::Handle {handle} {
     variable Hcmd
     if {![info exists Hcmd($handle)]} {
-        return -code error -level 2 -errorcode {ATCL http -1 BAD_HANDLE} \
+        return -code error -level 2 -errorcode {TACKY http -1 BAD_HANDLE} \
             "no such http handle \"$handle\""
     }
 }
@@ -614,7 +614,7 @@ proc ::tacky::https::CheckHeaders {headers type} {
 
 # A trust anchor is read before anything else, whatever the scheme, as the
 # Rust side's trust_of did: a missing or empty one is the transfer's error.
-# The certificates themselves are tackytls's to judge, at the handshake.
+# The certificates themselves are tacky::core::tls's to judge, at the handshake.
 proc ::tacky::https::CheckCaFile {ca} {
     if {$ca eq ""} return
     if {[catch {
@@ -696,13 +696,15 @@ proc ::tacky::https::Connected {t} {
         SendHead $t
         return
     }
-    # tackytls at the first https request only.
-    if {[catch {package require tackytls} err]} { Abort "https: no tackytls: $err" }
+    # tacky::core's TLS at the first https request only; a build whose core
+    # has no TLS object (the browser's) has the package without the commands.
+    if {[catch {package require tacky::core} err]} { Abort "https: no tacky::core: $err" }
+    if {[info commands ::tacky::core::tls::import] eq ""} { Abort "https: no tacky::core::tls in this build" }
     set host [dict get $T(cur) host]
     set opts [list -servername $host]
     if {$T(ca) ne ""} { lappend opts -cafile $T(ca) }
     lappend opts {*}[TrustOptions $T(trust) $host]
-    set T(sock) [tacky::tls::import $s {*}$opts]
+    set T(sock) [tacky::core::tls::import $s {*}$opts]
     Handshake $t
 }
 
@@ -713,9 +715,9 @@ proc ::tacky::https::Handshake {t} {
     upvar #0 $t T
     set s $T(sock)
     fileevent $s readable {}
-    if {[catch {tacky::tls::handshake $s} done]} {
+    if {[catch {tacky::core::tls::handshake $s} done]} {
         # A refused certificate's report rides on the done (CERTPIN).
-        catch {set T(certificate) [dict get [tacky::tls::status $s] certificate]}
+        catch {set T(certificate) [dict get [tacky::core::tls::status $s] certificate]}
         Abort $done
     }
     if {$done} {

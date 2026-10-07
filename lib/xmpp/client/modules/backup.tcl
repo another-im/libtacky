@@ -92,7 +92,7 @@
 # longer read: the portable format replaced it on 2026-09-23 and nothing
 # shipped since exports it; the file is named for what it is and refused.
 #
-# How the document is parsed. The XML boundary is tacky::xml::parse, the
+# How the document is parsed. The XML boundary is tacky::core::xml::parse, the
 # same minidom the wire uses, under the wire's caps: one element of at most
 # 1 MiB, 65,536 elements and 100 levels. An archive of years is far past all
 # three as one document, so the document is never parsed whole. A scanner
@@ -104,7 +104,7 @@
 # The caps therefore bound one element of ours, not the document; the
 # document's own bounds are the ones pie.rs set, 256 MiB inflated and 64
 # levels deep, checked before anything is parsed. The export writes the
-# same way: containers by hand, leaves through tacky::xml::write.
+# same way: containers by hand, leaves through tacky::core::xml::write.
 #
 # Divergences from pie.rs, on purpose: <archive-sync/> is neither written nor
 # read, since the archive_sync table it mirrored was never written by anything
@@ -116,7 +116,7 @@
 # which reads the same.
 
 package require tacky::keyring
-package require tackyxml
+package require tacky::core
 package require tacky::xmpp
 package require json
 package require json::write
@@ -357,7 +357,7 @@ proc ::taco_backup::IntAttr {node name {default 0}} {
 
 # One leaf element as text: `indent`, the element, a newline.
 proc ::taco_backup::El {node indent} {
-    return "$indent[::tacky::xml::write $node]\n"
+    return "$indent[::tacky::core::xml::write $node]\n"
 }
 
 # The `<tag attr='v' …>` a container opens with, written by hand so the
@@ -404,7 +404,7 @@ proc ::taco_backup::MessageElement {row me} {
     set room [IsRoomChat $chat]
     set el ""
     set raw [dict get $row raw_xml]
-    if {$raw ne "" && ![catch {::tacky::xml::parse $raw} parsed]
+    if {$raw ne "" && ![catch {::tacky::core::xml::parse $raw} parsed]
             && [dict get $parsed tag] eq "message"} {
         set el $parsed
         if {[dict get $el ns] ne $NS_CLIENT} {
@@ -633,7 +633,7 @@ proc ::taco_backup::WriteUser {store settings passwords} {
         } elseif {$r(node) eq $NS_NICK} {
             set converted [Node nick $NS_NICK {} [FromUtf8 $r(payload)]]
         } else {
-            catch {set converted [::tacky::xml::parse [FromUtf8 $r(payload)]]}
+            catch {set converted [::tacky::core::xml::parse [FromUtf8 $r(payload)]]}
         }
         if {$converted ne ""} {
             dict lappend nodes $r(node) [Node item $NS_PUBSUB [dict create id $r(item_id)] "" [list $converted]]
@@ -1247,7 +1247,7 @@ proc ::taco_backup::WalkClose {gt} {
     if {![llength $stack]} { set rootDone 1 }
 }
 
-# One element's text through tacky::xml::parse, wrapped in the namespace
+# One element's text through tacky::core::xml::parse, wrapped in the namespace
 # declarations the open elements made so every name resolves as it would in
 # the whole document; the parsed node.
 proc ::taco_backup::WalkParse {stack fragment} {
@@ -1267,7 +1267,7 @@ proc ::taco_backup::WalkParse {stack fragment} {
         }
     }
     append wrap ">" $fragment "</w>"
-    if {[catch {::tacky::xml::parse $wrap} node]} {
+    if {[catch {::tacky::core::xml::parse $wrap} node]} {
         Format "not an XML document: $node"
     }
     set children [dict get $node children]
@@ -1733,7 +1733,7 @@ proc ::taco_backup::ImportPepItem {node item} {
     } elseif {$node eq $NS_NICK && [Is $payloadNode $NS_NICK nick]} {
         set payload [Utf8 [Text $payloadNode]]
     } else {
-        if {[catch {::tacky::xml::write $payloadNode} xml]} { Format "cannot serialise a PEP item: $xml" }
+        if {[catch {::tacky::core::xml::write $payloadNode} xml]} { Format "cannot serialise a PEP item: $xml" }
         set payload [Utf8 $xml]
     }
     set acc $st(acc); set me $st(me)
@@ -1878,7 +1878,7 @@ proc ::taco_backup::RowFromResult {result me} {
     if {$message eq ""} { return "" }
     set delay [Child $forwarded $NS_DELAY delay]
     set delayUs [expr {$delay eq "" ? "" : [ParseStamp [Attr $delay stamp]]}]
-    if {[catch {::tacky::xml::write $message} rawXml]} { Format "cannot serialise a message: $rawXml" }
+    if {[catch {::tacky::core::xml::write $message} rawXml]} { Format "cannot serialise a message: $rawXml" }
     set bodyEl [Child $message $NS_CLIENT body]
     set body [expr {$bodyEl eq "" ? "" : [Text $bodyEl]}]
     # XEP-0201: the stanza's own thread, for any export; our <row/> repeats

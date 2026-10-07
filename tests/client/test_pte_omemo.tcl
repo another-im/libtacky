@@ -49,7 +49,7 @@ proc ::pte_o::romeoItem {payload {by ""}} {
     if {$by eq ""} { set by $ROMEO }
     $::R set_device_list $JBARE v2 [list [c omemo device_id]]
     $::R set_device_list $ROMEO v2 [list $RDEV]
-    set r [$::R encrypt v2 [list $JBARE] [encoding convertto utf-8 [::tacky::xml::write $payload]]]
+    set r [$::R encrypt v2 [list $JBARE] [encoding convertto utf-8 [::tacky::core::xml::write $payload]]]
     ::taco::pte::wrap $by $NS_V2 [::taco::omemo::encToNode [dict get $r enc]]
 }
 

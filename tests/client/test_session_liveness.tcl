@@ -39,7 +39,7 @@ proc drop {{why gone}} { mockstream::closed [rig::h] eof $why; rig::drain }
 proc sleep {S} {
     set at [::tacky::xmpp::session::liveness::Soonest $S]
     if {$at eq ""} { return "" }
-    return [expr {$at - [tacky::stream now]}]
+    return [expr {$at - [tacky::core::stream now]}]
 }
 proc first {type} {
     foreach e [rig::notable] { if {[dict get $e type] eq $type} { return $e } }

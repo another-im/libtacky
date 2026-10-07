@@ -5,7 +5,7 @@
 # changed under a pin is flagged. The real conn and client over the
 # recording stand-in for the session (mock_session.tcl); what the verifier
 # does with the overrides is Rust's and is tested in the stream core's
-# certtrust.rs and tests/stream_tls.rs and the tackytls suite.
+# certtrust.rs and tests/stream_tls.rs and the tacky::core::tls suite.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

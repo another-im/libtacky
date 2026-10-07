@@ -4,7 +4,7 @@
 # README beside this file for the commands and the event dicts, and
 # connection.tcl's header for what each means to a host). Until 2026-10-07
 # it mapped those commands onto the Rust session behind the core's frames; now the
-# session is Tcl, over one tacky::stream per connection, and this file is
+# session is Tcl, over one tacky::core::stream per connection, and this file is
 # its spine: the handle and its state, the commands, the pending queue, the
 # moment a stream becomes Ready, the end of a connection split into a
 # transport failure and an authentication one, `status`, and the delivery
@@ -24,7 +24,7 @@
 # call on this one (Emit, Send, Queue, End, Ready) live in
 # ::tacky::xmpp::session::session.
 
-package require tackycore
+package require tacky::core
 
 namespace eval ::tacky::xmpp::session {
     variable N 0
@@ -85,12 +85,12 @@ proc ::tacky::xmpp::session::Exists {S} {
 proc ::tacky::xmpp::session::Check {S} {
     variable State
     if {![info exists State($S)]} {
-        return -code error -level 2 -errorcode {ATCL tackycore -1 BAD_HANDLE} "no such session: $S"
+        return -code error -level 2 -errorcode {TACKY tacky::core -1 BAD_HANDLE} "no such session: $S"
     }
 }
 
 proc ::tacky::xmpp::session::Arg {msg} {
-    return -code error -level 2 -errorcode {ATCL tackycore 1 ARG} $msg
+    return -code error -level 2 -errorcode {TACKY tacky::core 1 ARG} $msg
 }
 
 # -- the commands ----------------------------------------------------------------
@@ -244,7 +244,7 @@ proc ::tacky::xmpp::session::Settings {args} {
 proc ::tacky::xmpp::session::connect {S} {
     Check $S
     if {[Get $S config] eq ""} {
-        return -code error -errorcode {ATCL tackycore 1 ERROR} "connect: the session is not configured"
+        return -code error -errorcode {TACKY tacky::core 1 ERROR} "connect: the session is not configured"
     }
     session::Dial $S
     liveness::Settle $S
@@ -302,12 +302,12 @@ proc ::tacky::xmpp::session::send {S node} {
     if {![session::Now $S]} {
         set probe $node
         if {[dict get $probe ns] eq ""} { dict set probe ns jabber:client }
-        if {[catch {tacky::xml::write $probe} err]} {
-            return -code error -errorcode {ATCL tackycore 1 ARG} $err
+        if {[catch {tacky::core::xml::write $probe} err]} {
+            return -code error -errorcode {TACKY tacky::core 1 ARG} $err
         }
     }
     if {[catch {session::Queue $S $node} err opts]} {
-        return -code error -errorcode {ATCL tackycore 1 ARG} $err
+        return -code error -errorcode {TACKY tacky::core 1 ARG} $err
     }
     liveness::Settle $S
     return
@@ -388,7 +388,7 @@ proc ::tacky::xmpp::session::destroy {S} {
     variable State
     Check $S
     session::Abandon $S
-    foreach h [Get $S dying] { catch {tacky::stream destroy $h} }
+    foreach h [Get $S dying] { catch {tacky::core::stream destroy $h} }
     dict for {h id} [Get $S bury] { after cancel $id }
     liveness::Cancel $S
     set d [Get $S deliver]
@@ -616,7 +616,7 @@ proc ::tacky::xmpp::session::session::Suspend {S} {
 proc ::tacky::xmpp::session::session::Send {S node} {
     set h [Get $S stream]
     if {$h eq "" || ![Get $S opened]} { return 0 }
-    if {[catch {tacky::stream send $h $node} bytes opts]} {
+    if {[catch {tacky::core::stream send $h $node} bytes opts]} {
         Log $S debug "write refused: $bytes"
         return 0
     }
@@ -649,7 +649,7 @@ proc ::tacky::xmpp::session::session::Queue {S node {op ""}} {
 proc ::tacky::xmpp::session::session::Write {S node op} {
     set h [Get $S stream]
     set bytes 0
-    if {[catch {tacky::stream send $h $node} bytes opts]} {
+    if {[catch {tacky::core::stream send $h $node} bytes opts]} {
         set code [lindex [dict get $opts -errorcode] end]
         if {$code eq "ARG"} {
             return -options $opts $bytes

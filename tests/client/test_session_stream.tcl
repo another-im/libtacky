@@ -361,7 +361,7 @@ test stream-a-websocket-url-names-its-host-and-port {wss and ws URLs, an IPv6 li
     }
 } -result {{chat.example.test 443 1} {127.0.0.1 5280 0} {::1 5443 1} {chat.example.test 5280 0} {chat.example.test 80 0}}
 
-test stream-connect-dicts {what tacky::stream connect is told for each endpoint and policy} -body {
+test stream-connect-dicts {what tacky::core::stream connect is told for each endpoint and policy} -body {
     set out {}
     foreach opts {{} {-host h -port 5269} {-host h -tls direct} {-url wss://w/x} {-host h -allow-plain 1}} {
         set S [rig::new {*}$opts]

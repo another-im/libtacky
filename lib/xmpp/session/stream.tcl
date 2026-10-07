@@ -1,6 +1,6 @@
-# stream.tcl - one connection of a session, over one tacky::stream.
+# stream.tcl - one connection of a session, over one tacky::core::stream.
 #
-# The stream core (tacky-core, bound as tacky::stream) resolves,
+# The stream core (tacky-core, bound as tacky::core::stream) resolves,
 # connects, does TLS and turns the connection into elements; this file is
 # what the session does with one dial of it: making the handle and naming
 # where it goes, opening the XML stream with the right header, checking the
@@ -39,22 +39,22 @@ namespace eval ::tacky::xmpp::session::stream {
     variable DYING_MS 3000
 }
 
-# A new tacky::stream for the dial the session has set up (the endpoint in
+# A new tacky::core::stream for the dial the session has set up (the endpoint in
 # `dialled`): its events come to OnStream under this dial's generation.
 proc ::tacky::xmpp::session::stream::Dial {S} {
     set gen [expr {[Get $S generation] + 1}]
     Set $S generation $gen
-    set h [tacky::stream new -command [list ::tacky::xmpp::session::stream::OnStream $S $gen]]
+    set h [tacky::core::stream new -command [list ::tacky::xmpp::session::stream::OnStream $S $gen]]
     Set $S stream $h
     Set $S authenticated 0
     Set $S negstate ""
     Set $S heldtrace ""
-    if {[catch {tacky::stream connect $h [ConnectDict $S]} err]} {
+    if {[catch {tacky::core::stream connect $h [ConnectDict $S]} err]} {
         session::End $S transport "cannot dial: $err"
     }
 }
 
-# What tacky::stream connect is told: where, and how much TLS. A component
+# What tacky::core::stream connect is told: where, and how much TLS. A component
 # speaks XEP-0114 in the clear; -allow-plain lets a server that offers no
 # <starttls/> be spoken to anyway; everything else requires TLS.
 proc ::tacky::xmpp::session::stream::ConnectDict {S} {
@@ -98,8 +98,8 @@ proc ::tacky::xmpp::session::stream::Drop {S polite} {
     Set $S stream ""
     if {$h eq ""} return
     if {$polite} { console::Footer $S out }
-    if {[catch {tacky::stream close $h $polite}]} {
-        catch {tacky::stream destroy $h}
+    if {[catch {tacky::core::stream close $h $polite}]} {
+        catch {tacky::core::stream destroy $h}
         return
     }
     Set $S dying [linsert [Get $S dying] end $h]
@@ -114,14 +114,14 @@ proc ::tacky::xmpp::session::stream::Bury {S h} {
     set i [lsearch -exact $dying $h]
     if {$i < 0} return
     Set $S dying [lreplace $dying $i $i]
-    catch {tacky::stream destroy $h}
+    catch {tacky::core::stream destroy $h}
 }
 
 # Every event of every handle the session made. An event of a dial that is
 # over is dropped, and the handle buried once it is closed.
 proc ::tacky::xmpp::session::stream::OnStream {S gen h kind data} {
     if {![Exists $S]} {
-        catch {tacky::stream destroy $h}
+        catch {tacky::core::stream destroy $h}
         return
     }
     if {$gen != [Get $S generation] || $h ne [Get $S stream]} {
@@ -204,7 +204,7 @@ proc ::tacky::xmpp::session::stream::OnOpen {S link} {
 proc ::tacky::xmpp::session::stream::Open {S} {
     set h [Get $S stream]
     set attrs [Header $S {}]
-    if {[catch {tacky::stream open $h $attrs} err]} {
+    if {[catch {tacky::core::stream open $h $attrs} err]} {
         session::End $S transport "cannot open the stream: $err"
         return
     }

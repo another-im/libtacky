@@ -12,8 +12,8 @@ namespace import ::tcltest::*
 
 package require tacky::https
 
-# The https cases need tackytls and a TLS server (T1's, HTTP-TCL.md §5).
-testConstraint tackytls [expr {![catch {package require tackytls}]}]
+# The https cases need tacky::core with its TLS commands and a TLS server (T1's, HTTP-TCL.md §5).
+testConstraint coreTls [expr {![catch {package require tacky::core}] && [info commands ::tacky::core::tls::import] ne ""}]
 # Loaded above only to learn whether it exists: the lazy-load test below
 # asks a fresh interpreter.
 
@@ -229,11 +229,11 @@ proc run {spec {ms 5000}} {
 proc err {d} { dict get $d error }
 proc status {d} { dict get $d status }
 
-# The symbolic ATCL name an error carried, TCL for any other error, OK for none.
+# The symbolic TACKY name an error carried, TCL for any other error, OK for none.
 proc errname {script} {
     if {[catch [list uplevel 1 $script] msg opts]} {
         set ec [dict get $opts -errorcode]
-        if {[lindex $ec 0] eq "ATCL"} { return [lindex $ec 3] }
+        if {[lindex $ec 0] eq "TACKY"} { return [lindex $ec 3] }
         return TCL
     }
     return OK
@@ -269,15 +269,15 @@ test http-package-is-tcl {tacky::https 0.2 is the Tcl package, the handle API's 
         [expr {[lsort $public] eq [lsort {::tacky::https::open ::tacky::https::start ::tacky::https::cancel ::tacky::https::close ::tacky::https::get ::tacky::https::post ::tacky::https::put}]}]
 } -result {0.2 1 1}
 
-test http-tackytls-is-lazy {the package loads without tackytls and an http transfer never asks for it} -body {
+test http-tackytls-is-lazy {the package loads without tacky::core and an http transfer never asks for it} -body {
     set i [interp create]
     $i eval [list set auto_path $::auto_path]
     $i eval {package require tacky::https}
-    set loaded [$i eval {expr {"tackytls" in [package names] && ![catch {package present tackytls}]}}]
+    set loaded [$i eval {expr {"tacky::core" in [package names] && ![catch {package present tacky::core}]}}]
     interp delete $i
     set port [srv_new [list [list send $::OK2]]]
     set d [run [list url [url $port]]]
-    list $loaded [status $d] [expr {![catch {package present tackytls}] && ![testConstraint tackytls]}]
+    list $loaded [status $d] [expr {![catch {package present tacky::core}] && ![testConstraint coreTls]}]
 } -result {0 200 0}
 
 test http-open-surface {open's arguments, as the C binding took them} -body {
@@ -1314,7 +1314,7 @@ if {[info exists ::env(TLS_TEST_SERVER)] && [file executable $::env(TLS_TEST_SER
 }
 set tlsPort ""
 set tlsCert [file join $::tmp tls-test-server-[pid].pem]
-if {[testConstraint tackytls] && $tlsServerBin ne ""} {
+if {[testConstraint coreTls] && $tlsServerBin ne ""} {
     set tlsPipe [open |[list $tlsServerBin --cert $tlsCert] r+]
     fconfigure $tlsPipe -buffering line
     if {[gets $tlsPipe line] > 0 && [regexp {^port (\d+)$} $line -> tlsPort]} {
@@ -1331,11 +1331,11 @@ test https-trusted-root {https needs the anchor: refused without it, answered wi
     list [status $d1] [expr {[err $d1] ne ""}] [status $d2] [dict get $d2 body] [dict get $d2 url]
 } -match glob -result {0 1 200 {hello over tls} https://localhost:*/hello}
 
-test https-lazy-tackytls {an https request is what loads tackytls} -constraints tlsServer -setup reset -body {
+test https-lazy-tackytls {an https request is what loads tacky::core} -constraints tlsServer -setup reset -body {
     set i [interp create]
     $i eval [list set auto_path $::auto_path]
     $i eval {package require tacky::https}
-    set before [$i eval {catch {package present tackytls}}]
+    set before [$i eval {catch {package present tacky::core}}]
     $i eval [list set url [surl /hello]]
     $i eval [list set ca $::tlsCert]
     $i eval {
@@ -1346,7 +1346,7 @@ test https-lazy-tackytls {an https request is what loads tackytls} -constraints 
         vwait ::d
         after cancel $t
     }
-    set r [list $before [$i eval {dict get $::d status}] [$i eval {catch {package present tackytls}}]]
+    set r [list $before [$i eval {dict get $::d status}] [$i eval {catch {package present tacky::core}}]]
     interp delete $i
     set r
 } -result {1 200 0}
@@ -1425,7 +1425,7 @@ test https-other-failures-carry-no-certificate {a failure that is not a certific
 
 # Without the TLS server: the handshake against a peer that speaks no TLS,
 # and the trust options a tls_overrides list gives the dialled host.
-test https-peer-without-tls-fails-the-handshake {an https peer that closes on the ClientHello, or answers it in plain HTTP, ends the transfer in the handshake's error, with no certificate report} -constraints tackytls -setup reset -body {
+test https-peer-without-tls-fails-the-handshake {an https peer that closes on the ClientHello, or answers it in plain HTTP, ends the transfer in the handshake's error, with no certificate report} -constraints coreTls -setup reset -body {
     set closes [srv_new {none}]
     set plain [srv_new [list [list noread 300]]]
     set d1 [run [list url https://127.0.0.1:$closes/x]]

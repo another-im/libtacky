@@ -1,7 +1,7 @@
 # tackycrypto with tacky-crypto failing where no input makes it fail: no
 # entropy, a key derivation, GCM either way, a digest, an HMAC or a PBKDF2
 # that does not complete. Each command must fail closed -- the error
-# {ATCL tackycrypto 2 CRYPTO} and its words, no bytes -- and work again once
+# {TACKY tackycrypto 2 CRYPTO} and its words, no bytes -- and work again once
 # tacky-crypto does. Runs against the tackycrypto.so deps.mk's
 # test-tackycrypto links with tests/crypto_faults.c, whose wrappers fail
 # while ::env(TACKYCRYPTO_FAULT) names them.
@@ -21,7 +21,7 @@ proc faulted {fns script} {
     unset ::env(TACKYCRYPTO_FAULT)
     return [expr {$rc ? [list [dict get $opts -errorcode] $msg] : {}}]
 }
-set CRYPTO {ATCL tackycrypto 2 CRYPTO}
+set CRYPTO {TACKY tackycrypto 2 CRYPTO}
 
 lassign [tackycrypto::generate_keypair] priv pub
 set key [string repeat k 32]

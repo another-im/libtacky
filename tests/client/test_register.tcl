@@ -4,7 +4,7 @@ package require tacky::driver
 package require tacky::xmpp::client
 
 # Sample registration query with XEP-0004 form, media element, and inline BOB data
-set ::sample_reg_query [::tacky::xml::parse {<query xmlns='jabber:iq:register'>
+set ::sample_reg_query [::tacky::core::xml::parse {<query xmlns='jabber:iq:register'>
  <x xmlns='jabber:x:data'
     type='form'>
   <instructions>Choose a username and password to register with this server
@@ -392,7 +392,7 @@ test reg-submit-legacy-var-not-a-tag \
         drive_to_legacy_form $evil
         $::_mock_conn clear
         tacky register submit -values [list username alice $evil x]
-        set raw [::tacky::xml::write [lindex [$::_mock_conn get_written] 0]]
+        set raw [::tacky::core::xml::write [lindex [$::_mock_conn get_written] 0]]
         list [string match "*<message*" $raw] [string match "*pwned*" $raw] \
             [string match "*<username>alice</username>*" $raw]
     } -result {0 0 1}
@@ -405,7 +405,7 @@ test reg-submit-legacy-known-vars-kept \
         drive_to_legacy_form email
         $::_mock_conn clear
         tacky register submit -values {username alice email a@b.c}
-        set raw [::tacky::xml::write [lindex [$::_mock_conn get_written] 0]]
+        set raw [::tacky::core::xml::write [lindex [$::_mock_conn get_written] 0]]
         list [string match "*<username>alice</username>*" $raw] \
             [string match "*<email>a@b.c</email>*" $raw]
     } -result {1 1}
@@ -777,7 +777,7 @@ test reg-preauth-without-the-feature-goes-without {a server without urn:xmpp:ibr
         tacky register connect -host example.com -preauth tok
         $::_mock_conn inject [make_reg_features]
         set written [$::_mock_conn get_written]
-        set raw [::tacky::xml::write [lindex $written 0]]
+        set raw [::tacky::core::xml::write [lindex $written 0]]
         list [llength $written] [xsearch [lindex $written 0] query -get ns] \
             [string match *preauth* $raw] [string match *tok* $raw]
     } -result {1 jabber:iq:register 0 0}

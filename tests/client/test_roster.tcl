@@ -244,7 +244,7 @@ test roster-accept-invite-ibr-form-carries-the-token {the XEP-0445 ibr=y form of
         set who [tacky roster accept_invite -acc user@example.com \
             -uri "xmpp:romeo@example.com?roster;preauth=Inv%2Bite;ibr=y"]
         set pres [lindex [$_client.conn get_written] 1]
-        set raw [::tacky::xml::write $pres]
+        set raw [::tacky::core::xml::write $pres]
         list $who [xsearch $pres -get @type] [xsearch $pres -get @to] \
             [xsearch $pres preauth -ns urn:xmpp:pars:0 -get @token] [string match *ibr* $raw]
     } -result {romeo@example.com subscribe romeo@example.com Inv+ite 0}

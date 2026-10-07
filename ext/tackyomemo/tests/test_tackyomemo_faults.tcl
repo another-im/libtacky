@@ -25,21 +25,21 @@ proc faulted {spec script} {
 
 puts "-- tacky_omemo_store_new"
 set r [faulted tacky_omemo_store_new=-1 {tacky::ratchet store new}]
-check "no randomness is RANDOM, saying so" {[lindex $r 0] eq {ATCL tackyomemo -1 RANDOM} && [lindex $r 1] eq "::tacky::ratchet::store::new: the operating system gave no random bytes"}
-check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_omemo_store_new=-42 {tacky::ratchet store new}] 0] eq {ATCL tackyomemo -42 OTHER}}
+check "no randomness is RANDOM, saying so" {[lindex $r 0] eq {TACKY tackyomemo -1 RANDOM} && [lindex $r 1] eq "::tacky::ratchet::store::new: the operating system gave no random bytes"}
+check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_omemo_store_new=-42 {tacky::ratchet store new}] 0] eq {TACKY tackyomemo -42 OTHER}}
 set store [tacky::ratchet store new]
 check "unfaulted, a store" {[string match ratchetstore* $store]}
 
 puts "-- tacky_omemo_session_remote_identity"
 set bundle [tacky::ratchet store bundle $store]
 set session [tacky::ratchet session initiate $store -identity [dict get $bundle identity] -signed_prekey [dict get $bundle signed_prekey]]
-check "a NULL the ratchet was handed is NULL" {[lindex [faulted tacky_omemo_session_remote_identity=-5 {tacky::ratchet session remote_identity $session}] 0] eq {ATCL tackyomemo -5 NULL}}
+check "a NULL the ratchet was handed is NULL" {[lindex [faulted tacky_omemo_session_remote_identity=-5 {tacky::ratchet session remote_identity $session}] 0] eq {TACKY tackyomemo -5 NULL}}
 check "unfaulted, the identity" {[tacky::ratchet session remote_identity $session] eq [dict get $bundle identity]}
 
 puts "-- tacky_omemo_payload_seal"
 set r [faulted tacky_omemo_payload_seal=-6 {tacky::ratchet payload seal text}]
-check "a result that does not fit the room asked for is LENGTH" {[lindex $r 0] eq {ATCL tackyomemo -6 LENGTH}}
-check "a panic caught below is STATE" {[lindex [faulted tacky_omemo_payload_seal=-4 {tacky::ratchet payload seal text}] 0] eq {ATCL tackyomemo -4 STATE}}
+check "a result that does not fit the room asked for is LENGTH" {[lindex $r 0] eq {TACKY tackyomemo -6 LENGTH}}
+check "a panic caught below is STATE" {[lindex [faulted tacky_omemo_payload_seal=-4 {tacky::ratchet payload seal text}] 0] eq {TACKY tackyomemo -4 STATE}}
 check "unfaulted, a payload" {[string length [dict get [tacky::ratchet payload seal text] ciphertext]] == 4}
 
 tacky::ratchet session free $session

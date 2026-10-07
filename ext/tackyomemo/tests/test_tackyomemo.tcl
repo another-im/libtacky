@@ -16,7 +16,7 @@ proc check {name cond} {
 }
 proc errname {script} {
     if {[catch [list uplevel 1 $script] msg]} {
-        if {[lindex $::errorCode 0] eq "ATCL"} { return [lindex $::errorCode 3] }
+        if {[lindex $::errorCode 0] eq "TACKY"} { return [lindex $::errorCode 3] }
         return TCL
     }
     return OK
@@ -66,7 +66,7 @@ foreach call {
 } { lappend names [errname [list tacky::ratchet {*}$call]] }
 check "every handle argument refuses a name it does not have: BAD_HANDLE" {[lsort -unique $names] eq {BAD_HANDLE}}
 catch {store identity nope}
-check "errorcode is {ATCL tackyomemo -1 BAD_HANDLE}" {$::errorCode eq {ATCL tackyomemo -1 BAD_HANDLE}}
+check "errorcode is {TACKY tackyomemo -1 BAD_HANDLE}" {$::errorCode eq {TACKY tackyomemo -1 BAD_HANDLE}}
 
 # =============================================================================
 puts "-- the store"
@@ -100,7 +100,7 @@ check "and free twice is BAD_HANDLE" {[errname {store free $again}] eq "BAD_HAND
 check "a record that is not a store is ENCODING" {[errname {store from_bytes \xff\x01}] eq "ENCODING"}
 check "nor is the empty one" {[errname {store from_bytes {}}] eq "ENCODING"}
 catch {store from_bytes {}}
-check "errorcode {ATCL tackyomemo -2 ENCODING}, the command named" {$::errorCode eq {ATCL tackyomemo -2 ENCODING} && [string match "::tacky::ratchet::store::from_bytes: *" [errmsg {store from_bytes {}}]]}
+check "errorcode {TACKY tackyomemo -2 ENCODING}, the command named" {$::errorCode eq {TACKY tackyomemo -2 ENCODING} && [string match "::tacky::ratchet::store::from_bytes: *" [errmsg {store from_bytes {}}]]}
 
 set rotating [store new]
 set before [dict get [store bundle $rotating] signed_prekey]
@@ -164,7 +164,7 @@ check "the material comes out" {[dict get $accepted key_material] eq [dict get $
 check "and names the pre-key it took" {[dict get $accepted used_prekey] == [dict get $prekey id]}
 check "which the store no longer has" {[store to_bytes $bob] ne $bob_before && [dict get $prekey id] ni [lmap p [dict get [store bundle $bob] prekeys] {dict get $p id}]}
 check "a second accept of it is STATE: the pre-key is gone" {[errname {session accept $bob [dict get $wrapped bytes]}] eq "STATE"}
-check "errorcode {ATCL tackyomemo -4 STATE}" {$::errorCode eq {ATCL tackyomemo -4 STATE}}
+check "errorcode {TACKY tackyomemo -4 STATE}" {$::errorCode eq {TACKY tackyomemo -4 STATE}}
 check "refill makes the one" {[store refill_prekeys $bob] == 1}
 check "Bob's session knows Alice" {[session remote_identity $b_] eq $ika}
 check "open: the text" {[payload open [dict get $accepted key_material] [dict get $sealed iv] [dict get $sealed ciphertext]] eq $text}
@@ -175,7 +175,7 @@ check "unanswered, Alice still sends pre-key messages" {[dict get $second prekey
 set kept [session to_bytes $b_]
 check "a pre-key message read as a plain one is ENCODING" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] 0}] eq "ENCODING"}
 check "a changed one is CRYPTO" {[errname {session decrypt_key $b_ $bob [flip [dict get $second bytes]] true}] eq "CRYPTO"}
-check "errorcode {ATCL tackyomemo -3 CRYPTO}" {$::errorCode eq {ATCL tackyomemo -3 CRYPTO}}
+check "errorcode {TACKY tackyomemo -3 CRYPTO}" {$::errorCode eq {TACKY tackyomemo -3 CRYPTO}}
 check "and a refused message changes nothing" {[session to_bytes $b_] eq $kept}
 check "PREKEY must be a boolean" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] maybe}] eq "TCL"}
 set got [session decrypt_key $b_ $bob [dict get $second bytes] yes]

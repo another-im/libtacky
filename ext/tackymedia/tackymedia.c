@@ -75,7 +75,7 @@
  * descriptor is polled from a timer instead.
  *
  * A refusal (a negative TACKY_MEDIA_E_*) is a Tcl error with -errorcode
- * {ATCL tackymedia::rtc <code> <NAME>}, NAME the code without its prefix
+ * {TACKY tackymedia::rtc <code> <NAME>}, NAME the code without its prefix
  * (INVALID, CLOSED, UNSUPPORTED, NOMEM, EXISTS, STATE, VERSION, FAILURE), or
  * LOAD for a library that would not load. What goes wrong after a call was
  * accepted is an `error` event, as the header says.
@@ -1480,7 +1480,7 @@ Tackymedia_Init(Tcl_Interp *interp)
     };
     char name[64];
     size_t i;
-    ATCL_INIT_STUBS(interp, "9.0");
+    TACKY_INIT_STUBS(interp, "9.0");
     Tcl_CreateNamespace(interp, NS "", NULL, NULL);
     for (i = 0; i < sizeof cmds / sizeof cmds[0]; i++) {
         snprintf(name, sizeof name, NS "%s", cmds[i].name);

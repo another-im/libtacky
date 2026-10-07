@@ -547,14 +547,14 @@ test push-decrypt-envelope-refuses-another-label \
     } -result {1 tackycrypto}
 
 test push-decrypt-envelope-refuses-a-summary-that-is-no-json-object \
-    {a plaintext that opens but is no JSON object with a kind is {ATCL push SUMMARY}} \
+    {a plaintext that opens but is no JSON object with a kind is {TACKY push SUMMARY}} \
     {*}$push_common \
     -body {
         lmap plain {{<x xmlns='jabber:x:data'/>} {[1,2]} {{"v":2}}} {
             catch {c push decryptEnvelope [sealed_summary $plain]}
             lrange $::errorCode 0 2
         }
-    } -result {{ATCL push SUMMARY} {ATCL push SUMMARY} {ATCL push SUMMARY}}
+    } -result {{TACKY push SUMMARY} {TACKY push SUMMARY} {TACKY push SUMMARY}}
 
 test push-decrypt-envelope-propagates-tackycrypto-errors \
     {a garbage envelope surfaces tackycrypto's own error, not a generic one} \

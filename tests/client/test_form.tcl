@@ -4,7 +4,7 @@ namespace import ::tcltest::*
 package require tacky::driver
 package require tacky::xmpp::client
 
-set ::form_x [::tacky::xml::parse {<x xmlns='jabber:x:data' type='form'>
+set ::form_x [::tacky::core::xml::parse {<x xmlns='jabber:x:data' type='form'>
  <title>Room config</title>
  <instructions>Configure</instructions>
  <field var='FORM_TYPE' type='hidden'><value>urn:example</value></field>
@@ -130,7 +130,7 @@ test form-mediamap {mediaMap returns a cid->var lookup} -body {
 
 # -- result tables, desc, and media that is not ours ------------------------
 
-set ::result_x [::tacky::xml::parse {<x xmlns='jabber:x:data' type='result'>
+set ::result_x [::tacky::core::xml::parse {<x xmlns='jabber:x:data' type='result'>
  <reported>
   <field var='jid' type='jid-single' label='Jabber ID'/>
   <field var='fn' label='Full Name'/>
@@ -145,7 +145,7 @@ set ::result_x [::tacky::xml::parse {<x xmlns='jabber:x:data' type='result'>
  </item>
 </x>}]
 
-set ::media_x [::tacky::xml::parse {<x xmlns='jabber:x:data' type='form'>
+set ::media_x [::tacky::core::xml::parse {<x xmlns='jabber:x:data' type='form'>
  <field var='ocr' type='text-single' label='Captcha'>
   <desc>Type the letters you see</desc>
   <media xmlns='urn:xmpp:media-element'>
@@ -211,7 +211,7 @@ test form-serialize-result-writes-the-table {serialize of a result form writes i
 
 # -- what never goes up, and what is checked first (XEP-0004 3.1-3.3) -------
 
-set ::form_loose [::tacky::xml::parse {<x xmlns='jabber:x:data' type='form'>
+set ::form_loose [::tacky::core::xml::parse {<x xmlns='jabber:x:data' type='form'>
  <instructions>First line</instructions>
  <instructions>Second line</instructions>
  <field type='fixed'><value>Just prose</value></field>
@@ -254,7 +254,7 @@ test form-validate-names-what-is-missing {validate names an empty required field
 
 # XEP-0221's size and an https rendering beside the cid (the audit of
 # 2026-09-30): kept for the host, never fetched here.
-set ::media_sized [::tacky::xml::parse {<x xmlns='jabber:x:data' type='form'>
+set ::media_sized [::tacky::core::xml::parse {<x xmlns='jabber:x:data' type='form'>
  <field var='ocr' type='text-single' label='Captcha'>
   <media xmlns='urn:xmpp:media-element' width='290' height='80'>
    <uri type='image/jpeg'>https://captcha.example.org/ocr.jpg</uri>
@@ -277,7 +277,7 @@ test form-parse-media-size-and-https-uri {the <media>'s width and height and its
 
 # -- offer: the form as an entity offers it (XEP-0050's use) ----------------
 
-set ::offer_x [::tacky::xml::parse {<x xmlns='jabber:x:data' type='form'>
+set ::offer_x [::tacky::core::xml::parse {<x xmlns='jabber:x:data' type='form'>
  <title>Room config</title>
  <instructions>Line one</instructions>
  <instructions>Line two</instructions>

@@ -13,7 +13,7 @@
  * json_in, &json_out). Typing (dicts in and out, base64 for bytes) lives in
  * lib/keyring/keyring.tcl, so this file never changes when the
  * keyring grows a method. Errors from the Rust side surface as Tcl errors
- * with -errorcode {ATCL tackykeyring <code> <NAME>}, NAME the
+ * with -errorcode {TACKY tackykeyring <code> <NAME>}, NAME the
  * TACKY_KEYRING_E_* constant without its prefix -- ARG, IO, WRONG_SECRET,
  * TAMPERED, PANIC, and OTHER for a code this file does not know -- so
  * scripts can do
@@ -395,7 +395,7 @@ UnlockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 TACKYKEYRING_EXPORT int
 Tackykeyring_Init(Tcl_Interp *interp)
 {
-    ATCL_INIT_STUBS(interp, "9.0");
+    TACKY_INIT_STUBS(interp, "9.0");
     Tcl_CreateObjCommand2(interp, "::tackykeyring::call",           CallCmd,          NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackykeyring::lock_profile",   LockProfileCmd,   NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackykeyring::unlock_profile", UnlockProfileCmd, NULL, NULL);

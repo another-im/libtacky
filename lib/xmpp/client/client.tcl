@@ -28,9 +28,9 @@ source [file join [file dirname [info script]] redact.tcl]
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
 # layer, which requires the extension.
 package require tacky::keyring
-# The XML a stanza carries (tacky::xml::parse/write): message, omemo, push and
+# The XML a stanza carries (tacky::core::xml::parse/write): message, omemo, push and
 # jlog use it, so it is loaded once here.
-package require tackyxml
+package require tacky::core
 
 # Pull the condition and optional human text out of a response stanza's
 # <error> child. Returns {condition <c> text <t>}: condition is "unknown" when
@@ -238,7 +238,7 @@ proc taco_call {taco module method args} {
 }
 
 # The XMPP session (lib/xmpp/session/: the seam tacky::xmpp::session, over the
-# stream core's tacky::stream) before the modules, whose conn talks to it.
+# stream core's tacky::core::stream) before the modules, whose conn talks to it.
 # Its own package now (session_pkg.tcl), so a host with no taco can load it
 # alone.
 package require tacky::xmpp::session
@@ -357,7 +357,7 @@ snit::type taco_type {
     option -client-uri -readonly yes -default ""
     # Who moves the bytes of an HTTP transfer (TRANSFER.md §1, §8, §9):
     # `builtin`, the default since 2026-09-27, Tacky itself (tacky::https::*,
-    # lib/https in Tcl, over tacky::tls: the rustls and the trust of the
+    # lib/https in Tcl, over tacky::core::tls: the rustls and the trust of the
     # XMPP connection); `host`,
     # the embedding program, over `file <Transfer>` and the transfer_progress
     # / transfer_done notifies (kept for a host that insists on its own

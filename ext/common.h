@@ -5,12 +5,12 @@
  *
  *  1. Stubs, not direct linking. Every extension is compiled with
  *     -DUSE_TCL_STUBS against libtclstub9.1.a, so one binary loads into any
- *     Tcl 9 interpreter. ATCL_INIT_STUBS does the boilerplate.
+ *     Tcl 9 interpreter. TACKY_INIT_STUBS does the boilerplate.
  *  2. Bytes, not strings. Anything binary crosses as a Tcl byte array
  *     (Tcl_GetBytesFromObj / Tcl_NewByteArrayObj). Never Tcl_GetString on
  *     ciphertext, keys or serialized state.
  *  3. Errors are Tcl errors. A failing C call sets the interp result to a
- *     message and an -errorcode of the form {ATCL <pkg> <code> <name>}, and
+ *     message and an -errorcode of the form {TACKY <pkg> <code> <name>}, and
  *     returns TCL_ERROR. Nothing here ever aborts the process.
  *
  * Header-only on purpose: the extensions are separate shared objects (or
@@ -29,13 +29,13 @@ typedef int Tcl_Size;
 #endif
 
 /* Init boilerplate. Use as the first statement of <Pkg>_Init. */
-#define ATCL_INIT_STUBS(interp, minver)                                       \
+#define TACKY_INIT_STUBS(interp, minver)                                       \
     do {                                                                      \
         if (Tcl_InitStubs((interp), (minver), 0) == NULL) return TCL_ERROR;   \
     } while (0)
 
 /*
- * Raise a Tcl error with message `msg` and errorcode {ATCL pkg code name}.
+ * Raise a Tcl error with message `msg` and errorcode {TACKY pkg code name}.
  * `name` is a stable symbolic name for the code so scripts can match on it
  * without knowing the integer. Always returns TCL_ERROR so callers can write
  * `return atcl_error(...)`.
@@ -45,7 +45,7 @@ atcl_error(Tcl_Interp *interp, const char *pkg, int code, const char *name,
            const char *msg)
 {
     Tcl_Obj *ec = Tcl_NewListObj(0, NULL);
-    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("ATCL", -1));
+    Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj("TACKY", -1));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj(pkg, -1));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewIntObj(code));
     Tcl_ListObjAppendElement(NULL, ec, Tcl_NewStringObj(name, -1));

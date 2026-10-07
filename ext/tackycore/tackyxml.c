@@ -1,13 +1,13 @@
 /*
- * tackyxml.c - the `tackyxml` package of the tackycore extension: the XML
- * fragments of tacky-core (tacky_xml_*, tacky_stream.h).
+ * tackyxml.c - the XML commands of the `tacky::core` package (the tackycore
+ * extension): the fragments of tacky-core (tacky_xml_*, tacky_stream.h).
  *
- *   tacky::xml::parse TEXT     -> node   XML a stanza carries (an OMEMO SCE
+ *   tacky::core::xml::parse TEXT     -> node   XML a stanza carries (an OMEMO SCE
  *                                        envelope, a bookmark's extension
  *                                        blob, a decrypted push payload),
  *                                        parsed under the stream reader's
  *                                        bounds
- *   tacky::xml::write NODE     -> text   the other way
+ *   tacky::core::xml::write NODE     -> text   the other way
  *
  * A node is the {tag ns attrs children body tail} dict lib/xmpp's node.tcl
  * defines; it crosses as the element view, read and built by view.c, with
@@ -16,14 +16,16 @@
  * the `axs` extension, whose other half became tacky::https (tackyhttp
  * until 2026-10-07; the same day as this split, Tcl in lib/https).
  *
- * Errors raise with -errorcode {ATCL tackyxml <code> <NAME>}: ARG (1) for
+ * Errors raise with -errorcode {TACKY tacky::core <code> <NAME>}: ARG (1) for
  * XML or a node the core refuses, PANIC (4), OTHER for a code this file
  * does not know -- the codes these calls had before 2026-10-07, kept for
  * the scripts that match them. A node that is not one (no tag, attrs not a dict, children
  * not a list, deeper than view.h's guard) is Tcl's error, as it always was.
  *
- * Its own extension until 2026-10-07; now one of the three packages
- * Tackycore_Init provides (tackycore.c).
+ * Its own extension until 2026-10-07, then the package `tackyxml` beside
+ * `tackycore` from the same Init, with the commands ::tacky::xml::* and the
+ * errorcode {ATCL tackyxml ...}, until the rename later that day; now part
+ * of the one package `tacky::core` Tackycore_Init provides (tackycore.c).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -34,8 +36,7 @@
 #include "tackycore.h"
 #include "view.h"
 
-#define PKG "tackyxml"
-#define PKG_VERSION "0.1"
+#define PKG "tacky::core"
 
 static int
 xml_fail(Tcl_Interp *interp, int rc)
@@ -50,7 +51,7 @@ xml_fail(Tcl_Interp *interp, int rc)
     }
 }
 
-/* tacky::xml::parse TEXT -> node */
+/* tacky::core::xml::parse TEXT -> node */
 static int
 XmlParseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -70,7 +71,7 @@ XmlParseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* tacky::xml::write NODE -> text */
+/* tacky::core::xml::write NODE -> text */
 static int
 XmlWriteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -92,7 +93,7 @@ XmlWriteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 int
 tackyxml_init(Tcl_Interp *interp)
 {
-    Tcl_CreateObjCommand2(interp, "::tacky::xml::parse", XmlParseCmd, NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tacky::xml::write", XmlWriteCmd, NULL, NULL);
-    return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::xml::parse", XmlParseCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::xml::write", XmlWriteCmd, NULL, NULL);
+    return TCL_OK;
 }

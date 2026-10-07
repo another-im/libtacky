@@ -66,14 +66,14 @@ whose `-domain` is its own, is pinged only when it is set, the ping carries
 | file | holds |
 |---|---|
 | session.tcl | `::tacky::xmpp::session`: the public commands above; per-handle state (`disconnected connecting authenticating binding connected waiting suspended offline`, Rust's eight); the pending send queue; Ready; the end of a connection split into transport and auth outcomes; `status`; the `link` dict; event emission in the order the hosts rely on (a credential event before `disconnected`, `conn_error` before `waiting`) |
-| stream.tcl | one dial over `tacky::stream`: the generation guard (a dying handle's events are ignored), the header and its checks (R21), the restart after `<success/>`, dispatch of inbound elements by phase, `<stream:error/>` with `see-other-host` and `see-other-uri` (R19), the component handshake (R22), bare mode |
+| stream.tcl | one dial over `tacky::core::stream`: the generation guard (a dying handle's events are ignored), the header and its checks (R21), the restart after `<success/>`, dispatch of inbound elements by phase, `<stream:error/>` with `see-other-host` and `see-other-uri` (R19), the component handshake (R22), bare mode |
 | sasl.tcl | RFC 6120 SASL and XEP-0388 SASL2: mechanism policy (R2), XEP-0440 types, XEP-0474 (R4), PLAIN only under TLS, the exception rule (R3), OAUTHBEARER and X-OAUTH2 with discovery (R8), XEP-0480 tasks (R9), `<user-agent/>`, the one-round-trip `<authenticate/>` carrying Bind 2 and the SM request (R1) |
 | scram.tcl | SCRAM-SHA-1 and SCRAM-SHA-256 with -PLUS (R5): pure procedures over tackycrypto |
 | fast.tcl | XEP-0484: HT-SHA-256-{EXPR,ENDP,NONE} proofs (R6), which token to ask for, the stored and issued lifecycle (R7) |
 | bind.tcl | RFC 6120 bind and the Bind 2 request (tag, inline `<enable/>`, carbons, `<inactive/>`), the bound-JID check and `<conflict/>` (R10), the inline features and their provisional status (R16) |
 | sm.tcl | XEP-0198: counters, the unacked queue with op ids, `handled`, `durable` and `base_h` (R11), `<r/>` coalescing (R12), the window (R13), resume and replay (R14), h sanity (R15) |
 | csi.tcl | XEP-0352: the active word, said inline, after Ready, again on resume, held while features are provisional (R16) |
-| liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the clock-jump detector over `tacky::stream now`, redial at once, `network_changed`, `online` (R17, R18) |
+| liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the clock-jump detector over `tacky::core::stream now`, redial at once, `network_changed`, `online` (R17, R18) |
 | console.tcl | redaction on nodes, the 64 KiB cut, the ring by count and bytes (R23); nothing is kept or emitted while off; no credential ever in a log (R24) |
 
 The directory is the package `tacky::xmpp::session` (session_pkg.tcl sources
@@ -90,9 +90,9 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
 
     config      the configure dict (-domain, -username, -password, -resource,
                 -device-name, -fast-token ..., as settings.rs names them)
-    stream      the live tacky::stream handle, "" when none
+    stream      the live tacky::core::stream handle, "" when none
     generation  the dial's generation; an event for another is dropped
-    link        [tacky::stream info]: transport host port tls_version cipher
+    link        [tacky::core::stream info]: transport host port tls_version cipher
                 encrypted exception pinned certificate ...
     phase       "" (before OPEN) | header | features | handshake | sasl | bind | sm | ready
     features    the current <stream:features/> node, or the Bind 2 inline list
@@ -102,7 +102,7 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
     sm          sm.tcl's dict (id, durable_h, handled_h, base_h, delivered_h, unacked,
                 sent_h across dials; enabled, received, outbound, resume flags per dial)
     fast        fast.tcl's dict (stored token, issued token, mechanism, expiry, count)
-    liveness    liveness.tcl's dict (deadlines against [tacky::stream now], attempt, srtt)
+    liveness    liveness.tcl's dict (deadlines against [tacky::core::stream now], attempt, srtt)
     console     console.tcl's dict (on, ring, count, bytes)
     inline      what Bind 2 enabled inside the authentication, a list of namespaces
                 (bind.tcl sets it; {} on the RFC 6120 path, on a resume, before Ready)
@@ -134,9 +134,9 @@ may assume them):
                                                the next step, the right events go out
                   Ready S RESUMED              bound or resumed: features/inline known,
                                                the host gets {type ready ...}
-    stream.tcl    Dial S                       a new tacky::stream from `config`; events
+    stream.tcl    Dial S                       a new tacky::core::stream from `config`; events
                                                arrive at OnStream S GEN H KIND DATA
-                  Restart S                    tacky::stream open after <success/>
+                  Restart S                    tacky::core::stream open after <success/>
                   Phase S PHASE                set `phase`; dispatch follows it
                   Header S ATTRS               the header node to open with (component and
                                                bare modes included)
@@ -225,7 +225,7 @@ may assume them):
     liveness.tcl  Dialling S RESUMING; Connected S; Ready S; Inbound S;
                   Ended S transport|auth -> auth | {offline HEDGE} | {redial DELAY ATONCE ATTEMPT} | stop
                   NetworkChanged S -> 0|1; Online S 0|1 -> 0|1; Active S 0|1; Stop S
-                  Settle S (after every command and event); Now -> ms ([tacky::stream now]);
+                  Settle S (after every command and event); Now -> ms ([tacky::core::stream now]);
                   constants R17 as `variable`s
     console.tcl   On S 0|1 -> backlog; Ring S COUNT BYTES; Backlog S; Record S in|out NODE BYTES
 
@@ -235,7 +235,7 @@ error the session writes itself is XEP-0198's handled-count-too-high, and the
 end that follows it is polite, so the error and the footer reach the server.
 No file reads another file's dict key except through the calls above.
 
-## What the session asks of `tacky::stream` besides (session.tcl, stream.tcl)
+## What the session asks of `tacky::core::stream` besides (session.tcl, stream.tcl)
 
 tests/client/mock_stream.tcl speaks the binding as the next section gives it.
 Two things the session relies on that the section leaves open:
@@ -247,11 +247,11 @@ Two things the session relies on that the section leaves open:
       (tls prefer and a server that offered no <starttls/>: the HEADER and the
       features ELEMENT it read in the clear follow), and the session then does
       not call `open` for that dial; without it the session answers `open`
-      with `tacky::stream open H ATTRS` (to, from, version, xmlns)
+      with `tacky::core::stream open H ATTRS` (to, from, version, xmlns)
 
-## What `tacky::stream` delivers (the binding, ext/tackycore)
+## What `tacky::core::stream` delivers (the binding, ext/tackycore)
 
-`tacky::stream new -command PREFIX` calls `{*}PREFIX H KIND DATA`, KIND and DATA:
+`tacky::core::stream new -command PREFIX` calls `{*}PREFIX H KIND DATA`, KIND and DATA:
 
     open     link dict {transport host port endpoint_source direct_tls encrypted
              tls_version cipher exception pinned opened certificate}
@@ -267,6 +267,6 @@ Two things the session relies on that the section leaves open:
 `open H ATTRS` takes the header's attribute dict alone (the binding makes the tag
 `stream` in the streams namespace); `send H NODE` returns the wire byte count;
 `close H ?polite?` defaults to polite 1; `binding H TYPE` raises
-`{ATCL tackycore -5 UNAVAILABLE}` when the link is not bindable; `connect H DICT`'s
+`{TACKY tacky::core -5 UNAVAILABLE}` when the link is not bindable; `connect H DICT`'s
 `overrides` is a list of dicts {host H sha256 HEX ignore_until N}, the entries
 lib/xmpp/client keeps for -tls-overrides (`sha256_hex` is accepted as an alias).
