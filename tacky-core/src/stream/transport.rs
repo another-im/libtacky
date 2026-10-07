@@ -384,17 +384,40 @@ fn dial_bounded(
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
     let deadline = std::time::Instant::now() + step;
-    let addrs = resolve(host, port, step, trace)?;
+    let addrs = resolve(host, port, step, stop, trace)?;
     let left = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
     try_each(host, port, &addrs, left, stop, trace)
+}
+
+/// [`dial_bounded`] for the HTTP client (`crate::http`): the stream's own
+/// resolve-and-connect, RFC 8305's staggered attempts within `step`,
+/// given up on as soon as `stop` says so (a cancelled request, a handle
+/// destroyed). One connection per request, so the client trusts the same
+/// resolver and the same dial as the XMPP connection.
+pub(crate) fn dial(
+    host: &str,
+    port: u16,
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    dial_bounded(host, port, step, stop, trace)
 }
 
 /// The addresses of `host`, the families interleaved (RFC 8305 §4: the
 /// first address's family first, then the other, and so on), within
 /// `within`: getaddrinfo blocks for as long as the system's resolver
 /// likes, so it runs on a thread of its own and is given up on (left to
-/// finish by itself) at the bound. An address literal needs no thread.
-fn resolve(host: &str, port: u16, within: Duration, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
+/// finish by itself) at the bound, or as soon as `stop` says so (asked
+/// every 50 ms: a cancelled HTTP request is not held for a resolver's
+/// timeout). An address literal needs no thread.
+fn resolve(
+    host: &str,
+    port: u16,
+    within: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<Vec<std::net::SocketAddr>, Error> {
     let found = if host.parse::<std::net::IpAddr>().is_ok() {
         (host, port).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
     } else {
@@ -406,13 +429,24 @@ fn resolve(host: &str, port: u16, within: Duration, trace: &dyn Fn(String)) -> R
                 let _ = tx.send((name.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>));
             })
             .map_err(|e| Error::io(format!("resolving {host}: {e}")))?;
-        match rx.recv_timeout(within) {
-            Ok(r) => r,
-            Err(_) => {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            if stop() {
+                return Err(Error::io(format!("resolving {host}: given up")));
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
                 return Err(Error::Io(Kind::TimedOut, format!(
                     "resolving {host}: no answer within {}s",
                     within.as_secs_f32()
                 )));
+            }
+            match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+                Ok(r) => break r,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(Error::Io(Kind::Resolve, format!("resolving {host}: the resolver thread ended")));
+                }
             }
         }
     };
@@ -580,7 +614,7 @@ pub fn discover_websocket_at(
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
     let trust = trust.for_host_meta();
-    let addrs = resolve(host, port, HOST_META_TIMEOUT, trace)?;
+    let addrs = resolve(host, port, HOST_META_TIMEOUT, &|| false, trace)?;
     let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;

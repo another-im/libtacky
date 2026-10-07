@@ -6,7 +6,7 @@
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Two subsystems here, beside the two of tacky_core.h:
+ * Three subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, as one
@@ -18,15 +18,24 @@
  *            and codes: the module docs of src/ffi/tls.rs. Its trust
  *            overrides and info are structs of tacky_core.h.
  *
+ *   tacky_net_*  net: one TCP connect per handle by the stream core's
+ *            resolve and RFC 8305 dial, on a thread of its own, within
+ *            one timeout; its one event (DONE) polled as a stream's are,
+ *            behind the same wake (tacky_stream_wake_fn); the connected
+ *            socket, non-blocking, the host's once polled. Not in the
+ *            browser build. Life and codes: the module docs of
+ *            src/ffi/net.rs.
+ *
  * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
  * declared in tacky_core.h, written by hand and included below.
  *
- * Conventions, for the two subsystems here (tacky_core.h states its own,
+ * Conventions, for the three subsystems here (tacky_core.h states its own,
  * which agree):
- *   - A call that can fail returns an int code, 0 on success: TACKY_TLS_*
- *     and TACKY_KEYRING_* are positive, tacky_core.h's negative. On a
+ *   - A call that can fail returns an int code, 0 on success: TACKY_TLS_*,
+ *     TACKY_NET_* and TACKY_KEYRING_* are positive, tacky_core.h's
+ *     negative. On a
  *     failure tacky_keyring_last_error() (or tacky_tls_last_error(),
- *     tacky_stream_last_error(): one slot) holds a NUL-terminated message
+ *     tacky_net_last_error(), tacky_stream_last_error(): one slot) holds a NUL-terminated message
  *     for the calling thread, valid until the next failing call on it.
  *     The destroys and frees return nothing; tacky_tls_state answers bits.
  *   - What the library hands out is freed exactly once by its own call:
@@ -35,12 +44,14 @@
  *     no length.
  *   - Strings are UTF-8. The keyring's method and JSON, both ways, are
  *     NUL-terminated; tacky_tls_* names its server with a NUL-terminated
- *     string and moves bytes with a length.
+ *     string and moves bytes with a length; tacky_net_* takes its host as
+ *     a tacky_str_t.
  *   - Threads. The keyring has no handle and no state between calls: any
  *     thread may call it, and calls naming one keyring file serialise
  *     inside it. A TackyTls (tacky_tls_*) is not synchronised: one thread
  *     at a time, the caller serialising, and its destroy overlapping no
- *     other call on it. A tacky_stream_t is not synchronised either, and
+ *     other call on it. A tacky_stream_t and a tacky_net_connect_t are not
+ *     synchronised either, and
  *     stricter: one host thread for the handle's whole life (its wake alone
  *     runs elsewhere), as tacky_core.h says; the tacky_xml_* calls may be
  *     made from any thread. Handles are opaque and destroyed exactly once.
@@ -91,6 +102,62 @@
  [`tacky_keyring_last_error`]. See the crate docs, "Panics".
  */
 #define TACKY_KEYRING_E_PANIC 5
+
+/*
+ Success.
+ */
+#define TACKY_NET_OK 0
+
+/*
+ Bad argument: a NULL, a host that is empty or not UTF-8, port 0.
+ */
+#define TACKY_NET_E_ARG 1
+
+/*
+ Not in this state (reserved).
+ */
+#define TACKY_NET_E_STATE 2
+
+/*
+ The connect's thread could not be started.
+ */
+#define TACKY_NET_E_IO 3
+
+/*
+ A Rust panic below the ABI, caught at the boundary; the message is in
+ [`tacky_net_last_error`]. See the crate docs, "Panics".
+ */
+#define TACKY_NET_E_PANIC 4
+
+/*
+ [`tacky_net_event_t`] `kind` of a success.
+ */
+#define TACKY_NET_K_NONE 0
+
+/*
+ The name did not resolve, or to no address.
+ */
+#define TACKY_NET_K_RESOLVE 1
+
+/*
+ Every address refused the connection.
+ */
+#define TACKY_NET_K_REFUSED 2
+
+/*
+ The timeout passed, resolving or connecting.
+ */
+#define TACKY_NET_K_TIMEOUT 3
+
+/*
+ Anything else on the way.
+ */
+#define TACKY_NET_K_IO 4
+
+/*
+ [`tacky_net_connect_cancel`] (or destroy) came first.
+ */
+#define TACKY_NET_K_CANCELLED 5
 
 /*
  Success.
@@ -165,6 +232,46 @@
  */
 typedef struct TackyTls TackyTls;
 
+/*
+ `tacky_net_connect_t`: one connect, opaque to the host.
+ */
+typedef struct tacky_net_connect_t tacky_net_connect_t;
+
+/*
+ A connect's one event, filled by [`tacky_net_connect_poll`].
+ */
+typedef struct {
+  /*
+   1: this is DONE; 0: nothing yet (or DONE was polled already).
+   */
+  int done;
+  /*
+   1: connected, `fd` the socket; 0: failed, `kind` and `error` why.
+   */
+  int ok;
+  /*
+   The connected socket, the host's from now on (a `SOCKET` on
+   Windows); -1 when not `ok`.
+   */
+  int64_t fd;
+  /*
+   The address reached, as text ("127.0.0.1", "::1").
+   */
+  tacky_str_t peer;
+  /*
+   The port reached.
+   */
+  uint16_t port;
+  /*
+   `TACKY_NET_K_*`; `TACKY_NET_K_NONE` when `ok`.
+   */
+  int kind;
+  /*
+   The reason in words; "" when `ok`.
+   */
+  tacky_str_t error;
+} tacky_net_event_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -203,6 +310,73 @@ void tacky_keyring_free(char *p);
  slot as `tacky_stream_last_error` and `tacky_tls_last_error`.
  */
 const char *tacky_keyring_last_error(void);
+
+/*
+ Start connecting to `host` (a name or a literal address; an IPv6 one with
+ or without brackets) on `port`, resolving and connecting within
+ `timeout_ms` together (0: 30 s). Returns the handle, whose DONE follows
+ (never from inside this call); NULL for an empty or non-UTF-8 host, port
+ 0, or a thread that cannot start, with the reason in
+ [`tacky_net_last_error`]. `wake` may be NULL for a host that polls on
+ its own schedule.
+
+ # Safety
+
+ `host` readable during the call; `wake`, when not NULL, callable with
+ `ud` from another thread until [`tacky_net_connect_destroy`] returns.
+ */
+tacky_net_connect_t *tacky_net_connect_new(tacky_str_t host,
+                                           uint16_t port,
+                                           uint32_t timeout_ms,
+                                           tacky_stream_wake_fn wake,
+                                           void *ud);
+
+/*
+ DONE into `*ev` when it is there (`done` 1), else `done` 0 (module docs).
+
+ # Safety
+
+ `h` a live handle; `ev` writable.
+ */
+int tacky_net_connect_poll(tacky_net_connect_t *h, tacky_net_event_t *ev);
+
+/*
+ End the connect: its DONE says `cancelled` unless DONE was polled
+ already, when this is nothing.
+
+ # Safety
+
+ `h` a live handle.
+ */
+int tacky_net_connect_cancel(tacky_net_connect_t *h);
+
+/*
+ Drop the last DONE's strings now rather than at the next poll. NULL is
+ ignored.
+
+ # Safety
+
+ `h` NULL or a live handle.
+ */
+void tacky_net_connect_release(tacky_net_connect_t *h);
+
+/*
+ Cancel a connect in flight and free the handle; NULL is ignored. The
+ wake never runs once this returns; a socket connected and not polled is
+ closed; one already polled is the host's and left alone.
+
+ # Safety
+
+ `h` NULL or a live handle, not used again.
+ */
+void tacky_net_connect_destroy(tacky_net_connect_t *h);
+
+/*
+ The message of the last failure on the calling thread, NUL-terminated;
+ "" when there has been none. The library's one slot (the same as
+ `tacky_stream_last_error`'s).
+ */
+const char *tacky_net_last_error(void);
 
 /*
  A new client connection for `server_name` (a DNS name, verified against

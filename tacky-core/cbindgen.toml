@@ -25,7 +25,7 @@ header = """/*
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Two subsystems here, beside the two of tacky_core.h:
+ * Three subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, as one
@@ -37,15 +37,24 @@ header = """/*
  *            and codes: the module docs of src/ffi/tls.rs. Its trust
  *            overrides and info are structs of tacky_core.h.
  *
+ *   tacky_net_*  net: one TCP connect per handle by the stream core's
+ *            resolve and RFC 8305 dial, on a thread of its own, within
+ *            one timeout; its one event (DONE) polled as a stream's are,
+ *            behind the same wake (tacky_stream_wake_fn); the connected
+ *            socket, non-blocking, the host's once polled. Not in the
+ *            browser build. Life and codes: the module docs of
+ *            src/ffi/net.rs.
+ *
  * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
  * declared in tacky_core.h, written by hand and included below.
  *
- * Conventions, for the two subsystems here (tacky_core.h states its own,
+ * Conventions, for the three subsystems here (tacky_core.h states its own,
  * which agree):
- *   - A call that can fail returns an int code, 0 on success: TACKY_TLS_*
- *     and TACKY_KEYRING_* are positive, tacky_core.h's negative. On a
+ *   - A call that can fail returns an int code, 0 on success: TACKY_TLS_*,
+ *     TACKY_NET_* and TACKY_KEYRING_* are positive, tacky_core.h's
+ *     negative. On a
  *     failure tacky_keyring_last_error() (or tacky_tls_last_error(),
- *     tacky_stream_last_error(): one slot) holds a NUL-terminated message
+ *     tacky_net_last_error(), tacky_stream_last_error(): one slot) holds a NUL-terminated message
  *     for the calling thread, valid until the next failing call on it.
  *     The destroys and frees return nothing; tacky_tls_state answers bits.
  *   - What the library hands out is freed exactly once by its own call:
@@ -54,12 +63,14 @@ header = """/*
  *     no length.
  *   - Strings are UTF-8. The keyring's method and JSON, both ways, are
  *     NUL-terminated; tacky_tls_* names its server with a NUL-terminated
- *     string and moves bytes with a length.
+ *     string and moves bytes with a length; tacky_net_* takes its host as
+ *     a tacky_str_t.
  *   - Threads. The keyring has no handle and no state between calls: any
  *     thread may call it, and calls naming one keyring file serialise
  *     inside it. A TackyTls (tacky_tls_*) is not synchronised: one thread
  *     at a time, the caller serialising, and its destroy overlapping no
- *     other call on it. A tacky_stream_t is not synchronised either, and
+ *     other call on it. A tacky_stream_t and a tacky_net_connect_t are not
+ *     synchronised either, and
  *     stricter: one host thread for the handle's whole life (its wake alone
  *     runs elsewhere), as tacky_core.h says; the tacky_xml_* calls may be
  *     made from any thread. Handles are opaque and destroyed exactly once.

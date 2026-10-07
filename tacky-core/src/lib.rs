@@ -7,7 +7,8 @@
 //! |---|---|
 //! | [`stream`] | the stream core: one connection per handle, the SRV and XEP-0156 lookups, the candidate walk, STARTTLS, direct TLS and WebSocket, the certificate verdicts with the host's pins and exceptions, the channel bindings, and the bounded XML reader and writer; over an I/O thread with `net`, over the page's WebSocket in the browser |
 //! | [`view`] | the element view of tacky_core.h: an element as plain C structs both ways, the certificate report and the trust overrides |
-//! | [`ffi`] | the C ABI every host links: `tacky_stream_*` and `tacky_xml_*` (include/tacky_core.h), `tacky_keyring_*` over tacky-keyring, and a sans-io TLS client (`tacky_tls_*`) for a host that owns its socket and runs its own HTTP over it; no crypto: OMEMO is tacky-omemo, the push envelope and hashcash the host's over tacky-crypto |
+//! | `net` (`net`) | a connected TCP socket for a host's own protocol, by the stream's resolve and RFC 8305 dial, within one timeout and cancellable |
+//! | [`ffi`] | the C ABI every host links: `tacky_stream_*` and `tacky_xml_*` (include/tacky_core.h), `tacky_net_*` over `net` (one thread per connect, its DONE polled as a stream's events are), `tacky_keyring_*` over tacky-keyring, and a sans-io TLS client (`tacky_tls_*`) for a host that owns its socket; no crypto: OMEMO is tacky-omemo, the push envelope and hashcash the host's over tacky-crypto |
 //!
 //! Everything an element *means* -- authentication, binding, stream
 //! management, every stanza -- is the host's. This crate is the one library
@@ -19,6 +20,12 @@
 #![warn(missing_docs)]
 
 pub mod ffi;
+/// The connect; its C ABI is `ffi::net`, so the generated header leaves
+/// this module out. Not in the browser build, which has no sockets.
+///
+/// cbindgen:ignore
+#[cfg(all(feature = "net", not(target_os = "emscripten")))]
+pub mod net;
 /// The stream core in Rust; its C ABI is `ffi::stream` and `ffi::xml`,
 /// declared by include/tacky_core.h, so the generated header leaves this
 /// module out.

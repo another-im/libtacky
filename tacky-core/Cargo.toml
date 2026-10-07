@@ -10,7 +10,7 @@
 
 [package]
 name = "tacky-core"
-description = "The native half under every host: the stream core (resolve, connect, TLS, WebSocket, the bounded XML stream) and the C ABI every host links (tacky_stream_*, tacky_xml_*, tacky_keyring_*, and a sans-io TLS client)"
+description = "The native half under every host: the stream core (resolve, connect, TLS, WebSocket, the bounded XML stream), a connect over the same resolver and dial for a host's own sockets, and the C ABI every host links (tacky_stream_*, tacky_xml_*, tacky_net_*, tacky_keyring_*, and a sans-io TLS client)"
 version = "1.0.0-beta1"
 edition = "2024"
 rust-version = "1.85"
@@ -107,9 +107,11 @@ tungstenite = "0.30.0"
 [features]
 default = ["net"]
 ## The stream core over an I/O thread per connection (a desktop, a phone, a
-## daemon): the transports, SRV, host-meta's fetch, the certificate trust and
-## the sans-io TLS client. Off, the ffi module is the keyring and the
-## fragment parser, and with `browser` the stream over the page's WebSocket.
+## daemon): the transports, SRV, host-meta's fetch, the certificate trust,
+## the sans-io TLS client and the connect of `tacky_net_*` (a connected
+## socket for a host's own protocol). Off, the ffi module is the keyring
+## and the fragment parser, and with `browser` the stream over the page's
+## WebSocket (the page has no sockets: no connect in that build).
 net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver"]
 ## The stream core over the page's WebSocket and timers instead
 ## (wasm32-unknown-emscripten). It pulls in no dependencies: the browser is
