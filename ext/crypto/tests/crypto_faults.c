@@ -1,9 +1,9 @@
 /*
  * crypto_faults.c - tacky-crypto failing on demand under the tackycrypto
- * binding, for tests/test_tackycrypto_faults.tcl.
+ * binding, for tests/test_crypto_faults.tcl.
  *
  * tackycrypto.so links libtacky_crypto.a statically, so nothing can stand
- * in for it at run time. deps.mk's test-tackycrypto links the same
+ * in for it at run time. deps.mk's test-crypto links the same
  * tackycrypto.o a second time, into _build/fault/tackycrypto/, with this file
  * and -Wl,--wrap for the calls no input makes fail -- the generator
  * (tacky_crypto_random), the key derivation, GCM both ways, the digest, HMAC

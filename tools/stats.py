@@ -252,12 +252,12 @@ COMPONENTS = [
      'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
      ('lib/xmpp/', 'tests/driver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
-    ('`ext/tackycrypto`, `tacky-crypto`', 'C, Rust',
+    ('`ext/crypto`, `tacky-crypto`', 'C, Rust',
      "the crypto the store and the `tacky::crypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
      "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
      "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider "
      "(`sqlcipher/sqlcipher_tacky.c`) counts here too, by path",
-     ('ext/tackycrypto/', 'tacky-crypto/')),
+     ('ext/crypto/', 'tacky-crypto/')),
     ('`ext/tackymedia`', 'C, Tcl',
      "the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI "
      "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
@@ -270,7 +270,7 @@ COMPONENTS = [
     ('`ext/core`, `ext/tackykeyring`, `ext/tackyomemo`', 'C, Tcl',
      'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
      'and tacky-omemo, and the header and fault shim they share',
-     # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common.h and the three
+     # after ext/sqlite3, ext/crypto and ext/tackymedia above: ext/common.h and the three
      # bindings left under ext/ (the fault shim they share is attributed by
      # path below: it moved out to tests/c/fault_shim.c)
      ('ext/', 'lib/keyring/')),

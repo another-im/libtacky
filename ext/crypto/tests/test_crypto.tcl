@@ -1,7 +1,7 @@
-# Test of the tacky::crypto package (ext/tackycrypto, over tacky-crypto) under
+# Test of the tacky::crypto package (ext/crypto, over tacky-crypto) under
 # tclsh 9. Plain asserts, no tcltest. The cases above "hmac" are the ones the
 # package had over LibreSSL, kept as they were: the commands did not change.
-# Usage: tclsh9.0 test_tackycrypto.tcl /path/to/the/directory/of/tackycrypto.so
+# Usage: tclsh9.0 test_crypto.tcl /path/to/the/directory/of/tackycrypto.so
 lappend auto_path [lindex $argv 0]
 package require tacky::crypto
 

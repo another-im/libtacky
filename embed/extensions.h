@@ -15,7 +15,7 @@
  *                    for lib/https) (ext/core)
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/tackyomemo)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
- *                    tacky-crypto (ext/tackycrypto)
+ *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
  *                    implementation linked in, which opens
  *                    libtackymedia_webrtc by path (ext/tackymedia); only in

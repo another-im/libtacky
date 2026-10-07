@@ -75,15 +75,15 @@ behind: nothing half-made is returned.
 ## Build and test
 
 ```sh
-docker/run.sh docker/in-image.sh tackycrypto       # _build/ext/tackycrypto/tackycrypto.so + pkgIndex.tcl
-docker/run.sh docker/in-image.sh test-tackycrypto  # tests/test_tackycrypto.tcl, then the fault suite
+docker/run.sh docker/in-image.sh crypto       # _build/ext/crypto/tackycrypto.so + pkgIndex.tcl
+docker/run.sh docker/in-image.sh test-crypto  # tests/test_crypto.tcl, then the fault suite
 ```
 
 `deps.mk` builds tacky-crypto's static library first (`make tacky-crypto`,
 cargo in release) and links it into the extension, its symbols hidden, so the
 `.so` depends on the Tcl stubs and the C runtime alone (libgcc_s among it,
 for Rust's unwinder). The fault suite,
-`tests/test_tackycrypto_faults.tcl`, runs against a second link of the same
+`tests/test_crypto_faults.tcl`, runs against a second link of the same
 object beside `tests/crypto_faults.c`, which wraps the tacky-crypto calls no
 input makes fail and fails them while `::env(TACKYCRYPTO_FAULT)` names them:
 tacky-crypto's own tests prove each error code, this proves the binding fails

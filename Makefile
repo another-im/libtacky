@@ -76,8 +76,8 @@ APP_EXCLUDE  := tests dist
 # modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
-# package (SQLCipher, ext/sqlite3, since 2026-09-29) and tackycrypto
-# (ext/tackycrypto), both over tacky-crypto, tackyomemo over the tacky-omemo
+# package (SQLCipher, ext/sqlite3, since 2026-09-29) and crypto
+# (ext/crypto), both over tacky-crypto, tackyomemo over the tacky-omemo
 # crate, and the Rust core; on a webrtc build the media binding
 # ext/tackymedia with no implementation linked in, which opens
 # libtackymedia_webrtc.so beside the archive by path (below). No media
@@ -143,7 +143,7 @@ include $(TACKY_DIR)/tcl.mk
 # extension is compiled against the Tcl tcl.mk just built (its headers are in
 # $(PREFIX)/include, not the machine's Tcl 9), archived, and merged together with
 # what it links: the Rust staticlibs (the core with keyring and stream core;
-# tacky-crypto's, what tackycrypto and SQLCipher's provider call; the OMEMO
+# tacky-crypto's, what crypto and SQLCipher's provider call; the OMEMO
 # ratchet with its own tacky-crypto), the sqlite3 package (SQLCipher), and the
 # static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- a
 # host links only dl, z, m, rt and pthread beside the archive. There is no libzstd.a
@@ -212,7 +212,7 @@ $(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_OM
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackyomemo.o
 
-$(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
+$(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycrypto.o
@@ -538,7 +538,7 @@ $(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c
+$(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c
 	mkdir -p $(@D)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycrypto.o
@@ -678,7 +678,7 @@ $(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c
+$(I_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c
 	mkdir -p $(@D)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycrypto.o
@@ -841,7 +841,7 @@ $(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_OMEMO_DIR)/include -c -o $(@D)/tackyomemo.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyomemo.o
 
-$(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/tackycrypto/tackycrypto.c
+$(W_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/tackycrypto.c
 	mkdir -p $(@D)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycrypto.o

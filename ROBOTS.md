@@ -253,7 +253,7 @@ one identity key, but postponed. The reserved `autotrust` module
 
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
-replaced LibreSSL for the `tacky::crypto` package (`ext/tackycrypto`),
+replaced LibreSSL for the `tacky::crypto` package (`ext/crypto`),
 SQLCipher's provider and the ratchet. LibreSSL stays only for
 libdatachannel's DTLS, built and patched privately inside
 `tacky-media`; rustls has no DTLS. New crypto goes on tacky-crypto,
@@ -318,7 +318,9 @@ every errorcode is `{TACKY <package> <code> <NAME>}` (ATCL until then), and
 the .so names and Init symbols stayed. The binding directories lost their
 prefix with their outputs and goals: ext/tackycore is ext/core
 (`_build/ext/core/`, `make core`, `test-core`, its suites test_stream,
-test_tls and test_xml).
+test_tls and test_xml). ext/tackycrypto is ext/crypto (`_build/ext/crypto/`,
+the fault build `_build/fault/crypto/`, `make crypto`, `test-crypto`, its
+suites test_crypto and test_crypto_faults).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is

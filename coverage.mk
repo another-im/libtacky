@@ -79,8 +79,8 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_stream.tcl $(COV_DIR)/ext/core $(abspath $(STREAM_RELAY)) && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_stream_faults.tcl $(COV_DIR)/ext/core && \
 	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
-	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/tackycrypto \
-	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-tackycrypto && \
+	    CARGO_TARGET_DIR=$(COV_ALL_TARGET) TACKYCRYPTO_FAULTS=$(COV_DIR)/fault/crypto \
+	    TCLEXT_CFLAGS='$(subst $(HARDEN_O2),-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo.tcl $(COV_DIR)/ext/tackyomemo && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/tackyomemo/tests/test_tackyomemo_faults.tcl $(COV_DIR)/ext/tackyomemo
 	@# A suite that fails still measures what it ran, and the instrumented

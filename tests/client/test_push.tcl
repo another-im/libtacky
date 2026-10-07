@@ -477,7 +477,7 @@ test push-targets-persist-across-clients-sharing-a-store \
     } -result {1 regular-token}
 
 # -- envelope encryption --------------------------------------------------
-# The crypto itself is tackycrypto's (ext/tackycrypto/tests). What belongs
+# The crypto itself is tackycrypto's (ext/crypto/tests). What belongs
 # here is push.tcl's part: the key kept, the label, the summary read.
 
 # An envelope sealed to the account's key as mod_apush seals it.

@@ -3,9 +3,9 @@
 # that does not complete. Each command must fail closed -- the error
 # {TACKY tacky::crypto 2 CRYPTO} and its words, no bytes -- and work again once
 # tacky-crypto does. Runs against the tackycrypto.so deps.mk's
-# test-tackycrypto links with tests/crypto_faults.c, whose wrappers fail
+# test-crypto links with tests/crypto_faults.c, whose wrappers fail
 # while ::env(TACKYCRYPTO_FAULT) names them.
-# Usage: tclsh9.0 test_tackycrypto_faults.tcl /path/to/_build/fault/tackycrypto
+# Usage: tclsh9.0 test_crypto_faults.tcl /path/to/_build/fault/crypto
 lappend auto_path [lindex $argv 0]
 package require tacky::crypto
 

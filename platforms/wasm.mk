@@ -17,7 +17,7 @@
 #                                   tackykeyring, core (tacky::core
 #                                   without tacky::core::tls: the core here
 #                                   has no TLS of its own),
-#                                   tackyomemo, tackycrypto (ext/tackycrypto),
+#                                   tackyomemo, crypto (ext/crypto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
 #                                   WITHOUT the codec: LOCALSTORE.md §2's wasm
@@ -25,7 +25,7 @@
 #                                   (tclemnotify)
 #   WASM_OUT/lib/libtacky_omemo.a the OMEMO ratchet (tacky-omemo with
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE
-#   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tackycrypto calls,
+#   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what crypto calls,
 #                                   -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the stream core over
 #                                   the page's WebSocket (src/stream/browser)
@@ -111,7 +111,7 @@ EXT_COMMON_H := $(EXT)/common.h
 FFI       := $(TACKY_DIR)/tacky-core
 KEYRING   := $(TACKY_DIR)/tacky-keyring
 TACKY_OMEMO   := $(TACKY_DIR)/tacky-omemo
-TACKYCRYPTO := $(TACKY_DIR)/ext/tackycrypto
+TACKYCRYPTO := $(TACKY_DIR)/ext/crypto
 CRYPTO_RS := $(TACKY_DIR)/tacky-crypto
 NOTIFY    := $(TACKY_DIR)/embed
 RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
