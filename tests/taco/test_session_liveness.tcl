@@ -302,6 +302,48 @@ test live-r18-keepalive-without-sm-pings {without stream management the keepaliv
     lappend out [string match *probe* [dict get $e reason]] [dict get $e retry_in_ms]
 } -result {0 300 get example.test urn:xmpp:ping 200 1 0 connected 1 0}
 
+test live-r18-keepalive-on-a-component-stream-pings-the-server-domain {a component stream with -ping-to idles past -ping-interval and pings from its domain to that server domain; an answer from anyone else, or with no from, is not the server's; the server's is swallowed; silence ends the link} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s -username {} \
+        -port 5347 -ping-to example.test -autoreconnect 1 -backoff {20000} \
+        -ping-interval 300 -probe-grace 200]
+    tacky::session::connect $S
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc}
+    rig::el "<handshake/>"
+    rig::events; mockstream::take [rig::h]
+    set out [list [sleep $S]]
+    rig::advance 300
+    set ping [lindex [mockstream::take [rig::h]] 0]
+    set id [dict get $ping attrs id]
+    lappend out [dict get $ping attrs type] [dict get $ping attrs from] [dict get $ping attrs to] \
+        [dict get [lindex [dict get $ping children] 0] ns]
+    rig::el "<iq type='result' id='$id' from='mallory@evil.test/x'/>"
+    rig::el "<iq type='result' id='$id'/>"
+    lappend out [llength [lsearch -all -index 1 [rig::notable] stanza]]
+    rig::advance 300
+    set ping [lindex [mockstream::take [rig::h]] 0]
+    set id [dict get $ping attrs id]
+    rig::el "<iq type='result' id='$id' from='example.test' to='comp.example.test'/>"
+    lappend out [llength [lsearch -all -index 1 [rig::notable] stanza]] [rig::st state]
+    rig::advance 300
+    rig::events
+    rig::advance 600
+    set e [first conn_error]
+    lappend out [string match *probe* [dict get $e reason]]
+} -result {300 get comp.example.test example.test urn:xmpp:ping 2 0 connected 1}
+
+test live-r18-a-component-without-ping-to-sends-no-keepalive {a component stream with no -ping-to is never probed: there is no server domain to ping} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s -username {} \
+        -port 5347 -ping-interval 300 -probe-grace 200]
+    tacky::session::connect $S
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc}
+    rig::el "<handshake/>"
+    rig::events; mockstream::take [rig::h]
+    rig::advance 1000
+    list [sleep $S] [llength [mockstream::take [rig::h]]] [rig::st state]
+} -result {{} 0 connected}
+
 test live-r18-a-redial-says-why-and-how-long {a retried failure is conn_error with the wait, then `waiting`, and the status counts the wait down} -body {
     set S [ready -autoreconnect 1 -backoff {1000}]
     drop

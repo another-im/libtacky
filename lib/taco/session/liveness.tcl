@@ -171,20 +171,34 @@ proc ::tacky::session::liveness::CoreRead {S} {
 }
 
 # The keepalive's XEP-0199 answer: an iq result or error with its id, from
-# the server (or from nobody, which on a client stream is the server too).
-# Anyone else's stanza with that id is the host's.
+# the server the ping went to (PingTo) -- or, on a client stream, from
+# nobody, which there is the server too. On a component stream a stanza
+# with no `from` is not the server's word (the server stamps what it routes
+# and answers as itself), so only the server's own `from` counts. Anyone
+# else's stanza with that id is the host's.
 proc ::tacky::session::liveness::PingAnswer {S node} {
     set id [G $S ping_id]
     if {$id eq "" || [dict get $node tag] ne "iq"} { return 0 }
     set a [dict get $node attrs]
     if {![dict exists $a type] || [dict get $a type] ni {result error}} { return 0 }
     if {![dict exists $a id] || [dict get $a id] ne $id} { return 0 }
-    if {[dict exists $a from]
-        && ![string equal -nocase [dict get $a from] [dict get [Get $S config] -domain]]} {
+    if {[dict exists $a from]} {
+        if {![string equal -nocase [dict get $a from] [PingTo $S]]} { return 0 }
+    } elseif {[Get $S mode] eq "component"} {
         return 0
     }
     P $S ping_id ""
     return 1
+}
+
+# Where the keepalive's ping goes: -ping-to, else the domain (a client's
+# server). A component's domain is its own, so a component stream is pinged
+# only when -ping-to names its server (KeepaliveDue).
+proc ::tacky::session::liveness::PingTo {S} {
+    set cfg [Get $S config]
+    set to [dict get $cfg -ping-to]
+    if {$to eq ""} { set to [dict get $cfg -domain] }
+    return $to
 }
 
 proc ::tacky::session::liveness::Young {S} {
@@ -353,7 +367,8 @@ proc ::tacky::session::liveness::Active {S on} {
 proc ::tacky::session::liveness::KeepaliveDue {S} {
     return [expr {[Get $S ready] && [G $S probe] eq "" && [G $S ack_due] eq ""
         && [dict get [Get $S config] -ping-interval] != 0
-        && ([sm::Enabled $S] || [Get $S mode] eq "client")}]
+        && ([sm::Enabled $S] || [Get $S mode] eq "client"
+            || ([Get $S mode] eq "component" && [dict get [Get $S config] -ping-to] ne ""))}]
 }
 
 # What the session owes the wire, the deadlines that have passed, the redial
@@ -381,8 +396,12 @@ proc ::tacky::session::liveness::Settle {S} {
                 set pings [expr {[G $S pings] + 1}]
                 P $S pings $pings
                 set id tacky-keepalive-$pings
+                set attrs [dict create type get id $id to [PingTo $S]]
+                # A component names itself: the server routes by `from` on
+                # a component stream, and answers to it.
+                if {[Get $S mode] eq "component"} { dict set attrs from [dict get $cfg -domain] }
                 session::Send $S [dict create tag iq ns jabber:client \
-                    attrs [dict create type get id $id to [dict get $cfg -domain]] body {} tail {} \
+                    attrs $attrs body {} tail {} \
                     children [list [dict create tag ping ns urn:xmpp:ping attrs {} body {} tail {} children {}]]]
                 P $S ping_id $id
                 set what "an XEP-0199 ping"

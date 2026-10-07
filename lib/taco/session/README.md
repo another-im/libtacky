@@ -54,6 +54,11 @@ defaults and words for what is wrong; the session reads them from its own dict
 now. tests/tcl/test_session.tcl is the contract suite: green on the Rust session
 before, green on this one after. `-core` is accepted and ignored by `open`, and
 `core_open` and `core_close` are no-op stubs in connection.tcl, for one release.
+Two words are the Tcl session's own: `-mode component` needs `-port` (no
+fallback to 5222), and `-ping-to DOMAIN` (default "": the keepalive's ping
+goes to `-domain`) names where the XEP-0199 ping goes; a component stream,
+whose `-domain` is its own, is pinged only when it is set, the ping carries
+`from` = `-domain`, and only an answer from DOMAIN counts.
 
 ## Files and owners
 

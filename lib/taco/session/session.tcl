@@ -38,7 +38,7 @@ namespace eval ::tacky::session {
         -autoreconnect 0 -connect-timeout 20000
         -backoff {1000 2000 3000 5000 10000 15000 30000}
         -ack-timeout 60000 -probe-grace 1000 -resume-timeout 5000
-        -ping-interval 90000 -allow-plain 0 -tls-ca-pem "" -tls-overrides {}
+        -ping-interval 90000 -ping-to "" -allow-plain 0 -tls-ca-pem "" -tls-overrides {}
         -user-agent-id "" -device-name "" -software ""
         -fast-token "" -fast-token-mechanism "" -fast-token-count ""
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
