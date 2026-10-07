@@ -17,7 +17,6 @@ proc dwSetup {} {
     # tacky_call's target: record the call, answer a token the way a
     # tackymethod does.
     proc ::tacky::backend {args} {
-        if {$args eq {storage touch}} return
         lappend ::dwCalls $args
         set d [lrange $args 2 end]
         if {[dict exists $d -command]} {
