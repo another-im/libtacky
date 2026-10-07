@@ -612,11 +612,21 @@ namespace eval ::xmpp::client::omemo {
 
     # A key exchange is marked `prekey` in legacy and `kex` in :2, and both
     # spell true either way round.
+    # A device id as the one number it names: `string is entier` takes
+    # 016, +16, 0x10 and 1_6 as 16 too, and kept as written each would be
+    # a device of its own (a row under another key, one LoadDevices does not
+    # read back). Anything that is no number is left as it came, for the
+    # caller to refuse.
+    proc deviceId {id} {
+        if {[string is entier -strict $id]} { return [expr {$id + 0}] }
+        return $id
+    }
+
     proc keyFromNode {k jid} {
         set flag [xsearch $k -get @prekey]
         if {$flag eq ""} { set flag [xsearch $k -get @kex] }
         return [dict create \
-            device [xsearch $k -get @rid] \
+            device [deviceId [xsearch $k -get @rid]] \
             kex    [expr {$flag in {true 1}}] \
             jid    $jid \
             data   [b64in [dict get $k body]]]
@@ -658,7 +668,7 @@ namespace eval ::xmpp::client::omemo {
         if {$pNode ne ""} { set payload [b64in [dict get $pNode body]] }
         return [dict create \
             profile       $p \
-            sender_device [xsearch $header -get @sid] \
+            sender_device [deviceId [xsearch $header -get @sid]] \
             keys          $keys \
             iv            $iv \
             payload       $payload]
@@ -993,6 +1003,10 @@ snit::type tacky_omemo {
     # message is attributed (RoomSender). Kept in the store (RoomMemory),
     # this is a cache of it.
     variable OccupantJids {}
+    # room -> how many occupant-ids the store keeps for it (LearnOccupant),
+    # counted once a connection; at most MAX_ROOM_OCCUPANT_IDS are kept.
+    variable OccupantCount {}
+    typevariable MAX_ROOM_OCCUPANT_IDS 2000
 
     constructor args {
         $self configurelist $args
@@ -1339,6 +1353,7 @@ snit::type tacky_omemo {
         # omemo:<SelfReady>), whose encrypt asks afresh.
         incr Generation
         set Connected 0
+        foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
         $self CancelBundleTimers
         catch {after cancel $RepublishToken}
@@ -2589,14 +2604,35 @@ snit::type tacky_omemo {
         if {[dict getdef $row trust ""] eq "compromised"} {
             return -code error -errorcode {TACKY_OMEMO UNTRUSTED} "the device is compromised"
         }
+        set pending ""
         if {$row eq ""} {
-            set row [dict create key $key trust undecided new_key "" proven {} first_seen 0 last_active 0]
+            # A trust the user chose before the key was in (`trust`) is the
+            # new row's from the start, whichever fetch brought the bundle.
+            set pending [$self TakePendingTrust $jid $dev]
+            set row [dict create key $key trust [expr {$pending eq "" ? "undecided" : $pending}] \
+                new_key "" proven {} first_seen 0 last_active 0]
         }
         if {$p ni [dict get $row proven] || [$self Row $jid $dev] eq ""} {
             dict lappend row proven $p
             $self PutRow $jid $dev $row
         }
         dict set Bundles [list $jid $dev $p] [dict create bundle $bundle failed 0 used 0]
+        if {$pending ne ""} {
+            $client emit omemo <TrustChanged> -jid $jid -device $dev -state $pending
+            $self EmitTrustList $jid
+        }
+    }
+
+    # The trust the user chose for $jid/$dev before its key was in, taken
+    # (so it is applied once), or "" when there is none. Never recorded as
+    # verified (NoteVerified): the user chose it without seeing the
+    # fingerprint of the key that then came.
+    method TakePendingTrust {jid dev} {
+        set k [list $jid $dev]
+        if {![dict exists $PendingTrust $k]} { return "" }
+        set state [dict get $PendingTrust $k]
+        dict unset PendingTrust $k
+        return $state
     }
 
     # Encrypt $material -- a payload's key material from `payload seal`, or a
@@ -2749,6 +2785,8 @@ snit::type tacky_omemo {
         }
         if {[dict get $mine data] eq ""} { error "an empty <key/>" }
         set row [$self Row $jid $dev]
+        set rowBefore $row
+        set pending ""
         dict set d sender_fingerprint [dict getdef $row key ""]
         if {[dict getdef $row trust ""] in {untrusted compromised}} {
             return [dict replace $d status untrusted sender_trust [dict get $row trust]]
@@ -2756,6 +2794,10 @@ snit::type tacky_omemo {
         set kex [dict get $mine kex]
         set sess [$self Session $jid $dev]
         if {$sess eq "" && !$kex} { return [dict set d status no_session] }
+        # What a plain message moves is its session's chain: kept aside, so
+        # a move the store could not take is undone (below), as a key
+        # exchange's is from `kept`.
+        set sessBefore [expr {$kex ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]
         # A key exchange from a device we have neither a row nor a session
         # for makes both, under an id the sender chose: only a device the
         # sender's list names may. While that list is unknown (a message
@@ -2826,7 +2868,9 @@ snit::type tacky_omemo {
                 trust_changed $changed key_changed $changed sender_fingerprint $key]
         }
         if {$row eq ""} {
-            set row [dict create key $key trust undecided new_key "" proven legacy first_seen 0 last_active 0]
+            set pending [$self TakePendingTrust $jid $dev]
+            set row [dict create key $key trust [expr {$pending eq "" ? "undecided" : $pending}] \
+                new_key "" proven legacy first_seen 0 last_active 0]
             dict set d trust_changed 1
         } elseif {"legacy" ni [dict get $row proven]} {
             # Shown on the trust list only when no list says so already.
@@ -2865,7 +2909,29 @@ snit::type tacky_omemo {
             dict set Devs $jid $dev $row
             lappend saves [list device $jid $dev]
         }
-        $self Save {*}$saves
+        # The ratchet has moved in memory; if the store will not take the
+        # move, memory goes back to what the store holds, or the two part
+        # ways for good (every later message off a chain the next start does
+        # not have). Raised as a storage failure, not a malformed message.
+        if {[catch {$self Save {*}$saves} err]} {
+            if {$kex} {
+                lassign $kept storeBytes sessBytes
+                tacky::omemo::ratchet store free $Keys
+                set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+                $self SetSession $jid $dev [expr {$sessBytes eq "" ? ""
+                    : [tacky::omemo::ratchet session from_bytes $sessBytes]}]
+            } else {
+                $self SetSession $jid $dev [tacky::omemo::ratchet session from_bytes $sessBefore]
+            }
+            if {$rowBefore ne ""} {
+                dict set Devs $jid $dev $rowBefore
+            } elseif {[dict exists $Devs $jid $dev]} {
+                dict unset Devs $jid $dev
+            }
+            if {$pending ne ""} { dict set PendingTrust [list $jid $dev] $pending }
+            return -code error -errorcode {TACKY_OMEMO STORAGE} \
+                "what the message moved could not be stored, and is undone: $err"
+        }
         if {$provisional} {
             dict set Provisional $jid $dev 1
             $self FetchDevicelist $jid legacy [list apply {args {}}]
@@ -3495,8 +3561,12 @@ snit::type tacky_omemo {
             if {!$hasPayload} { return [list keytransport "" "" $p $dev ""] }
             return [Failed not_for_us "" $p $dev]
         }
-        if {[catch {$self Unwrap $peerJid [::xmpp::client::omemo::encFromNode $encNode] $when} d]} {
-            jlog warn "OMEMO $p from $peerJid: <encrypted/> refused: $d"
+        if {[catch {$self Unwrap $peerJid [::xmpp::client::omemo::encFromNode $encNode] $when} d opts]} {
+            if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
+                jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
+            } else {
+                jlog warn "OMEMO $p from $peerJid: <encrypted/> refused: $d"
+            }
             return {}
         }
         set dev [dict get $d sender_device]
@@ -3885,6 +3955,28 @@ snit::type tacky_omemo {
         set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
         if {$room eq ""} return
         dict unset Rooms $room
+        # Left on purpose: what the room vouched for of its occupants is of
+        # no more use, and goes (a room put us out is rejoined, and keeps it).
+        if {![string is true -strict [dict getdef $args -involuntary 0]]} {
+            $self ForgetOccupants $room
+        }
+    }
+
+    # Every occupant-id kept for $room, from the store and the cache.
+    method ForgetOccupants {room} {
+        set ops {}
+        catch {
+            foreach {key -} [$store module_prefix $accountId \
+                    $::xmpp::client::omemo::MUC_MODULE occ/$room/] {
+                lappend ops [::tacky::core::storage::op_module_delete $accountId \
+                    $::xmpp::client::omemo::MUC_MODULE $key]
+            }
+        }
+        if {[llength $ops]} { catch {$store commit $ops} }
+        dict for {key -} $OccupantJids {
+            if {[lindex $key 0] eq $room} { dict unset OccupantJids $key }
+        }
+        dict unset OccupantCount $room
     }
 
     # The room's disco#info: whether it is eligible, remembered for the next
@@ -3900,6 +3992,18 @@ snit::type tacky_omemo {
                 && [dict get $Rooms $room list] eq "none"
                 && ![catch {$client muc is_joined -jid $room} joined] && $joined} {
             $self FetchMembers $room
+        }
+        if {![llength $reasons] && $before ne "ok"} {
+            # Eligible now: the occupants whose presences came while it was
+            # not known to be are taken in (OnMucPresence skipped them).
+            if {![catch {$client muc occupants -jid $room} occs]} {
+                foreach occ $occs {
+                    catch {$self TakeOccupant $room [$client muc Shown $room $occ]}
+                }
+            }
+        } elseif {[llength $reasons] && [dict exists $Rooms $room]} {
+            # A room that cannot use OMEMO has no members to encrypt to.
+            dict set Rooms $room members {}
         }
         if {($before eq "ok") != ![llength $reasons]} {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
@@ -3955,11 +4059,22 @@ snit::type tacky_omemo {
     # The affiliation is the room's word, so it makes and unmakes members;
     # an occupant with no real JID (the room not telling) is no one we can
     # encrypt to.
+    #
+    # Only in a room that can use OMEMO (RoomReasons empty): any other room
+    # -- a big public one, or one cycling fresh real JIDs and occupant-ids --
+    # would otherwise have us fetch device lists and bundles of whoever it
+    # names and keep their occupant-ids for good, for a room that can never
+    # be encrypted to. A room whose kind is not known yet is caught up when
+    # its disco#info says it is eligible (OnMucRoomInfo).
     method OnMucPresence {args} {
         set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
         if {$room eq ""} return
-        set occ [dict get $args -occupant]
         $self RoomEntry $room
+        if {[llength [$self RoomReasons $room]]} return
+        $self TakeOccupant $room [dict get $args -occupant]
+    }
+
+    method TakeOccupant {room occ} {
         if {[dict getdef $occ jid ""] eq "" || [catch {jid norm [jid bare [dict get $occ jid]]} real]} {
             return
         }
@@ -4013,8 +4128,22 @@ snit::type tacky_omemo {
                 keeping $known"
             return
         }
+        if {![dict exists $OccupantCount $room]} {
+            set n 0
+            catch {
+                set n [expr {[llength [$store module_prefix $accountId \
+                    $::xmpp::client::omemo::MUC_MODULE occ/$room/]] / 2}]
+            }
+            dict set OccupantCount $room $n
+        }
+        if {[dict get $OccupantCount $room] >= $MAX_ROOM_OCCUPANT_IDS} {
+            jlog debug "OMEMO $room: $MAX_ROOM_OCCUPANT_IDS occupant-ids kept already; $occId not kept"
+            return
+        }
         dict set OccupantJids $key $real
-        catch {$self SetRoomMemory occ/$room/$occId $real}
+        if {![catch {$self SetRoomMemory occ/$room/$occId $real}]} {
+            dict incr OccupantCount $room
+        }
     }
 
     method OccupantJid {room occId} {
@@ -4999,13 +5128,20 @@ snit::type tacky_omemo {
         array set opts {-command {apply {args {}}}}
         array set opts $args
         set peerJid $opts(-jid)
+        # A second call for a peer already being prepared waits for the
+        # same fetches, and is answered with the first.
+        if {[dict exists $PrepareState $peerJid]} {
+            dict with PrepareState $peerJid { lappend cbs $opts(-command) }
+            return
+        }
         dict set PrepareState $peerJid \
-            [dict create pending [llength $::xmpp::client::omemo::PROFILES] cb $opts(-command)]
+            [dict create pending [llength $::xmpp::client::omemo::PROFILES] cbs [list $opts(-command)]]
         foreach p $::xmpp::client::omemo::PROFILES {
             $self FetchDevicelist $peerJid $p [mymethod AfterPrepareChat]
         }
     }
-    # peerJid -> {pending N cb C} for prepare_chat calls still waiting.
+    # peerJid -> {pending N cbs {C ...}} for prepare_chat calls still
+    # waiting: every caller of one peer's, in order.
     variable PrepareState {}
 
     method AfterPrepareChat {peerJid p devices known {final 1}} {
@@ -5016,8 +5152,23 @@ snit::type tacky_omemo {
             dict set PrepareState $peerJid $state
             return
         }
+        $self AnswerPrepared $peerJid
+    }
+
+    # Every waiting prepare_chat for $peerJid answered with its devices as
+    # known now. The link dropping answers them too (OnDisconnect), before
+    # the lists are forgotten: a fetch it cut short is never answered, and
+    # a host's request must be.
+    method AnswerPrepared {peerJid} {
+        if {![dict exists $PrepareState $peerJid]} return
+        set cbs [dict get $PrepareState $peerJid cbs]
         dict unset PrepareState $peerJid
-        {*}[dict get $state cb] [$self device_list -jid $peerJid]
+        set devices [$self device_list -jid $peerJid]
+        foreach cb $cbs {
+            if {[catch {{*}$cb $devices} err]} {
+                jlog warn "OMEMO prepare_chat $peerJid: the answer failed: $err"
+            }
+        }
     }
 
     # trust_list -jid $peerJid -> an OmemoTrust per device the account knows
@@ -5353,19 +5504,23 @@ snit::type tacky_omemo {
     }
 
     # A bundle fetched for a trust the user chose before the key was in
-    # (trust): the choice is applied now, once, as `trust` would have.
+    # (trust). The choice is applied where the key's row is made (SetBundle,
+    # or Unwrap when a message brings the key first), on whichever fetch or
+    # connection that happens, so a fetch that fails or a link that drops
+    # meanwhile does not lose it; here only a row that something else made
+    # meanwhile is caught up. A choice made blind is never recorded as
+    # verified (TakePendingTrust).
     method ApplyPendingTrust {jid dev p ok} {
-        set key [list $jid $dev]
-        if {!$ok || ![dict exists $PendingTrust $key] || $Keys eq ""} return
-        set state [dict get $PendingTrust $key]
+        if {!$ok || $Keys eq ""} return
         set row [$self Row $jid $dev]
-        if {[dict getdef $row trust compromised] eq "compromised"} {
+        if {$row eq ""} return
+        set state [$self TakePendingTrust $jid $dev]
+        if {$state eq ""} return
+        if {[dict get $row trust] eq "compromised"} {
             jlog debug "OMEMO $jid/$dev: the trust chosen before its key arrived not applied"
             return
         }
-        dict unset PendingTrust $key
         $self PutRow $jid $dev [dict replace $row trust $state]
-        $self NoteVerified $jid $dev $state
         $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
         $self EmitTrustList $jid
     }
