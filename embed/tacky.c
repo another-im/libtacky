@@ -234,6 +234,11 @@ static const char *BackendInit(tacky *t) {
 
     if (MountImage(interp) != TCL_OK) return "TclZipfs_MountBuffer";
     Tcl_SetVar2(interp, "tcl_library", NULL, TACKY_ZIPFS_ROOT "/tcl_library", TCL_GLOBAL_ONLY);
+    /* And the environment, which an interpreter created later reads instead
+     * (snit compiles its types in one): without it a child looks in the
+     * default places, which hold an installed Tcl on a build machine and
+     * nothing on a host's. The variable is the process's; the image is too. */
+    Tcl_SetVar2(interp, "env", "TCL_LIBRARY", TACKY_ZIPFS_ROOT "/tcl_library", TCL_GLOBAL_ONLY);
     if (Tcl_Init(interp) != TCL_OK) return "Tcl_Init";
     /* Each provides its package, so the image needs no index for them. */
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return #name "_Init";
