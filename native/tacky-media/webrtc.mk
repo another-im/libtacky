@@ -1,12 +1,12 @@
-# webrtc.mk -- the second implementation of include/another_rtc.h:
-# libanother_rtc_webrtc.so, the C++ under webrtc/ over a pinned prebuilt
-# libwebrtc, exporting the same another_rtc_* symbols as libanother_rtc.
+# webrtc.mk -- the second implementation of include/tacky_media.h:
+# libtackymedia_webrtc.so, the C++ under webrtc/ over a pinned prebuilt
+# libwebrtc, exporting the same tacky_media_* symbols as libtackymedia.
 # Included by the Makefile (its BUILD_DIR, JOBS, OFFLINE and `fetch` apply).
 #
 # Opt-in: nothing in `lib`, `test` or `coverage` reaches it, because the
 # first `make webrtc` downloads 1.4 GB (the prebuilt, Chromium's clang, the
 # libc++ sources). The library has no soname: a host loads it by path,
-# instead of libanother_rtc.so.1 and never beside it.
+# instead of libtackymedia.so.1 and never beside it.
 #
 # WHY THE PREBUILT AND ITS COMPILER. A libwebrtc build from source is a
 # depot_tools checkout of some 30 GB and hours of compiling, so we take the
@@ -58,9 +58,9 @@ WEBRTC_CLANG_URL      ?= https://commondatastorage.googleapis.com/chromium-brows
 # BUILD_DIR: the linux and windows images (_build/linux, _build/windows)
 # share one copy, as they share DL_DIR. Any existing directory of this layout
 # will do (libtacky's _build/webrtc/<release>, say); in the container it has
-# to be inside the checkout or mounted (ANOTHER_RTC_RUN_ARGS), since the
+# to be inside the checkout or mounted (TACKY_MEDIA_RUN_ARGS), since the
 # links `webrtc-stage` makes are followed there.
-WEBRTC_PREBUILT ?= $(ANOTHER_RTC_DIR)/_build/webrtc/$(WEBRTC_RELEASE)
+WEBRTC_PREBUILT ?= $(TACKY_MEDIA_DIR)/_build/webrtc/$(WEBRTC_RELEASE)
 override WEBRTC_PREBUILT := $(abspath $(WEBRTC_PREBUILT))
 WEBRTC_DL          := $(WEBRTC_PREBUILT)/download
 WEBRTC_CLANG_DIR   := $(WEBRTC_PREBUILT)/clang
@@ -80,14 +80,14 @@ WEBRTC_CLANG       := $(WEBRTC_CLANG_DIR)/bin/clang++
 
 # The CMake project, and extra -D flags for it. Its build trees, one per
 # toolchain: objects of two must not mix.
-WEBRTC_SRC         ?= $(ANOTHER_RTC_DIR)/webrtc
+WEBRTC_SRC         ?= $(TACKY_MEDIA_DIR)/webrtc
 override WEBRTC_SRC := $(abspath $(WEBRTC_SRC))
 WEBRTC_CMAKE_FLAGS ?=
 WEBRTC_TREE         = $(BUILD_DIR)/webrtc
 WEBRTC_ANDROID_TREE = $(BUILD_DIR)/webrtc-android
 WEBRTC_WINDOWS_TREE = $(WIN_BUILD_DIR)/webrtc
 WEBRTC_MACOS_TREE   = $(BUILD_DIR)/webrtc-macos
-WEBRTC_LIBNAME     := libanother_rtc_webrtc
+WEBRTC_LIBNAME     := libtackymedia_webrtc
 
 # Android: the NDK supplies the sysroot only (the compiler is Chromium's
 # clang, for the libc++ reason above). No image here carries one: mount it.
@@ -136,7 +136,7 @@ define webrtc_untar
 	rm -rf $(3)
 	mkdir -p $(3)
 	tar xf $(2) -C $(3) --strip-components=1 $(4)
-	@test -f $@ || { echo "another-rtc: $(notdir $(2)) has no $(@:$(3)/%=%): the package layout changed"; exit 1; }
+	@test -f $@ || { echo "tacky-media: $(notdir $(2)) has no $(@:$(3)/%=%): the package layout changed"; exit 1; }
 	touch $@
 endef
 
@@ -155,7 +155,7 @@ $(WEBRTC_WINDOWS_LIB): $(WEBRTC_DL)/$(WEBRTC_WINDOWS_ASSET)
 	mkdir -p $(WEBRTC_WINDOWS_DIR)
 	unzip -q $< -d $(WEBRTC_WINDOWS_DIR)
 	if [ -d $(WEBRTC_WINDOWS_DIR)/webrtc ]; then mv $(WEBRTC_WINDOWS_DIR)/webrtc/* $(WEBRTC_WINDOWS_DIR)/ && rmdir $(WEBRTC_WINDOWS_DIR)/webrtc; fi
-	@test -f $@ || { echo "another-rtc: $(WEBRTC_WINDOWS_ASSET) has no lib/webrtc.lib: the package layout changed"; exit 1; }
+	@test -f $@ || { echo "tacky-media: $(WEBRTC_WINDOWS_ASSET) has no lib/webrtc.lib: the package layout changed"; exit 1; }
 	touch $@
 
 # Chromium's own storage, a package that unpacks into bin/ and lib/ as is.
@@ -181,13 +181,13 @@ $(WEBRTC_MACOS_DIR)/VERSIONS: $(WEBRTC_MACOS_LIB)
 
 #   $(call webrtc_gitiles,URL_KEY,COMMIT_KEY,DIR,PATH_IN_REPO)
 define webrtc_gitiles
-	@if [ "$(OFFLINE)" = 1 ]; then echo "another-rtc: OFFLINE=1, but $@ is not there" >&2; exit 1; fi
+	@if [ "$(OFFLINE)" = 1 ]; then echo "tacky-media: OFFLINE=1, but $@ is not there" >&2; exit 1; fi
 	@set -eu; url=$$(sed -n 's/^$(1)=//p' $(WEBRTC_VERSIONS)); commit=$$(sed -n 's/^$(2)=//p' $(WEBRTC_VERSIONS)); \
-	[ -n "$$url" ] && [ -n "$$commit" ] || { echo "another-rtc: no $(1)/$(2) in $(WEBRTC_VERSIONS)"; exit 1; }; \
+	[ -n "$$url" ] && [ -n "$$commit" ] || { echo "tacky-media: no $(1)/$(2) in $(WEBRTC_VERSIONS)"; exit 1; }; \
 	echo "$(3) <- $${url%.git} @ $$commit $(4)"; \
 	rm -rf $(3); mkdir -p $(3); \
 	curl -fsSL "$${url%.git}/+archive/$$commit$(4).tar.gz" | tar xz -C $(3); \
-	test -e $@ || { echo "another-rtc: $@ did not come out of that archive"; exit 1; }
+	test -e $@ || { echo "tacky-media: $@ did not come out of that archive"; exit 1; }
 endef
 
 $(WEBRTC_LIBCXX_DIR)/include/__config: $(WEBRTC_VERSIONS)
@@ -235,39 +235,39 @@ webrtc-stage: webrtc-fetch
 # Configured every time (seconds; the project globs its sources), then ninja.
 # No build type: webrtc/'s flags are complete and Chromium's, not CMake's.
 ##
-## webrtc: libanother_rtc_webrtc.so, webrtc/ built with the pinned clang into
+## webrtc: libtackymedia_webrtc.so, webrtc/ built with the pinned clang into
 ##   BUILD_DIR/webrtc (no soname: loaded by path), after webrtc-stage;
 ##   WEBRTC_CMAKE_FLAGS adds -D flags
 webrtc: webrtc-stage
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_TREE) -G Ninja $(WEBRTC_CMAKE_FLAGS)
 	$(NINJA) -C $(WEBRTC_TREE) -j $(JOBS)
 	@test -f $(WEBRTC_TREE)/$(WEBRTC_LIBNAME).so || { \
-	  echo "another-rtc: $(WEBRTC_TREE) built, but has no $(WEBRTC_LIBNAME).so"; exit 1; }
+	  echo "tacky-media: $(WEBRTC_TREE) built, but has no $(WEBRTC_LIBNAME).so"; exit 1; }
 	@ls -l $(WEBRTC_TREE)/$(WEBRTC_LIBNAME).so
 
 ## test-webrtc: the ctest suite of BUILD_DIR/webrtc (the three C++ unit
-##   tests), then the contract tests of BUILD_DIR/another_rtc against
-##   libanother_rtc_webrtc.so (test_contract_webrtc, test_another_rtc_shared_webrtc:
+##   tests), then the contract tests of BUILD_DIR/tacky_media against
+##   libtackymedia_webrtc.so (test_contract_webrtc, test_tacky_media_shared_webrtc:
 ##   the root project's tests block, given the library by path), the same
-##   programs test-another-rtc runs against the libdatachannel implementation
+##   programs test-tacky-media runs against the libdatachannel implementation
 test-webrtc: webrtc lib
 	LD_LIBRARY_PATH=$(WEBRTC_TREE)$(if $(LD_LIBRARY_PATH),:$(LD_LIBRARY_PATH)) \
 	    $(CTEST) --test-dir $(WEBRTC_TREE) --output-on-failure -j $(JOBS)
-	$(call another_rtc_configure,$(BUILD_DIR)/another_rtc,$(RTCMA_TREE),$(RTCMV_TREE),-DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DANOTHER_RTC_WEBRTC_LIBRARY=$(WEBRTC_TREE)/$(WEBRTC_LIBNAME).so)
-	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/another_rtc -j $(JOBS)
-	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/another_rtc -R _webrtc --output-on-failure -j $(JOBS)
+	$(call tacky_media_configure,$(BUILD_DIR)/tacky_media,$(RTCMA_TREE),$(RTCMV_TREE),-DCMAKE_BUILD_TYPE=$(BUILD_TYPE) -DTACKY_MEDIA_WEBRTC_LIBRARY=$(WEBRTC_TREE)/$(WEBRTC_LIBNAME).so)
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/tacky_media -j $(JOBS)
+	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/tacky_media -R _webrtc --output-on-failure -j $(JOBS)
 
-## webrtc-verify: what libanother_rtc_webrtc.so is: its exports (another_rtc_*
+## webrtc-verify: what libtackymedia_webrtc.so is: its exports (tacky_media_*
 ##   alone), what it needs (no libstdc++, no libc++), its glibc floor
 webrtc-verify:
 	@so=$(WEBRTC_TREE)/$(WEBRTC_LIBNAME).so; file -L $$so; \
 	 echo "exported:"; nm -D --defined-only $$so | awk '{print "  " $$NF}' | sort; \
 	 echo "needs:"; readelf -d $$so | sed -n 's/.*(NEEDED).*\[\(.*\)\]/  \1/p'; \
 	 echo "glibc floor: $$(objdump -T $$so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"; \
-	 ! nm -D --defined-only $$so | awk '{print $$NF}' | grep -v '^another_rtc_' | grep . \
-	   || { echo "another-rtc: exports beyond another_rtc_* (above)"; exit 1; }; \
+	 ! nm -D --defined-only $$so | awk '{print $$NF}' | grep -v '^tacky_media_' | grep . \
+	   || { echo "tacky-media: exports beyond tacky_media_* (above)"; exit 1; }; \
 	 ! readelf -d $$so | grep -q 'NEEDED.*lib\(std\)\{0,1\}c++' \
-	   || { echo "another-rtc: links a C++ runtime; the archive's libc++ is meant to be the only one"; exit 1; }
+	   || { echo "tacky-media: links a C++ runtime; the archive's libc++ is meant to be the only one"; exit 1; }
 
 ## webrtc-clean: drop the webrtc build trees (not WEBRTC_PREBUILT)
 webrtc-clean:
@@ -291,13 +291,13 @@ webrtc-android-stage: webrtc-android-fetch
 	$(webrtc_stage_toolchain)
 	$(call webrtc_link,$(WEBRTC_ANDROID_DIR),webrtc-android)
 
-## webrtc-android: libanother_rtc_webrtc.so for arm64-v8a into
+## webrtc-android: libtackymedia_webrtc.so for arm64-v8a into
 ##   BUILD_DIR/webrtc-android, a stripped copy and webrtc.jar into its out/
-##   (ANDROID_NDK=<ndk>, mounted with ANOTHER_RTC_RUN_ARGS)
+##   (ANDROID_NDK=<ndk>, mounted with TACKY_MEDIA_RUN_ARGS)
 webrtc-android: webrtc-android-stage
 	@test -d "$(ANDROID_NDK)/toolchains/llvm/prebuilt/linux-x86_64/sysroot" || { \
-	  echo "another-rtc: ANDROID_NDK=$(ANDROID_NDK) is not an NDK; no image here carries one:"; \
-	  echo "  ANOTHER_RTC_RUN_ARGS='-v /opt/android-ndk-r29:/opt/android-ndk-r29:ro' \\"; \
+	  echo "tacky-media: ANDROID_NDK=$(ANDROID_NDK) is not an NDK; no image here carries one:"; \
+	  echo "  TACKY_MEDIA_RUN_ARGS='-v /opt/android-ndk-r29:/opt/android-ndk-r29:ro' \\"; \
 	  echo "      make webrtc-android ANDROID_NDK=/opt/android-ndk-r29"; exit 1; }
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_ANDROID_TREE) -G Ninja \
 	    -DWEBRTC_ANDROID_NDK=$(ANDROID_NDK) $(WEBRTC_CMAKE_FLAGS)
@@ -334,7 +334,7 @@ win-webrtc-stage: win-webrtc-fetch
 	$(call webrtc_link,$(WEBRTC_WINDOWS_DIR),webrtc-windows)
 	$(call webrtc_link,$(WEBRTC_XWIN_DIR),xwin)
 
-## win-webrtc: libanother_rtc_webrtc.dll (clang-cl, /MT) into
+## win-webrtc: libtackymedia_webrtc.dll (clang-cl, /MT) into
 ##   WIN_BUILD_DIR/webrtc, after win-webrtc-stage (windows image)
 win-webrtc: win-webrtc-stage
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_WINDOWS_TREE) -G Ninja \
@@ -355,10 +355,10 @@ webrtc-macos-stage: webrtc-macos-fetch
 	$(webrtc_stage_toolchain)
 	$(call webrtc_link,$(WEBRTC_MACOS_DIR),webrtc-macos)
 
-## webrtc-macos: libanother_rtc_webrtc.dylib into BUILD_DIR/webrtc-macos (on a Mac)
+## webrtc-macos: libtackymedia_webrtc.dylib into BUILD_DIR/webrtc-macos (on a Mac)
 webrtc-macos: webrtc-macos-stage
 	@xcrun --show-sdk-path >/dev/null 2>&1 || { \
-	  echo "another-rtc: no macOS SDK (xcrun --show-sdk-path failed): xcode-select --install"; exit 1; }
+	  echo "tacky-media: no macOS SDK (xcrun --show-sdk-path failed): xcode-select --install"; exit 1; }
 	$(CMAKE) -S $(WEBRTC_SRC) -B $(WEBRTC_MACOS_TREE) -G Ninja -DWEBRTC_MACOS=ON $(WEBRTC_CMAKE_FLAGS)
 	$(NINJA) -C $(WEBRTC_MACOS_TREE) -j $(JOBS)
 	@ls -l $(WEBRTC_MACOS_TREE)/$(WEBRTC_LIBNAME).dylib

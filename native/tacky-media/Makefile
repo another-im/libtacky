@@ -1,24 +1,24 @@
-# another-rtc -- a WebRTC media stack as a C library: libdatachannel
+# tacky-media -- a WebRTC media stack as a C library: libdatachannel
 # (patched, shared), Opus and libvpx (fetched by checksum, bundled
 # statically), the audio engine rtc-ma and the video engine rtc-mv, behind
-# include/another_rtc.h:
+# include/tacky_media.h:
 #
-#   make lib         libanother_rtc.so.1 and libanother_rtc.a into BUILD_DIR/another_rtc
-#   make install     PREFIX=... : the library, libdatachannel, another_rtc.h, another_rtc.pc
-#   make test        the engines' ctest suites and libanother_rtc's
-#   make webrtc      libanother_rtc_webrtc.so, another_rtc.h over a prebuilt
+#   make lib         libtackymedia.so.1 and libtackymedia.a into BUILD_DIR/tacky_media
+#   make install     PREFIX=... : the library, libdatachannel, tacky_media.h, tacky_media.pc
+#   make test        the engines' ctest suites and libtackymedia's
+#   make webrtc      libtackymedia_webrtc.so, tacky_media.h over a prebuilt
 #                    libwebrtc (webrtc.mk; opt-in: it fetches 1.4 GB)
 #
-# A host binds another_rtc.h once, against what `install` stages, and loads
+# A host binds tacky_media.h once, against what `install` stages, and loads
 # either implementation by path.
-# win-lib cross-builds libanother_rtc as a Windows x64 DLL (MinGW-w64).
+# win-lib cross-builds libtackymedia as a Windows x64 DLL (MinGW-w64).
 #
 #   make help        the goals, the variables and where each goal runs
 
-ANOTHER_RTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+TACKY_MEDIA_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
 # ---------------------------------------------------------------------------
-# Where make runs (the user, 2026-10-05: "the another-rtc should be built also in
+# Where make runs (the user, 2026-10-05: "the tacky-media should be built also in
 # containers for anything but mac"), as libtacky's own Makefile does it. On a
 # Linux host, `make <goals>` starts this repository's build image
 # (docker/linux.Dockerfile, built by docker/run.sh when it is missing or
@@ -31,11 +31,11 @@ ANOTHER_RTC_DIR   := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 # Never from inside a container or a make: libtacky's build calling this
 # make from its own image (LIBTACKY_IN_CONTAINER) or as a sub-make
 # (MAKELEVEL > 0) is already where it should be, and so is every make
-# docker/run.sh starts (ANOTHER_RTC_IN_CONTAINER). Really on the host: help, and
+# docker/run.sh starts (TACKY_MEDIA_IN_CONTAINER). Really on the host: help, and
 # everything on macOS (uname Darwin: a container engine there runs Linux,
 # and the Mac's extensions are the Mac's). HOST=1 runs everything here, for a
 # Linux machine set up to build without containers.
-IN_CONTAINER  := $(or $(ANOTHER_RTC_IN_CONTAINER),$(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
+IN_CONTAINER  := $(or $(TACKY_MEDIA_IN_CONTAINER),$(LIBTACKY_IN_CONTAINER),$(ANOTHERIM_IN_CONTAINER),$(wildcard /.dockerenv),$(wildcard /run/.containerenv))
 HOST_OS       := $(shell uname -s 2>/dev/null)
 HOST_GOALS    := help docs
 WINDOWS_GOALS := win-lib win-engines win-libressl win-libdatachannel win-codecs win-verify win-clean \
@@ -55,9 +55,9 @@ DELEGATE_VARS := $(strip $(foreach v,$(.VARIABLES),$(if $(filter command line,$(
 $(GOALS): in-container ; @:
 in-container:
 ifneq ($(filter $(WINDOWS_GOALS),$(GOALS)),)
-	@$(ANOTHER_RTC_DIR)/docker/run.sh windows docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+	@$(TACKY_MEDIA_DIR)/docker/run.sh windows docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
 else
-	@$(ANOTHER_RTC_DIR)/docker/run.sh docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+	@$(TACKY_MEDIA_DIR)/docker/run.sh docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
 endif
 
 else
@@ -66,7 +66,7 @@ else
 # Every tree is a `?=` a caller may move, made absolute here: cmake and the
 # copy steps run in other directories, and make matches a prerequisite to a
 # rule by its text.
-BUILD_DIR     ?= $(ANOTHER_RTC_DIR)/_build
+BUILD_DIR     ?= $(TACKY_MEDIA_DIR)/_build
 override BUILD_DIR := $(abspath $(BUILD_DIR))
 DL_DIR        ?= $(BUILD_DIR)/dl
 override DL_DIR := $(abspath $(DL_DIR))
@@ -79,7 +79,7 @@ override COV_DIR := $(abspath $(COV_DIR))
 # whose image carries no OpenSSL. Empty (the default on the host): cmake's
 # own find_package(OpenSSL), the system's.
 LIBRESSL_OWN_PREFIX := $(BUILD_DIR)/libressl/prefix
-LIBRESSL_PREFIX ?= $(if $(ANOTHER_RTC_IN_CONTAINER),own)
+LIBRESSL_PREFIX ?= $(if $(TACKY_MEDIA_IN_CONTAINER),own)
 override LIBRESSL_PREFIX := $(if $(filter own,$(LIBRESSL_PREFIX)),$(LIBRESSL_OWN_PREFIX),$(if $(LIBRESSL_PREFIX),$(abspath $(LIBRESSL_PREFIX))))
 JOBS          ?= $(shell nproc 2>/dev/null || echo 4)
 CMAKE         ?= cmake
@@ -95,7 +95,7 @@ OFFLINE       ?= $(TCL_OFFLINE)
 # ---- the pinned sources --------------------------------------------------
 # libdatachannel is the submodule third_party/libdatachannel (v0.24.6);
 # Opus and libvpx are release tarballs, fetched by version and checksum.
-LIBDC_SRC     := $(ANOTHER_RTC_DIR)/third_party/libdatachannel
+LIBDC_SRC     := $(TACKY_MEDIA_DIR)/third_party/libdatachannel
 OPUS_VER      := 1.6.1
 OPUS_URL      := https://downloads.xiph.org/releases/opus/opus-$(OPUS_VER).tar.gz
 OPUS_TAR      := $(DL_DIR)/opus-$(OPUS_VER).tar.gz
@@ -114,21 +114,21 @@ LIBRESSL_VER    := 4.3.2
 LIBRESSL_URL    := https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
 LIBRESSL_TAR    := $(DL_DIR)/libressl-$(LIBRESSL_VER).tar.gz
 LIBRESSL_SHA256 := edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
-LIBRESSL_PATCHES := $(sort $(wildcard $(ANOTHER_RTC_DIR)/patches/libressl-*.patch))
+LIBRESSL_PATCHES := $(sort $(wildcard $(TACKY_MEDIA_DIR)/patches/libressl-*.patch))
 
 # ---- our sources ---------------------------------------------------------
 # The engines. So an edit rebuilds them: cmake's own graph only helps once
 # make has decided to run it at all.
-RTCMA_SRC     := $(ANOTHER_RTC_DIR)/rtc-ma
-RTCMV_SRC     := $(ANOTHER_RTC_DIR)/rtc-mv
+RTCMA_SRC     := $(TACKY_MEDIA_DIR)/rtc-ma
+RTCMV_SRC     := $(TACKY_MEDIA_DIR)/rtc-mv
 RTCMA_SRCS    := $(wildcard $(RTCMA_SRC)/*/*.c $(RTCMA_SRC)/*/*.h)
 RTCMV_SRCS    := $(wildcard $(RTCMV_SRC)/*/*.c $(RTCMV_SRC)/*/*.h)
-ANOTHER_RTC_SRCS    := $(ANOTHER_RTC_DIR)/CMakeLists.txt $(wildcard $(ANOTHER_RTC_DIR)/src/*.c $(ANOTHER_RTC_DIR)/include/*.h $(ANOTHER_RTC_DIR)/cmake/*)
-LIBDC_PATCHES := $(sort $(wildcard $(ANOTHER_RTC_DIR)/patches/libdatachannel-*.patch))
+TACKY_MEDIA_SRCS    := $(TACKY_MEDIA_DIR)/CMakeLists.txt $(wildcard $(TACKY_MEDIA_DIR)/src/*.c $(TACKY_MEDIA_DIR)/include/*.h $(TACKY_MEDIA_DIR)/cmake/*)
+LIBDC_PATCHES := $(sort $(wildcard $(TACKY_MEDIA_DIR)/patches/libdatachannel-*.patch))
 
 # ---- the build tree ------------------------------------------------------
 # The engines' cmake trees, configured once each, and what comes out of
-# them: the archives libanother_rtc links.
+# them: the archives libtackymedia links.
 RTCMA_TREE    := $(BUILD_DIR)/rtcma
 RTCMV_TREE    := $(BUILD_DIR)/rtcmv
 RTCMA_LIB     := $(RTCMA_TREE)/librtcma.a
@@ -140,7 +140,7 @@ LIBDC_CONFIG  := $(RTC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cma
 LIBDC_STATIC_PREFIX := $(BUILD_DIR)/static/prefix
 LIBDC_STATIC_CONFIG := $(LIBDC_STATIC_PREFIX)/lib/cmake/LibDataChannel/LibDataChannelConfig.cmake
 LIBDC_BUILD_SRC   := $(BUILD_DIR)/libdatachannel-src
-LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.another-rtc-patched
+LIBDC_BUILD_STAMP := $(LIBDC_BUILD_SRC)/.tacky-media-patched
 OPUS_SRC      := $(BUILD_DIR)/opus-$(OPUS_VER)
 VPX_SRC       := $(BUILD_DIR)/libvpx-$(VPX_VER)
 
@@ -168,7 +168,7 @@ TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_
 
 .DEFAULT_GOAL := help
 .PHONY: help sources engines libdatachannel libdatachannel-static codecs libressl \
-        lib install test test-audio test-video test-another-rtc \
+        lib install test test-audio test-video test-tacky-media \
         coverage coverage-build coverage-run coverage-report \
         docs clean distclean
 
@@ -179,21 +179,21 @@ TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_
 ##   (e.g. COV=_build/linux/cov), else the README's last figures are kept.
 ##   Always on the host; DOCS_CHECK=1 only checks that README.md is current
 docs:
-	$(PYTHON3) $(ANOTHER_RTC_DIR)/tools/stats.py --readme $(if $(COV),--cov $(COV)) $(if $(DOCS_CHECK),--check) $(ANOTHER_RTC_DIR)
+	$(PYTHON3) $(TACKY_MEDIA_DIR)/tools/stats.py --readme $(if $(COV),--cov $(COV)) $(if $(DOCS_CHECK),--check) $(TACKY_MEDIA_DIR)
 help:
-	@echo "another-rtc -- a WebRTC media stack as a C library (libanother_rtc, another_rtc.h)"
+	@echo "tacky-media -- a WebRTC media stack as a C library (libtackymedia, tacky_media.h)"
 	@echo
 	@echo "where the goals run:"
-	@echo "  Linux host   every goal but help in this repository's build image another-rtc-build:linux"
+	@echo "  Linux host   every goal but help in this repository's build image tacky-media-build:linux"
 	@echo "               (docker/run.sh docker/in-image.sh <goal>, the tree under _build/linux);"
-	@echo "               the win-* goals in another-rtc-build:windows (docker/run.sh windows,"
+	@echo "               the win-* goals in tacky-media-build:windows (docker/run.sh windows,"
 	@echo "               the tree under _build/windows). HOST=1 runs them here instead."
 	@echo "  macOS host   every goal here, on the host (Xcode's toolchain)"
 	@echo "  a container, or a make called by another make (libtacky's): every goal here"
 	@echo "  now: $(if $(ON_HOST),$(if $(IN_CONTAINER),in a container,$(if $(filter Darwin,$(HOST_OS)),on the macOS host,$(if $(HOST),on the host (HOST=1),on the host (a sub-make)))),on a $(HOST_OS) host: goals go to the container)"
 	@echo
 	@echo "goals:"
-	@sed -n 's/^## \{0,1\}/  /p' $(ANOTHER_RTC_DIR)/Makefile $(ANOTHER_RTC_DIR)/webrtc.mk
+	@sed -n 's/^## \{0,1\}/  /p' $(TACKY_MEDIA_DIR)/Makefile $(TACKY_MEDIA_DIR)/webrtc.mk
 	@echo
 	@echo "variables (now):"
 	@echo "  BUILD_DIR=$(BUILD_DIR)"
@@ -213,7 +213,7 @@ help:
 #   $(call fetch,URL,SHA256)
 define fetch
 	@if [ "$(OFFLINE)" = 1 ]; then \
-	    echo "another-rtc: OFFLINE=1, but $@ is not there: the offline build's sources lack it" >&2; exit 1; fi
+	    echo "tacky-media: OFFLINE=1, but $@ is not there: the offline build's sources lack it" >&2; exit 1; fi
 	mkdir -p $(@D)
 	rm -f $@.part
 	curl -fsSL -o $@.part $(1)
@@ -251,7 +251,7 @@ $(VPX_SRC)/configure: $(VPX_TAR)
 # command rather than a cmake error three directories deep.
 $(LIBDC_SRC)/CMakeLists.txt:
 	@echo "error: $@ is missing: libdatachannel is the submodule third_party/libdatachannel."; \
-	 echo "    git -C $(ANOTHER_RTC_DIR) submodule update --init --recursive third_party/libdatachannel"; \
+	 echo "    git -C $(TACKY_MEDIA_DIR) submodule update --init --recursive third_party/libdatachannel"; \
 	 exit 1
 
 ##
@@ -308,12 +308,12 @@ endef
 ##
 ## engines: rtc-ma and rtc-mv, each configured in its own cmake tree with
 ##   Opus or libvpx bundled (BUILD_DIR/rtcma, BUILD_DIR/rtcmv), built as the
-##   archives libanother_rtc links
+##   archives libtackymedia links
 engines: $(RTCMA_LIB) $(RTCMV_LIB)
 
 # One configure per tree. RTCMA_TEST_NULL_BACKEND builds rtcma_testnull,
 # rtc-ma on miniaudio's null backend, beside the engine: the headless tests,
-# libanother_rtc's suite and a host's own suites link it, nothing
+# libtackymedia's suite and a host's own suites link it, nothing
 # shipped does.
 $(RTCMA_STAMP): $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)/CMakeLists.txt $(LIBDC_CONFIG)
 	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(RTCMA_TREE) -G Ninja \
@@ -344,7 +344,7 @@ $(RTCMV_LIB): $(RTCMV_STAMP)
 # ---- libdatachannel ------------------------------------------------------
 ##
 ## libdatachannel: the shared library, installed to BUILD_DIR/prefix (its
-##   .so goes beside libanother_rtc.so)
+##   .so goes beside libtackymedia.so)
 libdatachannel: $(LIBDC_CONFIG)
 
 $(LIBDC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
@@ -377,45 +377,45 @@ $(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
 	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/static/libdatachannel -j $(JOBS) install
 	touch $@
 
-# ---- libanother_rtc --------------------------------------------------------
+# ---- libtackymedia --------------------------------------------------------
 # The CMake project at the top of this repository (CMakeLists.txt) builds
-# include/another_rtc.h's library from src/another_rtc.c, src/common.c and
+# include/tacky_media.h's library from src/tacky_media.c, src/common.c and
 # the engines' archives (the trees above, with the Opus and libvpx they
 # bundled).
-#   $(call another_rtc_configure,TREE,RTCMA_TREE,RTCMV_TREE,EXTRA_CMAKE_ARGS)
-define another_rtc_configure
-	$(CMAKE_ENV) $(CMAKE) -S $(ANOTHER_RTC_DIR) -B $(1) -G Ninja \
+#   $(call tacky_media_configure,TREE,RTCMA_TREE,RTCMV_TREE,EXTRA_CMAKE_ARGS)
+define tacky_media_configure
+	$(CMAKE_ENV) $(CMAKE) -S $(TACKY_MEDIA_DIR) -B $(1) -G Ninja \
 	    -DCMAKE_PREFIX_PATH=$(RTC_PREFIX) \
-	    -DANOTHER_RTC_RTCMA_LIBRARY=$(2)/librtcma.a \
-	    -DANOTHER_RTC_RTCMA_TESTNULL_LIBRARY=$(2)/librtcma_testnull.a \
-	    -DANOTHER_RTC_OPUS_LIBRARY=$(2)/vendor/lib/libopus.a \
-	    -DANOTHER_RTC_RTCMV_LIBRARY=$(3)/librtcmv.a \
-	    -DANOTHER_RTC_VPX_LIBRARY=$(3)/vendor/lib/libvpx.a $(4)
+	    -DTACKY_MEDIA_RTCMA_LIBRARY=$(2)/librtcma.a \
+	    -DTACKY_MEDIA_RTCMA_TESTNULL_LIBRARY=$(2)/librtcma_testnull.a \
+	    -DTACKY_MEDIA_OPUS_LIBRARY=$(2)/vendor/lib/libopus.a \
+	    -DTACKY_MEDIA_RTCMV_LIBRARY=$(3)/librtcmv.a \
+	    -DTACKY_MEDIA_VPX_LIBRARY=$(3)/vendor/lib/libvpx.a $(4)
 endef
 
 ##
-## lib: libanother_rtc, the C library of include/another_rtc.h, shared (libanother_rtc.so.1,
+## lib: libtackymedia, the C library of include/tacky_media.h, shared (libtackymedia.so.1,
 ##   rtc-ma, rtc-mv, Opus and libvpx inside, linking libdatachannel.so) and
-##   static (libanother_rtc.a, the same objects merged), into BUILD_DIR/another_rtc
-lib: $(BUILD_DIR)/another_rtc/libanother_rtc.a
+##   static (libtackymedia.a, the same objects merged), into BUILD_DIR/tacky_media
+lib: $(BUILD_DIR)/tacky_media/libtackymedia.a
 
-$(BUILD_DIR)/another_rtc/libanother_rtc.a: $(ANOTHER_RTC_SRCS) $(RTCMA_LIB) $(RTCMV_LIB)
-	$(call another_rtc_configure,$(BUILD_DIR)/another_rtc,$(RTCMA_TREE),$(RTCMV_TREE),-DCMAKE_BUILD_TYPE=$(BUILD_TYPE))
-	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/another_rtc -j $(JOBS) another_rtc another_rtc_static
+$(BUILD_DIR)/tacky_media/libtackymedia.a: $(TACKY_MEDIA_SRCS) $(RTCMA_LIB) $(RTCMV_LIB)
+	$(call tacky_media_configure,$(BUILD_DIR)/tacky_media,$(RTCMA_TREE),$(RTCMV_TREE),-DCMAKE_BUILD_TYPE=$(BUILD_TYPE))
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/tacky_media -j $(JOBS) tacky_media tacky_media_static
 	touch $@
 
-## install: libanother_rtc.so*, libanother_rtc.a, the libdatachannel.so* they link,
-##   include/another_rtc.h and lib/pkgconfig/another_rtc.pc into PREFIX (in the container
+## install: libtackymedia.so*, libtackymedia.a, the libdatachannel.so* they link,
+##   include/tacky_media.h and lib/pkgconfig/tacky_media.pc into PREFIX (in the container
 ##   only this checkout is mounted: a PREFIX under it, or HOST=1)
 PREFIX ?= /usr/local
 install: lib
-	$(CMAKE) --install $(BUILD_DIR)/another_rtc --prefix $(abspath $(PREFIX))
+	$(CMAKE) --install $(BUILD_DIR)/tacky_media --prefix $(abspath $(PREFIX))
 
 # ---- tests ---------------------------------------------------------------
 ##
-## test: the engines' ctest suites and libanother_rtc's (libtacky's binding
+## test: the engines' ctest suites and libtackymedia's (libtacky's binding
 ##   suites are its test-media, over the same trees)
-test: test-audio test-video test-another-rtc
+test: test-audio test-video test-tacky-media
 
 ## test-audio: rtc-ma's ctest suite, the `audible` label (a real device)
 ##   left out; the headless tests run on rtcma_testnull, miniaudio's null
@@ -430,18 +430,18 @@ test-video: $(RTCMV_STAMP)
 	$(CMAKE_ENV) $(NINJA) -C $(RTCMV_TREE) -j $(JOBS)
 	$(TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(RTCMV_TREE) --output-on-failure -j $(JOBS)
 
-## test-another-rtc: libanother_rtc's C tests: test_another_rtc (a loopback call between two
+## test-tacky-media: libtackymedia's C tests: test_tacky_media (a loopback call between two
 ##   backends in one process on rtc-ma's null backend and rtc-mv's test
-##   camera, the data channel, every error path), test_another_rtc_shared
-##   (the shared library through another_rtc.h alone) and test_contract (the
+##   camera, the data channel, every error path), test_tacky_media_shared
+##   (the shared library through tacky_media.h alone) and test_contract (the
 ##   header's contract, the program test-webrtc runs against the other
 ##   implementation too; the _webrtc twins are left to that goal)
-test-another-rtc: lib
-	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/another_rtc -j $(JOBS)
-	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/another_rtc -E _webrtc --output-on-failure -j $(JOBS)
+test-tacky-media: lib
+	$(CMAKE_ENV) $(NINJA) -C $(BUILD_DIR)/tacky_media -j $(JOBS)
+	$(TEST_LDPATH) $(CTEST) --test-dir $(BUILD_DIR)/tacky_media -E _webrtc --output-on-failure -j $(JOBS)
 
 # ---- coverage ------------------------------------------------------------
-# Our C (rtc-ma, rtc-mv, libanother_rtc), each configured as the build does
+# Our C (rtc-ma, rtc-mv, libtackymedia), each configured as the build does
 # it, in a tree of its own under COV_DIR/media with --coverage on our
 # targets only (CMAKE_C_FLAGS does not reach the bundled Opus and libvpx,
 # which stay Release; libdatachannel is the ordinary prefix). Built with the
@@ -457,7 +457,7 @@ test-another-rtc: lib
 # object ran to COV_DIR/c/<tree>.missed), and tools/coverage-report.py
 # prints the per-file table.
 COV_MEDIA       := $(COV_DIR)/media
-COV_MEDIA_TREES := rtcma rtcmv another_rtc
+COV_MEDIA_TREES := rtcma rtcmv tacky_media
 COV_CMAKE := -G Ninja -DCMAKE_BUILD_TYPE=Release \
     '-DCMAKE_C_FLAGS_RELEASE=-O0 -g -DNDEBUG' -DCMAKE_C_FLAGS=--coverage \
     -DCMAKE_EXE_LINKER_FLAGS=--coverage -DCMAKE_MODULE_LINKER_FLAGS=--coverage \
@@ -478,7 +478,7 @@ coverage-build: $(LIBDC_CONFIG) $(OPUS_SRC)/CMakeLists.txt $(VPX_SRC)/configure
 	    -DRTCMV_CORE_ONLY=OFF -DRTCMV_TESTING=ON -DRTCMV_BUNDLE_LIBDATACHANNEL=OFF \
 	    -DRTCMV_BUNDLE_LIBVPX=ON -DRTCMV_LIBVPX_SOURCE_DIR=$(VPX_SRC) \
 	    -DRTCMV_LIBVPX_TARGET=$(VPX_TARGET)
-	$(call another_rtc_configure,$(COV_MEDIA)/another_rtc,$(COV_MEDIA)/rtcma,$(COV_MEDIA)/rtcmv,$(COV_CMAKE))
+	$(call tacky_media_configure,$(COV_MEDIA)/tacky_media,$(COV_MEDIA)/rtcma,$(COV_MEDIA)/rtcmv,$(COV_CMAKE))
 	for t in $(COV_MEDIA_TREES); do $(CMAKE_ENV) $(NINJA) -C $(COV_MEDIA)/$$t -j $(JOBS) || exit 1; done
 	find $(COV_MEDIA) -name '*.gcda' -delete
 
@@ -489,10 +489,10 @@ coverage-run:
 	    || echo "coverage: rtcma ctest failed (above)"
 	cd $(COV_MEDIA) && $(TEST_LDPATH) RTCMV_CAMERA=test $(CTEST) --test-dir $(COV_MEDIA)/rtcmv --output-on-failure -j $(JOBS) \
 	    || echo "coverage: rtcmv ctest failed (above)"
-	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/another_rtc --output-on-failure -j $(JOBS) \
-	    || echo "coverage: another-rtc ctest failed (above)"
+	cd $(COV_MEDIA) && $(TEST_LDPATH) $(CTEST) --test-dir $(COV_MEDIA)/tacky_media --output-on-failure -j $(JOBS) \
+	    || echo "coverage: tacky-media ctest failed (above)"
 
-## coverage-report: gcov into COV_DIR/c/{rtcma,rtcmv,another_rtc}.gcov.txt
+## coverage-report: gcov into COV_DIR/c/{rtcma,rtcmv,tacky_media}.gcov.txt
 ##   and .missed, then the per-file table (tools/coverage-report.py)
 coverage-report:
 	mkdir -p $(COV_DIR)/c
@@ -501,13 +501,13 @@ coverage-report:
 	    ( cd $(COV_MEDIA)/gcov-$$t && find $(COV_MEDIA)/$$t -name '*.gcno' -not -path '*_static.dir/*' \
 	        -not -path '*/_opus/*' -not -path '*/_vpx/*' | sort | xargs $(GCOV) -p ) \
 	      > $(COV_DIR)/c/$$t.gcov.txt 2>&1 || exit 1; \
-	    $(PYTHON3) $(ANOTHER_RTC_DIR)/tools/gcov-union.py $(COV_DIR)/c/$$t.gcov.txt $(COV_MEDIA)/gcov-$$t || exit 1; \
+	    $(PYTHON3) $(TACKY_MEDIA_DIR)/tools/gcov-union.py $(COV_DIR)/c/$$t.gcov.txt $(COV_MEDIA)/gcov-$$t || exit 1; \
 	done
-	$(PYTHON3) $(ANOTHER_RTC_DIR)/tools/coverage-report.py --root $(ANOTHER_RTC_DIR) $(addprefix $(COV_DIR)/c/,$(addsuffix .gcov.txt,$(COV_MEDIA_TREES)))
+	$(PYTHON3) $(TACKY_MEDIA_DIR)/tools/coverage-report.py --root $(TACKY_MEDIA_DIR) $(addprefix $(COV_DIR)/c/,$(addsuffix .gcov.txt,$(COV_MEDIA_TREES)))
 
 # ---- Windows x64 (MinGW-w64) ---------------------------------------------
-# libanother_rtc as a Windows DLL, cross-built in the windows image
-# (docker/windows.Dockerfile, another-rtc-build:windows: Fedora's mingw64
+# libtackymedia as a Windows DLL, cross-built in the windows image
+# (docker/windows.Dockerfile, tacky-media-build:windows: Fedora's mingw64
 # toolchain on Rocky, nasm): `make win-lib` from a Linux host, which
 # docker/run.sh windows runs as docker/in-image.sh win-lib with every tree
 # under _build/windows:
@@ -518,9 +518,9 @@ coverage-report:
 #   win-codecs          the unpacked Opus and libvpx (the native rules' trees)
 #   win-engines         rtc-ma and rtc-mv as archives, Opus and libvpx bundled,
 #                       in WIN_BUILD_DIR/{rtcma,rtcmv}
-#   win-lib             libanother_rtc.dll (and libanother_rtc.a, the merged
+#   win-lib             libtackymedia.dll (and libtackymedia.a, the merged
 #                       archive) over them, with libdatachannel.dll and
-#                       another_rtc.h copied into W_LIB_DIR, then win-verify
+#                       tacky_media.h copied into W_LIB_DIR, then win-verify
 #
 # The DLL links its GCC runtime statically (-static: libgcc, libstdc++,
 # winpthread), so the only non-system DLL it imports is libdatachannel.dll,
@@ -565,10 +565,10 @@ W_SSL_CMAKE    := -DOPENSSL_ROOT_DIR=$(W_PREFIX) -DOPENSSL_USE_STATIC_LIBS=TRUE 
 # triple and sysroot fixed inside, so ExternalProject sub-builds that forward
 # only CMAKE_TOOLCHAIN_FILE find the same headers. Rewritten when this
 # Makefile changes.
-$(W_TOOLCHAIN): $(ANOTHER_RTC_DIR)/Makefile
+$(W_TOOLCHAIN): $(TACKY_MEDIA_DIR)/Makefile
 	mkdir -p $(@D)
 	printf '%s\n' \
-	  '# Generated by another-rtc/Makefile: the MinGW-w64 cross toolchain.' \
+	  '# Generated by tacky-media/Makefile: the MinGW-w64 cross toolchain.' \
 	  'set(CMAKE_SYSTEM_NAME Windows)' \
 	  'set(CMAKE_SYSTEM_PROCESSOR x86_64)' \
 	  'set(CMAKE_C_COMPILER $(WIN_TRIPLE)-gcc)' \
@@ -582,15 +582,15 @@ $(W_TOOLCHAIN): $(ANOTHER_RTC_DIR)/Makefile
 
 define W_CHECK_MINGW
 	@command -v $(WIN_TRIPLE)-gcc >/dev/null 2>&1 || { \
-	  echo "another-rtc: no MinGW compiler ($(WIN_TRIPLE)-gcc) on PATH: the win-* goals"; \
+	  echo "tacky-media: no MinGW compiler ($(WIN_TRIPLE)-gcc) on PATH: the win-* goals"; \
 	  echo "  run in the windows image (make win-lib from a Linux host)"; exit 1; }
 endef
 
 ##
-## win-lib: libanother_rtc.dll and libanother_rtc.a (MinGW-w64), with
-##   libdatachannel.dll and another_rtc.h, into W_LIB_DIR; then win-verify.
+## win-lib: libtackymedia.dll and libtackymedia.a (MinGW-w64), with
+##   libdatachannel.dll and tacky_media.h, into W_LIB_DIR; then win-verify.
 ##   In the windows image (the tree under _build/windows)
-win-lib: $(W_LIB_DIR)/libanother_rtc.dll
+win-lib: $(W_LIB_DIR)/libtackymedia.dll
 	$(win_verify)
 
 ## win-engines, win-libressl, win-libdatachannel, win-codecs: its parts: the
@@ -644,20 +644,20 @@ $(W_RTCMV_LIB): $(RTCMV_SRC)/CMakeLists.txt $(RTCMV_SRCS) $(VPX_SRC)/configure $
 	$(CMAKE_ENV) $(NINJA) -C $(W_RTCMV_TREE) -j $(JOBS) rtcmv
 	touch $@
 
-# libanother_rtc over them, the same CMake project as `lib` under the cross
+# libtackymedia over them, the same CMake project as `lib` under the cross
 # toolchain (W_CMAKE's -DCMAKE_PREFIX_PATH comes after the configure
 # macro's and wins), without its test programs: nothing could run them.
 # The DLL, the merged archive, the libdatachannel.dll it imports and the
 # header go to W_LIB_DIR, the two DLLs stripped (the build trees keep the
 # symbols: libdatachannel.dll is 20 MB with them, most of it the static
 # libstdc++'s).
-$(W_LIB_DIR)/libanother_rtc.dll: $(ANOTHER_RTC_SRCS) $(W_RTCMA_LIB) $(W_RTCMV_LIB)
-	$(call another_rtc_configure,$(WIN_BUILD_DIR)/another_rtc,$(W_RTCMA_TREE),$(W_RTCMV_TREE),$(W_CMAKE) -DANOTHER_RTC_BUILD_TESTS=OFF)
-	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/another_rtc -j $(JOBS) another_rtc another_rtc_static
+$(W_LIB_DIR)/libtackymedia.dll: $(TACKY_MEDIA_SRCS) $(W_RTCMA_LIB) $(W_RTCMV_LIB)
+	$(call tacky_media_configure,$(WIN_BUILD_DIR)/tacky_media,$(W_RTCMA_TREE),$(W_RTCMV_TREE),$(W_CMAKE) -DTACKY_MEDIA_BUILD_TESTS=OFF)
+	$(CMAKE_ENV) $(NINJA) -C $(WIN_BUILD_DIR)/tacky_media -j $(JOBS) tacky_media tacky_media_static
 	mkdir -p $(W_LIB_DIR)
-	cp $(WIN_BUILD_DIR)/another_rtc/libanother_rtc.dll $(WIN_BUILD_DIR)/another_rtc/libanother_rtc.a \
-	   $(W_PREFIX)/bin/libdatachannel.dll $(ANOTHER_RTC_DIR)/include/another_rtc.h $(W_LIB_DIR)/
-	$(W_STRIP) --strip-unneeded $(W_LIB_DIR)/libanother_rtc.dll $(W_LIB_DIR)/libdatachannel.dll
+	cp $(WIN_BUILD_DIR)/tacky_media/libtackymedia.dll $(WIN_BUILD_DIR)/tacky_media/libtackymedia.a \
+	   $(W_PREFIX)/bin/libdatachannel.dll $(TACKY_MEDIA_DIR)/include/tacky_media.h $(W_LIB_DIR)/
+	$(W_STRIP) --strip-unneeded $(W_LIB_DIR)/libtackymedia.dll $(W_LIB_DIR)/libdatachannel.dll
 	touch $@
 
 ## win-verify: every DLL under W_LIB_DIR is PE32+ x86-64 and imports
@@ -684,9 +684,9 @@ endef
 win-clean:
 	rm -rf $(WIN_BUILD_DIR)
 
-# ---- libanother_rtc_webrtc ------------------------------------------------
-# The other implementation of another_rtc.h, over libwebrtc: webrtc.mk.
-include $(ANOTHER_RTC_DIR)/webrtc.mk
+# ---- libtackymedia_webrtc ------------------------------------------------
+# The other implementation of tacky_media.h, over libwebrtc: webrtc.mk.
+include $(TACKY_MEDIA_DIR)/webrtc.mk
 
 # ---- cleaning ------------------------------------------------------------
 ##
@@ -694,7 +694,7 @@ include $(ANOTHER_RTC_DIR)/webrtc.mk
 ##   (the own LibreSSL's too) (not DL_DIR's tarballs, nor WIN_BUILD_DIR:
 ##   win-clean)
 clean:
-	rm -rf $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv $(BUILD_DIR)/another_rtc \
+	rm -rf $(BUILD_DIR)/rtcma $(BUILD_DIR)/rtcmv $(BUILD_DIR)/tacky_media \
 	       $(BUILD_DIR)/libdatachannel $(BUILD_DIR)/static $(LIBDC_BUILD_SRC) $(RTC_PREFIX) \
 	       $(OPUS_SRC) $(VPX_SRC) $(COV_MEDIA) $(BUILD_DIR)/libressl
 

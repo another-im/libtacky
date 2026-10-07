@@ -13,7 +13,7 @@ package require taco
 package require tacky::testwait
 
 # Video group calls end to end: three accounts in hosted calls on Prosody,
-# over libanother_rtc_webrtc.so ($TACKY_WEBRTC_LIB, default dist/) with its
+# over libtackymedia_webrtc.so ($TACKY_WEBRTC_LIB, default dist/) with its
 # fake camera and dummy audio. Frames are counted: each leg's incoming video, and
 # the self-view, which must keep running as peers leave. The accounts share
 # the process, and so one camera.
@@ -38,7 +38,7 @@ namespace eval ::test::groupcall_video {
 
     variable LIB [expr {[info exists ::env(TACKY_WEBRTC_LIB)] ? $::env(TACKY_WEBRTC_LIB)
         : [file join [file dirname [file dirname [file dirname [file normalize [info script]]]]] \
-            dist libanother_rtc_webrtc.so]}]
+            dist libtackymedia_webrtc.so]}]
     ::tcltest::testConstraint webrtcLib [file exists $LIB]
 
     proc waitUntil {body {timeout 0}} {
@@ -218,8 +218,8 @@ namespace eval ::test::groupcall_video {
         variable Legs
         array unset Events
         array unset Legs
-        set ::env(ANOTHER_RTC_WEBRTC_FAKE_CAMERA) 1
-        set ::env(ANOTHER_RTC_WEBRTC_DUMMY_AUDIO) 1
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+        set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
         server_tacky -media-backend webrtc -webrtc-lib $LIB
         foreach {acc pass} $PASS {
             tacky account add -acc $acc -password $pass \

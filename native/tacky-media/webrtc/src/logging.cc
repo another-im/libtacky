@@ -1,6 +1,6 @@
-// libwebrtc's log to the host's on_log (another_rtc_config). The frame stream
+// libwebrtc's log to the host's on_log (tacky_media_config). The frame stream
 // writer (framestream/) logs into it too. Process-wide, as libwebrtc's log
-// is: the last another_rtc_open with an on_log owns the sink, and closing that
+// is: the last tacky_media_open with an on_log owns the sink, and closing that
 // backend silences it.
 #include "backend.h"
 
@@ -17,27 +17,27 @@ namespace tackywebrtc {
 namespace {
 using namespace webrtc;
 
-another_rtc_log_level LevelOf(LoggingSeverity severity) {
+tacky_media_log_level LevelOf(LoggingSeverity severity) {
     switch (severity) {
-        case LS_VERBOSE: return ANOTHER_RTC_LOG_VERBOSE;
-        case LS_INFO: return ANOTHER_RTC_LOG_INFO;
-        case LS_WARNING: return ANOTHER_RTC_LOG_WARNING;
-        case LS_ERROR: return ANOTHER_RTC_LOG_ERROR;
-        case LS_NONE: return ANOTHER_RTC_LOG_NONE;
+        case LS_VERBOSE: return TACKY_MEDIA_LOG_VERBOSE;
+        case LS_INFO: return TACKY_MEDIA_LOG_INFO;
+        case LS_WARNING: return TACKY_MEDIA_LOG_WARNING;
+        case LS_ERROR: return TACKY_MEDIA_LOG_ERROR;
+        case LS_NONE: return TACKY_MEDIA_LOG_NONE;
     }
-    return ANOTHER_RTC_LOG_INFO;
+    return TACKY_MEDIA_LOG_INFO;
 }
 
 // libwebrtc has no debug or fatal: debug is its info, fatal its error.
-LoggingSeverity SeverityOf(another_rtc_log_level level) {
+LoggingSeverity SeverityOf(tacky_media_log_level level) {
     switch (level) {
-        case ANOTHER_RTC_LOG_NONE: return LS_NONE;
-        case ANOTHER_RTC_LOG_FATAL:
-        case ANOTHER_RTC_LOG_ERROR: return LS_ERROR;
-        case ANOTHER_RTC_LOG_WARNING: return LS_WARNING;
-        case ANOTHER_RTC_LOG_INFO:
-        case ANOTHER_RTC_LOG_DEBUG: return LS_INFO;
-        case ANOTHER_RTC_LOG_VERBOSE: return LS_VERBOSE;
+        case TACKY_MEDIA_LOG_NONE: return LS_NONE;
+        case TACKY_MEDIA_LOG_FATAL:
+        case TACKY_MEDIA_LOG_ERROR: return LS_ERROR;
+        case TACKY_MEDIA_LOG_WARNING: return LS_WARNING;
+        case TACKY_MEDIA_LOG_INFO:
+        case TACKY_MEDIA_LOG_DEBUG: return LS_INFO;
+        case TACKY_MEDIA_LOG_VERBOSE: return LS_VERBOSE;
     }
     return LS_NONE;
 }
@@ -48,7 +48,7 @@ LoggingSeverity SeverityOf(another_rtc_log_level level) {
 // also what makes LogClose wait for a line in progress.
 class HostLogSink : public LogSink {
  public:
-    void Set(another_rtc_log_fn fn, void* user) {
+    void Set(tacky_media_log_fn fn, void* user) {
         std::lock_guard<std::mutex> guard(mu_);
         fn_ = fn;
         user_ = user;
@@ -67,7 +67,7 @@ class HostLogSink : public LogSink {
 
  private:
     void Relay(const std::string& message, LoggingSeverity severity) {
-        // One line, no newline (another_rtc.h).
+        // One line, no newline (tacky_media.h).
         std::string text = "webrtc: " + message;
         while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
         std::lock_guard<std::mutex> guard(mu_);
@@ -75,7 +75,7 @@ class HostLogSink : public LogSink {
     }
 
     std::mutex mu_;
-    another_rtc_log_fn fn_ = nullptr;
+    tacky_media_log_fn fn_ = nullptr;
     void* user_ = nullptr;
 };
 
@@ -85,13 +85,13 @@ HostLogSink* Sink() {
 }
 
 // Under g_ops, as are all three entry points below.
-const another_rtc_backend* g_owner = nullptr;
-another_rtc_log_level g_level = ANOTHER_RTC_LOG_NONE;
+const tacky_media_backend* g_owner = nullptr;
+tacky_media_log_level g_level = TACKY_MEDIA_LOG_NONE;
 bool g_attached = false;
 
 // The frame stream writer logs through its own hook; its levels are ours.
 void TfsToWebrtcLog(tfsLogLevel level, const char* message) {
-    LoggingSeverity sev = SeverityOf(static_cast<another_rtc_log_level>(level));
+    LoggingSeverity sev = SeverityOf(static_cast<tacky_media_log_level>(level));
     RTC_LOG_V(sev) << "framestream: " << (message ? message : "");
 }
 
@@ -110,8 +110,8 @@ void Apply() {
 
 }  // namespace
 
-void LogOpen(const another_rtc_backend* owner, another_rtc_log_fn fn, void* user,
-             another_rtc_log_level level) {
+void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user,
+             tacky_media_log_level level) {
     if (fn != nullptr) {
         g_owner = owner;
         g_level = level;
@@ -120,16 +120,16 @@ void LogOpen(const another_rtc_backend* owner, another_rtc_log_fn fn, void* user
     Apply();
 }
 
-void LogSetLevel(const another_rtc_backend* owner, another_rtc_log_level level) {
+void LogSetLevel(const tacky_media_backend* owner, tacky_media_log_level level) {
     if (owner != g_owner) return;
     g_level = level;
     Apply();
 }
 
-void LogClose(const another_rtc_backend* owner) {
+void LogClose(const tacky_media_backend* owner) {
     if (owner != g_owner) return;
     g_owner = nullptr;
-    g_level = ANOTHER_RTC_LOG_NONE;
+    g_level = TACKY_MEDIA_LOG_NONE;
     Apply();
     Sink()->Set(nullptr, nullptr);
 }

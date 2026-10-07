@@ -6,7 +6,7 @@
  *   tacky::media::view::close HANDLE
  *
  * NAME is a videoChannel event's `channel` name ({kind stream name NAME}):
- * the stream an implementation of another_rtc.h writes in its frame
+ * the stream an implementation of tacky_media.h writes in its frame
  * directory, in rtc-mv's wire format (rtc-mv/include/rtcmv.h), which every
  * implementation writes. Reading it takes rtc-mv's reader alone
  * (rtcmv_stream_connect and the rtcmv_frame_reader_* functions out of

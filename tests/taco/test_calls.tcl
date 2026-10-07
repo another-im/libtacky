@@ -91,14 +91,14 @@ test calls-status-is-the-media-layers {calls status reports what calls run on: t
     {*}$calls_env -body {
         set st [c.calls status]
         set open [::tacky::media backend]
-        # The open backend is whichever the fixture opened (another-rtc when
+        # The open backend is whichever the fixture opened (datachannel when
         # it is linked into the binding or the mock is there, webrtc on a
         # webrtc build, else remote): what matters is that status names it
         # open.
         list [lsort [dict keys $st]] \
             [expr {[dict get $st media] eq [::tacky::media status]}] \
             [expr {[dict get $st backends] eq [::tacky::media backends]}] \
-            [expr {$open in {another-rtc webrtc remote}}] [dict get $st backends $open]
+            [expr {$open in {datachannel webrtc remote}}] [dict get $st backends $open]
     } -result {{backends media} 1 1 1 open}
 
 # -- Outbound JMI --
@@ -635,11 +635,11 @@ test calls-list-two-calls {nothing caps this at one, and each call keeps its own
 
 test calls-filter-codecs-audio {non-opus payload-types are stripped from audio, other children kept} \
     {*}$calls_env -body {
-        # The another-rtc backend's codecs (opus, VP8) are the filter under test,
+        # The datachannel backend's codecs (opus, VP8) are the filter under test,
         # over the mock binding so a build without the real one runs it too;
         # the fixture may be on remote, which has no opinion.
         mockrtc::install
-        ::tacky::media close; ::tacky::media open another-rtc
+        ::tacky::media close; ::tacky::media open datachannel
         try {
             set jingle [j jingle -ns urn:xmpp:jingle:1 {
                 j content -creator initiator -name audio {
@@ -665,11 +665,11 @@ test calls-filter-codecs-audio {non-opus payload-types are stripped from audio, 
 
 test calls-filter-codecs-video {video keeps VP8, drops H264/VP9/rtx} \
     {*}$calls_env -body {
-        # The another-rtc backend's codecs (opus, VP8) are the filter under test,
+        # The datachannel backend's codecs (opus, VP8) are the filter under test,
         # over the mock binding so a build without the real one runs it too;
         # the fixture may be on remote, which has no opinion.
         mockrtc::install
-        ::tacky::media close; ::tacky::media open another-rtc
+        ::tacky::media close; ::tacky::media open datachannel
         try {
             set jingle [j jingle -ns urn:xmpp:jingle:1 {
                 j content -creator initiator -name video {
@@ -882,7 +882,7 @@ test calls-features-follow-the-backend {calls claim RTP, audio, JMI, DTLS and IC
             [lsort [calls_features {audioCalls 1 videoCalls 1 dataChannel 0}]]
     } -result {urn:xmpp:jingle:1 {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle-message:0 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle-message:0 urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle:apps:rtp:video urn:xmpp:jingle:transports:ice-udp:1}}
 
-# A build without the binding has no another-rtc backend at all (`Compiled`
+# A build without the binding has no datachannel backend at all (`Compiled`
 # 0, test_media_backend.tcl), so there is no backend claiming no call to
 # test here; calls-features-follow-the-backend above is what calls does with
 # capabilities that carry none.

@@ -8,7 +8,7 @@
  * frame stream that a frontend connects to and renders.
  *
  * VP8 only. I420 frames only. Everything in this header is the stable
- * C API: libanother_rtc and any host binding are thin lifecycle wrappers
+ * C API: libtackymedia and any host binding are thin lifecycle wrappers
  * over it, and a renderer reads the frames with the frame stream reader
  * (RtcmvFrameReader, below).
  */

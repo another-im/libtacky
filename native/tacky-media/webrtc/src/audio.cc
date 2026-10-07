@@ -105,7 +105,7 @@ bool UseDevice(bool capture, int index) {
 // device module is the process's, so this moves every call's audio.
 void SelectDevice(uint64_t tag, bool capture, const std::string& id) {
     if (id.empty()) return;
-    auto kind = capture ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK;
+    auto kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
     int index = IndexOf(capture, id);
     if (index < 0) {
         EmitFallback(tag, kind, id, "no such device in this backend");
@@ -162,7 +162,7 @@ void MuteLocalAudio(Peer* peer, bool muted) {
 // call still connects; it moves no audio, and AudioAttach says so.
 scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
     E()->no_audio_device = false;
-    if (getenv("ANOTHER_RTC_WEBRTC_DUMMY_AUDIO") != nullptr) {
+    if (getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO") != nullptr) {
         auto null = CreateNullAdm();
         null->Init();
         return null;
@@ -179,13 +179,13 @@ scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
     return adm;
 }
 
-void AudioAttach(Peer* peer, const another_rtc_audio_options& o) {
-    // A side no device serves is advisory (another_rtc.h, Devices): the call
+void AudioAttach(Peer* peer, const tacky_media_audio_options& o) {
+    // A side no device serves is advisory (tacky_media.h, Devices): the call
     // goes on, and the stats say the side does not run.
     if (E()->no_audio_device) {
-        for (auto kind : {ANOTHER_RTC_DEVICE_CAPTURE, ANOTHER_RTC_DEVICE_PLAYBACK}) {
+        for (auto kind : {TACKY_MEDIA_DEVICE_CAPTURE, TACKY_MEDIA_DEVICE_PLAYBACK}) {
             EmitError(peer->tag(), "attachAudio",
-                      std::string("no ") + another_rtc_device_kind_name(kind) + " device opens",
+                      std::string("no ") + tacky_media_device_kind_name(kind) + " device opens",
                       false, kind);
         }
     }
@@ -210,7 +210,7 @@ void AudioSetVolume(Peer* peer, bool capture, float volume) {
     if (!(volume >= 0.0f && volume <= 1.0f)) {
         EmitError(peer->tag(), "setAudioVolume", "volume " + std::to_string(volume) +
                   " is not in 0..1", false,
-                  capture ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK);
+                  capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK);
         return;
     }
     if (capture) {

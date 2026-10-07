@@ -393,7 +393,7 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	cp -r $(TCL_SRC)/library $(@D)/tcl/library
 	for m in $(TCLLIB_MODULES); do cp -r $(TCLLIB_DIR)/modules/$$m $(@D)/tcl/tcllib/$$m; done
 	cp -r $(TACKY_DIR)/lib $(@D)/tcl/tacky
-	# The browser runs on `remote`: nothing of the another-rtc backend's Tcl
+	# The browser runs on `remote`: nothing of the datachannel backend's Tcl
 	# half (its adapter over the native binding) goes in.
 	rm -f $(@D)/tcl/tacky/tackymedia/media_native.tcl
 	cp $(EMBED_TCL) $(@D)/tcl/bin/

@@ -1,4 +1,4 @@
-// The audio device module ANOTHER_RTC_WEBRTC_DUMMY_AUDIO puts in place of the
+// The audio device module TACKY_MEDIA_WEBRTC_DUMMY_AUDIO puts in place of the
 // platform's: no device, but a clock. libwebrtc's own kDummyAudio never
 // calls its AudioTransport and says it neither records nor plays, so a call
 // over it moves no audio at all; this one, like rtc-ma's null backend, hands

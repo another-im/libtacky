@@ -1,5 +1,5 @@
-# another-rtc's Windows x64 cross-build image: what `make win-lib`
-# (libanother_rtc.dll over a MinGW-w64 libdatachannel and LibreSSL)
+# tacky-media's Windows x64 cross-build image: what `make win-lib`
+# (libtackymedia.dll over a MinGW-w64 libdatachannel and LibreSSL)
 # needs, and nothing else. It is the toolchain half of libtacky's
 # docker/windows.Dockerfile, without its Rust: the same Fedora
 # mingw64 packages (posix threads, which libdatachannel wants; the
@@ -13,14 +13,14 @@
 #                        libvpx's x86 assembly
 #   mingw64-*            the cross toolchain (CRB)
 #   xwin                 lays the MSVC CRT and Windows SDK down for
-#                        libanother_rtc_webrtc.dll (win-webrtc-fetch), at build
+#                        libtackymedia_webrtc.dll (win-webrtc-fetch), at build
 #                        time and into the build tree: licensed material,
 #                        never baked into the image (webrtc.mk says more)
 #
 # No OpenSSL: the crypto library is LibreSSL, built from its tarball
 # (win-libressl). Everything is pinned: the base by digest, the userspace by
 # the vault snapshot, every download by version and sha256. Driven by
-# docker/run.sh windows; the image is another-rtc-build:windows.
+# docker/run.sh windows; the image is tacky-media-build:windows.
 FROM docker.io/library/rockylinux:9@sha256:d7be1c094cc5845ee815d4632fe377514ee6ebcf8efaed6892889657e5ddaaa6
 
 # The vault's frozen point-release snapshot instead of the live 9 stream, so

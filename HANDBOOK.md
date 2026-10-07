@@ -1705,7 +1705,7 @@ Internal, the modules' own plumbing rather than an API: `apply_preferred_camera`
 
 `CallsStatus`: What calls run on (calls status). `backends`: media backends: name -\> open, available or loadable.
 
-`MediaStatus`: Which media backend runs (media status). `backend`: The backend open, "" when none opened. `fallback`: Always 0: one native backend per build, and a backend that will not open is an error, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it. `reason`: Why the backend would not initialise, "" when it did. `requested`: The backend -media-backend named: webrtc, another-rtc, host, remote or auto (whichever of webrtc and another-rtc this build carries; `backend` says which opened). The old names (another-rtc's first name, datachannel and rtc) are reported as another-rtc, which they are read as.
+`MediaStatus`: Which media backend runs (media status). `backend`: The backend open, "" when none opened. `fallback`: Always 0: one native backend per build, and a backend that will not open is an error, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it. `reason`: Why the backend would not initialise, "" when it did. `requested`: The backend -media-backend named: webrtc, datachannel, host, remote or auto (whichever of webrtc and datachannel this build carries; `backend` says which opened). The old names (its first name, another-rtc and rtc) are reported as datachannel, which they are read as.
 
 `IceServer`: A STUN/TURN server.
 
@@ -1824,7 +1824,7 @@ Events:
 
 ## media
 
-The media backend calls run on (webrtc, another-rtc, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.
+The media backend calls run on (webrtc, datachannel, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.
 
     media backend {}                                            -> string
     media backends {}                                           -> {string: string}
@@ -2594,14 +2594,14 @@ What `make` produces, bottom up:
   `dist/tackyd-json`, the one-file daemon, and `dist/tacky-tk`, the Tk
   example as one file (`make tacky-tk`).
 - **the media backend**: both implementations of one C ABI,
-  `another_rtc.h`, live in `native/tacky-media` (its own Makefile and
+  `tacky_media.h`, live in `native/tacky-media` (its own Makefile and
   `webrtc.mk`, which deps.mk calls), under one Tcl binding of that header,
   `ext/tackymedia` (`tackymedia::rtc`, in `_build/ext/tackymedia`).
-  `MEDIA_BACKEND=webrtc` (the default) builds `dist/libanother_rtc_webrtc.so`
+  `MEDIA_BACKEND=webrtc` (the default) builds `dist/libtackymedia_webrtc.so`
   over a pinned prebuilt libwebrtc fetched by checksum into
   `_build/webrtc/<release>`, opened by path at run time beside the archive,
-  which merges the binding. `MEDIA_BACKEND=another-rtc` builds instead
-  libanother_rtc (libdatachannel, rtc-ma and rtc-mv), the binding linked
+  which merges the binding. `MEDIA_BACKEND=datachannel` builds instead
+  libtackymedia (libdatachannel, rtc-ma and rtc-mv), the binding linked
   against it, from the submodule
   `native/tacky-media/third_party/libdatachannel` (`git submodule update
   --init --recursive native/tacky-media/third_party/libdatachannel`, which
@@ -2613,9 +2613,9 @@ build tree under `_build/<platform>/`:
 
 | goal | what | where it runs |
 |---|---|---|
-| `make docker-windows` | `dist/libtacky-win.a` (MinGW-w64) and `dist/libanother_rtc_webrtc-win.dll` | the Windows image, `docker/windows.Dockerfile` |
-| `make webrtc-android` | `dist/libanother_rtc_webrtc-android.so` and `dist/webrtc-android.jar` | an image with the NDK (a client's) |
-| `make webrtc-macos` | `dist/libanother_rtc_webrtc.dylib` | a Mac with Xcode |
+| `make docker-windows` | `dist/libtacky-win.a` (MinGW-w64) and `dist/libtackymedia_webrtc-win.dll` | the Windows image, `docker/windows.Dockerfile` |
+| `make webrtc-android` | `dist/libtackymedia_webrtc-android.so` and `dist/webrtc-android.jar` | an image with the NDK (a client's) |
+| `make webrtc-macos` | `dist/libtackymedia_webrtc.dylib` | a Mac with Xcode |
 | `make wasm` | `dist/wasm/`: Tcl, the packages, OMEMO, libcrypto and the Rust core for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
 | `make -f platforms/android.mk libtacky-android` | the Android arm64 archive | an image with the NDK (a client's) |
 | `make -f platforms/ios.mk libtacky-ios` | `dist/ios/AnotherTacky.xcframework` | a Mac with Xcode |
@@ -2632,7 +2632,7 @@ drops the fetched sources too.
 each extension's own suite (`test-tackykeyring`, `test-tackyxml`,
 `test-tackytls`, `test-tackycore`, `test-tackyomemo`, `test-sqlite3`,
 `test-tclcrypto`), the media backend's (`test-media-webrtc`, or
-`test-media` on an another-rtc build), Tacky's own 4,000-odd Tcl tests
+`test-media` on a datachannel build), Tacky's own 4,000-odd Tcl tests
 (`test-tacky`), the daemon and the Tk example coming up (`test-tackyd-json`,
 `test-tk-example`), the C ABI (`test-lib`), the makefiles' own suite
 (`test-build`), the stats and DOAP tools' (`test-stats`) and `check-api`.

@@ -1,4 +1,4 @@
-/* another_rtc.c -- another_rtc.h over libdatachannel's C API, rtc-ma and rtc-mv.
+/* tacky_media.c -- tacky_media.h over libdatachannel's C API, rtc-ma and rtc-mv.
  *
  * The m-lines, payload types and SSRC announcements, the pre-added tracks for
  * a multi-line offer, the device fallback, the data-channel pacing and the
@@ -6,7 +6,7 @@
  * which bound the same engines from a scripting language; what that adapter
  * got from its host's event loop -- libdatachannel's callbacks arriving on
  * one thread, an idle callback -- is the backend's queue, common.c's arq,
- * which the libwebrtc implementation of another_rtc.h shares (common.h).
+ * which the libwebrtc implementation of tacky_media.h shares (common.h).
  *
  * Threads. libdatachannel calls back on its own threads. Those callbacks
  * only copy what they were given into an item and append it to the
@@ -15,10 +15,10 @@
  * libdatachannel pc and data channel of ours is a tag (a number, never a
  * pointer), looked up under the registry lock, and a pc's tag leaves the
  * registry before the pc is torn down, so a late callback finds nothing.
- * another_rtc_poll (or the event thread) takes the queue, turns each item into
+ * tacky_media_poll (or the event thread) takes the queue, turns each item into
  * its events under the backend's lock (the one step that reads and changes
  * the pc), and delivers them with no lock
- * held but the delivery lock, which another_rtc_close_peer from another thread
+ * held but the delivery lock, which tacky_media_close_peer from another thread
  * waits on, so no event of a pc is delivered after it returns.
  *
  * Lock order: deliver -> lock -> registry -> queue -> log. libdatachannel is
@@ -37,13 +37,13 @@
  * usrsctp's receive buffer (1 MiB) fills and the window closes: the peer's
  * buffered amount grows and its own pacing holds it back. What waits for a
  * host that does not poll is bounded by those two, 16 MiB plus 1 MiB for
- * the 16 KiB chunks of ANOTHER_RTC_DATA_CHUNK, and nothing is dropped.
+ * the 16 KiB chunks of TACKY_MEDIA_DATA_CHUNK, and nothing is dropped.
  * Switching to pull mode only past a cap, the other way to do it, would
  * have to clear the message callback from inside that callback, which
  * destroys libdatachannel's std::function while it runs. */
 
 #define _GNU_SOURCE
-#include "another_rtc.h"
+#include "tacky_media.h"
 #include "common.h"
 
 #include <rtc/rtc.h>
@@ -71,15 +71,15 @@
 #define VIDEO_CLOCK    90000
 
 /* ------------------------------------------------------------------ */
-/* Test seams (ANOTHER_RTC_TESTING, the test build only)                      */
+/* Test seams (TACKY_MEDIA_TESTING, the test build only)                      */
 /* ------------------------------------------------------------------ */
 
-/* The seams themselves (another_rtc_test_alloc_fail, FAULT) are in common.h. */
-#ifdef ANOTHER_RTC_TESTING
+/* The seams themselves (tacky_media_test_alloc_fail, FAULT) are in common.h. */
+#ifdef TACKY_MEDIA_TESTING
 static void *xmalloc(size_t n)
 {
-    int k = atomic_load(&another_rtc_test_alloc_fail);
-    if (k > 0 && atomic_fetch_sub(&another_rtc_test_alloc_fail, 1) == 1) return NULL;
+    int k = atomic_load(&tacky_media_test_alloc_fail);
+    if (k > 0 && atomic_fetch_sub(&tacky_media_test_alloc_fail, 1) == 1) return NULL;
     return malloc(n);
 }
 #else
@@ -108,9 +108,9 @@ static int empty(const char *s) { return !s || !*s; }
 /* ------------------------------------------------------------------ */
 
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
-static another_rtc_log_fn    g_log_fn;
+static tacky_media_log_fn    g_log_fn;
 static void           *g_log_user;
-static another_rtc_backend  *g_log_owner;
+static tacky_media_backend  *g_log_owner;
 static int             g_log_level;
 static int             g_ldc_logger;   /* libdatachannel's logger is ours */
 /* The last error libdatachannel logged on this thread: its C API returns a
@@ -123,7 +123,7 @@ static void log_line(int level, const char *prefix, const char *msg)
     if (g_log_fn && level > 0 && level <= g_log_level) {
         char buf[1024];
         snprintf(buf, sizeof(buf), "%s%s", prefix, msg);
-        g_log_fn(g_log_user, (another_rtc_log_level)level, buf);
+        g_log_fn(g_log_user, (tacky_media_log_level)level, buf);
     }
     pthread_mutex_unlock(&g_log_lock);
 }
@@ -135,7 +135,7 @@ static void flog(int level, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    log_line(level, "another-rtc: ", buf);
+    log_line(level, "datachannel: ", buf);
 }
 
 static void RTC_API ldc_log(rtcLogLevel level, const char *message)
@@ -164,7 +164,7 @@ static const char *ldc_reason(int rc)
  * to a sink. Called without g_log_lock: an engine may log as it is set. */
 static void apply_log_level(int level, int sink)
 {
-    int ldc = level < ANOTHER_RTC_LOG_ERROR ? ANOTHER_RTC_LOG_ERROR : level;
+    int ldc = level < TACKY_MEDIA_LOG_ERROR ? TACKY_MEDIA_LOG_ERROR : level;
     rtcInitLogger((rtcLogLevel)ldc, ldc_log);
     rtcmaInitLogger((rtcmaLogLevel)(sink ? level : 0), sink ? ma_log : NULL);
     rtcmvInitLogger((rtcmvLogLevel)(sink ? level : 0), sink ? mv_log : NULL);
@@ -181,16 +181,16 @@ typedef struct {
     int   tr;
 } track_ent;
 
-struct another_rtc_pc {
-    another_rtc_pc      *next;      /* every pc of the backend, live or closed */
-    another_rtc_backend *b;
+struct tacky_media_pc {
+    tacky_media_pc      *next;      /* every pc of the backend, live or closed */
+    tacky_media_backend *b;
     char          *id;
     void          *user;
     uintptr_t      tag;
     int            pc;        /* libdatachannel's id */
     _Atomic int    closed;
     int            data;
-    another_rtc_role     role;
+    tacky_media_role     role;
     int            no_video;
     track_ent     *tracks;
     size_t         ntracks, captracks;
@@ -212,17 +212,17 @@ struct another_rtc_pc {
     int            low_pending;
     int64_t        dmsg_tx, dbytes_tx, dmsg_rx, dbytes_rx;
     /* what the events said */
-    another_rtc_connection_state cs;
-    another_rtc_gathering_state  gs;
-    another_rtc_signaling_state  ss;
+    tacky_media_connection_state cs;
+    tacky_media_gathering_state  gs;
+    tacky_media_signaling_state  ss;
 };
 
-struct another_rtc_backend {
-    another_rtc_config    cfg;
+struct tacky_media_backend {
+    tacky_media_config    cfg;
     char           *frame_dir;     /* "" for the default */
     pthread_mutex_t lock;          /* ops and items -> events */
     arq             q;             /* items, from any thread (common.c) */
-    another_rtc_pc       *pcs;
+    tacky_media_pc       *pcs;
     size_t          live;
     uint64_t        rng;
 };
@@ -244,13 +244,13 @@ enum {
 struct item {
     arq_node    n;       /* first: the queue's link */
     int         kind;
-    another_rtc_pc   *pc;
+    tacky_media_pc   *pc;
     int         id;      /* the track or data channel it is about */
     int         ival;    /* a state */
     char       *s1, *s2;
     uint8_t    *bytes;
     size_t      size;
-    another_rtc_event ev[2];
+    tacky_media_event ev[2];
     int         nev;
     char       *str[ITEM_STRS];
     int         nstr;
@@ -281,13 +281,13 @@ static const char *item_str(item *it, const char *s)
 /* The registry: libdatachannel's user pointers -> pcs                  */
 /* ------------------------------------------------------------------ */
 
-typedef struct { uintptr_t tag; another_rtc_pc *pc; } reg_ent;
+typedef struct { uintptr_t tag; tacky_media_pc *pc; } reg_ent;
 static pthread_mutex_t g_reg_lock = PTHREAD_MUTEX_INITIALIZER;
 static reg_ent  *g_reg;
 static size_t    g_reg_n, g_reg_cap;
 static uintptr_t g_reg_next = 1;
 
-static int reg_add(another_rtc_pc *pc)
+static int reg_add(tacky_media_pc *pc)
 {
     int rc = 0;
     pthread_mutex_lock(&g_reg_lock);
@@ -375,7 +375,7 @@ static void dc_wire(int dc, uintptr_t tag)
     rtcSetClosedCallback(dc, cb_dc_closed);
     rtcSetErrorCallback(dc, cb_dc_error);
     rtcSetAvailableCallback(dc, cb_dc_available);   /* no message callback: pull mode */
-    rtcSetBufferedAmountLowThreshold(dc, ANOTHER_RTC_DATA_LOW);
+    rtcSetBufferedAmountLowThreshold(dc, TACKY_MEDIA_DATA_LOW);
     rtcSetBufferedAmountLowCallback(dc, cb_dc_low);
 }
 
@@ -424,10 +424,10 @@ static void RTC_API cb_data_channel(int pc, int dc, void *ptr)
     raw_push(ptr, IT_DATA_CHANNEL, dc, 0, NULL, NULL);
 }
 
-#ifdef ANOTHER_RTC_TESTING
+#ifdef TACKY_MEDIA_TESTING
 /* What libdatachannel does when the pc's channel fails, which a test cannot
  * make it do. */
-ANOTHER_RTC_API void another_rtc_test_dc_error(another_rtc_pc *pc, const char *reason)
+TACKY_MEDIA_API void tacky_media_test_dc_error(tacky_media_pc *pc, const char *reason)
 {
     cb_dc_error(pc->dc, reason, (void *)pc->tag);
 }
@@ -435,7 +435,7 @@ ANOTHER_RTC_API void another_rtc_test_dc_error(another_rtc_pc *pc, const char *r
 /* The bytes of data messages in the backend's queue (none since M1: they
  * wait in libdatachannel), and what libdatachannel holds for the pc's
  * channel (-1: no channel). */
-ANOTHER_RTC_API size_t another_rtc_test_queued_bytes(another_rtc_backend *b)
+TACKY_MEDIA_API size_t tacky_media_test_queued_bytes(tacky_media_backend *b)
 {
     size_t n = 0;
     pthread_mutex_lock(&b->q.lock);
@@ -444,7 +444,7 @@ ANOTHER_RTC_API size_t another_rtc_test_queued_bytes(another_rtc_backend *b)
     return n;
 }
 
-ANOTHER_RTC_API long another_rtc_test_dc_pending(another_rtc_pc *pc)
+TACKY_MEDIA_API long tacky_media_test_dc_pending(tacky_media_pc *pc)
 {
     pthread_mutex_lock(&pc->b->lock);
     long n = pc->dc >= 0 ? (long)rtcGetAvailableAmount(pc->dc) : -1;
@@ -454,10 +454,10 @@ ANOTHER_RTC_API long another_rtc_test_dc_pending(another_rtc_pc *pc)
 
 /* A pc's rtc-ma capturer (CAPTURE) or player (PLAYBACK), for rtc-ma's
  * seams; NULL when that side is not open. */
-ANOTHER_RTC_API void *another_rtc_test_audio_side(another_rtc_pc *pc, another_rtc_device_kind kind)
+TACKY_MEDIA_API void *tacky_media_test_audio_side(tacky_media_pc *pc, tacky_media_device_kind kind)
 {
     pthread_mutex_lock(&pc->b->lock);
-    void *h = kind == ANOTHER_RTC_DEVICE_CAPTURE ? (void *)pc->cap : (void *)pc->play;
+    void *h = kind == TACKY_MEDIA_DEVICE_CAPTURE ? (void *)pc->cap : (void *)pc->play;
     pthread_mutex_unlock(&pc->b->lock);
     return h;
 }
@@ -467,7 +467,7 @@ ANOTHER_RTC_API void *another_rtc_test_audio_side(another_rtc_pc *pc, another_rt
 /* Events made by the ops                                               */
 /* ------------------------------------------------------------------ */
 
-static item *ev_new(another_rtc_pc *pc, another_rtc_event_type type)
+static item *ev_new(tacky_media_pc *pc, tacky_media_event_type type)
 {
     item *it = xcalloc(sizeof(*it));
     if (!it) return NULL;
@@ -482,10 +482,10 @@ static item *ev_new(another_rtc_pc *pc, another_rtc_event_type type)
  * made whole is dropped and said in the log. */
 static void ev_queue(item *it, arq_node **list)
 {
-    if (!it) { flog(ANOTHER_RTC_LOG_ERROR, "out of memory: an event is lost"); return; }
+    if (!it) { flog(TACKY_MEDIA_LOG_ERROR, "out of memory: an event is lost"); return; }
     if (it->oom) {
-        flog(ANOTHER_RTC_LOG_ERROR, "out of memory: a %s event of %s is lost",
-             another_rtc_event_type_name(it->ev[0].type), it->pc->id);
+        flog(TACKY_MEDIA_LOG_ERROR, "out of memory: a %s event of %s is lost",
+             tacky_media_event_type_name(it->ev[0].type), it->pc->id);
         item_free(it);
         return;
     }
@@ -498,10 +498,10 @@ static void ev_queue(item *it, arq_node **list)
     }
 }
 
-static void emit_error(another_rtc_pc *pc, const char *op, const char *reason, int fatal,
-                       another_rtc_device_kind kind, const char *sdp_type)
+static void emit_error(tacky_media_pc *pc, const char *op, const char *reason, int fatal,
+                       tacky_media_device_kind kind, const char *sdp_type)
 {
-    item *it = ev_new(pc, ANOTHER_RTC_EV_ERROR);
+    item *it = ev_new(pc, TACKY_MEDIA_EV_ERROR);
     if (it) {
         it->ev[0].u.error.op = item_str(it, op);
         it->ev[0].u.error.reason = item_str(it, reason);
@@ -512,9 +512,9 @@ static void emit_error(another_rtc_pc *pc, const char *op, const char *reason, i
     ev_queue(it, NULL);
 }
 
-static void emit_fallback(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id, const char *reason)
+static void emit_fallback(tacky_media_pc *pc, tacky_media_device_kind kind, const char *id, const char *reason)
 {
-    item *it = ev_new(pc, ANOTHER_RTC_EV_DEVICE_FALLBACK);
+    item *it = ev_new(pc, TACKY_MEDIA_EV_DEVICE_FALLBACK);
     if (it) {
         it->ev[0].u.device_fallback.kind = kind;
         it->ev[0].u.device_fallback.id = item_str(it, id ? id : "");
@@ -523,17 +523,17 @@ static void emit_fallback(another_rtc_pc *pc, another_rtc_device_kind kind, cons
     ev_queue(it, NULL);
 }
 
-static void emit_video_channel(another_rtc_pc *pc, const char *track, another_rtc_video_direction dir,
+static void emit_video_channel(tacky_media_pc *pc, const char *track, tacky_media_video_direction dir,
                                int tr, const char *stream)
 {
     char mid[64] = "";
     if (rtcGetTrackMid(tr, mid, sizeof(mid)) < 0) snprintf(mid, sizeof(mid), "%s", MID_VIDEO);
-    item *it = ev_new(pc, ANOTHER_RTC_EV_VIDEO_CHANNEL);
+    item *it = ev_new(pc, TACKY_MEDIA_EV_VIDEO_CHANNEL);
     if (it) {
         it->ev[0].u.video_channel.track = item_str(it, track);
         it->ev[0].u.video_channel.direction = dir;
         it->ev[0].u.video_channel.mid = item_str(it, mid);
-        it->ev[0].u.video_channel.channel.kind = ANOTHER_RTC_CHANNEL_STREAM;
+        it->ev[0].u.video_channel.channel.kind = TACKY_MEDIA_CHANNEL_STREAM;
         it->ev[0].u.video_channel.channel.name = item_str(it, stream);
     }
     ev_queue(it, NULL);
@@ -601,7 +601,7 @@ static int is_transport_cc(const char *l, size_t n)
 }
 
 /* The local SDP without what rtc-ma and rtc-mv cannot honour (rtcma.h,
- * "SDP sanitization"): ANOTHER_RTC_FLAG_SANITIZE_SDP. NULL when out of memory. */
+ * "SDP sanitization"): TACKY_MEDIA_FLAG_SANITIZE_SDP. NULL when out of memory. */
 static char *sanitize_sdp(const char *sdp)
 {
     sbuf out = {0};
@@ -625,7 +625,7 @@ static const char *dir_reciprocal(const char *d)
     return d;
 }
 
-static uint32_t new_ssrc(another_rtc_backend *b)
+static uint32_t new_ssrc(tacky_media_backend *b)
 {
     /* RFC 3550 wants it random; nothing but the peer's demuxer reads it. */
     uint64_t x = b->rng;
@@ -638,13 +638,13 @@ static uint32_t new_ssrc(another_rtc_backend *b)
  * "m=". Every line of ours announces the SSRC its sender uses: once a pc
  * has two lines libdatachannel hands a packet to the track whose SSRC a
  * description announced, and to nothing else. */
-static char *media_desc(another_rtc_backend *b, const char *kind, const char *mid, const char *dir,
+static char *media_desc(tacky_media_backend *b, const char *kind, const char *mid, const char *dir,
                         int pt, const char *codec_lines)
 {
     sbuf s = {0};
     sb_fmt(&s, "%s 9 UDP/TLS/RTP/SAVPF %d\r\na=mid:%s\r\na=%s\r\n", kind, pt, mid, dir);
     sb_str(&s, codec_lines);
-    sb_fmt(&s, "a=ssrc:%u cname:another-rtc", new_ssrc(b));
+    sb_fmt(&s, "a=ssrc:%u cname:tacky-media", new_ssrc(b));
     if (s.oom) { free(s.s); return NULL; }
     return s.s;
 }
@@ -773,14 +773,14 @@ static void free_sections(section *v, size_t n)
 /* Tracks of a pc                                                       */
 /* ------------------------------------------------------------------ */
 
-static int track_find(another_rtc_pc *pc, const char *name)
+static int track_find(tacky_media_pc *pc, const char *name)
 {
     for (size_t i = 0; i < pc->ntracks; i++)
         if (strcmp(pc->tracks[i].name, name) == 0) return pc->tracks[i].tr;
     return -1;
 }
 
-static int track_add(another_rtc_pc *pc, const char *name, int tr)
+static int track_add(tacky_media_pc *pc, const char *name, int tr)
 {
     if (pc->ntracks == pc->captracks) {
         size_t cap = pc->captracks ? pc->captracks * 2 : 4;
@@ -801,7 +801,7 @@ static int track_add(another_rtc_pc *pc, const char *name, int tr)
 
 /* A track on the pc for the peer's mid already? Ours are named by the
  * caller and a peer's by libdatachannel, so ask the tracks. */
-static int have_mid(another_rtc_pc *pc, const char *mid)
+static int have_mid(tacky_media_pc *pc, const char *mid)
 {
     char m[128];
     for (size_t i = 0; i < pc->ntracks; i++)
@@ -809,14 +809,14 @@ static int have_mid(another_rtc_pc *pc, const char *mid)
     return 0;
 }
 
-static item *track_event(another_rtc_pc *pc, int tr, int video, const char *mid)
+static item *track_event(tacky_media_pc *pc, int tr, int video, const char *mid)
 {
     char name[16];
     snprintf(name, sizeof(name), "%d", tr);
-    item *it = ev_new(pc, ANOTHER_RTC_EV_TRACK);
+    item *it = ev_new(pc, TACKY_MEDIA_EV_TRACK);
     if (it) {
         it->ev[0].u.track.track = item_str(it, name);
-        it->ev[0].u.track.kind = video ? ANOTHER_RTC_VIDEO : ANOTHER_RTC_AUDIO;
+        it->ev[0].u.track.kind = video ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
         it->ev[0].u.track.mid = item_str(it, mid);
     }
     return it;
@@ -826,9 +826,9 @@ static item *track_event(another_rtc_pc *pc, int tr, int video, const char *mid)
 /* Items -> events (under the backend's lock)                           */
 /* ------------------------------------------------------------------ */
 
-static void drop_dc(another_rtc_pc *pc);
+static void drop_dc(tacky_media_pc *pc);
 
-static void tr_track(another_rtc_pc *pc, item *it)
+static void tr_track(tacky_media_pc *pc, item *it)
 {
     /* By media type, not mid: a real peer's offer has its own BUNDLE mids. */
     char mid[128] = "";
@@ -841,22 +841,22 @@ static void tr_track(another_rtc_pc *pc, item *it)
     char name[16];
     snprintf(name, sizeof(name), "%d", it->id);
     if (track_add(pc, name, it->id) != 0) { it->oom = 1; return; }
-    it->ev[0].type = ANOTHER_RTC_EV_TRACK;
+    it->ev[0].type = TACKY_MEDIA_EV_TRACK;
     it->ev[0].u.track.track = item_str(it, name);
-    it->ev[0].u.track.kind = video ? ANOTHER_RTC_VIDEO : ANOTHER_RTC_AUDIO;
+    it->ev[0].u.track.kind = video ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
     it->ev[0].u.track.mid = item_str(it, mid);
     it->nev = 1;
 }
 
-static void dc_open_events(another_rtc_pc *pc, item *it)
+static void dc_open_events(tacky_media_pc *pc, item *it)
 {
     if (pc->dc_open_said) return;
     pc->dc_open_said = 1;
-    it->ev[0].type = ANOTHER_RTC_EV_DATA_CHANNEL;
-    it->ev[0].u.data_channel.state = ANOTHER_RTC_DATA_OPEN;
+    it->ev[0].type = TACKY_MEDIA_EV_DATA_CHANNEL;
+    it->ev[0].u.data_channel.state = TACKY_MEDIA_DATA_OPEN;
     it->ev[0].u.data_channel.label = item_str(it, pc->dc_label);
     /* A sender that started waiting before the channel opened is released. */
-    it->ev[1].type = ANOTHER_RTC_EV_DATA_LOW;
+    it->ev[1].type = TACKY_MEDIA_EV_DATA_LOW;
     it->nev = 2;
 }
 
@@ -866,7 +866,7 @@ static void dc_open_events(another_rtc_pc *pc, item *it)
  * dropped quietly, as the libwebrtc implementation does (IncomingWins).
  * Closing one channel each, as this did, reset both streams and left none.
  * Ours with no stream yet loses, as there. */
-static void tr_data_channel(another_rtc_pc *pc, item *it)
+static void tr_data_channel(tacky_media_pc *pc, item *it)
 {
     int dc = it->id;
     int ours = pc->dc >= 0 && !rtcIsClosed(pc->dc) ? rtcGetDataChannelStream(pc->dc) : -1;
@@ -893,28 +893,28 @@ static void tr_data_channel(another_rtc_pc *pc, item *it)
  * deviceLost (ABI 1.1) gets it; one built against 1.0, which would not
  * know the event, gets what it knows for a side no device serves: the
  * advisory `error op attachAudio kind <k> fatal 0`. Either way
- * another_rtc_set_audio_device brings the side back. */
-static void tr_audio_stopped(another_rtc_backend *b, another_rtc_pc *pc, item *it)
+ * tacky_media_set_audio_device brings the side back. */
+static void tr_audio_stopped(tacky_media_backend *b, tacky_media_pc *pc, item *it)
 {
-    another_rtc_device_kind kind = (another_rtc_device_kind)it->ival;
-    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
+    tacky_media_device_kind kind = (tacky_media_device_kind)it->ival;
+    int capture = kind == TACKY_MEDIA_DEVICE_CAPTURE;
     if (capture ? !pc->cap || rtcma_capturer_running(pc->cap)
                 : !pc->play || rtcma_player_running(pc->play))
         return;
     const char *id = capture ? pc->cap_id : pc->play_id;
     if (!id) id = "";
     char why[384];
-    snprintf(why, sizeof(why), "the %s device %s stopped: %s", another_rtc_device_kind_name(kind),
+    snprintf(why, sizeof(why), "the %s device %s stopped: %s", tacky_media_device_kind_name(kind),
              *id ? id : "(default)", it->s1 ? it->s1 : "");
-    flog(ANOTHER_RTC_LOG_WARNING, "pc %s: %s", pc->id, why);
-    another_rtc_event *ev = &it->ev[0];
+    flog(TACKY_MEDIA_LOG_WARNING, "pc %s: %s", pc->id, why);
+    tacky_media_event *ev = &it->ev[0];
     if ((b->cfg.abi & 0xffffu) >= 1) {
-        ev->type = ANOTHER_RTC_EV_DEVICE_LOST;
+        ev->type = TACKY_MEDIA_EV_DEVICE_LOST;
         ev->u.device_lost.kind = kind;
         ev->u.device_lost.id = item_str(it, id);
         ev->u.device_lost.reason = item_str(it, why);
     } else {
-        ev->type = ANOTHER_RTC_EV_ERROR;
+        ev->type = TACKY_MEDIA_EV_ERROR;
         ev->u.error.op = "attachAudio";
         ev->u.error.reason = item_str(it, why);
         ev->u.error.fatal = 0;
@@ -923,22 +923,22 @@ static void tr_audio_stopped(another_rtc_backend *b, another_rtc_pc *pc, item *i
     it->nev = 1;
 }
 
-static void translate(another_rtc_backend *b, item *it)
+static void translate(tacky_media_backend *b, item *it)
 {
-    another_rtc_pc *pc = it->pc;
-    another_rtc_event *ev = &it->ev[0];
+    tacky_media_pc *pc = it->pc;
+    tacky_media_event *ev = &it->ev[0];
     if (atomic_load(&pc->closed)) { it->nev = 0; return; }
     switch (it->kind) {
     case IT_EVENT:
         break;
     case IT_LOCAL_DESC:
-        if (b->cfg.flags & ANOTHER_RTC_FLAG_SANITIZE_SDP) {
+        if (b->cfg.flags & TACKY_MEDIA_FLAG_SANITIZE_SDP) {
             char *clean = sanitize_sdp(it->s1);
             if (!clean) { it->oom = 1; break; }
             free(it->s1);
             it->s1 = clean;
         }
-        ev->type = ANOTHER_RTC_EV_LOCAL_DESCRIPTION;
+        ev->type = TACKY_MEDIA_EV_LOCAL_DESCRIPTION;
         ev->u.local_description.sdp = it->s1;
         ev->u.local_description.sdp_type = it->s2;
         it->nev = 1;
@@ -946,25 +946,25 @@ static void translate(another_rtc_backend *b, item *it)
     case IT_CANDIDATE:
         /* SDP attribute form, as the API carries it; no mid is the bundle's
          * audio line. */
-        ev->type = ANOTHER_RTC_EV_ICE_CANDIDATE;
+        ev->type = TACKY_MEDIA_EV_ICE_CANDIDATE;
         ev->u.ice_candidate.candidate = it->s1;
         ev->u.ice_candidate.mid = empty(it->s2) ? MID_AUDIO : it->s2;
         it->nev = 1;
         break;
     case IT_GATHERING:
-        pc->gs = (another_rtc_gathering_state)it->ival;
-        ev->type = ANOTHER_RTC_EV_GATHERING_STATE;
+        pc->gs = (tacky_media_gathering_state)it->ival;
+        ev->type = TACKY_MEDIA_EV_GATHERING_STATE;
         ev->u.gathering_state.state = pc->gs;
         it->nev = 1;
         break;
     case IT_STATE:
-        pc->cs = (another_rtc_connection_state)it->ival;
-        ev->type = ANOTHER_RTC_EV_CONNECTION_STATE;
+        pc->cs = (tacky_media_connection_state)it->ival;
+        ev->type = TACKY_MEDIA_EV_CONNECTION_STATE;
         ev->u.connection_state.state = pc->cs;
         it->nev = 1;
         break;
     case IT_SIGNALING:
-        pc->ss = (another_rtc_signaling_state)it->ival;
+        pc->ss = (tacky_media_signaling_state)it->ival;
         break;
     case IT_TRACK:
         tr_track(pc, it);
@@ -983,13 +983,13 @@ static void translate(another_rtc_backend *b, item *it)
             dc_open_events(pc, it);
             break;
         case IT_DC_CLOSED:
-            ev->type = ANOTHER_RTC_EV_DATA_CHANNEL;
-            ev->u.data_channel.state = ANOTHER_RTC_DATA_CLOSED;
+            ev->type = TACKY_MEDIA_EV_DATA_CHANNEL;
+            ev->u.data_channel.state = TACKY_MEDIA_DATA_CLOSED;
             ev->u.data_channel.label = item_str(it, pc->dc_label);
             it->nev = 1;
             break;
         case IT_DC_ERROR:
-            ev->type = ANOTHER_RTC_EV_ERROR;
+            ev->type = TACKY_MEDIA_EV_ERROR;
             ev->u.error.op = "dataChannel";
             ev->u.error.reason = it->s1 ? it->s1 : "";
             ev->u.error.fatal = 1;
@@ -998,20 +998,20 @@ static void translate(another_rtc_backend *b, item *it)
         case IT_DC_AVAILABLE:
             break;   /* dispatch pulls the messages */
         case IT_DC_LOW:
-            ev->type = ANOTHER_RTC_EV_DATA_LOW;
+            ev->type = TACKY_MEDIA_EV_DATA_LOW;
             it->nev = 1;
             break;
         default: /* IT_MAYBE_LOW */
             pc->low_pending = 0;
-            if (rtcGetBufferedAmount(pc->dc) <= ANOTHER_RTC_DATA_LOW) {
-                ev->type = ANOTHER_RTC_EV_DATA_LOW;
+            if (rtcGetBufferedAmount(pc->dc) <= TACKY_MEDIA_DATA_LOW) {
+                ev->type = TACKY_MEDIA_EV_DATA_LOW;
                 it->nev = 1;
             }
             break;
         }
     }
     if (it->oom || FAULT(F_EVENT_OOM)) {
-        flog(ANOTHER_RTC_LOG_ERROR, "out of memory: an event of %s is lost", pc->id);
+        flog(TACKY_MEDIA_LOG_ERROR, "out of memory: an event of %s is lost", pc->id);
         it->nev = 0;
     }
     for (int i = 0; i < it->nev; i++) {
@@ -1022,7 +1022,7 @@ static void translate(another_rtc_backend *b, item *it)
 }
 
 /* Deliver an item's events, none once its pc is closed. */
-static int deliver(another_rtc_backend *b, item *it)
+static int deliver(tacky_media_backend *b, item *it)
 {
     int n = 0;
     arq_deliver_begin(&b->q);
@@ -1041,10 +1041,10 @@ static int deliver(another_rtc_backend *b, item *it)
 
 /* Pull the channel's messages again in a later round: libdatachannel's
  * available callback comes only when its queue was empty. */
-static void dc_pull_later(another_rtc_pc *pc, int dc)
+static void dc_pull_later(tacky_media_pc *pc, int dc)
 {
     item *it = xcalloc(sizeof(*it));
-    if (!it) { flog(ANOTHER_RTC_LOG_ERROR, "out of memory: the data messages of %s wait", pc->id); return; }
+    if (!it) { flog(TACKY_MEDIA_LOG_ERROR, "out of memory: the data messages of %s wait", pc->id); return; }
     it->kind = IT_DC_AVAILABLE;
     it->pc = pc;
     it->id = dc;
@@ -1055,7 +1055,7 @@ static void dc_pull_later(another_rtc_pc *pc, int dc)
  * dataMessage item; NULL when none waits, the channel is not the pc's any
  * more, or (*oom) there is no memory for it, which leaves it waiting.
  * Under the lock. */
-static item *dc_pull_one(another_rtc_pc *pc, int dc, int *oom)
+static item *dc_pull_one(tacky_media_pc *pc, int dc, int *oom)
 {
     int size = 0;
     if (atomic_load(&pc->closed) || pc->dc != dc || dc < 0 ||
@@ -1073,7 +1073,7 @@ static item *dc_pull_one(another_rtc_pc *pc, int dc, int *oom)
     it->bytes = buf;
     it->size = got < 0 ? (size_t)(-got - 1) : (size_t)got;
     it->nev = 1;
-    it->ev[0].type = ANOTHER_RTC_EV_DATA_MESSAGE;
+    it->ev[0].type = TACKY_MEDIA_EV_DATA_MESSAGE;
     it->ev[0].u.data_message.bytes = buf;
     it->ev[0].u.data_message.size = it->size;
     it->ev[0].pc = pc->id;
@@ -1087,7 +1087,7 @@ static item *dc_pull_one(another_rtc_pc *pc, int dc, int *oom)
 /* Deliver what libdatachannel holds for channel `dc` of the pc, one
  * message at a time: all of it (budget 0: a closed channel, which takes no
  * more) or up to `budget`, the rest pulled in a later round. */
-static int dc_deliver_pulled(another_rtc_backend *b, another_rtc_pc *pc, int dc, int budget)
+static int dc_deliver_pulled(tacky_media_backend *b, tacky_media_pc *pc, int dc, int budget)
 {
     int n = 0;
     for (int k = 0; budget <= 0 || k < budget; k++) {
@@ -1095,7 +1095,7 @@ static int dc_deliver_pulled(another_rtc_backend *b, another_rtc_pc *pc, int dc,
         pthread_mutex_lock(&b->lock);
         item *m = dc_pull_one(pc, dc, &oom);
         if (!m && oom) {
-            flog(ANOTHER_RTC_LOG_ERROR, "out of memory: a data message of %s waits", pc->id);
+            flog(TACKY_MEDIA_LOG_ERROR, "out of memory: a data message of %s waits", pc->id);
             dc_pull_later(pc, dc);
         }
         pthread_mutex_unlock(&b->lock);
@@ -1117,7 +1117,7 @@ static int dc_deliver_pulled(another_rtc_backend *b, another_rtc_pc *pc, int dc,
  * before the close. */
 static int dispatch(void *owner, arq_node *list)
 {
-    another_rtc_backend *b = owner;
+    tacky_media_backend *b = owner;
     int n = 0;
     while (list) {
         item *it = (item *)list;
@@ -1138,32 +1138,32 @@ static int dispatch(void *owner, arq_node *list)
 /* The backend                                                          */
 /* ------------------------------------------------------------------ */
 
-static uint32_t caps_of(const another_rtc_backend *b)
+static uint32_t caps_of(const tacky_media_backend *b)
 {
-    uint32_t c = ANOTHER_RTC_CAP_AUDIO_DEVICES | ANOTHER_RTC_CAP_AUDIO_VOLUME | ANOTHER_RTC_CAP_CAMERAS |
-                 ANOTHER_RTC_CAP_VIDEO_DEVICE | ANOTHER_RTC_CAP_VIDEO_CHANNEL | ANOTHER_RTC_CAP_AUTO_ANSWER |
-                 ANOTHER_RTC_CAP_TRICKLE_ICE | ANOTHER_RTC_CAP_DATA_CHANNEL | ANOTHER_RTC_CAP_AUDIO_CALLS |
-                 ANOTHER_RTC_CAP_VIDEO_CALLS | ANOTHER_RTC_CAP_DATA_BACKPRESSURE;
-    if (!(b->cfg.flags & ANOTHER_RTC_FLAG_SANITIZE_SDP)) c |= ANOTHER_RTC_CAP_SDP_SANITIZE;
+    uint32_t c = TACKY_MEDIA_CAP_AUDIO_DEVICES | TACKY_MEDIA_CAP_AUDIO_VOLUME | TACKY_MEDIA_CAP_CAMERAS |
+                 TACKY_MEDIA_CAP_VIDEO_DEVICE | TACKY_MEDIA_CAP_VIDEO_CHANNEL | TACKY_MEDIA_CAP_AUTO_ANSWER |
+                 TACKY_MEDIA_CAP_TRICKLE_ICE | TACKY_MEDIA_CAP_DATA_CHANNEL | TACKY_MEDIA_CAP_AUDIO_CALLS |
+                 TACKY_MEDIA_CAP_VIDEO_CALLS | TACKY_MEDIA_CAP_DATA_BACKPRESSURE;
+    if (!(b->cfg.flags & TACKY_MEDIA_FLAG_SANITIZE_SDP)) c |= TACKY_MEDIA_CAP_SDP_SANITIZE;
     return c;
 }
 
-int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out)
+int tacky_media_open(const tacky_media_config *config, tacky_media_backend **out)
 {
     int rc = ar_open_check(config, out);
-    if (rc != ANOTHER_RTC_OK) return rc;
-    another_rtc_backend *b = xcalloc(sizeof(*b));
-    if (!b) return ANOTHER_RTC_E_NOMEM;
+    if (rc != TACKY_MEDIA_OK) return rc;
+    tacky_media_backend *b = xcalloc(sizeof(*b));
+    if (!b) return TACKY_MEDIA_E_NOMEM;
     b->cfg = *config;
-    if (!(b->frame_dir = xstrdup(config->frame_dir))) { free(b); return ANOTHER_RTC_E_NOMEM; }
+    if (!(b->frame_dir = xstrdup(config->frame_dir))) { free(b); return TACKY_MEDIA_E_NOMEM; }
     b->cfg.frame_dir = b->frame_dir;
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     b->rng = ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec ^ (uint64_t)(uintptr_t)b;
     if (!b->rng) b->rng = 0x9e3779b97f4a7c15ull;
     pthread_mutex_init(&b->lock, NULL);
-    rc = arq_init(&b->q, (config->flags & ANOTHER_RTC_FLAG_EVENT_THREAD) != 0, dispatch, b);
-    if (rc != ANOTHER_RTC_OK) {
+    rc = arq_init(&b->q, (config->flags & TACKY_MEDIA_FLAG_EVENT_THREAD) != 0, dispatch, b);
+    if (rc != TACKY_MEDIA_OK) {
         pthread_mutex_destroy(&b->lock);
         free(b->frame_dir);
         free(b);
@@ -1185,18 +1185,18 @@ int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out
     pthread_mutex_unlock(&g_log_lock);
     if (apply) apply_log_level(level, sink);
     *out = b;
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
-static void pc_teardown(another_rtc_pc *pc);
+static void pc_teardown(tacky_media_pc *pc);
 
-int another_rtc_close(another_rtc_backend *b)
+int tacky_media_close(tacky_media_backend *b)
 {
-    if (!b) return ANOTHER_RTC_OK;
-    if (arq_stop(&b->q) != ANOTHER_RTC_OK) return ANOTHER_RTC_E_STATE;
+    if (!b) return TACKY_MEDIA_OK;
+    if (arq_stop(&b->q) != TACKY_MEDIA_OK) return TACKY_MEDIA_E_STATE;
     pthread_mutex_lock(&b->q.deliver);
     pthread_mutex_lock(&b->lock);
-    for (another_rtc_pc *pc = b->pcs; pc; pc = pc->next)
+    for (tacky_media_pc *pc = b->pcs; pc; pc = pc->next)
         if (!atomic_load(&pc->closed)) pc_teardown(pc);
     pthread_mutex_unlock(&b->lock);
     pthread_mutex_unlock(&b->q.deliver);
@@ -1204,7 +1204,7 @@ int another_rtc_close(another_rtc_backend *b)
     arq_node *left = arq_destroy(&b->q);
     while (left) { item *it = (item *)left; left = left->next; item_free(it); }
     while (b->pcs) {
-        another_rtc_pc *pc = b->pcs;
+        tacky_media_pc *pc = b->pcs;
         b->pcs = pc->next;
         free(pc->id);
         free(pc);
@@ -1215,62 +1215,62 @@ int another_rtc_close(another_rtc_backend *b)
         g_log_fn = NULL;
         g_log_user = NULL;
         g_log_owner = NULL;
-        g_log_level = ANOTHER_RTC_LOG_NONE;
+        g_log_level = TACKY_MEDIA_LOG_NONE;
     }
     pthread_mutex_unlock(&g_log_lock);
-    if (owner) apply_log_level(ANOTHER_RTC_LOG_NONE, 0);
+    if (owner) apply_log_level(TACKY_MEDIA_LOG_NONE, 0);
     pthread_mutex_destroy(&b->lock);
     free(b->frame_dir);
     free(b);
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
-/* another_rtc_poll, _poll_fd and _wakeup are common.c's, over this. */
-arq *ar_queue(another_rtc_backend *b) { return &b->q; }
+/* tacky_media_poll, _poll_fd and _wakeup are common.c's, over this. */
+arq *ar_queue(tacky_media_backend *b) { return &b->q; }
 
-int another_rtc_set_log_level(another_rtc_backend *b, another_rtc_log_level level)
+int tacky_media_set_log_level(tacky_media_backend *b, tacky_media_log_level level)
 {
-    if (!b || (int)level < ANOTHER_RTC_LOG_NONE || level > ANOTHER_RTC_LOG_VERBOSE) return ANOTHER_RTC_E_INVALID;
+    if (!b || (int)level < TACKY_MEDIA_LOG_NONE || level > TACKY_MEDIA_LOG_VERBOSE) return TACKY_MEDIA_E_INVALID;
     pthread_mutex_lock(&g_log_lock);
     int owner = g_log_owner == b;
     if (owner) g_log_level = (int)level;
     pthread_mutex_unlock(&g_log_lock);
     if (owner) apply_log_level((int)level, 1);
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
-int another_rtc_capabilities(another_rtc_backend *b, uint32_t *flags)
+int tacky_media_capabilities(tacky_media_backend *b, uint32_t *flags)
 {
-    if (!b || !flags) return ANOTHER_RTC_E_INVALID;
+    if (!b || !flags) return TACKY_MEDIA_E_INVALID;
     *flags = caps_of(b);
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
-int another_rtc_capability(another_rtc_backend *b, another_rtc_cap flag)
+int tacky_media_capability(tacky_media_backend *b, tacky_media_cap flag)
 {
-    if (!b || !another_rtc_capability_name(flag)) return ANOTHER_RTC_E_INVALID;
+    if (!b || !tacky_media_capability_name(flag)) return TACKY_MEDIA_E_INVALID;
     return (caps_of(b) & (uint32_t)flag) ? 1 : 0;
 }
 
-int another_rtc_codecs(another_rtc_backend *b, another_rtc_media_kind kind, const char *const **names, size_t *count)
+int tacky_media_codecs(tacky_media_backend *b, tacky_media_media_kind kind, const char *const **names, size_t *count)
 {
     static const char *const audio[] = { "opus" };
     static const char *const video[] = { "vp8" };
-    if (!b || !names || !count || (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO)) return ANOTHER_RTC_E_INVALID;
-    *names = kind == ANOTHER_RTC_AUDIO ? audio : video;
+    if (!b || !names || !count || (kind != TACKY_MEDIA_AUDIO && kind != TACKY_MEDIA_VIDEO)) return TACKY_MEDIA_E_INVALID;
+    *names = kind == TACKY_MEDIA_AUDIO ? audio : video;
     *count = 1;
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
-int another_rtc_payload_types(another_rtc_backend *b, another_rtc_media_kind kind, another_rtc_payload_type **out,
+int tacky_media_payload_types(tacky_media_backend *b, tacky_media_media_kind kind, tacky_media_payload_type **out,
                         size_t *count)
 {
-    if (!b || !out || !count || (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO)) return ANOTHER_RTC_E_INVALID;
-    another_rtc_payload_type *p = xmalloc(sizeof(*p) + 8);
-    if (!p) return ANOTHER_RTC_E_NOMEM;
+    if (!b || !out || !count || (kind != TACKY_MEDIA_AUDIO && kind != TACKY_MEDIA_VIDEO)) return TACKY_MEDIA_E_INVALID;
+    tacky_media_payload_type *p = xmalloc(sizeof(*p) + 8);
+    if (!p) return TACKY_MEDIA_E_NOMEM;
     char *name = (char *)(p + 1);
     p->kind = kind;
-    if (kind == ANOTHER_RTC_AUDIO) {
+    if (kind == TACKY_MEDIA_AUDIO) {
         p->id = AUDIO_PT; p->clockrate = 48000; p->channels = AUDIO_CHANNELS;
         strcpy(name, "opus");
     } else {
@@ -1280,59 +1280,59 @@ int another_rtc_payload_types(another_rtc_backend *b, another_rtc_media_kind kin
     p->name = name;
     *out = p;
     *count = 1;
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
-int another_rtc_status_get(another_rtc_backend *b, another_rtc_status *out, size_t size)
+int tacky_media_status_get(tacky_media_backend *b, tacky_media_status *out, size_t size)
 {
-    if (!b || !out || size == 0) return ANOTHER_RTC_E_INVALID;
-    another_rtc_status s;
+    if (!b || !out || size == 0) return TACKY_MEDIA_E_INVALID;
+    tacky_media_status s;
     memset(&s, 0, sizeof(s));
     pthread_mutex_lock(&b->lock);
-    s.abi = ANOTHER_RTC_ABI_VERSION;
-    s.name = "another-rtc";
+    s.abi = TACKY_MEDIA_ABI_VERSION;
+    s.name = "datachannel";
     s.capabilities = caps_of(b);
     s.peers = b->live;
     s.event_thread = b->q.thread_on;
     s.frame_dir = b->frame_dir;
     pthread_mutex_unlock(&b->lock);
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
 /* ------------------------------------------------------------------ */
 /* Peer connections                                                     */
 /* ------------------------------------------------------------------ */
 
-static another_rtc_pc *find_live(another_rtc_backend *b, const char *id)
+static tacky_media_pc *find_live(tacky_media_backend *b, const char *id)
 {
-    for (another_rtc_pc *pc = b->pcs; pc; pc = pc->next)
+    for (tacky_media_pc *pc = b->pcs; pc; pc = pc->next)
         if (!atomic_load(&pc->closed) && strcmp(pc->id, id) == 0) return pc;
     return NULL;
 }
 
-int another_rtc_create_peer(another_rtc_backend *b, const char *id, const another_rtc_peer_config *config,
-                      another_rtc_pc **out)
+int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_media_peer_config *config,
+                      tacky_media_pc **out)
 {
-    static const another_rtc_peer_config defaults;
-    const another_rtc_peer_config *c = config ? config : &defaults;
+    static const tacky_media_peer_config defaults;
+    const tacky_media_peer_config *c = config ? config : &defaults;
     if (out) *out = NULL;
     if (!b || empty(id) || (c->ice_server_count && !c->ice_servers) ||
-        (unsigned)c->role > ANOTHER_RTC_ROLE_ANSWERER || c->ice_server_count > 64)
-        return ANOTHER_RTC_E_INVALID;
+        (unsigned)c->role > TACKY_MEDIA_ROLE_ANSWERER || c->ice_server_count > 64)
+        return TACKY_MEDIA_E_INVALID;
     for (size_t i = 0; i < c->ice_server_count; i++)
-        if (!c->ice_servers[i]) return ANOTHER_RTC_E_INVALID;
+        if (!c->ice_servers[i]) return TACKY_MEDIA_E_INVALID;
     pthread_mutex_lock(&b->lock);
-    int rc = ANOTHER_RTC_OK;
-    another_rtc_pc *pc = NULL;
-    if (find_live(b, id)) { rc = ANOTHER_RTC_E_EXISTS; goto out; }
+    int rc = TACKY_MEDIA_OK;
+    tacky_media_pc *pc = NULL;
+    if (find_live(b, id)) { rc = TACKY_MEDIA_E_EXISTS; goto out; }
     pc = xcalloc(sizeof(*pc));
     if (pc) pc->b = b;
     if (!pc || !(pc->id = xstrdup(id)) || reg_add(pc) != 0) {
         if (pc) free(pc->id);
         free(pc);
         pc = NULL;
-        rc = ANOTHER_RTC_E_NOMEM;
+        rc = TACKY_MEDIA_E_NOMEM;
         goto out;
     }
     pc->user = c->user;
@@ -1350,12 +1350,12 @@ int another_rtc_create_peer(another_rtc_backend *b, const char *id, const anothe
     ldc_clear();
     pc->pc = rtcCreatePeerConnection(&cfg);
     if (pc->pc < 0) {
-        flog(ANOTHER_RTC_LOG_ERROR, "pc %s: %s", id, ldc_reason(pc->pc));
+        flog(TACKY_MEDIA_LOG_ERROR, "pc %s: %s", id, ldc_reason(pc->pc));
         reg_del(pc->tag);
         free(pc->id);
         free(pc);
         pc = NULL;
-        rc = ANOTHER_RTC_E_FAILURE;
+        rc = TACKY_MEDIA_E_FAILURE;
         goto out;
     }
     rtcSetUserPointer(pc->pc, (void *)pc->tag);
@@ -1377,18 +1377,18 @@ out:
     return rc;
 }
 
-another_rtc_pc *another_rtc_peer(another_rtc_backend *b, const char *id)
+tacky_media_pc *tacky_media_peer(tacky_media_backend *b, const char *id)
 {
     if (!b || !id) return NULL;
     pthread_mutex_lock(&b->lock);
-    another_rtc_pc *pc = find_live(b, id);
+    tacky_media_pc *pc = find_live(b, id);
     pthread_mutex_unlock(&b->lock);
     return pc;
 }
 
-const char *another_rtc_peer_id(const another_rtc_pc *pc) { return pc ? pc->id : NULL; }
+const char *tacky_media_peer_id(const tacky_media_pc *pc) { return pc ? pc->id : NULL; }
 
-static void drop_audio(another_rtc_pc *pc)
+static void drop_audio(tacky_media_pc *pc)
 {
     if (pc->cap) rtcma_capturer_destroy(pc->cap);
     if (pc->play) rtcma_player_destroy(pc->play);
@@ -1401,7 +1401,7 @@ static void drop_audio(another_rtc_pc *pc)
 }
 
 /* The callbacks go first, then the channel. */
-static void drop_dc(another_rtc_pc *pc)
+static void drop_dc(tacky_media_pc *pc)
 {
     pc->low_pending = 0;
     if (pc->dc < 0) return;
@@ -1418,7 +1418,7 @@ static void drop_dc(another_rtc_pc *pc)
  * (a video send track's NACK store of up to 512 packets among them) for the
  * life of the process. The tag leaves the registry first, so what
  * libdatachannel still calls back with is dropped. Under the lock. */
-static void pc_teardown(another_rtc_pc *pc)
+static void pc_teardown(tacky_media_pc *pc)
 {
     reg_del(pc->tag);
     atomic_store(&pc->closed, 1);
@@ -1451,52 +1451,52 @@ static void pc_teardown(another_rtc_pc *pc)
     pc->b->live--;
 }
 
-int another_rtc_close_peer(another_rtc_pc *pc)
+int tacky_media_close_peer(tacky_media_pc *pc)
 {
-    if (!pc) return ANOTHER_RTC_E_INVALID;
-    another_rtc_backend *b = pc->b;
+    if (!pc) return TACKY_MEDIA_E_INVALID;
+    tacky_media_backend *b = pc->b;
     int mine = arq_on_dispatcher(&b->q);
     if (!mine) pthread_mutex_lock(&b->q.deliver);
     pthread_mutex_lock(&b->lock);
     if (!atomic_load(&pc->closed)) pc_teardown(pc);
     pthread_mutex_unlock(&b->lock);
     if (!mine) pthread_mutex_unlock(&b->q.deliver);
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
 /* Every op on a pc: lock, and refuse a closed one. */
 #define PC_ENTER(pc)                                                    \
-    if (!(pc)) return ANOTHER_RTC_E_INVALID;                                  \
-    another_rtc_backend *b = (pc)->b;                                         \
+    if (!(pc)) return TACKY_MEDIA_E_INVALID;                                  \
+    tacky_media_backend *b = (pc)->b;                                         \
     pthread_mutex_lock(&b->lock);                                       \
-    if (atomic_load(&(pc)->closed)) { pthread_mutex_unlock(&b->lock); return ANOTHER_RTC_E_CLOSED; }
+    if (atomic_load(&(pc)->closed)) { pthread_mutex_unlock(&b->lock); return TACKY_MEDIA_E_CLOSED; }
 #define PC_LEAVE(rc) do { pthread_mutex_unlock(&b->lock); return (rc); } while (0)
 
-int another_rtc_add_track(another_rtc_pc *pc, const char *track, another_rtc_media_kind kind, another_rtc_direction direction)
+int tacky_media_add_track(tacky_media_pc *pc, const char *track, tacky_media_media_kind kind, tacky_media_direction direction)
 {
-    if (empty(track) || (kind != ANOTHER_RTC_AUDIO && kind != ANOTHER_RTC_VIDEO) ||
-        !another_rtc_direction_name(direction))
-        return ANOTHER_RTC_E_INVALID;
+    if (empty(track) || (kind != TACKY_MEDIA_AUDIO && kind != TACKY_MEDIA_VIDEO) ||
+        !tacky_media_direction_name(direction))
+        return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (track_find(pc, track) >= 0) PC_LEAVE(ANOTHER_RTC_E_EXISTS);
-    if (kind == ANOTHER_RTC_VIDEO && pc->no_video) PC_LEAVE(ANOTHER_RTC_E_STATE);
-    int video = kind == ANOTHER_RTC_VIDEO;
+    if (track_find(pc, track) >= 0) PC_LEAVE(TACKY_MEDIA_E_EXISTS);
+    if (kind == TACKY_MEDIA_VIDEO && pc->no_video) PC_LEAVE(TACKY_MEDIA_E_STATE);
+    int video = kind == TACKY_MEDIA_VIDEO;
     char *desc = media_desc(b, video ? "video" : "audio", video ? MID_VIDEO : MID_AUDIO,
-                            another_rtc_direction_name(direction), video ? VIDEO_PT : AUDIO_PT,
+                            tacky_media_direction_name(direction), video ? VIDEO_PT : AUDIO_PT,
                             video ? VIDEO_LINES : AUDIO_LINES);
-    if (!desc) PC_LEAVE(ANOTHER_RTC_E_NOMEM);
+    if (!desc) PC_LEAVE(TACKY_MEDIA_E_NOMEM);
     ldc_clear();
     int tr = FAULT(F_ADD_TRACK) ? RTC_ERR_FAILURE : rtcAddTrack(pc->pc, desc);
     free(desc);
     if (tr < 0) {
-        emit_error(pc, "addTrack", ldc_reason(tr), 1, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "addTrack", ldc_reason(tr), 1, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     if (track_add(pc, track, tr) != 0) {
         rtcDeleteTrack(tr);
-        PC_LEAVE(ANOTHER_RTC_E_NOMEM);
+        PC_LEAVE(TACKY_MEDIA_E_NOMEM);
     }
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
 static int valid_type(const char *type, int remote)
@@ -1506,31 +1506,31 @@ static int valid_type(const char *type, int remote)
            (remote && strcmp(type, "pranswer") == 0);
 }
 
-int another_rtc_set_local_description(another_rtc_pc *pc, const char *sdp, const char *type)
+int tacky_media_set_local_description(tacky_media_pc *pc, const char *sdp, const char *type)
 {
     (void)sdp;
-    if (!valid_type(type, 0)) return ANOTHER_RTC_E_INVALID;
+    if (!valid_type(type, 0)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
     if (empty(type))
-        type = pc->role == ANOTHER_RTC_ROLE_OFFERER ? "offer"
-             : pc->role == ANOTHER_RTC_ROLE_ANSWERER ? "answer" : NULL;
+        type = pc->role == TACKY_MEDIA_ROLE_OFFERER ? "offer"
+             : pc->role == TACKY_MEDIA_ROLE_ANSWERER ? "answer" : NULL;
     /* The offer of a data pc whose channel this side opened is on its way
-     * already (another_rtc_open_data_channel); a second would be a second offer. */
-    if (pc->data && pc->dc >= 0 && !(type && strcmp(type, "answer") == 0)) PC_LEAVE(ANOTHER_RTC_OK);
+     * already (tacky_media_open_data_channel); a second would be a second offer. */
+    if (pc->data && pc->dc >= 0 && !(type && strcmp(type, "answer") == 0)) PC_LEAVE(TACKY_MEDIA_OK);
     ldc_clear();
     int rc = rtcSetLocalDescription(pc->pc, type);
-    if (rc < 0) emit_error(pc, "setLocalDescription", ldc_reason(rc), 1, ANOTHER_RTC_DEVICE_NONE, NULL);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    if (rc < 0) emit_error(pc, "setLocalDescription", ldc_reason(rc), 1, TACKY_MEDIA_DEVICE_NONE, NULL);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
 /* Each line of a multi-line offer this backend decodes gets a track of
- * ours before the offer is applied (see another_rtc_set_remote_description in
- * another_rtc.h): the peer's line cut to the one codec, direction mirrored, an
+ * ours before the offer is applied (see tacky_media_set_remote_description in
+ * tacky_media.h): the peer's line cut to the one codec, direction mirrored, an
  * SSRC of ours. libdatachannel keeps a track already there for a mid, and
  * announces nothing it did not create, so the tracks are returned as
  * events for after. A single-line offer is libdatachannel's alone: both
  * sides then have one line, and the shortcut applies. */
-static arq_node *pre_add_tracks(another_rtc_pc *pc, const char *sdp)
+static arq_node *pre_add_tracks(tacky_media_pc *pc, const char *sdp)
 {
     size_t n = 0;
     int oom = 0;
@@ -1538,7 +1538,7 @@ static arq_node *pre_add_tracks(another_rtc_pc *pc, const char *sdp)
     section *s = offer_sections(sdp, &n, &oom);
     if (oom) {
         emit_error(pc, "setRemoteDescription", "out of memory: no tracks of ours on the offer",
-                   0, ANOTHER_RTC_DEVICE_NONE, NULL);
+                   0, TACKY_MEDIA_DEVICE_NONE, NULL);
         free_sections(s, n);
         return NULL;
     }
@@ -1554,7 +1554,7 @@ static arq_node *pre_add_tracks(another_rtc_pc *pc, const char *sdp)
         if (tr < 0) {
             snprintf(why, sizeof(why), "track for %s: %s", s[i].mid,
                      desc ? ldc_reason(tr) : "out of memory");
-            emit_error(pc, "setRemoteDescription", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+            emit_error(pc, "setRemoteDescription", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
             continue;
         }
         char name[16];
@@ -1571,9 +1571,9 @@ static arq_node *pre_add_tracks(another_rtc_pc *pc, const char *sdp)
     return added;
 }
 
-int another_rtc_set_remote_description(another_rtc_pc *pc, const char *sdp, const char *type)
+int tacky_media_set_remote_description(tacky_media_pc *pc, const char *sdp, const char *type)
 {
-    if (!sdp || !valid_type(type, 1)) return ANOTHER_RTC_E_INVALID;
+    if (!sdp || !valid_type(type, 1)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
     arq_node *added = strcmp(type, "offer") == 0 ? pre_add_tracks(pc, sdp) : NULL;
     uint64_t mark = arq_mark(&b->q);
@@ -1582,65 +1582,65 @@ int another_rtc_set_remote_description(another_rtc_pc *pc, const char *sdp, cons
     if (rc < 0) {
         /* The type goes with it: rejecting an offer and rejecting an answer
          * mean very different things to a caller. */
-        emit_error(pc, "setRemoteDescription", ldc_reason(rc), 1, ANOTHER_RTC_DEVICE_NONE, type);
+        emit_error(pc, "setRemoteDescription", ldc_reason(rc), 1, TACKY_MEDIA_DEVICE_NONE, type);
         while (added) { item *it = (item *)added; added = added->next; item_free(it); }
-        PC_LEAVE(ANOTHER_RTC_OK);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     arq_insert(&b->q, mark, added);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_add_remote_candidate(another_rtc_pc *pc, const char *candidate, const char *mid)
+int tacky_media_add_remote_candidate(tacky_media_pc *pc, const char *candidate, const char *mid)
 {
-    if (empty(candidate)) return ANOTHER_RTC_E_INVALID;
+    if (empty(candidate)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
     ldc_clear();
     int rc = rtcAddRemoteCandidate(pc->pc, candidate, empty(mid) ? NULL : mid);
     /* Stale, duplicate, another ufrag: the others may still connect. */
-    if (rc < 0) emit_error(pc, "addRemoteCandidate", ldc_reason(rc), 0, ANOTHER_RTC_DEVICE_NONE, NULL);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    if (rc < 0) emit_error(pc, "addRemoteCandidate", ldc_reason(rc), 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
 /* ------------------------------------------------------------------ */
 /* The data channel                                                     */
 /* ------------------------------------------------------------------ */
 
-int another_rtc_open_data_channel(another_rtc_pc *pc, const char *label)
+int tacky_media_open_data_channel(tacky_media_pc *pc, const char *label)
 {
     PC_ENTER(pc);
-    if (pc->role == ANOTHER_RTC_ROLE_ANSWERER) PC_LEAVE(ANOTHER_RTC_E_STATE);
+    if (pc->role == TACKY_MEDIA_ROLE_ANSWERER) PC_LEAVE(TACKY_MEDIA_E_STATE);
     /* One channel; one that closed is replaced (the next transfer's). */
-    if (pc->dc >= 0 && !rtcIsClosed(pc->dc)) PC_LEAVE(ANOTHER_RTC_OK);
+    if (pc->dc >= 0 && !rtcIsClosed(pc->dc)) PC_LEAVE(TACKY_MEDIA_OK);
     if (empty(label)) label = "file";
     char *l = xstrdup(label);
-    if (!l) PC_LEAVE(ANOTHER_RTC_E_NOMEM);
+    if (!l) PC_LEAVE(TACKY_MEDIA_E_NOMEM);
     ldc_clear();
     int dc = FAULT(F_CREATE_DC) ? RTC_ERR_FAILURE : rtcCreateDataChannel(pc->pc, label);
     if (dc < 0) {
         free(l);
-        emit_error(pc, "openDataChannel", ldc_reason(dc), 1, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "openDataChannel", ldc_reason(dc), 1, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     drop_dc(pc);
     dc_wire(dc, pc->tag);
     pc->dc = dc;
     pc->dc_label = l;
     pc->dc_open_said = 0;
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_send_data(another_rtc_pc *pc, const void *bytes, size_t size)
+int tacky_media_send_data(tacky_media_pc *pc, const void *bytes, size_t size)
 {
     static const char none[1];
-    if ((!bytes && size) || size > (size_t)INT32_MAX) return ANOTHER_RTC_E_INVALID;
+    if ((!bytes && size) || size > (size_t)INT32_MAX) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (pc->dc < 0) PC_LEAVE(ANOTHER_RTC_E_STATE);
+    if (pc->dc < 0) PC_LEAVE(TACKY_MEDIA_E_STATE);
     ldc_clear();
     /* Binary: a byte count keeps libdatachannel off its string path. */
     int rc = rtcSendMessage(pc->dc, bytes ? (const char *)bytes : none, (int)size);
     if (rc < 0) {
-        emit_error(pc, "sendData", ldc_reason(rc), 0, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "sendData", ldc_reason(rc), 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     pc->dmsg_tx++;
     pc->dbytes_tx += (int64_t)size;
@@ -1650,7 +1650,7 @@ int another_rtc_send_data(another_rtc_pc *pc, const void *bytes, size_t size)
      * send that left the buffer low is followed by one dataLow of ours,
      * coalesced over what is sent before the queue is next taken; a send
      * that filled the buffer waits for the real callback. */
-    if (!pc->low_pending && rtcGetBufferedAmount(pc->dc) <= ANOTHER_RTC_DATA_LOW) {
+    if (!pc->low_pending && rtcGetBufferedAmount(pc->dc) <= TACKY_MEDIA_DATA_LOW) {
         item *it = xcalloc(sizeof(*it));
         if (it) {
             it->kind = IT_MAYBE_LOW;
@@ -1659,25 +1659,25 @@ int another_rtc_send_data(another_rtc_pc *pc, const void *bytes, size_t size)
             arq_push(&b->q, &it->n);
         }
     }
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_buffered_amount(another_rtc_pc *pc, size_t *out)
+int tacky_media_buffered_amount(tacky_media_pc *pc, size_t *out)
 {
-    if (!out) return ANOTHER_RTC_E_INVALID;
+    if (!out) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (pc->dc < 0) PC_LEAVE(ANOTHER_RTC_E_STATE);
+    if (pc->dc < 0) PC_LEAVE(TACKY_MEDIA_E_STATE);
     int n = rtcGetBufferedAmount(pc->dc);
     *out = n > 0 ? (size_t)n : 0;
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_close_data(another_rtc_pc *pc)
+int tacky_media_close_data(tacky_media_pc *pc)
 {
     PC_ENTER(pc);
     /* The callbacks stay: the close reaches the caller as dataChannel. */
     if (pc->dc >= 0) rtcClose(pc->dc);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1699,10 +1699,10 @@ static void *new_side(int capture, const char *dev)
 /* A side of rtc-ma on device `id`, or its default when `id` will not open
  * (deviceFallback); *opened the id that did, "" the default. NULL when not
  * even the default opens. */
-static void *open_device(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id,
+static void *open_device(tacky_media_pc *pc, tacky_media_device_kind kind, const char *id,
                          const char **opened)
 {
-    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
+    int capture = kind == TACKY_MEDIA_DEVICE_CAPTURE;
     const char *dev = empty(id) ? NULL : id;
     void *h = new_side(capture, dev);
     *opened = dev ? dev : "";
@@ -1711,7 +1711,7 @@ static void *open_device(another_rtc_pc *pc, another_rtc_device_kind kind, const
     h = new_side(capture, NULL);
     if (h) {
         char why[384];
-        snprintf(why, sizeof(why), "the %s device %s does not open", another_rtc_device_kind_name(kind), id);
+        snprintf(why, sizeof(why), "the %s device %s does not open", tacky_media_device_kind_name(kind), id);
         emit_fallback(pc, kind, id, why);
     }
     return h;
@@ -1720,12 +1720,12 @@ static void *open_device(another_rtc_pc *pc, another_rtc_device_kind kind, const
 /* rtc-ma, from its device's or its watchdog's thread: a side's device
  * stopped by itself. */
 static void cb_capture_stopped(void *user, const char *reason)
-{ raw_push(user, IT_AUDIO_STOPPED, -1, ANOTHER_RTC_DEVICE_CAPTURE, reason, NULL); }
+{ raw_push(user, IT_AUDIO_STOPPED, -1, TACKY_MEDIA_DEVICE_CAPTURE, reason, NULL); }
 static void cb_playback_stopped(void *user, const char *reason)
-{ raw_push(user, IT_AUDIO_STOPPED, -1, ANOTHER_RTC_DEVICE_PLAYBACK, reason, NULL); }
+{ raw_push(user, IT_AUDIO_STOPPED, -1, TACKY_MEDIA_DEVICE_PLAYBACK, reason, NULL); }
 
 /* The id a side has open, after it opened or moved. */
-static void set_side_id(another_rtc_pc *pc, int capture, const char *id)
+static void set_side_id(tacky_media_pc *pc, int capture, const char *id)
 {
     char **at = capture ? &pc->cap_id : &pc->play_id;
     free(*at);
@@ -1735,14 +1735,14 @@ static void set_side_id(another_rtc_pc *pc, int capture, const char *id)
 /* Open, attach, start and level one side at the volume last asked for that
  * kind, its loss reported (cb_*_stopped). 0, or -1 (the device: *why), or
  * -2 (the attach: the track is broken). */
-static int open_side(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id, char *why, size_t whylen)
+static int open_side(tacky_media_pc *pc, tacky_media_device_kind kind, const char *id, char *why, size_t whylen)
 {
-    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
+    int capture = kind == TACKY_MEDIA_DEVICE_CAPTURE;
     const char *which = capture ? "capturer" : "player";
     const char *opened = "";
     void *h = open_device(pc, kind, id, &opened);
     if (!h) {
-        snprintf(why, whylen, "no %s device opens", another_rtc_device_kind_name(kind));
+        snprintf(why, whylen, "no %s device opens", tacky_media_device_kind_name(kind));
         return -1;
     }
     int rc = capture ? rtcma_capturer_attach(h, pc->audio_tr) : rtcma_player_attach(h, pc->audio_tr);
@@ -1756,7 +1756,7 @@ static int open_side(another_rtc_pc *pc, another_rtc_device_kind kind, const cha
     void *tag = (void *)pc->tag;
     if ((capture ? rtcma_capturer_set_stopped_callback(h, cb_capture_stopped, tag)
                  : rtcma_player_set_stopped_callback(h, cb_playback_stopped, tag)) != 0)
-        flog(ANOTHER_RTC_LOG_WARNING, "pc %s: the %s's watchdog did not start", pc->id, which);
+        flog(TACKY_MEDIA_LOG_WARNING, "pc %s: the %s's watchdog did not start", pc->id, which);
     rc = FAULT(F_START) ? -1 : capture ? rtcma_capturer_start(h) : rtcma_player_start(h);
     if (rc != 0) {
         if (capture) rtcma_capturer_destroy(h); else rtcma_player_destroy(h);
@@ -1774,19 +1774,19 @@ static int open_side(another_rtc_pc *pc, another_rtc_device_kind kind, const cha
     return 0;
 }
 
-int another_rtc_attach_audio(another_rtc_pc *pc, const char *track, const another_rtc_audio_options *options)
+int tacky_media_attach_audio(tacky_media_pc *pc, const char *track, const tacky_media_audio_options *options)
 {
-    static const another_rtc_audio_options defaults = ANOTHER_RTC_AUDIO_OPTIONS_INIT;
-    const another_rtc_audio_options *o = options ? options : &defaults;
-    if (empty(track)) return ANOTHER_RTC_E_INVALID;
+    static const tacky_media_audio_options defaults = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
+    const tacky_media_audio_options *o = options ? options : &defaults;
+    if (empty(track)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (pc->audio) PC_LEAVE(ANOTHER_RTC_OK);
+    if (pc->audio) PC_LEAVE(TACKY_MEDIA_OK);
     int tr = track_find(pc, track);
     if (tr < 0) {
         char why[300];
         snprintf(why, sizeof(why), "no such track: %s", track);
-        emit_error(pc, "attachAudio", why, 1, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "attachAudio", why, 1, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     pc->audio = 1;
     pc->audio_tr = tr;
@@ -1798,28 +1798,28 @@ int another_rtc_attach_audio(another_rtc_pc *pc, const char *track, const anothe
     char why[2][128];
     int bad[2] = { 0, 0 };
     for (int i = 0; i < 2; i++) {
-        another_rtc_device_kind kind = i == 0 ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK;
+        tacky_media_device_kind kind = i == 0 ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
         int rc = open_side(pc, kind, i == 0 ? o->input : o->output, why[i], sizeof(why[i]));
         if (rc == -2) {
             drop_audio(pc);
-            emit_error(pc, "attachAudio", why[i], 1, ANOTHER_RTC_DEVICE_NONE, NULL);
-            PC_LEAVE(ANOTHER_RTC_OK);
+            emit_error(pc, "attachAudio", why[i], 1, TACKY_MEDIA_DEVICE_NONE, NULL);
+            PC_LEAVE(TACKY_MEDIA_OK);
         }
         bad[i] = rc != 0;
     }
     for (int i = 0; i < 2; i++)
         if (bad[i])
             emit_error(pc, "attachAudio", why[i], 0,
-                       i == 0 ? ANOTHER_RTC_DEVICE_CAPTURE : ANOTHER_RTC_DEVICE_PLAYBACK, NULL);
-    PC_LEAVE(ANOTHER_RTC_OK);
+                       i == 0 ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK, NULL);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_set_audio_device(another_rtc_pc *pc, another_rtc_device_kind kind, const char *id)
+int tacky_media_set_audio_device(tacky_media_pc *pc, tacky_media_device_kind kind, const char *id)
 {
-    if (kind != ANOTHER_RTC_DEVICE_CAPTURE && kind != ANOTHER_RTC_DEVICE_PLAYBACK) return ANOTHER_RTC_E_INVALID;
+    if (kind != TACKY_MEDIA_DEVICE_CAPTURE && kind != TACKY_MEDIA_DEVICE_PLAYBACK) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (!pc->audio) PC_LEAVE(ANOTHER_RTC_OK);
-    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
+    if (!pc->audio) PC_LEAVE(TACKY_MEDIA_OK);
+    int capture = kind == TACKY_MEDIA_DEVICE_CAPTURE;
     void *dev = capture ? (void *)pc->cap : (void *)pc->play;
     char why[128];
     int rc;
@@ -1831,23 +1831,23 @@ int another_rtc_set_audio_device(another_rtc_pc *pc, another_rtc_device_kind kin
         rc = capture ? rtcma_capturer_reopen(dev, empty(id) ? NULL : id)
                      : rtcma_player_reopen(dev, empty(id) ? NULL : id);
         snprintf(why, sizeof(why), "the %s device %s does not open",
-                 another_rtc_device_kind_name(kind), empty(id) ? "(default)" : id);
+                 tacky_media_device_kind_name(kind), empty(id) ? "(default)" : id);
         if (rc == 0) set_side_id(pc, capture, empty(id) ? "" : id);
     }
     if (rc != 0) emit_error(pc, "setAudioDevice", why, 0, kind, NULL);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_set_audio_volume(another_rtc_pc *pc, another_rtc_device_kind kind, float volume)
+int tacky_media_set_audio_volume(tacky_media_pc *pc, tacky_media_device_kind kind, float volume)
 {
-    if (kind != ANOTHER_RTC_DEVICE_CAPTURE && kind != ANOTHER_RTC_DEVICE_PLAYBACK) return ANOTHER_RTC_E_INVALID;
+    if (kind != TACKY_MEDIA_DEVICE_CAPTURE && kind != TACKY_MEDIA_DEVICE_PLAYBACK) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (!pc->audio) PC_LEAVE(ANOTHER_RTC_OK);
-    int capture = kind == ANOTHER_RTC_DEVICE_CAPTURE;
+    if (!pc->audio) PC_LEAVE(TACKY_MEDIA_OK);
+    int capture = kind == TACKY_MEDIA_DEVICE_CAPTURE;
     /* Kept for a side not open yet, which open_side levels when it opens. */
     if (capture) pc->vol_cap = volume; else pc->vol_play = volume;
     void *dev = capture ? (void *)pc->cap : (void *)pc->play;
-    if (!dev) PC_LEAVE(ANOTHER_RTC_OK);
+    if (!dev) PC_LEAVE(TACKY_MEDIA_OK);
     /* rtc-ma changes the mixer factor atomically, with no clicks, and
      * refuses an out-of-range or NaN value. */
     int rc = capture ? rtcma_capturer_set_volume(dev, volume) : rtcma_player_set_volume(dev, volume);
@@ -1856,7 +1856,7 @@ int another_rtc_set_audio_volume(another_rtc_pc *pc, another_rtc_device_kind kin
         snprintf(why, sizeof(why), "volume %g is not in 0..1", (double)volume);
         emit_error(pc, "setAudioVolume", why, 0, kind, NULL);
     }
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1866,7 +1866,7 @@ int another_rtc_set_audio_volume(another_rtc_pc *pc, another_rtc_device_kind kin
 /* Open camera `id` on the sender, else the default, else `keep` (the one
  * it had); deviceFallback when it is not `id` that opened. 0, or -1 with
  * no camera open. */
-static int open_camera(another_rtc_pc *pc, const char *id, const char *keep)
+static int open_camera(tacky_media_pc *pc, const char *id, const char *keep)
 {
     char why[384];
     const char *got = NULL;
@@ -1879,30 +1879,30 @@ static int open_camera(another_rtc_pc *pc, const char *id, const char *keep)
     if (!got) return -1;
     if (got != id && !(empty(id) && empty(got))) {
         snprintf(why, sizeof(why), "camera %s does not open", empty(id) ? "(default)" : id);
-        emit_fallback(pc, ANOTHER_RTC_DEVICE_CAMERA, id, why);
+        emit_fallback(pc, TACKY_MEDIA_DEVICE_CAMERA, id, why);
     }
     return 0;
 }
 
 /* Camera -> VP8 -> RTP, the camera also to a preview stream. */
-int another_rtc_attach_video_sender(another_rtc_pc *pc, const char *track, const char *device_id)
+int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const char *device_id)
 {
-    if (empty(track)) return ANOTHER_RTC_E_INVALID;
+    if (empty(track)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (pc->no_video) PC_LEAVE(ANOTHER_RTC_E_STATE);
-    if (pc->vsend) PC_LEAVE(ANOTHER_RTC_OK);
+    if (pc->no_video) PC_LEAVE(TACKY_MEDIA_E_STATE);
+    if (pc->vsend) PC_LEAVE(TACKY_MEDIA_OK);
     int tr = track_find(pc, track);
     char why[300];
     if (tr < 0) {
         snprintf(why, sizeof(why), "no such track: %s", track);
-        emit_error(pc, "attachVideoSender", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "attachVideoSender", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     int pt;
     if (rtcGetTrackPayloadTypesForCodec(tr, "VP8", &pt, 1) <= 0) {
         snprintf(why, sizeof(why), "no VP8 on track %s", track);
-        emit_error(pc, "attachVideoSender", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "attachVideoSender", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     RtcmvSenderConfig c;
     memset(&c, 0, sizeof(c));
@@ -1910,8 +1910,8 @@ int another_rtc_attach_video_sender(another_rtc_pc *pc, const char *track, const
     c.stream_dir = b->frame_dir;
     RtcmvSender *s = FAULT(F_SENDER_NEW) ? NULL : rtcmv_sender_new(&c);
     if (!s) {
-        emit_error(pc, "attachVideoSender", "rtcmv_sender_new failed", 0, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "attachVideoSender", "rtcmv_sender_new failed", 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     pc->vsend = s;
     /* The camera opens before the attach, which opens none of its own then:
@@ -1920,72 +1920,72 @@ int another_rtc_attach_video_sender(another_rtc_pc *pc, const char *track, const
     int cam = open_camera(pc, device_id, NULL);
     rtcmv_sender_attach(s, tr);
     if (cam != 0)
-        emit_error(pc, "attachVideoSender", "no camera opens", 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        emit_error(pc, "attachVideoSender", "no camera opens", 0, TACKY_MEDIA_DEVICE_NONE, NULL);
     rtcmv_sender_start(s);
     const char *pv = rtcmv_sender_preview_stream(s);
-    if (pv) emit_video_channel(pc, track, ANOTHER_RTC_VIDEO_PREVIEW, tr, pv);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    if (pv) emit_video_channel(pc, track, TACKY_MEDIA_VIDEO_PREVIEW, tr, pv);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
 /* RTP -> VP8 -> I420 into a frame stream the front end connects to. */
-int another_rtc_attach_video_receiver(another_rtc_pc *pc, const char *track)
+int tacky_media_attach_video_receiver(tacky_media_pc *pc, const char *track)
 {
-    if (empty(track)) return ANOTHER_RTC_E_INVALID;
+    if (empty(track)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    if (pc->no_video) PC_LEAVE(ANOTHER_RTC_E_STATE);
-    if (pc->vrecv) PC_LEAVE(ANOTHER_RTC_OK);
+    if (pc->no_video) PC_LEAVE(TACKY_MEDIA_E_STATE);
+    if (pc->vrecv) PC_LEAVE(TACKY_MEDIA_OK);
     int tr = track_find(pc, track);
     char why[300];
     if (tr < 0) {
         snprintf(why, sizeof(why), "no such track: %s", track);
-        emit_error(pc, "attachVideoReceiver", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "attachVideoReceiver", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     RtcmvReceiverConfig c = { b->frame_dir };
     RtcmvReceiver *r = FAULT(F_RECV_NEW) ? NULL : rtcmv_receiver_new(&c);
     if (!r || FAULT(F_RECV_ATTACH) || rtcmv_receiver_attach(r, tr) != 0) {
         rtcmv_receiver_destroy(r);
         snprintf(why, sizeof(why), "no receiver on track %s", track);
-        emit_error(pc, "attachVideoReceiver", why, 0, ANOTHER_RTC_DEVICE_NONE, NULL);
-        PC_LEAVE(ANOTHER_RTC_OK);
+        emit_error(pc, "attachVideoReceiver", why, 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+        PC_LEAVE(TACKY_MEDIA_OK);
     }
     rtcmv_receiver_start(r);
     pc->vrecv = r;
-    emit_video_channel(pc, track, ANOTHER_RTC_VIDEO_INCOMING, tr, rtcmv_receiver_stream(r));
-    PC_LEAVE(ANOTHER_RTC_OK);
+    emit_video_channel(pc, track, TACKY_MEDIA_VIDEO_INCOMING, tr, rtcmv_receiver_stream(r));
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_set_video_enabled(another_rtc_pc *pc, int on)
+int tacky_media_set_video_enabled(tacky_media_pc *pc, int on)
 {
     PC_ENTER(pc);
     if (pc->vsend) rtcmv_sender_set_enabled(pc->vsend, on ? 1 : 0);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_set_video_device(another_rtc_pc *pc, const char *id)
+int tacky_media_set_video_device(tacky_media_pc *pc, const char *id)
 {
     PC_ENTER(pc);
-    if (!pc->vsend) PC_LEAVE(ANOTHER_RTC_OK);
+    if (!pc->vsend) PC_LEAVE(TACKY_MEDIA_OK);
     char *keep = pc->vdev ? xstrdup(pc->vdev) : NULL;
-    if (pc->vdev && !keep) PC_LEAVE(ANOTHER_RTC_E_NOMEM);
+    if (pc->vdev && !keep) PC_LEAVE(TACKY_MEDIA_E_NOMEM);
     if (open_camera(pc, id, keep) != 0)
-        emit_error(pc, "setVideoDevice", "no camera opens", 0, ANOTHER_RTC_DEVICE_NONE, NULL);
+        emit_error(pc, "setVideoDevice", "no camera opens", 0, TACKY_MEDIA_DEVICE_NONE, NULL);
     free(keep);
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }
 
-int another_rtc_open_preview(another_rtc_backend *b, const char *name, const char *device_id, void *user)
+int tacky_media_open_preview(tacky_media_backend *b, const char *name, const char *device_id, void *user)
 {
     (void)device_id;
     (void)user;
-    if (!b || empty(name)) return ANOTHER_RTC_E_INVALID;
-    return ANOTHER_RTC_E_UNSUPPORTED;
+    if (!b || empty(name)) return TACKY_MEDIA_E_INVALID;
+    return TACKY_MEDIA_E_UNSUPPORTED;
 }
 
-int another_rtc_close_preview(another_rtc_backend *b, const char *name)
+int tacky_media_close_preview(tacky_media_backend *b, const char *name)
 {
-    if (!b || empty(name)) return ANOTHER_RTC_E_INVALID;
-    return ANOTHER_RTC_E_UNSUPPORTED;
+    if (!b || empty(name)) return TACKY_MEDIA_E_INVALID;
+    return TACKY_MEDIA_E_UNSUPPORTED;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1993,14 +1993,14 @@ int another_rtc_close_preview(another_rtc_backend *b, const char *name)
 /* ------------------------------------------------------------------ */
 
 /* One allocation: the array, then its strings. */
-typedef struct { another_rtc_device_kind kind; const char *id; const char *name; int is_default; int facing; } dev_in;
+typedef struct { tacky_media_device_kind kind; const char *id; const char *name; int is_default; int facing; } dev_in;
 
-static int devices_out(const dev_in *in, size_t n, another_rtc_device **out, size_t *count)
+static int devices_out(const dev_in *in, size_t n, tacky_media_device **out, size_t *count)
 {
-    size_t bytes = n * sizeof(another_rtc_device) + 1;
+    size_t bytes = n * sizeof(tacky_media_device) + 1;
     for (size_t i = 0; i < n; i++) bytes += strlen(in[i].id) + strlen(in[i].name) + 2;
-    another_rtc_device *d = xmalloc(bytes);
-    if (!d) return ANOTHER_RTC_E_NOMEM;
+    tacky_media_device *d = xmalloc(bytes);
+    if (!d) return TACKY_MEDIA_E_NOMEM;
     char *p = (char *)(d + n);
     for (size_t i = 0; i < n; i++) {
         d[i].kind = in[i].kind;
@@ -2013,27 +2013,27 @@ static int devices_out(const dev_in *in, size_t n, another_rtc_device **out, siz
     }
     *out = d;
     *count = n;
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
-int another_rtc_enumerate_audio_devices(another_rtc_backend *b, another_rtc_device **out, size_t *count)
+int tacky_media_enumerate_audio_devices(tacky_media_backend *b, tacky_media_device **out, size_t *count)
 {
-    if (!b || !out || !count) return ANOTHER_RTC_E_INVALID;
+    if (!b || !out || !count) return TACKY_MEDIA_E_INVALID;
     *out = NULL;
     *count = 0;
     RtcmaDeviceList l;
-    if (FAULT(F_ENUM_AUDIO) || rtcma_enumerate_devices(&l) != 0) return ANOTHER_RTC_E_FAILURE;
+    if (FAULT(F_ENUM_AUDIO) || rtcma_enumerate_devices(&l) != 0) return TACKY_MEDIA_E_FAILURE;
     size_t n = (size_t)l.capture_count + (size_t)l.playback_count;
     dev_in *in = xcalloc(n * sizeof(*in) + 1);
-    int rc = ANOTHER_RTC_E_NOMEM;
+    int rc = TACKY_MEDIA_E_NOMEM;
     if (in) {
         size_t k = 0;
         for (int i = 0; i < l.capture_count; i++, k++) {
-            in[k] = (dev_in){ ANOTHER_RTC_DEVICE_CAPTURE, l.capture[i].id ? l.capture[i].id : "",
+            in[k] = (dev_in){ TACKY_MEDIA_DEVICE_CAPTURE, l.capture[i].id ? l.capture[i].id : "",
                               l.capture[i].name, l.capture[i].is_default, 0 };
         }
         for (int i = 0; i < l.playback_count; i++, k++) {
-            in[k] = (dev_in){ ANOTHER_RTC_DEVICE_PLAYBACK, l.playback[i].id ? l.playback[i].id : "",
+            in[k] = (dev_in){ TACKY_MEDIA_DEVICE_PLAYBACK, l.playback[i].id ? l.playback[i].id : "",
                               l.playback[i].name, l.playback[i].is_default, 0 };
         }
         rc = devices_out(in, n, out, count);
@@ -2043,18 +2043,18 @@ int another_rtc_enumerate_audio_devices(another_rtc_backend *b, another_rtc_devi
     return rc;
 }
 
-int another_rtc_enumerate_cameras(another_rtc_backend *b, another_rtc_device **out, size_t *count)
+int tacky_media_enumerate_cameras(tacky_media_backend *b, tacky_media_device **out, size_t *count)
 {
-    if (!b || !out || !count) return ANOTHER_RTC_E_INVALID;
+    if (!b || !out || !count) return TACKY_MEDIA_E_INVALID;
     *out = NULL;
     *count = 0;
     RtcmvCameraList l;
-    if (FAULT(F_ENUM_CAMS) || rtcmv_enumerate_cameras(&l) < 0) return ANOTHER_RTC_E_FAILURE;
+    if (FAULT(F_ENUM_CAMS) || rtcmv_enumerate_cameras(&l) < 0) return TACKY_MEDIA_E_FAILURE;
     dev_in *in = xcalloc((size_t)l.count * sizeof(*in) + 1);
-    int rc = ANOTHER_RTC_E_NOMEM;
+    int rc = TACKY_MEDIA_E_NOMEM;
     if (in) {
         for (int i = 0; i < l.count; i++)
-            in[i] = (dev_in){ ANOTHER_RTC_DEVICE_CAMERA, l.items[i].id ? l.items[i].id : "",
+            in[i] = (dev_in){ TACKY_MEDIA_DEVICE_CAMERA, l.items[i].id ? l.items[i].id : "",
                               l.items[i].name, 0, l.items[i].facing };
         rc = devices_out(in, (size_t)l.count, out, count);
         free(in);
@@ -2067,11 +2067,11 @@ int another_rtc_enumerate_cameras(another_rtc_backend *b, another_rtc_device **o
 /* Stats                                                                */
 /* ------------------------------------------------------------------ */
 
-int another_rtc_pc_stats(another_rtc_pc *pc, another_rtc_stats *out, size_t size)
+int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size)
 {
-    if (!out || size == 0) return ANOTHER_RTC_E_INVALID;
+    if (!out || size == 0) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
-    another_rtc_stats s;
+    tacky_media_stats s;
     memset(&s, 0, sizeof(s));
     s.connection_state = pc->cs;
     s.gathering_state = pc->gs;
@@ -2100,5 +2100,5 @@ int another_rtc_pc_stats(another_rtc_pc *pc, another_rtc_stats *out, size_t size
     s.rtp_packets_sent = s.rtp_bytes_sent = -1;
     s.rtp_packets_received = s.rtp_bytes_received = -1;
     memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
-    PC_LEAVE(ANOTHER_RTC_OK);
+    PC_LEAVE(TACKY_MEDIA_OK);
 }

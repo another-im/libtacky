@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# another-rtc's build and tests inside its build image (docker/run.sh
+# tacky-media's build and tests inside its build image (docker/run.sh
 # docker/in-image.sh, or docker/run.sh windows docker/in-image.sh). The build
 # tree is _build/<profile>/ (linux or windows, as docker/run.sh says), so a
 # container run never meets a host build's objects in the same checkout; the
@@ -13,7 +13,7 @@
 #   docker/run.sh windows docker/in-image.sh win-lib       the Windows DLLs
 set -euo pipefail
 
-profile=${ANOTHER_RTC_PROFILE:-linux}
+profile=${TACKY_MEDIA_PROFILE:-linux}
 build=/src/_build/$profile
 mkdir -p "$build"
 export CCACHE_DIR=/src/_build/.ccache

@@ -3,7 +3,7 @@
 # their servers by carrying every stanza from one conn to the other. Nothing
 # below the calls module is mocked: XEP-0353 and Jingle go through calls.tcl
 # and jinglesdp.tcl on both ends, the media is the build's real native
-# backend -- another-rtc, where libdatachannel negotiates ICE and DTLS-SRTP
+# backend -- datachannel, where libdatachannel negotiates ICE and DTLS-SRTP
 # over the loopback, rtc-ma puts Opus on the audio track and rtc-mv puts VP8
 # from a synthetic camera (RTCMV_CAMERA=test) on the video track; or
 # webrtc, libwebrtc doing all of that on its dummy audio module and its

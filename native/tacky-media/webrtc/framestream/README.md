@@ -9,9 +9,9 @@ libwebrtc's (`../src/logging.cc`). The wrapper's CMakeLists compiles them in;
 `OpOpen` sweeps the streams a crashed run left in the frame directory.
 
 It began as rtc-mv's writer (2026-10-05, then under rtc-mv's names), and is
-the backend's own since the webrtc and another-rtc backends were separated:
-a webrtc build needs nothing of another-rtc. What the two share is the
-format, not a source -- every client's reader takes it, and another-rtc's
+the backend's own since the webrtc and tacky-media backends were separated:
+a webrtc build needs nothing of tacky-media. What the two share is the
+format, not a source -- every client's reader takes it, and tacky-media's
 rtc-mv writes it with its own code:
 
 - the frame header in `framestream.h`: magic `TVF1`, `TFS_FRAME_VERSION`,

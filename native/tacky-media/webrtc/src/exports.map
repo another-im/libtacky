@@ -1,1 +1,1 @@
-{ global: another_rtc_*; local: *; };
+{ global: tacky_media_*; local: *; };

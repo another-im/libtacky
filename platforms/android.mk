@@ -37,7 +37,7 @@
 # 2026-10-05 (the user: "when the webrtc is available (android, ios, windows
 # etc) we use webrtc"). Media on the phone is the app's own org.webrtc under
 # the `host` media backend (lib/tackymedia/media_host.tcl), or
-# libanother_rtc_webrtc for Android under `webrtc` (the Makefile's
+# libtackymedia_webrtc for Android under `webrtc` (the Makefile's
 # webrtc-android, whose binding this archive does not carry yet); the archive
 # carries no media natives and the shim is compiled with -DTACKY_WITHOUT_AV
 # (the Makefile's android-lib). From 2026-09-22 until then this file also

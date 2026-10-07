@@ -1,6 +1,6 @@
 # libtacky's Windows x64 cross-build image: what platforms/windows.mk
 # (dist/libtacky-win.a, MinGW-w64) and native/tacky-media's win-webrtc
-# (dist/libanother_rtc_webrtc-win.dll, Chromium's clang-cl over the MSVC CRT) need,
+# (dist/libtackymedia_webrtc-win.dll, Chromium's clang-cl over the MSVC CRT) need,
 # and nothing of the clients. Driven by docker/run.sh windows (the tag is
 # libtacky-build:windows) and docker/in-image-windows.sh; anotherim-js's
 # docker/windows.Dockerfile builds FROM it, so the shell and the archive it

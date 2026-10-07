@@ -1,5 +1,5 @@
 # The tacky::media conformance script (tests/taco/media_conformance.tcl) run
-# against every backend this build has: the mock, and another-rtc's adapter
+# against every backend this build has: the mock, and datachannel's adapter
 # driven through mock_rtc.tcl in place of its binding. A new backend earns its place here by passing the same run.
 #
 # These take the backend over for the duration, so they do not use tacky_env -
@@ -20,7 +20,7 @@ proc conform_drive_mock {what pc args} {
     return [mockmedia::drive $what $pc {*}$args]
 }
 
-# another-rtc has no events of its own without a peer, so mock_rtc.tcl plays
+# datachannel has no events of its own without a peer, so mock_rtc.tcl plays
 # the binding delivering them, under the handle the backend was given.
 proc conform_drive_rtc {what pc args} {
     switch -- $what {
@@ -30,7 +30,7 @@ proc conform_drive_rtc {what pc args} {
         }
         iceCandidate {
             lassign $args cand mid
-            # libanother_rtc reports libdatachannel's mid, which names the
+            # libtackymedia reports libdatachannel's mid, which names the
             # bundle's first line when the candidate came without one.
             if {$mid eq ""} { set mid audio }
             mockrtc::fire $pc iceCandidate candidate $cand mid $mid
@@ -53,7 +53,7 @@ set ::conform_rtc_seq 0
 # The script wants an attach's videoChannel by the time it next looks, with no
 # event loop in between; the binding delivers it from the loop. So for the
 # run the mock's two attach calls deliver it at once, the descriptor
-# libanother_rtc gives (a frame stream by name).
+# libtackymedia gives (a frame stream by name).
 proc conform_rtc_video_events {} {
     foreach {cmd dir} {attach-video-sender preview attach-video-receiver incoming} {
         rename ::tacky::media::rtc::$cmd ::tacky::media::rtc::${cmd}__mock
@@ -144,7 +144,7 @@ test media-conformance-mock {the mock backend conforms to tacky::media} -setup {
     mediaconform::run mock -drive conform_drive_mock
 } -result {}
 
-test media-conformance-another-rtc {the another-rtc backend conforms to tacky::media} -setup {
+test media-conformance-datachannel {the datachannel backend conforms to tacky::media} -setup {
     mockrtc::install
     conform_rtc_video_events
 } -cleanup {
@@ -153,7 +153,7 @@ test media-conformance-another-rtc {the another-rtc backend conforms to tacky::m
         rename ::tacky::media::rtc::${c}__mock ""
     }
 } -body {
-    mediaconform::run another-rtc -drive conform_drive_rtc
+    mediaconform::run datachannel -drive conform_drive_rtc
 } -result {}
 
 test media-conformance-host {the host backend conforms to tacky::media} -body {
@@ -225,9 +225,9 @@ test media-conformance-catches-missed-event {a dropped event is caught} -setup {
 
 # -- payloadTypes: what each backend sends, for a Muji room's intersection --
 
-test media-payload-types-another-rtc {the another-rtc backend announces the opus and VP8 ids its m-lines carry} -setup {
+test media-payload-types-datachannel {the datachannel backend announces the opus and VP8 ids its m-lines carry} -setup {
     mockrtc::install
-    ::tacky::media open another-rtc
+    ::tacky::media open datachannel
 } -cleanup {
     ::tacky::media close
     mockrtc::uninstall
@@ -261,9 +261,9 @@ test media-conformance-catches-bad-payload-type {a payload type without a clock 
 
 # -- openPreview / closePreview: the self-view with no pc --
 
-test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (another-rtc opens the camera per pc)} -setup {
+test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (datachannel opens the camera per pc)} -setup {
     mockrtc::install
-    ::tacky::media open another-rtc
+    ::tacky::media open datachannel
 } -cleanup {
     ::tacky::media close
     mockrtc::uninstall
@@ -271,7 +271,7 @@ test media-preview-refused-without-the-capability {openPreview throws on a backe
     list [::tacky::media capability preview] \
         [catch {::tacky::media openPreview pv -command {apply {ev {}}}} err] $err \
         [catch {::tacky::media closePreview pv}]
-} -result {0 1 {openPreview: the another-rtc media backend has no preview} 0}
+} -result {0 1 {openPreview: the datachannel media backend has no preview} 0}
 
 test media-preview-events-reach-its-command {a preview's events go to its -command under its name, until closePreview} -setup {
     mockmedia::reset

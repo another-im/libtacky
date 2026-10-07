@@ -21,20 +21,20 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 |---|---|---|---:|---:|---|
 | `lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky` | Tcl | JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls | 929 | 275 | Tcl 100.0 % procs |
 | `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,474 | 1,687 | Tcl 100.0 % procs · C 100.0 % lines |
-| `lib/tackymedia` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/tackymedia` (`webrtc` or `another-rtc`, one per build), `host` and `remote` | 965 | 1,701 | -- |
+| `lib/tackymedia` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 965 | 1,701 | -- |
 | `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,148 | 968 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 686 | 236 | Tcl 100.0 % procs |
 | `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,317 | 67,119 | Tcl 99.9 % procs |
 | `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 2,318 | 1,776 | Tcl 100.0 % procs · C 100.0 % lines |
-| `ext/tackymedia` | C, Tcl | the native media backends' Tcl 9 binding: `tackymedia::rtc` over native/tacky-media's C ABI (`another_rtc.h`, either implementation, linked or loaded by path), and the Tk viewer of a frame stream `tackymedia::view` | 1,313 | 529 | -- |
+| `ext/tackymedia` | C, Tcl | the native media backends' Tcl 9 binding: `tackymedia::rtc` over native/tacky-media's C ABI (`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer of a frame stream `tackymedia::view` | 1,313 | 529 | -- |
 | `ext/tclcrypto`, `ext/tclemnotify` | C | the push envelope, the browser's event notifier | 3 | 0 | -- |
 | `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend | 783 | 442 | -- |
 | `native/tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,981 | 2,161 | Rust 99.6 % lines |
 | `native/tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 576 | Rust 99.9 % lines |
-| `native/tacky-media/include`, `src` | C | libanother_rtc: the media library's C API (`another_rtc.h`) over libdatachannel, rtc-ma and rtc-mv; its tests hold both implementations to the header | 2,336 | 2,431 | -- |
+| `native/tacky-media/include`, `src` | C | libtackymedia: the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma and rtc-mv; its tests hold both implementations to the header | 2,336 | 2,431 | -- |
 | `native/tacky-media/rtc-ma` | C | the audio engine: miniaudio devices, Opus, the jitter buffer, RTP | 2,251 | 2,633 | -- |
 | `native/tacky-media/rtc-mv` | C | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 2,972 | 3,528 | -- |
-| `native/tacky-media/webrtc` | C++, C | libanother_rtc_webrtc: the same C API over libwebrtc, with its frame stream writer | 3,851 | 271 | -- |
+| `native/tacky-media/webrtc` | C++, C | libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer | 3,851 | 271 | -- |
 | `native/tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,680 | 5,811 | C 99.5 % lines |
 | `native/tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 9,302 | 12,185 | Rust 99.3 % lines |
 | everything else | Tcl, Python, sh, make, CMake | examples/, tools/, the test runner and server scripts, the build files (native/tacky-media's among them); not in the total | 10,010 | 1,510 | -- |
@@ -104,7 +104,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0158 | **CAPTCHA Forms.** Registration CAPTCHA images and SHA-256 proof-of-work solving; challenges arriving in a message (room join, held stanza) handed to the host and answered, a room's challenge holding its join until answered or expired; feature advertised. | 🔵 MOSTLY |
 | XEP-0163 | **Personal Eventing Protocol.** `+notify` interest via caps, own-account-only nodes, full-JID events dropped; our server's PEP support checked before publishing. | 🔵 MOSTLY |
 | XEP-0166 | **Jingle.** 1:1 sessions bound to the peer, errors in `urn:xmpp:jingle:errors:1`, initiator/responder checked; calls tie-break crossing initiates and refuse content-add and transport-replace. Open issues: file transfers still ack content-\*, description-info, security-info and unknown actions blindly, and have no tie-breaking. On a live call an action from a sender that is not the session's peer, or with an unknown sid, is unknown-session before any ack. | 🟡 WIP |
-| XEP-0167 | **Jingle RTP Sessions.** Audio/video descriptions to and from SDP (ptime, maxptime, bandwidth included), codecs filtered to the backend; session-info hold, mute, active and ringing applied on receipt, hold and mute sent. Missing: sending `<ringing/>` and `<active/>` (a call is answered at the JMI proceed). A side with no microphone or speaker leaves the call up with a `<Warning>` naming it, and a device picked mid-call opens that side; on the another-rtc backend rtc-ma is built without miniaudio's null backend, so a device that cannot open fails instead of playing silence. | 🟡 WIP |
+| XEP-0167 | **Jingle RTP Sessions.** Audio/video descriptions to and from SDP (ptime, maxptime, bandwidth included), codecs filtered to the backend; session-info hold, mute, active and ringing applied on receipt, hold and mute sent. Missing: sending `<ringing/>` and `<active/>` (a call is answered at the JMI proceed). A side with no microphone or speaker leaves the call up with a `<Warning>` naming it, and a device picked mid-call opens that side; on the datachannel backend rtc-ma is built without miniaudio's null backend, so a device that cannot open fails instead of playing silence. | 🟡 WIP |
 | XEP-0172 | **User Nickname.** Publishes, clears and receives nicks through PEP (newest item only), and reads the nick in subscription requests. | 🔵 MOSTLY |
 | XEP-0176 | **Jingle ICE-UDP.** Candidates with credentials on every trickled transport-info, early candidates buffered, the peer's ICE restart followed (only when both ufrag and pwd are new; candidates under its known ufrag without a pwd applied). Not signalled: TCP candidates, our own restarts. | 🔵 MOSTLY |
 | XEP-0184 | **Delivery Receipts.** Requested on 1:1 sends and answered (only to those who see our presence); receipts found in MAM applied too. A bounce from the peer's side (type=error) fails the send even after our server's ack, and only then is a status sent. | 🔵 MOSTLY |
@@ -126,7 +126,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0260 | **Jingle SOCKS5 Bytestreams Transport.** The s5b transport (direct and proxy candidates over XEP-0065, `socks5` in `jinglefile set_transports`' order and in `file <Update>`'s `transport`): reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"). Wanted for direct transfers that fail ICE: a proxy relays where the data channel never connects, and a transport-replace to it comes before IBB. Nothing advertises `urn:xmpp:jingle:transports:s5b:1`. | 🔴 TODO |
 | XEP-0261 | **Jingle IBB Transport.** IBB for file transfer, including transport-replace after ICE failure; the responder's block-size is honoured. | 🔵 MOSTLY |
 | XEP-0264 | **Thumbnails.** Inline `cid:` thumbnails (≤ 160 px, 64 KiB) in SIMS and SFS shares; Jingle offers name theirs by cid, fetched over BoB. | 🔵 MOSTLY |
-| XEP-0272 | **Multiparty Jingle (Muji).** Group calls as a mesh of Jingle sessions to the participants' real JIDs, in a group chat (Movim-style) or in a hidden members-only room of the call's own (Dino-style): `<preparing/>`, the room's payload types intersected by codec, the joiner calling those in, our show and status kept on the Muji presence; an initiate that overtakes its sender's presence is held until it arrives, participants who announced at once are connected after a wait, crossing initiates settled by the lower sid, a leg that drops while both stay in dialled again; a call invite followed or asked about only when its room is on a service the chat could have used and has a hosted call's shape; semi-anonymous rooms warned about; a self-view for the whole call on backends with a shared camera. Missing: not verified against Dino, Movim or Conversations; no OMEMO-sealed DTLS on legs (no JMI to announce a device); on another-rtc the camera reaches one participant; admitted members cannot admit others once the starter has left. | 🟡 WIP |
+| XEP-0272 | **Multiparty Jingle (Muji).** Group calls as a mesh of Jingle sessions to the participants' real JIDs, in a group chat (Movim-style) or in a hidden members-only room of the call's own (Dino-style): `<preparing/>`, the room's payload types intersected by codec, the joiner calling those in, our show and status kept on the Muji presence; an initiate that overtakes its sender's presence is held until it arrives, participants who announced at once are connected after a wait, crossing initiates settled by the lower sid, a leg that drops while both stay in dialled again; a call invite followed or asked about only when its room is on a service the chat could have used and has a hosted call's shape; semi-anonymous rooms warned about; a self-view for the whole call on backends with a shared camera. Missing: not verified against Dino, Movim or Conversations; no OMEMO-sealed DTLS on legs (no JMI to announce a device); on datachannel the camera reaches one participant; admitted members cannot admit others once the starter has left. | 🟡 WIP |
 | XEP-0280 | **Message Carbons.** Enabled per session (or through Bind 2); only own-bare-JID wrappers unwrapped, OMEMO carbons included. | 🔵 MOSTLY |
 | XEP-0293 | **RTP Feedback.** `rtcp-fb` and `trr-int` mapped between SDP and Jingle. | 🔵 MOSTLY |
 | XEP-0294 | **RTP Header Extensions.** `extmap` mapped to `rtp-hdrext` both ways: id, direction (as `senders`), parameters, session-level `extmap-allow-mixed`; out-of-range ids refused. | 🔵 MOSTLY |
@@ -243,7 +243,7 @@ wrong: the two Prosody interrupt cases expected a separate resource bind
 where Prosody 13 in the rig binds inline in SASL2 (Bind 2) as ejabberd does;
 the OMEMO-bot burst case builds its chain with one echo first; the avatar
 case waits for Romeo's own removal; the group-call setup sets the
-another-rtc hint only where that adapter is loaded. The rig itself reads the
+datachannel hint only where that adapter is loaded. The rig itself reads the
 bot's readiness from a log the bot writes, not from podman's journald, which
 dropped the line under a flood twice. The group-call suites (test_groupcall,
 test_groupcall_video: 39 tests) pass on both servers on the webrtc backend
@@ -272,7 +272,7 @@ defines, per suite family:
 | Rust: tacky-keyring | 4 | 32 |
 | Tcl extensions (ext/*, native/tacky-omemo/tcl) | 15 | 746 |
 | C: tacky-omemo (ctest programs) | 6 | 7 |
-| C: tacky-media: libanother_rtc, rtc-ma, rtc-mv (ctest programs) | 41 | 41 |
+| C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 41 | 41 |
 | C++: tacky-media: webrtc (ctest programs) | 3 | 3 |
 | **total** | **297** | **5834** |
 <!-- /stats:tests -->
@@ -290,17 +290,17 @@ make all test REQUIRE=1           # the gate
 ```
 
 Calls run on one native media backend per build, never both, both of them
-`native/tacky-media`'s implementations of one C ABI, `another_rtc.h`, under
+`native/tacky-media`'s implementations of one C ABI, `tacky_media.h`, under
 one Tcl binding of it, `ext/tackymedia`: `MEDIA_BACKEND` is `webrtc` (the
-default: `libanother_rtc_webrtc.so` over a pinned prebuilt libwebrtc, beside
+default: `libtackymedia_webrtc.so` over a pinned prebuilt libwebrtc, beside
 the archive and opened by path; what Android, iOS and Windows always use),
-`another-rtc` (formerly fartc, a name `MEDIA_BACKEND` and `-media-backend`
-still read as another-rtc for one release; libanother_rtc, libdatachannel
+`datachannel` (another-rtc until 2026-10-07 and fartc before, names
+`MEDIA_BACKEND` and `-media-backend` still read as datachannel for one release; libtackymedia, libdatachannel
 with Opus and VP8 in process, for a build without libwebrtc: `make all test
-MEDIA_BACKEND=another-rtc`, with the submodule
+MEDIA_BACKEND=datachannel`, with the submodule
 `native/tacky-media/third_party/libdatachannel` checked out) or `none` (the
 host's or the page's stack only). deps.mk has the details; a host names it
-at run time with `-media-backend webrtc|another-rtc|host|remote|auto`.
+at run time with `-media-backend webrtc|datachannel|host|remote|auto`.
 
 Every `make` target runs in the image: on the host, `make <goals>` starts
 `docker/run.sh docker/in-image.sh <goals>` with the command line's variables
@@ -318,13 +318,13 @@ them). `HOST=1` runs a target on the host anyway.
 |---|---|
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
-| `make media`, `make webrtc`, `make another-rtc` | the native media backend `MEDIA_BACKEND` names, from `native/tacky-media`, with the binding `ext/tackymedia` in `_build/ext/tackymedia/`: `webrtc` (default; `dist/libanother_rtc_webrtc.so`) or `another-rtc` (libanother_rtc beside the binding); `none` for a build without one |
+| `make media`, `make webrtc`, `make tacky-media` | the native media backend `MEDIA_BACKEND` names, from `native/tacky-media`, with the binding `ext/tackymedia` in `_build/ext/tackymedia/`: `webrtc` (default; `dist/libtackymedia_webrtc.so`) or `datachannel` (libtackymedia beside the binding); `none` for a build without one |
 | `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `test-stats`, `check-api`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |
 | `make host-web` | what anotherim-js builds against (`libtacky.a`, the wasm backend, `api.ts`) |
 | `make host-swift` | on a Mac: `AnotherTacky.xcframework` and `TackyWire.swift` |
-| `make docker-windows` | from the host: `dist/libtacky-win.a` (MinGW-w64) and `dist/libanother_rtc_webrtc-win.dll` in the Windows image (`docker/windows.Dockerfile`) |
+| `make docker-windows` | from the host: `dist/libtacky-win.a` (MinGW-w64) and `dist/libtackymedia_webrtc-win.dll` in the Windows image (`docker/windows.Dockerfile`) |
 | `make webrtc-android`, `make webrtc-macos` | the webrtc library for Android arm64 (with libwebrtc's `webrtc.jar`) and for macOS, into `dist/`: in an image with the NDK, on a Mac |
 | `make gen-api`, `make check-api` | regenerate / check everything generated from the schema |
 | `make docs` | `HANDBOOK.md` and `docs/API.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |

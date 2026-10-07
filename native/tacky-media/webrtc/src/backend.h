@@ -1,8 +1,8 @@
-// Shared state of the libwebrtc implementation of another_rtc.h.
-#ifndef ANOTHER_RTC_WEBRTC_BACKEND_H
-#define ANOTHER_RTC_WEBRTC_BACKEND_H
+// Shared state of the libwebrtc implementation of tacky_media.h.
+#ifndef TACKY_MEDIA_WEBRTC_BACKEND_H
+#define TACKY_MEDIA_WEBRTC_BACKEND_H
 
-#include "another_rtc.h"
+#include "tacky_media.h"
 #include "common.h"
 
 #include <atomic>
@@ -36,22 +36,22 @@ class Peer;
 class RecvBudget;
 }
 
-// A pc of the caller's, or the name of an open preview (another_rtc_open_preview),
+// A pc of the caller's, or the name of an open preview (tacky_media_open_preview),
 // which has no Peer and is addressed by events the same way. The memory stays
-// until another_rtc_close, so a handle the caller still holds after
-// another_rtc_close_peer answers ANOTHER_RTC_E_CLOSED instead of being freed.
-struct another_rtc_pc {
-    another_rtc_backend* b = nullptr;
+// until tacky_media_close, so a handle the caller still holds after
+// tacky_media_close_peer answers TACKY_MEDIA_E_CLOSED instead of being freed.
+struct tacky_media_pc {
+    tacky_media_backend* b = nullptr;
     std::string id;
     void* user = nullptr;
     uint64_t tag = 0;                     // the registry's key (Emit)
     bool preview = false;
     std::atomic<bool> closed{false};
     std::unique_ptr<tackywebrtc::Peer> peer;
-    another_rtc_role role = ANOTHER_RTC_ROLE_AUTO;
+    tacky_media_role role = TACKY_MEDIA_ROLE_AUTO;
     bool data = false;
     bool no_video = false;
-    bool audio = false;                   // another_rtc_attach_audio done
+    bool audio = false;                   // tacky_media_attach_audio done
     bool offered = false;                 // a data pc whose channel made our offer
     std::atomic<bool> low_queued{false};  // a dataLow waits for delivery
     std::atomic<int64_t> msgs_sent{0}, bytes_sent{0}, msgs_received{0}, bytes_received{0};
@@ -60,15 +60,15 @@ struct another_rtc_pc {
 // One event on its way to the caller, with the strings and bytes it points
 // to. An arq_node first, so common.c's queue carries it as it is.
 struct Item : arq_node {
-    another_rtc_pc* pc = nullptr;
-    another_rtc_event ev{};
+    tacky_media_pc* pc = nullptr;
+    tacky_media_event ev{};
     std::deque<std::string> strs;  // a deque: what ev points to never moves
     // A data message's receive budget and its charge, given back once the
     // item is delivered or dropped.
     std::shared_ptr<tackywebrtc::RecvBudget> budget;
     uint64_t charge = 0;
 
-    explicit Item(another_rtc_event_type type) : arq_node{} { ev.type = type; }
+    explicit Item(tacky_media_event_type type) : arq_node{} { ev.type = type; }
     ~Item();
     const char* Keep(std::string s) {
         strs.push_back(std::move(s));
@@ -76,17 +76,17 @@ struct Item : arq_node {
     }
 };
 
-struct another_rtc_backend {
+struct tacky_media_backend {
     arq q{};
-    another_rtc_config cfg{};
+    tacky_media_config cfg{};
     std::string frame_dir;
-    // Every pc and preview opened, live or closed, until another_rtc_close.
-    std::vector<std::unique_ptr<another_rtc_pc>> pcs;
+    // Every pc and preview opened, live or closed, until tacky_media_close.
+    std::vector<std::unique_ptr<tacky_media_pc>> pcs;
 };
 
 namespace tackywebrtc {
 
-// Every another_rtc_* call that touches a pc or the engine holds this, so
+// Every tacky_media_* call that touches a pc or the engine holds this, so
 // they run one at a time whatever thread the host calls from: the engine and
 // the camera are the process's, so the lock is too. Never held while the event callback runs,
 // and never taken on a libwebrtc thread (they only queue), so an op may wait
@@ -160,11 +160,11 @@ class Peer : public webrtc::PeerConnectionObserver {
 };
 
 // dataLow fires when the send buffer falls below this many bytes (§2).
-constexpr uint64_t DATA_LOW_MARK = ANOTHER_RTC_DATA_LOW;
+constexpr uint64_t DATA_LOW_MARK = TACKY_MEDIA_DATA_LOW;
 
 // libwebrtc's threads, device module and factory: one for the process,
-// started by the first another_rtc_open and stopped by the last
-// another_rtc_close. Under g_ops.
+// started by the first tacky_media_open and stopped by the last
+// tacky_media_close. Under g_ops.
 struct Engine {
     std::unique_ptr<webrtc::Thread> network, worker, signaling;
     webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
@@ -172,7 +172,7 @@ struct Engine {
     // audio, and every attachAudio says so.
     bool no_audio_device = false;
     webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
-    std::vector<another_rtc_backend*> backends;  // open
+    std::vector<tacky_media_backend*> backends;  // open
     size_t live = 0;                             // pcs open, of every backend
 };
 
@@ -182,11 +182,11 @@ Engine* E();
 // once that is closed (its tag left the registry).
 void Emit(uint64_t tag, std::unique_ptr<Item> it);
 void EmitError(uint64_t tag, const char* op, const std::string& reason, bool fatal,
-               another_rtc_device_kind kind = ANOTHER_RTC_DEVICE_NONE,
+               tacky_media_device_kind kind = TACKY_MEDIA_DEVICE_NONE,
                const char* sdp_type = nullptr);
-void EmitFallback(uint64_t tag, another_rtc_device_kind kind, const std::string& id,
+void EmitFallback(uint64_t tag, tacky_media_device_kind kind, const std::string& id,
                   const std::string& reason);
-void EmitVideoChannel(uint64_t tag, const std::string& track, another_rtc_video_direction dir,
+void EmitVideoChannel(uint64_t tag, const std::string& track, tacky_media_video_direction dir,
                       const std::string& mid, const char* stream);
 void EmitDataLow(uint64_t tag);
 
@@ -197,9 +197,9 @@ struct AudioDevice {
     bool is_default;
 };
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateAdm(const webrtc::Environment& env);
-// null_adm.cc: the module of ANOTHER_RTC_WEBRTC_DUMMY_AUDIO, silence on a 10 ms clock.
+// null_adm.cc: the module of TACKY_MEDIA_WEBRTC_DUMMY_AUDIO, silence on a 10 ms clock.
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateNullAdm();
-void AudioAttach(Peer* peer, const another_rtc_audio_options& o);
+void AudioAttach(Peer* peer, const tacky_media_audio_options& o);
 void AudioSetDevice(Peer* peer, bool capture, const std::string& id);
 void AudioSetVolume(Peer* peer, bool capture, float volume);
 // The devices `adm` has, on the engine's worker thread; without g_ops.
@@ -272,10 +272,10 @@ class MacCamera {
 
 // logging.cc: libwebrtc's log (and the frame stream writer's, through it) to
 // the host's on_log. Process-wide: the last open with an on_log owns it.
-void LogOpen(const another_rtc_backend* owner, another_rtc_log_fn fn, void* user,
-             another_rtc_log_level level);
-void LogSetLevel(const another_rtc_backend* owner, another_rtc_log_level level);
-void LogClose(const another_rtc_backend* owner);
+void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user,
+             tacky_media_log_level level);
+void LogSetLevel(const tacky_media_backend* owner, tacky_media_log_level level);
+void LogClose(const tacky_media_backend* owner);
 
 // video.cc. `dir` is the frame directory the streams listen in.
 bool VideoAddTrack(Peer* peer, const std::string& track,
@@ -301,4 +301,4 @@ void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview);
 
 }  // namespace tackywebrtc
 
-#endif  // ANOTHER_RTC_WEBRTC_BACKEND_H
+#endif  // TACKY_MEDIA_WEBRTC_BACKEND_H

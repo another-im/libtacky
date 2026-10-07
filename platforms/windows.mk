@@ -22,7 +22,7 @@
 #
 # Webrtc-only since 2026-10-05 (the user: "when the webrtc is available
 # (android, ios, windows etc) we use webrtc"): media on Windows is
-# libanother_rtc_webrtc.dll, native/tacky-media's `win-webrtc` (clang-cl over
+# libtackymedia_webrtc.dll, native/tacky-media's `win-webrtc` (clang-cl over
 # the MSVC CRT), beside the executable under the `webrtc` backend. The static
 # libdatachannel and the opus/libvpx sources this file built for the
 # archive's rtc, rtcma and rtcmv bindings went with that stack to the

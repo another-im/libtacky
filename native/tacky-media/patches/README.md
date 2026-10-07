@@ -1,6 +1,6 @@
 # patches/
 
-What another-rtc changes in the sources it builds, and where each change
+What tacky-media changes in the sources it builds, and where each change
 stands upstream. The Makefile applies `libdatachannel-*.patch` to the
 hard-linked copy of the submodule and `libressl-*.patch` to the LibreSSL it
 builds (`make libressl`, `win-libressl`); a patch that upstream has taken is

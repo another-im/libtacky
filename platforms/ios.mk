@@ -36,7 +36,7 @@
 # the app starts tacky with `-media-backend host`, the one backend an iOS
 # build has (ROBOTS.md §10.82; anotherim-swift/TACKY-MIGRATION.md) -- so
 # none of the in-process stack (libdatachannel, rtc-ma, rtc-mv, Opus and
-# libvpx: native/tacky-media's libanother_rtc) is built, and the archive
+# libvpx: native/tacky-media's libtackymedia) is built, and the archive
 # carries no C++. Android and Windows are webrtc-only the same way since
 # then (platforms/android.mk, platforms/windows.mk).
 #

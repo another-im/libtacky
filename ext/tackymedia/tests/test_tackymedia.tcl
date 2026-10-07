@@ -1,17 +1,17 @@
-# tackymedia::rtc, the binding of another_rtc.h: every command, the shape of
+# tackymedia::rtc, the binding of tacky_media.h: every command, the shape of
 # every event it delivers, the refusals, and the two ways to an
-# implementation -- the libanother_rtc it is linked against, and a library
+# implementation -- the libtackymedia it is linked against, and a library
 # named by path.
 #
 #   tclsh9.0 test_tackymedia.tcl <dir with tackymedia.so>
 #
 # deps.mk's test-media runs it with RTCMV_CAMERA=test (rtc-mv's synthetic
 # camera: a container has none) and TACKYMEDIA_TESTNULL naming
-# libanother_rtc_testnull.so, libanother_rtc's source linked with rtc-ma's
+# libtackymedia_testnull.so, libtackymedia's source linked with rtc-ma's
 # null audio backend, which the suites that move audio load with -lib: the
 # shipped library opens no device in a container. Without it those are
 # skipped. What the implementation does with the calls (the m-lines, the
-# fallback, the pacing, the teardown) is proven by another-rtc's own suite;
+# fallback, the pacing, the teardown) is proven by tacky-media's own suite;
 # this one proves the binding hands it the calls and hands back its events.
 package require tcltest 2
 namespace import ::tcltest::*
@@ -116,9 +116,9 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.2 name another-rtc peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.2 name datachannel peers 0 frameDir /tmp/tm-frames}
 
-test tackymedia-capabilities {every flag of the header, 0 or 1: another-rtc's} -setup {
+test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
@@ -187,12 +187,12 @@ test tackymedia-handles-are-separate {two backends at once, each its own} -body 
 # -- the implementation by path ----------------------------------------------
 
 test tackymedia-lib-no-such-file {-lib naming nothing is refused with the loader's reason} -body {
-    list [catch {rtc open -command ev -lib /nonexistent/libanother_rtc_none.so} err] $err $::errorCode
-} -result {1 {/nonexistent/libanother_rtc_none.so: cannot open shared object file: No such file or directory} {ATCL tackymedia::rtc -100 LOAD}}
+    list [catch {rtc open -command ev -lib /nonexistent/libtackymedia_none.so} err] $err $::errorCode
+} -result {1 {/nonexistent/libtackymedia_none.so: cannot open shared object file: No such file or directory} {ATCL tackymedia::rtc -100 LOAD}}
 
 test tackymedia-lib-not-an-implementation {-lib naming a library without the header's functions is refused by name} -body {
     set lib [lindex [glob [file join [lindex $::argv 0] libdatachannel.so.*]] 0]
-    list [catch {rtc open -command ev -lib $lib} err] [string match "*has no another_rtc_abi_version: not an another_rtc.h library" $err] $::errorCode
+    list [catch {rtc open -command ev -lib $lib} err] [string match "*has no tacky_media_abi_version: not an tacky_media.h library" $err] $::errorCode
 } -result {1 1 {ATCL tackymedia::rtc -100 LOAD}}
 
 test tackymedia-lib-loads {-lib naming an implementation: it is the one that answers} -constraints testnull -body {
@@ -200,7 +200,7 @@ test tackymedia-lib-loads {-lib naming an implementation: it is the one that ans
     set d [rtc enumerate-audio-devices $h]
     list [dict get [rtc status $h] name] [dict get [lindex [dict get $d capture] 0] name] \
         [dict get [lindex [dict get $d playback] 0] name]
-} -cleanup { rtc close $h } -result {another-rtc {NULL Capture Device} {NULL Playback Device}}
+} -cleanup { rtc close $h } -result {datachannel {NULL Capture Device} {NULL Playback Device}}
 
 test tackymedia-lib-and-linked-side-by-side {a loaded implementation and the linked one, open at once, each keep their own devices} -constraints testnull -body {
     set t [rtc open -command ev -lib $::TESTNULL]
@@ -335,7 +335,7 @@ test tackymedia-error-attach-audio-kind {attach-audio on a track that is not the
     list [dict get $e op] [dict get $e fatal]
 } -cleanup { rtc close $h } -result {attachAudio 1}
 
-test tackymedia-preview-unsupported {open-preview and close-preview: another-rtc has no shared camera} -setup {
+test tackymedia-preview-unsupported {open-preview and close-preview: datachannel has no shared camera} -setup {
     set h [rtc open -command ev]
 } -body {
     list [catch {rtc open-preview $h self -device-id test} e1] $e1 [lindex $::errorCode 3] \

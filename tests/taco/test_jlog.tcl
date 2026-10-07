@@ -307,7 +307,7 @@ test log-set_enabled-uses-taco-cache-dir {the module logs into taco's cache dir}
 
 # -- native loggers --------------------------------------------------------
 #
-# libdatachannel, rtcma and rtcmv are the another-rtc backend's engines, one
+# libdatachannel, rtcma and rtcmv are the datachannel backend's engines, one
 # sink split by the adapter (tackymedia::native); a source whose command is
 # not there keeps its level for later, so only the refiltering test needs the
 # real binding.

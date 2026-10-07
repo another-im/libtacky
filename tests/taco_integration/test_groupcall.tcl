@@ -14,10 +14,10 @@ package require tacky::testwait
 
 # End-to-end XEP-0272 (Muji) group calls in a real Prosody room: the presence
 # choreography, who calls whom, the Jingle legs going live over the build's
-# in-process backend (webrtc or another-rtc, `realMedia` in helpers.tcl), and
+# in-process backend (webrtc or datachannel, `realMedia` in helpers.tcl), and
 # leaving - plus the ways a join can fail that only a real server shows,
 # such as a nick shared with another session of the same account.
-# Audio devices are stubbed (another-rtc) or dummies (webrtc) as in test_calls.tcl;
+# Audio devices are stubbed (datachannel) or dummies (webrtc) as in test_calls.tcl;
 # DTLS and ICE run for real.
 namespace eval ::test::groupcall_int {
 
@@ -54,12 +54,12 @@ namespace eval ::test::groupcall_int {
 
     # -- Audio stubs (as test_calls.tcl) ------------------------------------
 
-    # another-rtc: the binding's audio calls become no-ops, so libanother_rtc
+    # datachannel: the binding's audio calls become no-ops, so libtackymedia
     # opens no device; the pc, DTLS and ICE stay real. Not on webrtc, which
     # runs on its dummy audio device instead (server_tacky).
     proc muteAudio {} {
         variable _audioMuted
-        if {$_audioMuted || [server_media_backend] ne "another-rtc"} return
+        if {$_audioMuted || [server_media_backend] ne "datachannel"} return
         foreach cmd {attach-audio set-audio-device set-audio-volume} {
             set cmd ::tacky::media::rtc::$cmd
             if {[info commands $cmd] eq ""} continue
@@ -297,7 +297,7 @@ namespace eval ::test::groupcall_int {
         array unset Dir
         muteAudio
         server_tacky
-        # On another-rtc, loopback candidates only, as test_jinglefile_rtc.tcl
+        # On datachannel, loopback candidates only, as test_jinglefile_rtc.tcl
         # does: this host's IPv6 host candidates make libjuice fail a leg
         # now and then ("media path failed (ICE/DTLS)"), which is not what
         # these test. webrtc ignores the hint (libwebrtc has no bind

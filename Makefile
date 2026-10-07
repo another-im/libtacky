@@ -72,7 +72,7 @@ APP_EXCLUDE  := tests dist
 # package (SQLCipher over LibreSSL, ext/sqlite3, since 2026-09-29), tackyomemo
 # over tacky-omemo, tclcrypto over LibreSSL, and the Rust core; on a webrtc
 # build the media binding ext/tackymedia with no implementation linked in,
-# which opens libanother_rtc_webrtc.so beside the archive by path (below). No
+# which opens libtackymedia_webrtc.so beside the archive by path (below). No
 # media library itself: both are native/tacky-media's (deps.mk,
 # MEDIA_BACKEND). No XML parser:
 # tacky-xmpp parses and writes the stream, and the carried elements go
@@ -94,12 +94,12 @@ TACKY_DIR ?= .
 include $(TACKY_DIR)/deps.mk
 
 # The native backends' Tcl half -- the adapter over the binding
-# tackymedia::rtc, one file for webrtc and another-rtc -- goes into an image
+# tackymedia::rtc, one file for webrtc and datachannel -- goes into an image
 # only when the build carries one of them (MEDIA_BACKEND): a build with none
 # has nothing of it. taco requires the adapter only when a native backend is
 # asked for (lib/taco/modules/media.tcl, its loaders), and the index
 # registers the file only when it is there.
-APP_EXCLUDE += $(if $(MEDIA_ANOTHER_RTC)$(MEDIA_WEBRTC),,media_native.tcl)
+APP_EXCLUDE += $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),,media_native.tcl)
 
 # The top-level make runs its own recipes in parallel too, JOBS at a time
 # (deps.mk: every thread but one), unless the caller named -j itself. Before
@@ -219,18 +219,18 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # ---------------------------------------------------------------------------
 # The media binding in the archive: on a webrtc build, ext/tackymedia
 # compiled with no implementation linked in (-DTACKYMEDIA_NO_LINKED), which
-# needs nothing but libdl and opens libanother_rtc_webrtc.so by path, beside
+# needs nothing but libdl and opens libtackymedia_webrtc.so by path, beside
 # the executable where the packages put it (the webrtc backend's loader,
 # lib/taco/modules/media.tcl); the shims register it (embed/tacky.c). Any
 # other build compiles them with -DTACKY_WITHOUT_AV, as iOS's always were:
-# an another-rtc build's binding links libanother_rtc and libdatachannel,
+# a datachannel build's binding links libtackymedia and libdatachannel,
 # shared, so a bundled host on that backend loads the shared extension, and
 # `package require tackymedia::rtc` in the image finds it when the host puts
 # it on auto_path, or nothing, and the backend says it is not in the build.
 ifneq ($(MEDIA_WEBRTC),)
 $(EXT_STATIC_DIR)/libtackymedia.a: $(EXT_SRC)/tackymedia/tackymedia.c $(EXT_COMMON)/another_tcl.h $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(ANOTHER_RTC_DIR)/include -c -o $(@D)/tackymedia.o $<
+	$(CC) $(EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(TACKY_MEDIA_DIR)/include -c -o $(@D)/tackymedia.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackymedia.o
 EXT_STATIC_LIBS += $(EXT_STATIC_DIR)/libtackymedia.a
 else
@@ -304,7 +304,7 @@ test-embed-host:
 # clone"): the archive, plus the shared extensions the suites load into the
 # machine's own Tcl 9 (deps.mk `floor`). `make test` is every suite of the
 # floor and of Tacky itself, the media backend's own suites included
-# (test-media-webrtc, or test-media for another-rtc, which a machine with no
+# (test-media-webrtc, or test-media for datachannel, which a machine with no
 # sound card passes on the dummy devices).
 .PHONY: all test help coverage-all
 all: floor dist
@@ -333,7 +333,7 @@ wasm:
 
 ## host-web: everything anotherim-js builds against, in one target --
 ##   dist/libtacky.a with embed/tacky.h (what the Tauri shells link),
-##   dist/libanother_rtc_webrtc.so (their media backend; HOST_WEB_WEBRTC=0
+##   dist/libtackymedia_webrtc.so (their media backend; HOST_WEB_WEBRTC=0
 ##   leaves it out, since it fetches the libwebrtc prebuilt), dist/wasm (the browser
 ##   worker's backend, platforms/wasm.mk) and gen-api, which writes the
 ##   client's ui/src/protocol/generated/api.ts when anotherim-js is checked
@@ -356,30 +356,30 @@ host-swift:
 
 ## docker-windows: from the host, what a Windows host links and ships --
 ##   dist/libtacky-win.a (platforms/windows.mk: MinGW-w64) and
-##   dist/libanother_rtc_webrtc-win.dll (native/tacky-media's win-webrtc:
+##   dist/libtackymedia_webrtc-win.dll (native/tacky-media's win-webrtc:
 ##   clang-cl, the MSVC CRT from xwin) -- in libtacky's Windows image
 ##   (docker/windows.Dockerfile), every tree under _build/windows
 .PHONY: docker-windows
 docker-windows:
 	docker/run.sh windows docker/in-image-windows.sh
 
-## webrtc-android: libanother_rtc_webrtc.so for arm64-v8a, stripped, as
-##   dist/libanother_rtc_webrtc-android.so with libwebrtc's own Java half as
+## webrtc-android: libtackymedia_webrtc.so for arm64-v8a, stripped, as
+##   dist/libtackymedia_webrtc-android.so with libwebrtc's own Java half as
 ##   dist/webrtc-android.jar (native/tacky-media's webrtc-android; an NDK r29
 ##   mounted into the image and named by ANDROID_NDK, as that goal says)
-## webrtc-macos: libanother_rtc_webrtc.dylib as dist/, on a Mac with Xcode's
+## webrtc-macos: libtackymedia_webrtc.dylib as dist/, on a Mac with Xcode's
 ##   command line tools (native/tacky-media's webrtc-macos)
 .PHONY: webrtc-android webrtc-macos
 webrtc-android:
-	$(ANOTHER_RTC_MAKE) webrtc-android
+	$(TACKY_MEDIA_MAKE) webrtc-android
 	mkdir -p dist
-	cp -f $(ANOTHER_RTC_BUILD)/webrtc-android/out/libanother_rtc_webrtc.so dist/libanother_rtc_webrtc-android.so
-	cp -f $(ANOTHER_RTC_BUILD)/webrtc-android/out/webrtc.jar dist/webrtc-android.jar
+	cp -f $(TACKY_MEDIA_BUILD)/webrtc-android/out/libtackymedia_webrtc.so dist/libtackymedia_webrtc-android.so
+	cp -f $(TACKY_MEDIA_BUILD)/webrtc-android/out/webrtc.jar dist/webrtc-android.jar
 
 webrtc-macos:
-	$(ANOTHER_RTC_MAKE) webrtc-macos
+	$(TACKY_MEDIA_MAKE) webrtc-macos
 	mkdir -p dist
-	cp -f $(ANOTHER_RTC_BUILD)/webrtc-macos/libanother_rtc_webrtc.dylib dist/
+	cp -f $(TACKY_MEDIA_BUILD)/webrtc-macos/libtackymedia_webrtc.dylib dist/
 
 # ---------------------------------------------------------------------------
 # tackyd-json: the standalone daemon, the *other* way a client reaches taco.
@@ -462,7 +462,7 @@ dist/tacky-tk: $(LAUNCHER_WISH) $(TCL_STAMPS) $(TCLIMAGE) $(SCRIPT_FILES) $(TK_E
 # this target with their paths. What *is* built here is our own extensions,
 # against the interpreter the recursive make below produces. No a/v: Android
 # is webrtc-only since 2026-10-05, like iOS -- media through the app's
-# org.webrtc under the `host` backend (libanother_rtc_webrtc for Android is
+# org.webrtc under the `host` backend (libtackymedia_webrtc for Android is
 # webrtc-android, without a binding in this archive yet) -- so the shim is
 # compiled with -DTACKY_WITHOUT_AV
 # and the archive carries no C++ of libdatachannel's. Run the whole thing with
@@ -623,7 +623,7 @@ android-lib:
 # arm64 simulator); each has its own tree and its own archive, and the
 # platforms/ios.mk folds the two into an xcframework.
 #
-# No a/v: the in-process stack is another-rtc's, and on the phone media belongs to
+# No a/v: the in-process stack is datachannel's, and on the phone media belongs to
 # WebRTC.xcframework under the `host` media backend (lib/tackymedia/media_host.tcl),
 # so the shim is compiled with -DTACKY_WITHOUT_AV and the archive carries no
 # C++. The dependencies (LibreSSL, tacky-omemo, the Rust FFI
@@ -770,7 +770,7 @@ ios-lib:
 # from (platforms/windows.mk builds LibreSSL, tacky-omemo and the Rust FFI
 # archive and calls this target with their paths, under the WIN_* names
 # below), and no a/v in the archive: Windows is webrtc-only since 2026-10-05,
-# its media libanother_rtc_webrtc.dll beside the executable
+# its media libtackymedia_webrtc.dll beside the executable
 # (docker-windows), whose binding this archive does not carry yet, so the
 # shim is compiled with -DTACKY_WITHOUT_AV. Until then the
 # archive carried rtc, rtcma and rtcmv over a static libdatachannel.

@@ -1,5 +1,5 @@
 # Stand-in for tackymedia::rtc, the native media binding (ext/tackymedia):
-# install swaps its commands for recorders, so the another-rtc backend's
+# install swaps its commands for recorders, so the datachannel backend's
 # adapter (lib/tackymedia/media_native.tcl) -- and through it taco_calls and
 # taco_jinglefile -- can be driven without a peer connection or a device.
 #
@@ -14,12 +14,12 @@
 # Each recorded call is the command's name and its arguments without the
 # backend handle. What the implementation does with them (the fallback to a
 # default device, the teardown order, the data channel's pacing) is
-# libanother_rtc's, proven by its own suite (another-rtc's test_another_rtc)
+# libtackymedia's, proven by its own suite (tacky-media's test_tacky_media)
 # and over the real binding by ext/tackymedia/tests; a suite here proves
 # what taco does with the calls it makes and the events it is given.
 package provide tacky::mockrtc 0.1
 # The adapter the mock sits under, loaded first so nothing sources it later
-# over the mock. taco requires it only when another-rtc is asked for.
+# over the mock. taco requires it only when datachannel is asked for.
 package require tackymedia::native
 
 namespace eval mockrtc {
@@ -54,7 +54,7 @@ proc mockrtc::install {} {
         if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
         proc $cmd args [format {return [mockrtc::Dispatch %s {*}$args]} [list $name]]
     }
-    # The adapter counts the binding, with libanother_rtc linked in, as in
+    # The adapter counts the binding, with libtackymedia linked in, as in
     # the build while the mock stands in for it, as it would the real one.
     set WasHave [list $::tacky::media::native::Binding $::tacky::media::native::Have]
     set ::tacky::media::native::Binding 1
@@ -150,7 +150,7 @@ proc mockrtc::Dispatch {name args} {
             return -code error -errorcode {ATCL tackymedia::rtc -8 FAILURE} $msg
         }
     }
-    # The answers are libanother_rtc's, so the adapter and taco see the
+    # The answers are libtackymedia's, so the adapter and taco see the
     # backend they would.
     switch -- $name {
         open {
@@ -169,7 +169,7 @@ proc mockrtc::Dispatch {name args} {
             return {audio {{id 111 name opus clockrate 48000 channels 2}}
                 video {{id 96 name VP8 clockrate 90000}}}
         }
-        status { return {abi 1.1 name another-rtc peers 0 frameDir {}} }
+        status { return {abi 1.1 name datachannel peers 0 frameDir {}} }
         enumerate-audio-devices {
             return [dict create \
                 capture  [list [dict create name "Mock mic" id mic1 default 1]] \

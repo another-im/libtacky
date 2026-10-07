@@ -231,7 +231,7 @@ proc ::ftt::pc {who sid} {
 # The binding addresses a data pc's one channel by the pc.
 proc ::ftt::dc {who sid} { return [::ftt::pc $who $sid] }
 
-# The channel of pc $pc opens, as libanother_rtc reports it: dataChannel
+# The channel of pc $pc opens, as libtackymedia reports it: dataChannel
 # open, then the one dataLow that releases a sender that waited for it.
 proc ::ftt::opened {pc} {
     mockrtc::fire $pc dataChannel state open label file

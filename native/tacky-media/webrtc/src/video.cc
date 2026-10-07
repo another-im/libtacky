@@ -176,7 +176,7 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
     bool Open(const std::string& device_id) {
         Close();
         // Synthetic camera for tests.
-        if (device_id == "test" || getenv("ANOTHER_RTC_WEBRTC_FAKE_CAMERA") != nullptr) {
+        if (device_id == "test" || getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA") != nullptr) {
             RTC_LOG(LS_INFO) << "tacky: camera opened (synthetic)";
             device_id_ = "test";
             SetState(kLive);
@@ -325,7 +325,7 @@ bool AcquireCamera(uint64_t user, const std::string& device, const std::string& 
     if (!c.open) {
         if (!src->Open(device)) {
             if (!device.empty()) {
-                EmitFallback(user, ANOTHER_RTC_DEVICE_CAMERA, device, "camera did not open");
+                EmitFallback(user, TACKY_MEDIA_DEVICE_CAMERA, device, "camera did not open");
             }
             if (device.empty() || !src->Open("")) {
                 *why = "no camera could be opened";
@@ -427,7 +427,7 @@ void VideoAttachSender(Peer* peer, const std::string& track, const std::string& 
         EmitError(peer->tag(), "attachVideoSender", "frame stream could not be created", false);
         return;
     }
-    EmitVideoChannel(peer->tag(), track, ANOTHER_RTC_VIDEO_PREVIEW, "video", Cam().preview->name());
+    EmitVideoChannel(peer->tag(), track, TACKY_MEDIA_VIDEO_PREVIEW, "video", Cam().preview->name());
 }
 
 // The camera on its own: a self-view nothing is sending, held under the
@@ -443,7 +443,7 @@ bool VideoOpenPreview(uint64_t tag, const std::string& device, const std::string
         EmitError(tag, "openPreview", "frame stream could not be created", true);
         return false;
     }
-    EmitVideoChannel(tag, "", ANOTHER_RTC_VIDEO_PREVIEW, "", Cam().preview->name());
+    EmitVideoChannel(tag, "", TACKY_MEDIA_VIDEO_PREVIEW, "", Cam().preview->name());
     return true;
 }
 
@@ -488,7 +488,7 @@ void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string
                             << "; its stream will stay empty";
         EmitError(peer->tag(), "attachVideoReceiver", "no such track: " + track, false);
     }
-    EmitVideoChannel(peer->tag(), track, ANOTHER_RTC_VIDEO_INCOMING, "video", v->incoming->name());
+    EmitVideoChannel(peer->tag(), track, TACKY_MEDIA_VIDEO_INCOMING, "video", v->incoming->name());
 }
 
 void VideoSetEnabled(Peer* peer, bool on) {
@@ -502,7 +502,7 @@ void VideoSetDevice(Peer* peer, const std::string& id) {
     if (!peer->video->holds_camera || !Cam().open) return;
     std::string previous = peer->video->camera->device_id();
     if (peer->video->camera->Open(id)) return;
-    EmitFallback(peer->tag(), ANOTHER_RTC_DEVICE_CAMERA, id, "camera did not open");
+    EmitFallback(peer->tag(), TACKY_MEDIA_DEVICE_CAMERA, id, "camera did not open");
     peer->video->camera->Open(previous);
 }
 
@@ -529,7 +529,7 @@ std::vector<CameraInfo> CaptureModuleCameras() {
 
 }  // namespace
 
-// Synchronous, as another_rtc_enumerate_cameras is: the V4L2 scan opens every
+// Synchronous, as tacky_media_enumerate_cameras is: the V4L2 scan opens every
 // camera node, which took seconds on some systems, so the host calls it
 // where waiting is fine (it holds no lock of ours meanwhile).
 std::vector<CameraInfo> VideoEnumerate() {

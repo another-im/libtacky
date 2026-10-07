@@ -319,12 +319,12 @@ COMPONENTS = [
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/tackymedia`', 'C, Tcl',
      "the native media backends' Tcl 9 binding: `tackymedia::rtc` over native/tacky-media's C ABI "
-     "(`another_rtc.h`, either implementation, linked or loaded by path), and the Tk viewer "
+     "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
      "of a frame stream `tackymedia::view`",
      ('ext/tackymedia/',)),
     ('`lib/tackymedia`', 'Tcl',
      'the `tacky::media` contract calls run on, and its backends: the native adapter over '
-     '`ext/tackymedia` (`webrtc` or `another-rtc`, one per build), `host` and `remote`',
+     '`ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
      ('lib/tackymedia/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
      'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
@@ -348,7 +348,7 @@ COMPONENTS = [
     # native/tacky-media's parts; its build files (Makefile, webrtc.mk, the
     # CMake projects, docker/, tools/) are everything else's.
     ('`native/tacky-media/include`, `src`', 'C',
-     "libanother_rtc: the media library's C API (`another_rtc.h`) over libdatachannel, rtc-ma "
+     "libtackymedia: the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma "
      'and rtc-mv; its tests hold both implementations to the header',
      ('native/tacky-media/include/', 'native/tacky-media/src/', 'native/tacky-media/tests/')),
     ('`native/tacky-media/rtc-ma`', 'C',
@@ -358,7 +358,7 @@ COMPONENTS = [
      'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
      ('native/tacky-media/rtc-mv/',)),
     ('`native/tacky-media/webrtc`', 'C++, C',
-     'libanother_rtc_webrtc: the same C API over libwebrtc, with its frame stream writer',
+     'libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer',
      ('native/tacky-media/webrtc/',)),
     ('`embed/`', 'C, Rust, Tcl',
      '`tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend',
@@ -568,7 +568,7 @@ FAMILIES = [
      re.compile(r'^(ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
      TCL_CASE),
     ('C: tacky-omemo (ctest programs)', re.compile(r'^native/tacky-omemo/tests/.*\.c$'), C_CASE),
-    ('C: tacky-media: libanother_rtc, rtc-ma, rtc-mv (ctest programs)',
+    ('C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs)',
      re.compile(r'^native/tacky-media/(rtc-m[av]/)?tests/.*\.c$'), C_CASE),
     ('C++: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
 ]
@@ -656,8 +656,8 @@ def rust_rows(cov, root):
     return [(n, c, t) for n, (c, t) in per.items()], files
 
 
-# another-rtc's gcov summaries, by the tree's name (its Makefile's COV_MEDIA_TREES).
-ANOTHER_RTC_TREES = ('rtc', 'rtcma', 'rtcmv', 'another_rtc')
+# tacky-media's gcov summaries, by the tree's name (its Makefile's COV_MEDIA_TREES).
+TACKY_MEDIA_TREES = ('rtc', 'rtcma', 'rtcmv', 'tacky_media')
 
 
 def c_rows(cov):
@@ -674,17 +674,17 @@ def c_rows(cov):
             # (native/tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
             # libraries under them. native/tacky-media's rtc-ma, rtc-mv and
-            # libanother_rtc (src/another_rtc.c, the tree another_rtc) come
+            # libtackymedia (src/tacky_media.c, the tree tacky_media) come
             # from its own `make coverage` (coverage.mk's
-            # coverage-another-rtc) as c/<tree>.gcov.txt
+            # coverage-tacky-media) as c/<tree>.gcov.txt
             # (c/media-<tree>.gcov.txt from older runs), named by their place
             # in it (rtc-ma's src/speexdsp/ is vendored); checked for first,
             # since the pattern for ext/ would read an older run's engine
             # bindings as ours. The binding over it, ext/tackymedia, is
             # c/tackymedia.gcov.txt.
             prefix = ''
-            if ext in ANOTHER_RTC_TREES or ext.startswith('media-'):
-                lib = '|src' if ext.endswith('another_rtc') else ''
+            if ext in TACKY_MEDIA_TREES or ext.startswith('media-'):
+                lib = '|src' if ext.endswith('tacky_media') else ''
                 m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|ext/(?:rtcma|rtcmv|rtc/tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
                 prefix = 'native/tacky-media/'
             else:
@@ -777,10 +777,10 @@ def report(cov, root):
 # library.
 C_GROUPS = [
     (r'^embed', 'embed/ (the libtacky shim, launcher)'),
-    (r'^(media-)?rtc$', 'another-rtc: libdatachannel binding'),
-    (r'^(media-)?rtcma$', 'another-rtc: rtc-ma (audio)'),
-    (r'^(media-)?rtcmv$', 'another-rtc: rtc-mv (video)'),
-    (r'^(media-)?another_rtc$', 'another-rtc: libanother_rtc (the C API)'),
+    (r'^(media-)?rtc$', 'tacky-media: libdatachannel binding'),
+    (r'^(media-)?rtcma$', 'tacky-media: rtc-ma (audio)'),
+    (r'^(media-)?rtcmv$', 'tacky-media: rtc-mv (video)'),
+    (r'^(media-)?tacky_media$', 'tacky-media: libtackymedia (the C API)'),
     (r'^omemo-lib$', 'tacky-omemo (the library)'),
 ]
 

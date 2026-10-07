@@ -77,7 +77,7 @@ snit::type jlog_type {
     # Each a command prefix taking `level ?callback?`: an implementation's
     # engines share one sink, which the native backends' adapter splits by
     # source (lib/tackymedia/media_native.tcl): libdatachannel, rtcma and
-    # rtcmv are another-rtc's, webrtc is libanother_rtc_webrtc's.
+    # rtcmv are datachannel's, webrtc is libtackymedia_webrtc's.
     typevariable NATIVE {
         libdatachannel {::tacky::media::native::set-log-level libdatachannel}
         rtcma          {::tacky::media::native::set-log-level rtcma}
@@ -354,7 +354,7 @@ snit::type jlog_type {
             set nativelevel($src) $opts(-level)
             if {[info commands [lindex $cmd 0]] eq ""} continue
             # The command existing is not the same as the library being here:
-            # the another-rtc adapter is there in a build whose binding is
+            # the datachannel adapter is there in a build whose binding is
             # not, and refuses loudly rather than pretending (ROBOTS.md 2.4).
             # A refusal means this source is absent: skip it, leave its
             # recorded level alone, and carry on with the rest. Anything else

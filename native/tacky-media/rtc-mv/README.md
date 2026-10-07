@@ -19,7 +19,7 @@ ctest --test-dir build
 `RTCMV_CORE_ONLY=ON` builds just the dependency-free core (RTP framing, the
 frame stream, colour conversion) - no libvpx, no libdatachannel. Turn it off for
 the full codec/transport layer; see CMakeLists.txt for the libvpx,
-libdatachannel build options. Hosts reach rtc-mv through `another_rtc.h`
+libdatachannel build options. Hosts reach rtc-mv through `tacky_media.h`
 and read its frame streams with `RtcmvFrameReader` (a host's renderer
 links it alone).
 

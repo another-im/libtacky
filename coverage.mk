@@ -289,54 +289,54 @@ $(COV_EMBED_DIR)/launcher/tackyd-json: $(LAUNCHER_TCLSH) $(TCL_STAMPS) $(TCLIMAG
 	$(call tclimage,$@,$(LAUNCHER_TCLSH),0,lib examples/tackyd-json,examples/tackyd-json/tackyd-json.tcl,$(APP_EXCLUDE) test.tcl README.md)
 endif
 
-# ---- the another-rtc backend's C (MEDIA_BACKEND=another-rtc) ------------
+# ---- the datachannel backend's C (MEDIA_BACKEND=datachannel) ------------
 #
 # The in-process media stack's own C -- rtc-ma (audio), rtc-mv (video) and
-# libanother_rtc -- is counted by native/tacky-media's own make (`make
+# libtackymedia -- is counted by native/tacky-media's own make (`make
 # coverage COV_DIR=<dir>`, its three steps callable apart): coverage-build
 # makes the instrumented trees under COV_DIR/media, coverage-run runs its
 # ctest suites there, coverage-report writes
-# COV_DIR/c/{rtcma,rtcmv,another_rtc}.gcov.txt, the rows tools/stats.py reads
+# COV_DIR/c/{rtcma,rtcmv,tacky_media}.gcov.txt, the rows tools/stats.py reads
 # as native/tacky-media's parts. For the binding over its header (ext/tackymedia)
 # between its build and run this file compiles the binding again,
-# instrumented, against the instrumented libanother_rtc, into
+# instrumented, against the instrumented libtackymedia, into
 # COV_DIR/ext/tackymedia (where the Tcl suites load it from, through
-# TACO_EXT_DIR), runs the binding's suite in coverage-another-rtc-run, and
+# TACO_EXT_DIR), runs the binding's suite in coverage-tacky-media-run, and
 # gcov's its object into c/tackymedia.gcov.txt, a row of ours. coverage-all
 # runs the three around its own: the build after coverage-all-build (which
 # empties COV_DIR/ext and COV_DIR/c), the report before stats.py's, so
 # REPORT.md carries the C media rows and the binding's. A webrtc build has
-# none to count (libanother_rtc_webrtc is C++ outside this coverage).
-ANOTHER_RTC_COV_MAKE = $(ANOTHER_RTC_MAKE) COV_DIR=$(COV_DIR)
+# none to count (libtackymedia_webrtc is C++ outside this coverage).
+TACKY_MEDIA_COV_MAKE = $(TACKY_MEDIA_MAKE) COV_DIR=$(COV_DIR)
 COV_TACKYMEDIA       := $(COV_DIR)/ext/tackymedia
 
-.PHONY: coverage-another-rtc coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
-coverage-another-rtc: coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
-coverage-another-rtc-build: $(if $(MEDIA_ANOTHER_RTC),another-rtc-checkout) $(LIBRESSL_LIB)
-ifneq (,$(MEDIA_ANOTHER_RTC))
-	$(ANOTHER_RTC_COV_MAKE) coverage-build
+.PHONY: coverage-tacky-media coverage-tacky-media-build coverage-tacky-media-run coverage-tacky-media-report
+coverage-tacky-media: coverage-tacky-media-build coverage-tacky-media-run coverage-tacky-media-report
+coverage-tacky-media-build: $(if $(MEDIA_DATACHANNEL),tacky-media-checkout) $(LIBRESSL_LIB)
+ifneq (,$(MEDIA_DATACHANNEL))
+	$(TACKY_MEDIA_COV_MAKE) coverage-build
 	rm -rf $(COV_TACKYMEDIA)
 	mkdir -p $(COV_TACKYMEDIA)
-	cp -a $(COV_DIR)/media/another_rtc/libanother_rtc.so* $(ANOTHER_RTC_PREFIX)/lib/libdatachannel.so* $(COV_TACKYMEDIA)/
+	cp -a $(COV_DIR)/media/tacky_media/libtackymedia.so* $(TACKY_MEDIA_PREFIX)/lib/libdatachannel.so* $(COV_TACKYMEDIA)/
 	cd $(COV_TACKYMEDIA) && $(CC) $(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS)) -shared \
-	    -I$(ANOTHER_RTC_DIR)/include -o tackymedia.so $(abspath $(TACKYMEDIA_SRC))/tackymedia.c \
-	    -L. -lanother_rtc -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
+	    -I$(TACKY_MEDIA_DIR)/include -o tackymedia.so $(abspath $(TACKYMEDIA_SRC))/tackymedia.c \
+	    -L. -ltackymedia -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
 	$(call tackymedia_pkgindex,$(COV_TACKYMEDIA))
 else
-	@echo "coverage-another-rtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not another-rtc: no C media rows"
+	@echo "coverage-tacky-media: MEDIA_BACKEND is $(MEDIA_BACKEND), not datachannel: no C media rows"
 endif
-coverage-another-rtc-run: coverage-another-rtc-build $(if $(MEDIA_ANOTHER_RTC),another-rtc-testnull)
-ifneq (,$(MEDIA_ANOTHER_RTC))
-	$(ANOTHER_RTC_COV_MAKE) coverage-run
-	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(ANOTHER_RTC_TESTNULL) \
+coverage-tacky-media-run: coverage-tacky-media-build $(if $(MEDIA_DATACHANNEL),tacky-media-testnull)
+ifneq (,$(MEDIA_DATACHANNEL))
+	$(TACKY_MEDIA_COV_MAKE) coverage-run
+	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(TACKY_MEDIA_TESTNULL) \
 	    $(TCLSH9) $(abspath $(TACKYMEDIA_SRC))/tests/test_tackymedia.tcl $(COV_TACKYMEDIA) \
-	    || echo "coverage-another-rtc: the binding's suite failed (above); the report counts what it ran"
+	    || echo "coverage-tacky-media: the binding's suite failed (above); the report counts what it ran"
 else
 	@:
 endif
-coverage-another-rtc-report: coverage-another-rtc-run
-ifneq (,$(MEDIA_ANOTHER_RTC))
-	$(ANOTHER_RTC_COV_MAKE) coverage-report
+coverage-tacky-media-report: coverage-tacky-media-run
+ifneq (,$(MEDIA_DATACHANNEL))
+	$(TACKY_MEDIA_COV_MAKE) coverage-report
 	mkdir -p $(COV_DIR)/c
 	( cd $(COV_TACKYMEDIA) && $(GCOV) *.gcda ) > $(COV_DIR)/c/tackymedia.gcov.txt 2>&1 || true
 else
@@ -344,7 +344,7 @@ else
 endif
 
 ifneq (,$(filter coverage-all,$(MAKECMDGOALS)))
-coverage-another-rtc-build: coverage-all-build
-coverage-all-run: coverage-another-rtc-build coverage-another-rtc-run
-coverage-all-report: coverage-another-rtc-report
+coverage-tacky-media-build: coverage-all-build
+coverage-all-run: coverage-tacky-media-build coverage-tacky-media-run
+coverage-all-report: coverage-tacky-media-report
 endif

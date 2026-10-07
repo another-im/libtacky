@@ -142,7 +142,7 @@ raw `hw:` id.
 
 ## Bindings
 
-Hosts reach rtc-ma through `another_rtc.h` (libanother_rtc), never through
+Hosts reach rtc-ma through `tacky_media.h` (libtackymedia), never through
 a binding of the engine itself.
 
 ## Sharing a track's callbacks

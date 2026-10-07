@@ -1,4 +1,4 @@
-# Where taco_media looks for libanother_rtc_webrtc.so when -webrtc-lib names none:
+# Where taco_media looks for libtackymedia_webrtc.so when -webrtc-lib names none:
 # beside the running executable, which is where every package puts it. The
 # rest of backend selection is test_media_backend.tcl's.
 package require tcltest
@@ -7,7 +7,7 @@ package require tacky::testhelpers
 package require tackymedia
 
 set ::wd_expected [file join [file dirname [info nameofexecutable]] \
-    libanother_rtc_webrtc[info sharedlibextension]]
+    libtackymedia_webrtc[info sharedlibextension]]
 
 # This interpreter's tclsh has no webrtc library beside it; a machine that
 # put one there would open it, which is another test.

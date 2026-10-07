@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""another-rtc's numbers: lines of code per component, the tests the tree
+"""tacky-media's numbers: lines of code per component, the tests the tree
 defines, and the coverage of a finished `make coverage` run, as the tables
 README.md carries. Standard library only.
 
@@ -18,7 +18,7 @@ README.md carries. Standard library only.
         of the last full run, which `make docs` does not repeat. --check
         writes nothing and fails when the file would change.
 
-ROOT is the another-rtc checkout (default: this file's parent directory).
+ROOT is the tacky-media checkout (default: this file's parent directory).
 
 What is counted: the files git tracks, so a count is the same on every clone
 of one commit. Skipped: third_party/ (the libdatachannel submodule), the
@@ -151,13 +151,13 @@ def file_counts(root):
 # first whose prefixes match its path; a test file's is the first whose test
 # rule (a regex) matches, else the component its prefixes say.
 COMPONENTS = [
-    ('`include/`, `src/`', 'libanother_rtc: the C API over libdatachannel, rtc-ma and rtc-mv',
+    ('`include/`, `src/`', 'libtackymedia: the C API over libdatachannel, rtc-ma and rtc-mv',
      ('include/', 'src/'), r'^tests/'),
     ('`rtc-ma/`', 'the audio engine: miniaudio devices, Opus, the jitter buffer, RTP',
      ('rtc-ma/',), r'^rtc-ma/tests/'),
     ('`rtc-mv/`', 'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
      ('rtc-mv/',), r'^rtc-mv/tests/'),
-    ('`webrtc/`', 'libanother_rtc_webrtc: the same C API over libwebrtc, with its frame stream writer',
+    ('`webrtc/`', 'libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer',
      ('webrtc/',), r'^webrtc/tests/'),
 ]
 OTHER = ('everything else', 'the Makefile, the CMake projects, docker/, tools/')
@@ -298,7 +298,7 @@ def fmt(n):
 
 def count_tests(root):
     """[(family, files, cases)]: C test programs, one case each (a ctest entry)."""
-    fams = [('C: libanother_rtc (tests/, ctest programs)', r'^tests/.*\.c$'),
+    fams = [('C: libtackymedia (tests/, ctest programs)', r'^tests/.*\.c$'),
             ('C: rtc-ma (ctest programs)', r'^rtc-ma/tests/.*\.c$'),
             ('C: rtc-mv (ctest programs)', r'^rtc-mv/tests/.*\.c$'),
             ]

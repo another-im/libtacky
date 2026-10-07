@@ -1,13 +1,13 @@
 # Device and camera enumeration asked without a callback: an in-process
 # backend answers in the same frame, and the list comes back as the
-# method's result. Runs on another-rtc over tacky::mockrtc, whose binding
+# method's result. Runs on datachannel over tacky::mockrtc, whose binding
 # reports one mic, one output and one camera.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::mockrtc
 
-# Installed before the fixture opens another-rtc, so the backend counts its
+# Installed before the fixture opens datachannel, so the backend counts its
 # binding as present and declares the device capabilities.
 mockrtc::install
 

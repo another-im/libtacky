@@ -1,12 +1,12 @@
 # The backend-neutral media API: the one boundary taco_calls, taco_audio and
 # taco_video talk to. Two in-process backends, one per build, both
 # native/tacky-media's under the one binding ext/tackymedia
-# (lib/tackymedia/media_native.tcl): `webrtc` (libanother_rtc_webrtc.so over
-# libwebrtc, wherever libwebrtc is bundled) or `another-rtc` (libanother_rtc,
+# (lib/tackymedia/media_native.tcl): `webrtc` (libtackymedia_webrtc.so over
+# libwebrtc, wherever libwebrtc is bundled) or `datachannel` (libtackymedia,
 # libdatachannel + rtc-ma + rtc-mv, for a build without it). `host` (media
 # owned by the embedding app) and `remote` (the browser page's) plug in the
 # same way. The media library's C ABI, native/tacky-media/include/
-# another_rtc.h, is this file's contract in C.
+# tacky_media.h, is this file's contract in C.
 #
 # Shape is RTCPeerConnection's: peer connections, tracks, local/remote
 # descriptions, candidates, state. Every command is asynchronous - none
@@ -64,7 +64,7 @@
 #                 connections at once (a mesh group call). webrtc opens one
 #                 camera for the process, held while any sender or preview
 #                 uses it, and declares 1, as do the page and the app, which
-#                 own their devices; another-rtc opens the camera once per
+#                 own their devices; datachannel opens the camera once per
 #                 pc, so it leaves it 0 and a group call sends it no video
 #   preview       openPreview works: the camera shows as a self-view with
 #                 no pc (a group call's, which outlives every leg), on the
@@ -78,7 +78,7 @@
 #                 ICE restart); without it the caller does not try
 #   dataBackpressure  incoming data-channel messages wait in the backend
 #                 and the peer is held back by flow control, so nothing is
-#                 lost however slowly the caller takes them (another-rtc);
+#                 lost however slowly the caller takes them (datachannel);
 #                 without it (webrtc) the backend queues up to 16 MiB not
 #                 yet delivered and closes the channel past that, so the
 #                 caller takes them at the pace of the wire, as the event
@@ -225,7 +225,7 @@ proc ::tacky::media::available {} {
 }
 
 # A backend this build carries but that registers itself only once loaded
-# (webrtc: libanother_rtc_webrtc beside the executable). $probe returns "" when it
+# (webrtc: libtackymedia_webrtc beside the executable). $probe returns "" when it
 # can be loaded and the reason when it cannot; $load loads it, after which it
 # is registered like any other.
 proc ::tacky::media::loader {name probe load} {

@@ -312,8 +312,8 @@ test media-closed-ends-call {a closed pc surfaces as <Ended> and forgets the cal
 # -- Teardown --
 
 # Hanging up closes the pc, once; what goes first beneath it (the audio and
-# video sides before the pc, no event of the pc after it) is libanother_rtc's
-# teardown, proven by another-rtc's tests/test_another_rtc.c (its loopback
+# video sides before the pc, no event of the pc after it) is libtackymedia's
+# teardown, proven by tacky-media's tests/test_tacky_media.c (its loopback
 # and close-in-every-order cases, run by test-media).
 test media-teardown-closes-the-pc {hanging up closes the call's pc once and forgets the call} \
     {*}$media_env -body {
@@ -378,10 +378,10 @@ test media-ontrack-audio-numeric-mid \
 
 # -- Devices --
 #
-# Which device opens is the backend's: libanother_rtc falls back to the
+# Which device opens is the backend's: libtackymedia falls back to the
 # default for an id it cannot open, leaves a side no device serves closed,
 # opens it on set-audio-device, keeps the volume asked meanwhile, and frees
-# what it opened (another-rtc's test_another_rtc.c, its device sections).
+# what it opened (tacky-media's test_tacky_media.c, its device sections).
 # What taco owns is what it asks for and what it tells the user.
 
 test media-attach-asks-for-the-preferred-devices-and-volumes \

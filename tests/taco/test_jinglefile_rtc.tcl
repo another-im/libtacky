@@ -4,7 +4,7 @@
 # other (and answering the XEP-0215 fetch and PEP, as test_calls_video_rtc
 # does). Nothing below the jinglefile module is mocked: XEP-0234 goes
 # through jinglefile.tcl and jinglesdp.tcl on both ends, the media is the
-# build's real native backend, so libdatachannel (another-rtc) or libwebrtc
+# build's real native backend, so libdatachannel (datachannel) or libwebrtc
 # (webrtc) negotiates ICE, DTLS and SCTP over the loopback and the bytes
 # cross a real data channel. The JET case runs both accounts' OMEMO against
 # the harness's fake PEP service.

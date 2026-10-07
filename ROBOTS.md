@@ -23,7 +23,7 @@ how a XEP is added. The handbook of the API a host speaks is
    ├── sqlite3 (SQLCipher) ─ lib/tackystorage: one encrypted store per account
    ├── tackytls ─ lib/tackyhttp: HTTP uploads and downloads
    ├── tackyomemo: end-to-end encryption
-   └── tacky::media: webrtc | another-rtc | host | remote backend for calls
+   └── tacky::media: webrtc | datachannel | host | remote backend for calls
 ```
 
 **One contract.** `schema/tacky.schema.json` lists every module, method,
@@ -58,11 +58,11 @@ none`) and the page keeps its own fetch, under the browser's TLS and trust.
 
 **Media.** Calls are Jingle in Tcl; the media engine is the backend the
 host names (`-media-backend`): one of native/tacky-media's two
-implementations of `another_rtc.h` under the one binding `ext/tackymedia`
--- libwebrtc as `libanother_rtc_webrtc.so`, opened by path (`webrtc`), or
-libdatachannel with rtc-ma/rtc-mv as the linked libanother_rtc
-(`another-rtc`) -- or the host's or the page's own (`host`, `remote`). A
-build carries one native backend, webrtc or another-rtc, never both
+implementations of `tacky_media.h` under the one binding `ext/tackymedia`
+-- libwebrtc as `libtackymedia_webrtc.so`, opened by path (`webrtc`), or
+libdatachannel with rtc-ma/rtc-mv as the linked libtackymedia
+(`datachannel`) -- or the host's or the page's own (`host`, `remote`). A
+build carries one native backend, webrtc or datachannel, never both
 (deps.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who

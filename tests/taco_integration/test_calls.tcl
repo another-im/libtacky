@@ -7,8 +7,8 @@
 # (`-tls-ca $::env(SPOOF_SSL_CERT)`), without which no connection completes
 # against the launcher's self-signed server. The calls run on the build's
 # in-process backend (`realMedia`, helpers.tcl): webrtc on its fake camera
-# and dummy audio device on a default build, another-rtc with its audio devices
-# stubbed out below on a MEDIA_BACKEND=another-rtc one; nothing here depends on
+# and dummy audio device on a default build, datachannel with its audio devices
+# stubbed out below on a MEDIA_BACKEND=datachannel one; nothing here depends on
 # which.
 package require tcltest
 namespace import ::tcltest::*
@@ -48,12 +48,12 @@ namespace eval ::test::calls_int {
         variable JulietWarnings   {}
     }
 
-    # another-rtc: the binding's audio calls become no-ops, so libanother_rtc
+    # datachannel: the binding's audio calls become no-ops, so libtackymedia
     # opens no device; the pc, DTLS and ICE stay real. Not on webrtc, which
     # runs on its dummy audio device instead (server_tacky).
     proc muteAudio {} {
         variable _audioMuted
-        if {$_audioMuted || [server_media_backend] ne "another-rtc"} return
+        if {$_audioMuted || [server_media_backend] ne "datachannel"} return
         foreach cmd {attach-audio set-audio-device set-audio-volume} {
             set cmd ::tacky::media::rtc::$cmd
             if {[info commands $cmd] eq ""} continue

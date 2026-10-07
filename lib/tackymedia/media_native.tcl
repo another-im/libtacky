@@ -1,6 +1,6 @@
 # The native media backends: tacky::media over tackymedia::rtc
 # (ext/tackymedia), libtacky's one binding of the media library's C ABI
-# (native/tacky-media/include/another_rtc.h). The header is the contract of
+# (native/tacky-media/include/tacky_media.h). The header is the contract of
 # media.tcl in C, so each verb below is one command of the binding with the
 # caller's options as they came, and the binding's events are already in the
 # shape ::tacky::media::emit takes. What a backend does -- the m-lines, the
@@ -9,10 +9,10 @@
 #
 # Two backends, the same verbs over the same binding, one per build:
 #
-#   another-rtc  libanother_rtc (libdatachannel, rtc-ma, rtc-mv), the
+#   datachannel  libtackymedia (libdatachannel, rtc-ma, rtc-mv), the
 #                implementation the binding is linked against; registered
 #                here
-#   webrtc       libanother_rtc_webrtc (libwebrtc), opened by path: Open's
+#   webrtc       libtackymedia_webrtc (libwebrtc), opened by path: Open's
 #                -lib, which taco's loader passes (its -webrtc-lib, or the
 #                library beside the executable); registered by that loader
 #                (RegisterWebrtc) once it has found the library, since only
@@ -31,7 +31,7 @@ namespace eval ::tacky::media::native {
     # Compiled): the browser's build, or one with no native backend, has
     # none, and the backend then says so instead of failing at open.
     variable Binding [expr {![catch {package require tackymedia::rtc}]}]
-    # And another-rtc's implementation is linked into it (another-rtc's
+    # And datachannel's implementation is linked into it (datachannel's
     # Compiled): a webrtc build's binding links none.
     variable Have [expr {$Binding && $::tacky::media::rtc::linked}]
     variable B ""           ;# the open backend's handle
@@ -44,7 +44,7 @@ namespace eval ::tacky::media::native {
     array set LogLevels {}
 }
 
-::tacky::media register another-rtc ::tacky::media::native::Op
+::tacky::media register datachannel ::tacky::media::native::Op
 
 proc ::tacky::media::native::RegisterWebrtc {} {
     ::tacky::media register webrtc ::tacky::media::native::WebrtcOp
@@ -54,7 +54,7 @@ proc ::tacky::media::native::Op {op args} {
     return [$op {*}$args]
 }
 
-# webrtc is every verb of another-rtc but this one.
+# webrtc is every verb of datachannel but this one.
 proc ::tacky::media::native::WebrtcOp {op args} {
     variable Binding
     if {$op eq "Compiled"} { return $Binding }
@@ -68,7 +68,7 @@ proc ::tacky::media::native::Compiled {} {
 }
 
 # -frame-dir: where the video frame streams listen; -lib: the library that
-# implements another_rtc.h, when it is not the one the binding was linked
+# implements tacky_media.h, when it is not the one the binding was linked
 # against (webrtc's, always).
 proc ::tacky::media::native::Open {args} {
     variable B
@@ -160,8 +160,8 @@ unset verb command
 # jlog's native log sources (lib/taco/modules/jlog.tcl). An implementation
 # has one sink and one level for all of its engines, its lines prefixed with
 # the engine's name ("rtc: " libdatachannel, "rtcma: ", "rtcmv: ", and
-# "another-rtc: " the library's own, heard as libdatachannel's; "webrtc: "
-# libanother_rtc_webrtc's), so the sink runs at the most verbose level any
+# "datachannel: " the library's own, heard as libdatachannel's; "webrtc: "
+# libtackymedia_webrtc's), so the sink runs at the most verbose level any
 # source asks for and each line goes to its source's command when that
 # source wants its level.
 proc ::tacky::media::native::set-log-level {source level {command ""}} {

@@ -1,4 +1,4 @@
-/* common.c -- the backend-neutral part of another_rtc.h, linked by both
+/* common.c -- the backend-neutral part of tacky_media.h, linked by both
  * implementations (common.h says what and why): the names, the config
  * check, and the event queue with its poll descriptor and event thread. */
 
@@ -14,9 +14,9 @@
 #include <unistd.h>
 #endif
 
-#ifdef ANOTHER_RTC_TESTING
-ANOTHER_RTC_API _Atomic int another_rtc_test_alloc_fail;
-ANOTHER_RTC_API _Atomic unsigned another_rtc_test_faults;
+#ifdef TACKY_MEDIA_TESTING
+TACKY_MEDIA_API _Atomic int tacky_media_test_alloc_fail;
+TACKY_MEDIA_API _Atomic unsigned tacky_media_test_faults;
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -25,9 +25,9 @@ ANOTHER_RTC_API _Atomic unsigned another_rtc_test_faults;
 
 #define NAME(arr, v) (((unsigned)(v) < sizeof(arr) / sizeof(arr[0])) ? arr[(unsigned)(v)] : NULL)
 
-uint32_t another_rtc_abi_version(void) { return ANOTHER_RTC_ABI_VERSION; }
+uint32_t tacky_media_abi_version(void) { return TACKY_MEDIA_ABI_VERSION; }
 
-const char *another_rtc_strerror(int status)
+const char *tacky_media_strerror(int status)
 {
     static const char *const s[] = {
         "ok", "invalid argument", "closed", "not supported by this backend",
@@ -37,82 +37,82 @@ const char *another_rtc_strerror(int status)
     return (status <= 0 && -status < (int)(sizeof(s) / sizeof(s[0]))) ? s[-status] : "unknown status";
 }
 
-const char *another_rtc_media_kind_name(another_rtc_media_kind k)
+const char *tacky_media_media_kind_name(tacky_media_media_kind k)
 {
     static const char *const n[] = { NULL, "audio", "video" };
     return NAME(n, k);
 }
-const char *another_rtc_direction_name(another_rtc_direction d)
+const char *tacky_media_direction_name(tacky_media_direction d)
 {
     static const char *const n[] = { "sendrecv", "sendonly", "recvonly", "inactive" };
     return NAME(n, d);
 }
-const char *another_rtc_device_kind_name(another_rtc_device_kind k)
+const char *tacky_media_device_kind_name(tacky_media_device_kind k)
 {
     static const char *const n[] = { NULL, "capture", "playback", "camera" };
     return NAME(n, k);
 }
-const char *another_rtc_connection_state_name(another_rtc_connection_state s)
+const char *tacky_media_connection_state_name(tacky_media_connection_state s)
 {
     static const char *const n[] = { "new", "connecting", "connected", "disconnected", "failed", "closed" };
     return NAME(n, s);
 }
-const char *another_rtc_gathering_state_name(another_rtc_gathering_state s)
+const char *tacky_media_gathering_state_name(tacky_media_gathering_state s)
 {
     static const char *const n[] = { "new", "inprogress", "complete" };
     return NAME(n, s);
 }
-const char *another_rtc_signaling_state_name(another_rtc_signaling_state s)
+const char *tacky_media_signaling_state_name(tacky_media_signaling_state s)
 {
     static const char *const n[] = { "stable", "have-local-offer", "have-remote-offer",
                                      "have-local-pranswer", "have-remote-pranswer" };
     return NAME(n, s);
 }
-const char *another_rtc_video_direction_name(another_rtc_video_direction d)
+const char *tacky_media_video_direction_name(tacky_media_video_direction d)
 {
     static const char *const n[] = { NULL, "incoming", "preview" };
     return NAME(n, d);
 }
-const char *another_rtc_channel_kind_name(another_rtc_channel_kind k)
+const char *tacky_media_channel_kind_name(tacky_media_channel_kind k)
 {
     static const char *const n[] = { NULL, "stream", "host" };
     return NAME(n, k);
 }
-const char *another_rtc_data_state_name(another_rtc_data_state s)
+const char *tacky_media_data_state_name(tacky_media_data_state s)
 {
     static const char *const n[] = { NULL, "open", "closed" };
     return NAME(n, s);
 }
-const char *another_rtc_event_type_name(another_rtc_event_type t)
+const char *tacky_media_event_type_name(tacky_media_event_type t)
 {
     static const char *const n[] = { NULL, "localDescription", "iceCandidate", "gatheringState",
         "connectionState", "track", "videoChannel", "deviceFallback", "error",
         "dataChannel", "dataMessage", "dataLow", "deviceLost" };
     return NAME(n, t);
 }
-const char *another_rtc_capability_name(another_rtc_cap flag)
+const char *tacky_media_capability_name(tacky_media_cap flag)
 {
-    static const char *const n[ANOTHER_RTC_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
+    static const char *const n[TACKY_MEDIA_CAP_COUNT] = { "audioDevices", "audioVolume", "cameras",
         "videoDevice", "videoChannel", "autoAnswer", "sdpSanitize", "trickleIce",
         "sharedCapture", "dataChannel", "audioCalls", "videoCalls", "iceRestart", "preview",
         "dataBackpressure" };
     unsigned f = (unsigned)flag;
     if (f == 0 || (f & (f - 1)) != 0) return NULL;
-    for (int i = 0; i < ANOTHER_RTC_CAP_COUNT; i++)
+    for (int i = 0; i < TACKY_MEDIA_CAP_COUNT; i++)
         if (f == 1u << i) return n[i];
     return NULL;
 }
 
-void another_rtc_free(void *p) { free(p); }
+void tacky_media_free(void *p) { free(p); }
 
-int ar_open_check(const another_rtc_config *config, another_rtc_backend **out)
+int ar_open_check(const tacky_media_config *config, tacky_media_backend **out)
 {
     if (out) *out = NULL;
-    if (!config || !out || !config->on_event) return ANOTHER_RTC_E_INVALID;
-    if ((config->abi >> 16) != ANOTHER_RTC_ABI_MAJOR || (config->abi & 0xffffu) > ANOTHER_RTC_ABI_MINOR)
-        return ANOTHER_RTC_E_VERSION;
-    if (config->flags & ~(ANOTHER_RTC_FLAG_EVENT_THREAD | ANOTHER_RTC_FLAG_SANITIZE_SDP)) return ANOTHER_RTC_E_INVALID;
-    return ANOTHER_RTC_OK;
+    if (!config || !out || !config->on_event) return TACKY_MEDIA_E_INVALID;
+    if ((config->abi >> 16) != TACKY_MEDIA_ABI_MAJOR || (config->abi & 0xffffu) > TACKY_MEDIA_ABI_MINOR)
+        return TACKY_MEDIA_E_VERSION;
+    if (config->flags & ~(TACKY_MEDIA_FLAG_EVENT_THREAD | TACKY_MEDIA_FLAG_SANITIZE_SDP)) return TACKY_MEDIA_E_INVALID;
+    return TACKY_MEDIA_OK;
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,7 +259,7 @@ int arq_init(arq *q, int event_thread_on, arq_dispatch_fn dispatch, void *owner)
 #ifndef _WIN32
     if (!event_thread_on) {
         int fds[2];
-        if (FAULT(F_PIPE) || pipe(fds) != 0) { destroy_locks(q); return ANOTHER_RTC_E_FAILURE; }
+        if (FAULT(F_PIPE) || pipe(fds) != 0) { destroy_locks(q); return TACKY_MEDIA_E_FAILURE; }
         for (int i = 0; i < 2; i++) {
             fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK);
             fcntl(fds[i], F_SETFD, FD_CLOEXEC);
@@ -271,16 +271,16 @@ int arq_init(arq *q, int event_thread_on, arq_dispatch_fn dispatch, void *owner)
     if (event_thread_on) {
         if (FAULT(F_THREAD) || pthread_create(&q->thread, NULL, event_thread, q) != 0) {
             destroy_locks(q);
-            return ANOTHER_RTC_E_FAILURE;
+            return TACKY_MEDIA_E_FAILURE;
         }
         q->thread_on = 1;
     }
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
 int arq_stop(arq *q)
 {
-    if (arq_on_dispatcher(q) || atomic_load(&q->polling)) return ANOTHER_RTC_E_STATE;
+    if (arq_on_dispatcher(q) || atomic_load(&q->polling)) return TACKY_MEDIA_E_STATE;
     if (q->thread_on) {
         pthread_mutex_lock(&q->lock);
         q->stop = 1;
@@ -288,7 +288,7 @@ int arq_stop(arq *q)
         pthread_mutex_unlock(&q->lock);
         pthread_join(q->thread, NULL);
     }
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }
 
 arq_node *arq_destroy(arq *q)
@@ -323,30 +323,30 @@ int arq_on_dispatcher(arq *q)
 /* Polling                                                              */
 /* ------------------------------------------------------------------ */
 
-int another_rtc_poll(another_rtc_backend *b, int timeout_ms)
+int tacky_media_poll(tacky_media_backend *b, int timeout_ms)
 {
-    if (!b) return ANOTHER_RTC_E_INVALID;
+    if (!b) return TACKY_MEDIA_E_INVALID;
     arq *q = ar_queue(b);
-    if (q->thread_on || arq_on_dispatcher(q)) return ANOTHER_RTC_E_STATE;
-    if (atomic_exchange(&q->polling, 1)) return ANOTHER_RTC_E_STATE;
+    if (q->thread_on || arq_on_dispatcher(q)) return TACKY_MEDIA_E_STATE;
+    if (atomic_exchange(&q->polling, 1)) return TACKY_MEDIA_E_STATE;
     int n = q->dispatch(q->owner, take(q, timeout_ms));
     atomic_store(&q->polling, 0);
     return n;
 }
 
-int another_rtc_poll_fd(another_rtc_backend *b)
+int tacky_media_poll_fd(tacky_media_backend *b)
 {
     return b ? ar_queue(b)->pipe_r : -1;
 }
 
-int another_rtc_wakeup(another_rtc_backend *b)
+int tacky_media_wakeup(tacky_media_backend *b)
 {
-    if (!b) return ANOTHER_RTC_E_INVALID;
+    if (!b) return TACKY_MEDIA_E_INVALID;
     arq *q = ar_queue(b);
     pthread_mutex_lock(&q->lock);
     q->wake = 1;
     wake_fd(q);
     pthread_cond_signal(&q->cond);
     pthread_mutex_unlock(&q->lock);
-    return ANOTHER_RTC_OK;
+    return TACKY_MEDIA_OK;
 }

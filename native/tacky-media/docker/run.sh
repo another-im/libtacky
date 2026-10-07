@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Run a command inside another-rtc's build image, with this checkout -- and
+# Run a command inside tacky-media's build image, with this checkout -- and
 # only this checkout -- mounted at /src.
 #
 #   docker/run.sh <command...>            e.g. docker/run.sh docker/in-image.sh lib test
-#   docker/run.sh make lib test           make in the image (ANOTHER_RTC_IN_CONTAINER=1: no re-delegation)
+#   docker/run.sh make lib test           make in the image (TACKY_MEDIA_IN_CONTAINER=1: no re-delegation)
 #   docker/run.sh bash                    an interactive toolchain shell
 #   docker/run.sh windows docker/in-image.sh win-lib       the Windows cross-build
 #
@@ -11,16 +11,16 @@
 # when it is one of the two: `linux` (the default, docker/linux.Dockerfile:
 # Debian, the native build and the suites) and `windows`
 # (docker/windows.Dockerfile: Rocky with Fedora's MinGW-w64, for the DLLs).
-# Each is built as another-rtc-build:<profile> when the one already in the
+# Each is built as tacky-media-build:<profile> when the one already in the
 # engine's store is not the one its Dockerfile describes (the file's hash
 # rides along as a label, so an unchanged file never rebuilds).
-# ANOTHER_RTC_IMAGE=<tag> runs in another image with the same toolchain
+# TACKY_MEDIA_IMAGE=<tag> runs in another image with the same toolchain
 # instead, and builds nothing.
 #
 # The command runs at /src as the invoking user, so nothing lands root-owned;
 # HOME is /tmp. Nothing outside the checkout is visible inside: a path that
 # reaches `../` fails here rather than quietly working on one machine
-# (ANOTHER_RTC_RUN_ARGS adds `run` flags, split on spaces -- a -v for a LibreSSL
+# (TACKY_MEDIA_RUN_ARGS adds `run` flags, split on spaces -- a -v for a LibreSSL
 # prefix built elsewhere, say). Either podman or docker will do;
 # $CONTAINER_ENGINE picks one outright.
 set -euo pipefail
@@ -36,7 +36,7 @@ fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
-tag=${ANOTHER_RTC_IMAGE:-another-rtc-build:$profile}
+tag=${TACKY_MEDIA_IMAGE:-tacky-media-build:$profile}
 dockerfile=$here/$profile.Dockerfile
 
 # The engine: $CONTAINER_ENGINE (a name or a path; CONTAINER_RUNTIME, the
@@ -59,16 +59,16 @@ esac
 
 # The image: built from its Dockerfile when missing or stale, unless the
 # caller named one.
-if [ -z "${ANOTHER_RTC_IMAGE-}" ]; then
+if [ -z "${TACKY_MEDIA_IMAGE-}" ]; then
     want=$(sha256sum "$dockerfile" | cut -d' ' -f1)
-    have=$("$engine" image inspect -f '{{index .Config.Labels "another-rtc.dockerfile"}}' "$tag" 2>/dev/null || true)
+    have=$("$engine" image inspect -f '{{index .Config.Labels "tacky-media.dockerfile"}}' "$tag" 2>/dev/null || true)
     if [ "$want" != "$have" ]; then
         echo "docker/run.sh: building $tag from $dockerfile" >&2
-        DOCKER_BUILDKIT=1 "$engine" build -t "$tag" --label "another-rtc.dockerfile=$want" \
+        DOCKER_BUILDKIT=1 "$engine" build -t "$tag" --label "tacky-media.dockerfile=$want" \
             -f "$dockerfile" "$here" >&2
     fi
 elif ! "$engine" image inspect "$tag" >/dev/null 2>&1; then
-    echo "docker/run.sh: no image $tag (ANOTHER_RTC_IMAGE) in $engine's store" >&2
+    echo "docker/run.sh: no image $tag (TACKY_MEDIA_IMAGE) in $engine's store" >&2
     exit 1
 fi
 
@@ -89,18 +89,18 @@ elif "$engine" info --format '{{println .SecurityOptions}}' 2>/dev/null | grep -
 fi
 
 run_args=()
-for a in ${ANOTHER_RTC_RUN_ARGS-}; do run_args+=("$a"); done
+for a in ${TACKY_MEDIA_RUN_ARGS-}; do run_args+=("$a"); done
 
 # --init: make as PID 1 ignores the signal it re-raises at itself and spins
 # for ever once interrupted; an init reaps it and the orphans a suite leaves.
 # CCACHE_DIR: both images put ccache in front of the compilers, and under
 # HOME=/tmp in a --rm container its cache would die with every run; _build/
-# is gitignored. ANOTHER_RTC_PROFILE tells docker/in-image.sh which tree to use.
+# is gitignored. TACKY_MEDIA_PROFILE tells docker/in-image.sh which tree to use.
 exec "$engine" run --rm --init "${tty_flags[@]}" \
     "${user_args[@]}" \
     -e HOME=/tmp \
-    -e ANOTHER_RTC_IN_CONTAINER=1 \
-    -e ANOTHER_RTC_PROFILE="$profile" \
+    -e TACKY_MEDIA_IN_CONTAINER=1 \
+    -e TACKY_MEDIA_PROFILE="$profile" \
     -e CCACHE_DIR=/src/_build/.ccache \
     ${run_args[@]+"${run_args[@]}"} \
     -v "$root:/src" -w /src \

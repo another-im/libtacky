@@ -10,11 +10,11 @@
 #                        three-function host ABI; tacky_core.h and
 #                        tacky_ffi.h, the Rust core's C ABI) and, on a
 #                        MEDIA_BACKEND=webrtc build (the default, whose
-#                        `media` builds it), lib/libanother_rtc_webrtc.so,
+#                        `media` builds it), lib/libtackymedia_webrtc.so,
 #                        the media library the archive's binding opens
-#                        beside the executable; an another-rtc build's
+#                        beside the executable; a datachannel build's
 #                        binding (_build/ext/tackymedia, with
-#                        libanother_rtc) is not in it
+#                        libtackymedia) is not in it
 #   tackyd-json-<ver>-linux-x86_64      the daemon, one static executable
 #   libtacky-<ver>-wasm.tar.gz          the backend for the browser, as
 #                        platforms/wasm.mk builds it (dist/wasm): lib/ (Tcl,

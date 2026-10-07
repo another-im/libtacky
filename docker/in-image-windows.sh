@@ -6,9 +6,9 @@
 #      tacky-core staticlib cross-built with MinGW-w64, then the
 #      Makefile's win-lib -> dist/libtacky-win.a (no a/v: Windows is
 #      webrtc-only since 2026-10-05)
-#   2. native/tacky-media's win-webrtc: libanother_rtc_webrtc, the libwebrtc
+#   2. native/tacky-media's win-webrtc: libtackymedia_webrtc, the libwebrtc
 #      implementation of the media header, clang-cl over the MSVC CRT that
-#      xwin lays down -> dist/libanother_rtc_webrtc-win.dll
+#      xwin lays down -> dist/libtackymedia_webrtc-win.dll
 #
 # Every build tree, download and cache goes under _build/windows/ (WIN=...
 # moves it): nothing is shared with a native build in the same checkout or
@@ -54,16 +54,16 @@ fi
 echo "==> the webrtc media library (native/tacky-media win-webrtc)"
 make -C native/tacky-media win-webrtc JOBS="$J" BUILD_DIR="$W/tacky-media" DL_DIR="$W/dl" \
     'WEBRTC_PREBUILT='"$W"'/webrtc/$(WEBRTC_RELEASE)'
-dll=dist/libanother_rtc_webrtc-win.dll
+dll=dist/libtackymedia_webrtc-win.dll
 mkdir -p dist
-cp -f "$W/tacky-media/windows/webrtc/libanother_rtc_webrtc.dll" "$dll"
+cp -f "$W/tacky-media/windows/webrtc/libtackymedia_webrtc.dll" "$dll"
 # What the DLL is: a PE32+ for x86-64 exporting the header's functions,
 # importing no C or C++ runtime DLL (the MSVC runtime is linked statically,
 # /MT, as in webrtc.lib itself; the ucrt, api-ms-win-*, is Windows' own).
 x86_64-w64-mingw32-objdump -f "$dll" | grep -q 'file format pei-x86-64' \
     || { echo "in-image-windows.sh: $dll is not a PE32+ x86-64 DLL" >&2; exit 1; }
-x86_64-w64-mingw32-objdump -p "$dll" | grep -q '\] another_rtc_open$' \
-    || { echo "in-image-windows.sh: $dll does not export another_rtc_open" >&2; exit 1; }
+x86_64-w64-mingw32-objdump -p "$dll" | grep -q '\] tacky_media_open$' \
+    || { echo "in-image-windows.sh: $dll does not export tacky_media_open" >&2; exit 1; }
 ! x86_64-w64-mingw32-objdump -p "$dll" | grep -iq 'DLL Name: \(msvcp\|vcruntime\|libstdc++\|libgcc\|libwinpthread\)' \
     || { echo "in-image-windows.sh: $dll imports a C or C++ runtime DLL; it is meant to carry its own" >&2; exit 1; }
 
