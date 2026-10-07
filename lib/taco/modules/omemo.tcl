@@ -4737,6 +4737,19 @@ snit::type taco_omemo {
         return $Device
     }
 
+    # Our device id once a device list of ours on the server names it, as
+    # this connection has read or published it; 0 before. A device a peer
+    # is told about (a call's JMI <device/>) must be one the peer can find:
+    # a fresh identity exists some round trips before its list goes out
+    # (the bundle first, ListHeld), and a peer that fetched the list in
+    # between reads no device and cannot seal anything for us.
+    method listed_device_id {} {
+        if {$Keys eq "" || ![llength [$self ListedProfiles $accountJid $Device]]} {
+            return 0
+        }
+        return $Device
+    }
+
     tackymethod account_jid {args} { return $accountJid }
 
     # device_list -jid $peerJid -> the peer's devices under either profile,

@@ -291,6 +291,27 @@ test calls-omemo-nothing-announced-before-ready {no identity yet, no device in t
         xsearch [calls_last_written] propose device -ns $::test::callsomemo::NS -get @id
     } -result {}
 
+test calls-omemo-nothing-announced-before-the-list-is-out {an identity whose device list has not gone out yet is not announced, and is once it has} \
+    {*}$::test::callsomemo::env -body {
+        # The server sits on the list publish: the identity exists, its
+        # bundle is out, and a peer fetching our list would find no device,
+        # so it could seal nothing for one (the integration rig's
+        # "no devices on romeo's device lists", 2026-10-07).
+        set node [::taco::omemo::devicesNode legacy]
+        srv hold $node
+        ::test::callsomemo::up
+        set before [list [expr {[c omemo device_id] != 0}] \
+            [srv item $::test::callsomemo::JBARE $node current]]
+        c.calls start -to $::test::callsomemo::ROMEO
+        lappend before [xsearch [calls_last_written] propose device \
+            -ns $::test::callsomemo::NS -get @id]
+        srv unhold $node
+        ::test::callsomemo::settle
+        c.calls start -to $::test::callsomemo::ROMEO
+        list {*}$before [expr {[xsearch [calls_last_written] propose device \
+            -ns $::test::callsomemo::NS -get @id] == [c omemo device_id]}]
+    } -result {1 {} {} 1}
+
 test calls-omemo-nothing-announced-when-off {OMEMO switched off for the chat announces nothing} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up

@@ -1141,11 +1141,13 @@ snit::type taco_calls {
     # =========================================================================
 
     # Our device id for a JMI message to $peer, or "" when there is nothing
-    # to announce: no ratchet, no identity yet, or OMEMO switched off for
-    # this chat.
+    # to announce: no ratchet, no identity yet, an identity not on our
+    # published device list yet, or OMEMO switched off for this chat. An
+    # announced device obliges the peer to seal for it (WantsOmemo), and
+    # one the peer's fetch of our list does not name fails its call closed.
     method OwnOmemoDevice {peer} {
         if {![$client omemo usable [jid bare $peer]]} { return "" }
-        set dev [$client omemo device_id]
+        set dev [$client omemo listed_device_id]
         return [expr {$dev == 0 ? "" : $dev}]
     }
 
