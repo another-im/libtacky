@@ -163,14 +163,21 @@ all in `lib/taco/modules/message.tcl`, and their tests are in
 
 ## Decisions and direction
 
-**The shape (2026-10-05 to 10-07).** `native/` holds the libraries and knows
-no Tcl, not even in comments (`make check-native-neutral` enforces it).
-Each native part has one binding directory under `ext/` with its C glue
-and Tcl side by side; `lib/` is the Tcl packages; `embed/` is the C a host
+**The shape (2026-10-05 to 10-07).** The Rust crates and C libraries sit at
+the repository's root, one directory per part (`tacky-core`, `tacky-crypto`,
+`tacky-keyring`, `tacky-media`, `tacky-omemo`), each its own standalone
+crate with its own `Cargo.toml` and `Cargo.lock` and no workspace tying them
+together, building into one shared target tree; none of them knows Tcl, not
+even in comments (`make check-native-neutral` enforces it, today's
+reorganisation included: a `tacky-*/` directory may not include `tcl.h` or
+`tk.h`, name a `Tcl_` or `Tk_` identifier, or point into `ext/` or `lib/`).
+Each native part has one binding directory under `ext/` with its C glue and
+Tcl side by side; `lib/` is the Tcl packages; `embed/` is the C a host
 links. The long-term rule: C is only glue between Tcl and Rust. The
 superproject that once held clients and libraries is gone; separable parts
-become their own repositories. Candidates to split out once their ABIs
-settle: `native/tacky-crypto` and `native/tacky-ratchet`.
+become their own repositories. Build outputs land only under `_build/` and
+`dist/`. Candidates to split out once their ABIs settle: `tacky-crypto` and
+`tacky-omemo`.
 
 **libtacky does not know its hosts (2026-10-07).** No code, check or
 generator here names a client application. The schema has no per-method

@@ -492,7 +492,10 @@ The build never writes into it: `make` hard-links it into
 
 One patch is left, and it is LibreSSL's, not libdatachannel's:
 `patches/libressl-dtls-no-query-mtu.patch`, applied when tacky-media builds
-LibreSSL itself (`make libressl` and `win-libressl`). LibreSSL 4.3.2's
+LibreSSL itself (`make libressl` and `win-libressl`) and, from the same
+file, when libtacky's `deps.mk` builds its own LibreSSL
+(`$(LIBRESSL_PATCHES)`, a glob of `tacky-media/patches/libressl-*.patch`):
+one copy of the patch, two builds. LibreSSL 4.3.2's
 `dtls1_check_timeout_num` cuts the DTLS MTU to the BIO's fallback (0 under
 libdatachannel) after two unanswered retransmissions even when the caller
 set `SSL_OP_NO_QUERY_MTU` and its own MTU, so the third retransmission of a

@@ -50,7 +50,7 @@ Alone, in the build image:
 
 ```sh
 docker/run.sh bash -c 'cd /src/tacky-crypto && \
-    CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target-crypto \
+    CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target \
     cargo test --offline'
 ```
 

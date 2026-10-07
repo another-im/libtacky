@@ -27,10 +27,10 @@ tests/servers/with_prosody.sh \
 ```
 
 Those two suites live in `tests/taco_integration/`; `with_ejabberd.sh` in
-place of `with_prosody.sh` runs them against ejabberd. The workspace's `make
--f build.mk test-tacky-prosody` / `test-tacky-ejabberd` run the whole
-integration set this way, bot included; they are opt-in and never part of
-`make test`.
+place of `with_prosody.sh` runs them against ejabberd. `make
+test-tacky-prosody` / `test-tacky-ejabberd`, from the repository root, run
+the whole integration set this way, bot included; they are opt-in and
+never part of `make test`.
 
 `with_bot_logs.sh` in place of `with_bot.sh` dumps the bot's log after
 the command finishes; `DUMP_BOT_LOGS=1` does the same from `with_bot.sh`'s

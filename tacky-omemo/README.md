@@ -70,7 +70,7 @@ image:
 
 ```sh
 docker/run.sh sh -c 'cd /src/tacky-omemo && \
-    CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target-ratchet \
+    CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target \
     cargo test --offline --locked --features oracle'
 ```
 

@@ -20,8 +20,9 @@ commands and error codes are unchanged.
 tackykeyring.so (RUNPATH `$ORIGIN/../tackykeyring`), and a `pkgIndex.tcl`
 that names the three packages, each loaded as `Tackycore`. In
 `libtacky.a` it is one static library, `libtackycore.a` of four objects,
-registered by `embed/tacky.c` and reached through `lib/tackycore`'s
-zipfs-only index. The browser build (`platforms/wasm.mk`) compiles
+registered by `embed/tacky.c` directly (`embed/extensions.h`'s
+`TACKY_EXTENSIONS` list), so `package require` finds it already provided
+with no index at all. The browser build (`platforms/wasm.mk`) compiles
 `tackycore.c`, `tackyxml.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
 means only "no `tackytls`": the browser's core has no sans-io TLS object
 (the page's WebSocket does the TLS), so `tackytls.c` is left out, while
@@ -32,7 +33,7 @@ Rust session's frame commands, over the same delivery; the Tcl session
 (`lib/taco/session/`) took their place.
 
 `make test-tackycore` runs the three suites under `tests/`, each followed
-by its fault suite under `../common/tests/fault_shim.c` (what no input makes
+by its fault suite under `tests/c/fault_shim.c` (what no input makes
 the FFI say), then Tacky's `tests/tcl/test_session.tcl`. Each suite is a
 plain script that takes the extension's directory:
 

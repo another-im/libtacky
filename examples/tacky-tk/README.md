@@ -14,7 +14,7 @@ handbook, `make handbook`).
 ## Running it
 
 From a checkout of libtacky whose `make` has been done (README.md,
-"From this clone"), so `_build/ext/` holds the extensions a machine's own
+"How to use it"), so `_build/ext/` holds the extensions a machine's own
 Tcl 9 loads:
 
 ```sh
