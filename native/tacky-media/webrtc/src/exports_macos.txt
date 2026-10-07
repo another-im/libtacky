@@ -1,5 +1,0 @@
-# ld64 takes a list of symbols where the ELF linker takes a version
-# script. One line, one C symbol with its leading underscore: the extension
-# entry point Tcl looks up after `load`. Everything else is hidden by
-# -fvisibility=hidden and dropped by -dead_strip.
-_Tackymediawebrtc_Init
