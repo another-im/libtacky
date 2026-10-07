@@ -82,7 +82,7 @@ test adhoc-stage-with-inline-image {a BOB image the form points at is decoded un
     -body {
         set ::stage ""
         set png [binary encode base64 "\x89PNG-not-really"]
-        set cid [bob_cid "\x89PNG-not-really"]
+        set cid [::tacky::bob::cid "\x89PNG-not-really"]
         c.conn clear
         c adhoc execute -jid $gw -node register -sessionid gw1 -action next -command {apply {{s} { set ::stage $s }}}
         set iq [lindex [c.conn get_written] end]
@@ -225,7 +225,7 @@ test adhoc-bob-data-beside-the-command {a <data/> that is the command's sibling 
     -body {
         set ::stage ""
         set png [binary encode base64 "PNG-BYTES"]
-        set cid [bob_cid PNG-BYTES]
+        set cid [::tacky::bob::cid PNG-BYTES]
         c.conn clear
         c adhoc execute -jid $gw -node register -sessionid gw1 -action next -command {apply {{s} { set ::stage $s }}}
         set iq [lindex [c.conn get_written] end]
@@ -249,7 +249,7 @@ test adhoc-bob-data-not-its-cid-is-refused {a <data/> whose bytes do not hash to
     -body {
         set ::stage ""
         set png [binary encode base64 "PNG-BYTES"]
-        set cid [bob_cid "OTHER-BYTES"]
+        set cid [::tacky::bob::cid "OTHER-BYTES"]
         c.conn clear
         c adhoc execute -jid $gw -node register -sessionid gw1 -action next -command {apply {{s} { set ::stage $s }}}
         set iq [lindex [c.conn get_written] end]

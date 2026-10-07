@@ -834,3 +834,37 @@ test adhoc-an-open-fresh-ticket-counts-against-the-session-limits {a fresh run d
     set e4 [got]
     list [condition $e2] [condition $e4] [llength $::calls] [dict get [tacky::xmpp::component status $::H] sessions]
 } -result {{wait resource-constraint} {wait resource-constraint} 2 0}
+
+# -- STAGE data: the bob part's blobs inline after the form ----------------------------
+
+test adhoc-stage-data-puts-the-served-blobs-after-the-form {a STAGE with data {CID ..} (cids `bob H put` serves) carries one <data xmlns='urn:xmpp:bob'/> per cid inside <command/>, after the form, with the type and max-age the blob was put with; a cancel's reply carries none} {*}$common -body {
+    up
+    reset
+    set cid [tacky::xmpp::component bob $::H put image/png QR-BYTES -max-age 30]
+    tacky::xmpp::component adhoc $::H command qr -name QR -command scriptedCmd
+    pushStage [dict create status executing actions {next} data [list $cid] \
+        form {type form fields {{var qr type fixed value {scan me}}}}]
+    peer send-xml [commandXml qd1 qr -action execute]
+    set r [got]
+    set cmd [xsearch $r command -ns $::NS_COMMANDS -get node]
+    set d [xsearch $cmd data -ns urn:xmpp:bob -get node]
+    set sid [attr $cmd sessionid]
+    pushStage [dict create status canceled data [list $cid]]
+    peer send-xml [commandXml qd2 qr -sessionid $sid -action cancel]
+    set c [got]
+    list [lmap k [dict get $cmd children] {dict get $k tag}] [expr {[attr $d cid] eq $cid}] [attr $d type] \
+        [attr $d max-age] [binary decode base64 [dict get $d body]] \
+        [xsearch $c command -get @status] [llength [xsearch $c command data]]
+} -result {{actions x data} 1 image/png 30 QR-BYTES canceled 0}
+
+test adhoc-stage-data-naming-an-unserved-cid-is-internal-server-error {a STAGE whose data names a cid the bob part does not serve is the host's bug: internal-server-error, the reason in a log error event, and no session opens} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command qr -name QR -command scriptedCmd
+    pushStage {status executing actions {next} data {sha1+0000000000000000000000000000000000000000@bob.xmpp.org}}
+    peer send-xml [commandXml qe1 qr -action execute]
+    set e [got]
+    settle 50
+    list [condition $e] [llength [lsearch -all -glob [logs error] "*does not serve*"]] \
+        [dict get [tacky::xmpp::component status $::H] sessions]
+} -result {{cancel internal-server-error} 1 0}
