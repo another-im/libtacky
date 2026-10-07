@@ -2,7 +2,7 @@
 # the XMPP session without taco.
 #
 # Until 2026-10-07 taco.tcl sourced this directory by a glob, before taco's
-# own modules; a component host (lib/component) has no taco
+# own modules; a component host (lib/xmpp/component) has no taco
 # to do that sourcing for it. This file is the package's own entry point:
 # `package require tacky::session` (lib/taco/pkgIndex.tcl's second line,
 # pointing in here, since Tcl's pkgUnknown scans only one directory level

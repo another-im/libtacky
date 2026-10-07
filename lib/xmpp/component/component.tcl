@@ -1,0 +1,829 @@
+# component.tcl - `tacky::xmpp::component`, an XEP-0114 component host over one
+# `tacky::session` (README.md beside this file is the contract).
+#
+# The session does the dial, the SHA-1 handshake, the namespace swap,
+# reconnects and the keepalive (-mode component, -ping-to the server). This
+# file is what a component adds: the handle and its events, `send` with the
+# default `from` and the no-spoofing rule, the iq router (requests and their
+# answers matched on (from, id) with timeouts, handlers by type and payload
+# namespace, service-unavailable for the rest, the error rule for handlers
+# that fail or throw), the addressing check on every inbound request, the
+# refusals that stop the redials (a wrong secret), and the timers of every
+# file of the package, so that destroy leaves none behind.
+#
+# Events and request callbacks are queued and delivered from the event loop,
+# never from inside the call that caused them, as the session's are.
+
+package require tacky::session
+package require xmpp
+package require tackycrypto
+
+namespace eval ::tacky::xmpp::component {
+    variable N 0
+    variable State
+    array set State {}
+    variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+    # RFC 6120 8.3.3: every defined stanza error condition and the type its
+    # section gives it, the default of `error` and `fail`.
+    variable Conditions {
+        bad-request modify          conflict cancel
+        feature-not-implemented cancel forbidden auth
+        gone cancel                 internal-server-error cancel
+        item-not-found cancel       jid-malformed modify
+        not-acceptable modify       not-allowed cancel
+        not-authorized auth         policy-violation modify
+        recipient-unavailable wait  redirect modify
+        registration-required auth  remote-server-not-found cancel
+        remote-server-timeout wait  resource-constraint wait
+        service-unavailable cancel  subscription-required auth
+        undefined-condition cancel  unexpected-request wait
+    }
+    variable ErrorTypes {auth cancel continue modify wait}
+    # The stream errors that refuse the component while its stream is not
+    # ready (the handshake): no redial fixes them.
+    variable FATAL {not-authorized host-unknown conflict}
+    # Options new takes for itself, with their defaults; the session's
+    # timing options are passed through as they are.
+    variable Defaults {
+        -domain "" -secret "" -host "" -port 5347 -command "" -server "" -name ""
+        -reconnect 1 -request-timeout 30000 -session-timeout 600000 -max-sessions 1000
+    }
+    variable PASSED {-connect-timeout -backoff -ping-interval -ack-timeout}
+}
+
+namespace eval ::tacky::xmpp::component::component {
+    namespace path ::tacky::xmpp::component
+}
+namespace eval ::tacky::xmpp::component::api {
+    namespace path ::tacky::xmpp::component
+}
+
+# -- state -----------------------------------------------------------------------
+
+proc ::tacky::xmpp::component::Get {H key {default ""}} {
+    variable State
+    if {[dict exists $State($H) $key]} { return [dict get $State($H) $key] }
+    return $default
+}
+
+proc ::tacky::xmpp::component::Set {H key value} {
+    variable State
+    dict set State($H) $key $value
+}
+
+proc ::tacky::xmpp::component::Dget {H key sub {default ""}} {
+    variable State
+    if {[dict exists $State($H) $key $sub]} { return [dict get $State($H) $key $sub] }
+    return $default
+}
+
+proc ::tacky::xmpp::component::Dset {H key sub value} {
+    variable State
+    dict set State($H) $key $sub $value
+}
+
+proc ::tacky::xmpp::component::Dunset {H key sub} {
+    variable State
+    if {[dict exists $State($H) $key $sub]} { dict unset State($H) $key $sub }
+}
+
+proc ::tacky::xmpp::component::Exists {H} {
+    variable State
+    return [info exists State($H)]
+}
+
+proc ::tacky::xmpp::component::Check {H} {
+    variable State
+    if {![info exists State($H)]} {
+        return -code error -level 2 -errorcode {TACKY COMPONENT HANDLE} "no such component: $H"
+    }
+}
+
+proc ::tacky::xmpp::component::Arg {msg} {
+    return -code error -level 2 -errorcode {TACKY COMPONENT ARG} $msg
+}
+
+# -- the public commands -----------------------------------------------------------
+
+proc ::tacky::xmpp::component::api::New {args} {
+    variable ::tacky::xmpp::component::N
+    variable ::tacky::xmpp::component::Defaults
+    variable ::tacky::xmpp::component::PASSED
+    if {[llength $args] % 2} {
+        Arg "wrong # args: should be \"tacky::xmpp::component new -domain D -secret S -host HOST -command CB ?-option value ...?\""
+    }
+    set o $Defaults
+    set passed {}
+    foreach {k v} $args {
+        if {$k in $PASSED} {
+            lappend passed $k $v
+        } elseif {[dict exists $Defaults $k]} {
+            dict set o $k $v
+        } else {
+            Arg "unknown option $k"
+        }
+    }
+    foreach k {-domain -secret -host -command} {
+        if {[dict get $o $k] eq ""} { Arg "$k is required" }
+    }
+    set domain [dict get $o -domain]
+    if {![component::IsDomain $domain]} {
+        Arg "-domain must be a domain (no local part, resource or query): \"$domain\""
+    }
+    set server [dict get $o -server]
+    if {$server eq ""} {
+        set dot [string first . $domain]
+        if {$dot < 0} { Arg "-server is required when -domain has no parent" }
+        set server [string range $domain [expr {$dot + 1}] end]
+    }
+    if {![component::IsDomain $server]} {
+        Arg "-server must be a domain: \"$server\""
+    }
+    set reconnect [dict get $o -reconnect]
+    if {![string is boolean -strict $reconnect]} { Arg "-reconnect: expected boolean value but got \"$reconnect\"" }
+    set reconnect [expr {$reconnect ? 1 : 0}]
+    foreach k {-request-timeout -session-timeout -max-sessions} {
+        set v [dict get $o $k]
+        if {![string is entier -strict $v]} { Arg "$k: expected integer but got \"$v\"" }
+        if {$v < 1} { Arg "$k must be >= 1" }
+    }
+    set S [tacky::session::open -command [list ::tacky::xmpp::component::component::OnSession tackycomponent[expr {$N + 1}]]]
+    if {[catch {
+        tacky::session::configure $S -mode component -domain $domain \
+            -password [dict get $o -secret] -host [dict get $o -host] -port [dict get $o -port] \
+            -username {} -resource {} -autoreconnect $reconnect -ping-to $server {*}$passed
+    } err opts]} {
+        tacky::session::destroy $S
+        return -options [dict replace $opts -level 1] $err
+    }
+    set H tackycomponent[incr N]
+    set ::tacky::xmpp::component::State($H) [dict create \
+        cmd [dict get $o -command] session $S domain $domain server $server \
+        opts [dict create name [dict get $o -name] reconnect $reconnect \
+            request_timeout [dict get $o -request-timeout] \
+            session_timeout [dict get $o -session-timeout] \
+            max_sessions [dict get $o -max-sessions]] \
+        state disconnected ready 0 ever_ready 0 fatal 0 \
+        pending {} routes {} handlers {} timers {} tseq 0 \
+        events {} deliver "" current {}]
+    return $H
+}
+
+proc ::tacky::xmpp::component::api::Connect {H} {
+    Check $H
+    if {[Get $H state] in {connecting connected}} return
+    Set $H fatal 0
+    Set $H ever_ready 0
+    tacky::session::connect [Get $H session]
+    return
+}
+
+proc ::tacky::xmpp::component::api::Close {H} {
+    Check $H
+    set was [Get $H state]
+    tacky::session::close [Get $H session]
+    Set $H ready 0
+    component::FailPending $H "closed by the host"
+    if {$was ne "disconnected"} {
+        component::Emit $H [dict create type disconnected reason "closed by the host" condition ""]
+    }
+    return
+}
+
+proc ::tacky::xmpp::component::api::Destroy {H} {
+    variable ::tacky::xmpp::component::State
+    Check $H
+    foreach f {disco adhoc} {
+        if {[info commands ::tacky::xmpp::component::${f}::Destroy] ne ""} {
+            catch {::tacky::xmpp::component::${f}::Destroy $H}
+        }
+    }
+    catch {tacky::session::destroy [Get $H session]}
+    dict for {tid t} [Get $H timers] { after cancel [lindex $t 0] }
+    set d [Get $H deliver]
+    if {$d ne ""} { after cancel $d }
+    unset State($H)
+    return
+}
+
+proc ::tacky::xmpp::component::api::Status {H} {
+    Check $H
+    set st [tacky::session::status [Get $H session]]
+    set sessions 0
+    if {[info commands ::tacky::xmpp::component::adhoc::Count] ne ""} {
+        catch {set sessions [::tacky::xmpp::component::adhoc::Count $H]}
+    }
+    return [dict create \
+        state [Get $H state] \
+        connected [dict get $st connected] \
+        ready [Get $H ready] \
+        domain [Get $H domain] \
+        server [Get $H server] \
+        attempt [dict get $st attempt] \
+        retry_in_ms [dict get $st retry_in_ms] \
+        last_error [dict get $st last_error] \
+        link [dict get $st link] \
+        pending [dict get $st pending] \
+        requests [dict size [Get $H pending]] \
+        sessions $sessions]
+}
+
+proc ::tacky::xmpp::component::api::Send {H node} {
+    Check $H
+    component::Send $H $node
+    return
+}
+
+proc ::tacky::xmpp::component::api::Request {H node args} {
+    Check $H
+    if {[llength $args] % 2} { Arg "wrong # args: should be \"request H NODE -command CB ?-timeout MS?\"" }
+    set cb ""
+    set ms [component::Opt $H request_timeout]
+    foreach {k v} $args {
+        switch -- $k {
+            -command { set cb $v }
+            -timeout {
+                if {![string is entier -strict $v] || $v < 1} { Arg "-timeout: expected a positive integer but got \"$v\"" }
+                set ms $v
+            }
+            default { Arg "unknown option $k" }
+        }
+    }
+    if {$cb eq ""} { Arg "-command is required" }
+    component::CheckNode $node
+    if {[dict get $node tag] ne "iq"} { Arg "request: NODE must be an iq" }
+    set type [component::Attr $node type]
+    if {$type ni {get set}} { Arg "request: an iq of type get or set, not \"$type\"" }
+    set to [component::Attr $node to]
+    if {$to eq ""} { Arg "a stanza without `to` is refused (the servers answer it with an error)" }
+    if {![jid valid $to] || [catch {jid compared $to} want]} { Arg "request: `to` is not a JID: \"$to\"" }
+    set id [component::Attr $node id]
+    if {$id eq ""} {
+        set id [binary encode hex [tackycrypto::random 16]]
+        dict set node attrs id $id
+    }
+    if {[dict exists [Get $H pending] $id]} { Arg "request: id \"$id\" is already pending" }
+    component::Send $H $node
+    set server [expr {$want eq [jid compared [Get $H server]]}]
+    set timer [component::After $H $ms [list ::tacky::xmpp::component::component::Timeout $H $id $ms]]
+    Dset $H pending $id [dict create to $want server $server cmd $cb timer $timer]
+    return $id
+}
+
+proc ::tacky::xmpp::component::api::Reply {H request {payload ""}} {
+    Check $H
+    component::Reply $H $request $payload
+    return
+}
+
+proc ::tacky::xmpp::component::api::Error {H request condition args} {
+    Check $H
+    component::Error $H $request $condition {*}$args
+    return
+}
+
+proc ::tacky::xmpp::component::api::Handle {H kind args} {
+    Check $H
+    switch -- $kind {
+        iq {
+            if {[llength $args] != 3} { Arg "wrong # args: should be \"handle H iq get|set NS CMD\"" }
+            component::Route $H iq {*}$args
+        }
+        message - presence {
+            if {[llength $args] != 1} { Arg "wrong # args: should be \"handle H $kind CMD\"" }
+            set cmd [lindex $args 0]
+            if {$cmd eq ""} {
+                Dunset $H handlers $kind
+            } else {
+                Dset $H handlers $kind $cmd
+            }
+        }
+        default { Arg "handle: expected iq, message or presence, got \"$kind\"" }
+    }
+    return
+}
+
+proc ::tacky::xmpp::component::api::Unhandle {H kind args} {
+    Check $H
+    switch -- $kind {
+        iq {
+            if {[llength $args] != 2} { Arg "wrong # args: should be \"unhandle H iq get|set NS\"" }
+            component::Unroute $H iq {*}$args
+        }
+        message - presence {
+            if {[llength $args]} { Arg "wrong # args: should be \"unhandle H $kind\"" }
+            Dunset $H handlers $kind
+        }
+        default { Arg "unhandle: expected iq, message or presence, got \"$kind\"" }
+    }
+    return
+}
+
+proc ::tacky::xmpp::component::api::Fail {condition args} {
+    tailcall ::tacky::xmpp::component::component::Fail $condition {*}$args
+}
+
+proc ::tacky::xmpp::component::api::Disco {H args} {
+    Check $H
+    tailcall ::tacky::xmpp::component::disco::Cmd $H {*}$args
+}
+
+proc ::tacky::xmpp::component::api::Adhoc {H args} {
+    Check $H
+    tailcall ::tacky::xmpp::component::adhoc::Cmd $H {*}$args
+}
+
+# -- the cross-file calls (README: Calls across files) ------------------------------
+
+proc ::tacky::xmpp::component::component::Domain {H} { return [Get $H domain] }
+proc ::tacky::xmpp::component::component::Server {H} { return [Get $H server] }
+proc ::tacky::xmpp::component::component::Opt {H key} { return [dict get [Get $H opts] $key] }
+
+# The prepared bare JID, "" for nothing or something that is not a JID.
+proc ::tacky::xmpp::component::component::Bare {j} {
+    if {$j eq "" || ![jid valid $j]} { return "" }
+    if {[catch {jid compared [jid bare $j]} bare]} { return "" }
+    return $bare
+}
+
+proc ::tacky::xmpp::component::component::Log {H level text} {
+    Emit $H [dict create type log level $level text $text]
+}
+
+proc ::tacky::xmpp::component::component::Route {H kind type ns cmd} {
+    if {$kind ne "iq"} { Arg "handle: only iq is routed by namespace" }
+    if {$type ni {get set}} { Arg "handle: iq type must be get or set, got \"$type\"" }
+    if {$ns eq ""} { Arg "handle: a namespace is required" }
+    if {[catch {llength $cmd} n] || $n == 0} { Arg "handle: a command prefix is required" }
+    Dset $H routes [list iq $type $ns] $cmd
+}
+
+proc ::tacky::xmpp::component::component::Unroute {H kind type ns} {
+    Dunset $H routes [list $kind $type $ns]
+}
+
+# One timer, owned by the handle: destroy cancels whatever is left.
+proc ::tacky::xmpp::component::component::After {H ms cmd} {
+    set n [dict get [dict incr ::tacky::xmpp::component::State($H) tseq] tseq]
+    set tid $H.t$n
+    set aid [after $ms [list ::tacky::xmpp::component::component::Fire $H $tid]]
+    Dset $H timers $tid [list $aid $cmd]
+    return $tid
+}
+
+proc ::tacky::xmpp::component::component::Cancel {H tid} {
+    if {![Exists $H]} return
+    set t [Dget $H timers $tid]
+    if {$t eq ""} return
+    after cancel [lindex $t 0]
+    Dunset $H timers $tid
+}
+
+proc ::tacky::xmpp::component::component::Fire {H tid} {
+    if {![Exists $H]} return
+    set t [Dget $H timers $tid]
+    if {$t eq ""} return
+    Dunset $H timers $tid
+    if {[catch {{*}[lindex $t 1]} msg]} {
+        if {[Exists $H]} { Log $H error "a timer of the component failed: $msg" }
+    }
+}
+
+# -- events ------------------------------------------------------------------------
+
+proc ::tacky::xmpp::component::component::Emit {H ev} {
+    Queue $H [list ev $ev]
+}
+
+# A request's callback, delivered in order with the events.
+proc ::tacky::xmpp::component::component::Call {H cmd result} {
+    Queue $H [list call $cmd $result]
+}
+
+proc ::tacky::xmpp::component::component::Queue {H item} {
+    dict lappend ::tacky::xmpp::component::State($H) events $item
+    if {[Get $H deliver] eq ""} {
+        Set $H deliver [after 0 [list ::tacky::xmpp::component::component::Deliver $H]]
+    }
+}
+
+proc ::tacky::xmpp::component::component::Deliver {H} {
+    if {![Exists $H]} return
+    Set $H deliver ""
+    while {[Exists $H]} {
+        set q [Get $H events]
+        if {![llength $q]} return
+        Set $H events [lrange $q 1 end]
+        lassign [lindex $q 0] kind a b
+        if {$kind eq "ev"} {
+            set code [catch {{*}[Get $H cmd] $H $a} msg opts]
+        } else {
+            set code [catch {{*}$a $b} msg opts]
+        }
+        if {$code == 1} { Bgerror $msg $opts }
+    }
+}
+
+proc ::tacky::xmpp::component::component::Bgerror {msg opts} {
+    catch {{*}[interp bgerror {}] $msg $opts}
+}
+
+# -- the session's events ------------------------------------------------------------
+
+proc ::tacky::xmpp::component::component::OnSession {H S ev} {
+    if {![Exists $H] || [Get $H session] ne $S} return
+    switch -- [dict get $ev type] {
+        state {
+            set word [dict get $ev state]
+            switch -- $word {
+                connecting - authenticating - binding { set word connecting }
+                connected {}
+                waiting - offline { set word waiting }
+                default { set word disconnected }
+            }
+            if {$word ne [Get $H state]} {
+                Set $H state $word
+                Emit $H [dict create type state state $word]
+            }
+        }
+        ready {
+            Set $H ready 1
+            Set $H ever_ready 1
+            Set $H fatal 0
+            Emit $H [dict create type ready domain [Get $H domain]]
+        }
+        stanza { Inbound $H [dict get $ev node] }
+        conn_error - disconnected - auth_error { Ended $H $ev }
+        log {
+            set level [dict get $ev level]
+            switch -- $level {
+                error - info - debug {}
+                warn - warning { set level warn }
+                default { set level debug }
+            }
+            Emit $H [dict create type log level $level text [dict get $ev text]]
+        }
+    }
+}
+
+# The stream ended: a refusal of the component stops here, anything else is
+# the session's to retry (or not, under -reconnect 0).
+proc ::tacky::xmpp::component::component::Ended {H ev} {
+    variable ::tacky::xmpp::component::FATAL
+    set kind [dict get $ev type]
+    set reason [dict get $ev reason]
+    set cond [dict get $ev condition]
+    set wasReady [Get $H ready]
+    Set $H ready 0
+    if {[Get $H fatal]} return
+    set fatal [expr {$kind eq "auth_error"
+        || (!$wasReady && $cond in $FATAL)
+        || ($cond eq "improper-addressing" && ![Get $H ever_ready])}]
+    FailPending $H $reason
+    if {$fatal} {
+        Set $H fatal 1
+        catch {tacky::session::close [Get $H session]}
+        Emit $H [dict create type error reason $reason condition $cond retry_in_ms "" fatal 1]
+        Emit $H [dict create type disconnected reason $reason condition $cond]
+        return
+    }
+    if {$kind eq "conn_error"} {
+        Emit $H [dict create type error reason $reason condition $cond \
+            retry_in_ms [dict get $ev retry_in_ms] fatal 0]
+    } else {
+        Emit $H [dict create type disconnected reason $reason condition $cond]
+    }
+}
+
+# Every request waiting for an answer is answered `disconnected`.
+proc ::tacky::xmpp::component::component::FailPending {H reason} {
+    set pending [Get $H pending]
+    Set $H pending {}
+    dict for {id p} $pending {
+        Cancel $H [dict get $p timer]
+        Call $H [dict get $p cmd] [dict create ok 0 condition disconnected type cancel \
+            text $reason node ""]
+    }
+}
+
+proc ::tacky::xmpp::component::component::Timeout {H id ms} {
+    set p [Dget $H pending $id]
+    if {$p eq ""} return
+    Dunset $H pending $id
+    Call $H [dict get $p cmd] [dict create ok 0 condition timeout type wait \
+        text "no answer in $ms ms" node ""]
+}
+
+# -- inbound -------------------------------------------------------------------------
+
+proc ::tacky::xmpp::component::component::Attr {node name} {
+    if {[dict exists $node attrs $name]} { return [dict get $node attrs $name] }
+    return ""
+}
+
+proc ::tacky::xmpp::component::component::Inbound {H node} {
+    set tag [dict get $node tag]
+    switch -- $tag {
+        iq {
+            set type [Attr $node type]
+            switch -- $type {
+                get - set { Incoming $H $node $type }
+                result - error { Answer $H $node $type }
+                default {
+                    Log $H debug "an iq with type \"$type\" from \"[Attr $node from]\" was dropped"
+                }
+            }
+        }
+        message - presence {
+            set cmd [Dget $H handlers $tag]
+            if {$cmd eq ""} {
+                Emit $H [dict create type $tag node $node]
+                return
+            }
+            if {[catch {{*}$cmd $H $node} msg]} {
+                if {[Exists $H]} { Log $H error "the $tag handler failed: $msg" }
+            }
+        }
+        default {
+            Log $H debug "a <$tag/> from the server was dropped"
+        }
+    }
+}
+
+# Whether TO is D, or local@D, with or without a resource.
+proc ::tacky::xmpp::component::component::Addressed {H to} {
+    if {$to eq "" || ![jid valid $to] || [jid query $to] ne ""} { return 0 }
+    if {[catch {jid compared [jid domain $to]} dom]} { return 0 }
+    return [expr {$dom eq [jid compared [Get $H domain]]}]
+}
+
+# An iq get or set: the addressing check, then the handler table.
+proc ::tacky::xmpp::component::component::Incoming {H node type} {
+    set to [Attr $node to]
+    set from [Attr $node from]
+    if {![Addressed $H $to]} {
+        Log $H warn "an iq $type from \"$from\" to \"$to\" is not addressed to\
+            [Get $H domain]: answered bad-request"
+        Error $H $node bad-request
+        return
+    }
+    set kids [dict get $node children]
+    if {[llength $kids] != 1} {
+        Error $H $node bad-request
+        return
+    }
+    set ns [dict get [lindex $kids 0] ns]
+    set cmd [Dget $H routes [list iq $type $ns]]
+    if {$cmd eq ""} {
+        Error $H $node service-unavailable
+        return
+    }
+    set saved [Get $H current]
+    Set $H current [dict create key [list $from [Attr $node id]] answered 0]
+    set code [catch {{*}$cmd $H $node} msg opts]
+    if {![Exists $H]} return
+    set answered [Dget $H current answered 0]
+    Set $H current $saved
+    if {$code != 1} return
+    set ec [dict get $opts -errorcode]
+    if {[lrange $ec 0 2] eq {TACKY COMPONENT FAIL}} {
+        if {$answered} return
+        lassign [lrange $ec 3 end] cond etype text app
+        if {[catch {Error $H $node $cond -type $etype -text $text -app $app} err]} {
+            Log $H error "the handler for iq $type $ns failed with an unusable condition: $err"
+            Error $H $node internal-server-error
+        }
+        return
+    }
+    Log $H error "the handler for iq $type $ns failed: $msg"
+    if {!$answered} { Error $H $node internal-server-error }
+}
+
+# An iq result or error: the answer to a pending request, if it is from the
+# entity asked.
+proc ::tacky::xmpp::component::component::Answer {H node type} {
+    set id [Attr $node id]
+    set from [Attr $node from]
+    set p [Dget $H pending $id]
+    if {$id eq "" || $p eq ""} {
+        Log $H debug "an iq $type from \"$from\" answers nothing pending (id \"$id\"): dropped"
+        return
+    }
+    set got ""
+    if {$from ne "" && ([catch {jid compared $from} got] || ![jid valid $from])} {
+        set got "\0"
+    }
+    set ok [expr {$from ne "" && $got eq [dict get $p to]}]
+    if {!$ok && [dict get $p server]} {
+        set ok [expr {$from eq "" || $got eq [jid compared [Get $H server]]}]
+    }
+    if {!$ok} {
+        Log $H debug "an iq $type with id \"$id\" from \"$from\" is not from the entity asked: ignored"
+        return
+    }
+    Dunset $H pending $id
+    Cancel $H [dict get $p timer]
+    if {$type eq "result"} {
+        Call $H [dict get $p cmd] [dict create ok 1 node $node]
+        return
+    }
+    lassign [ErrorOf $node] cond etype text
+    Call $H [dict get $p cmd] [dict create ok 0 condition $cond type $etype text $text node $node]
+}
+
+# The condition, type and text of an iq error.
+proc ::tacky::xmpp::component::component::ErrorOf {node} {
+    variable ::tacky::xmpp::component::NS_STANZAS
+    set cond undefined-condition
+    set type ""
+    set text ""
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] ne "error"} continue
+        set type [Attr $c type]
+        set found 0
+        foreach k [dict get $c children] {
+            if {[dict get $k ns] ne $NS_STANZAS} continue
+            if {[dict get $k tag] eq "text"} {
+                set text [dict get $k body]
+            } elseif {!$found} {
+                set cond [dict get $k tag]
+                set found 1
+            }
+        }
+        break
+    }
+    return [list $cond $type $text]
+}
+
+# -- outbound ------------------------------------------------------------------------
+
+proc ::tacky::xmpp::component::component::IsDomain {d} {
+    if {$d eq "" || ![jid valid $d]} { return 0 }
+    jid explode $d e
+    return [expr {$e(username) eq "" && $e(resource) eq "" && $e(query) eq ""}]
+}
+
+proc ::tacky::xmpp::component::component::CheckNode {node} {
+    if {[catch {dict size $node}] || ![dict exists $node tag]} {
+        Arg "NODE is not a node dict"
+    }
+    if {[dict get $node tag] ni {message presence iq}} {
+        Arg "NODE must be a message, presence or iq, not <[dict get $node tag]/>"
+    }
+}
+
+# Whether FROM is one this component may send as: D or local@D, with or
+# without a resource.
+proc ::tacky::xmpp::component::component::Ours {H from} {
+    return [Addressed $H $from]
+}
+
+proc ::tacky::xmpp::component::component::Send {H node} {
+    CheckNode $node
+    foreach k {ns attrs body tail children} {
+        if {![dict exists $node $k]} { dict set node $k {} }
+    }
+    if {[Attr $node to] eq ""} {
+        Arg "a stanza without `to` is refused (the servers answer it with an error)"
+    }
+    set from [Attr $node from]
+    if {$from eq ""} {
+        dict set node attrs from [Get $H domain]
+    } elseif {![Ours $H $from]} {
+        Arg "a component sends as [Get $H domain] or a JID at it, not as \"$from\""
+    }
+    tacky::session::send [Get $H session] $node
+}
+
+proc ::tacky::xmpp::component::component::CheckRequest {request} {
+    if {[catch {dict size $request}] || ![dict exists $request tag]
+        || [dict get $request tag] ne "iq" || [Attr $request type] ni {get set}} {
+        Arg "REQUEST must be an inbound iq get or set"
+    }
+}
+
+# Where an answer to REQUEST goes and whom it is from: back to its sender
+# (the server, when it named none), from the address it was sent to (D,
+# when that is not ours).
+proc ::tacky::xmpp::component::component::AnswerAttrs {H request type} {
+    set to [Attr $request from]
+    if {$to eq ""} { set to [Get $H server] }
+    set from [Attr $request to]
+    if {![Ours $H $from]} { set from [Get $H domain] }
+    return [dict create type $type id [Attr $request id] to $to from $from]
+}
+
+proc ::tacky::xmpp::component::component::Answered {H request} {
+    set cur [Get $H current]
+    if {$cur ne "" && [dict get $cur key] eq [list [Attr $request from] [Attr $request id]]} {
+        Dset $H current answered 1
+    }
+}
+
+proc ::tacky::xmpp::component::component::Reply {H request {payload ""}} {
+    CheckRequest $request
+    set kids {}
+    if {$payload ne ""} {
+        if {[catch {dict size $payload}] || ![dict exists $payload tag]} {
+            Arg "reply: PAYLOAD must be a node dict or \"\""
+        }
+        foreach k {ns attrs body tail children} {
+            if {![dict exists $payload $k]} { dict set payload $k {} }
+        }
+        set kids [list $payload]
+    }
+    set node [dict create tag iq ns {} body {} tail {} \
+        attrs [AnswerAttrs $H $request result] children $kids]
+    Answered $H $request
+    Send $H $node
+}
+
+proc ::tacky::xmpp::component::component::ErrorArgs {condition args} {
+    variable ::tacky::xmpp::component::Conditions
+    variable ::tacky::xmpp::component::ErrorTypes
+    if {![dict exists $Conditions $condition]} {
+        Arg "\"$condition\" is not a stanza error condition (RFC 6120 8.3.3)"
+    }
+    if {[llength $args] % 2} { Arg "wrong # args: should be \"CONDITION ?-type T? ?-text T? ?-app NODE?\"" }
+    set type ""
+    set text ""
+    set app ""
+    foreach {k v} $args {
+        switch -- $k {
+            -type { set type $v }
+            -text { set text $v }
+            -app  { set app $v }
+            default { Arg "unknown option $k" }
+        }
+    }
+    if {$type eq ""} { set type [dict get $Conditions $condition] }
+    if {$type ni $ErrorTypes} { Arg "-type must be one of [join $ErrorTypes {, }], not \"$type\"" }
+    if {$app ne "" && ([catch {dict size $app}] || ![dict exists $app tag])} {
+        Arg "-app must be a node dict"
+    }
+    return [list $type $text $app]
+}
+
+proc ::tacky::xmpp::component::component::Error {H request condition args} {
+    variable ::tacky::xmpp::component::NS_STANZAS
+    CheckRequest $request
+    lassign [ErrorArgs $condition {*}$args] type text app
+    set kids [list [dict create tag $condition ns $NS_STANZAS attrs {} body {} tail {} children {}]]
+    if {$text ne ""} {
+        lappend kids [dict create tag text ns $NS_STANZAS attrs {} body $text tail {} children {}]
+    }
+    if {$app ne ""} {
+        foreach k {ns attrs body tail children} {
+            if {![dict exists $app $k]} { dict set app $k {} }
+        }
+        lappend kids $app
+    }
+    set err [dict create tag error ns {} attrs [dict create type $type] body {} tail {} children $kids]
+    set node [dict create tag iq ns {} body {} tail {} \
+        attrs [AnswerAttrs $H $request error] children [list $err]]
+    Answered $H $request
+    Send $H $node
+}
+
+# Raised from a handler: the dispatcher answers with this iq error.
+proc ::tacky::xmpp::component::component::Fail {condition args} {
+    lassign [ErrorArgs $condition {*}$args] type text app
+    return -code error -errorcode [list TACKY COMPONENT FAIL $condition $type $text $app] \
+        "refused: $condition[expr {$text eq "" ? "" : " ($text)"}]"
+}
+
+# -- the ensemble, and the responders ---------------------------------------------------
+
+apply {{dir} {
+    foreach f {disco.tcl adhoc.tcl} {
+        set path [file join $dir $f]
+        if {[file exists $path]} { uplevel #0 [list source $path] }
+    }
+}} [file dirname [file normalize [info script]]]
+
+apply {{} {
+    set map {
+        new ::tacky::xmpp::component::api::New
+        connect ::tacky::xmpp::component::api::Connect
+        close ::tacky::xmpp::component::api::Close
+        destroy ::tacky::xmpp::component::api::Destroy
+        status ::tacky::xmpp::component::api::Status
+        send ::tacky::xmpp::component::api::Send
+        request ::tacky::xmpp::component::api::Request
+        reply ::tacky::xmpp::component::api::Reply
+        error ::tacky::xmpp::component::api::Error
+        handle ::tacky::xmpp::component::api::Handle
+        unhandle ::tacky::xmpp::component::api::Unhandle
+        fail ::tacky::xmpp::component::api::Fail
+    }
+    if {[info commands ::tacky::xmpp::component::disco::Cmd] ne ""} {
+        dict set map disco ::tacky::xmpp::component::api::Disco
+    }
+    if {[info commands ::tacky::xmpp::component::adhoc::Cmd] ne ""} {
+        dict set map adhoc ::tacky::xmpp::component::api::Adhoc
+    }
+    namespace eval ::tacky::xmpp::component [list namespace ensemble create \
+        -command ::tacky::xmpp::component -map $map]
+}}
+
+package provide tacky::xmpp::component 0.1
