@@ -5,7 +5,7 @@
 # dial over the recording stand-in for the session, the authorization
 # server's RFC 8414 metadata, RFC 7591 registration and token endpoint
 # served by an in-process HTTP server on 127.0.0.1. OAUTHBEARER itself is
-# Rust's and is tested in tacky-xmpp.
+# the session's and is tested in test_session_sasl.tcl.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

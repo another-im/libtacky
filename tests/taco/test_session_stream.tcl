@@ -3,7 +3,7 @@
 # component and bare modes (R22), and the rest of what a dial is made of --
 # stream errors, the footer, a refused certificate, the generation guard,
 # the link the status reports, the stream opened in the clear by the core.
-# The Tcl ports of native/tacky-xmpp's session.rs tests
+# The Tcl ports of the Rust session's session.rs tests (until 2026-10-07)
 # (see_other_host_redials_the_named_host_at_once_with_the_same_domain_and_policy,
 # a_redirect_loop_is_followed_only_so_far,
 # a_redirect_to_something_that_is_not_a_host_is_not_followed,
@@ -372,7 +372,7 @@ test stream-connect-dicts {what tacky::stream connect is told for each endpoint 
     set out
 } -result {{srv tls required} {tcp host h port 5269 direct_tls 0 tls required} {tcp host h port 1 direct_tls 1 tls required} {websocket url wss://w/x tls required} {tcp host h port 1 direct_tls 0 tls prefer}}
 
-test stream-configure-checks {configure refuses what tacky::core settings refused, in its words} -body {
+test stream-configure-checks {configure refuses what the Rust session's settings refused, in their words} -body {
     set S [rig::new]
     set out {}
     foreach a {{-domain d -port 70000} {-domain d -backoff {1 x}} {-port 1} {-domain d -mode x} {-domain d -tls x}

@@ -2,7 +2,7 @@
 # redaction list, the 64 KiB cut, the backlog bounded by count and bytes,
 # nothing rendered while both are off, the ring filling while the console is
 # open (R23), and no credential in a console line, a kept line or a log
-# (R24). The Tcl ports of native/tacky-xmpp's console.rs tests (16) and of
+# (R24). The Tcl ports of the Rust session's console.rs tests (16, until 2026-10-07) and of
 # session.rs's console and backlog cases (the_console_is_silent_until_turned_on,
 # the_console_shows_both_ways_with_sizes_and_hides_the_credentials,
 # the_console_turned_on_mid_stream_sees_what_follows,

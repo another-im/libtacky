@@ -261,7 +261,7 @@ snit::type taco_message {
     method OnReady {args} {
         # A fresh stream. The session keeps every stanza it was handed until
         # the server acks it, across a refused resume and a fresh bind as
-        # much as across a resume (tacky-xmpp Runner::close, the runner's
+        # much as across a resume (sm.tcl's replay at the session's
         # Ready): before this <Ready> it has already confirmed what a
         # <failed h/> covered and written the rest to the new stream. So
         # what SM held stays wired -- resending it here too is what put o-6

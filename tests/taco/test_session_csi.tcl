@@ -3,7 +3,7 @@
 # once on a ready stream afterwards, never to a server that did not offer
 # it, and held R_DELAY while the features are the Bind 2 inline list, to
 # go only if the server's own features then offer it (R16). The Tcl ports
-# of native/tacky-xmpp's
+# of the Rust session's (until 2026-10-07)
 # the_active_word_given_during_the_dial_waits_for_ready_and_later_ones_go_at_once
 # (session.rs) and of the provisional-features cases of sasl2.rs and
 # runner.rs (the Bind 2 side of them is bind.tcl's and test_session_bind's;

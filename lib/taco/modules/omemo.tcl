@@ -1973,7 +1973,7 @@ snit::type taco_omemo {
                         # The bundle is public key material, so it can go in
                         # the log; without it a refusal cannot be diagnosed.
                         # It goes in as the node it is -- the XML stayed in
-                        # tacky-xmpp, which is where it belongs.
+                        # the stream core, which is where it belongs.
                         jlog debug "OMEMO bundle fetch $jid/$dev ($p): refused $bnode"
                     }
                 } else {

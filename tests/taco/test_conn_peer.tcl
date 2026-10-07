@@ -215,8 +215,8 @@ test connpeer-drop-then-resume {a dropped connection with autoreconnect comes ba
 # -- SM delivery confirmation across a broken stream -------------------------
 #
 # The Tcl SM of legacy-tacky had these as conn-sm-* in test_conn.tcl; the
-# queue is Rust's now (tacky-xmpp, tests/runner.rs has the same
-# cases against its own peer), and this is the check that what conn sees --
+# queue is the session's now (sm.tcl, test_session_sm.tcl has the same
+# cases against its own rig), and this is the check that what conn sees --
 # the sm <Ack> emits message.tcl confirms durable sends from, and what the
 # peer receives -- follows one rule: a queued stanza is either confirmed by
 # an h the server reported or sent again, never quietly dropped and never

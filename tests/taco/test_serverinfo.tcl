@@ -131,7 +131,7 @@ proc bare_server {} {
     }
 }
 
-# The link a fully modern TLS 1.3 session reports (tacky-xmpp's LinkInfo,
+# The link a fully modern TLS 1.3 session reports (the session's link,
 # as `conn status` carries it), with stream management on.
 proc modern_link {} {
     set c $::_client

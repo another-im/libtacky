@@ -54,7 +54,7 @@ snit::type taco_client {
     # account.tcl's certificate methods).
     delegate option -tls-overrides to conn
     delegate option -allow-plain to conn
-    # The taco's tacky::core, which the session is an account on.
+    # Accepted and ignored since 2026-10-07 (connection.tcl's -core).
     delegate option -core to conn
     # XEP-0388 / XEP-0484 (connection.tcl's header): the device's id and
     # name, and the FAST token it signs in with instead of the password.

@@ -2,7 +2,7 @@
 # mock_stream.tcl with the rig's scripted server: the host-released ack
 # across sessions (R11), <r/> coalescing (R12), the window (R13), resume
 # and replay with the races around the id (R14), and the checks on the h a
-# server reports (R15). The Tcl ports of native/tacky-xmpp's session.rs
+# server reports (R15). The Tcl ports of the Rust session's session.rs (until 2026-10-07)
 # tests (sends_within_the_window_share_one_r, the_r_batch_th_send_asks_at_once,
 # a_probe_covers_the_sends_before_it, a_queue_longer_than_the_sm_window...,
 # a_connect_ready_stanza_ack_and_resume_sequence..., a_resume_nobody_answers...,

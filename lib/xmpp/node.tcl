@@ -6,10 +6,11 @@ namespace eval ::jab {}
 #
 # It used to: this file was `xmpprw` ("read/write"), an expat reader over tdom
 # and a serialiser to go with it, written when Tcl owned the socket and the
-# stream. It does not: since Phase 2 tacky-xmpp owns the socket, TLS,
-# the XML stream, SASL and the state machine (ROBOTS.md 7.3), so a stanza
+# stream. It does not: since Phase 2 Rust owns the socket, TLS and the XML
+# stream (ROBOTS.md 7.3; SASL and the state machine too, until 2026-10-07,
+# when the session came back to Tcl over the stream core), so a stanza
 # reaches Tcl as a node and leaves as a node -- the session's `send` takes the
-# dict (connection.tcl, over tacky::core) and Rust does the writing.
+# dict (lib/taco/session over tacky::stream) and Rust does the writing.
 #
 # The last two callers that still held text were the XML a stanza *carries*
 # rather than the stanza itself: an OMEMO SCE envelope out of a decrypted

@@ -48,7 +48,7 @@ tests/taco/mock_session.tcl):
             not_before N not_after N detail D}
       {type console dir in|out xml X bytes N ts T}
 
-The `-option`s of `configure` are the ones `tacky::core settings` took
+The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/tackycore/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
 defaults and words for what is wrong; the session reads them from its own dict
 now. tests/tcl/test_session.tcl is the contract suite: green on the Rust session

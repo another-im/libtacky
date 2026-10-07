@@ -22,8 +22,8 @@
 #
 # Time: the peer drives its own faults and the suite waits on the event loop
 # for what the client does. Two things are real time and cannot be faked from
-# here, because the session runner (tacky-xmpp, runner.rs) sleeps
-# in threads for them: the reconnect backoff, set to {20 40 80 160 320} ms
+# here, because the session waits for them on real `after` timers: the
+# reconnect backoff, set to {20 40 80 160 320} ms
 # here, and the connect watchdog. The watchdog is set to 15 s and is never
 # the subject: the peer lives in the client's own interpreter, and while the
 # client ingests a burst (one callback per drain of the session's event

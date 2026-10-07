@@ -153,8 +153,8 @@
 #                               verification; after that the next connect
 #                               fails and reports again
 #
-# Either way the TLS handshake's signature is still checked (tacky-xmpp's
-# certtrust.rs), so a pin cannot be satisfied by a copied certificate. Both
+# Either way the TLS handshake's signature is still checked (the stream
+# core's certtrust.rs), so a pin cannot be satisfied by a copied certificate. Both
 # live in the account's encrypted store (module state `certificate`, one key
 # per host), go to the session with every connect (-tls-overrides) and to
 # the account's HTTPS transfers (transfer.tcl), and trusting or ignoring

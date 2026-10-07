@@ -1,5 +1,5 @@
-# A session as an account on the core (tacky::session in connection.tcl,
-# over the tackycore extension and tacky-core's XMPP backend) under tclsh9.0,
+# A session (tacky::session, lib/taco/session over the tackycore
+# extension's tacky::stream) under tclsh9.0,
 # against the in-process transcript peer in tests/taco/fakepeer.tcl. Real
 # SCRAM, real sockets on loopback, no network and nothing external. What the
 # old session extension's commands were tested for here until 2026-09-29, through the

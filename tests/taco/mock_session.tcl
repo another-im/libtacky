@@ -1,5 +1,5 @@
-# mock_session.tcl - a stand-in for `tacky::session` (connection.tcl: a
-# session as an account on a tacky::core), so the `conn` and `bareconn`
+# mock_session.tcl - a stand-in for `tacky::session` (lib/taco/session),
+# so the `conn` and `bareconn`
 # types can be tested for what they do with the session's events without a
 # socket or a core. install renames the real commands aside and puts
 # recording ones in their place.

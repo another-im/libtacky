@@ -4,8 +4,8 @@
 # host and reach the next dial as -tls-overrides, and a certificate that
 # changed under a pin is flagged. The real conn and client over the
 # recording stand-in for the session (mock_session.tcl); what the verifier
-# does with the overrides is Rust's and is tested in tacky-xmpp's
-# certtrust.rs, tacky-core's tests/certtrust.rs and the tackytls suite.
+# does with the overrides is Rust's and is tested in the stream core's
+# certtrust.rs and tests/stream_tls.rs and the tackytls suite.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

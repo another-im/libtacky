@@ -1,7 +1,7 @@
 # The XML console and the connection report, end to end: the real tackycore
 # extension and Rust session, a loopback socket, and the in-process peer
 # (fakepeer.tcl) doing SCRAM-SHA-256 for real. What the console shows is the
-# session's rendering (tacky-xmpp's console.rs): every element both ways,
+# session's rendering (lib/taco/session/console.tcl): every element both ways,
 # credentials redacted, a huge one cut, sizes counted whole; and what `conn
 # status` reports of the link is what was negotiated. serverinfo.tcl's side
 # of both is test_serverinfo.tcl's.

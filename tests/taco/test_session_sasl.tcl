@@ -95,7 +95,7 @@ test sasl2-user-agent-id-stable-and-the-hosts {the user-agent id is a UUID deriv
         [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} [lindex $ids 0]]
 } -result {1 1 11111111-2222-4333-8444-555555555555 1}
 
-test sasl2-user-agent-id-is-the-rust-sessions {the derived id for me@example.test/desk is the one the Rust session derived, pinned (a v8 UUID of SHA-256 over "tacky-xmpp user-agent\0user@domain/resource"), so the FAST tokens a server keyed on it keep working} -body {
+test sasl2-user-agent-id-is-the-rust-sessions {the derived id for me@example.test/desk is the one the Rust session derived, pinned (a v8 UUID of SHA-256 over the seed UserAgent in sasl.tcl spells out, the Rust crate's name and user@domain/resource), so the FAST tokens a server keyed on it keep working} -body {
     arig::new
     ::tacky::session::sasl::UserAgent $::arig::S
 } -result ae321a48-2d7e-89f9-b623-4ac67ce7d25e

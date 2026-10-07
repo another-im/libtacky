@@ -54,7 +54,7 @@ test dirlink-1.2 {a directory whose secret the server refuses never reports its 
     } -result {0}
 
 # The one failure the session reports as final under -autoreconnect 1 is a
-# reconnect it cannot schedule (tacky-xmpp's no_timer: "cannot schedule the
+# reconnect it cannot schedule (the Rust session's no_timer until 2026-10-07: "cannot schedule the
 # reconnect"); every other one it retries. No socket brings that about, so
 # the session is the stand-in (mock_session.tcl) and the event is handed to
 # the directory's link as the core would.

@@ -9,7 +9,8 @@
 #                     tls_version cipher channel_binding sasl_mechanism sasl2
 #                     fast bind2 sm csi connected_since}
 #                    -- the session's own account of the stream (conn status's
-#                    `link`, tacky-xmpp's LinkInfo); what it could not know
+#                    `link`, the stream core's link facts and the
+#                    session's negotiation); what it could not know
 #                    is "" / 0 / false
 #         server_software {name version os}   only when the server answered
 #                    jabber:iq:version in time
@@ -37,7 +38,7 @@
 #         tacky listen account <XmlConsole> -acc $acc
 #             -dir in|out -xml X -bytes N -ts MS
 #       The session renders, redacts and bounds the text and measures the
-#       size (tacky-xmpp's console.rs); this module only stamps and emits.
+#       size (lib/taco/session/console.tcl); this module only stamps and emits.
 #       Per client, in memory: off when the client is made, never stored,
 #       and never logged.
 #       The backlog: with the installation setting `xml_console_backlog` at

@@ -58,7 +58,7 @@ snit::type mock_conn {
     option -oninterrupted -default ""
     option -onclosed -default ""
     option -onsuspended -default ""
-    # The taco's tacky::core the real conn's session is an account on.
+    # Accepted and ignored, as the real conn's (since 2026-10-07).
     option -core -default ""
 
     # Event callback
@@ -103,7 +103,7 @@ snit::type mock_conn {
     # The session's status, as the real conn's (connection.tcl): only what a
     # module reads of it. sm_enabled is the test's to set (set_sm).
     variable smEnabled 0
-    # The current connection's `link` (tacky-xmpp's LinkInfo), the test's
+    # The current connection's `link` (the session's link dict), the test's
     # to set (set_link); {} as the real one has before a connect.
     variable mockLink {}
     method status {args} {
@@ -122,7 +122,7 @@ snit::type mock_conn {
     }
 
     # The XML console, as the real conn's (connection.tcl `console`): the
-    # session's redaction and truncation are tacky-xmpp's and are not
+    # session's redaction and truncation are console.tcl's and are not
     # mimicked; the mock writes each stanza out with the stream's own writer
     # and reports its UTF-8 size. `console_line` hands over a line as the
     # session would.

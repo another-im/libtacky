@@ -3,7 +3,7 @@
 # over the enabled accounts that have a client, and reply with how many they
 # reached; with -acc they route to that account's conn like any other conn
 # method. What each does to a session is connection.tcl's (test_conn.tcl,
-# test_conn_peer.tcl) and the session's own (tacky-xmpp).
+# test_conn_peer.tcl) and the session's own (tests/taco/test_session_*.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

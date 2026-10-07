@@ -1,7 +1,7 @@
 # Authentication: RFC 6120 SASL and XEP-0388 SASL2, and the policy that picks
-# a mechanism (R1-R4, R8 and R9 of the stream-core design; native/tacky-xmpp's
-# auth.rs and stream.rs were the specification, and their tests are ported to
-# tests/taco/test_session_sasl.tcl).
+# a mechanism (R1-R4, R8 and R9 of the stream-core design; the Rust
+# session's auth.rs and stream.rs, until 2026-10-07, were the specification,
+# and their tests are ported to tests/taco/test_session_sasl.tcl).
 #
 # The policy, in order, and not negotiable:
 #
@@ -582,9 +582,10 @@ proc ::tacky::session::sasl::Start2 {S offer allowToken} {
 }
 
 # The XEP-0388 <user-agent id/>: the host's UUID, or one derived from the
-# account and resource exactly as the Rust session derived it (a version 8
-# UUID over SHA-256), so that the FAST tokens a server keyed on it keep
-# working across the change.
+# account and resource exactly as the Rust session derived it until
+# 2026-10-07 (a version 8 UUID over SHA-256, the seed naming the crate that
+# was), so that the FAST tokens a server keyed on it keep working across
+# the change: the seed's bytes are the id's, and do not change.
 proc ::tacky::session::sasl::UserAgent {S} {
     set id [Cfg $S -user-agent-id]
     if {$id ne ""} { return $id }

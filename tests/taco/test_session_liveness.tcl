@@ -3,7 +3,7 @@
 # backoff, fast-failure cap, offline hold and hedges, probes under an
 # SRTT-grown grace, the keepalive with and without stream management, the
 # clock-jump detector and the redial at once (R18), and close and suspend
-# (R20). The Tcl ports of native/tacky-xmpp's session.rs tests
+# (R20). The Tcl ports of the Rust session's session.rs tests (until 2026-10-07)
 # (the_probe_grace_grows_with_the_round_trip_up_to_the_cap,
 # the_probe_grace_falls_back_to_the_ack_timeout,
 # a_wall_clock_far_ahead_of_the_monotonic_one_is_a_jump,

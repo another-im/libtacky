@@ -1,7 +1,7 @@
 # conn and bareconn over a recording stand-in for `tacky::session`: what
 # the Tcl side does with the session's events, with no socket. The session
-# itself -- negotiation, SM, timeouts, retries -- is Rust's and is tested in
-# tacky-xmpp and in test_session.tcl; the two types together against a
+# itself -- negotiation, SM, timeouts, retries -- is lib/taco/session's and
+# is tested in tests/taco/test_session_*.tcl and in test_session.tcl; the two types together against a
 # real loopback peer are test_conn_peer.tcl.
 package require tcltest
 namespace import ::tcltest::*
@@ -448,8 +448,8 @@ test conn-destroy-destroys-the-session {destroying conn destroys its session han
 #
 # suspend / resume / network_changed / set_active are the four things an app
 # delegate calls when the OS freezes and thaws it; features is what the server
-# offered the session. The session does the work (tacky-xmpp,
-# tests/runner.rs); this is what conn does with the answers.
+# offered the session. The session does the work (lib/taco/session,
+# test_session_liveness.tcl); this is what conn does with the answers.
 
 test conn-suspend-asks-the-session {suspend hands the session the no-footer drop and is suspended at once} \
     {*}$common \
@@ -1111,25 +1111,25 @@ test conn-leaving-waiting-forgets-the-wait {a state after waiting emits without 
 
 # -- the session's own log lines -------------------------------------------------------
 
-test conn-log-event-is-filed-under-the-core {a log event is written through jlog at its level, under ::tacky::core, with the endpoint in front} \
+test conn-log-event-is-filed-under-the-session {a log event is written through jlog at its level, under ::tacky::session, with the endpoint in front} \
     {*}$common \
     -body {
         c connect
         conn_capture_log
-        jlog setLevel ::tacky::core verbose
+        jlog setLevel ::tacky::session verbose
         mocksession::event [h] {type log level verbose text {tcp 192.0.2.1:5222: connected in 3ms}}
         mocksession::event [h] {type log level info text {connected to starttls test.example.com:5222}}
         set got [list [conn_logged verbose] [conn_logged info]]
-        jlog setLevel ::tacky::core warning
+        jlog setLevel ::tacky::session warning
         set got
     } -result {{{test.example.com:5222: tcp 192.0.2.1:5222: connected in 3ms}} {{test.example.com:5222: connected to starttls test.example.com:5222}}}
 
-test conn-log-event-obeys-jlogs-level {a log line under jlog's level for ::tacky::core is dropped} \
+test conn-log-event-obeys-jlogs-level {a log line under jlog's level for ::tacky::session is dropped} \
     {*}$common \
     -body {
         c connect
         conn_capture_log
-        jlog setLevel ::tacky::core warning
+        jlog setLevel ::tacky::session warning
         mocksession::event [h] {type log level verbose text {tcp 192.0.2.1:5222: connected in 3ms}}
         mocksession::event [h] {type log level warning text {something worth a warning}}
         list [conn_logged verbose] [conn_logged warning]

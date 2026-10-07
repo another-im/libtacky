@@ -1,7 +1,7 @@
 # connection.tcl - the Tcl face of the connection layer.
 #
-# The session behind it is lib/taco/session/ (since 2026-10-07; tacky-xmpp's
-# Rust session from Phase 2, ROBOTS.md §7.3, until then): `tacky::session`,
+# The session behind it is lib/taco/session/ (a Rust session from Phase 2,
+# ROBOTS.md §7.3, until 2026-10-07): `tacky::session`,
 # in Tcl over the stream core's tacky::stream, owns SASL, binding, XEP-0198
 # (counters, acks gated on storage durability, resumption and replay), the
 # connect watchdog, the reconnect schedule and the unified state machine,
@@ -60,14 +60,14 @@
 #   status                 conn only: the session's status dict (sm_enabled,
 #                          encrypted, resumable, unacked, ..., and `link`: the
 #                          transport and negotiation of the current connection,
-#                          tacky-xmpp's LinkInfo), {} before connect
+#                          the session's link dict), {} before connect
 #   connected_since        conn only: when the current stream became ready
 #                          (clock milliseconds), 0 when it is not
 #   console 0|1            conn only: the XML console. While on, every element
 #                          the session writes or reads goes to -onconsole as
 #                          {*}$cmd in|out $xml $bytes, credentials redacted and
-#                          the text bounded by the session (tacky-xmpp's
-#                          console.rs); remembered across connections, off
+#                          the text bounded by the session (console.tcl);
+#                          remembered across connections, off
 #                          at start. Turned on, it answers the backlog: the
 #                          elements the session kept before (console_backlog),
 #                          oldest first, {dir xml bytes ts} each (ts clock
@@ -264,10 +264,9 @@
 #
 # The session's own diagnostic lines (what it resolved, which address it
 # dialled and why that failed, the TLS upgrade, the bind, the schedule) arrive
-# as `log` events and are filed with jlog under ::tacky::core (the name the
-# session's lines have kept since the core ran it; ::axs until 2026-09-29),
-# prefixed with the endpoint, at the level the session gave them. jlog's
-# level for ::tacky::core -- the default, so
+# as `log` events and are filed with jlog under ::tacky::session (the stream
+# core's lines among them), prefixed with the endpoint, at the level the
+# session gave them. jlog's level for ::tacky::session -- the default, so
 # `--debug-level verbose` or the client's log-level setting -- is what
 # decides how much of it is kept; nothing else has to be switched on.
 #
@@ -293,8 +292,11 @@ package require tackycore
 # destroy) and the event dicts they read ({type state state S}, {type
 # stanza h N node NODE}, ...) are lib/taco/session/'s, sourced by taco.tcl
 # before this file; its README is the contract. Until 2026-10-07 they were
-# mapped here onto an account of a tacky::core. `-core` is still taken by
-# `open` and ignored, for one release, and so are these two:
+# mapped here onto an account of the Rust session's core, one per taco.
+# `-core` is still taken by `open` and ignored, for one release, and so are
+# these two, which made and ended that core: core_open answers a name that
+# names nothing (tests/taco_integration/test_groupcall.tcl still passes one
+# as -core), core_close does nothing. Both go with `-core`.
 proc ::tacky::session::core_open {} {
     return tackycore[incr ::tacky::session::CoreN]
 }
@@ -458,7 +460,7 @@ snit::type bareconn {
                 }
             }
             log {
-                jlog log [dict get $ev level] [dict get $ev text] -obj ::tacky::core
+                jlog log [dict get $ev level] [dict get $ev text] -obj ::tacky::session
             }
             certificate_untrusted {
                 # As conn's: the failure it caused follows as a disconnected
@@ -695,7 +697,7 @@ snit::type conn {
     method SetTlsOverrides {option value} {
         set options($option) $value
         # Stored for the session's next dial, its own retries included; the
-        # live connection is left alone (tacky-xmpp's Session::configure).
+        # live connection is left alone (the session's configure).
         if {$Configured && $Handle ne ""} { $self ConfigureSession 0 }
     }
 
@@ -1037,7 +1039,7 @@ snit::type conn {
                 }
             }
             console {
-                # Redacted and bounded already (tacky-xmpp's console.rs);
+                # Redacted and bounded already (the session's console.tcl);
                 # never logged here: the console is the user's to look at.
                 # A line the session queued before `console 0` is dropped:
                 # off is off from the moment it is said.
@@ -1204,10 +1206,11 @@ snit::type conn {
                 }
             }
             log {
-                # The session's own diagnostics, under ::tacky::core and prefixed
-                # with the endpoint so a log with two accounts tells them
-                # apart; jlog's level for ::tacky::core decides what is kept.
-                jlog log [dict get $ev level] "[$self Where]: [dict get $ev text]" -obj ::tacky::core
+                # The session's own diagnostics, under ::tacky::session and
+                # prefixed with the endpoint so a log with two accounts tells
+                # them apart; jlog's level for ::tacky::session decides what
+                # is kept.
+                jlog log [dict get $ev level] "[$self Where]: [dict get $ev text]" -obj ::tacky::session
             }
         }
     }

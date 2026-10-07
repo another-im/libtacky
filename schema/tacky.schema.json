@@ -1233,7 +1233,7 @@
       }
     },
     "ServerConnection": {
-      "doc": "The account's current connection, as the session negotiated it (tacky-xmpp). A field nobody could know is \"\", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are \"\" there.",
+      "doc": "The account's current connection, as the session negotiated it (lib/taco/session over the stream core). A field nobody could know is \"\", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are \"\" there.",
       "kind": "object",
       "open": false,
       "fields": {

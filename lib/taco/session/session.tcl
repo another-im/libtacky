@@ -3,7 +3,7 @@
 # This is the seam connection.tcl's conn and bareconn talk to (see the
 # README beside this file for the commands and the event dicts, and
 # connection.tcl's header for what each means to a host). Until 2026-10-07
-# it mapped those commands onto the Rust session behind tacky::core; now the
+# it mapped those commands onto the Rust session behind the core's frames; now the
 # session is Tcl, over one tacky::stream per connection, and this file is
 # its spine: the handle and its state, the commands, the pending queue, the
 # moment a stream becomes Ready, the end of a connection split into a
@@ -31,7 +31,7 @@ namespace eval ::tacky::session {
     variable State
     array set State {}
     # What the session does with a configure option it has no value for:
-    # the defaults tacky::core settings had (native/tacky-xmpp's Config).
+    # the defaults the Rust session's settings had until 2026-10-07.
     variable Defaults {
         -domain "" -host "" -port "" -tls starttls -url ""
         -username "" -password "" -resource "" -mode client
@@ -138,7 +138,8 @@ proc ::tacky::session::configure {S args} {
     return
 }
 
-# The options checked as tacky::core settings checked them, in its words,
+# The options checked as the Rust session's settings were (until
+# 2026-10-07), in their words,
 # and the dict the session reads: every option present, defaults filled.
 proc ::tacky::session::Settings {args} {
     variable Defaults
