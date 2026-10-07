@@ -57,7 +57,10 @@ handing them to Tcl as plain C structs (`tacky::core::stream`). The XMPP session
 is `tacky/xmpp/session/` in Tcl over it: stream negotiation, SASL and SASL2,
 Bind 2, FAST, SCRAM with channel binding, stream management with resume,
 CSI, the liveness rules and reconnects, the XML console (the Rust session,
-tacky-xmpp, did this until 2026-10-07). Everything above the session
+tacky-xmpp, did this until 2026-10-07). The bound on what goes out is the
+writer's, where the bytes are counted: its own 1 MiB always, and the
+server's XEP-0478 limit, which the session sets on each dial's stream
+(see "Stanza bounds" below). Everything above the session
 (messages, archive, rooms, encryption, calls, files) is backend's Tcl too.
 
 **The store.** Each account has its own SQLCipher database (`<jid>.aps`); a
@@ -677,6 +680,41 @@ device out); `add_from_uri` with a new link replaces it. `add_from_uri` also
 takes an XEP-0445 invitation (`xmpp:domain?register;preauth=TOKEN`), held
 for the next `register connect` to that domain, so no proof of work is
 asked.
+
+**Stanza bounds (2026-10-08).** Inbound, the stream core's reader holds
+every element to 1 MiB, 100 levels, 65,536 elements and 256 attributes in
+a start tag, and a breach is CLOSED io. Outbound, the writer holds itself
+to the same (`check_written` in tacky-core/src/stream/xml.rs, asked by the
+stream's `send` native and browser and by `tacky_xml_write`), and per
+stream to the server's XEP-0478 `<max-bytes/>` (`check_sent`, the
+handle's `set_max_bytes`, `tacky_stream_set_max_bytes`, Tcl `tacky::core::stream
+limit H BYTES`, 0 none). The session (stream.tcl's `Limits`) sets it from
+every set of stream features it reads -- the pre-authentication set, the
+post-authentication set that replaces it (a SASL2 sign-in announces none
+after itself, so its first set stands), the server's own after Ready, a
+resumed stream's -- and sets 65,536 when the features advertise none or a
+value that is no positive count (ejabberd's documented recommendation for
+c2s; Prosody's default is 256 KiB, ejabberd's shipped config 256 KiB too,
+so the fallback is the cautious end). A longer element is ARG at `send`
+with nothing written and the message naming both lengths; the session's
+`send` raises it to its caller, and checks a stanza it holds while no
+stream is ready against the last limit (the fallback before any). A
+request through `iq request` that is refused so is answered at once with
+a `policy-violation` error stanza carrying the reason (and its timer
+dropped), so every caller's error branch reports it; other send failures
+still raise. A stanza refused only when a held queue is flushed onto a
+stream with a lower limit is dropped with a warning (session.tcl Flush),
+as before. The component (`-mode component`) reads no features and is
+never limited beyond the writer's own 1 MiB. `idle-seconds` is not read:
+the keepalive watches reads, not writes. What the fallback refuses on a
+server that advertises nothing, measured 2026-10-08: an XEP-0084 data item
+past about 48,972 raw bytes (base64 plus some 240 bytes of iq), so a PNG
+avatar of a photograph at 192 px (median 60 KB) or larger, while 128 px
+(at most 45 KB measured) passes; the vCard mirror and a room's vCard
+avatar alike; an OMEMO message to more than about 400 devices with
+sessions (160 bytes a key) or 230 needing a pre-key (278 bytes); a text
+body past some 64 KB, or 48 KB under OMEMO; a XEP-0231 thumbnail served
+whole past some 48 KB (the cap is 64 KiB raw).
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
 `tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and

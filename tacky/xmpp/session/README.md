@@ -113,6 +113,9 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
                 configured password (fast::Configure drops it when -password changes)
     mode        client | bare | component, from `config` (-mode)
     encrypted   1 when the link is under TLS (the `open` event's link says)
+    max_bytes   the server's XEP-0478 limit the last features set (stream.tcl's
+                Limits; 65536 when they advertised none), "" before any; kept
+                across dials for `send` to check a held stanza against
 
 Namespaces: the seam's commands and `Get`/`Set` are `::tacky::xmpp::session::*`
 (session.tcl); every other call above lives in its file's namespace, session.tcl's
@@ -140,6 +143,12 @@ may assume them):
                   Phase S PHASE                set `phase`; dispatch follows it
                   Header S ATTRS               the header node to open with (component and
                                                bare modes included)
+                  Limits S FEATURES            XEP-0478: the features' <max-bytes/>, else
+                                               65536, set on the stream (`limit`) and kept
+                                               as `max_bytes`; called at every set of
+                                               features (OnFeatures, sasl's PostAuth, the
+                                               server's own after Ready), never for a
+                                               component
     sasl.tcl      Begin S FEATURES -> 0|1      pre-auth features seen: start SASL2 or SASL (a
                                                policy refusal is End S auth REASON); 0 when the
                                                features offer neither, for the caller to end the
@@ -265,7 +274,9 @@ Two things the session relies on that the section leaves open:
     closed   {reason io|tls|cert|timeout|resolve|eof|refused text T}
 
 `open H ATTRS` takes the header's attribute dict alone (the binding makes the tag
-`stream` in the streams namespace); `send H NODE` returns the wire byte count;
+`stream` in the streams namespace); `send H NODE` returns the wire byte count,
+and raises ARG, nothing written, for a node longer written than `limit H BYTES`
+set (the server's XEP-0478 limit; 0 none; the writer's own 1 MiB always);
 `close H ?polite?` defaults to polite 1; `binding H TYPE` raises
 `{TACKY tacky::core -5 UNAVAILABLE}` when the link is not bindable; `connect H DICT`'s
 `overrides` is a list of dicts {host H sha256 HEX ignore_until N}, the entries

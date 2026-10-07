@@ -30,6 +30,11 @@ namespace eval ::tacky::xmpp::session::stream {
     variable NS_FRAMING urn:ietf:params:xml:ns:xmpp-framing
     variable NS_SM urn:xmpp:sm:3
     variable NS_BIND urn:ietf:params:xml:ns:xmpp-bind
+    variable NS_LIMITS urn:xmpp:stream-limits:0
+    # XEP-0478: the most one element may take when the features advertise
+    # no <limits/>: the smallest limit common on client streams, the
+    # max_stanza_size ejabberd's documentation recommends for c2s.
+    variable FALLBACK_MAX_BYTES 65536
     # RFC 6120 §4.9.3.19's redirects followed in a row before the next is
     # taken for a loop.
     variable MAX_REDIRECTS 5
@@ -339,6 +344,7 @@ proc ::tacky::xmpp::session::stream::OnFeatures {S node} {
     variable NS_BIND
     Set $S features $node
     Set $S provisional 0
+    Limits $S $node
     if {[Get $S mode] eq "bare"} {
         # Registration and friends: the host drives the stream from here,
         # and reads the features itself, right after Ready.
@@ -379,6 +385,51 @@ proc ::tacky::xmpp::session::stream::OnFeatures {S node} {
     Fail $S "no usable stream features offered"
 }
 
+# XEP-0478: the <max-bytes/> of the <limits/> in these features, or
+# FALLBACK_MAX_BYTES when they advertise none (or a value that is no
+# positive count), is from now on the most one element may take on this
+# stream: the core refuses a longer one at `send`, nothing written, which
+# the session's `send` hands its caller as the error it is (ARG), rather
+# than the server ending the stream with policy-violation. `max_bytes`
+# keeps it for `send` to check a stanza held while no stream is ready.
+# Each set of features replaces the last, so the one in force once signed
+# in is the post-authentication set's (after a SASL2 sign-in that announces
+# none, the set it began with). A component's stream has no features and
+# never comes here: it keeps the core's own bound alone. `idle-seconds` is
+# not read: the keepalive watches what is read, not what is written, so it
+# has nothing to fit the server's idle rule to.
+proc ::tacky::xmpp::session::stream::Limits {S node} {
+    variable NS_LIMITS
+    variable FALLBACK_MAX_BYTES
+    set max ""
+    foreach c [dict get $node children] {
+        if {[dict get $c tag] ne "limits" || [dict get $c ns] ne $NS_LIMITS} continue
+        foreach l [dict get $c children] {
+            if {[dict get $l tag] ne "max-bytes" || [dict get $l ns] ne $NS_LIMITS} continue
+            set v [string trim [dict get $l body]]
+            if {[regexp {^[0-9]+$} $v] && $v > 0} {
+                # Past the core's own bound (1 MiB) the number says nothing
+                # more: clamped, it stays a count the binding takes.
+                set max [expr {min($v, 1048576)}]
+            }
+        }
+    }
+    if {$max eq ""} {
+        set max $FALLBACK_MAX_BYTES
+        set said "none advertised, $max assumed"
+    } else {
+        set said "the server takes $max"
+    }
+    # Set on every set of features: each dial's handle starts with none.
+    if {[catch {tacky::core::stream limit [Get $S stream] $max} err]} {
+        session::Log $S debug "stream limit not set: $err"
+    }
+    if {$max != [Get $S max_bytes]} {
+        session::Log $S verbose "stream limits (XEP-0478): $said bytes in one element"
+    }
+    Set $S max_bytes $max
+}
+
 proc ::tacky::xmpp::session::stream::OnHandshake {S node} {
     variable NS_STREAM
     set tag [dict get $node tag]
@@ -405,6 +456,7 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
         # goes then only if these offer CSI (csi::Due).
         Set $S features $node
         Set $S provisional 0
+        Limits $S $node
         if {[info commands ::tacky::xmpp::session::bind::Features] ne ""} { bind::Features $S $node }
         return
     }

@@ -33,6 +33,9 @@
 #                                    tacky::core::xml::write has it, a close as
 #                                    </stream:stream>; forgets them
 #   mockstream::binding H TYPE BYTES what `binding` answers (else UNAVAILABLE)
+#   mockstream::limit H              what `limit` set last ("" never; 0 none):
+#                                    a `send` longer written is ARG, as the
+#                                    core refuses it
 #   mockstream::onsend H CMD         {*}CMD H NODE after every element sent: a
 #                                    scripted server answering as it goes
 #   mockstream::bytes H              the core read bytes now and has not
@@ -74,7 +77,7 @@ namespace eval mockstream {
     variable Base 0
     # How far the wall clock the session reads is ahead of the real one.
     variable WallOffset 0
-    variable Subs {new connect open send close binding info stats destroy now}
+    variable Subs {new connect open send limit close binding info stats destroy now}
     variable NS_STREAM http://etherx.jabber.org/streams
     # Text written on handles destroyed before a test read it.
     variable Orphans ""
@@ -168,7 +171,7 @@ proc mockstream::Cmd {sub args} {
             set h tackystream[incr N]
             set H($h) [dict create command [lindex $args 1] config {} calls new \
                 out {} queue {} flush "" opened 0 closed 0 binding {} onsend {} closing auto \
-                headers {} link {}]
+                headers {} link {} limit {}]
             set Last $h
             return $h
         }
@@ -204,10 +207,23 @@ proc mockstream::Cmd {sub args} {
                 Fail ARG "node has no tag"
             }
             if {[catch {Xml $node} xml]} { Fail ARG $xml }
+            set len [string length [encoding convertto utf-8 $xml]]
+            set max [dict get $H($h) limit]
+            if {$max ne "" && $max > 0 && $len > $max} {
+                Fail ARG "send: the element is $len bytes written, over the $max this stream's server accepts in one element"
+            }
             Queue $h [list send $node]
             set cmd [dict get $H($h) onsend]
             if {$cmd ne ""} { {*}$cmd $h $node }
             return [string length [encoding convertto utf-8 $xml]]
+        }
+        limit {
+            set n [lindex $args 1]
+            if {[llength $args] != 2 || ![string is entier -strict $n] || $n < 0} {
+                Fail ARG "limit: bytes must be a count, 0 for none"
+            }
+            dict set H($h) limit $n
+            return
         }
         close {
             # As tacky_stream_close: before connect STATE, after the end
@@ -297,6 +313,7 @@ proc mockstream::Deliver {h kind data} {
 }
 
 proc mockstream::last {} { variable Last; return $Last }
+proc mockstream::limit {h} { variable H; return [dict get $H($h) limit] }
 proc mockstream::handles {} { variable H; return [lsort -dictionary [array names H]] }
 proc mockstream::config {h} { variable H; return [dict get $H($h) config] }
 proc mockstream::calls {h} { variable H; return [dict get $H($h) calls] }

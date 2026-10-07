@@ -104,6 +104,45 @@ test avatar-publish-jpeg-carries-its-png \
             [expr {$::av_updates eq [list [list user@test.example.com $::av_hpng]]}]
     } -result {1 1 1 {image/png image/jpeg} 1 1 1}
 
+# The stream's refusal of a stanza over the server's limit (XEP-0478), as
+# the session raises it, in place of the mock conn's write for anything
+# longer written than $max bytes.
+proc av_limit {max} {
+    rename ::c.conn ::c.conn__real
+    proc ::c.conn {m args} [format {
+        if {$m eq "write" && [string length [::tacky::core::xml::write [lindex $args 0]]] > %d} {
+            return -code error -errorcode {TACKY tacky::core 1 ARG} "send: over the %d this stream's server accepts in one element"
+        }
+        tailcall ::c.conn__real $m {*}$args
+    } $max $max]
+}
+proc av_unlimit {} {
+    if {[info commands ::c.conn__real] eq ""} return
+    rename ::c.conn {}
+    rename ::c.conn__real ::c.conn
+}
+
+test avatar-publish-over-the-stream-limit-answers-onerror \
+    {a JPEG over the stream's limit, published after its PNG was confirmed, is never written and answers -onerror with the refusal, once; nothing is cached} \
+    {*}$av_common -body {
+        av_limit 2048
+        c.conn clear
+        set ::errs {}
+        set big "\xff\xd8\xff\xe0[string repeat \x02 3000]"
+        c avatar publish -acc user@test.example.com -data $big -type image/jpeg -png $::av_png \
+            -onerror {apply {{m} { lappend ::errs $m }}}
+        set d1 [av_last]
+        av_ok
+        set n [llength [c.conn get_written]]
+        set ::av_idle 0
+        after 100 {set ::av_idle 1}
+        vwait ::av_idle
+        av_unlimit
+        list [expr {[xsearch $d1 pubsub publish item -get @id] eq $::av_hpng}] $n \
+            [llength $::errs] [string match "*over the 2048 this stream's server accepts*" [lindex $::errs 0]] \
+            $::av_updates
+    } -result {1 1 1 1 {}}
+
 test avatar-disable-publishes-empty-metadata \
     {disable publishes a <metadata/> with no info to the metadata node} \
     {*}$av_common -body {
