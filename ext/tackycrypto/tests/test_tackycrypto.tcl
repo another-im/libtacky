@@ -206,10 +206,42 @@ check "an empty plaintext under empty data is its tag alone" \
      && [tclcrypto::aead_open $gKey $gIv "" [tclcrypto::aead_seal $gKey $gIv "" ""]] eq ""}
 set rc [catch {tclcrypto::aead_open $gKey $gIv "" [string range $g 0 14]} msg]
 check "sealed data shorter than a tag is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
-set rc [catch {tclcrypto::aead_seal [string range $gKey 0 15] $gIv "" x} msg]
-check "a 16-byte key is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
-set rc [catch {tclcrypto::aead_seal $gKey [string range $gIv 0 10] "" x} msg]
-check "an 11-byte iv is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+foreach n {0 15 24 33} {
+    set rc [catch {tclcrypto::aead_seal [string repeat k $n] $gIv "" x} msg]
+    check "a key of $n bytes is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG" && $msg eq "the key is 16 or 32 bytes"}
+}
+foreach n {0 11 13 15 17} {
+    set rc [catch {tclcrypto::aead_open $gKey [string repeat i $n] "" $g} msg]
+    check "an iv of $n bytes is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG" && $msg eq "the iv is 12 or 16 bytes"}
+}
+
+# -- AES-128-GCM: the GCM paper's test case 4 (case 16's inputs, a 16-byte key)
+set g128 [tclcrypto::aead_seal [string range $gKey 0 15] $gIv $gAad $gPt]
+check "a 16-byte key is AES-128-GCM: test case 4" \
+    {[binary encode hex $g128] eq "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47"}
+check "aead_open opens it under the 16-byte key" {[tclcrypto::aead_open [string range $gKey 0 15] $gIv $gAad $g128] eq $gPt}
+set rc [catch {tclcrypto::aead_open $gKey $gIv $gAad $g128} msg]
+check "and not under the 32-byte key" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+
+# -- a 16-byte IV, as older OMEMO clients and XEP-0454 files have it. NIST's
+#    CAVP files carry 8-, 96- and 1024-bit IVs and the GCM paper 8- and
+#    60-byte ones, none of 16 bytes: these answers are the GCM paper's
+#    inputs with the IV cafebabefacedbaddecaf888feedface, computed by Python's
+#    cryptography (OpenSSL) and here by RustCrypto's aes-gcm.
+set iv16 [binary decode hex cafebabefacedbaddecaf888feedface]
+foreach {what key hex} {
+    AES-128 {[string range $gKey 0 15]} 710b5746678b6ba050b7b313b4eb3eb5b4b787bc37adf97a283cf269efb1745f33f559ac93afcc71c1527aca31492c6b1a33a3ce34872f7e05f793aa8632a7ac1974d9378bc3d3ac53a2a1ab
+    AES-256 {$gKey}                     3dabe8c2c442b078986cd191bd84ec31ee311189a8ad97ab7964cb95f3b90dc13164021ff694951f66f88dbfc72d41e3469c881a08e02d29b37cfeb37f69084b3da90040aba0ba1012f8efaf
+} {
+    set key [subst $key]
+    set s16 [tclcrypto::aead_seal $key $iv16 $gAad $gPt]
+    check "$what-GCM under a 16-byte IV is the cross-checked answer" {[binary encode hex $s16] eq $hex}
+    check "$what-GCM under a 16-byte IV opens" {[tclcrypto::aead_open $key $iv16 $gAad $s16] eq $gPt}
+    set rc [catch {tclcrypto::aead_open $key $iv16 $gAad [flip_last_byte $s16]} msg]
+    check "$what-GCM under a 16-byte IV refuses a tampered tag" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+    set rc [catch {tclcrypto::aead_open $key [string range $iv16 0 11] $gAad $s16} msg]
+    check "$what-GCM: the IV's first 12 bytes are another IV" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+}
 set rc [catch {tclcrypto::aead_open $gKey $gIv ""} msg]
 check "aead_open wants four arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
 

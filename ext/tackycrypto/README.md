@@ -11,7 +11,7 @@ lassign [tclcrypto::generate_keypair] priv pub          ;# X25519, 32 raw bytes 
 set plain [tclcrypto::fpush_decrypt $priv $envelope]    ;# one push envelope, version 1
 set env [tclcrypto::box_seal $label $pub $plain]        ;# the same envelope, own label
 set plain [tclcrypto::box_open $label $priv $env]
-set sealed [tclcrypto::aead_seal $key $iv $aad $plain]  ;# AES-256-GCM, tag appended
+set sealed [tclcrypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
 set plain [tclcrypto::aead_open $key $iv $aad $sealed]
 set bytes [tclcrypto::random 32]
 set n [tclcrypto::hashcash_solve $prefix $suffix]       ;# XEP-0158 SHA-256 hashcash
@@ -32,8 +32,13 @@ if {[tclcrypto::equal $t $expected]} { ... }            ;# constant time
   AAD, so one purpose's envelope never opens as another's. `fpush_decrypt` is
   `box_open anotherim-fpush-encrypted-v1`; `box_seal` draws a fresh ephemeral
   key and nonce each time.
-- `aead_seal KEY IV AAD PLAIN` / `aead_open KEY IV AAD SEALED` -- AES-256-GCM
-  under a 32-byte key and a 12-byte IV, the 16-byte tag after the ciphertext.
+- `aead_seal KEY IV AAD PLAIN` / `aead_open KEY IV AAD SEALED` -- AES-GCM,
+  AES-128 or AES-256 as KEY is 16 or 32 bytes, under a 12-byte IV or a
+  16-byte one (the size older OMEMO clients and XEP-0454 files carry: GCM
+  then derives its counter from the IV through GHASH, as every
+  implementation does), the 16-byte tag after the ciphertext; AAD may be
+  empty. Another key length is the `ARG` error "the key is 16 or 32 bytes",
+  another IV length "the iv is 12 or 16 bytes".
 - `random N` -- N (1 to 65536) bytes from the operating system's generator.
 - `hashcash_solve PREFIX SUFFIX ?START? ?MAX?` -- the first counter from START
   (0) within MAX tries (1000000) whose lowercase hex SHA-256 of

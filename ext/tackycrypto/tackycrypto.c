@@ -28,8 +28,9 @@
  *       box_open with the push label.
  *   tclcrypto::aead_seal KEY IV AAD PLAIN   -> ciphertext || tag(16)
  *   tclcrypto::aead_open KEY IV AAD SEALED  -> plaintextBytes
- *       AES-256-GCM under a 32-byte KEY and a 12-byte IV, the tag after the
- *       ciphertext; AAD may be empty.
+ *       AES-GCM, AES-128 or AES-256 by KEY's length (16 or 32 bytes), under
+ *       a 12-byte IV or the 16-byte one older OMEMO clients and XEP-0454
+ *       files carry; the tag after the ciphertext; AAD may be empty.
  *   tclcrypto::random N                     -> N random bytes (1 to 65536)
  *   tclcrypto::hashcash_solve PREFIX SUFFIX ?START? ?MAX? -> counter
  *       XEP-0158's SHA-256 hashcash (mod_register_pow): the first counter
@@ -297,8 +298,8 @@ AeadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if ((iv = atcl_bytes(interp, objv[2], &ivLen)) == NULL) return TCL_ERROR;
     if ((aad = atcl_bytes(interp, objv[3], &aadLen)) == NULL) return TCL_ERROR;
     if ((in = atcl_bytes(interp, objv[4], &inLen)) == NULL) return TCL_ERROR;
-    if (keyLen != KEY_LEN) return fail(interp, TCLCRYPTO_E_ARG, "the key is 32 bytes");
-    if (ivLen != NONCE_LEN) return fail(interp, TCLCRYPTO_E_ARG, "the iv is 12 bytes");
+    if (keyLen != 16 && keyLen != 32) return fail(interp, TCLCRYPTO_E_ARG, "the key is 16 or 32 bytes");
+    if (ivLen != 12 && ivLen != 16) return fail(interp, TCLCRYPTO_E_ARG, "the iv is 12 or 16 bytes");
     if (inLen > INT32_MAX - TAG_LEN) return fail(interp, TCLCRYPTO_E_ARG, "input too long");
     if (!encrypt && inLen < TAG_LEN) {
         return fail(interp, TCLCRYPTO_E_ARG, "sealed data shorter than its tag");
@@ -306,7 +307,7 @@ AeadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     cap = encrypt ? (size_t) inLen + TAG_LEN : (size_t) inLen - TAG_LEN;
     out = scratch(cap);
     ok = (encrypt ? tacky_crypto_aes_gcm_seal : tacky_crypto_aes_gcm_open)(
-             key, KEY_LEN, iv, NONCE_LEN, aad, (size_t) aadLen, in, (size_t) inLen,
+             key, (size_t) keyLen, iv, (size_t) ivLen, aad, (size_t) aadLen, in, (size_t) inLen,
              out, cap, &outLen) == 0;
     if (ok) Tcl_SetObjResult(interp, atcl_new_bytes(out, outLen));
     scratch_free(out, cap);
