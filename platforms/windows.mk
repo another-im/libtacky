@@ -26,8 +26,8 @@
 # loaded beside the executable under the `webrtc` backend. The static
 # libdatachannel and the opus/libvpx sources this file built for the
 # archive's rtc, rtcma and rtcmv bindings went with that stack to the
-# another-rtc repository, and the archive carries no a/v (the Makefile's win-lib
-# compiles the shim with -DTACKY_WITHOUT_AV).
+# another-rtc repository, and the archive carries no a/v (the Makefile's
+# win-lib).
 #
 # WHY A FILE OF ITS OWN, rather than targets in build.mk -- the reason
 # android.mk gives. build.mk `export`s OPENSSL_ROOT_DIR, OPENSSL_LIB_DIR,

@@ -1,28 +1,20 @@
 # tcl.mk -- the embeddable interpreter, built here (ARCHITECTURE.md §9.1).
 #
-# What it produces: a static Tcl 9 with Thread and a tcllib whitelist, the
-# script tree as a zipfs image, and the two ways the pair ships:
-#
-#   lib   libtacky.a -- the shim (LIB_SHIM_SRC, embed/tacky.c), the image parked
-#         in .rodata, and every static archive merged into one file a host
-#         links: the interpreter's, this file's, and the ones the Makefile
-#         names in EXTRA_LIBS (our extensions, the Rust core, OMEMO, a/v,
-#         LibreSSL).
-#   app   one executable -- the launcher (embed/launcher.c, tclsh or wish) with
-#         the image appended; the Makefile's tackyd-json and tacky-tk rules
-#         call $(tclimage) on a launcher this file links.
+# What it produces: a static Tcl 9 and a tcllib whitelist, the script tree as
+# a zipfs image, and `lib`: libtacky.a -- the shim (LIB_SHIM_SRC,
+# embed/tacky.c), the image parked in .rodata, and every static archive merged
+# into one file a host links: the interpreter's and the ones the Makefile
+# names in EXTRA_LIBS (our extensions, the Rust core, OMEMO, LibreSSL).
 #
 # Where it runs: included by the Makefile for the machine's own target (linux,
 # or macos on a Mac), and driven recursively with TARGET_OS=windows|android|ios
 # by the Makefile's win-lib, android-lib and ios-lib, which pass this file the
-# cross-built archives through EXTRA_LIBS. The cross targets produce `lib`
-# only: a phone does not exec a tclsh, and the Windows and Android clients link
-# the archive.
+# cross-built archives through EXTRA_LIBS.
 #
 # Until 2026-09-29 this was another-zippy, the general-purpose Tcl/Tk bundler
 # (pounceandmiss/zippy), included as a submodule. Everything below is what this
-# tree used of it and nothing it did not: no Img, tkdnd, tdom, source patches
-# or per-DEPS combinations. The recipes are zippy's, kept line for line where
+# tree used of it and nothing it did not: no Tk, Img, tkdnd, tdom, source
+# patches or per-DEPS combinations. The recipes are zippy's, kept line for line where
 # they touch configure, since those are the lines a platform build breaks on.
 #
 # Inputs (the Makefile sets them before the include, or a recursive make on
@@ -32,11 +24,9 @@
 #   TCLLIB_INCLUDE  tcllib modules bundled (all of tcllib when empty)
 #   LIB_NAME        lib$(LIB_NAME).a at $(BASEDIR)
 #   LIB_SHIM_SRC    the shim the archive carries
-#   EXTRA_LIBS      archives merged into `lib` and linked into the launchers
-#   EMBED_CFLAGS    preprocessor flags for the shim and the launchers
-#   APP_OBJS / APP_LDFLAGS   objects and flags the launchers link besides
+#   EXTRA_LIBS      archives merged into `lib`
+#   EMBED_CFLAGS    compiler flags for the shim
 #   TCL_OFFLINE=1   fail with a message instead of fetching (the Flatpaks)
-#   STRIP=0         keep the launchers' symbols (default 1: a .debug sidecar)
 #   HOST_TCLSH      a tclsh 9.0 that runs on the build machine, for a cross
 #                   target's image (the cross-built one cannot run)
 
@@ -107,36 +97,26 @@ LIB_NAME     ?= tacky
 LIB_SHIM_SRC ?= $(TCLMK_DIR)/embed/tacky.c
 EXTRA_LIBS   ?=
 EMBED_CFLAGS ?=
-APP_OBJS     ?=
-APP_LDFLAGS  ?=
-STRIP        ?= 1
 
 # ==== Pins ====
 TCL_VER      := 9.0.3
-TK_VER       := 9.0.3
 TCLLIB_VER   := 2.0
 TCL_BVER     := 9.0
-TK_BVER      := 9.0
-THREAD_VER   := 3.0.4
 
 TCL_TAR    := tcl$(TCL_VER)-src.tar.gz
-TK_TAR     := tk$(TK_VER)-src.tar.gz
 TCLLIB_TAR := tcllib-$(TCLLIB_VER).tar.gz
 
 TCL_URL    := https://prdownloads.sourceforge.net/tcl/$(TCL_TAR)
-TK_URL     := https://prdownloads.sourceforge.net/tcl/$(TK_TAR)
 TCLLIB_URL := https://core.tcl-lang.org/tcllib/uv/$(TCLLIB_TAR)
 
 TCL_SHA256    := 2537ba0c86112c8c953f7c09d33f134dd45c0fb3a71f2d7f7691fd301d2c33a6
-TK_SHA256     := bf344efadb618babb7933f69275620f72454d1c8220130da93e3f7feb0efbf9b
 TCLLIB_SHA256 := 590263de0832ac801255501d003441a85fb180b8ba96265d50c4a9f92fde2534
 
 TCL_SRC    := $(DEPSDIR)/tcl$(TCL_VER)
-TK_SRC     := $(DEPSDIR)/tk$(TK_VER)
 TCLLIB_SRC := $(DEPSDIR)/tcllib-$(TCLLIB_VER)
 
 # ==== Flags shared by every target ====
-# Per-function sections in every archive so a launcher link can drop what it
+# Per-function sections in every archive so a host's link can drop what it
 # never references (both halves are needed: the flag at link time alone does
 # nothing for archives compiled without them).
 SIZE_CFLAGS  := -ffunction-sections -fdata-sections
@@ -158,14 +138,11 @@ endif
 # ==== The toolchain, per target ====
 # Everything a recipe below varies on: the compilers, the binutils that make
 # the archive, where Tcl's install leaves its stamps and archives, the system
-# libraries a launcher needs, and a tclsh that runs *here* for the image.
+# libraries a host links beside the archive, and a tclsh that runs *here* for
+# the image.
 TCLSH        := $(PREFIX)/bin/tclsh$(TCL_BVER)
-WISH         := $(PREFIX)/bin/wish$(TK_BVER)
 TCL_CORE_A   := $(PREFIX)/lib/libtcl$(TCL_BVER).a
 TCL_STUB_A   := $(PREFIX)/lib/libtclstub.a
-TK_CORE_A    := $(PREFIX)/lib/libtcl9tk$(TK_BVER).a
-TK_STUB_A    := $(PREFIX)/lib/libtkstub.a
-THREAD_A     := $(PREFIX)/lib/thread$(THREAD_VER)/libtcl9thread$(THREAD_VER).a
 TCL_CFLAGS   := -I$(PREFIX)/include
 TCL_SYSLIBS  := -lpthread -ldl -lz -lm
 TCL_TC       :=
@@ -176,40 +153,21 @@ KIT_OBJCOPY  ?= objcopy
 KIT_AR       ?= $(AR)
 KIT_CC       ?= $(CC)
 SHIM_CC      := $(CC)
-LAUNCHER_LD  := $(CC)
-OBJCOPY      ?= objcopy
-STRIP_BIN    ?= strip
-LINK_GROUP_START := -Wl,--start-group
-LINK_GROUP_END   := -Wl,--end-group
-# Tk 9 statically pulls in X11, Xft/fontconfig and Xss; CUPS is configured out.
-TK_SYSLIBS   := -lX11 -lXss -lXext -lXft -lfontconfig
-TK_CONFIGURE_EXTRA := --disable-libcups
 
 ifdef MACOS
-  # Tcl's own notifier (CFRunLoop) needs CoreFoundation, so tclsh links it too;
-  # ld64 re-scans archives to a fixed point and rejects --start-group.
+  # Tcl's own notifier (CFRunLoop) needs CoreFoundation, so tclsh links it too.
   TCL_SYSLIBS := $(TCL_SYSLIBS) -framework CoreFoundation
-  LINK_GROUP_START :=
-  LINK_GROUP_END   :=
-  TK_SYSLIBS := -framework Cocoa -framework Carbon -framework IOKit \
-      -framework QuartzCore -framework Security -framework CoreGraphics \
-      -weak_framework UniformTypeIdentifiers
-  TK_CONFIGURE_EXTRA := --enable-aqua
 endif
 
 ifdef WIN
   # A cross build: the host never runs what it makes, and the win/ build
   # installs tclsh90.exe, so the completion marker is a stamp. The win/ build
-  # names archives without dots (libtcl90.a), builds no thread package of its
-  # own (a TEA cross-build below does) and leaves zlib's symbols unexported
-  # (a standalone libz.a is built and merged).
+  # names archives without dots (libtcl90.a) and leaves zlib's symbols
+  # unexported (a standalone libz.a is built and merged).
   TCL_FLAT      := $(subst .,,$(TCL_BVER))
-  THREAD_FLAT   := $(subst .,,$(THREAD_VER))
   TCLSH         := $(PREFIX)/.tcl_win_installed
   TCL_CORE_A    := $(PREFIX)/lib/libtcl$(TCL_FLAT).a
   TCL_WIN_BUILD := $(BUILDDIR)/tcl
-  THREAD_BUILD  := $(BUILDDIR)/thread
-  THREAD_A      := $(THREAD_BUILD)/libtcl9thread$(THREAD_FLAT).a
   WIN_LIBZ      := $(PREFIX)/lib/libz.a
   # tcl.h declares its API dllimport on Windows unless told the core is
   # static. The win/ headers split across two directories: generated ones
@@ -241,8 +199,6 @@ ifdef ANDROID
   KIT_LD      := ld.lld -m aarch64linux
   KIT_OBJCOPY := llvm-objcopy
   KIT_AR      := llvm-ar
-  OBJCOPY     := llvm-objcopy
-  STRIP_BIN   := llvm-strip
   HOST_TCLSH  ?= $(shell command -v tclsh$(TCL_BVER) || echo /usr/local/bin/tclsh$(TCL_BVER))
   IMAGE_TCLSH  = $(HOST_TCLSH)
 endif
@@ -271,19 +227,13 @@ ifdef IOS
   IMAGE_TCLSH  = $(HOST_TCLSH)
 endif
 
-# What every launcher and the merge carry, in link order: Thread,
-# the project's archives, then the core and its stub library (and, on
-# Windows, the zlib the core does not export). Recursively expanded: the
-# Makefile fills EXTRA_LIBS after the include.
-TCL_LINK_LIBS   = $(THREAD_A) $(EXTRA_LIBS) $(TCL_CORE_A) $(TCL_STUB_A) $(WIN_LIBZ)
-TK_LINK_LIBS    = $(THREAD_A) $(EXTRA_LIBS) $(TK_CORE_A) $(TCL_CORE_A) $(TK_STUB_A) $(TCL_STUB_A)
-# What the image, the launchers and the archive wait for besides the
-# interpreter. Natively Tcl's own install leaves the Thread archive behind
-# (the empty rule below says so); Windows builds it, and a libz, itself.
-TCL_STAMPS := $(PREFIX)/.tcllib_installed $(THREAD_A) $(WIN_LIBZ)
-ifndef WIN
-$(THREAD_A): $(TCLSH)
-endif
+# What the merge carries, in link order: the project's archives, then the
+# core and its stub library (and, on Windows, the zlib the core does not
+# export). Recursively expanded: the Makefile fills EXTRA_LIBS after the
+# include.
+TCL_LINK_LIBS   = $(EXTRA_LIBS) $(TCL_CORE_A) $(TCL_STUB_A) $(WIN_LIBZ)
+# What the image and the archive wait for besides the interpreter.
+TCL_STAMPS := $(PREFIX)/.tcllib_installed $(WIN_LIBZ)
 
 # ==== Download ====
 # The only phase that touches the network; content-addressed, so a populated
@@ -293,7 +243,7 @@ endif
 # review, M2): the download went straight to the tarball's name over plain
 # http, so one that failed its checksum stayed, and the next run unpacked and
 # built it -- an error page, or whatever a network in between served.
-TAR_DEPS := TCL TK TCLLIB
+TAR_DEPS := TCL TCLLIB
 
 define fetch-tar
 $$(DEPSDIR)/$$($(1)_TAR):
@@ -334,11 +284,6 @@ $(TCL_SRC): $(DEPSDIR)/$(TCL_TAR)
 	rm -rf $@/pkgs/sqlite3.*
 	touch $@
 
-$(TK_SRC): $(DEPSDIR)/$(TK_TAR)
-	rm -rf $@
-	tar xzf $< -C $(DEPSDIR)
-	touch $@
-
 $(TCLLIB_SRC): $(DEPSDIR)/$(TCLLIB_TAR)
 	rm -rf $@
 	tar xzf $< -C $(DEPSDIR)
@@ -346,24 +291,14 @@ $(TCLLIB_SRC): $(DEPSDIR)/$(TCLLIB_TAR)
 
 # ==== Tcl ====
 # The sed turns the bundled packages' sub-configures (thread, itcl, tdbc) to
-# --disable-shared, so Thread comes out as the static archive THREAD_A names.
-# A cross build adds --host and its toolchain, and hands the package
+# --disable-shared: built, they are archives no link takes, where shared
+# they would be libraries the static interpreter cannot load. A cross build adds --host and its toolchain, and hands the package
 # sub-makes a tclsh that runs here (TCLSH_PROG) for their zipfs steps.
 ifndef CROSS_OVERLAY
 $(TCLSH): $(TCL_SRC)
 	cd $(TCL_SRC)/unix && \
 		CFLAGS="$(SIZE_CFLAGS)" CXXFLAGS="$(SIZE_CFLAGS)" \
 		./configure --prefix=$(PREFIX) --enable-zipfs --disable-shared --with-system-libtommath=no && \
-		sed $(SED_INPLACE_FLAG) 's/--enable-shared; ) || exit/--disable-shared; ) || exit/g' Makefile && \
-		$(MAKE) -j$(TCL_JOBS) && \
-		$(MAKE) install && \
-		$(MAKE) install-libraries
-
-# Tk, for tacky-tk's wish launcher; X11 here, Aqua on a Mac.
-$(WISH): $(TK_SRC) $(TCLSH)
-	cd $(TK_SRC)/unix && \
-		CFLAGS="$(SIZE_CFLAGS)" CXXFLAGS="$(SIZE_CFLAGS)" \
-		./configure --prefix=$(PREFIX) --with-tcl=$(PREFIX)/lib --enable-zipfs --disable-shared $(TK_CONFIGURE_EXTRA) && \
 		sed $(SED_INPLACE_FLAG) 's/--enable-shared; ) || exit/--disable-shared; ) || exit/g' Makefile && \
 		$(MAKE) -j$(TCL_JOBS) && \
 		$(MAKE) install && \
@@ -405,7 +340,7 @@ ifdef WIN
 # build would leave one toolchain's PE objects where another's build reads
 # them through VPATH. `binaries` and INSTALL_PACKAGE_TARGETS= skip Tcl's
 # bundled-package pass, which builds each one as a DLL a static PE cannot
-# load out of a zipfs; Thread is cross-built as an archive below instead.
+# load out of a zipfs.
 define clean-stale-intree
 	rm -rf $(1)/pkgs
 	rm -f $(1)/*.o $(1)/*.a $(1)/*.exe $(1)/*.dll $(1)/*.zip \
@@ -425,20 +360,6 @@ $(TCLSH): $(TCL_SRC)
 		$(MAKE) install TCL_EXE=$(HOST_TCLSH) INSTALL_PACKAGE_TARGETS= && \
 		$(MAKE) install-libraries TCL_EXE=$(HOST_TCLSH)
 	touch $@
-
-# Thread through its TEA configure against the win/ tclConfig.sh, in a copy
-# (the source tree is shared and object-free).
-$(THREAD_A): $(TCLSH)
-	rm -rf $(THREAD_BUILD)
-	mkdir -p $(THREAD_BUILD)
-	cp -a $(TCL_SRC)/pkgs/thread$(THREAD_VER)/. $(THREAD_BUILD)/
-	rm -f $(THREAD_BUILD)/*.o $(THREAD_BUILD)/*.a \
-		$(THREAD_BUILD)/config.status $(THREAD_BUILD)/config.cache $(THREAD_BUILD)/Makefile
-	cd $(THREAD_BUILD) && \
-		./configure --host=$(CROSS) --build=$(CROSS_BUILD) \
-			--with-tcl=$(TCL_WIN_BUILD) --prefix=$(PREFIX) \
-			--disable-shared --enable-threads && \
-		$(MAKE) -j$(TCL_JOBS) TCLSH_PROG=$(HOST_TCLSH)
 
 # Tcl's bundled zlib is not exported by the static core, so the link needs a
 # libz.a of its own, from Tcl's compat copy.
@@ -472,67 +393,22 @@ endif
 	touch $@
 
 # ==== The image ====
-# tclimage.tcl stages Tcl's script library (and Tk's, for a wish), the tcllib
-# modules, the synthesized index of the static packages, and SOURCES, then
-# writes a bare zip (for the archive: TclZipfs_MountBuffer wants the zip
-# bytes) or an executable image appended to a launcher.
+# tclimage.tcl stages Tcl's script library, the tcllib modules and SOURCES,
+# and writes the bare zip the archive parks in .rodata.
 #
-#   $(call tclimage,<out>,<launcher or empty>,<tk 0|1>,<sources>,<entry>,<excludes>)
+#   $(call tclimage,<out>,<sources>,<excludes>)
 TCLIMAGE    := $(TCLMK_DIR)/embed/tclimage.tcl
-STATIC_PKGS := Thread:Thread:$(THREAD_VER)
 BUNDLED_LIB_DIRS = $(if $(strip $(TCLLIB_INCLUDE)),\
     $(foreach m,$(TCLLIB_INCLUDE),$(PREFIX)/lib/tcllib$(TCLLIB_VER)/$(m)),\
     $(PREFIX)/lib/tcllib$(TCLLIB_VER))
 define tclimage
 $(IMAGE_TCLSH) $(TCLIMAGE) --prefix $(PREFIX) --tclver $(TCL_BVER) --root $(TCLMK_DIR) --out $(1) \
-    $(if $(2),--base $(2)) $(if $(filter 1,$(3)),--tk) \
-    --static-pkgs '$(STATIC_PKGS)' --libs '$(BUNDLED_LIB_DIRS)' \
-    --sources '$(4)' --entry '$(5)' --excludes '$(6)'
+    --libs '$(BUNDLED_LIB_DIRS)' --sources '$(2)' --excludes '$(3)'
 endef
 
 # Every file of the tree, so an image is remade when a script changes and not
 # only when a C source does.
 SCRIPT_FILES := $(shell cd $(TCLMK_DIR) && find $(SOURCES) -type f -not -path '*/.git/*' 2>/dev/null | sed 's|^|$(TCLMK_DIR)/|')
-
-# ==== Launchers (native only) ====
-# tclsh and wish with the static set linked, for the one-file executables the
-# Makefile makes from them. Stripped before the image is appended -- strip
-# rewrites the section layout, which would invalidate the appended zip's
-# offsets -- with the symbols kept in a .debug sidecar the Makefile copies
-# next to the shipped binary.
-LAUNCHER_TCLSH := $(BUILDDIR)/launcher_tclsh
-LAUNCHER_WISH  := $(BUILDDIR)/launcher_wish
-LAUNCHER_SRC   := $(TCLMK_DIR)/embed/launcher.c
-STATIC_PKGS_H  := $(TCLMK_DIR)/embed/static_pkgs.h
-
-ifdef MACOS
-define strip-launcher
-$(if $(filter 1,$(STRIP)),dsymutil $(1) -o $(1).debug && $(STRIP_BIN) -S $(1),true)
-endef
-else
-define strip-launcher
-$(if $(filter 1,$(STRIP)),$(OBJCOPY) --only-keep-debug $(1) $(1).debug && $(STRIP_BIN) -s $(1),true)
-endef
-endif
-define copy-debug
-$(if $(filter 1,$(STRIP)),cp -R $(1).debug $(2).debug,true)
-endef
-
-ifndef CROSS_OVERLAY
-$(LAUNCHER_TCLSH): $(LAUNCHER_SRC) $(STATIC_PKGS_H) $(TCLSH) $(TCL_STAMPS)
-	mkdir -p $(@D)
-	$(LAUNCHER_LD) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS) -o $@ $< $(APP_OBJS) \
-		$(LINK_GROUP_START) $(TCL_LINK_LIBS) $(LINK_GROUP_END) \
-		$(TCL_SYSLIBS) $(APP_LDFLAGS) $(SIZE_LDFLAGS)
-	$(call strip-launcher,$@)
-
-$(LAUNCHER_WISH): $(LAUNCHER_SRC) $(STATIC_PKGS_H) $(WISH) $(TCL_STAMPS)
-	mkdir -p $(@D)
-	$(LAUNCHER_LD) $(TCL_CFLAGS) $(SIZE_CFLAGS) -DWITH_TK $(EMBED_CFLAGS) -o $@ $< $(APP_OBJS) \
-		$(LINK_GROUP_START) $(TK_LINK_LIBS) $(LINK_GROUP_END) \
-		$(TCL_SYSLIBS) $(TK_SYSLIBS) $(APP_LDFLAGS) $(SIZE_LDFLAGS)
-	$(call strip-launcher,$@)
-endif
 
 # ==== The archive ====
 # lib$(LIB_NAME).a = the shim + the image in .rodata + every static archive,
@@ -544,7 +420,7 @@ LIBOUT      := $(BASEDIR)/lib$(LIB_NAME).a
 
 $(SCRIPTS_ZIP): $(TCL_STAMPS) $(TCLIMAGE) $(SCRIPT_FILES)
 	mkdir -p $(@D)
-	$(call tclimage,$@,,0,$(SOURCES),,$(APP_EXCLUDE))
+	$(call tclimage,$@,$(SOURCES),$(APP_EXCLUDE))
 
 ifdef MACOS
 # ld64 has neither `-b binary` nor an objcopy: assemble the zip into
@@ -562,7 +438,7 @@ $(SCRIPTS_OBJ): $(SCRIPTS_ZIP)
 	$(KIT_OBJCOPY) --rename-section .data=.rodata,alloc,load,readonly,data,contents $@
 endif
 
-$(SHIM_OBJ): $(LIB_SHIM_SRC) $(STATIC_PKGS_H) $(TCLSH)
+$(SHIM_OBJ): $(LIB_SHIM_SRC) $(TCLMK_DIR)/embed/tacky.h $(TCLMK_DIR)/embed/extensions.h $(TCLSH)
 	mkdir -p $(@D)
 	$(SHIM_CC) $(TCL_CFLAGS) -O2 $(SIZE_CFLAGS) $(EMBED_CFLAGS) -c -o $@ $(LIB_SHIM_SRC)
 

@@ -38,8 +38,7 @@
 # etc) we use webrtc"). Media on the phone is the app's own org.webrtc under
 # the `host` media backend (lib/tackymedia/media_host.tcl), or libtacky_webrtc
 # for Android under `webrtc` (platforms/webrtc.mk android-so); the archive
-# carries no media natives and the shim is compiled with -DTACKY_WITHOUT_AV
-# (the Makefile's android-lib). From 2026-09-22 until then this file also
+# carries no media natives (the Makefile's android-lib). From 2026-09-22 until then this file also
 # cross-built a static libdatachannel with libjuice, libsrtp2 and libusrsctp
 # and unpacked Opus and libvpx for the rtc, rtcma and rtcmv bindings; that
 # stack is the another-rtc repository now and none of it is built for Android.

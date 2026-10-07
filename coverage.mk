@@ -189,7 +189,7 @@ coverage-cext-lines:
 	      > $(COV_DIR)/c/$$e.lines.gcov || true; \
 	done
 
-# ---- coverage-embed: SQLCipher's provider, the libtacky shim, the launcher --
+# ---- coverage-embed: SQLCipher's provider, the libtacky shim, the daemon --
 #
 # Three files of ours that no extension suite measured:
 #
@@ -201,21 +201,19 @@ coverage-cext-lines:
 #       TACO_EXT_DIR like the other instrumented extensions, so every suite
 #       that opens a store counts, and its own two run beside them
 #       (test_sqlite3.tcl through SQL, test_provider.c through the table).
-#   embed/tacky.c  the archive's C ABI, driven by tests/embed_host.c.
-#   embed/launcher.c, embed/tackyd_static.c  the one-file executables' main
-#       and registrations, through examples/tackyd-json/test.tcl against a
-#       tackyd-json whose launcher is linked --coverage (a relink, the
-#       interpreter archives are the ordinary ones). The WITH_TK compile of
-#       launcher.c (tacky-tk) is not measured: its test runs the script
-#       under the machine's wish9.0, not the binary.
+#   embed/tacky.c  the archive's C ABI, through tests/embed_host.c's hooks
+#       build (every case of the test; the Makefile's test-embed-host).
+#   embed/tackyd.c  the daemon, through examples/tackyd-json/test.tcl and
+#       tests/tackyd.tcl against a dist/tackyd-json whose own object is
+#       compiled --coverage (the archive it links is the ordinary one).
 #
 # The last two are built by this repository's Makefile (it knows the
-# archive's trees and flags), with this file included for the image rule
-# below: COV_TACKY_FLAGS names the trees as build.mk's TACKY_MAKE_FLAGS and
-# TACKY_FLAGS do (BUILDDIR, DEPSDIR, CARGO_TARGET_DIR, CARGO_PROFILE ...).
-# Without it only the provider is measured. The archive is brought up to
-# date first with the ordinary flags, so the instrumented sub-make relinks
-# and never rebuilds a shared tree with --coverage.
+# archive's trees and flags), with this file included: COV_TACKY_FLAGS names
+# the trees as build.mk's TACKY_MAKE_FLAGS and TACKY_FLAGS do (BUILDDIR,
+# DEPSDIR, CARGO_TARGET_DIR, CARGO_PROFILE ...); the Makefile's coverage-all
+# passes its own. Without it only the provider is measured. The archive is
+# brought up to date first with the ordinary flags, so the instrumented
+# sub-make only compiles the two objects and links against it.
 #
 #     make -f deps.mk -f coverage.mk coverage-embed COV_TACKY_FLAGS='BUILDDIR=... DEPSDIR=... CARGO_TARGET_DIR=...'
 #
@@ -225,11 +223,10 @@ coverage-cext-lines:
 COV_EMBED_DIR   := $(COV_DIR)/embed
 COV_SQLITE3_DIR := $(COV_DIR)/ext/sqlite3
 COV_TACKY_FLAGS ?=
-COV_EMBED_MAKE = $(MAKE) -C $(TACKY_DIR) -f Makefile -f coverage.mk $(COV_TACKY_FLAGS) COV_DIR=$(COV_DIR)
+COV_EMBED_MAKE = $(MAKE) -C $(TACKY_DIR) -f Makefile $(COV_TACKY_FLAGS) COV_DIR=$(COV_DIR)
 COV_EMBED_VARS = EMBED_CFLAGS=--coverage 'CXX=$(CXX) --coverage' STRIP=0 \
-    EMBED_HOST=$(COV_EMBED_DIR)/shim/embed_host EMBED_HOST_SHIM=$(COV_EMBED_DIR)/shim/embed_host_shim.o \
-    EMBED_HOST_OBJ=$(COV_EMBED_DIR)/shim/embed_host.o \
-    LAUNCHER_TCLSH=$(COV_EMBED_DIR)/launcher/launcher_tclsh TACKYD_STATIC_OBJ=$(COV_EMBED_DIR)/launcher/tackyd_static.o
+    EMBED_HOST_HOOKS=$(COV_EMBED_DIR)/embed_host_hooks EMBED_HOST_HOOKS_OBJ=$(COV_EMBED_DIR)/embed_host_hooks.o \
+    EMBED_HOST_HOOKS_SHIM=$(COV_EMBED_DIR)/tacky.o TACKYD_OBJ=$(COV_EMBED_DIR)/tackyd.o TACKYD=$(COV_EMBED_DIR)/tackyd-json
 
 .PHONY: coverage-embed coverage-embed-build coverage-embed-run coverage-embed-report
 
@@ -244,7 +241,7 @@ coverage-embed-report: coverage-embed-run
 
 coverage-embed-build: sqlite3
 	rm -rf $(COV_SQLITE3_DIR) $(COV_EMBED_DIR)
-	mkdir -p $(COV_SQLITE3_DIR) $(COV_EMBED_DIR)/shim $(COV_EMBED_DIR)/launcher
+	mkdir -p $(COV_SQLITE3_DIR) $(COV_EMBED_DIR)
 	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -Wall -Wextra -Werror -O0 -g --coverage \
 	    -c -o $(COV_SQLITE3_DIR)/sqlcipher_libressl.o $(abspath $(SQLITE3_PROVIDER))
 	$(CC) -shared --coverage -o $(COV_SQLITE3_DIR)/sqlite3.so \
@@ -253,9 +250,9 @@ coverage-embed-build: sqlite3
 	cp $(EXT_DIR)/sqlite3/pkgIndex.tcl $(COV_SQLITE3_DIR)/
 ifneq (,$(strip $(COV_TACKY_FLAGS)))
 	$(MAKE) -C $(TACKY_DIR) $(COV_TACKY_FLAGS) dist/libtacky.a
-	$(COV_EMBED_MAKE) $(COV_EMBED_VARS) $(COV_EMBED_DIR)/shim/embed_host $(COV_EMBED_DIR)/launcher/tackyd-json
+	$(COV_EMBED_MAKE) $(COV_EMBED_VARS) $(COV_EMBED_DIR)/embed_host_hooks $(COV_EMBED_DIR)/tackyd-json
 else
-	@echo "coverage-embed: COV_TACKY_FLAGS is empty, so the shim and the launcher are not measured"
+	@echo "coverage-embed: COV_TACKY_FLAGS is empty, so the shim and the daemon are not measured"
 endif
 	find $(COV_SQLITE3_DIR) $(COV_EMBED_DIR) -name '*.gcda' -delete
 
@@ -263,9 +260,10 @@ coverage-embed-run:
 	$(TCLSH9) $(EXT_SRC)/sqlite3/tests/test_sqlite3.tcl $(COV_SQLITE3_DIR) $(SQLCIPHER_SRC)
 	$(call sqlite3-provider-test,$(COV_SQLITE3_DIR)/sqlcipher_libressl.o,$(COV_EMBED_DIR)/test_provider,--coverage)
 	$(COV_EMBED_DIR)/test_provider
-	if [ -x $(COV_EMBED_DIR)/shim/embed_host ]; then timeout 300 $(COV_EMBED_DIR)/shim/embed_host; fi
-	if [ -x $(COV_EMBED_DIR)/launcher/tackyd-json ]; then \
-	    $(TCLSH9) $(TACKY_DIR)/examples/tackyd-json/test.tcl $(COV_EMBED_DIR)/launcher/tackyd-json; fi
+	if [ -x $(COV_EMBED_DIR)/embed_host_hooks ]; then timeout 300 $(COV_EMBED_DIR)/embed_host_hooks; fi
+	if [ -x $(COV_EMBED_DIR)/tackyd-json ]; then \
+	    $(TCLSH9) $(TACKY_DIR)/examples/tackyd-json/test.tcl $(COV_EMBED_DIR)/tackyd-json && \
+	    $(TCLSH9) $(TACKY_DIR)/tests/tackyd.tcl $(COV_EMBED_DIR)/tackyd-json; fi
 	@# The smoke test closes the daemon's stdin without waiting for it; its
 	@# counts are written when it exits after `taco destroy`.
 	for i in $$(seq 1 100); do pgrep -x tackyd-json >/dev/null || break; sleep 0.2; done
@@ -274,20 +272,11 @@ coverage-embed-run:
 # objects lets gcov find the sources and write the line files there.
 coverage-embed-report:
 	mkdir -p $(COV_DIR)/c
-	for d in shim launcher; do ln -sfn $(abspath $(TACKY_DIR))/embed $(COV_EMBED_DIR)/$$d/embed; done
+	ln -sfn $(abspath $(TACKY_DIR))/embed $(COV_EMBED_DIR)/embed
 	( cd $(COV_SQLITE3_DIR) && $(GCOV) *.gcda ) > $(COV_DIR)/c/embed-sqlite3.gcov.txt 2>&1
-	if ls $(COV_EMBED_DIR)/shim/*.gcda >/dev/null 2>&1; then \
-	    ( cd $(COV_EMBED_DIR)/shim && $(GCOV) *.gcda ) > $(COV_DIR)/c/embed-shim.gcov.txt 2>&1; fi
-	if ls $(COV_EMBED_DIR)/launcher/*.gcda >/dev/null 2>&1; then \
-	    ( cd $(COV_EMBED_DIR)/launcher && $(GCOV) *.gcda ) > $(COV_DIR)/c/embed-launcher.gcov.txt 2>&1; fi
+	if ls $(COV_EMBED_DIR)/*.gcda >/dev/null 2>&1; then \
+	    ( cd $(COV_EMBED_DIR) && $(GCOV) *.gcda ) > $(COV_DIR)/c/embed-shim.gcov.txt 2>&1; fi
 	@grep -h -A1 "^File '.*\(sqlcipher_libressl\|embed/[a-z_]*\)\.c'" $(COV_DIR)/c/embed-*.gcov.txt || true
-
-# In the Makefile's context (COV_EMBED_MAKE): tackyd-json's image on the
-# instrumented launcher, as the Makefile's dist/tackyd-json rule appends it.
-ifdef LAUNCHER_TCLSH
-$(COV_EMBED_DIR)/launcher/tackyd-json: $(LAUNCHER_TCLSH) $(TCL_STAMPS) $(TCLIMAGE)
-	$(call tclimage,$@,$(LAUNCHER_TCLSH),0,lib examples/tackyd-json,examples/tackyd-json/tackyd-json.tcl,$(APP_EXCLUDE) test.tcl README.md)
-endif
 
 # ---- the another-rtc backend's C (MEDIA_BACKEND=another-rtc) ------------
 #

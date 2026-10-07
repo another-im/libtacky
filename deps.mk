@@ -63,9 +63,9 @@ MEDIA_DIR     := $(TACKY_DIR)/native/tacky-media
 #            extensions in EXT_DIR/{rtc,rtcma,rtcmv} (the packages
 #            another_rtc::{rtc,audio,video}) against this
 #            tree's LibreSSL and Tcl 9 (ANOTHER_RTC_MAKE below), and its `make
-#            test` runs behind test-media. Not merged into libtacky.a: the
-#            archive is built with -DTACKY_WITHOUT_AV whichever backend is
-#            named, and a bundled host on another-rtc loads the shared extensions
+#            test` runs behind test-media. Not merged into libtacky.a
+#            whichever backend is named: a bundled host on another-rtc loads
+#            the shared extensions
 #            (another-rtc's libdatachannel-static and codecs targets are there
 #            for a static merge, which this tree does not do since the move).
 #   none     neither: calls run on the host's or the page's stack (the host
@@ -905,15 +905,15 @@ endef
 ##   which ran under test-tackystorage until 2026-09-29: test_tackystorage.tcl
 ##   the typed Tcl API over sqlite3, test_boot.tcl boots taco itself
 ##   (accounts, settings, surviving a restart), test_profile_lock.tcl holds
-##   one profile against a second process, and test_libtacky.tcl drives the
-##   whole stack through the real GUI-side router.
+##   one profile against a second process, and test_tackydriver.tcl drives the
+##   whole stack through the in-process driver (lib/tackydriver).
 test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 	$(TCLSH9) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring.tcl $(abspath $(EXT_DIR)/tackykeyring)
 	$(FAULT_RUN) $(EXT_SRC)/tackykeyring/tests/test_tackykeyring_faults.tcl $(abspath $(EXT_DIR)/tackykeyring)
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_tackystorage.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_boot.tcl
 	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_profile_lock.tcl
-	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_libtacky.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tcl/test_tackydriver.tcl
 
 ## fault-shim: ext/common/tests/fault_shim.c -> $(FAULT_SHIM), the library
 ##   the extensions' fault suites (ext/<name>/tests/test_<name>_faults.tcl)
@@ -1178,25 +1178,29 @@ test-tk-example: another-tacky
 	    $(call skip,test-tk-example needs wish9.0 and xvfb-run); fi; \
 	cd $(TACKY_DIR) && timeout 120 xvfb-run -a wish9.0 examples/tacky-tk/test.tcl
 
-## test-tackyd-json: the standalone daemon boots and answers
-##   Builds it first (`tackyd-json`: the Makefile's, or build.mk's, which
-##   hands the Makefile its build trees), so what is tested is the daemon of
-##   this checkout rather than whatever dist/tackyd-json an older build left
-##   (the 2026-09-29 review, M1); the test script's own skip for a missing
-##   binary can then not happen.
+## test-tackyd-json: the daemon (embed/tackyd.c over the shipped archive) boots,
+##   answers and stops: examples/tackyd-json/test.tcl speaks the protocol to
+##   it, tests/tackyd.tcl its ends (stdin's end and SIGTERM exit 0, a frame
+##   split across writes and one larger than a read, a length line out of
+##   step exits 1). Builds it first (`tackyd-json`: the Makefile's, or
+##   build.mk's, which hands the Makefile its build trees), so what is tested
+##   is the daemon of this checkout rather than whatever dist/tackyd-json an
+##   older build left (the 2026-09-29 review, M1).
 test-tackyd-json: tackyd-json
 	@test -x $(TACKY_DIR)/dist/tackyd-json || { echo "test-tackyd-json: no $(TACKY_DIR)/dist/tackyd-json after building it" >&2; exit 1; }
 	$(TCLSH9) $(TACKY_DIR)/examples/tackyd-json/test.tcl
+	$(TCLSH9) $(TACKY_DIR)/tests/tackyd.tcl $(TACKY_DIR)/dist/tackyd-json
 
 ## test-lib: the archive's C ABI (embed/tacky.h) answers for itself
-##   tests/embed_host.c against dist/libtacky.a: three create -> account
-##   list -> destroy cycles, the create -> send -> destroy churn, and a
-##   destroy the backend outlasts (a stop script sleeps past the reap bound
-##   and then emits: nothing may reach the host once tacky_destroy has
-##   returned, the 2026-09-28 M3). The rule itself is this repository's
-##   Makefile's (`test-embed-host`: it knows the archive's Tcl headers and
-##   the shim's flags); skips when the archive is not built, as
-##   test-tackyd-json does.
+##   tests/embed_host.c against libtacky.a, linked twice (the archive's own
+##   shim, and a shim with the stop-script hook): the init failure at each
+##   stage, an emit before tacky_create returns, create -> account list ->
+##   destroy cycles, two live handles, tacky_send from several threads in
+##   order, the create -> send -> destroy churn, requests that are not JSON
+##   or not UTF-8, and a destroy the backend outlasts (nothing may reach the
+##   host once tacky_destroy has returned, the 2026-09-28 M3). The rule
+##   itself is this repository's Makefile's (`test-embed-host`: it knows the
+##   archive's Tcl headers) and builds the archive first.
 ##   The sub-make is told what build.mk's `libtacky` tells it (its trees),
 ##   so a stale archive is rebuilt the same way and never looked for in the
 ##   Makefile's default places.
@@ -1304,8 +1308,7 @@ floor-clean:
 	rm -rf $(TACKY_DIR)/dist $(TACKY_DIR)/libtacky.a $(TACKY_DIR)/libtacky.a.debug \
 	       $(TACKY_DIR)/tacky $(TACKY_DIR)/tacky.debug $(TACKY_DIR)/tackyd-json $(TACKY_DIR)/tackyd-json.debug
 	rm -rf $(TACKY_DIR)/_build/scripts.o $(TACKY_DIR)/_build/scripts.zip $(TACKY_DIR)/_build/shim.o \
-	       $(TACKY_DIR)/_build/ext-static $(TACKY_DIR)/_build/launcher_tclsh* $(TACKY_DIR)/_build/launcher_wish* \
-	       $(TACKY_DIR)/_build/tclwuffs $(TACKY_DIR)/_build/tackyd_static.o
+	       $(TACKY_DIR)/_build/ext-static $(TACKY_DIR)/_build/tackyd.o
 	rm -rf $(LIBRESSL_SRC) $(LIBRESSL_BUILD)/build $(LIBRESSL_PREFIX)
 	rm -rf $(SQLCIPHER_SRC) $(SQLITE3_TCL9_OBJ)
 	rm -f .tacky-load.tcl .rtc-load.tcl $(TACKY_DIR)/tests/.run-one.tcl
