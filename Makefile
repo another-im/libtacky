@@ -343,6 +343,13 @@ test-lib: dist/lib$(LIB_NAME).a
 # floor and of Tacky itself, the media backend's own suites included
 # (test-media-webrtc, or test-media for datachannel, which a machine with no
 # sound card passes on the dummy devices).
+## clean: what the build made (floor-clean: the Rust targets, the extensions,
+##   libtacky.a, dist/, the media, LibreSSL and SQLCipher builds), keeping the
+##   Tcl toolchain and what was downloaded. distclean: all of _build too.
+.PHONY: clean distclean
+clean: floor-clean
+distclean: floor-distclean
+
 .PHONY: all test help coverage-all
 all: floor dist
 
