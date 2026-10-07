@@ -640,11 +640,11 @@ test omemo-prepare-chat-warms-peer {prepare_chat fetches lists and bundles and c
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
         set ::got ""
-        c omemo prepare_chat -jid $::test::omemo::ROMEO -command {apply {{jid devs} {set ::got [list $jid $devs]}}}
+        c omemo prepare_chat -jid $::test::omemo::ROMEO -command {apply {{devs} {set ::got $devs}}}
         ::test::omemo::settle
         list $::got [::test::omemo::fetchesOf $::test::omemo::ROMEO [::taco::omemo::bundlesNode legacy 4242]] \
             [expr {[dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] fingerprint] eq [$::R fingerprint]}]
-    } -result {{romeo@montague.lit 4242} 1 1}
+    } -result {4242 1 1}
 
 # ---- incoming --------------------------------------------------------------------
 

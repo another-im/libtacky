@@ -53,6 +53,11 @@ test debugtap-register-session-unknown-token {register session on a token with n
         tacky register session -token nope
     } -returnCodes error -result {No registration session for token "nope"}
 
+test debugtap-on-needs-a-stream {a tap naming neither an account nor a registration token is refused, and takes no tap id} \
+    {*}$reg_common -body {
+        list [catch {tacky debugtap on} err] $err [tacky debugtap on -token ""]
+    } -result {1 {debugtap on needs -acc or -token} 1}
+
 test debugtap-on-a-registration-hooks-its-stream {a tap on a registration token sets the bareconn's -ondebugstanza} \
     {*}$reg_common -body {
         set before [[regconn] cget -ondebugstanza]

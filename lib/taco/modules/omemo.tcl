@@ -4754,7 +4754,8 @@ snit::type taco_omemo {
 
     # Warm a peer: fetch both device lists (and, through ApplyDevicelist, the
     # bundles of their devices) so a later encrypt is a cache hit. -command
-    # fires once both lists have answered, as {*}$cb $peerJid $devices.
+    # fires once both lists have answered, with the peer's devices: one
+    # argument, as a host's request is answered.
     method prepare_chat {args} {
         array set opts {-command {apply {args {}}}}
         array set opts $args
@@ -4777,7 +4778,7 @@ snit::type taco_omemo {
             return
         }
         dict unset PrepareState $peerJid
-        {*}[dict get $state cb] $peerJid [$self device_list -jid $peerJid]
+        {*}[dict get $state cb] [$self device_list -jid $peerJid]
     }
 
     # trust_list -jid $peerJid -> an OmemoTrust per device the account knows

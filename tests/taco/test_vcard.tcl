@@ -128,18 +128,19 @@ proc vcard_fetch_error {iq condition} {
     }
 }
 
-test vcard-setnick-after-a-failed-fetch-publishes-nothing {a fetch that timed out fails the nick change instead of publishing a vCard holding only the nick} \
+test vcard-setnick-after-a-failed-fetch-publishes-nothing {a fetch that timed out fails the nick change on -onerror instead of publishing a vCard holding only the nick} \
     {*}$vcard_common \
     -body {
         set ::res ""
         c.conn clear
-        c vcard set_nick -nick Igor -command {apply {{s m} { set ::res [list $s $m] }}}
+        c vcard set_nick -nick Igor -command {apply {{r} { set ::res [list ok $r] }}} \
+            -onerror {apply {{m} { set ::res [list error $m] }}}
         c.conn feed [vcard_fetch_error [last_vcard_iq] remote-server-timeout]
         update idletasks
         list [llength [lmap iq [c.conn get_written] {
                  if {[xsearch $iq -get @type] ne "set"} continue; set iq }]] \
-             [lindex $::res 0] [dict get [c vcard get] fetched]
-    } -result {0 error 0}
+             $::res [dict get [c vcard get] fetched]
+    } -result {0 {error remote-server-timeout} 0}
 
 test vcard-setname-after-a-failed-fetch-reaches-onerror {set_name's -onerror hears a failed fetch, and nothing is published} \
     {*}$vcard_common \
@@ -168,7 +169,7 @@ test vcard-refused-nick-publish-forgets-the-claim {a refused set_nick leaves no 
     {*}$vcard_common \
     -body {
         c.conn clear
-        c vcard set_nick -nick New -command {apply {{s m} {}}}
+        c vcard set_nick -nick New -command {apply {{r} {}}} -onerror {apply {{m} {}}}
         c.conn feed [own_vcard_result [last_vcard_iq] [list [j NICKNAME -body Old]]]
         update idletasks
         c.conn feed [j iq -type error -id [xsearch [last_vcard_iq] -get @id] {
@@ -177,6 +178,30 @@ test vcard-refused-nick-publish-forgets-the-claim {a refused set_nick leaves no 
         update idletasks
         list [c vcard nick] [dict get [c vcard get] fetched]
     } -result {{} 0}
+
+test vcard-photo-and-nick-changes-answer-a-wire-request-once \
+    {set_nick, set_photo and clear_photo answer a token's one-argument -command or -onerror, as a host's request needs} \
+    {*}$vcard_common \
+    -body {
+        set ::got {}
+        set ok {apply {{r} { lappend ::got [list ok $r] }}}
+        set err {apply {{m} { lappend ::got [list err $m] }}}
+        c.conn clear
+        c vcard set_nick -nick Igor -command $ok -onerror $err
+        c.conn feed [vcard_fetch_error [last_vcard_iq] remote-server-timeout]
+        update idletasks
+        c vcard set_photo -type image/png -data png -command $ok -onerror $err
+        c.conn feed [own_vcard_result [last_vcard_iq] {}]
+        update idletasks
+        c.conn feed [j iq -type result -id [xsearch [last_vcard_iq] -get @id]]
+        update idletasks
+        c vcard clear_photo -command $ok -onerror $err
+        c.conn feed [j iq -type error -id [xsearch [last_vcard_iq] -get @id] {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        set ::got
+    } -result {{err remote-server-timeout} {ok {}} {err forbidden}}
 
 # -- the other common fields (XEP-0054) --------------------------------------------
 
@@ -263,7 +288,7 @@ test vcard-clearphoto-on-the-wire \
     -body {
         set ::st ""
         c.conn clear
-        c vcard clear_photo -command {apply {{s m} { set ::st $s }}}
+        c vcard clear_photo -command {apply {{r} { set ::st ok }}}
         set fetch [last_vcard_iq]
         c.conn feed [own_vcard_result $fetch [vc_card]]
         update idletasks

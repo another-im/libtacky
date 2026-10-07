@@ -7,9 +7,9 @@ if 0 {
     Tacky API:
         tacky vcard nick -acc $acc
             Returns cached nickname (empty string if not yet fetched)
-        tacky vcard set_nick -acc $acc -nick $name -command $cb
-            Update NICKNAME and republish vCard
-            Callback: {*}$cb ok "" | {*}$cb error $msg
+        tacky vcard set_nick -acc $acc -nick $name -command $cb ?-onerror $ecb?
+            Update NICKNAME and republish vCard. -command gets "", -onerror
+            the error text.
         tacky vcard get -acc $acc
             The own vCard's fields as cached: {fn given family nickname
             email tel url org orgunit title role bday desc fetched}; email
@@ -38,9 +38,9 @@ if 0 {
             request card shows before anyone accepts.
 
     Internal (caller is taco_avatar, XEP-0398 legacy-compat mirror):
-        $client vcard set_photo -type $mime -data $bytes ?-command $cb?
+        $client vcard set_photo -type $mime -data $bytes ?-command $cb? ?-onerror $ecb?
             Replace or add PHOTO and republish.
-        $client vcard clear_photo ?-command $cb?
+        $client vcard clear_photo ?-command $cb? ?-onerror $ecb?
             Drop PHOTO and republish.
 
     Our photo's XEP-0153 hash: whenever the own vCard is read or written,
@@ -87,17 +87,17 @@ snit::type taco_vcard {
 
     # Update NICKNAME and republish the full vCard.
     method set_nick {args} {
-        array set opts {-command ""}
+        array set opts {-command "" -onerror ""}
         array set opts $args
         if {$CachedVCard eq ""} {
-            $self Fetch [mymethod DoSetNick $opts(-nick) $opts(-command)] \
-                [$self StatusError $opts(-command)]
+            $self Fetch [mymethod DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)] \
+                $opts(-onerror)
         } else {
-            $self DoSetNick $opts(-nick) $opts(-command)
+            $self DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)
         }
     }
 
-    method DoSetNick {nick command args} {
+    method DoSetNick {nick command onerror args} {
         # Replace or add NICKNAME child
         set children [dict get $CachedVCard children]
         set newChildren {}
@@ -116,7 +116,7 @@ snit::type taco_vcard {
 
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnPublishResult $command]
+            -command [mymethod OnPublishResult $command $onerror]
     }
 
     # -- the name fields (docs/discovery.md) ---------------------------------
@@ -394,25 +394,25 @@ snit::type taco_vcard {
     # clients still see the current photo. -data "" clears it (also used
     # by clear_photo below).
     method set_photo {args} {
-        array set opts {-type image/png -data "" -command ""}
+        array set opts {-type image/png -data "" -command "" -onerror ""}
         array set opts $args
+        set do [list $opts(-type) $opts(-data) $opts(-command) $opts(-onerror)]
         if {$CachedVCard eq ""} {
-            $self Fetch [mymethod DoSetPhoto $opts(-type) $opts(-data) $opts(-command)] \
-                [$self StatusError $opts(-command)]
+            $self Fetch [mymethod DoSetPhoto {*}$do] $opts(-onerror)
         } else {
-            $self DoSetPhoto $opts(-type) $opts(-data) $opts(-command)
+            $self DoSetPhoto {*}$do
         }
     }
 
     method clear_photo {args} {
-        array set opts {-command ""}
+        array set opts {-command "" -onerror ""}
         array set opts $args
-        $self set_photo -data "" -command $opts(-command)
+        $self set_photo -data "" -command $opts(-command) -onerror $opts(-onerror)
     }
 
     # snit reserves "type" as a magic method-arglist name, so the MIME
     # type parameter here is mimeType, not type.
-    method DoSetPhoto {mimeType rawData command} {
+    method DoSetPhoto {mimeType rawData command onerror args} {
         # Replace or drop the PHOTO child; every other field is preserved.
         set children [dict get $CachedVCard children]
         set newChildren {}
@@ -431,13 +431,7 @@ snit::type taco_vcard {
 
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnPublishResult $command]
-    }
-
-    # The -onerror form of a `{*}$cb ok|error $msg` callback, "" for none.
-    method StatusError {command} {
-        if {$command eq ""} { return "" }
-        return [list {*}$command error]
+            -command [mymethod OnPublishResult $command $onerror]
     }
 
     # Every change republishes the whole vCard, so it starts from the one on
@@ -478,17 +472,17 @@ snit::type taco_vcard {
         }
     }
 
-    method OnPublishResult {command stanza} {
+    method OnPublishResult {command onerror stanza} {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "result"} {
             $client emit vcard <Update>
             $self AnnouncePhoto
-            if {$command ne ""} { {*}$command ok "" }
+            if {$command ne ""} { {*}$command "" }
         } else {
             # The cache already holds the change the server refused; the next
             # one starts again from what the server has.
             set CachedVCard ""
-            if {$command ne ""} { {*}$command error [ErrorText [stanza_error $stanza]] }
+            if {$onerror ne ""} { {*}$onerror [ErrorText [stanza_error $stanza]] }
         }
     }
 
