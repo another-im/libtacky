@@ -14,3 +14,4 @@ package ifneeded tacky::mediaconformance 0.1 [list source [file join $dir media_
 package ifneeded tacky::chaospeer 0.1 [list source [file join $dir chaospeer.tcl]]
 package ifneeded tacky::iossurface 0.1 [list source [file join $dir ios_surface.tcl]]
 package ifneeded tacky::draftsharness 0.1 [list source [file join $dir drafts_harness.tcl]]
+package ifneeded tacky::mockstream 0.1 [list source [file join $dir mock_stream.tcl]]

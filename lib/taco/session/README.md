@@ -94,6 +94,20 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
     fast        fast.tcl's dict (stored token, issued token, mechanism, expiry, count)
     liveness    liveness.tcl's dict (deadlines against [tacky::stream now], attempt, srtt)
     console     console.tcl's dict (on, ring, count, bytes)
+    inline      what Bind 2 enabled inside the authentication, a list of namespaces
+                (bind.tcl sets it; {} on the RFC 6120 path, on a resume, before Ready)
+    auth        what the sign-in negotiated, for `status`'s link: a dict of
+                sasl_mechanism channel_binding sasl2 fast bind2 (sasl.tcl and
+                bind.tcl set the keys they know; session.tcl clears it per dial)
+    mode        client | bare | component, from `config` (-mode)
+    encrypted   1 when the link is under TLS (the `open` event's link says)
+
+Namespaces: the seam's commands and `Get`/`Set` are `::tacky::session::*`
+(session.tcl); every other call above lives in its file's namespace, session.tcl's
+own in `::tacky::session::session`. Each file opens its namespace with
+`namespace path ::tacky::session`, so `Get $S k`, `session::End $S ...`,
+`sm::Count $S $node` resolve from any of them (Tcl 9 resolves a relative
+qualified name through the path).
 
 Calls across files (each file implements the ones under its name; a caller
 may assume them):
@@ -109,7 +123,7 @@ may assume them):
                   Ready S RESUMED              bound or resumed: features/inline known,
                                                the host gets {type ready ...}
     stream.tcl    Dial S                       a new tacky::stream from `config`; events
-                                               arrive at OnStream S GEN KIND DATA
+                                               arrive at OnStream S GEN H KIND DATA
                   Restart S                    tacky::stream open after <success/>
                   Phase S PHASE                set `phase`; dispatch follows it
                   Header S ATTRS               the header node to open with (component and
@@ -133,13 +147,23 @@ may assume them):
     fast.tcl      Offer S FEATURES -> {mechanism token} | ""   what to present or request
                   Proof S MECHANISM TOKEN -> initiator message; Check S NODE -> 0|1 responder
                   Issued S NODE; Rejected S COND; Used S; Stored S TOKEN; Dead S COND -> 0|1
+                  Configure S NEW -> NEW         session::configure hands it the new config dict
+                                               before storing it: the higher count of a token
+                                               held again, the issued token acknowledged or
+                                               dropped (R7); returns the dict to store
     bind.tcl      Request S -> NODE              the Bind 2 <bind/> to inline (or "" when not offered)
                   Begin S FEATURES               RFC 6120 bind: send the iq
                   Handle S NODE -> 0|1           the bind iq result or error during `phase bind`
                   Inline S NODE                  Bind 2's <bound/>: jid, inline features -> provisional
                   Features S NODE                the server's own features after Ready replace them
     sm.tcl        Request S -> NODE | ""         <enable/> or <resume/> to inline (Bind 2)
-                  Begin S                        RFC 6120: send <enable/> or <resume/>
+                  Begin S                        RFC 6120: <resume/> when an id is held and not
+                                               refused on this stream, else <enable/>, else
+                                               (no <sm/> in `features`, or not a client)
+                                               session::Ready S 0 at once. stream.tcl calls it
+                                               at the post-auth features when an id is held,
+                                               bind.tcl after a bind result; a <failed/>
+                                               resume calls bind::Begin S FEATURES itself
                   Handle S NODE -> 0|1           <enabled/> <resumed/> <failed/> <a/> <r/> at any phase
                   Inline S NODE                  the same, arriving inside SASL2
                   Count S NODE                   an inbound stanza was handed to the host (h++)
@@ -157,12 +181,38 @@ An element the phase does not expect is `End S transport protocol ...` with a
 stream error written first where RFC 6120 asks for one. No file reads another
 file's dict key except through the calls above.
 
-## Tests
+## What the session asks of `tacky::stream` besides (session.tcl, stream.tcl)
 
-tests/taco/test_session_*.tcl, one per R-row group, against
-tests/taco/fakepeer.tcl (it learns SASL2, Bind 2, FAST, OAuth, XEP-0480,
-XEP-0474, CSI inline) and the stream core's TLS relay for -PLUS and the HT
-exporter proofs. tests/taco/mock_stream.tcl stands in for `tacky::stream`
-(same commands, scripted events) so each file's logic is tested without a
-socket. tests/tcl/test_session.tcl and tests/taco/test_conn.tcl stay as they
-are.
+tests/taco/mock_stream.tcl speaks the binding as the next section gives it.
+Two things the session relies on that the section leaves open:
+
+    connect's DICT: domain, endpoint srv|tcp|websocket, host, port, url,
+      direct_tls 0|1, tls required|prefer|none, ca_pem, overrides,
+      discover_websocket 0|1, step_timeout_ms
+    open's LINK carries `opened 1` when the core opened the stream itself
+      (tls prefer and a server that offered no <starttls/>: the HEADER and the
+      features ELEMENT it read in the clear follow), and the session then does
+      not call `open` for that dial; without it the session answers `open`
+      with `tacky::stream open H ATTRS` (to, from, version, xmlns)
+
+## What `tacky::stream` delivers (the binding, ext/tackycore)
+
+`tacky::stream new -command PREFIX` calls `{*}PREFIX H KIND DATA`, KIND and DATA:
+
+    open     link dict {transport host port endpoint_source direct_tls encrypted
+             tls_version cipher exception pinned certificate}
+    header   the server's header as a childless node dict (attrs include xmlns)
+    element  a node dict {tag ns body tail attrs children}
+    footer   the node dict of a WebSocket <close/>, else ""
+    cert     {host reason detail sha256 subject issuer not_before not_after}
+             (sha256 AA:BB:.. upper case; an unknown time is 0)
+    log      {level error|warn|info|debug text T}
+    trace    {dir in|out text T}
+    closed   {reason io|tls|cert|timeout|resolve|eof|refused text T}
+
+`open H ATTRS` takes the header's attribute dict alone (the binding makes the tag
+`stream` in the streams namespace); `send H NODE` returns the wire byte count;
+`close H ?polite?` defaults to polite 1; `binding H TYPE` raises
+`{ATCL tackycore -5 UNAVAILABLE}` when the link is not bindable; `connect H DICT`'s
+`overrides` is a list of dicts {host H sha256 HEX ignore_until N}, the entries
+lib/taco keeps for -tls-overrides (`sha256_hex` is accepted as an alias).
