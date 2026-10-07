@@ -1,5 +1,5 @@
 //! The fragment API's refusals through the C surface, what tests/cov_session.rs
-//! held for axs_*: text that is not UTF-8 and a view that is not an element,
+//! held for the JSON fragments until 2026-10-07: text that is not UTF-8 and a view that is not an element,
 //! each refused by name with nothing handed out.
 
 use std::ffi::CStr;

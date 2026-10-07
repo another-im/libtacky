@@ -25,8 +25,8 @@
 //! fetched through the page's XMLHttpRequest (so the server must allow
 //! the page's origin), the `wss://` URL it names is dialled first, and
 //! the conventional URL on the domain follows it -- also when the document
-//! is not there, or not within [`tacky_xmpp::hostmeta::FETCH_TIMEOUT`],
-//! as the old session driver did.
+//! is not there, or not within [`super::hostmeta::FETCH_TIMEOUT`],
+//! as the Rust session's browser driver did until 2026-10-07.
 //!
 //! **The TLS policy**, where this module picks the scheme (a named host,
 //! the conventional URL): `Required` is `wss://` only, `None` is `ws://`
@@ -51,8 +51,8 @@
 //! inside it -- and it can also run *from inside* one of our own calls into
 //! the browser: registering handlers on a socket whose connection already
 //! failed delivers the failure at once, and so can a send on a socket the
-//! other end has closed. So the discipline of tacky-xmpp's browser driver
-//! holds here unchanged:
+//! other end has closed. So the discipline of the Rust session's browser
+//! driver (until 2026-10-07) holds here unchanged:
 //!
 //! 1. **A callback does almost nothing.** It appends to the mailbox and,
 //!    under the gate, calls the host's wake. No parsing, no state.
@@ -85,8 +85,8 @@ use std::ffi::{c_int, c_void};
 use std::time::{Duration, Instant};
 
 use minidom::Element;
-use tacky_xmpp::hostmeta;
-use tacky_xmpp::xmlstream::{Framing, Incoming, NS_FRAMING, Reader};
+use super::hostmeta;
+use super::xml::{Framing, Incoming, NS_FRAMING, Reader};
 
 pub use super::common::{
     CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, Stats, StreamError, TlsPolicy, TraceDir, now_ms,

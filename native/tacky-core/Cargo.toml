@@ -1,6 +1,6 @@
 [package]
 name = "tacky-core"
-description = "The messenger core under every host: one Backend trait (XMPP in-process), accounts in a client or component role, one frame dispatcher, and the C ABI every host links (tacky_core_*, tacky_keyring_*, the XML boundary and a sans-io TLS client)"
+description = "The native half under every host: the stream core (resolve, connect, TLS, WebSocket, the bounded XML stream) and the C ABI every host links (tacky_stream_*, tacky_xml_*, tacky_keyring_*, and a sans-io TLS client)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -44,45 +44,70 @@ path = "examples/stream_relay.rs"
 # the Rust side since 2026-09-29 (LOCALSTORE.md §3). Pure Rust, so the
 # browser build has it too.
 tacky-keyring = { path = "../tacky-keyring" }
-# The keyring ABI's bytes: base64 inside JSON (§9), the alphabet the keyring
-# file itself uses.
+# The keyring ABI's bytes (base64 inside JSON, the alphabet the keyring file
+# itself uses), and the PEM anchors' (src/stream/transport.rs).
 base64 = "0.23"
-tacky-xmpp = { path = "../tacky-xmpp", default-features = false }
+# The keyring ABI's arguments and answers, JSON text.
+serde_json = "1.0"
+# The element a stream carries, both ways (src/view.rs), and the bounded
+# incremental reader under it (src/stream/xml.rs).
 minidom = "0.19"
 rxml = "0.14.0"
-jid = { version = "0.12", features = ["serde"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-
-# The sans-io TLS client (src/ffi/tls.rs):
-# the rustls tacky-xmpp already links, driven sans-io over the session
-# crate's `tls_config`, so the lockfile gains no crate.
+# The I/O thread's transports (src/stream/transport.rs) and the sans-io TLS
+# client of src/ffi/tls.rs: one rustls configuration for both.
 rustls = { version = "0.23.45", optional = true }
+rustls-native-certs = { version = "0.8.4", optional = true }
+webpki-roots = { version = "1.0", optional = true }
+tungstenite = { version = "0.30.0", optional = true, features = ["rustls-tls-native-roots"] }
+# A certificate's fingerprint and tls-server-end-point (src/stream/certtrust.rs).
+sha2 = { version = "0.10", optional = true }
+# RFC 6120 §3.2.1 / XEP-0368 SRV lookups (src/stream/srv.rs), with the
+# system's resolver configuration. Only the synchronous `Resolver` is used,
+# so the runtime it brings up is a current-thread one that lives for one
+# lookup. No DNS-over-anything: the stub resolver is what the machine
+# already trusts.
+hickory-resolver = { version = "0.24", optional = true, default-features = false, features = ["system-config", "tokio-runtime"] }
+
+# The I/O thread's wakeup and wait (src/stream/wakeup.rs) are the one place
+# the crate touches the operating system directly: eventfd(2) on Linux, a
+# pipe elsewhere, and poll(2) through libc on Unix, WSAPoll and a loopback
+# socket pair through windows-sys on Windows. Each is pulled in only where
+# it applies, and only with `net`.
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Networking_WinSock"] }
 
 [dev-dependencies]
-# A certificate for the TLS peer of tests/cov_xmpp.rs (FAST tokens are only
-# issued over TLS), made in the test as tacky-xmpp's tests make theirs.
+# Certificates for the TLS tests, generated in the test rather than checked
+# in: a fixture on disk expires, and a private key in a repository is a
+# smell even when it only ever signs for 127.0.0.1. `aws_lc_rs` rather than
+# rcgen's default `ring`, so the whole workspace holds one crypto backend --
+# rustls already pulls aws-lc-rs.
 rcgen = { version = "0.14.7", default-features = false, features = ["aws_lc_rs"] }
-# The TLS peers of the tls module's tests (src/ffi/tls.rs) and of the
-# tls-test-server example: rustls's server half, the rustls tacky-xmpp
-# already links, so the lockfile gains no crate.
+# The TLS peers of the tests (src/ffi/tls.rs, tests/stream_*.rs) and of the
+# examples: rustls's server half.
 rustls = "0.23.45"
-# The server half of RFC 7395 for the stream relay (examples/stream_relay.rs):
-# the tungstenite tacky-xmpp already links, so the lockfile gains no crate.
+# The server half of RFC 7395 for the stream relay (examples/stream_relay.rs).
 tungstenite = "0.30.0"
 
 [features]
 default = ["net"]
-## The XMPP backend over the threaded runner (a desktop, a phone, a daemon).
-## Off (with `browser` instead), the ffi module is the keyring and XML ABI
-## without the session's thread.
-net = ["tacky-xmpp/net", "dep:rustls"]
-## The XMPP backend over the browser driver instead (wasm32-unknown-emscripten).
-## Without `net` it takes the place of the runner.
-browser = ["tacky-xmpp/browser"]
-## Mozilla's roots compiled into the session's TLS trust (iOS; see the session
-## crate's feature of the same name).
-bundled-roots = ["tacky-xmpp/bundled-roots"]
+## The stream core over an I/O thread per connection (a desktop, a phone, a
+## daemon): the transports, SRV, host-meta's fetch, the certificate trust and
+## the sans-io TLS client. Off, the ffi module is the keyring and the
+## fragment parser, and with `browser` the stream over the page's WebSocket.
+net = ["dep:rustls", "dep:sha2", "dep:rustls-native-certs", "dep:tungstenite", "dep:libc", "dep:windows-sys", "dep:hickory-resolver"]
+## The stream core over the page's WebSocket and timers instead
+## (wasm32-unknown-emscripten). It pulls in no dependencies: the browser is
+## the dependency.
+browser = []
+## Mozilla's roots compiled in, beside whatever the native store yields: for
+## a platform whose native store the transport cannot read (iOS, where
+## rustls-native-certs has no backend). Off elsewhere: the machine's store
+## is the user's to manage.
+bundled-roots = ["dep:webpki-roots"]
 
 [lints]
 workspace = true

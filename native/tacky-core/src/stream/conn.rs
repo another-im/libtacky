@@ -11,7 +11,7 @@
 //! the host has let go of it.
 //!
 //! The host's thread parses, in [`Stream::poll`], with the bounded reader
-//! of `tacky_xmpp::xmlstream`, so [`Stream::open`] (the header, and every
+//! of [`super::xml`], so [`Stream::open`] (the header, and every
 //! RFC 6120 §4.3.3 restart) resets the reader exactly at the element
 //! boundary and keeps whatever followed the element that asked for it.
 //!
@@ -21,8 +21,7 @@
 //! to something, and again only after [`Stream::poll`] has once answered
 //! nothing: one wake per batch, never a storm. Every call goes through a
 //! gate (a mutex holding the callback) which [`Drop`] empties, waiting for
-//! a call in flight, so the wake never runs once the handle is gone -- the
-//! discipline of the runner's gate in tacky-xmpp and of core/host.rs. The
+//! a call in flight, so the wake never runs once the handle is gone. The
 //! thread itself is not joined: it may be inside a connect that takes
 //! seconds to fail; the drop cuts its socket and it ends on its own.
 //!
@@ -39,12 +38,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use minidom::Element;
-use tacky_xmpp::certtrust::CertReport;
-use tacky_xmpp::error::Error;
-use tacky_xmpp::srv::SrvLookup;
-use tacky_xmpp::transport::{Endpoint as Candidate, TlsTrust, Transport};
-use tacky_xmpp::wakeup::{self, Wakeup};
-use tacky_xmpp::xmlstream::{Framing, Incoming, NS_CLIENT, NS_FRAMING, NS_STREAM, Reader};
+use super::certtrust::CertReport;
+use super::error::{Error, Kind};
+use super::srv::SrvLookup;
+use super::transport::{Candidate, TlsTrust, Transport};
+use super::wakeup::{self, Wakeup};
+use super::xml::{Framing, Incoming, NS_CLIENT, NS_FRAMING, NS_STREAM, Reader};
 
 pub use super::common::{
     CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
@@ -743,31 +742,14 @@ fn run(ctx: Ctx) {
     }
 }
 
-/// The class of a transport error, read off its words: the transport hands
-/// back text, not kinds (until the module moves here, M4). The names the
-/// text may quote (the host, the domain, a URL) are taken out first, so a
-/// host called tls.example does not make a socket error a TLS one.
-fn classify(e: &Error, names: &[&str]) -> ClosedCode {
-    match e {
-        Error::Timeout => ClosedCode::Timeout,
-        Error::Io(s) => {
-            let mut l = s.to_ascii_lowercase();
-            for n in names.iter().filter(|n| !n.is_empty()) {
-                l = l.replace(&n.to_ascii_lowercase(), "");
-            }
-            if l.contains("connection refused") {
-                ClosedCode::Refused
-            } else if l.starts_with("resolving ") || l.contains("resolved to no addresses") {
-                ClosedCode::Resolve
-            } else if l.contains("timed out") || l.contains("no answer") || l.contains("within") {
-                ClosedCode::Timeout
-            } else if l.contains("tls") || l.contains("certificate") {
-                ClosedCode::Tls
-            } else {
-                ClosedCode::Io
-            }
-        }
-        _ => ClosedCode::Io,
+/// The CLOSED code of a transport error: the kind the transport gave it.
+fn code_of(e: &Error) -> ClosedCode {
+    match e.kind() {
+        Kind::Resolve => ClosedCode::Resolve,
+        Kind::Refused => ClosedCode::Refused,
+        Kind::TimedOut => ClosedCode::Timeout,
+        Kind::Tls => ClosedCode::Tls,
+        Kind::Io => ClosedCode::Io,
     }
 }
 
@@ -778,8 +760,8 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
     let candidates = match &cfg.endpoint {
         Endpoint::Srv => {
             let found = match &cfg.srv_lookup {
-                Some(lookup) => tacky_xmpp::srv::resolve_with(domain, lookup),
-                None => tacky_xmpp::srv::resolve(domain),
+                Some(lookup) => super::srv::resolve_with(domain, lookup),
+                None => super::srv::resolve(domain),
             };
             let list: Vec<String> = found.iter().map(ToString::to_string).collect();
             ctx.log(LogLevel::Info, format!("SRV lookup for {domain}: {} candidate(s): {}", found.len(), list.join(", ")));
@@ -828,8 +810,8 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
     if srv && cfg.discover_websocket && !ctx.cut() {
         let trace = |line: String| ctx.log(LogLevel::Debug, line);
         let found = match &cfg.host_meta_at {
-            Some((h, p)) => tacky_xmpp::transport::discover_websocket_at(h, *p, domain, &cfg.trust, &trace),
-            None => tacky_xmpp::transport::discover_websocket(domain, &cfg.trust, &trace),
+            Some((h, p)) => super::transport::discover_websocket_at(h, *p, domain, &cfg.trust, &trace),
+            None => super::transport::discover_websocket(domain, &cfg.trust, &trace),
         };
         match found {
             Ok(url) => {
@@ -870,8 +852,7 @@ fn attempt(ctx: &Ctx, c: &Candidate) -> Result<(Transport, Option<Vec<u8>>), Fai
     let mut t = match Transport::connect_bounded(c, &cfg.domain, &cfg.trust, &trace, &dialled, cfg.step_timeout, &stop) {
         Ok(t) => t,
         Err(e) => {
-            let name = c.to_string();
-            return Err(refused().unwrap_or_else(|| Fail::new(classify(&e, &[&name, &cfg.domain]), e.to_string())));
+            return Err(refused().unwrap_or_else(|| Fail::new(code_of(&e), e.to_string())));
         }
     };
     let secured = secure(ctx, &mut t);
@@ -911,8 +892,7 @@ fn secure(ctx: &Ctx, t: &mut Transport) -> Result<Option<Vec<u8>>, Fail> {
             let cert = cfg.trust.rejected.take();
             Fail { code: ClosedCode::Cert, reason: e.error.to_string(), cert }
         } else {
-            let host = t.link().host;
-            let code = if classify(&e.error, &[&host, &cfg.domain]) == ClosedCode::Timeout { ClosedCode::Timeout } else { ClosedCode::Tls };
+            let code = if e.error.kind() == Kind::TimedOut { ClosedCode::Timeout } else { ClosedCode::Tls };
             Fail::new(code, e.error.to_string())
         }
     })?;
@@ -925,8 +905,7 @@ fn secure(ctx: &Ctx, t: &mut Transport) -> Result<Option<Vec<u8>>, Fail> {
 /// stream: the reader that saw them is dropped here.
 fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble, Fail> {
     let cfg = &ctx.cfg;
-    let host = t.link().host;
-    let io = |e: Error| Fail::new(classify(&e, &[&host, &cfg.domain]), format!("STARTTLS: {e}"));
+    let io = |e: Error| Fail::new(code_of(&e), format!("STARTTLS: {e}"));
     let bound = |t: &Transport, d: Option<Duration>| {
         if let Some(tcp) = t.tcp() {
             let _ = tcp.set_read_timeout(d);
@@ -1012,7 +991,7 @@ fn link_of(cfg: &Config, t: &Transport, source: &'static str) -> Link {
     let der = t.peer_certificate();
     let name = if t.is_websocket() { l.host.clone() } else { cfg.domain.clone() };
     let pinned = der.as_ref().is_some_and(|d| {
-        let digest = tacky_xmpp::certtrust::fingerprint(d);
+        let digest = super::certtrust::fingerprint(d);
         cfg.trust.overrides.iter().any(|o| o.host.eq_ignore_ascii_case(&name) && o.sha256 == Some(digest))
     });
     Link {
@@ -1026,7 +1005,7 @@ fn link_of(cfg: &Config, t: &Transport, source: &'static str) -> Link {
         encrypted: t.is_encrypted(),
         exception: t.accepted_by_exception(),
         pinned,
-        certificate: der.map(|d| tacky_xmpp::certtrust::describe(&name, &d)),
+        certificate: der.map(|d| super::certtrust::describe(&name, &d)),
         opened: false,
     }
 }
@@ -1070,7 +1049,6 @@ fn serve(ctx: &Ctx) {
         return;
     }
     let framing = if websocket { Framing::Framed } else { Framing::Open };
-    let host = t.link().host;
     let mut buf: Vec<u8> = Vec::with_capacity(16 * 1024);
     // The WebSocket sweep stopped at the cap with frames left in tungstenite.
     let mut held = false;
@@ -1197,7 +1175,7 @@ fn serve(ctx: &Ctx) {
                 }
             }
             Err(Error::Timeout) => {}
-            Err(e) => end = Some((classify(&e, &[&host, &ctx.cfg.domain]), e.to_string())),
+            Err(e) => end = Some((code_of(&e), e.to_string())),
         }
         if let Some(tcp) = t.tcp() {
             let _ = tcp.set_nonblocking(false);
@@ -1310,16 +1288,19 @@ mod tests {
     }
 
     #[test]
-    fn transport_errors_are_classified_by_their_words() {
-        assert_eq!(classify(&Error::Timeout, &[]), ClosedCode::Timeout);
-        assert_eq!(classify(&Error::Io("connecting to h:1: Connection refused (os error 111)".into()), &[]), ClosedCode::Refused);
-        assert_eq!(classify(&Error::Io("resolving nope.invalid: failed".into()), &[]), ClosedCode::Resolve);
-        assert_eq!(classify(&Error::Io("TLS with h:1: no answer within 1s".into()), &[]), ClosedCode::Timeout);
-        assert_eq!(classify(&Error::Io("tls setup: x".into()), &[]), ClosedCode::Tls);
-        assert_eq!(classify(&Error::Io("broken pipe".into()), &[]), ClosedCode::Io);
-        assert_eq!(classify(&Error::Closed, &[]), ClosedCode::Io);
-        // The host's own name says nothing about the error.
-        let unreachable = Error::Io("connecting to tls.example:5222: Network is unreachable".into());
-        assert_eq!(classify(&unreachable, &["tls.example"]), ClosedCode::Io);
+    fn a_transport_error_is_closed_with_the_code_of_its_kind() {
+        assert_eq!(code_of(&Error::Timeout), ClosedCode::Timeout);
+        assert_eq!(code_of(&Error::Io(Kind::Refused, "connecting to h:1: Connection refused".into())), ClosedCode::Refused);
+        assert_eq!(code_of(&Error::Io(Kind::Resolve, "resolving nope.invalid: failed".into())), ClosedCode::Resolve);
+        assert_eq!(code_of(&Error::Io(Kind::TimedOut, "TLS with h:1: no answer within 1s".into())), ClosedCode::Timeout);
+        assert_eq!(code_of(&Error::Io(Kind::Tls, "tls setup: x".into())), ClosedCode::Tls);
+        assert_eq!(code_of(&Error::Io(Kind::Io, "broken pipe".into())), ClosedCode::Io);
+        assert_eq!(code_of(&Error::Closed), ClosedCode::Io);
+        // The words say nothing: a host called tls.example that is
+        // unreachable is an I/O failure, and an operating system's refusal
+        // is a refusal whatever its text.
+        assert_eq!(code_of(&Error::Io(Kind::Io, "connecting to tls.example:5222: Network is unreachable".into())), ClosedCode::Io);
+        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        assert_eq!(code_of(&Error::from(refused)), ClosedCode::Refused);
     }
 }

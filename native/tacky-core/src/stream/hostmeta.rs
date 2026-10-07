@@ -3,9 +3,10 @@
 //! `https://<domain>/.well-known/host-meta` is an XRD document (RFC 6415)
 //! whose `<Link rel='urn:xmpp:alt-connections:websocket' href='wss://...'/>`
 //! names the RFC 7395 endpoint. This module reads the document and the
-//! HTTP/1.1 response it comes in; fetching it is the shells' business, over
-//! whatever network they have -- rustls from the runner, the page's
-//! XMLHttpRequest from the browser. Sans-io, like the rest of the session.
+//! HTTP/1.1 response it comes in; fetching it is the connection's business,
+//! over whatever network it has -- rustls from the I/O thread
+//! (`transport::discover_websocket`), the page's XMLHttpRequest in the
+//! browser. No I/O here.
 //!
 //! Only `wss://` is taken: the document is fetched over HTTPS so that the
 //! answer is the domain's own, and a `ws://` endpoint would hand the whole
@@ -28,7 +29,7 @@ pub const MAX_BYTES: usize = 64 * 1024;
 /// The first `wss://` WebSocket endpoint an XRD document names, in the
 /// document's order; `None` when it names none, or is not an XRD.
 pub fn websocket_from_xrd(xml: &str) -> Option<String> {
-    let root = crate::xmlstream::parse_element(xml).ok()?;
+    let root = super::xml::parse_element(xml).ok()?;
     if !root.is("XRD", NS_XRD) {
         return None;
     }
@@ -103,7 +104,7 @@ impl WebSocketChoice {
 pub fn request(domain: &str) -> String {
     format!(
         "GET {PATH} HTTP/1.1\r\nHost: {domain}\r\nAccept: application/xrd+xml\r\n\
-         User-Agent: tacky-xmpp\r\nConnection: close\r\n\r\n"
+         User-Agent: tacky\r\nConnection: close\r\n\r\n"
     )
 }
 

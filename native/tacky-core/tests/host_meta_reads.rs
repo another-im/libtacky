@@ -11,7 +11,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tacky_xmpp::transport::{HOST_META_TIMEOUT, TlsTrust, discover_websocket_at};
+use tacky_core::stream::transport::{HOST_META_TIMEOUT, TlsTrust, discover_websocket_at};
 
 type ServerTls = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
 

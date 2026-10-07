@@ -71,7 +71,7 @@ use std::time::{Duration, Instant};
 use minidom::Element;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
-use tacky_xmpp::xmlstream::{Framing, Incoming, NS_FRAMING, NS_STREAM, Reader};
+use tacky_core::stream::xml::{Framing, Incoming, NS_FRAMING, NS_STREAM, Reader};
 
 /// The relay's own commands, in echo mode.
 pub const NS_RELAY: &str = "urn:tacky:relay:0";
@@ -373,7 +373,7 @@ fn channel(ctx: &Ctx, sock: &Sock) -> (String, String, String, String) {
         (true, false) => (String::new(), hex(&out)),
         _ => (String::new(), String::new()),
     };
-    (version.into(), e13, e12, hex(&tacky_xmpp::certtrust::tls_server_end_point(&ctx.cert_der)))
+    (version.into(), e13, e12, hex(&tacky_core::stream::certtrust::tls_server_end_point(&ctx.cert_der)))
 }
 
 // ---------------------------------------------------------------------------

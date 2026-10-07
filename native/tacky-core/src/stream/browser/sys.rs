@@ -1,6 +1,6 @@
 //! The page's WebSocket, its XMLHttpRequest and its timers, as the three
-//! types the browser's stream needs (moved from tacky-xmpp's browser
-//! session driver, whose bindings these were).
+//! types the browser's stream needs (the bindings of the Rust session's
+//! browser driver until 2026-10-07).
 //!
 //! Emscripten's C API rather than `web-sys`, because this crate is built for
 //! `wasm32-unknown-emscripten` and linked into a wasm module beside the host's
@@ -301,9 +301,10 @@ impl Drop for Socket {
     ///
     /// On drop rather than by an explicit call, so that no path can leave
     /// the browser holding this socket's callbacks -- which carry a pointer
-    /// to the stream's mailbox -- after the stream is gone (the old session
-    /// driver's `axs_destroy` once freed its runner and left `onmessage`
-    /// pointing at it). The delete is what unregisters them.
+    /// to the stream's mailbox -- after the stream is gone (the Rust
+    /// session's browser driver, until 2026-10-07, once freed its runner on
+    /// destroy and left `onmessage` pointing at it). The delete is what
+    /// unregisters them.
     fn drop(&mut self) {
         // SAFETY: a live handle; both calls tolerate a socket that is already
         // closing, which is exactly the case this has to survive.

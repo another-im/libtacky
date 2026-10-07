@@ -193,7 +193,7 @@ fn trust_overrides_are_read_from_the_array_and_refused_by_name() {
 #[cfg(feature = "net")]
 #[test]
 fn a_cert_report_view_holds_its_strings() {
-    let r = tacky_xmpp::certtrust::CertReport {
+    let r = tacky_core::stream::certtrust::CertReport {
         host: "h.example".into(),
         reason: "expired",
         detail: "".into(),

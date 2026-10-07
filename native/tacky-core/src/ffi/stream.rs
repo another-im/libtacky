@@ -329,7 +329,7 @@ unsafe fn config_of(c: &tacky_stream_config_t) -> Result<Config, String> {
     {
         if !pem.is_empty() {
             cfg.trust =
-                tacky_xmpp::transport::TlsTrust::from_pem(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
+                crate::stream::transport::TlsTrust::from_pem(pem).map_err(|e| format!("connect: ca_pem: {e}"))?;
         }
         cfg.trust.overrides = unsafe { trust_overrides(c.overrides, c.n_overrides) }?;
     }

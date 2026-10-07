@@ -7,8 +7,8 @@
 //! reads it under the stream reader's bounds (1 MiB, 100 levels, 65,536
 //! elements, refused while building, never after), and [`tacky_xml_write`](crate::ffi::xml::tacky_xml_write)
 //! serialises a view under the same bounds and the refusals of
-//! [`crate::view::element_from_view`]. They replace `axs_parse_element` and
-//! `axs_write_element`, which crossed as JSON.
+//! [`crate::view::element_from_view`]. Until 2026-10-07 fragments crossed
+//! as JSON text.
 //!
 //! The codes are the stream's ([`crate::ffi::err`]); the view's ownership is
 //! tacky_stream.h's: a parsed document holds its arena until
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn tacky_xml_parse(text: *const u8, len: usize, out: *mut 
         };
         // Never `s.parse::<Element>()`: that builds as deep as the bytes say,
         // and the result is dropped recursively. This refuses while building.
-        let el = match tacky_xmpp::xmlstream::parse_element(s) {
+        let el = match crate::stream::xml::parse_element(s) {
             Ok(el) => el,
             Err(e) => return fail(TACKY_STREAM_E_ARG, format!("xml: {e}")),
         };

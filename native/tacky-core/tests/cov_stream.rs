@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use stream_support::*;
 use tacky_core::stream::{ClosedCode, Config, Endpoint, Event, Header, Stream, StreamError, TlsPolicy};
-use tacky_xmpp::srv::{SrvLookup, SrvRecord};
-use tacky_xmpp::transport::TlsTrust;
+use tacky_core::stream::srv::{SrvLookup, SrvRecord};
+use tacky_core::stream::transport::TlsTrust;
 
 /// Poll a Rust handle until `pred`, sleeping between empty polls.
 fn rust_until(s: &mut Stream, mut pred: impl FnMut(&Event) -> bool) -> (Event, Vec<Event>) {

@@ -28,8 +28,9 @@
  *   - Statuses are TACKY_STREAM_OK (0) or a negative TACKY_STREAM_E_* code.
  *     On a failure tacky_stream_last_error() holds a NUL-terminated message
  *     for the calling thread, valid until the next failing call on it. The
- *     slot is the library's one (axs_last_error and tacky_tls_last_error
- *     read the same), so read it before making another call.
+ *     slot is the library's one (tacky_tls_last_error and
+ *     tacky_keyring_last_error read the same), so read it before making
+ *     another call.
  *   - Strings are tacky_str_t: UTF-8, not NUL-terminated, a pointer and a
  *     length. A length of 0 is the empty string whatever the pointer (it
  *     may be NULL). Strings handed in are checked: not UTF-8 is

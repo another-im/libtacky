@@ -44,10 +44,10 @@ use minidom::{Element, Node};
 
 /// How deep an element may nest, the root counting as 1: the stream
 /// reader's cap.
-pub const MAX_DEPTH: usize = tacky_xmpp::xmlstream::MAX_DEPTH;
+pub const MAX_DEPTH: usize = crate::stream::xml::MAX_DEPTH;
 
 /// How many elements one tree may hold: the stream reader's cap.
-pub const MAX_ELEMENTS: usize = tacky_xmpp::xmlstream::MAX_ELEMENTS;
+pub const MAX_ELEMENTS: usize = crate::stream::xml::MAX_ELEMENTS;
 
 /// The XML namespace (`xml:lang`).
 pub const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
@@ -504,7 +504,7 @@ pub unsafe fn header_from_view(node: *const tacky_xml_node_t) -> Result<(String,
     let n = unsafe { &*node };
     let tag = unsafe { n.tag.as_str("tag") }?;
     ncname("element", tag)?;
-    if n.n_children != 0 || n.n_attrs > tacky_xmpp::xmlstream::MAX_ATTRIBUTES {
+    if n.n_children != 0 || n.n_attrs > crate::stream::xml::MAX_ATTRIBUTES {
         return Err("a stream header has no children and at most 256 attributes".into());
     }
     let body = unsafe { n.body.as_str("body") }?;
@@ -756,7 +756,7 @@ unsafe impl Send for CertReportView {}
 #[cfg(feature = "net")]
 impl CertReportView {
     /// The C view of `r`.
-    pub fn new(r: &tacky_xmpp::certtrust::CertReport) -> CertReportView {
+    pub fn new(r: &crate::stream::certtrust::CertReport) -> CertReportView {
         let parts = [r.host.as_str(), r.reason, r.detail.as_str(), r.subject.as_str(), r.issuer.as_str()];
         let text: Vec<u8> = parts.concat().into_bytes();
         let mut spans = [tacky_str_t::EMPTY; 5];
@@ -813,7 +813,7 @@ impl Drop for CertReportView {
 ///
 /// `p` readable for `n` entries, and each entry's strings, during the call.
 #[cfg(feature = "net")]
-pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<tacky_xmpp::certtrust::CertOverride>, String> {
+pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Result<Vec<crate::stream::certtrust::CertOverride>, String> {
     // SAFETY: per contract.
     let entries = unsafe { items(p, n, "overrides") }?;
     entries
@@ -830,12 +830,12 @@ pub unsafe fn trust_overrides(p: *const tacky_trust_override_t, n: usize) -> Res
                 None
             } else {
                 Some(
-                    tacky_xmpp::certtrust::parse_fingerprint(hex)
+                    crate::stream::certtrust::parse_fingerprint(hex)
                         .ok_or_else(|| format!("tls_overrides: {hex:?} is not a SHA-256 fingerprint"))?,
                 )
             };
             let ignore_until = (o.ignore_until > 0).then_some(o.ignore_until as u64);
-            Ok(tacky_xmpp::certtrust::CertOverride { host: host.to_owned(), sha256, ignore_until })
+            Ok(crate::stream::certtrust::CertOverride { host: host.to_owned(), sha256, ignore_until })
         })
         .collect()
 }

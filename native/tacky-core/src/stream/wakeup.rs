@@ -1,6 +1,6 @@
-//! The transport thread's wakeup and its wait, per platform.
+//! The I/O thread's wakeup and its wait, per platform.
 //!
-//! [`runner`](crate::runner) parks its thread until the socket has bytes, the
+//! The connection's I/O thread (`stream::conn`) parks until the socket has bytes, the
 //! host pokes it, or a timeout passes. Two things make that up: a
 //! [`Wakeup`] any thread can [`signal`](Wakeup::signal) and the blocked thread
 //! [`drain`](Wakeup::drain)s once awake, and a [`wait`] over the socket and the
@@ -48,7 +48,7 @@ mod unix {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::time::Duration;
 
-    use crate::error::Error;
+    use crate::stream::error::Error;
 
     /// The raw descriptor `wait` takes.
     pub type Handle = RawFd;
@@ -79,7 +79,7 @@ mod unix {
             // SAFETY: plain syscall; the descriptor is owned immediately.
             let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
             if fd < 0 {
-                return Err(Error::Io(format!("eventfd: {}", io::Error::last_os_error())));
+                return Err(Error::io(format!("eventfd: {}", io::Error::last_os_error())));
             }
             // SAFETY: `fd` is a fresh, valid descriptor we own.
             Ok(Self { read: unsafe { OwnedFd::from_raw_fd(fd) }, write: None })
@@ -99,7 +99,7 @@ mod unix {
             let mut fds: [libc::c_int; 2] = [-1, -1];
             // SAFETY: `fds` is a valid two-element array for pipe(2).
             if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
-                return Err(Error::Io(format!("pipe: {}", io::Error::last_os_error())));
+                return Err(Error::io(format!("pipe: {}", io::Error::last_os_error())));
             }
             // SAFETY: both are fresh, valid descriptors we own.
             let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
@@ -108,16 +108,20 @@ mod unix {
                 unsafe {
                     let fl = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
                     if fl < 0 || libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, fl | libc::O_NONBLOCK) < 0 {
-                        return Err(Error::Io(format!("pipe O_NONBLOCK: {}", io::Error::last_os_error())));
+                        return Err(Error::io(format!("pipe O_NONBLOCK: {}", io::Error::last_os_error())));
                     }
                     let fd_ = libc::fcntl(fd.as_raw_fd(), libc::F_GETFD);
                     if fd_ < 0 || libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, fd_ | libc::FD_CLOEXEC) < 0 {
-                        return Err(Error::Io(format!("pipe FD_CLOEXEC: {}", io::Error::last_os_error())));
+                        return Err(Error::io(format!("pipe FD_CLOEXEC: {}", io::Error::last_os_error())));
                     }
                 }
             }
             Ok(Self { read, write: Some(write) })
         }
+
+        /// Wake the thread waiting on this wakeup, or the next wait if none is
+
+        /// waiting yet; a wakeup already pending absorbs this one.
 
         pub fn signal(&self) {
             match &self.write {
@@ -141,6 +145,10 @@ mod unix {
                 }
             }
         }
+
+        /// Clear the pending wakeups, once the woken thread has looked at its
+
+        /// queues.
 
         pub fn drain(&self) {
             match &self.write {
@@ -222,7 +230,7 @@ mod windows {
         POLLERR, POLLHUP, POLLIN, SOCKET_ERROR, WSAGetLastError, WSAPOLLFD, WSAPoll,
     };
 
-    use crate::error::Error;
+    use crate::stream::error::Error;
 
     /// The raw socket `wait` takes.
     pub type Handle = RawSocket;
@@ -243,7 +251,7 @@ mod windows {
 
     impl Wakeup {
         pub fn new() -> Result<Self, Error> {
-            Self::pair().map_err(|e| Error::Io(format!("loopback wakeup: {e}")))
+            Self::pair().map_err(|e| Error::io(format!("loopback wakeup: {e}")))
         }
 
         fn pair() -> io::Result<Self> {
@@ -271,12 +279,20 @@ mod windows {
             Ok(Self { tx, rx })
         }
 
+        /// Wake the thread waiting on this wakeup, or the next wait if none is
+
+        /// waiting yet; a wakeup already pending absorbs this one.
+
         pub fn signal(&self) {
             // One byte; `WouldBlock` means the buffer is full of earlier
             // signals none of which has been drained yet, so a wakeup is
             // already pending. Any other failure is the pair being torn down.
             let _ = (&self.tx).write(&[1]);
         }
+
+        /// Clear the pending wakeups, once the woken thread has looked at its
+
+        /// queues.
 
         pub fn drain(&self) {
             let mut buf = [0u8; 64];

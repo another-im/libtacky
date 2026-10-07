@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
 
-use tacky_xmpp::transport::{TlsTrust, discover_websocket_at};
+use tacky_core::stream::transport::{TlsTrust, discover_websocket_at};
 
 struct Cert {
     der: Vec<u8>,
@@ -111,7 +111,7 @@ fn a_complete_host_meta_is_read_from_a_server_that_never_closes() {
     let t0 = std::time::Instant::now();
     let url = discover_websocket_at("127.0.0.1", port, "localhost", &trust(&c), &|_| ()).unwrap();
     assert_eq!(url, "wss://localhost:5281/xmpp-websocket");
-    assert!(t0.elapsed() < tacky_xmpp::transport::HOST_META_TIMEOUT, "not waited out: {:?}", t0.elapsed());
+    assert!(t0.elapsed() < tacky_core::stream::transport::HOST_META_TIMEOUT, "not waited out: {:?}", t0.elapsed());
     let _ = h.join();
 }
 

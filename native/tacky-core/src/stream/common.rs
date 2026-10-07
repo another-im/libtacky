@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use minidom::Element;
-use tacky_xmpp::xmlstream::{Framing, NS_CLIENT, NS_COMPONENT, NS_FRAMING, NS_STREAM};
+use super::xml::{Framing, NS_CLIENT, NS_COMPONENT, NS_FRAMING, NS_STREAM};
 
 const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
 

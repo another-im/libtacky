@@ -4,7 +4,7 @@
 //! chunked at arbitrary byte boundaries. Most parsers cannot express that; rxml
 //! can, and `minidom::TreeBuilder` turns its events into elements. Completed
 //! stanzas are pulled off with `unshift_child`, so memory does not grow with
-//! session length.
+//! the stream's length.
 //!
 //! Over WebSocket (RFC 7395) there is no `<stream:stream>`: each frame is one
 //! complete element and the header is `<open/>`. [`Framing`] selects which.
@@ -15,7 +15,7 @@ use minidom::Element;
 use minidom::tree_builder::TreeBuilder;
 use rxml::{Parse, RawEvent, RawParser, RawQName};
 
-use crate::error::Error;
+use super::error::Error;
 
 /// The stream namespace for TCP framing (RFC 6120).
 pub const NS_STREAM: &str = "http://etherx.jabber.org/streams";
@@ -55,9 +55,9 @@ pub enum Incoming {
 /// are exactly the defaults of the previous reader, Tcl's `xmpprw`: they
 /// sit well above any real stanza, so nothing legitimate trips them.
 ///
-/// The same three guard [`parse_element`], and through it the FFI's carried
-/// XML (`axs_parse_element`); the FFI restates the depth as its own
-/// `AXS_MAX_ELEMENT_DEPTH` and asserts the two equal at compile time.
+/// The same three guard [`parse_element`], and through it the fragments of
+/// `ffi::xml` (`tacky_xml_parse`), and the element view's conversions both
+/// ways (`crate::view`).
 ///
 /// Bytes one top-level entity may span on the wire.
 pub const MAX_STANZA_BYTES: usize = 1_048_576;
@@ -100,7 +100,7 @@ pub struct Reader {
     /// the same attribute (Namespaces in XML §6.3) still reach minidom,
     /// which then holds one of them. A set, not a list: a scan per attribute
     /// made one tag cost the square of its attribute count (80,000 of them
-    /// in a 1 MiB stanza took seconds under the session's lock), and
+    /// in a 1 MiB stanza took seconds on the host's thread), and
     /// [`MAX_ATTRIBUTES`] bounds its size.
     head_attrs: HashSet<RawQName>,
 }

@@ -346,10 +346,10 @@ pub unsafe extern "C" fn tacky_keyring_free(p: *mut c_char) {
 }
 
 /// The message of the last error on this thread, NUL-terminated; the same
-/// slot as `axs_last_error`.
+/// slot as `tacky_stream_last_error` and `tacky_tls_last_error`.
 #[unsafe(no_mangle)]
 pub extern "C" fn tacky_keyring_last_error() -> *const c_char {
-    crate::ffi::axs_last_error()
+    crate::ffi::last_error()
 }
 
 #[cfg(test)]

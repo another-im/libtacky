@@ -1,7 +1,8 @@
 //! TLS through the stream ABI: certificates refused and reported, pins and
 //! exceptions, the channel bindings as the server sees them, and a
-//! WebSocket's pings. (tacky-xmpp's tests/tls.rs transport cases; its
-//! STARTTLS, direct TLS, wss and ws cases are in stream_echo.rs.)
+//! WebSocket's pings. (The transport cases of the Rust session's
+//! tests/tls.rs until 2026-10-07; its STARTTLS, direct TLS, wss and ws
+//! cases are in stream_echo.rs.)
 
 mod stream_support;
 
@@ -29,7 +30,7 @@ fn an_untrusted_certificate_is_refused_with_its_report() {
     assert_eq!(code, CLOSED_CERT);
     assert_eq!((cert.host.as_str(), cert.reason.as_str()), ("localhost", "self_signed"));
     assert!(!cert.detail.is_empty());
-    assert_eq!(hexs(&cert.sha256), hexs(&tacky_xmpp::certtrust::fingerprint(&r.cert_der)));
+    assert_eq!(hexs(&cert.sha256), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)));
 }
 
 #[test]
@@ -71,11 +72,11 @@ fn a_pinned_certificate_passes_and_is_said_to_be_pinned() {
     let c = Client::new();
     let mut cfg = Cfg::relay(&r, Mode::Direct, TLS_REQUIRED);
     cfg.ca_pem.clear();
-    cfg.overrides = vec![("localhost".into(), hexs(&tacky_xmpp::certtrust::fingerprint(&r.cert_der)), 0)];
+    cfg.overrides = vec![("localhost".into(), hexs(&tacky_core::stream::certtrust::fingerprint(&r.cert_der)), 0)];
     c.connect(&cfg);
     let link = c.expect_open();
     assert!(link.pinned && !link.exception && link.encrypted);
-    assert_eq!(link.cert_sha256, tacky_xmpp::certtrust::fingerprint(&r.cert_der));
+    assert_eq!(link.cert_sha256, tacky_core::stream::certtrust::fingerprint(&r.cert_der));
     c.open_and_read();
 }
 

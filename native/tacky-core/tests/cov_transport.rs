@@ -1,20 +1,22 @@
-//! The transport's dial as the runner reaches it, through
-//! `Transport::connect` with a StartTls endpoint: a dial that connects and a
-//! refused port, with the trace lines each says. Loopback only.
+//! The transport's dial as the stream core's I/O thread reaches it, through
+//! `Transport::connect` with a StartTls candidate: a dial that connects and
+//! a refused port, with the trace lines each says and the kind the refusal
+//! carries. Loopback only.
 //!
 //! Until 2026-09-29 this file drove `transport::dial_with`, the cancellable
-//! dial tacky-core's HTTP client shared with the runner; that client moved to
+//! dial tacky-core's HTTP client shared with the Rust session's runner; that client moved to
 //! the host and took the abort, the deadline and the helper thread
 //! with it, so only the resolve-and-connect cases remain.
 
 use std::net::TcpListener;
 use std::sync::Mutex;
 
-use tacky_xmpp::error::Error;
-use tacky_xmpp::transport::{Endpoint, TlsTrust, Transport};
+use tacky_core::stream::error::Error;
+use tacky_core::stream::error::Kind;
+use tacky_core::stream::transport::{Candidate, TlsTrust, Transport};
 
-fn starttls(port: u16) -> Endpoint {
-    Endpoint::StartTls { host: "127.0.0.1".into(), port }
+fn starttls(port: u16) -> Candidate {
+    Candidate::StartTls { host: "127.0.0.1".into(), port }
 }
 
 #[test]
@@ -41,8 +43,8 @@ fn a_refused_port_names_the_host_the_port_and_the_error() {
     let lines = Mutex::new(Vec::new());
     let trace = |l: String| lines.lock().unwrap().push(l);
     let m = match Transport::connect(&starttls(port), "localhost", &TlsTrust::native(), &trace) {
-        Err(Error::Io(m)) => m,
-        other => panic!("expected an io error, got {:?}", other.map(|_| ())),
+        Err(Error::Io(Kind::Refused, m)) => m,
+        other => panic!("expected a refusal, got {:?}", other.map(|_| ())),
     };
     assert!(m.starts_with(&format!("connecting to 127.0.0.1:{port}: ")), "{m}");
     let lines = lines.into_inner().unwrap();
@@ -71,7 +73,7 @@ fn a_websocket_handshake_names_the_urls_host_and_port_not_the_account_domain() {
         head // dropped here: the handshake fails, which is not the point
     });
     let url = format!("ws://127.0.0.1:{port}/xmpp-websocket");
-    let _ = Transport::connect(&Endpoint::WebSocket { url }, "example.test", &TlsTrust::native(), &|_| ());
+    let _ = Transport::connect(&Candidate::WebSocket { url }, "example.test", &TlsTrust::native(), &|_| ());
     let head = peer.join().unwrap();
     let host: Vec<_> = head.iter().filter(|l| l.to_ascii_lowercase().starts_with("host:")).collect();
     assert_eq!(host, [&format!("Host: 127.0.0.1:{port}")], "{head:?}");
@@ -82,7 +84,7 @@ fn a_websocket_handshake_names_the_urls_host_and_port_not_the_account_domain() {
 /// so, rather than wait as long as the peer holds the connection.
 #[test]
 fn a_websocket_handshake_nobody_answers_ends_after_the_connect_timeout() {
-    use tacky_xmpp::transport::CONNECT_TIMEOUT;
+    use tacky_core::stream::transport::CONNECT_TIMEOUT;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -93,7 +95,7 @@ fn a_websocket_handshake_nobody_answers_ends_after_the_connect_timeout() {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let url = format!("wss://127.0.0.1:{port}/xmpp-websocket");
-        let _ = tx.send(Transport::connect(&Endpoint::WebSocket { url }, "example.test", &TlsTrust::native(), &|_| ()).err());
+        let _ = tx.send(Transport::connect(&Candidate::WebSocket { url }, "example.test", &TlsTrust::native(), &|_| ()).err());
     });
     let err = rx.recv_timeout(CONNECT_TIMEOUT + std::time::Duration::from_secs(3)).expect("the dial still waits");
     let m = err.expect("a dial nobody answers fails").to_string();

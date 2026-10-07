@@ -6,16 +6,12 @@
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Three subsystems, one library:
+ * Two subsystems here, beside the two of tacky_stream.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, as one
  *            stateless tacky_keyring_call(method, json) -> json; no handle.
  *            Methods and argument shapes: the module docs of src/ffi/keyring.rs.
- *   axs_*    the XML boundary: axs_parse_element / axs_write_element
- *            between XML text and the JSON tree (shapes: the module docs
- *            of src/session.rs). The session itself is the core's,
- *            tacky_core_* in tacky_core.h (hand-written, not generated).
  *   tacky_tls_*  tls (rustls, sans-io): one client connection per
  *            handle; feed it ciphertext, take ciphertext out, write and
  *            read plaintext. No socket: the host moves the bytes. Life
@@ -27,8 +23,9 @@
  *
  * Conventions:
  *   - Every function returns an int code; 0 is success. On failure
- *     axs_last_error() (alias tacky_keyring_last_error()) holds a NUL-terminated
- *     message for the calling thread, valid until the next failing call.
+ *     tacky_keyring_last_error() (or tacky_tls_last_error(),
+ *     tacky_stream_last_error(): one slot) holds a NUL-terminated message
+ *     for the calling thread, valid until the next failing call.
  *   - Buffers the library hands out (uint8_t **out, size_t *out_len) are
  *     freed with the matching *_free(p, len), exactly once.
  *   - Handles are opaque; destroy/close them exactly once. Every handle is
@@ -49,63 +46,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "tacky_stream.h"
-
-/*
- Success. Shared by every subsystem; failure codes are per-subsystem.
- */
-#define AXS_OK 0
-
-/*
- Bad argument: null pointer, non-UTF-8, malformed JSON or XML, an element
- or tree past [`AXS_MAX_ELEMENT_DEPTH`].
- */
-#define AXS_E_ARG 1
-
-/*
- Refused in this state. The `axh_*` HTTP client's (a handle already
- closed); nothing answers it since that client went (2026-09-29), and the
- value stays reserved.
- */
-#define AXS_E_CLOSED 2
-
-/*
- A thread could not be started. The `axh_*` HTTP client's, like
- [`AXS_E_CLOSED`]: reserved since 2026-09-29.
- */
-#define AXS_E_IO 3
-
-/*
- A Rust panic below the ABI, caught at the boundary; the message is in
- [`crate::ffi::axs_last_error`]. See the crate docs, "Panics".
- */
-#define AXS_E_PANIC 4
-
-/*
- How deep an element may nest, the root counting as 1, on every path that
- turns XML into a tree or a tree into XML: [`axs_parse_element`],
- [`axs_write_element`], and the core's stanzas both ways
- (`crate::tree::MAX_DEPTH`, checked equal below). Deeper is
- [`AXS_E_ARG`] with a message naming the depth.
-
- Why a cap, and why here: an element is built, walked, written and dropped
- recursively, and a stack overflow is not a panic the boundary can catch --
- it aborts the host. The XML `axs_parse_element` takes is bytes a remote
- contact authored (an OMEMO envelope once decrypted) that never met the
- stream reader's own caps, so a few hundred KB of `<a>` would have been one
- message that crashes the client at every launch. Now nothing that deep is
- ever built: the parse refuses while building, and the tree converters
- refuse before descending.
-
- The value is the stream reader's `MAX_DEPTH` (checked equal at compile
- time), so a stanza off the wire and an element out of one meet one rule.
- Real XMPP sits under fifteen levels; a hundred is room for anything a XEP
- might nest, not a budget to spend. The parse side is also under the
- reader's byte (1 MiB) and element-count (65,536) caps; the JSON side is
- under the same element count, and serde_json's own recursion limit (128
- containers, so about 64 levels of `children`) trips before this on a tree
- that arrives as text.
- */
-#define AXS_MAX_ELEMENT_DEPTH 100
 
 /*
  Success.
@@ -210,11 +150,6 @@
 #define TACKY_TLS_FAILED 16
 
 /*
- Unparsed input the queue holds before the thread stops reading.
- */
-#define INPUT_CAP (1 << 20)
-
-/*
  One TLS client connection. Opaque to C; not synchronised, so one thread
  at a time, the caller serialising.
  */
@@ -223,69 +158,6 @@ typedef struct TackyTls TackyTls;
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
-
-/*
- The message of the last error raised on this thread, NUL-terminated.
-
- Empty string if no error has occurred. The pointer is valid until the next
- failing call on the same thread, and is shared by every subsystem in this
- crate.
- */
-const char *axs_last_error(void);
-
-/*
- Free a buffer returned by [`axs_parse_element`] or [`axs_write_element`].
-
- # Safety
-
- `p`/`len` must be exactly what was handed out, freed once.
- */
-void axs_free(uint8_t *p, size_t len);
-
-/*
- Parse one XML element into the tree a host node is made of.
-
- Not for stanzas: the stream is this crate's, and a stanza reaches the host
- as a tree already. This is for the XML a stanza *carries* -- an OMEMO SCE
- envelope recovered from a decrypted payload, a bookmark's `<extensions/>`
- blob -- which was never an element on the wire and so never met the parser.
- It exists so that the host, which owns the tree, does not have to own an
- XML parser as well.
-
- The bytes are a remote party's, so they are read under the stream
- reader's caps: [`AXS_MAX_ELEMENT_DEPTH`] levels, 65,536 elements, 1 MiB.
- Past any of them, or not exactly one complete element, the return is
- [`AXS_E_ARG`] and the message names what tripped.
-
- `*out` receives JSON and is freed with [`axs_free`].
-
- # Safety
-
- `text` must be readable for `len` bytes; `out` and `out_len` must be valid.
- */
-int axs_parse_element(const uint8_t *text,
-                      size_t len,
-                      uint8_t **out,
-                      size_t *out_len);
-
-/*
- Serialise one tree back to XML text, the other half of
- [`axs_parse_element`] and for the same callers.
-
- Under the same caps: a tree nested past [`AXS_MAX_ELEMENT_DEPTH`] or
- holding more than 65,536 elements is [`AXS_E_ARG`], as is anything the
- XML writer could not serialise.
-
- `*out` receives UTF-8 and is freed with [`axs_free`].
-
- # Safety
-
- `node` must be readable for `len` bytes; `out` and `out_len` must be valid.
- */
-int axs_write_element(const uint8_t *node,
-                      size_t len,
-                      uint8_t **out,
-                      size_t *out_len);
 
 /*
  Call one keyring method with a JSON argument, receiving a JSON result.
@@ -318,7 +190,7 @@ void tacky_keyring_free(char *p);
 
 /*
  The message of the last error on this thread, NUL-terminated; the same
- slot as `axs_last_error`.
+ slot as `tacky_stream_last_error` and `tacky_tls_last_error`.
  */
 const char *tacky_keyring_last_error(void);
 
@@ -345,7 +217,7 @@ int tacky_tls_new(const char *server_name, const char *ca_file, TackyTls **out);
  for none), each the pin of one exact leaf (`sha256_hex`), an exception
  until a moment (`ignore_until`, seconds since the epoch, 0 or less for
  none), or both, for the server name `host` (`tacky_trust_override_t` in
- tacky_stream.h; `tacky_xmpp::certtrust`). Consulted only after the normal
+ tacky_stream.h; `crate::stream::certtrust`). Consulted only after the normal
  verification refused; the handshake signature is checked as always. A
  refusal they do not answer fails the handshake as before, and
  [`tacky_tls_info`]'s `certificate` then holds the report. An entry with
@@ -361,31 +233,6 @@ int tacky_tls_new_trusting(const char *server_name,
                            const tacky_trust_override_t *overrides,
                            size_t n_overrides,
                            TackyTls **out);
-
-/*
- [`tacky_tls_new_trusting`] with the overrides as JSON text, from before
- the stream core: leaving in M4 of the stream-core design, once the host
- binding has moved to the struct form; nothing new should call it.
-
- The certificates the user accepted although they
- do not verify (CERTPIN): `overrides` NULL or "" for none, or a JSON array
- of `{"host": H, "sha256": HEX?, "ignore_until": SECONDS?}` -- the pin of
- one exact leaf, an exception until a moment, or both, for the server
- name `host` (the settings' `tls_overrides`; `tacky_xmpp::certtrust`).
- Consulted only after the normal verification refused; the handshake
- signature is checked as always. A refusal they do not answer fails the
- handshake as before, and [`tacky_tls_info`]'s `certificate` then holds
- the report (host, reason, sha256, subject, issuer, not_before,
- not_after, detail). A malformed array is [`TACKY_TLS_E_ARG`].
-
- # Safety
-
- As [`tacky_tls_new`]; `overrides` null or a valid NUL-terminated string.
- */
-int tacky_tls_new_trusting_json(const char *server_name,
-                                const char *ca_file,
-                                const char *overrides,
-                                TackyTls **out);
 
 /*
  Ciphertext read from the socket, `len` bytes (`in` may be null when
@@ -461,26 +308,6 @@ int tacky_tls_state(const TackyTls *t);
 int tacky_tls_info(const TackyTls *t, tacky_tls_info_t *info);
 
 /*
- [`tacky_tls_info`] as a JSON object, from before the stream core:
- leaving in M4 of the stream-core design, once the host binding reads the
- struct; nothing new should call it.
-
- What was negotiated, as a JSON object (`*out`/`*len`, freed with
- [`tacky_tls_free`]): `handshake` ("pending" or "done"), `protocol`
- ("TLSv1_3", ...), `cipher`, `alpn` ("http/1.1" or ""), `server_name`,
- `peer_closed` (bool), `error` (the failure, "" when none) and
- `certificate` (null, or the report of the certificate the verifier
- refused: `host reason sha256 subject issuer not_before not_after
- detail`, as [`tacky_tls_new_trusting`] says). The empty strings stand
- for what is not known yet.
-
- # Safety
-
- `t` a live handle; `out` and `len` valid.
- */
-int tacky_tls_info_json(const TackyTls *t, uint8_t **out, size_t *len);
-
-/*
  Queue close_notify for [`tacky_tls_take`]; later writes are refused.
  Closing twice is nothing to do.
 
@@ -504,8 +331,7 @@ int tacky_tls_close(TackyTls *t);
 int tacky_tls_eof(TackyTls *t);
 
 /*
- Free a buffer from [`tacky_tls_take`] or [`tacky_tls_info_json`]. A null
- pointer is a no-op.
+ Free a buffer from [`tacky_tls_take`]. A null pointer is a no-op.
 
  # Safety
 
@@ -526,7 +352,7 @@ void tacky_tls_destroy(TackyTls *t);
 
 /*
  The message of the last error on this thread, NUL-terminated; the same
- slot as `axs_last_error`.
+ slot as `tacky_stream_last_error` and `tacky_keyring_last_error`.
  */
 const char *tacky_tls_last_error(void);
 

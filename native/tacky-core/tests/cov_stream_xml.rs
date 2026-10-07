@@ -2,8 +2,8 @@
 //! closed stream staying closed, malformed input, and the byte cap tripping
 //! in the middle of a tag that has not finished yet.
 
-use tacky_xmpp::error::Error;
-use tacky_xmpp::xmlstream::{
+use tacky_core::stream::error::Error;
+use tacky_core::stream::xml::{
     Framing, Incoming, MAX_ATTRIBUTES, MAX_STANZA_BYTES, NS_FRAMING, Reader, Writer,
 };
 
@@ -93,7 +93,7 @@ fn a_duplicated_attribute_is_not_well_formed() {
         other => panic!("a duplicated attribute was accepted: {other:?}"),
     }
     assert!(
-        tacky_xmpp::xmlstream::parse_element("<a xmlns='x' b='1' b='2'/>").is_err(),
+        tacky_core::stream::xml::parse_element("<a xmlns='x' b='1' b='2'/>").is_err(),
         "parse_element accepted a duplicated attribute"
     );
 }
@@ -121,7 +121,7 @@ fn the_same_name_on_another_element_or_prefix_is_not_a_duplicate() {
         other => panic!("second stanza: {other:?}"),
     }
     // A repeat in the stream header is refused like any other.
-    let mut h = tacky_xmpp::xmlstream::Reader::new(tacky_xmpp::xmlstream::Framing::Open);
+    let mut h = tacky_core::stream::xml::Reader::new(tacky_core::stream::xml::Framing::Open);
     h.feed(b"<stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' version='1.0' version='2.0'>");
     assert!(matches!(h.next(), Err(Error::Xml(_))), "a header with a repeated attribute was accepted");
 }
@@ -149,9 +149,9 @@ fn a_start_tag_with_more_attributes_than_the_cap_is_refused_at_once() {
     );
     // xmlns counts against the cap like any other attribute.
     let at_cap = format!("<x xmlns='urn:x'{}/>", attrs(MAX_ATTRIBUTES - 1));
-    assert_eq!(tacky_xmpp::xmlstream::parse_element(&at_cap).expect("at the cap").attrs().len(), MAX_ATTRIBUTES - 1);
+    assert_eq!(tacky_core::stream::xml::parse_element(&at_cap).expect("at the cap").attrs().len(), MAX_ATTRIBUTES - 1);
     let over = format!("<x xmlns='urn:x'{}/>", attrs(MAX_ATTRIBUTES));
-    assert!(tacky_xmpp::xmlstream::parse_element(&over).is_err(), "one past the cap was accepted");
+    assert!(tacky_core::stream::xml::parse_element(&over).is_err(), "one past the cap was accepted");
     let mut r = opened();
     r.feed(format!("<message{}><body>x</body></message>", attrs(MAX_ATTRIBUTES)).as_bytes());
     assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(_)))), "a stanza tag at the cap was refused");

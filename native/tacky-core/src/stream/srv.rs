@@ -12,7 +12,7 @@
 //! XEP-0368 §3 says to treat the two answers as one set, so they are
 //! merged before ordering: lower priority first, and within a priority the
 //! weighted shuffle of RFC 2782 §"Weight", so a domain that spreads load
-//! across hosts gets it spread. The runner then dials the targets in that
+//! across hosts gets it spread. The connection then dials the targets in that
 //! order until one answers.
 //!
 //! When there are no records, or the lookup fails, the fallback of RFC 6120
@@ -29,7 +29,7 @@
 //! One thing is not fallen back from: a single record whose target is `.`.
 //! RFC 2782 defines that as "the service is decidedly not available at this
 //! domain", and RFC 6120 says a client MUST abort on it, so [`candidates`]
-//! answers an empty list and the runner reports the domain as offering no
+//! answers an empty list and the connection reports the domain as offering no
 //! service instead of knocking on a port the domain said is closed.
 
 use std::collections::hash_map::RandomState;
@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use hickory_resolver::error::ResolveResult;
 
-use crate::api::Endpoint;
+use super::transport::Candidate;
 
 /// One SRV record, as either query answered it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,8 +64,8 @@ pub const LOOKUP_TIMEOUT: Duration = Duration::from_millis(500);
 pub const DEFAULT_PORT: u16 = 5222;
 
 /// What to dial when the domain publishes nothing usable.
-pub fn fallback(domain: &str) -> Endpoint {
-    Endpoint::StartTls {
+pub fn fallback(domain: &str) -> Candidate {
+    Candidate::StartTls {
         host: domain.to_owned(),
         port: DEFAULT_PORT,
     }
@@ -120,14 +120,14 @@ pub fn order(mut records: Vec<SrvRecord>, random: &mut impl FnMut(u32) -> u32) -
 ///
 /// * No records from either name (including both lookups failing): the
 ///   fallback, the domain itself on 5222 with STARTTLS.
-/// * Records: their targets, each as a [`Endpoint::DirectTls`] or
-///   [`Endpoint::StartTls`] according to which name answered it.
+/// * Records: their targets, each as a [`Candidate::DirectTls`] or
+///   [`Candidate::StartTls`] according to which name answered it.
 /// * Only `.` targets: an empty list -- the domain offers no service.
 pub fn candidates(
     domain: &str,
     lookup: &mut impl FnMut(&str) -> Result<Vec<SrvRecord>, String>,
     random: &mut impl FnMut(u32) -> u32,
-) -> Vec<Endpoint> {
+) -> Vec<Candidate> {
     let mut records = Vec::new();
     for (name, direct_tls) in names(domain) {
         if let Ok(mut found) = lookup(&name) {
@@ -150,9 +150,9 @@ pub fn candidates(
         .map(|r| {
             let host = r.target.trim_end_matches('.').to_owned();
             if r.direct_tls {
-                Endpoint::DirectTls { host, port: r.port }
+                Candidate::DirectTls { host, port: r.port }
             } else {
-                Endpoint::StartTls { host, port: r.port }
+                Candidate::StartTls { host, port: r.port }
             }
         })
         .collect()
@@ -172,7 +172,7 @@ impl std::fmt::Debug for SrvLookup {
 
 /// [`resolve`] with `lookup` in place of the system's resolver.
 #[doc(hidden)]
-pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Endpoint> {
+pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Candidate> {
     let mut rng = random_below;
     candidates(domain, &mut |name| (lookup.0)(name), &mut rng)
 }
@@ -180,7 +180,7 @@ pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Endpoint> {
 /// Look the domain up with the system's resolver and answer what to dial;
 /// see the module documentation for the fallbacks. Never blocks for longer
 /// than the two queries' [`LOOKUP_TIMEOUT`]s.
-pub fn resolve(domain: &str) -> Vec<Endpoint> {
+pub fn resolve(domain: &str) -> Vec<Candidate> {
     resolve_from(domain, hickory_resolver::system_conf::read_system_conf())
 }
 
@@ -190,7 +190,7 @@ type ResolverConf = (hickory_resolver::config::ResolverConfig, hickory_resolver:
 /// [`resolve`] with the resolver configuration `conf` in place of the
 /// machine's: what a test points at a name server of its own, or hands the
 /// error a machine without a readable configuration gets.
-fn resolve_from(domain: &str, conf: ResolveResult<ResolverConf>) -> Vec<Endpoint> {
+fn resolve_from(domain: &str, conf: ResolveResult<ResolverConf>) -> Vec<Candidate> {
     let mut rng = random_below;
     let resolver = match system_resolver(conf) {
         Ok(r) => r,
@@ -252,7 +252,7 @@ mod tests {
     }
 
     /// The endpoints as the driver's log names them.
-    fn targets(eps: &[Endpoint]) -> Vec<String> {
+    fn targets(eps: &[Candidate]) -> Vec<String> {
         eps.iter().map(ToString::to_string).collect()
     }
 

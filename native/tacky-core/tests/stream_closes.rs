@@ -1,5 +1,5 @@
-//! Where the connection ends under the I/O thread (tacky-xmpp's
-//! runner_closes.rs over the ABI): a close while a long write is under way,
+//! Where the connection ends under the I/O thread (the Rust session's
+//! runner_closes.rs until 2026-10-07, over the ABI): a close while a long write is under way,
 //! a server that never answers the footer or resets instead, a WebSocket
 //! write cut short, a STARTTLS that cannot be set up, a frame cut halfway,
 //! a WebSocket handshake that stalls. The server is a few lines of script

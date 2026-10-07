@@ -1,57 +1,40 @@
-//! The C ABI of the workspace: tacky-core, tacky-keyring and tacky-xmpp
-//! (the crate another-xmpp-ffi until 2026-09-29, folded into tacky-core
-//! as this module).
+//! The C ABI of the workspace: the stream core, the fragment parser, the
+//! keyring and a sans-io TLS client (the crate another-xmpp-ffi until
+//! 2026-09-29, folded into tacky-core as this module).
 //!
 //! One crate, one static library, one set of conventions — deliberately not one
 //! FFI crate per subsystem. Two Rust staticlibs each carry their own copy of
 //! the standard library, and linking both into a single binary (which the
 //! Qt client's build does, folding everything into `libtacky.a`) collides.
-//! Sharing one crate also means one error slot, one handle convention and one
-//! header.
+//! Sharing one crate also means one error slot and one handle convention.
 //!
 //! # Shape
 //!
-//! Each subsystem exposes handle lifecycle functions plus a single
-//! JSON-dispatched `*_call`:
-//!
-//! | Subsystem | Module | Prefix | Backing crate |
+//! | Subsystem | Module | Prefix | What it is |
 //! |---|---|---|---|
+//! | stream | `stream` (`net`, or `browser` on Emscripten) | `tacky_stream_` | one connection per handle: connect, open, send, poll, close, the link and the channel bindings, over the element view (include/tacky_stream.h) |
+//! | xml | `xml` | `tacky_xml_` | XML a stanza carries, text to the element view and back, under the stream reader's bounds (include/tacky_stream.h) |
 //! | keyring | [`keyring`] | `tacky_keyring_` | `tacky-keyring`: the `.keys` file and the sealing primitives, one stateless JSON call, no handle |
-//! | xml | `session` (`net` or `browser`) | `axs_` | `tacky-xmpp`'s reader and minidom: XML text to the tree and back |
-//! | tls | [`tls`] (the `net` feature; refuses otherwise) | `tacky_tls_` | rustls, sans-io, over `tacky-xmpp`'s `tls_config`: TLS for a host that owns its socket and runs its own HTTP over it |
-//! | core | `tackycore` (`net` or `browser`) | `tacky_core_` | `tacky-core`: two calls (`call`, `poll`) over frames, for every account and backend |
+//! | tls | [`tls`] (the `net` feature; refuses otherwise) | `tacky_tls_` | rustls, sans-io, over the stream's `tls_config`: TLS for a host that owns its socket and runs its own HTTP over it |
 //!
-//! The core's XMPP accounts have two drivers beneath them. A desktop build
-//! takes `net`, whose driver owns a thread per dial; a wasm build takes
-//! `browser` instead, whose driver is woken by a page's WebSocket and timer
-//! callbacks. Both still link as one static library, for the reason directly
-//! below.
+//! The stream and the fragments cross as plain C structs (the element view,
+//! [`crate::view`]); the keyring's arguments are JSON text, its bytes base64
+//! inside it, as they were before the stream core.
 //!
-//! # Why JSON and not a struct ABI
+//! # The C headers
 //!
-//! The first host was Tcl, whose values are strings anyway; the next, a
-//! browser. Both already parse JSON. A struct ABI would need every argument
-//! shape laid out as `#[repr(C)]`, with ownership rules for every string
-//! inside it, and a host would still have to convert it to its own values.
-//! Byte fields are base64 strings (§9), and this crate only moves bytes.
-//!
-//! The session has no byte path at all: the Rust side owns the socket, TLS
-//! and the XML stream, and stanzas cross the core's frames as JSON trees in
-//! the node shape [`session`] describes. Nothing on that path is binary.
-//!
-//! # The C header
-//!
-//! `include/tacky_ffi.h` is generated from these doc comments and
-//! signatures by cbindgen (`make headers` at the repository root, checked by
-//! `make check-headers`), so the header and this documentation cannot
-//! disagree. Numbered design rules cited in comments (`§4.1`, ...) are
-//! restated on the front page of `tacky_xmpp`.
+//! `include/tacky_stream.h` is written by hand (the stream, the fragments,
+//! the view and the codes they share); `include/tacky_ffi.h` is generated
+//! from these doc comments and signatures by cbindgen (`make headers` at
+//! the repository root, checked by `make check-headers`), so that header
+//! and this documentation cannot disagree.
 //!
 //! # Errors
 //!
-//! Every function returns an integer code. [`axs_last_error`] gives the message
-//! for the last failure **on the calling thread**; the slot is shared by all
-//! subsystems, so read it before making another call.
+//! Every function returns an integer code. `tacky_stream_last_error`,
+//! [`tls::tacky_tls_last_error`] and [`keyring::tacky_keyring_last_error`]
+//! give the message of the last failure **on the calling thread**; the slot
+//! is shared by all subsystems, so read it before making another call.
 //!
 //! # Panics
 //!
@@ -70,24 +53,15 @@
 //! behind: a lock it held is poisoned and recovered on the next call, a
 //! half-built result is dropped. Callers may go on using the handle.
 //!
-//! The one thread the host does not drive, the session's transport thread,
-//! is covered on the other side of the boundary: the session crate catches a
-//! panic there and reports it like any transport failure (a `conn_error` or
-//! `disconnected` event whose reason starts "transport thread panicked"),
-//! so a session never sits at `connected` with a thread that is gone.
+//! The one thread the host does not drive, a stream's I/O thread, is covered
+//! on the other side of the boundary: the stream catches a panic there and
+//! reports it as the connection's end (CLOSED `io`, "I/O thread panicked"),
+//! so a handle never sits open over a thread that is gone.
 
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-#[cfg(any(feature = "net", feature = "browser"))]
-pub mod session;
-/// The core's C ABI, `tacky_core_*`; its header is the hand-written
-/// `include/tacky_core.h`, so the generated one leaves this module out.
-///
-/// cbindgen:ignore
-#[cfg(any(feature = "net", feature = "browser"))]
-pub mod tackycore;
 /// The codes, last error, panic guard and clock of tacky_stream.h, whose
 /// constants are written there by hand.
 ///
@@ -154,13 +128,12 @@ pub(crate) fn guarded_unit(body: impl FnOnce()) {
     }
 }
 
-/// The message of the last error raised on this thread, NUL-terminated.
+/// The message of the last error raised on this thread, NUL-terminated:
+/// what every subsystem's `*_last_error` returns.
 ///
 /// Empty string if no error has occurred. The pointer is valid until the next
-/// failing call on the same thread, and is shared by every subsystem in this
-/// crate.
-#[unsafe(no_mangle)]
-pub extern "C" fn axs_last_error() -> *const c_char {
+/// failing call on the same thread.
+pub(crate) fn last_error() -> *const c_char {
     // The one function with nothing to return a code through. The slot's
     // `with` can only fail while the thread is being torn down; an empty
     // string is the documented "no error" answer for that case too.
@@ -177,9 +150,6 @@ pub extern "C" fn axs_last_error() -> *const c_char {
     .unwrap_or(EMPTY.as_ptr().cast())
 }
 
-/// Success. Shared by every subsystem; failure codes are per-subsystem.
-pub const AXS_OK: c_int = 0;
-
 #[cfg(test)]
 mod cov_tests {
     use super::*;
@@ -187,7 +157,7 @@ mod cov_tests {
 
     fn last_error() -> String {
         // SAFETY: the slot's pointer, read before any other call.
-        unsafe { CStr::from_ptr(axs_last_error()) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(super::last_error()) }.to_string_lossy().into_owned()
     }
 
     /// A thread that has never failed reads the documented "no error": an

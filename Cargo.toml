@@ -2,16 +2,16 @@
 resolver = "3"
 members = [
     "native/tacky-keyring",
-    "native/tacky-xmpp",
     "native/tacky-core",
 ]
 # The workspace lives here, at libtacky's root, since the restructure of
 # 2026-09-24; the crates are under native/ with the C libraries since
 # 2026-10-05. tacky-keyring is what remains of the storage crate (the
 # keyring file and its primitives; Tcl owns SQLite since 2026-09-29,
-# LOCALSTORE.md), tacky-xmpp the session, and tacky-core the core the two
-# sit under (ARCHITECTURE.md §8.5 step 2) with the C ABI every host links.
-# Nothing else with a Cargo.toml lives under this root.
+# LOCALSTORE.md), and tacky-core the stream core with the C ABI every host
+# links. The XMPP session was the crate tacky-xmpp until 2026-10-07; it is
+# the host's now, in Tcl. Nothing else with a Cargo.toml lives under this
+# root.
 
 [workspace.package]
 version = "1.0.0-beta1"

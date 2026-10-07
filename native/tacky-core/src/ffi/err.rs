@@ -4,7 +4,7 @@
 //! The codes are tacky_stream.h's `TACKY_STREAM_*`, negative as
 //! tacky_crypto.h's are; they are defined there by hand, so this module is
 //! kept out of cbindgen's tacky_ffi.h. The last error is the library's one
-//! thread-local slot ([`crate::ffi::axs_last_error`] reads the same), so a
+//! thread-local slot (`tacky_tls_last_error` and `tacky_keyring_last_error` read the same), so a
 //! stream function and a fragment function fail into the same place as the
 //! TLS and keyring ones.
 //!
@@ -83,7 +83,7 @@ pub extern "C" fn tacky_stream_now_ms() -> u64 {
 /// "" when there has been none. The library's one slot.
 #[unsafe(no_mangle)]
 pub extern "C" fn tacky_stream_last_error() -> *const c_char {
-    crate::ffi::axs_last_error()
+    crate::ffi::last_error()
 }
 
 #[cfg(test)]
@@ -103,7 +103,7 @@ mod tests {
         let read = || unsafe { std::ffi::CStr::from_ptr(tacky_stream_last_error()) }.to_string_lossy().into_owned();
         assert_eq!(guard(|| fail(TACKY_STREAM_E_STATE, "not now")), TACKY_STREAM_E_STATE);
         assert_eq!(read(), "not now");
-        assert_eq!(unsafe { std::ffi::CStr::from_ptr(crate::ffi::axs_last_error()) }.to_str().unwrap(), "not now");
+        assert_eq!(unsafe { std::ffi::CStr::from_ptr(crate::ffi::last_error()) }.to_str().unwrap(), "not now");
         assert_eq!(guard(|| panic!("boom")), TACKY_STREAM_E_PANIC);
         assert_eq!(read(), "panic: boom");
         guard_unit(|| panic!("in a destroy"));

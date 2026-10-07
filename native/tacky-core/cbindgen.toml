@@ -25,16 +25,12 @@ header = """/*
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Three subsystems, one library:
+ * Two subsystems here, beside the two of tacky_stream.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, as one
  *            stateless tacky_keyring_call(method, json) -> json; no handle.
  *            Methods and argument shapes: the module docs of src/ffi/keyring.rs.
- *   axs_*    the XML boundary: axs_parse_element / axs_write_element
- *            between XML text and the JSON tree (shapes: the module docs
- *            of src/session.rs). The session itself is the core's,
- *            tacky_core_* in tacky_core.h (hand-written, not generated).
  *   tacky_tls_*  tls (rustls, sans-io): one client connection per
  *            handle; feed it ciphertext, take ciphertext out, write and
  *            read plaintext. No socket: the host moves the bytes. Life
@@ -46,8 +42,9 @@ header = """/*
  *
  * Conventions:
  *   - Every function returns an int code; 0 is success. On failure
- *     axs_last_error() (alias tacky_keyring_last_error()) holds a NUL-terminated
- *     message for the calling thread, valid until the next failing call.
+ *     tacky_keyring_last_error() (or tacky_tls_last_error(),
+ *     tacky_stream_last_error(): one slot) holds a NUL-terminated message
+ *     for the calling thread, valid until the next failing call.
  *   - Buffers the library hands out (uint8_t **out, size_t *out_len) are
  *     freed with the matching *_free(p, len), exactly once.
  *   - Handles are opaque; destroy/close them exactly once. Every handle is
