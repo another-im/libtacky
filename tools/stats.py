@@ -242,7 +242,9 @@ COMPONENTS = [
         'Tcl': "`tacky/core`: `tacky::core::wire`, the wire, a host's calls dispatched through the schema's "
                'allow-list, replies, events; `tacky::core::storage`, the store, `taco_store` over the '
                '`sqlite3` package, keyed with the key the keyring wraps; `tacky::core::keyring`, the typed '
-               'layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out',
+               "layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out; "
+               '`tacky::core::net` (net/), the protocols over the core\'s sockets; so far `https` (get, '
+               'post and put), HTTP/1.1 over a tls-wrapped channel',
         'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
              'fragments crossing as node dicts, `json` over serde_json, and the keyring\'s native calls '
              'and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the '
@@ -269,10 +271,6 @@ COMPONENTS = [
         'C++': '`tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame '
                'stream writer',
     }, ('tacky/media/', 'ext/media/', 'tacky-media/')),
-    ('net', {
-        'Tcl': "`tacky/net`: `tacky::net`, the protocols over the core's sockets; so far `https` (get, post "
-               "and put), HTTP/1.1 over libtacky's TLS channel",
-    }, ('tacky/net/',)),
     ('omemo', {
         'C': "`ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's",
         'Rust': '`tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and '
@@ -306,7 +304,7 @@ TEST_RULES = [
     (r'^tests/(client|tcl)/test_storage_package', 'core', None),
     (r'^tests/client/test_keyring_layer', 'core', None),
     (r'^tests/tcl/test_profile_lock\.tcl$', 'core', 'C'),
-    (r'^tests/client/test_https', 'net', None),
+    (r'^tests/client/test_https', 'core', None),
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', 'media', None),
     (r'^tests/c/fault_shim\.c$', 'core', 'C'),
     (r'^tests/(client|integration|tcl)/', 'xmpp', None),

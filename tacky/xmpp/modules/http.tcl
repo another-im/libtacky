@@ -3,10 +3,12 @@
 # A host moves no bytes over HTTP of its own: an upload into a XEP-0363
 # slot, the download of an attachment, the SSO broker's token exchange all
 # go through this module and the transfer object under it, so they get
-# tacky/net over tacky::core::tls -- rustls, the platform's roots and the
-# user's anchor (tls_ca_file) -- the certificate answers of the account
-# they are made for (CERTPIN: its pins and 7-day exceptions; the
-# installation's list when they are of no account) and the redirect rules
+# tacky/core/net over tacky::core::net::socket::connect, wrapped for https
+# in tacky::core::net::tls -- rustls, the platform's roots and the user's
+# anchor (tls_ca_file) -- the
+# certificate answers of the account they are made for (CERTPIN: its pins
+# and 7-day exceptions; the installation's list when they are of no
+# account) and the redirect rules
 # below. The one host that cannot is the browser tab: its worker has no
 # sockets (-transfer none), and the page keeps its own fetch there.
 #
@@ -36,7 +38,7 @@
 #
 # - https, or http to this machine (127.0.0.0/8, ::1, localhost) only:
 #   nothing a host asks for goes out in the clear, and redirects never go
-#   down from https (tacky/net/client.tcl).
+#   down from https (tacky/core/net/http.tcl).
 # - `-acc` makes the exchange that account's: its certificate answers
 #   apply, and a certificate its TLS refuses is `account
 #   <CertificateUntrusted>` (source https). Without it the installation's
@@ -225,7 +227,7 @@ snit::type tacky_http {
     }
 
     # A Content-Type among the headers (a slot's list, a page's object) is
-    # the body's type: tacky/net/client.tcl writes that header itself and refuses it
+    # the body's type: tacky/core/net/http.tcl writes that header itself and refuses it
     # as a caller's, so it moves to -type, which it fills when empty.
     method TypeFromHeaders {var} {
         upvar 1 $var o
