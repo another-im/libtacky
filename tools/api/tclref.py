@@ -36,7 +36,9 @@ import api as S
 # (README, heading) for that README section. None harvests every file's
 # header, the package file first, then the files it sources. The session
 # and the component keep their contract in their READMEs (the session's
-# file headers describe its internals).
+# file headers describe its internals); tacky::http's is its package file's
+# header, with its README's concurrency rules (the other files' headers
+# describe its internals).
 PACKAGES = [
     ('tacky::xmpp', 'tacky/xmpp',
      ['tacky/xmpp/xmpp.tcl', 'tacky/xmpp/jid.tcl', 'tacky/xmpp/node.tcl',
@@ -57,8 +59,12 @@ PACKAGES = [
       ('tacky/xmpp/component/README.md', 'Events'),
       ('tacky/xmpp/component/README.md', 'Service discovery'),
       ('tacky/xmpp/component/README.md', 'Ad-hoc commands')]),
-    ('tacky::core::net', 'tacky/core/net',
-     ['tacky/core/net/net.tcl', 'tacky/core/net/http.tcl'], None),
+    ('tacky::http', 'tacky/http',
+     ['tacky/http/http.tcl', 'tacky/http/spec.tcl', 'tacky/http/url.tcl',
+      'tacky/http/transfer.tcl', 'tacky/http/connect.tcl', 'tacky/http/request.tcl',
+      'tacky/http/response.tcl', 'tacky/http/receive.tcl', 'tacky/http/redirect.tcl',
+      'tacky/http/verbs.tcl'],
+     ['tacky/http/http.tcl', ('tacky/http/README.md', 'Concurrency')]),
     ('tacky::core::storage', 'tacky/core', ['tacky/core/storage.tcl'], None),
     ('tacky::core::keyring', 'tacky/core', ['tacky/core/keyring.tcl'], None),
     ('tacky::media', 'tacky/media', ['tacky/media/media.tcl'], None),

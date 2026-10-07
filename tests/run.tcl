@@ -2,6 +2,14 @@
 #
 #   tclsh9.0 tests/run.tcl ?-v? ?-skips? ?-j N? ?-integration? ?pattern?
 #
+# The suites are the test_*.tcl files of the suite directories: tests/client
+# (the client's, and the HTTP conformance suite test_https.tcl) and
+# tests/http (the HTTP library's unit and parallel suites). A pattern
+# chooses among them: `test_http*.tcl` matches file names in every suite
+# directory, `http` runs one directory's suites, `http/test_http_url.tcl`
+# (or any glob after the slash) the matching ones of that directory only.
+# Each suite runs in its own directory, where its helpers are found.
+#
 # -v prints each failing test's expected/actual result and stack trace as
 # tcltest reports it, instead of only the per-suite totals. -skips prints
 # every skipped test with the constraint that skipped it (tcltest's
@@ -26,7 +34,7 @@
 # end-of-run delete of the whole .tmp/ took a running suite's scratch
 # files from under it, and test_file.tcl failed with ENOENT from
 # makeFile); the working directory is
-# still tests/client, where the helpers are found. The whole run is CPU-bound
+# still the suite's own directory, where its helpers are found. The whole run is CPU-bound
 # in one interpreter per suite, so N cores make it about N times faster;
 # `make test-tacky` passes JOBS. A suite that opens a fixed port would fail
 # beside itself -- none does today; the loopback peers take port 0.
@@ -38,7 +46,7 @@
 
 set here [file normalize [file dirname [info script]]]
 set root [file dirname $here]
-set suiteDir [file join $here client]
+set suiteDirs [list [file join $here client] [file join $here http]]
 set verbose 0
 set skips 0
 set integration 0
@@ -63,7 +71,7 @@ set pattern [expr {[llength $args] ? [lindex $args 0] : "test_*.tcl"}]
 
 set server ""
 if {$integration} {
-    set suiteDir [file join $here integration]
+    set suiteDirs [list [file join $here integration]]
     foreach v {XMPP_SERVER SPOOF_SSL_CERT} {
         if {$loadOnly} break
         if {![info exists env($v)] || $env($v) eq ""} {
@@ -79,6 +87,25 @@ if {$integration} {
     # 2026-10-01 a parallel run failed 50 of the 77 tests a serial run passed.
     if {!$jobsGiven} { set jobs 1 }
 }
+
+# The suites the pattern chooses (the header says how), as full paths.
+proc suitesOf {dirs pattern} {
+    global here
+    set parts [file split $pattern]
+    if {[llength $parts] > 1} {
+        set dirs [list [file join $here [lindex $parts 0]]]
+        set pattern [file join {*}[lrange $parts 1 end]]
+    } elseif {[file isdirectory [file join $here $pattern]]} {
+        set dirs [list [file join $here $pattern]]
+        set pattern test_*.tcl
+    }
+    set suites {}
+    foreach dir $dirs {
+        lappend suites {*}[lsort [glob -nocomplain -directory $dir $pattern]]
+    }
+    return $suites
+}
+set suites [suitesOf $suiteDirs $pattern]
 
 # The child script. Written once to a temp file and re-run per suite; the suite
 # name arrives in the environment because tcltest parses argv itself and rejects
@@ -146,7 +173,6 @@ puts $f {
 }
 close $f
 
-set env(TACKY_SUITE_DIR) $suiteDir
 set env(TACKY_VERBOSE) $verbose
 set env(TACKY_SKIPS) $skips
 set env(TACKY_SERVER) $server
@@ -187,7 +213,7 @@ set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
                                   {*}$extDirs \
                                   [file join $here client] \
                                   [file join $here driver] \
-                                  $suiteDir] "
+                                  {*}$suiteDirs] "
 "]
 
 set total 0; set passed 0; set failed 0; set skipped 0
@@ -197,9 +223,9 @@ set tclsh [info nameofexecutable]
 # Each suite's child is spawned with the suite's name and tmpdir in its
 # environment (the environment is copied at spawn, so the next spawn may
 # change them) and read to EOF; `jobs` of them run at once. The results are
-# reported in name order whatever the order they finish in.
-set suites [lsort [glob -nocomplain -directory $suiteDir $pattern]]
-set tmpRoot [file join $suiteDir .tmp run-[pid]-[clock microseconds]]
+# reported in the suites' order (by directory, then name) whatever the order
+# they finish in.
+set tmpRoot [file join [lindex $suiteDirs 0] .tmp run-[pid]-[clock microseconds]]
 file mkdir $tmpRoot
 array set out {}
 set running {}
@@ -208,6 +234,7 @@ proc spawn {suite} {
     global env tclsh childScript tmpRoot
     set name [file tail $suite]
     set env(TACKY_SUITE) $name
+    set env(TACKY_SUITE_DIR) [file dirname $suite]
     set env(TACKY_TMPDIR) [file join $tmpRoot [file rootname $name]]
     file delete -force $env(TACKY_TMPDIR)
     file mkdir $env(TACKY_TMPDIR)
@@ -268,7 +295,7 @@ foreach suite $suites {
 file delete -force $childScript
 
 puts ""
-puts "suites  [llength [glob -nocomplain -directory $suiteDir $pattern]] found, [llength $broken] would not load"
+puts "suites  [llength $suites] found, [llength $broken] would not load"
 puts "total   $total"
 puts "passed  $passed"
 puts "failed  $failed"
