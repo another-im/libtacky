@@ -524,6 +524,9 @@ impl File {
 pub struct Keyring {
     path: PathBuf,
     file: File,
+    /// Made by [`Keyring::new`] and not saved yet: the first save must not
+    /// replace a keyring another process wrote at the path meanwhile.
+    fresh: bool,
 }
 
 impl Keyring {
@@ -548,6 +551,7 @@ impl Keyring {
                 policy: None,
                 slots: BTreeMap::new(),
             },
+            fresh: true,
         }
     }
 
@@ -591,7 +595,7 @@ impl Keyring {
                 file.version
             )));
         }
-        Ok(Some(Self { path, file }))
+        Ok(Some(Self { path, file, fresh: false }))
     }
 
     /// Whether a keyring exists at `path`.
@@ -877,7 +881,14 @@ impl Keyring {
     /// the pid and random bytes appended, so two writers never share one.
     /// Two writers of one keyring still race on the read-modify-write around
     /// this; the ABI serialises its calls for that.
-    fn save(&self) -> Result<()> {
+    ///
+    /// The first save of a keyring made by [`Keyring::new`] puts the file in
+    /// place only if nothing is at the path ([`publish_new`]): the ABI's
+    /// `new` checked that before deriving, and a rename would replace a
+    /// keyring another process wrote in between, orphaning its store's key
+    /// (review of tacky-crypto and tacky-keyring, 2026-10-07, nit 13). That
+    /// is [`KeyringError::Arg`], as the ABI's own check is.
+    fn save(&mut self) -> Result<()> {
         if self.file.slots.is_empty() {
             return Err(KeyringError::Arg("a keyring with no slots is never written".into()));
         }
@@ -904,14 +915,38 @@ impl Keyring {
             f.write_all(&json)?;
             f.sync_all()?;
             drop(f);
-            fs::rename(&tmp, &self.path)
+            if self.fresh { publish_new(&tmp, &self.path) } else { fs::rename(&tmp, &self.path) }
         })();
         if let Err(e) = written {
             let _ = fs::remove_file(&tmp);
+            if self.fresh && e.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(KeyringError::Arg(format!("a keyring exists at {}; delete it first", self.path.display())));
+            }
             return Err(io(e));
         }
+        self.fresh = false;
         sync_parent(&self.path);
         Ok(())
+    }
+}
+
+/// Put the written temporary `tmp` at `path` only if nothing is there yet:
+/// a hard link, which fails on an existing name as a rename does not, and
+/// then the temporary's own name removed. Where the file system has no hard
+/// links (Emscripten's), the name is claimed with an O_EXCL create instead
+/// and the temporary renamed over the claim, which leaves an empty file
+/// rather than a keyring if the process dies between the two.
+fn publish_new(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    match fs::hard_link(tmp, path) {
+        Ok(()) => {
+            let _ = fs::remove_file(tmp);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => {
+            fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+            fs::rename(tmp, path)
+        }
     }
 }
 
@@ -1456,8 +1491,12 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
+    /// A regression guard, not the module doc's claim (64 MiB, about 0.3 s
+    /// on a phone): under `fast-kdf` it times 8 MiB and one pass. Named for
+    /// what it checks since 2026-10-07 (review of tacky-crypto and
+    /// tacky-keyring, nit 11: it was `unlock_cost_is_what_the_module_doc_claims`).
     #[test]
-    fn unlock_cost_is_what_the_module_doc_claims() {
+    fn one_unwrap_at_this_build_s_parameters_takes_under_five_seconds() {
         let dek = Dek::generate();
         let mut k = Keyring::new(temp("cost"));
         k.set_slot(&Secret::pin("1234"), &dek).unwrap();
@@ -1865,6 +1904,33 @@ mod tests {
         let before = fs::read(&path).unwrap();
         k.unwrap_recording(&Secret::pin("482913")).unwrap();
         assert_eq!(fs::read(&path).unwrap(), before);
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Review of tacky-crypto and tacky-keyring, 2026-10-07, nit 13: two
+    /// processes that each found no keyring and each made one -- the second
+    /// to save is refused, and the first one's keyring stands.
+    #[test]
+    fn a_new_keyring_never_replaces_one_written_at_its_path_meanwhile() {
+        let path = temp("raced");
+        let (ours, theirs) = (Dek::generate(), Dek::generate());
+        let mut late = Keyring::new(&path);
+        let mut early = Keyring::new(&path);
+        early.set_slot(&Secret::key([1u8; 32]), &theirs).unwrap();
+        assert_eq!(
+            late.set_slot(&Secret::key([2u8; 32]), &ours).unwrap_err(),
+            KeyringError::Arg(format!("a keyring exists at {}; delete it first", path.display()))
+        );
+        let k = Keyring::load(&path).unwrap().unwrap();
+        assert_eq!(k.slots(), vec!["device"]);
+        assert_eq!(k.unwrap(&Secret::key([1u8; 32])).unwrap().as_bytes(), theirs.as_bytes(), "the first keyring stands");
+        // No temporary is left beside it, and later saves replace as before.
+        let dir = path.parent().unwrap();
+        let stem = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let left = fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with(&format!("{stem}.tmp."))).count();
+        assert_eq!(left, 0);
+        early.set_autolock(60).unwrap();
+        assert_eq!(Keyring::load(&path).unwrap().unwrap().autolock(), 60);
         let _ = fs::remove_file(&path);
     }
 

@@ -25,7 +25,7 @@
 //! | `set_pending_rekey` | `{path, pending}` | `{}` |
 //! | `delete` | `{path}` | `{}` (a missing file is not an error) |
 //! | `argon2id` | `{secret, salt, m, t, p}` | `{key}`: `secret` is text, `salt` bytes, `m` in KiB |
-//! | `seal` | `{key, nonce, aad, plain}` | `{sealed}` (XChaCha20-Poly1305; `key` 32 bytes, `nonce` 24) |
+//! | `seal` | `{key, nonce, aad, plain}` | `{sealed}` (XChaCha20-Poly1305; `key` 32 bytes, `nonce` 24). The nonce is the caller's, and must never repeat under one key: a repeat gives away the XOR of the two plaintexts and the Poly1305 key, so both can be forged. Draw it from `random` or derive it from a counter that never repeats |
 //! | `open` | `{key, nonce, aad, sealed}` | `{plain}`, or `E_TAMPERED` |
 //! | `random` | `{n}` | `{bytes}` |
 //! | `params` | `{}` | `{argon2: {m_kib, t, p}}`: what this library writes new slots with, 65536/3/1 in every build that ships |
@@ -123,10 +123,25 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, CallError> {
 /// `dek`, `key`, `plain` and a secret's `device` are among them (review of
 /// 2026-10-07, S3). base64 decodes into one allocation of the estimated
 /// size and truncates it, so no smaller copy is left behind.
+///
+/// For the arguments that are secrets the error says which argument and no
+/// more: base64's own message names the offending symbol and its offset,
+/// a byte of the secret, and reaches the host through
+/// `tacky_keyring_last_error` (review of 2026-10-07, nit 9).
 fn bytes_arg(args: &Value, key: &str) -> Result<Zeroizing<Vec<u8>>, CallError> {
     let s = args.get(key).and_then(Value::as_str).ok_or_else(|| arg_err(format!("missing argument: {key} (base64)")))?;
-    STANDARD.decode(s).map(Zeroizing::new).map_err(|e| arg_err(format!("{key}: not base64: {e}")))
+    STANDARD.decode(s).map(Zeroizing::new).map_err(|e| {
+        if SECRET_ARGS.contains(&key) {
+            arg_err(format!("{key}: not base64"))
+        } else {
+            arg_err(format!("{key}: not base64: {e}"))
+        }
+    })
 }
+
+/// The base64 arguments that carry a secret: a DEK, a key, a plaintext, a
+/// device key.
+const SECRET_ARGS: [&str; 4] = ["dek", "key", "plain", "device"];
 
 /// A fixed-size argument copied straight from its wiping buffer into a
 /// wiping array: no bare `[u8; N]` on the way.
@@ -907,7 +922,19 @@ mod tests {
         assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "missing argument: n (a count)"));
         let (rc, msg) = fails("seal", r#"{"key":"not base64!","nonce":"","aad":"","plain":""}"#);
         assert_eq!(rc, TACKY_KEYRING_E_ARG);
-        assert!(msg.starts_with("key: not base64"), "{msg}");
+        // A secret argument's message names it and not its bytes (review
+        // of 2026-10-07, nit 9: base64's message said "Invalid symbol 32,
+        // offset 3.", a byte of the key); one that is no secret keeps it.
+        assert_eq!(msg, "key: not base64");
+        let nonce = STANDARD.encode([0u8; 24]);
+        let (rc, msg) = fails("seal", &format!(r#"{{"key":"{DEVICE}","nonce":"{nonce}","aad":"","plain":"s3cr*t"}}"#));
+        assert_eq!((rc, msg.as_str()), (TACKY_KEYRING_E_ARG, "plain: not base64"));
+        for arg in SECRET_ARGS {
+            assert_eq!(bytes_arg(&json!({arg: "s3cr*t"}), arg).unwrap_err().msg, format!("{arg}: not base64"));
+        }
+        let (rc, msg) = fails("seal", &format!(r#"{{"key":"{DEVICE}","nonce":"A*AA","aad":"","plain":""}}"#));
+        assert_eq!(rc, TACKY_KEYRING_E_ARG);
+        assert!(msg.starts_with("nonce: not base64: Invalid symbol"), "{msg}");
         let (_, path) = temp("badsecret");
         for (secret, want) in [
             (r#"{"kind":"pin"}"#, "secret: a pin secret needs `secret`, its text"),

@@ -36,8 +36,11 @@ pub fn x25519(secret: &[u8; 32], their_public: &[u8; 32]) -> Result<[u8; 32], Er
 /// The X25519 (Montgomery u) form of an Ed25519 public key: u = (1 + y) /
 /// (1 − y) over the birational map (RFC 7748 §4.1), the sign bit dropped.
 /// [`Error::Invalid`] when the bytes are not the canonical encoding of a
-/// point on the curve, or when u comes out zero (the identity, where the
-/// map has no value, and the point of order two), which no key is.
+/// point on the curve, or encode one of the eight points of small order
+/// (the identity, where the map has no value, the point of order two, which
+/// maps to u = 0, and the points of order four and eight, which map to the
+/// low-order u that X25519 refuses only once the shared secret is zero),
+/// none of which is a key.
 pub fn ed25519_to_x25519(ed_public: &[u8; 32]) -> Result<[u8; 32], Error> {
     // Decompressing is stricter than the bignum code it replaces, which
     // refused only a y at or above p: a y with no x on the curve was never
@@ -52,14 +55,15 @@ pub fn ed25519_to_x25519(ed_public: &[u8; 32]) -> Result<[u8; 32], Error> {
     if point.compress() != compressed {
         return Err(Error::Invalid);
     }
-    // The identity (y = 1) has no Montgomery image and to_montgomery gives
-    // u = 0 for it, as it does for the point of order two (y = −1); u = 0 is
-    // the low-order key `x25519` refuses, so it is refused here already.
-    let u = point.to_montgomery().to_bytes();
-    if u == [0; 32] {
+    // The torsion points: the identity (y = 1) has no Montgomery image, the
+    // point of order two (y = −1) maps to u = 0, and those of order four and
+    // eight to the other low-order u. Until 2026-10-07 only u = 0 was
+    // refused here, so an order-4 or order-8 identity key converted
+    // (review of tacky-crypto and tacky-keyring, nit 6).
+    if point.is_small_order() {
         return Err(Error::Invalid);
     }
-    Ok(u)
+    Ok(point.to_montgomery().to_bytes())
 }
 
 #[cfg(test)]
@@ -277,6 +281,26 @@ mod tests {
             "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
         ] {
             assert_eq!(ed25519_to_x25519(&h(ed)), Err(Error::Invalid));
+        }
+    }
+
+    /// The points of order four (y = 0, in both signs of x) and eight (the
+    /// two y of the list of small-order Ed25519 encodings libsodium refuses,
+    /// each in both signs): on the curve and canonical, so only their order
+    /// refuses them; they used to convert (review of 2026-10-07, nit 6).
+    #[test]
+    fn small_order_points_are_refused() {
+        for ed in [
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0000000000000000000000000000000000000000000000000000000000000080",
+            "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+            "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+            "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+            "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+        ] {
+            let point = CompressedEdwardsY(h(ed)).decompress().expect("on the curve");
+            assert!(point.is_small_order() && point.compress().0 == h(ed), "{ed} is a canonical small-order point");
+            assert_eq!(ed25519_to_x25519(&h(ed)), Err(Error::Invalid), "{ed}");
         }
     }
 }

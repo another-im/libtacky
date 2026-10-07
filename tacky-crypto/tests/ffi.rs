@@ -3,7 +3,7 @@
 //! header documents; the vectors themselves are the modules' business, so
 //! each appears here once.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_int;
 use std::process::Command;
 use std::ptr::{null, null_mut};
@@ -255,10 +255,11 @@ fn x25519_key_pairs_and_agreement() {
     unsafe {
         // In place: the secret's buffer receives its public key.
         let mut key = secret;
-        tacky_crypto_x25519_public(key.as_ptr(), key.as_mut_ptr());
+        assert_eq!(tacky_crypto_x25519_public(key.as_ptr(), key.as_mut_ptr()), 0);
         assert_eq!(key, hex32(ALICE_PUBLIC));
-        tacky_crypto_x25519_public(null(), out.as_mut_ptr());
-        tacky_crypto_x25519_public(secret.as_ptr(), null_mut());
+        // A NULL is said, not passed over (review of 2026-10-07, nit 1).
+        assert_eq!(tacky_crypto_x25519_public(null(), out.as_mut_ptr()), TACKY_CRYPTO_E_NULL);
+        assert_eq!(tacky_crypto_x25519_public(secret.as_ptr(), null_mut()), TACKY_CRYPTO_E_NULL);
         assert_eq!(out, [UNTOUCHED; 32]);
 
         assert_eq!(tacky_crypto_x25519(secret.as_ptr(), bob.as_ptr(), out.as_mut_ptr()), 0);
@@ -322,11 +323,47 @@ fn header_and_source_name_the_same_functions() {
     assert_eq!(defined, declared);
 }
 
+/// Every `#define TACKY_CRYPTO_<NAME> <value>` of the header is the Rust
+/// constant of the same name, and the other way round: a code, hash or
+/// mode number that drifts between the two fails here (review of
+/// 2026-10-07, nit 3; until then only the functions were compared).
+#[test]
+fn header_and_source_define_the_same_constants() {
+    let header = include_str!("../include/tacky_crypto.h");
+    let defined: BTreeMap<&str, i64> = header
+        .lines()
+        .filter_map(|l| l.strip_prefix("#define TACKY_CRYPTO_"))
+        .filter_map(|l| {
+            let (name, value) = l.split_once(char::is_whitespace)?;
+            Some((name, value.trim().trim_start_matches('(').trim_end_matches(')').parse().ok()?))
+        })
+        .collect();
+    let source = include_str!("../src/ffi.rs");
+    let consts: BTreeMap<&str, i64> = source
+        .lines()
+        .filter_map(|l| l.strip_prefix("pub const TACKY_CRYPTO_"))
+        .filter_map(|l| {
+            let (name, value) = l.split_once(": c_int = ")?;
+            Some((name, value.trim_end_matches(';').parse().ok()?))
+        })
+        .collect();
+    assert_eq!(consts.len(), 14, "{consts:?}");
+    assert_eq!(defined, consts);
+    // And the values the tests see are those the parse read.
+    assert_eq!((consts["E_INTERNAL"], consts["AES_CTR"]), (TACKY_CRYPTO_E_INTERNAL as i64, TACKY_CRYPTO_AES_CTR as i64));
+}
+
+/// The header compiles as C. A machine without `cc` fails the test rather
+/// than passing it unchecked, unless TACKY_CRYPTO_NO_CC is set, which says
+/// so (review of 2026-10-07, nit 4).
 #[test]
 fn header_compiles_as_c() {
     let header = concat!(env!("CARGO_MANIFEST_DIR"), "/include/tacky_crypto.h");
     match Command::new("cc").args(["-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-x", "c", header]).status() {
         Ok(status) => assert!(status.success(), "the header does not compile"),
-        Err(_) => eprintln!("no cc on PATH: the header's syntax is left unchecked"),
+        Err(_) if std::env::var_os("TACKY_CRYPTO_NO_CC").is_some() => {
+            eprintln!("TACKY_CRYPTO_NO_CC is set and there is no cc on PATH: the header's syntax is left unchecked")
+        }
+        Err(e) => panic!("no cc to compile the header with ({e}); set TACKY_CRYPTO_NO_CC to skip this check"),
     }
 }

@@ -22,7 +22,7 @@ fn flipped(bytes: &[u8], at: usize) -> Vec<u8> {
 // 16 + n bytes; the label is the GCM AAD, and the HKDF info is the label
 // alone in version 1 (what the push server seals) and the label, the
 // ephemeral and the recipient's public keys in version 2 (what box_seal
-// writes since 2026-10-07: ext/crypto/crypto.c's header says why).
+// writes since 2026-10-07: the Tcl binding's header says why).
 
 // fpush's label, the one the fixed vector below was sealed under.
 const FPUSH_LABEL: &[u8] = b"anotherim-fpush-encrypted-v1";
@@ -111,7 +111,7 @@ fn tackycrypto_opens_the_pinned_push_envelope() {
 }
 
 /// The Rust mirror of the box (`seal` and `open` above), not the binding
-/// itself: ext/crypto/tests/test_crypto.tcl runs `box_seal` and `box_open`.
+/// itself: the binding's own suite runs `box_seal` and `box_open`.
 #[test]
 fn the_box_mirror_round_trips_and_refuses_what_it_must() {
     // `box_seal` and `box_open` under a label, as the drafts store calls them.
@@ -260,8 +260,15 @@ fn sqlcipher_kdf(password: &[u8], salt: &[u8]) -> [u8; 32] {
     key
 }
 
+/// A page laid out as SQLCipher lays it out, made and read with the calls
+/// the provider makes, with the HMAC as the provider computes it: the
+/// round trip, the HMAC over ciphertext and IV, and whole blocks. Not a page
+/// SQLCipher wrote: the sqlite3 binding's suite opens SQLCipher's own
+/// reference databases for that. Named for what it checks since 2026-10-07
+/// (review of tacky-crypto and tacky-keyring, nit 11: it was
+/// `sqlcipher_page_encrypts_authenticates_and_restores`).
 #[test]
-fn sqlcipher_page_encrypts_authenticates_and_restores() {
+fn a_sqlcipher_shaped_page_round_trips_and_its_hmac_covers_ciphertext_and_iv() {
     // A 4,096-byte page reserves 16 bytes of IV and 64 of HMAC-SHA512 at its
     // end; `tacky_cipher` runs AES-256-CBC without padding over the rest.
     const PAGE: usize = 4096;
@@ -287,7 +294,9 @@ fn sqlcipher_page_encrypts_authenticates_and_restores() {
     assert_eq!(page.len(), PAGE);
     assert_eq!(aes::decrypt(Mode::CbcNoPadding, &key, &iv, &page[..PAGE - 80]).unwrap(), content);
 
-    assert_ne!(page_hmac(&flipped(&page, 100)), page[PAGE - 64..]);
+    assert_eq!(page_hmac(&page), page[PAGE - 64..], "the stored HMAC is the one recomputed");
+    assert_ne!(page_hmac(&flipped(&page, 100)), page[PAGE - 64..], "a ciphertext byte is covered");
+    assert_ne!(page_hmac(&flipped(&page, PAGE - 70)), page[PAGE - 64..], "an IV byte is covered");
     assert_eq!(aes::encrypt(Mode::CbcNoPadding, &key, &iv, &content[1..]), Err(Error::Length));
     assert_eq!(aes::decrypt(Mode::CbcNoPadding, &key, &iv, &page[1..PAGE - 80]), Err(Error::Length));
 }

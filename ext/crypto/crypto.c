@@ -147,11 +147,10 @@ GenerateKeypairCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     Tcl_Obj *pair;
     (void) cd;
     if (objc != 1) return atcl_wrong_args(interp, 1, objv, "");
-    if (tacky_crypto_random(priv, sizeof priv) != 0) {
+    if (tacky_crypto_random(priv, sizeof priv) != 0 || tacky_crypto_x25519_public(priv, pub) != 0) {
         tacky_crypto_memzero(priv, sizeof priv);
         return fail(interp, TACKYCRYPTO_E_CRYPTO, "key generation failed");
     }
-    tacky_crypto_x25519_public(priv, pub);
     pair = Tcl_NewListObj(0, NULL);
     Tcl_ListObjAppendElement(NULL, pair, atcl_new_bytes(priv, sizeof priv));
     Tcl_ListObjAppendElement(NULL, pair, atcl_new_bytes(pub, sizeof pub));
@@ -236,8 +235,8 @@ box_open(Tcl_Interp *interp, const unsigned char *label, size_t labelLen,
         return fail(interp, TACKYCRYPTO_E_CRYPTO, "the ephemeral key is not canonical");
     }
     /* Version 2's info names the recipient's public key: ours. */
-    tacky_crypto_x25519_public(priv, myPub);
-    if (!envelope_key(env[0], priv, env + 1, label, labelLen, env + 1, myPub, key)) {
+    if (tacky_crypto_x25519_public(priv, myPub) != 0
+        || !envelope_key(env[0], priv, env + 1, label, labelLen, env + 1, myPub, key)) {
         return fail(interp, TACKYCRYPTO_E_CRYPTO, "key agreement failed");
     }
     /* tacky-crypto takes the tag after the ciphertext; the envelope carries
@@ -307,8 +306,8 @@ BoxSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         Tcl_Free((char *) env);
         return fail(interp, TACKYCRYPTO_E_CRYPTO, "key generation failed");
     }
-    tacky_crypto_x25519_public(ephPriv, env + 1);
-    ok = envelope_key(ENV_VERSION, ephPriv, pub, label, (size_t) labelLen, env + 1, pub, key);
+    ok = tacky_crypto_x25519_public(ephPriv, env + 1) == 0
+         && envelope_key(ENV_VERSION, ephPriv, pub, label, (size_t) labelLen, env + 1, pub, key);
     tacky_crypto_memzero(ephPriv, sizeof ephPriv);
     if (!ok) {
         Tcl_Free((char *) env);
