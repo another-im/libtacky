@@ -1568,6 +1568,22 @@ test messagestore-edit-swaps-body {applyEdit replaces body and sets edited} \
         list [dict get $m content body] [dict get $m edited]
     } -result {corrected 1}
 
+# Audit S24: a peer that copies the origin-id of our message into one of its
+# own does not have our edit or retraction land on its row.
+test messagestore-own-target-wins-over-a-copied-origin-id {an id that is our send's own_id and a peer's copied origin-id resolves to our row} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list \
+            [ms_msg timestamp 100 origin_id copied-x body "peer's copy" server_id s-peer] \
+            [ms_msg timestamp 200 own_id copied-x origin_id copied-x from_jid juliet@example.com/pc \
+                body mine server_id s-mine]]
+        store applyRetract alice@example.com copied-x
+        lmap ts {100 200} {
+            set r [store rowAt alice@example.com $ts]
+            list [dict get $r body] [dict get $r retracted]
+        }
+    } -result {{{peer's copy} 0} {{} 1}}
+
 test messagestore-edit-stamps-encryption \
     {applyEdit rewrites the row's lock to the correction's} \
     {*}$ms_common \

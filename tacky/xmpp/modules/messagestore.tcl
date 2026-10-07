@@ -970,8 +970,13 @@ snit::type tacky_messagestore {
 
     # The message matching a wire id (server_id, origin_id or own_id), or "".
     # A stanza-id match wins: it is the one id unique across a room's
-    # senders. An id no row carries may be a correction's (message_alias),
-    # which names the message it corrected.
+    # senders. Then our own send's id (own_id, which only our sends carry):
+    # an origin-id is the sender's to write, and a peer that copies ours
+    # into a message of its own must not have our edit or retraction land
+    # on its row (nor its row be what a correction of ours is checked
+    # against). Then the oldest, so the answer never rests on the order
+    # SQLite happens to read the rows in. An id no row carries may be a
+    # correction's (message_alias), which names the message it corrected.
     proc ResolveTargetTs {db account chatJid targetId} {
         if {$targetId eq ""} { return "" }
         set ts [DirectTargetTs $db $account $chatJid $targetId]
@@ -988,7 +993,7 @@ snit::type tacky_messagestore {
               AND ( (server_id != '' AND server_id=$targetId)
                  OR (origin_id != '' AND origin_id=$targetId)
                  OR (own_id    != '' AND own_id=$targetId) )
-            ORDER BY (server_id = $targetId) DESC
+            ORDER BY (server_id = $targetId) DESC, (own_id = $targetId) DESC, timestamp ASC
             LIMIT 1}
     }
 

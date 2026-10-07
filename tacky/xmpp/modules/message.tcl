@@ -79,6 +79,12 @@ snit::type tacky_message {
     # apart, and they stop there rather than walk on beside the new run.
     variable CatchupInFlight
     variable CatchupSeq 0
+    # The account run in flight: chat -> the rows its pages stored so far.
+    # A run that ends normally tells each chat its <CatchupDone>
+    # (SettleCatchup); one a drop or a resume settles short tells them
+    # from here (CatchupSettled), so what its early pages stored is still
+    # alerted on, though the next run starts past it.
+    variable RunCounts {}
 
     # What the archive's chat markers moved while a sync was running, told
     # once when it settles rather than as each page lands (the user: "We
@@ -124,6 +130,14 @@ snit::type tacky_message {
     # (microseconds, "" before the first fresh <Ready>).
     variable ResumeWindow 0
     variable SessionStartUs ""
+    # When the link last dropped (the first <Interrupted>/<Disconnect> since
+    # the last <Ready> or <Resumed>), and, for the stream a resume brought
+    # back, that drop: the server resends what it queued after it and what
+    # we had not acked just before it, so a resent stamp much older than
+    # the drop is no queued stanza's, however long ago the session began
+    # (SessionStartUs alone, after days of resumes, covered days).
+    variable DropUs ""
+    variable ResumeFloorUs ""
     variable JoinHistory {}
     typevariable OfflineWindowMs 15000
     # How far before the resumed session's start a resent stamp may fall,
@@ -282,6 +296,8 @@ snit::type tacky_message {
         # What the server stored while we were away comes now (LiveStamp),
         # none of it from before the previous session's last activity.
         set SessionStartUs [clock microseconds]
+        set DropUs ""
+        set ResumeFloorUs ""
         set floor [$self StoredActivity]
         set OfflineFloorUs [expr {$floor eq "" ? $SessionStartUs - $OfflineFloorBoundUs : $floor}]
         $self NoteActivity 1
@@ -315,6 +331,8 @@ snit::type tacky_message {
         # What the server queued for us while the link was down comes now,
         # under its own <delay/> (LiveStamp).
         $self NoteActivity 1
+        set ResumeFloorUs $DropUs
+        set DropUs ""
         $self OpenOfflineWindow resume
         $self RefreshSmHolds
         $self CatchupSettled "" 0
@@ -364,6 +382,7 @@ snit::type tacky_message {
     method CatchupStart {jid} {
         if {[dict exists $CatchupInFlight $jid]} { return 0 }
         dict set CatchupInFlight $jid [incr CatchupSeq]
+        if {$jid eq ""} { set RunCounts {} }
         $client emit message <CatchupStarted> -jid $jid
         return 1
     }
@@ -408,6 +427,15 @@ snit::type tacky_message {
         dict unset CatchupInFlight $jid
         if {$jid eq ""} { set FirstWalkLive 0 }
         $self FlushSyncMarkers
+        if {$jid eq ""} {
+            # Settled short (SettleCatchup has emptied it otherwise): each
+            # chat its pages stored rows in is told, as a whole run would.
+            set counts $RunCounts
+            set RunCounts {}
+            dict for {chat n} $counts {
+                $client emit message <CatchupDone> -jid $chat -count $n
+            }
+        }
         if {$reason ne ""} {
             $client emit message <CatchupDone> -jid $jid -count $count -reason $reason
         } else {
@@ -587,6 +615,7 @@ snit::type tacky_message {
         if {[dict exists $acc sweepFloor]} { set sweepFloor [dict get $acc sweepFloor] }
         set acc [$self MergeCatchupPage $acc \
             [$self CatchupPage $mamResult "" $sweepFloor]]
+        if {[dict exists $acc run]} { set RunCounts [dict get $acc counts] }
 
         if {$mode eq "forward"} {
             set last [expr {[dict exists $mamResult last] ? [dict get $mamResult last] : ""}]
@@ -669,6 +698,7 @@ snit::type tacky_message {
         # Before the chats' <CatchupDone>: a front end reconciling on that
         # finds the rows' ticks already told.
         $self FlushSyncMarkers
+        set RunCounts {}
         set totalCount 0
         dict for {jid n} [dict get $acc counts] {
             $client emit message <CatchupDone> -jid $jid -count $n
@@ -978,6 +1008,7 @@ snit::type tacky_message {
     }
 
     method OnDisconnect {args} {
+        if {$DropUs eq ""} { set DropUs [clock microseconds] }
         # A send from here on waits in the session's queue for the next
         # stream, which holds it whatever that stream offers.
         set Live 0
@@ -1140,7 +1171,7 @@ snit::type tacky_message {
         foreach n [xsearch $stanza * -ns http://jabber.org/protocol/chatstates] {
             set state [dict get $n tag]
             if {$state in {active composing paused inactive gone}} {
-                if {![IsRoomChatJid $chatJid]} { dict set ChatStatesSeen $chatJid 1 }
+                if {![IsRoomChatJid $chatJid]} { $self NoteStatesSeen $chatJid 1 }
                 if {[llength [xsearch $stanza delay -ns urn:xmpp:delay]]
                         || [$self Syncing $chatJid]} return
                 if {$nick ne ""} {
@@ -1152,7 +1183,19 @@ snit::type tacky_message {
             }
         }
         if {![IsRoomChatJid $chatJid] && [xsearch $stanza body -get body] ne ""} {
-            dict set ChatStatesSeen $chatJid 0
+            $self NoteStatesSeen $chatJid 0
+        }
+    }
+
+    # What a chat said of chat states, kept for the most recent
+    # MaxChatStatesSeen chats (the one noted moves to the newest end): a
+    # PM nick or a 1:1 JID each adds one, and anyone can mint those.
+    typevariable MaxChatStatesSeen 1024
+    method NoteStatesSeen {chatJid v} {
+        dict unset ChatStatesSeen $chatJid
+        dict set ChatStatesSeen $chatJid $v
+        while {[dict size $ChatStatesSeen] > $MaxChatStatesSeen} {
+            dict unset ChatStatesSeen [lindex [dict keys $ChatStatesSeen] 0]
         }
     }
 
@@ -1497,8 +1540,9 @@ snit::type tacky_message {
     #   or our own account   the XEP-0198 queue a resumed stream resends,
     #                        which Prosody stamps with our bare JID and
     #                        ejabberd with our domain; and never earlier
-    #                        than the resumed session began (less
-    #                        ResumeSkewUs), as nothing older was queued for it
+    #                        than the resumed session began, nor than the
+    #                        drop the resume ends (ResumeFloorUs), each less
+    #                        ResumeSkewUs, as nothing older was queued for it
     #   the room             only for a room's own groupchat during its join
     #                        history (JoinHistory), between our self-presence
     #                        and the subject that ends the history (XEP-0045
@@ -1574,6 +1618,7 @@ snit::type tacky_message {
             if {$by ni $trusted} {
                 if {$by ni $resumed} continue
                 if {$SessionStartUs ne "" && $ts < $SessionStartUs - $ResumeSkewUs} continue
+                if {$ResumeFloorUs ne "" && $ts < $ResumeFloorUs - $ResumeSkewUs} continue
             } elseif {$by eq $domain && $OfflineWindow
                       && $OfflineFloorUs ne "" && $ts < $OfflineFloorUs - $ResumeSkewUs} {
                 # Before the previous session's last activity: not the
@@ -4248,7 +4293,8 @@ snit::type tacky_message {
             if {$fromDownload} {
                 $client file plain_copy -url [dict get $share url] \
                     -command [mymethod OnForwardCopy $target $oid \
-                        [lindex $inserted 0] $att $header $origBody]
+                        [lindex $inserted 0] $att $header $origBody] \
+                    -onerror [mymethod OnForwardCopyFailed $target $oid [lindex $inserted 0]]
                 return
             }
             $client file upload -id [lindex $inserted 0] -path $path -encrypt 0 \
@@ -4298,6 +4344,13 @@ snit::type tacky_message {
     # The scratch copy a forward of a downloaded encrypted share asked for
     # (see forward): its bytes go up in the clear, or the row fails when the
     # file module could not produce one.
+    # The file module refused the copy (the download gone from disk, say):
+    # the row fails as it does for no copy, rather than stay `uploading`.
+    method OnForwardCopyFailed {target oid ts err} {
+        jlog warn "forward to $target: no plaintext copy of the share: $err"
+        $self OnForwardCopy $target $oid $ts {} {} {} ""
+    }
+
     method OnForwardCopy {target oid ts att header origBody path} {
         if {$path eq "" || ![file isfile $path]} {
             $messagestore markUploadFailed $target $oid
@@ -4735,9 +4788,7 @@ snit::type tacky_message {
         set tag [dict get $opts -tag]
         set scope [ThreadScope $opts]
 
-        if {$tag ne ""} {
-            set ActiveTags($tag) 1
-        }
+        if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         set local [$self GetLocal $chatJid $before $after $limit $scope]
         set localMessages [dict get $local messages]
@@ -4973,6 +5024,26 @@ snit::type tacky_message {
         unset -nocomplain ActiveTags($tag)
     }
 
+    # A tagged history, goto or search call starting: its tag is live (a
+    # count of the calls in flight under it, so `cancel` can silence them),
+    # and its -command and -onerror (the caller's variables $cbVar and
+    # $errVar, wrapped in place) let the tag go again when they are called,
+    # so a host that names each call afresh does not grow ActiveTags.
+    method TagStart {tag cbVar errVar} {
+        upvar 1 $cbVar cb $errVar err
+        if {![info exists ActiveTags($tag)]} { set ActiveTags($tag) 0 }
+        incr ActiveTags($tag)
+        if {$cb ne ""} { set cb [mymethod TagDone $tag $cb] }
+        if {$err ne ""} { set err [mymethod TagDone $tag $err] }
+    }
+
+    method TagDone {tag cmd args} {
+        if {[info exists ActiveTags($tag)] && [incr ActiveTags($tag) -1] <= 0} {
+            unset ActiveTags($tag)
+        }
+        {*}$cmd {*}$args
+    }
+
     # goto -chat $jid -date $ts -source local|remote -limit 50
     #      ?-tag $tag? -command $cb
     # Jump to a point in time. Returns {messages $list anchor $ts}.
@@ -4990,9 +5061,7 @@ snit::type tacky_message {
         set callback [dict get $opts -command]
         set onerror  [dict get $opts -onerror]
 
-        if {$tag ne ""} {
-            set ActiveTags($tag) 1
-        }
+        if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         # The XEP-0201 scope, as `history` takes it.
         set scopeOpt [expr {[dict exists $opts -thread] \
@@ -5216,9 +5285,8 @@ snit::type tacky_message {
 
         $self CheckCursor $source $chatJid $before $beforeChat $beforeId
 
-        if {$tag ne ""} {
-            set ActiveTags($tag) 1
-        }
+        set onerror ""
+        if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         switch -exact -- $source {
             local {

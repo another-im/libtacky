@@ -739,6 +739,31 @@ test message-live-resumed-stamp-before-the-session-uses-arrival \
         expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
     } -result {1}
 
+# Audit N11: the resumed queue's stamps are bounded by the drop the resume
+# ends, not only by when the session began, which after days of resumes is
+# days ago.
+test message-live-resumed-stamp-long-before-the-drop-uses-arrival \
+    {a resent stamp after a session's start but well before the drop the resume ends gets the arrival time} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set [$::_client message info vars SessionStartUs] \
+            [expr {[clock microseconds] - 3 * 86400 * 1000000}]
+        $::_client conn fire_disconnect gone
+        msg_ready_resumed
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id q10 -from bob@example.com/phone {
+            j body -body "queued while we were away"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
+        }]
+        $::_client conn feed [j message -type chat -id q9 -from alice@example.com/phone {
+            j body -body "two days old, said to be queued"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp [expr {2 * 86400}]]
+        }]
+        list [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}] \
+            [expr {[dict get [lindex [msg_store_latest bob@example.com] 0] timestamp] < $before}]
+    } -result {1 1}
+
 test message-live-resume-window-ends-with-the-first-live-message \
     {once a message with no server stamp arrives after a resume the queue is over, and a server-looking stamp after it is the peer's} \
     {*}$msg_common \
@@ -3154,6 +3179,27 @@ test message-catchup-disconnect-closes-bracket {a disconnect settles a sync whos
         $::_client conn fire_disconnect "network gone"
         list $before $::_events
     } -result {{} :0}
+
+# Audit S23: a run cut short after its first page stored rows still tells
+# each such chat its <CatchupDone> (what notify alerts on); the next run
+# starts past those rows and would never tell them.
+test message-catchup-cut-short-still-tells-its-chats {a drop after a page that stored rows emits that chat's CatchupDone before the account's} \
+    {*}$msg_common \
+    -body {
+        set ::_events {}
+        tacky listen message <CatchupDone> {apply {{ev} {
+            lappend ::_events [dict get $ev -jid]:[dict get $ev -count]
+        }}}
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [list \
+            [mam_result id s1 queryid $qid \
+                from alice@example.com/phone to user@test.example.com \
+                body msg1 stamp 2024-01-01T10:00:00Z]] false
+        set more [expr {[msg_last_mam_iq] ne [mam_catchup_iq]}]
+        $::_client conn fire_disconnect "network gone"
+        list $more $::_events
+    } -result {1 {alice@example.com:1 :0}}
 
 test message-catchup-settles-once-across-a-drop {the query answering later does not re-close a settled bracket} \
     {*}$msg_common \
@@ -6674,6 +6720,29 @@ test message-forward-aesgcm-without-copy-refuses \
              [$::_client message messagestore count bob@example.com]
     } -result {1 1 0 0}
 
+# Audit S33: the file module saying there is no plaintext copy after all
+# (the download gone from disk) fails the forward's row rather than leave it
+# `uploading` for good.
+test message-forward-aesgcm-copy-refused-fails-the-row \
+    {a downloaded share whose plaintext copy the file module refuses leaves a failed row, not an uploading one} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 2000000 body "" \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        rename ::tacky_file::Snit_methoddescribe ::tacky_file::Snit_methoddescribe.real
+        proc ::tacky_file::Snit_methoddescribe {type selfns win self args} {
+            return [dict create downloaded 1]
+        }
+        try {
+            tacky message forward -acc $acc -chat alice@example.com -timestamp 2000000 -to bob@example.com
+        } finally {
+            rename ::tacky_file::Snit_methoddescribe {}
+            rename ::tacky_file::Snit_methoddescribe.real ::tacky_file::Snit_methoddescribe
+        }
+        dict get [fwd_row bob@example.com] server_status
+    } -result failed
+
 # A parked forward leaves by RetrySend, which rebuilds the wrapper from the
 # row: the header survives the retry, as the share does.
 test message-forward-retry-rebuilds-the-wrapper \
@@ -7614,3 +7683,35 @@ test message-omemo-wire-drops-a-cleartext-oob-url \
             $url o2 chat bob@example.com "" "" "" 0 "" $url]
         lappend out [xsearch $plain x -ns jabber:x:oob url -get body]
     } -result {0 -1 0 -1 https://dl.example/GET/leak.png}
+
+# Audit N10: what chats said of chat states is kept for a bounded number of
+# chats, the least recently noted going first.
+test message-chat-states-seen-is-bounded {past MaxChatStatesSeen chats the oldest noted is forgotten} \
+    {*}$msg_common \
+    -body {
+        set old $::tacky_message::MaxChatStatesSeen
+        set ::tacky_message::MaxChatStatesSeen 2
+        try {
+            foreach who {a b c} {
+                $::_client conn feed [j message -type chat -from $who@example.com/x {
+                    j composing -ns http://jabber.org/protocol/chatstates
+                }]
+            }
+            lmap who {a b c} { $::_client message ChatStatesSupported $who@example.com }
+        } finally { set ::tacky_message::MaxChatStatesSeen $old }
+    } -result {{} 1 1}
+
+# Audit N12: a tag lives while its call is in flight, and goes when the call
+# answers, so a host naming every call afresh does not grow the table.
+test message-history-tag-goes-when-answered {tagged history calls answered from the store leave no tag behind} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 1000000 body a]]
+        set ::_answers 0
+        foreach t {t1 t2 t3} {
+            tacky message history -acc $::acc -chat alice@example.com -limit 1 -tag $t \
+                -command {apply {{r} { incr ::_answers }}}
+        }
+        set tags [array names [$::_client message info vars ActiveTags]]
+        list $::_answers $tags
+    } -result {3 {}}
