@@ -95,11 +95,11 @@ if 0 {
             (an `<x jabber:x:data>` or `<call urn:xmpp:call-push:0>` element,
             per fpush-protocol.ru.md §9.1 -- caller tells them apart by tag,
             same as any other xsearch consumer). Raises a Tcl error
-            (-errorcode {ATCL tclcrypto ARG|CRYPTO ...}) on a malformed or
+            (-errorcode {ATCL tackycrypto ARG|CRYPTO ...}) on a malformed or
             forged envelope.
 }
 
-package require tclcrypto
+package require tackycrypto
 
 snit::type taco_push {
     typevariable NS urn:xmpp:push:0
@@ -256,7 +256,7 @@ snit::type taco_push {
     # ---- fpush envelope encryption (ROADMAP #13, fpush-protocol.ru.md §9) --
     #
     # The math (X25519 + HKDF-SHA256 + AES-256-GCM) lives in Rust
-    # (the tclcrypto extension, C over libcrypto);
+    # (the tackycrypto extension, C over libcrypto);
     # this is exactly the thin bytes-in/bytes-out wrapper the module doc
     # promises, plus persisting the one piece of state a wrapper cannot avoid
     # owning -- the private key has to live somewhere between sessions, or
@@ -281,9 +281,9 @@ snit::type taco_push {
     # Decrypts one `fpushEncrypted` envelope and parses the result as XML,
     # the same way an OMEMO SCE envelope is (lib/xmpp/node.tcl's own doc comment):
     # a node dict, ready for xsearch, not a second payload format for the
-    # caller to learn. Raises a Tcl error (-errorcode {ATCL tclcrypto ARG|
+    # caller to learn. Raises a Tcl error (-errorcode {ATCL tackycrypto ARG|
     # CRYPTO ...}) on a malformed or forged envelope -- unchanged from
-    # tclcrypto's own error reporting, not translated into this module's
+    # tackycrypto's own error reporting, not translated into this module's
     # vocabulary, since a caller two frames up can tell nothing apart if it
     # crossed a language boundary the moment it got here.
     method decryptEnvelope {envelope} {
@@ -292,7 +292,7 @@ snit::type taco_push {
         # characters, so they are decoded first, as omemo.tcl does with an
         # SCE envelope (review 2026-09-29, c M1).
         return [::tacky::xml::parse [encoding convertfrom utf-8 \
-            [tclcrypto::fpush_decrypt $EncPriv $envelope]]]
+            [tackycrypto::fpush_decrypt $EncPriv $envelope]]]
     }
 
     # The wire's decryptEnvelope: -envelope is the raw envelope (base64 on

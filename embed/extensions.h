@@ -14,7 +14,7 @@
  *                    XML) and tackytls (TLS as a stacked channel, for
  *                    lib/tackyhttp) from the same Init (ext/tackycore)
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-ratchet (ext/tackyomemo)
- *   X(Tclcrypto)     the tclcrypto package, hashes and ciphers over
+ *   X(Tackycrypto)     the tackycrypto package, hashes and ciphers over
  *                    tacky-crypto (ext/tackycrypto)
  *   X(Tackymedia)    tackymedia::rtc, the media binding with no
  *                    implementation linked in, which opens
@@ -33,5 +33,5 @@
     X(Tackykeyring)         \
     X(Tackycore)            \
     X(Tackyomemo)           \
-    X(Tclcrypto)            \
+    X(Tackycrypto)            \
     TACKY_EXTENSIONS_AV(X)

@@ -63,7 +63,7 @@ proc ::drafts_h::other {acc dev} {
     variable Others
     if {[info commands ::drafts_srv] eq ""} { omemo_fake_server create ::drafts_srv }
     set h [omemo_peer $acc $dev]
-    lassign [tclcrypto::generate_keypair] priv pub
+    lassign [tackycrypto::generate_keypair] priv pub
     set devices [list $dev]
     set node [::drafts_srv item $acc [::taco::omemo::devicesNode legacy] current]
     if {$node ne ""} {

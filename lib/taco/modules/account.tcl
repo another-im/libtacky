@@ -539,7 +539,7 @@ snit::type taco_account {
     }
 
     # RFC 9562 version 4: sixteen random bytes with the version and variant
-    # bits set. tclcrypto's CSPRNG (::tacky::omemo::random) when it is
+    # bits set. tackycrypto's CSPRNG (::tacky::omemo::random) when it is
     # there; the id is an identifier the server sees in the clear, not a
     # secret, so rand() does without it.
     proc GenUserAgentId {} {
@@ -1198,10 +1198,10 @@ snit::type taco_account {
         return $form
     }
 
-    # Secret randomness: tclcrypto's CSPRNG (::tacky::omemo::random), and nothing weaker.
+    # Secret randomness: tackycrypto's CSPRNG (::tacky::omemo::random), and nothing weaker.
     proc OAuthRandom {n} {
         if {![llength [info commands ::tacky::omemo::random]]} {
-            error "no secure random source (tclcrypto is not loaded)"
+            error "no secure random source (tackycrypto is not loaded)"
         }
         tacky::omemo::random $n
     }

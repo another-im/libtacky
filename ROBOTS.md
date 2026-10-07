@@ -91,7 +91,7 @@ failures for the host for 7 days.
 - `native/tacky-xmpp/src`: the XMPP session (stream, auth, SM, transport).
   `native/tacky-core/src`: runner, TLS, C ABI. `tacky-keyring`: the vault.
   `native/tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
-  X25519) the tclcrypto package, SQLCipher and the ratchet run on.
+  X25519) the tackycrypto package, SQLCipher and the ratchet run on.
   `native/tacky-ratchet`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `lib/taco/modules/omemo.tcl`.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
@@ -208,7 +208,7 @@ one identity key, but postponed. The reserved `autotrust` module
 
 **Crypto (2026-10-07).** `native/tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
-replaced LibreSSL for the `tclcrypto` package (`ext/tackycrypto`),
+replaced LibreSSL for the `tackycrypto` package (`ext/tackycrypto`),
 SQLCipher's provider and the ratchet. LibreSSL stays only for
 libdatachannel's DTLS, built and patched privately inside
 `native/tacky-media`; rustls has no DTLS. New crypto goes on tacky-crypto,
@@ -492,7 +492,7 @@ Build trees are under `_build/` (`_build/linux/` in the container), outputs
 under `dist/`. The floor (`make floor`) is the Rust crates, tacky-crypto,
 the media backend and the shared extensions under `_build/ext/`
 (`sqlite3`, `tackykeyring`, `tackycore` with `tackyxml` and `tackytls`,
-`tackycrypto` as the package `tclcrypto`, `tackyomemo` with the ratchet
+`tackycrypto` as the package `tackycrypto`, `tackyomemo` with the ratchet
 linked in). The archive also carries LibreSSL's libssl and libcrypto for
 the media stack's DTLS. The webrtc backend's libwebrtc is fetched by
 checksum into `_build/webrtc/<release>`; the datachannel one builds from the

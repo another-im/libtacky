@@ -2,7 +2,7 @@
 //!
 //! Keys of 16, 24 and 32 bytes are all taken, because libomemo-c asked for
 //! all three when it was in the tree (`SG_CIPHER_AES_CBC_PKCS5`, `SG_CIPHER_AES_CTR_NOPADDING`);
-//! SQLCipher and tclcrypto use 32 alone. Any other key length is
+//! SQLCipher and tackycrypto use 32 alone. Any other key length is
 //! [`Error::Length`].
 //!
 //! Each mode is written once, generic over the block cipher, and the key
@@ -82,7 +82,7 @@ pub fn decrypt(mode: Mode, key: &[u8], iv: &[u8; 16], ciphertext: &[u8]) -> Resu
 /// carry (a 16-byte IV goes through GHASH to the counter, as the
 /// specification says, and the aes-gcm crate does that); any other length
 /// is [`Error::Length`]. The result is the ciphertext followed by the
-/// 16-byte tag, the order the RustCrypto crates, tclcrypto's envelopes
+/// 16-byte tag, the order the RustCrypto crates, tackycrypto's envelopes
 /// (which move the tag in front themselves) and most wire formats use.
 pub fn gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
     // GCM's only other refusal on this side is a plaintext past its

@@ -1,5 +1,5 @@
 /*
- * crypto_faults.c - tacky-crypto failing on demand under the tclcrypto
+ * crypto_faults.c - tacky-crypto failing on demand under the tackycrypto
  * binding, for tests/test_tackycrypto_faults.tcl.
  *
  * tackycrypto.so links libtacky_crypto.a statically, so nothing can stand
@@ -8,7 +8,7 @@
  * and -Wl,--wrap for the calls no input makes fail -- the generator
  * (tacky_crypto_random), the key derivation, GCM both ways, the digest, HMAC
  * and PBKDF2 -- and each wrapper answers a tacky-crypto error code while the
- * environment variable TCLCRYPTO_FAULT names its function (a space-separated
+ * environment variable TACKYCRYPTO_FAULT names its function (a space-separated
  * list; Tcl's env array is the process environment), and otherwise calls
  * the real one. tacky-crypto's own tests prove the codes; this proves the
  * binding fails closed on each. Never part of the tackycrypto.so that ships.
@@ -21,7 +21,7 @@
 static int
 failing(const char *fn)
 {
-    const char *spec = getenv("TCLCRYPTO_FAULT");
+    const char *spec = getenv("TACKYCRYPTO_FAULT");
     size_t n = strlen(fn);
     const char *p;
     if (spec == NULL) return 0;
@@ -31,7 +31,7 @@ failing(const char *fn)
     return 0;
 }
 
-/* __wrap_<fn> answers `code` while TCLCRYPTO_FAULT names <fn>, else calls
+/* __wrap_<fn> answers `code` while TACKYCRYPTO_FAULT names <fn>, else calls
  * __real_<fn>; PARAMS is the declaration's parameter list, ARGS its names. */
 #define WRAP(fn, code, PARAMS, ARGS)                                          \
     int __real_##fn PARAMS;                                                   \

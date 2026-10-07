@@ -1,24 +1,24 @@
 # tackycrypto
 
 The Tcl 9 binding of tacky-crypto (`native/tacky-crypto`): bytes-in,
-bytes-out crypto calls as the package `tclcrypto`, the name and the commands
+bytes-out crypto calls as the package `tackycrypto`, the name and the commands
 it had over LibreSSL's libcrypto until 2026-10-07. No handles, no state, no
 JSON: a Tcl byte array is the whole marshalling layer.
 
 ```tcl
-package require tclcrypto
-lassign [tclcrypto::generate_keypair] priv pub          ;# X25519, 32 raw bytes each
-set plain [tclcrypto::fpush_decrypt $priv $envelope]    ;# one push envelope, version 1
-set env [tclcrypto::box_seal $label $pub $plain]        ;# the same envelope, own label
-set plain [tclcrypto::box_open $label $priv $env]
-set sealed [tclcrypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
-set plain [tclcrypto::aead_open $key $iv $aad $sealed]
-set bytes [tclcrypto::random 32]
-set n [tclcrypto::hashcash_solve $prefix $suffix]       ;# XEP-0158 SHA-256 hashcash
-set d [tclcrypto::digest sha-256 $bytes]                ;# XEP-0300 functions
-set t [tclcrypto::hmac sha-256 $key $bytes]             ;# RFC 2104
-set k [tclcrypto::pbkdf2 sha-256 $password $salt 4096 32] ;# RFC 8018
-if {[tclcrypto::equal $t $expected]} { ... }            ;# constant time
+package require tackycrypto
+lassign [tackycrypto::generate_keypair] priv pub          ;# X25519, 32 raw bytes each
+set plain [tackycrypto::fpush_decrypt $priv $envelope]    ;# one push envelope, version 1
+set env [tackycrypto::box_seal $label $pub $plain]        ;# the same envelope, own label
+set plain [tackycrypto::box_open $label $priv $env]
+set sealed [tackycrypto::aead_seal $key $iv $aad $plain]  ;# AES-GCM, tag appended
+set plain [tackycrypto::aead_open $key $iv $aad $sealed]
+set bytes [tackycrypto::random 32]
+set n [tackycrypto::hashcash_solve $prefix $suffix]       ;# XEP-0158 SHA-256 hashcash
+set d [tackycrypto::digest sha-256 $bytes]                ;# XEP-0300 functions
+set t [tackycrypto::hmac sha-256 $key $bytes]             ;# RFC 2104
+set k [tackycrypto::pbkdf2 sha-256 $password $salt 4096 32] ;# RFC 8018
+if {[tackycrypto::equal $t $expected]} { ... }            ;# constant time
 ```
 
 - `generate_keypair` -- a fresh X25519 keypair; the private half is the raw
@@ -65,7 +65,7 @@ if {[tclcrypto::equal $t $expected]} { ... }            ;# constant time
   comparing a MAC, a SCRAM server signature or any other secret-derived
   value. Strings of different lengths are unequal.
 
-Errors raise with `-errorcode {ATCL tclcrypto <code> <NAME>}`, NAME one of
+Errors raise with `-errorcode {ATCL tackycrypto <code> <NAME>}`, NAME one of
 `ARG` (1), `CRYPTO` (2), `NOTFOUND` (3). Every `CRYPTO` error leaves no bytes
 behind: nothing half-made is returned.
 
@@ -82,7 +82,7 @@ cargo in release) and links it into the extension, its symbols hidden, so the
 for Rust's unwinder). The fault suite,
 `tests/test_tackycrypto_faults.tcl`, runs against a second link of the same
 object beside `tests/crypto_faults.c`, which wraps the tacky-crypto calls no
-input makes fail and fails them while `::env(TCLCRYPTO_FAULT)` names them:
+input makes fail and fails them while `::env(TACKYCRYPTO_FAULT)` names them:
 tacky-crypto's own tests prove each error code, this proves the binding fails
 closed on it. An embedder linking the extension statically registers
-`Tclcrypto_Init`.
+`Tackycrypto_Init`.

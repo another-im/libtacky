@@ -541,12 +541,12 @@ test reg-pow-no-field-no-solving {a form without the field submits at once, as b
         llength [$::_mock_conn get_written]
     } -result 1
 
-# With the tclcrypto extension the solve is native: a five-digit label, which
+# With the tackycrypto extension the solve is native: a five-digit label, which
 # pure Tcl would take a minute over, goes through in a slice or two.
-::tcltest::testConstraint hasTclcrypto [expr {![catch {package require tclcrypto}]}]
+::tcltest::testConstraint hasTackycrypto [expr {![catch {package require tackycrypto}]}]
 
 test reg-pow-native-solves-a-real-difficulty {a five-hex-digit label is solved natively within the submit} \
-    -constraints hasTclcrypto {*}$common \
+    -constraints hasTackycrypto {*}$common \
     -body {
         tacky register connect -host example.com
         $::_mock_conn inject [make_reg_features]

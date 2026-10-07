@@ -76,7 +76,7 @@ APP_EXCLUDE  := tests dist tackydriver
 # modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
-# package (SQLCipher, ext/sqlite3, since 2026-09-29) and tclcrypto
+# package (SQLCipher, ext/sqlite3, since 2026-09-29) and tackycrypto
 # (ext/tackycrypto), both over tacky-crypto, tackyomemo over the tacky-ratchet
 # crate, and the Rust core; on a webrtc build the media binding
 # ext/tackymedia with no implementation linked in, which opens
@@ -143,7 +143,7 @@ include $(TACKY_DIR)/tcl.mk
 # extension is compiled against the Tcl tcl.mk just built (its headers are in
 # $(PREFIX)/include, not the machine's Tcl 9), archived, and merged together with
 # what it links: the Rust staticlibs (the core with keyring and session;
-# tacky-crypto's, what tclcrypto and SQLCipher's provider call; the OMEMO
+# tacky-crypto's, what tackycrypto and SQLCipher's provider call; the OMEMO
 # ratchet with its own tacky-crypto), the sqlite3 package (SQLCipher), and the
 # static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- a
 # host links only dl, z, m, rt and pthread beside the archive. There is no libzstd.a

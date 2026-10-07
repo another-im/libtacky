@@ -28,7 +28,7 @@
 #
 # Two crypto libraries while the one replaces the other (the user's plan of
 # 2026-10-07: LibreSSL leaves the tree). tacky-crypto (native/tacky-crypto,
-# Rust over the RustCrypto crates, a C ABI) is what the tclcrypto package
+# Rust over the RustCrypto crates, a C ABI) is what the tackycrypto package
 # (ext/tackycrypto), the sqlite3 package's SQLCipher
 # (ext/sqlite3/sqlcipher_tacky.c) and the OMEMO ratchet (native/tacky-ratchet)
 # run on since then. LibreSSL, built here for every build alike since no
@@ -162,7 +162,7 @@ TACKY_CRYPTO_WS   := --manifest-path $(TACKY_CRYPTO_DIR)/Cargo.toml $(CARGO_LOCK
 #                     tackycore (with its tackyxml and tackytls packages),
 #                     tackykeyring -- over the FFI, and tackyomemo over the
 #                     ratchet's, on the shared header layer in ext/common;
-#   ext/tackycrypto   the `tclcrypto` package over tacky-crypto;
+#   ext/tackycrypto   the `tackycrypto` package over tacky-crypto;
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our tacky-crypto provider (LOCALSTORE.md §2);
@@ -317,7 +317,7 @@ rust:
 	$(CARGO) build $(CARGO_WS) --workspace
 
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
-##   What the tclcrypto package and SQLCipher's provider link. The OMEMO
+##   What the tackycrypto package and SQLCipher's provider link. The OMEMO
 ##   ratchet takes the same crate by path and builds it into its own archive
 ##   (RATCHET_A below), so it does not depend on this one.
 tacky-crypto: $(TACKY_CRYPTO_A)
@@ -607,16 +607,15 @@ $(EXT_DIR)/tackycore/tackycore.so: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackyc
 	printf 'package ifneeded %s 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
 	    tackycore tackyxml tackytls > $(EXT_DIR)/tackycore/pkgIndex.tcl
 
-## tackycrypto: the `tclcrypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
+## tackycrypto: the `tackycrypto` Tcl 9 package over tacky-crypto -> _build/ext/tackycrypto/
 ##   ext/tackycrypto/tackycrypto.c: the push envelope's X25519/HKDF-SHA256/
 ##   AES-256-GCM, the boxes, AEAD, random bytes, XEP-0158's hashcash, digests,
 ##   HMAC, PBKDF2 and a constant-time comparison, bytes in and bytes out, with
 ##   libtacky_crypto.a linked in and its symbols hidden, so the .so depends
 ##   only on the Tcl stubs and the C runtime (libgcc_s for Rust's unwinder).
-##   The package keeps the name it had as
-##   ext/tclcrypto over LibreSSL until 2026-10-07 (`axcrypto` over the FFI's
-##   Rust crypto until 2026-09-29): push.tcl, register.tcl, keypair.tcl,
-##   chatsync.tcl and file.tcl require it as `tclcrypto`. One object, linked
+##   Named `tclcrypto` until 2026-10-07 (ext/tclcrypto over LibreSSL;
+##   `axcrypto` over the FFI's Rust crypto until 2026-09-29): push.tcl,
+##   register.tcl, keypair.tcl, chatsync.tcl and file.tcl require it. One object, linked
 ##   twice: here, and with tests/crypto_faults.c for the fault suite
 ##   (TACKYCRYPTO_FAULTS), so a coverage build counts both runs in one place.
 tackycrypto: $(EXT_DIR)/tackycrypto/tackycrypto.so
@@ -625,7 +624,7 @@ TACKYCRYPTO_OBJ := $(EXT_DIR)/tackycrypto/tackycrypto.o
 # $(1) the .so, $(2) what it links besides the object and tacky-crypto.
 tackycrypto-link = $(CC) $(TCLEXT_CFLAGS) -shared -o $(1) $(TACKYCRYPTO_OBJ) $(2) \
     $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL && \
-    printf 'package ifneeded tclcrypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tclcrypto]\n' \
+    printf 'package ifneeded tackycrypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tackycrypto]\n' \
         > $(dir $(1))pkgIndex.tcl
 
 $(TACKYCRYPTO_OBJ): $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/include/tacky_crypto.h $(EXT_COMMON)/another_tcl.h
@@ -948,7 +947,7 @@ test-libressl: $(LIBRESSL_LIB)
 	    -I$(LIBRESSL_PREFIX)/include $(LIBRESSL_PREFIX)/lib/libssl.a $(LIBRESSL_PREFIX)/lib/libcrypto.a -lpthread
 	$(LIBRESSL_BUILD)/tests/test_libressl_dtls_mtu
 
-## test-tackycrypto: the tclcrypto package (ext/tackycrypto/tests): keypair
+## test-tackycrypto: the tackycrypto package (ext/tackycrypto/tests): keypair
 ##   shape, a fixed real-envelope vector decrypts, and the failure paths
 ##   (short/wrong-version envelope, wrong key, tampered ciphertext/tag) all
 ##   fail closed with the right -errorcode; the hashcash against tcllib's
@@ -956,7 +955,7 @@ test-libressl: $(LIBRESSL_LIB)
 ##   tacky-crypto failing (no entropy, a key derivation, GCM, a digest, HMAC,
 ##   PBKDF2) under the fault link: the same object with tests/crypto_faults.c
 ##   and the calls it wraps, in TACKYCRYPTO_FAULTS, which no auto_path
-##   reaches (its index provides tclcrypto too).
+##   reaches (its index provides tackycrypto too).
 TACKYCRYPTO_FAULTS ?= $(TACKY_DIR)/_build/fault/tackycrypto
 TACKYCRYPTO_FAULT_WRAP := $(foreach f,random hkdf_sha256 aes_gcm_seal aes_gcm_open digest hmac pbkdf2,-Wl,--wrap=tacky_crypto_$(f))
 test-tackycrypto: tackycrypto

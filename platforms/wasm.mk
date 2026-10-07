@@ -16,7 +16,7 @@
 #   WASM_OUT/lib/libtacky-wasm.a    our C, as static packages without stubs:
 #                                   tackykeyring, tackycore (with tackyxml;
 #                                   no tackytls, the core here has no TLS),
-#                                   tackyomemo, tclcrypto (ext/tackycrypto),
+#                                   tackyomemo, tackycrypto (ext/tackycrypto),
 #                                   the sqlite3 package
 #                                   (SQLCipher's amalgamation and tclsqlite.c
 #                                   WITHOUT the codec: LOCALSTORE.md §2's wasm
@@ -24,7 +24,7 @@
 #                                   (tclemnotify)
 #   WASM_OUT/lib/libtacky_ratchet.a the OMEMO ratchet (tacky-ratchet with
 #                                   tacky-crypto), -C panic=abort, WASM_PROFILE
-#   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tclcrypto calls,
+#   WASM_OUT/lib/libtacky_crypto.a  tacky-crypto, what tackycrypto calls,
 #                                   -C panic=abort, WASM_PROFILE
 #   WASM_OUT/lib/libtacky_core.a    tacky-core with the session's browser
 #                                   driver and the keyring, -C panic=abort,

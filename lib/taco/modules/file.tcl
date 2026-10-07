@@ -1,7 +1,7 @@
 package require sha1
-# XEP-0300's other hash functions (tclcrypto::digest); a build without the
+# XEP-0300's other hash functions (tackycrypto::digest); a build without the
 # extension computes sha-256 alone, through ::tacky::omemo::sha256.
-catch {package require tclcrypto}
+catch {package require tackycrypto}
 
 # File transfers (XEP-0363 upload + download). Every transfer has an id and
 # reports progress/completion through one event, both directions:
@@ -2421,7 +2421,7 @@ proc esfs_url {encNode} {
 }
 
 # XEP-0300 sha-256 of a file, base64 as the <hash/> element carries it. The
-# digest is ::tacky::omemo::sha256 (omemo.tcl, over tclcrypto); a build without the
+# digest is ::tacky::omemo::sha256 (omemo.tcl, over tackycrypto); a build without the
 # extension has none, and the caller treats that as "no hash", which
 # XEP-0447 allows.
 proc sha256_file_b64 {path} {
@@ -2433,12 +2433,12 @@ proc sha256_file_b64 {path} {
 # --- XEP-0300 hashes -------------------------------------------------------
 #
 # The functions this build computes, by their text names: the MUST and
-# SHOULD ones of XEP-0300 §4 that libcrypto has (tclcrypto::digest), sha-256
+# SHOULD ones of XEP-0300 §4 that libcrypto has (tackycrypto::digest), sha-256
 # first, the one every peer speaks and the one we send. BLAKE2b, the other
 # MUST, is not in LibreSSL. A peer's hash in any other function is one we
 # cannot check, never one we trust.
 proc hash_algos {} {
-    if {[llength [info commands ::tclcrypto::digest]]} {
+    if {[llength [info commands ::tackycrypto::digest]]} {
         return {sha-256 sha-512 sha3-256 sha3-512}
     }
     return {sha-256}
@@ -2448,8 +2448,8 @@ proc hash_algos {} {
 # hash_algos.
 proc hash_digest {algo bytes} {
     if {$algo ni [hash_algos]} { error "unsupported hash function $algo" }
-    if {[llength [info commands ::tclcrypto::digest]]} {
-        return [::tclcrypto::digest $algo $bytes]
+    if {[llength [info commands ::tackycrypto::digest]]} {
+        return [::tackycrypto::digest $algo $bytes]
     }
     return [::tacky::omemo::sha256 $bytes]
 }

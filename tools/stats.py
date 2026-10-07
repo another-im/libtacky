@@ -244,7 +244,7 @@ COMPONENTS = [
      ('lib/xmpp/', 'lib/tackydriver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/tackycrypto`, `native/tacky-crypto`', 'C, Rust',
-     "the crypto the store and the `tclcrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
+     "the crypto the store and the `tackycrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
      "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
      "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2)",
      ('ext/tackycrypto/', 'native/tacky-crypto/')),
