@@ -80,7 +80,9 @@ file delete -force $encdir
 
 # A component host loads tacky::xmpp::component with no client: in a fresh
 # interpreter with only tacky/ and the extensions added to its own auto_path,
-# the package and the session load, and neither backend nor snit comes with them.
+# the package and the session load, and the client does not come with them.
+# snit does: the shared XEP modules (tacky/xmpp/modules) the component loads
+# are snit types, the same ones a client loads.
 set child [interp create]
 $child eval [list lappend auto_path [file join $root tacky] \
     {*}[glob -nocomplain -type d [file join $root _build ext *]]]
@@ -88,7 +90,7 @@ set rc [catch {$child eval {package require tacky::xmpp::component}} e]
 check "tacky::xmpp::component loads alone ($e)" {$rc == 0 && $e eq "0.1"}
 check "the session came with it" {![catch {$child eval {package present tacky::xmpp::session}}]}
 check "backend did not" {[catch {$child eval {package present tacky::xmpp::client}}]}
-check "nor snit" {[catch {$child eval {package present snit}}]}
+check "snit came for the shared modules" {![catch {$child eval {package present snit}}]}
 check "a component can be made there" {![catch {$child eval {
     tacky::xmpp::component destroy [tacky::xmpp::component new -domain c.example.test -secret s -host 127.0.0.1 -command list]
 }}]}
