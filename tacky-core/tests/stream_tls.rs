@@ -196,19 +196,25 @@ fn a_bad_trust_anchor_or_override_is_refused_by_connect() {
 }
 
 /// Plaintext written right behind `<proceed/>` is never read as the secured
-/// stream: the preamble's reader and what it read go with the upgrade.
+/// stream: the preamble's reader and what it read go with the upgrade. The
+/// relay writes the injection in the same write as `<proceed/>`, so the
+/// preamble reads both and the handshake that follows is clean: the stream
+/// opens, and of everything that arrives on it nothing is the injection.
 #[test]
 fn plaintext_injected_after_proceed_never_reaches_the_host() {
     let r = relay::spawn(RelayConfig { inject: true, ..RelayConfig::echo(Mode::StartTls) });
     let c = Client::new();
     c.connect(&Cfg::relay(&r, Mode::StartTls, TLS_REQUIRED));
-    let (ev, _) = c.until(|e| matches!(e, Ev::Open(_) | Ev::Closed(..)));
-    if let Ev::Open(link) = ev {
-        assert!(link.encrypted);
-        c.open_and_read();
-        c.send_ok(&message("mine", "x"));
-        let m = c.expect_element();
-        assert_eq!(attr(&m, "id"), Some("mine"));
-    }
-    // Opened or refused, nothing injected arrived.
+    let (ev, before) = c.until(|e| matches!(e, Ev::Open(_) | Ev::Closed(..)));
+    let Ev::Open(link) = ev else { panic!("the stream did not open: {ev:?} after {before:?}") };
+    assert!(link.encrypted);
+    c.open_and_read();
+    c.send_ok(&message("mine", "x"));
+    let (m, skipped) = c.until(|e| matches!(e, Ev::Element(_)));
+    let Ev::Element(m) = m else { unreachable!() };
+    assert_eq!(attr(&m, "id"), Some("mine"), "the first element after the features is the echo");
+    let injected = |e: &Ev| matches!(e, Ev::Element(n) if attr(n, "id") == Some("injected"));
+    assert!(!skipped.iter().any(injected), "{skipped:?}");
+    let trace_in = |e: &Ev| matches!(e, Ev::Trace(0, t) if t.contains("injected"));
+    assert!(before.iter().any(trace_in), "the injection was not even in the preamble's trace: {before:?}");
 }

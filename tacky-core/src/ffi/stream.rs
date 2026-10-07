@@ -720,15 +720,43 @@ pub unsafe extern "C" fn tacky_stream_destroy(s: *mut tacky_stream) {
 mod tests {
     use super::*;
 
+    /// Every struct of tacky_stream.h, its size and its last field's offset
+    /// as a C compiler lays the header's declaration out on an LP64 target
+    /// (the hosts' and the tests'), so a field added, moved or retyped on
+    /// one side only is caught here, not in a host reading garbage.
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn the_layouts_are_the_headers() {
-        use std::mem::{offset_of, size_of};
-        // tacky_stream_link_t: five strings, then the port and five flags
-        // packed into the next eight bytes, then the report.
+        use crate::view::{tacky_tls_info_t, tacky_xml_attr_t};
+        use std::mem::{align_of, offset_of, size_of};
+        assert_eq!((size_of::<tacky_str_t>(), offset_of!(tacky_str_t, len)), (16, 8));
+        assert_eq!((size_of::<tacky_xml_attr_t>(), offset_of!(tacky_xml_attr_t, value)), (48, 32));
+        // Four strings, then two pointer-and-count pairs.
+        assert_eq!((size_of::<tacky_xml_node_t>(), offset_of!(tacky_xml_node_t, n_children)), (96, 88));
+        // Five strings, the hash, two int64s.
+        assert_eq!(offset_of!(tacky_cert_report_t, sha256), 80);
+        assert_eq!((size_of::<tacky_cert_report_t>(), offset_of!(tacky_cert_report_t, not_after)), (128, 120));
+        assert_eq!((size_of::<tacky_trust_override_t>(), offset_of!(tacky_trust_override_t, ignore_until)), (40, 32));
+        assert_eq!((size_of::<tacky_tls_info_t>(), offset_of!(tacky_tls_info_t, certificate)), (96, 88));
+        assert_eq!(offset_of!(tacky_tls_info_t, peer_closed), 81);
+        // domain; endpoint (int, padded); host; url; port (uint16) and
+        // direct_tls (int) in one eight; tls (int, padded); ca_pem;
+        // overrides; n_overrides; discover_websocket and step_timeout_ms.
+        assert_eq!(offset_of!(tacky_stream_config_t, endpoint), 16);
+        assert_eq!(offset_of!(tacky_stream_config_t, port), 56);
+        assert_eq!(offset_of!(tacky_stream_config_t, direct_tls), 60);
+        assert_eq!(offset_of!(tacky_stream_config_t, ca_pem), 72);
+        assert_eq!(offset_of!(tacky_stream_config_t, discover_websocket), 104);
+        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, step_timeout_ms)), (112, 108));
+        // Five strings, then the port and five flags packed into the next
+        // eight bytes, then the report.
         assert_eq!(offset_of!(tacky_stream_link_t, port), 5 * size_of::<tacky_str_t>());
         assert_eq!(offset_of!(tacky_stream_link_t, opened), offset_of!(tacky_stream_link_t, port) + 6);
-        assert_eq!(size_of::<tacky_stream_stats_t>(), 32);
+        assert_eq!((size_of::<tacky_stream_link_t>(), offset_of!(tacky_stream_link_t, certificate)), (216, 88));
         assert_eq!(offset_of!(tacky_stream_event_t, node), 8);
+        assert_eq!((size_of::<tacky_stream_event_t>(), offset_of!(tacky_stream_event_t, cert)), (48, 40));
+        assert_eq!((size_of::<tacky_stream_stats_t>(), offset_of!(tacky_stream_stats_t, queued_out)), (32, 24));
+        assert_eq!(align_of::<tacky_cert_report_t>(), 8);
     }
 
     /// An element past the view's bounds ends the connection as CLOSED io,
@@ -776,6 +804,15 @@ mod tests {
             let s = tacky_stream_new(None, ptr::null_mut());
             assert_eq!(tacky_stream_poll(s, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_connect(s, ptr::null()), TACKY_STREAM_E_ARG);
+            // A live handle with a NULL header or element: refused as such,
+            // before the state is looked at.
+            let said = || std::ffi::CStr::from_ptr(crate::ffi::last_error()).to_string_lossy().into_owned();
+            assert_eq!(tacky_stream_open(s, ptr::null()), TACKY_STREAM_E_ARG);
+            assert!(said().contains("null node"), "{}", said());
+            let mut wire = 7usize;
+            assert_eq!(tacky_stream_send(s, ptr::null(), &mut wire), TACKY_STREAM_E_ARG);
+            assert!(said().contains("null node"), "{}", said());
+            assert_eq!(wire, 7, "nothing written to wire_len on a refusal");
             assert_eq!(tacky_stream_binding(s, 1, ptr::null_mut(), 0, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_info(s, ptr::null_mut()), TACKY_STREAM_E_ARG);
             assert_eq!(tacky_stream_stats(s, ptr::null_mut()), TACKY_STREAM_E_ARG);

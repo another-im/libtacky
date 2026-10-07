@@ -369,3 +369,20 @@ fn component_mapping_leaves_forwarded_payloads() {
     let inner = &n.children[1].children[0];
     assert_eq!((inner.ns.as_str(), inner.children[0].ns.as_str()), ("jabber:component:accept", "jabber:component:accept"));
 }
+
+/// An attribute value carrying a tab, a newline and a carriage return comes
+/// back as it went: the writer escapes them as character references, since
+/// a receiver normalises each raw one to a space (XML 1.0 §3.3.3), and the
+/// reader keeps what the references name. (In text a raw CR would become
+/// a LF, XML 1.0 §2.11; the writer escapes it there too.)
+#[test]
+fn attribute_values_with_tab_newline_cr_round_trip() {
+    let value = "a\tb\nc\rd \r\n e";
+    let n = OwnedNode::new("m", "urn:x").attr("v", value).attr_ns("urn:y", "w", value).text(value);
+    let text = written(&n);
+    let start_tag = &text[..text.find('>').unwrap()];
+    assert!(!start_tag.contains(['\t', '\n', '\r']), "{text:?}");
+    let back = parsed(&text);
+    assert_eq!(back.attrs.iter().map(|(_, _, v)| v.as_str()).collect::<Vec<_>>(), [value, value]);
+    assert_eq!(back.body, value);
+}

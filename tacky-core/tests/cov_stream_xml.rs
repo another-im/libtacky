@@ -131,22 +131,22 @@ fn the_same_name_on_another_element_or_prefix_is_not_a_duplicate() {
 /// names seen so far for each one: 80,000 took four seconds under the
 /// session's lock, from any contact's message. The tag is refused at
 /// MAX_ATTRIBUTES instead, and a tag at the cap still parses, in the stream
-/// and through parse_element.
+/// and through parse_element. "At once" is read off what is left unparsed,
+/// not off a clock: the reader stopped at the 257th attribute, so nearly
+/// all of the tag is still there, however slow the machine.
 #[test]
 fn a_start_tag_with_more_attributes_than_the_cap_is_refused_at_once() {
     let attrs = |n: usize| -> String { (0..n).map(|i| format!(" a{i:x}=''")).collect() };
-    let started = std::time::Instant::now();
     let mut r = opened();
-    r.feed(format!("<message><x xmlns='urn:x'{}/></message>", attrs(50_000)).as_bytes());
+    let tag = format!("<message><x xmlns='urn:x'{}/></message>", attrs(50_000));
+    r.feed(tag.as_bytes());
     match r.next() {
         Err(Error::Xml(msg)) => assert!(msg.contains("attributes"), "{msg}"),
         other => panic!("50,000 attributes in one tag were accepted: {other:?}"),
     }
-    assert!(
-        started.elapsed() < std::time::Duration::from_millis(500),
-        "refusing took {:?}",
-        started.elapsed()
-    );
+    let shown = format!("{r:?}");
+    let left: usize = shown.split("buffered: ").nth(1).and_then(|t| t.split([',', ' ', '}']).next()).unwrap().parse().unwrap();
+    assert!(left > tag.len() * 9 / 10, "the reader read on past the cap: {left} of {} bytes left", tag.len());
     // xmlns counts against the cap like any other attribute.
     let at_cap = format!("<x xmlns='urn:x'{}/>", attrs(MAX_ATTRIBUTES - 1));
     assert_eq!(tacky_core::stream::xml::parse_element(&at_cap).expect("at the cap").attrs().len(), MAX_ATTRIBUTES - 1);
@@ -294,4 +294,47 @@ fn an_attribute_given_twice_under_two_prefixes_of_one_namespace_is_refused() {
     let got = r.next();
     assert!(matches!(&got, Ok(Some(Incoming::Stanza(el))) if el.attrs().len() == 3), "{got:?}");
     assert!(tacky_core::stream::xml::parse_element("<m xmlns='x' xmlns:a='urn:u' xmlns:b='urn:u' a:x='1' b:x='2'/>").is_err());
+}
+
+/// RFC 6120 §11.1: a stream carries no DTD, no comment and no processing
+/// instruction, and a peer that sends one is answered with a
+/// restricted-xml stream error. The reader leaves this to rxml, so it is
+/// pinned here: each is an error before the header, inside the stream and
+/// inside a stanza, never something skipped.
+#[test]
+fn a_doctype_comment_or_processing_instruction_is_refused() {
+    for bad in ["<!DOCTYPE stream>", "<!-- a comment -->", "<?pi data?>"] {
+        let mut r = Reader::new(Framing::Open);
+        r.feed(format!("{bad}{HEADER}").as_bytes());
+        assert!(matches!(r.next(), Err(Error::Xml(_))), "{bad} before the header");
+        let mut r = opened();
+        r.feed(bad.as_bytes());
+        assert!(matches!(r.next(), Err(Error::Xml(_))), "{bad} between stanzas");
+        let mut r = opened();
+        r.feed(format!("<message>{bad}<body>x</body></message>").as_bytes());
+        assert!(matches!(r.next(), Err(Error::Xml(_))), "{bad} in a stanza");
+        assert!(tacky_core::stream::xml::parse_element(&format!("<a xmlns='x'>{bad}</a>")).is_err(), "{bad} in a fragment");
+    }
+}
+
+/// A character reference must name a character XML has (XML 1.0 §4.1, WFC:
+/// Legal Character): `&#0;`, a surrogate and U+FFFE are not, in text or in
+/// an attribute, and would otherwise reach the host as text no writer can
+/// put back. A tab by reference is a character like any other.
+#[test]
+fn a_char_ref_outside_xml_char_is_refused() {
+    for bad in ["&#0;", "&#x1;", "&#xD800;", "&#xDFFF;", "&#xFFFE;", "&#xFFFF;", "&#x110000;"] {
+        let mut r = opened();
+        r.feed(format!("<message><body>a{bad}b</body></message>").as_bytes());
+        assert!(matches!(r.next(), Err(Error::Xml(_))), "{bad} in text");
+        let mut r = opened();
+        r.feed(format!("<message id='a{bad}b'/>").as_bytes());
+        assert!(matches!(r.next(), Err(Error::Xml(_))), "{bad} in an attribute");
+    }
+    let mut r = opened();
+    r.feed(b"<message id='&#x9;'><body>&#x9;&#xA;&#xD;&#x10FFFF;</body></message>");
+    let got = r.next();
+    let Ok(Some(Incoming::Stanza(el))) = &got else { panic!("{got:?}") };
+    assert_eq!(el.attr("id"), Some("\t"));
+    assert_eq!(el.get_child("body", "jabber:client").map(|b| b.text()), Some("\t\n\r\u{10FFFF}".to_owned()));
 }
