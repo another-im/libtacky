@@ -4,7 +4,7 @@
 # reads -- and Readable is true whenever the store is open.
 package require tcltest
 namespace import ::tcltest::*
-package require tackydriver
+package require tacky::driver
 package require tacky::xmpp::client
 
 # These build taco_type directly; its own `tacky emit` calls need a ::tacky.

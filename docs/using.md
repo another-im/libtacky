@@ -39,7 +39,7 @@ SIGTERM or SIGINT closes every session and exits.
 
 ### Tcl, in process
 
-    package require tackydriver
+    package require tacky::driver
     tacky_init {*}$backendArgs
     tacky listen  ?-tag T? module <Event> ?-field value ...? command
     tacky observe ?-tag T? module <Event> ?-field value ...? command

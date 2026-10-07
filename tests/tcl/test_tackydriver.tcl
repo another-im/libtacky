@@ -1,4 +1,4 @@
-# tackydriver drives taco in this interpreter: the global `tacky` object every
+# tacky::driver drives taco in this interpreter: the global `tacky` object every
 # taco module emits through, which the test suites (helpers.tcl) and
 # examples/tacky-tk build with it.
 # Run from anywhere:
@@ -13,8 +13,8 @@ set fails 0
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
 }
-if {[catch {package require tackydriver} e]} { puts "FAIL load: $e"; exit 1 }
-check "tackydriver loads" {[package present tackydriver] eq "0.1"}
+if {[catch {package require tacky::driver} e]} { puts "FAIL load: $e"; exit 1 }
+check "tacky::driver loads" {[package present tacky::driver] eq "0.1"}
 check "tacky_type defined" {[info commands ::tacky_type] ne ""}
 check "tacky_init defined" {[info procs ::tacky_init] ne ""}
 

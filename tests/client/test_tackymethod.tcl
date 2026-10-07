@@ -5,7 +5,7 @@
 # -command -- never -command.
 package require tcltest
 namespace import ::tcltest::*
-package require tackydriver
+package require tacky::driver
 package require snit
 package require tacky::xmpp::client
 

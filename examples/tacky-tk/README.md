@@ -36,7 +36,7 @@ backend ships as `dist/libtacky.a` for hosts that link it and as
 
 ## What it shows
 
-1. **Boot.** `package require tackydriver` (`tests/driver`), then
+1. **Boot.** `package require tacky::driver` (`tests/driver`), then
    `tacky_init` with the four options a host has to settle: whether stores
    live on disk, which product owns the profile, what the client calls itself on the wire, and
    which media backend calls run on (`auto`: webrtc or datachannel, whichever the

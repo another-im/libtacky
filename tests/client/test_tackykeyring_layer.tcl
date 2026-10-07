@@ -1,6 +1,6 @@
 package require tcltest
 namespace import ::tcltest::*
-package require tackydriver
+package require tacky::driver
 package require tacky::keyring
 
 # The typed layer over the keyring (lib/keyring/keyring.tcl,

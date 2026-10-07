@@ -38,7 +38,7 @@ lappend auto_path [file join $root tests driver]
 lappend auto_path {*}[glob -nocomplain -type d [file join $root _build ext *]]
 
 package require Tk
-package require tackydriver
+package require tacky::driver
 
 # `-transient` keeps every store in RAM. Anything else is an error: the
 # point of a reference client is that its surface is small and exact.

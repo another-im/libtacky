@@ -297,7 +297,8 @@ and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
 `tacky::media::native`, `::host` and `::remote` (the files keep their
 names); lib/storage/tackystorage.tcl and lib/keyring/tackykeyring.tcl are
 storage.tcl and keyring.tcl (the packages `tacky::storage` and
-`tacky::keyring` as before).
+`tacky::keyring` as before). The in-process driver under tests/driver
+(tackydriver.tcl) is the package `tacky::driver`, `tackydriver` until then.
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
@@ -411,7 +412,7 @@ their string forms; otherwise the backend is untyped on the way in (`5` and
 `"5"` are the same). A notify sent with a token gets an error reply only
 when it fails synchronously; otherwise the token is never answered. `pull`
 exists on `conn`, `message`, `omemo`, `otr` and `setting` and re-fires the
-named event with the current value. In process (`tackydriver`), Tcl keys
+named event with the current value. In process (`tacky::driver`), Tcl keys
 take a `-` and event names `<>`, a reply goes to `-command`, an error to
 `-onerror`, else to `error <MethodError>`; the schema's allow-list does not
 apply there.

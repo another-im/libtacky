@@ -6,7 +6,7 @@
 
 package require tcltest
 namespace import ::tcltest::*
-package require tackydriver
+package require tacky::driver
 package require tacky::xmpp::client
 
 # Run $body with tcl_platform(os)/(platform) and a HOME/XDG/APPDATA

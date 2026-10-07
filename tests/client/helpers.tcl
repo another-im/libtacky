@@ -1,9 +1,9 @@
-# The tacky test fixture: tackydriver's in-process front end, and the
+# The tacky test fixture: tacky::driver's in-process front end, and the
 # layered environment (mock conn, client, avatarcache) a test runs against.
 # Ways of blocking on the event loop live in wait.tcl.
 package provide tacky::testhelpers 0.1
 package require tcltest
-package require tackydriver
+package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::mockconn
 package require tacky::testwait

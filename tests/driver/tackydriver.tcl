@@ -1,6 +1,6 @@
-package provide tackydriver 0.1
+package provide tacky::driver 0.1
 
-# tackydriver -- taco driven in-process from a Tcl program: the global `tacky`
+# tacky::driver -- taco driven in-process from a Tcl program: the global `tacky`
 # object every taco module emits through, and the event routing and callback
 # tokens a caller's -command and listen go through. The test suites and the
 # reference Tk client (examples/tacky-tk) use it; a real host speaks the JSON
@@ -10,7 +10,8 @@ package provide tackydriver 0.1
 #                provides _send and a constructor.
 #   tacky_type   taco in this interpreter.
 #
-# Named libtacky, after the repository, until 2026-10-07, with a front end
+# The package was `tackydriver` until 2026-10-07 (this file keeps the name).
+# Named libtacky, after the repository, before that, with a front end
 # for taco in a Tcl thread beside this one; that went with the Thread package.
 #
 # Event flow:

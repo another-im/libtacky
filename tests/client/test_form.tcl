@@ -1,7 +1,7 @@
 # Unit tests for ::tacky::forms (XEP-0004 data forms)
 package require tcltest
 namespace import ::tcltest::*
-package require tackydriver
+package require tacky::driver
 package require tacky::xmpp::client
 
 set ::form_x [::tacky::xml::parse {<x xmlns='jabber:x:data' type='form'>

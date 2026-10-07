@@ -11,7 +11,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
-package require tackydriver
+package require tacky::driver
 package require tacky::xmpp::client
 
 namespace eval ::test::selfchat_int {

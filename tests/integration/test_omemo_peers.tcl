@@ -18,7 +18,7 @@
 package require tcltest
 package require tacky::testhelpers
 package require tacky::testhelpers::integration
-package require tackydriver
+package require tacky::driver
 package require tacky::xmpp::client
 
 namespace import ::tcltest::*

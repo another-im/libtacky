@@ -1,6 +1,6 @@
 package require tcltest
 namespace import ::tcltest::*
-package require tackydriver
+package require tacky::driver
 package require tacky::xmpp::client
 
 # The portable backup's format (lib/xmpp/client/modules/backup.tcl), from the
