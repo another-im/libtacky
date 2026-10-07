@@ -31,6 +31,10 @@
  *       AES-GCM, AES-128 or AES-256 by KEY's length (16 or 32 bytes), under
  *       a 12-byte IV or the 16-byte one older OMEMO clients and XEP-0454
  *       files carry; the tag after the ciphertext; AAD may be empty.
+ *       aead_seal takes the IV it is given: never using one twice under a
+ *       key is the caller's duty (GCM under a repeated IV gives the key's
+ *       authentication away), so a caller draws a fresh one with `random`
+ *       for each seal, or a fresh key.
  *   tackycrypto::random N                     -> N random bytes (1 to 65536)
  *   tackycrypto::hashcash_solve PREFIX SUFFIX ?START? ?MAX? -> counter
  *       XEP-0158's SHA-256 hashcash (mod_register_pow): the first counter
@@ -40,6 +44,9 @@
  *       NOTFOUND, so a caller can go on from START+MAX and keep its event
  *       loop turning between slices.
  *   tackycrypto::digest ALGO BYTES            -> digestBytes
+ *   tackycrypto::digest_file ALGO PATH        -> digestBytes
+ *       The same over a file's bytes, read in 64 KiB pieces, so a large
+ *       file is never held in memory whole.
  *       A XEP-0300 hash function by its text name: sha-256, sha-512,
  *       sha3-256, sha3-512 (its MUST and SHOULD functions but BLAKE2).
  *       Another name is an ARG error, so a caller can ask `digest` itself
@@ -281,6 +288,9 @@ BoxSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 
 /* ---- aead_seal, aead_open ------------------------------------------------- */
 
+/* The IV is the caller's: nothing here checks it was not used before under
+ * the same key (see the header comment). */
+
 static int
 AeadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -444,6 +454,41 @@ DigestCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 }
 
 static int
+DigestFileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    unsigned char out[64];
+    char buf[65536];
+    Tcl_Channel ch;
+    Tcl_Size n;
+    tacky_crypto_digest_t *ctx;
+    int hash;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "algo path");
+    if ((hash = hash_named(objv[1], 0)) == 0) return fail(interp, TACKYCRYPTO_E_ARG, "unknown hash function");
+    if ((ch = Tcl_FSOpenFileChannel(interp, objv[2], "rb", 0)) == NULL) return TCL_ERROR;
+    if ((ctx = tacky_crypto_digest_new(hash)) == NULL) {
+        Tcl_Close(NULL, ch);
+        return fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
+    }
+    while ((n = Tcl_Read(ch, buf, sizeof buf)) > 0) {
+        tacky_crypto_digest_update(ctx, (const uint8_t *) buf, (size_t) n);
+    }
+    if (n < 0) {
+        tacky_crypto_digest_free(ctx);
+        Tcl_SetObjResult(interp, Tcl_ObjPrintf("reading \"%s\": %s",
+                         Tcl_GetString(objv[2]), Tcl_PosixError(interp)));
+        Tcl_Close(NULL, ch);
+        return TCL_ERROR;
+    }
+    Tcl_Close(NULL, ch);
+    if (tacky_crypto_digest_finish(ctx, out, tacky_crypto_hash_len(hash)) != 0) {
+        return fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
+    }
+    Tcl_SetObjResult(interp, atcl_new_bytes(out, tacky_crypto_hash_len(hash)));
+    return TCL_OK;
+}
+
+static int
 HmacCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const unsigned char *key, *bytes;
@@ -525,6 +570,7 @@ Tackycrypto_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tackycrypto::random", RandomCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::hashcash_solve", HashcashSolveCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::digest", DigestCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tackycrypto::digest_file", DigestFileCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::hmac", HmacCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::pbkdf2", Pbkdf2Cmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tackycrypto::equal", EqualCmd, NULL, NULL);

@@ -145,6 +145,23 @@ check "an unknown hash function is an ARG error" {$rc == 1 && [lindex $::errorCo
 set rc [catch {tackycrypto::digest sha-256} msg]
 check "digest wants two arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
 
+# -- digest_file: the same over a file, read in pieces -------------------------
+set dfPath [file join [file dirname [info script]] digest_file_[pid].bin]
+set dfBytes [string repeat [binary format c* {0 1 2 255 128 10}] 50000]
+set fh [open $dfPath wb]; puts -nonewline $fh $dfBytes; close $fh
+foreach algo {sha-256 sha-512 sha3-256 sha3-512} {
+    check "digest_file $algo of a file larger than one piece is its digest" \
+        {[tackycrypto::digest_file $algo $dfPath] eq [tackycrypto::digest $algo $dfBytes]}
+}
+set fh [open $dfPath wb]; close $fh
+check "digest_file of an empty file is the empty-message digest" \
+    {[tackycrypto::digest_file sha-256 $dfPath] eq [tackycrypto::digest sha-256 ""]}
+file delete $dfPath
+set rc [catch {tackycrypto::digest_file sha-256 $dfPath} msg]
+check "digest_file of a missing file is an error naming it" {$rc == 1 && [string match "*digest_file_*" $msg]}
+set rc [catch {tackycrypto::digest_file md5 [info script]} msg]
+check "digest_file of an unknown hash function is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+
 # -- box_seal / box_open: the envelope under a caller's label ----------------
 set FPUSH_LABEL anotherim-fpush-encrypted-v1
 check "box_open under the push label opens the fixed push envelope" \

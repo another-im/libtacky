@@ -1452,6 +1452,72 @@ test jinglefile-jet-offer-has-no-thumbnail {under JET the offer names no thumbna
     list $sent $asked
 } -result {{} 0}
 
+# The audit of 2026-10-02: an offer's thumbnail was asked of the offerer
+# as soon as the offer came, whoever it was from, telling a stranger this
+# device was online and looking. It waits for the acceptance now unless
+# the autofetch policy admits the offerer.
+proc ::ftt::thumb_offer {sid {picture ""}} {
+    if {$picture eq ""} { set picture [binary decode base64 $::ftt::THUMB_B64] }
+    set cid [bob_cid $picture]
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file {
+                        j name -body pic.png
+                        j size -body 10
+                        j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/webp
+                    }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+    update
+    return $cid
+}
+proc ::ftt::bob_asked {cid} {
+    set n 0
+    foreach st [d conn get_written] {
+        if {[xsearch $st data -ns urn:xmpp:bob -get @cid] eq $cid} { incr n }
+    }
+    return $n
+}
+
+test jinglefile-offered-thumbnail-waits-for-the-accept-outside-the-autofetch-policy \
+    {a stranger's offer under the contacts policy asks for its thumbnail only once accepted, and a contact's at once} \
+    {*}$::ftt::common -body {
+    tacky setting set -key attachment_autofetch -value contacts
+    set cid [::ftt::thumb_offer ft-thw]
+    set before [::ftt::bob_asked $cid]
+    d file accept -id [dict get [::ftt::last_update d] -id]
+    update
+    set after [::ftt::bob_asked $cid]
+    d conn clear
+    ::ftt::contacts
+    set cid2 [::ftt::thumb_offer ft-thc "another picture"]
+    list $before $after [::ftt::bob_asked $cid2]
+} -result {0 1 1}
+
+test jinglefile-strangers-offer-is-refused-when-strangers-are-off \
+    {with messages_from_strangers off a stranger's offer is refused as unhandled, with no row, no session and no thumbnail asked, and a contact's is not} \
+    {*}$::ftt::common -body {
+    tacky setting set -key messages_from_strangers -value 0
+    set cid [::ftt::thumb_offer ft-st]
+    set err ""
+    foreach st [d conn get_written] {
+        if {[xsearch $st -get @id] eq "i-ft-st"} {
+            set err [xsearch $st -get @type]/[xsearch $st error service-unavailable -get tag]
+        }
+    }
+    set res [list $err [llength [::ftt::rows d $::ftt::JBARE]] [llength [::ftt::sids d]] \
+        [::ftt::bob_asked $cid] [lindex [::ftt::events d message <Blocked>] 0]]
+    d conn clear
+    ::ftt::contacts
+    ::ftt::thumb_offer ft-ct
+    lappend res [llength [::ftt::rows d $::ftt::JBARE]] [llength [::ftt::sids d]]
+} -result [list error/service-unavailable 0 0 0 {-from juliet@capulet.lit -reason stranger} 1 1]
+
 # ---- asking again (XEP-0234 §5) and resuming (§6) ------------------------------
 
 # juliet offers romeo a file over IBB and romeo declines it: the row a
