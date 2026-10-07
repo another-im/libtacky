@@ -7,7 +7,7 @@
 # command prefix, or snit's configure/cget/destroy/info on a module
 # (`storage destroy` and `storage info` are the schema's own verbs).
 # required: the arguments a frame must carry. argtypes: the arguments
-# whose value dispatch checks (int, double, bool, list, dict).
+# whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).
 namespace eval ::tacky::wire {
     variable methods {
         account {
@@ -656,8 +656,8 @@ namespace eval ::tacky::wire {
         message/retry {timestamp int}
         message/retry_upload {timestamp int}
         message/search {before int limit int}
-        message/send {mentions list reply_to_ts int}
-        message/send_album {files list}
+        message/send {mentions list_dict reply_to_ts int}
+        message/send_album {files list_dict}
         message/send_file {duration int height int thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double}
         message/thread_id {timestamp int}
@@ -686,7 +686,7 @@ namespace eval ::tacky::wire {
         omemo/wipe_own_devices {include_self bool}
         otr/verify {value bool}
         polls/send {multiple bool options list}
-        polls/vote {choices list}
+        polls/vote {choices list_int}
         presence/set {priority int}
         presence/set_idle {since int}
         push/enable {options dict}

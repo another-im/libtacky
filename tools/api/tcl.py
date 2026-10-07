@@ -400,10 +400,19 @@ def wrap(words, indent):
 
 def arg_check(expr, types):
     """What dispatch can check of an argument's value: int, double, bool,
-    list or dict, or None (a string, an enum, a union: anything goes)."""
+    list, list_int (of integers), list_dict (of objects) or dict, or None (a
+    string, an enum, a union: anything goes)."""
     import api
     kind, inner = api.parse_type(expr)
-    if kind in ('list',):
+    if kind == 'list':
+        element = arg_check_parsed(inner, types)
+        return {'int': 'list_int', 'dict': 'list_dict'}.get(element, 'list')
+    return arg_check_parsed((kind, inner), types)
+
+
+def arg_check_parsed(t, types):
+    kind, inner = t
+    if kind == 'list':
         return 'list'
     if kind == 'map':
         return 'dict'
@@ -431,7 +440,7 @@ def generate(schema):
     w("# command prefix, or snit's configure/cget/destroy/info on a module")
     w("# (`storage destroy` and `storage info` are the schema's own verbs).")
     w('# required: the arguments a frame must carry. argtypes: the arguments')
-    w('# whose value dispatch checks (int, double, bool, list, dict).')
+    w('# whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).')
     w('namespace eval ::tacky::wire {')
     w('    variable methods {')
     for mname in sorted(schema['modules']):

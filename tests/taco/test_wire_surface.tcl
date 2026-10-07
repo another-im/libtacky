@@ -338,6 +338,9 @@ proc isArgs {module method} {
 
 proc isValue {name type} {
     if {$name eq "acc"} { return $::isAcc }
+    # Anything that names a file lands in the suite's own directory, never in
+    # the working directory (a `log set_file` here once wrote tests/taco/x).
+    if {[regexp {^(path|file|dir)$|_(path|file|dir)$} $name]} { return [file join $::isDir x] }
     switch -glob -- $type {
         jid               { return $::isPeer }
         int - double - timestamp_* { return 1 }

@@ -58,6 +58,11 @@ test debugtap-on-needs-a-stream {a tap naming neither an account nor a registrat
         list [catch {tacky debugtap on} err] $err [tacky debugtap on -token ""]
     } -result {1 {debugtap on needs -acc or -token} 1}
 
+test debugtap-write-to-an-unknown-tap-is-refused {a write naming a tap that is not open fails with the reason, not a Tcl internal} \
+    {*}$reg_common -body {
+        list [catch {tacky debugtap write -tap 99 -stanza <presence/>} err] $err
+    } -result {1 {debugtap write: no such tap: 99}}
+
 test debugtap-on-a-registration-hooks-its-stream {a tap on a registration token sets the bareconn's -ondebugstanza} \
     {*}$reg_common -body {
         set before [[regconn] cget -ondebugstanza]

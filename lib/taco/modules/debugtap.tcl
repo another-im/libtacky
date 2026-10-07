@@ -49,6 +49,9 @@ snit::type taco_debugtap {
 
     method write {args} {
         array set opts $args
+        if {![info exists Taps($opts(-tap))]} {
+            error "debugtap write: no such tap: $opts(-tap)"
+        }
         {*}[dict get $Taps($opts(-tap)) conn] writeStanza $opts(-stanza)
     }
 
