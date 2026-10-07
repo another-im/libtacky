@@ -404,6 +404,11 @@ pub(crate) fn dial(
     dial_bounded(host, port, step, stop, trace)
 }
 
+/// A name whose resolution takes five seconds in the tests (and then fails:
+/// `.invalid` names nothing, RFC 2606).
+#[cfg(test)]
+pub(crate) const SLOW_RESOLVE_HOST: &str = "slow-resolve.invalid";
+
 /// The addresses of `host`, the families interleaved (RFC 8305 §4: the
 /// first address's family first, then the other, and so on), within
 /// `within`: getaddrinfo blocks for as long as the system's resolver
@@ -426,6 +431,12 @@ fn resolve(
         std::thread::Builder::new()
             .name("tacky-resolve".into())
             .spawn(move || {
+                // A resolver that takes its time, for the tests of the
+                // stop and the bound: no network involved.
+                #[cfg(test)]
+                if name == SLOW_RESOLVE_HOST {
+                    std::thread::sleep(Duration::from_secs(5));
+                }
                 let _ = tx.send((name.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>));
             })
             .map_err(|e| Error::io(format!("resolving {host}: {e}")))?;
