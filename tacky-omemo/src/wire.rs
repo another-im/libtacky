@@ -122,7 +122,9 @@ pub fn encode_message<P: Profile>(header: &Header, ciphertext: &[u8], mac_key: &
 /// A ratchet message parsed, the MAC not yet checked (the session checks
 /// it with [`mac`] once it has the key). A wrong version byte, a missing
 /// field, a key of the wrong length or fewer bytes than a MAC is
-/// [`Error::Encoding`].
+/// [`Error::Encoding`]; but `pn` may be missing and is then 0, as
+/// libsignal's parser has it (`previousCounter` is the one optional field,
+/// and a writer that leaves out zero values leaves it out).
 pub fn parse_message<P: Profile>(bytes: &[u8]) -> Result<Message, Error> {
     let f = P::FIELDS;
     let signed_len = bytes.len().checked_sub(P::MAC_LEN).ok_or(Error::Encoding)?;
@@ -132,7 +134,7 @@ pub fn parse_message<P: Profile>(bytes: &[u8]) -> Result<Message, Error> {
         header: Header {
             dh: decode_key::<P>(required(protobuf::bytes(&fields, f.message_dh))?)?,
             n: required(uint32(&fields, f.message_n))?,
-            pn: required(uint32(&fields, f.message_pn))?,
+            pn: uint32(&fields, f.message_pn)?.unwrap_or(0),
         },
         ciphertext: required(protobuf::bytes(&fields, f.message_ciphertext))?.to_vec(),
         signed: signed.to_vec(),
@@ -376,9 +378,10 @@ mod tests {
             parse_message::<Legacy>(&[&[0x33], &writer.finish()[..], &[0; 8]].concat())
         };
         assert!(message(0, &dh, 1).is_ok());
-        for field in 1..=4 {
+        for field in [1, 2, 4] {
             assert_eq!(message(field, &dh, 1), Err(Error::Encoding), "field {field}");
         }
+        assert_eq!(message(3, &dh, 1).map(|message| message.header.pn), Ok(0), "pn missing is 0, as libsignal reads it");
         assert_eq!(message(0, &dh[1..], 1), Err(Error::Encoding), "a key of 32 bytes");
         assert_eq!(message(0, &dh, 1 << 32), Err(Error::Encoding), "a counter past a u32");
 
