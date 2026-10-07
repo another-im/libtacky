@@ -320,6 +320,7 @@ proc arig::relayed {peer mode {relayArgs {}} {options {}} {pemVar ""}} {
     set f [::open $pem]
     set ca [read $f]
     close $f
+    file delete $pem
     set Events {}
     set S [tacky::session::open -command ::arig::OnEvent]
     tacky::session::configure $S -domain example.test -host 127.0.0.1 -port $port \
