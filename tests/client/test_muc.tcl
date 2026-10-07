@@ -2323,6 +2323,33 @@ test muc-groupchat-other-id-no-false-confirm {other user's @id matching pending 
         }] 0
     } -result {pending}
 
+# Audit S12: in a room with no occupant-ids, the history replayed on join
+# from the nick we now hold may be whoever held it before; it is ours only
+# when it names a send of ours. Live, the nick is ours alone.
+test muc-groupchat-history-on-our-nick-is-not-ours \
+    {a delayed message from our nick is not ours unless it names our send; a live one is} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c message send -chat room@muc.example.com?join -body "mine"
+        set oid [dict get [lindex [dict get [c message messagestore get latest room@muc.example.com?join] messages] 0] own_id]
+        c.conn feed [j message -type groupchat -id eve-1 -from room@muc.example.com/me {
+            j body -body "eve, yesterday"
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-01-01T00:00:00Z
+        }]
+        c.conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "mine"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-01-01T00:01:00Z
+        }]
+        c.conn feed [j message -type groupchat -id live-1 -from room@muc.example.com/me {
+            j body -body "live"
+        }]
+        string map [list $oid OID] [lsort [lmap m [dict get [c message messagestore get latest room@muc.example.com?join] messages] {
+            list [dict get $m content body] [dict get $m own_id] [dict get $m server_status]
+        }]]
+    } -result {{live live-1 {}} {mine OID {}} {{eve, yesterday} {} {}}}
+
 test muc-groupchat-occupant-id-not-own-without-self-id \
     {a stanza with an occupant-id is not own while our own occupant-id is unknown} \
     {*}$muc_common \
@@ -2910,17 +2937,49 @@ test muc-error-bodyless-no-chat {a bodyless room error makes no chat row either}
         c message messagestore count
     } -result 0
 
-test muc-error-removal-leaves-room {110 with role none in an error puts us out} \
+test muc-error-removal-leaves-room {110 with role none in an error puts us out once the room confirms it} \
     {*}$muc_common \
     -body {
         set ::got {}
         tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
         muc_join room@muc.example.com me
         c.conn feed [muc_error]
-        list [dict get $::got -jid] [dict get $::got -nick] \
+        # From room/nick, the notice is checked with a self-ping (audit N2),
+        # which the room answers: not joined.
+        set before [c muc is_joined -jid room@muc.example.com]
+        muc_self_ping_error not-acceptable
+        list $before [dict get $::got -jid] [dict get $::got -nick] \
              [dict get $::got -involuntary] \
              [c muc is_joined -jid room@muc.example.com]
-    } -result {room@muc.example.com me 1 0}
+    } -result {1 room@muc.example.com me 1 0}
+
+test muc-error-removal-from-the-room-leaves-at-once {110 with role none in an error from the room's bare JID puts us out at once} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
+        muc_join room@muc.example.com me
+        c.conn feed [muc_error from room@muc.example.com]
+        list [dict get $::got -involuntary] [c muc is_joined -jid room@muc.example.com]
+    } -result {1 0}
+
+# Audit N2: from room/nick an error is an occupant's (a service relaying
+# their bounce), not the room's word, and does not put us out.
+test muc-error-from-an-occupant-does-not-remove-us {110 with role none in an error from room/nick is checked with a self-ping, and leaves us joined when the room still has us} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got $ev }}}
+        muc_join room@muc.example.com me
+        c.conn clear
+        c.conn feed [muc_error from room@muc.example.com/mallory]
+        # The room is asked (a self-ping to our own occupant JID), and
+        # answers that we are in.
+        set ping [muc_last_self_ping_iq]
+        c.conn feed [j iq -type result -id [xsearch $ping -get @id] -from room@muc.example.com/me]
+        list $::got [c muc is_joined -jid room@muc.example.com] \
+             [xsearch $ping -get @to] [c message messagestore count]
+    } -result {{} 1 room@muc.example.com/me 0}
 
 test muc-error-without-removal-notice-stays {an error with no 110 leaves us joined} \
     {*}$muc_common \
@@ -2945,7 +3004,7 @@ test muc-error-removal-rejoins-autojoin-room {being put out re-enters an autojoi
         c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
         muc_join room@muc.example.com me
         c.conn clear
-        c.conn feed [muc_error]
+        c.conn feed [muc_error from room@muc.example.com]
         set tos {}
         foreach st [c.conn get_written] {
             if {[dict get $st tag] ne "presence"} continue
@@ -2960,7 +3019,7 @@ test muc-error-removal-skips-non-autojoin-room {a room we do not autojoin is lef
         c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 0 nick me password "" extensions_xml ""]
         muc_join room@muc.example.com me
         c.conn clear
-        c.conn feed [muc_error]
+        c.conn feed [muc_error from room@muc.example.com]
         llength [c.conn get_written]
     } -result 0
 
@@ -2970,9 +3029,9 @@ test muc-error-removal-rejoins-once-per-stream {a room that keeps ejecting us ge
         c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
         muc_join room@muc.example.com me
         c.conn clear
-        c.conn feed [muc_error]
+        c.conn feed [muc_error from room@muc.example.com]
         muc_join room@muc.example.com me
-        c.conn feed [muc_error]
+        c.conn feed [muc_error from room@muc.example.com]
         set joins 0
         foreach st [c.conn get_written] {
             if {[xsearch $st -get @to] eq "room@muc.example.com/me"} {
@@ -3543,6 +3602,21 @@ test muc-room-presence-announces-the-avatar \
         }]
         list [llength [muc_vcard_iqs room@muc.example.com]] [c muc is_joined -jid room@muc.example.com]
     } -result {1 1}
+
+# Audit N3: a hidden room (a group call's) is tacky's own; its bare-JID
+# presence reaches no avatar code, as nothing else it says is shown.
+test muc-hidden-room-presence-fetches-no-avatar \
+    {a bare-JID presence from a hidden room fetches nothing, even for a JID marked visible} \
+    {*}$muc_common \
+    -body {
+        muc_hidden_join call@muc.example.com me
+        c avatar visible -jid call@muc.example.com
+        c.conn clear
+        c.conn feed [j presence -from call@muc.example.com {
+            j x -ns vcard-temp:x:update { j photo -body $::muc_hash }
+        }]
+        llength [muc_vcard_iqs call@muc.example.com]
+    } -result 0
 
 test muc-room-presence-of-a-room-not-ours-is-ignored \
     {a bare-JID presence from a room we are not in fetches nothing} \

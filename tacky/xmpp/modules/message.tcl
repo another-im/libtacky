@@ -5453,6 +5453,8 @@ snit::type tacky_message {
         } else {
             set ids [$self ExtractEnvelopeIds $msgNode $chatJid -server_id $serverId]
         }
+        # History, not live traffic (NickIsOurs).
+        dict set msgNode archived 1
         return [$self Classify $chatJid $msgNode $ts $ids]
     }
 
@@ -5676,7 +5678,8 @@ snit::type tacky_message {
             set isOwn [expr {$myOcc ne "" && $occ eq $myOcc}]
         } else {
             set myNick [$self MyNickFor $roomJid]
-            set isOwn [expr {$myNick ne "" && $nick eq $myNick}]
+            set isOwn [expr {$myNick ne "" && $nick eq $myNick
+                && [$self NickIsOurs $chatJid $msgNode]}]
         }
         # Key on the occupant-id whenever the stanza carries one (stable, ours
         # and peers'); else our nick for our own row (fail-open); else "" -
@@ -5689,6 +5692,22 @@ snit::type tacky_message {
             set senderId ""
         }
         return [dict create sender_id $senderId is_own $isOwn]
+    }
+
+    # Whether a room's stanza with no occupant-id to go by, from the nick we
+    # hold, is ours. Live it is: nicks are unique among those present. But
+    # history -- a room's replay on join (<delay/>) or its archive
+    # (ParseResultNode marks the node `archived`) -- may be whoever held the
+    # nick before us, and is ours only when its origin-id or id names a send
+    # of ours stored in that chat.
+    method NickIsOurs {chatJid msgNode} {
+        if {![dict getdef $msgNode archived 0]
+                && ![llength [xsearch $msgNode delay -ns urn:xmpp:delay]]} { return 1 }
+        foreach id [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
+                [xsearch $msgNode -get @id]] {
+            if {$id ne "" && [$messagestore rowByOwnId $chatJid $id] ne ""} { return 1 }
+        }
+        return 0
     }
 
     # Authorization fields of a stored target message, matched by its wire id

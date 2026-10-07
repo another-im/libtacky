@@ -1632,6 +1632,9 @@ snit::type tacky_muc {
             if {![info exists Rooms($roomJid)]
                     || [xsearch $stanza -get @type] ne ""} return
             $self Touch $roomJid
+            # A hidden room (a group call's) is tacky's own: no avatar of
+            # it is fetched or shown, as nothing else it says is.
+            if {[info exists Hidden($roomJid)]} return
             $client avatar OnVCardPresence $roomJid $stanza
             return
         }
@@ -1882,7 +1885,7 @@ snit::type tacky_muc {
         if {$type_ eq "error" && [jid valid $from]} {
             set errRoom [jid norm [jid bare $from]]
             if {[info exists Rooms($errRoom)]} {
-                $self OnRoomError $errRoom $stanza
+                $self OnRoomError $errRoom $stanza [expr {[jid resource $from] ne ""}]
                 return 1
             }
         }
@@ -2231,10 +2234,15 @@ snit::type tacky_muc {
         # Fail closed: with an occupant-id on the stanza but none captured for
         # ourselves, nick equality would let another occupant take our nick and
         # forge a first-person message.
+        # Without one, by our nick -- unique among those present, so a live
+        # message from it is ours; the history replayed on join (delayed)
+        # may be whoever held the nick before us, and is ours only when it
+        # names a send of ours (message NickIsOurs).
         if {$occ ne ""} {
             set isOwn [expr {$myOcc ne "" && $occ eq $myOcc}]
         } else {
-            set isOwn [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
+            set isOwn [expr {$nick eq [dict get $Rooms($roomJid) nick]
+                && [$client message NickIsOurs ${roomJid}?join $stanza]}]
         }
         $client message ingestLive ${roomJid}?join $stanza $isOwn
     }
@@ -2777,13 +2785,26 @@ snit::type tacky_muc {
     # way instead of with the <presence type='unavailable'> XEP-0045 7.14
     # asks for. Unhandled, the room stays marked joined for the session, so
     # is_joined holds every rejoin path off it and its messages are lost.
-    method OnRoomError {roomJid stanza} {
+    # $fromOccupant: the error came from room/nick. The servers that put us
+    # out this way send it from the nick whose message they bounced, but a
+    # service that relays an occupant's own errors to us lets that occupant
+    # write the same notice; so in a room we are in, such a notice is
+    # checked with a self-ping (XEP-0410), whose answer the room alone
+    # gives, rather than taken at its word. A join not yet echoed has
+    # nothing to ping and gives up as before.
+    method OnRoomError {roomJid stanza {fromOccupant 0}} {
         set mucX [lindex [xsearch $stanza x \
             -ns http://jabber.org/protocol/muc#user] 0]
         if {$mucX eq ""} return
         set codes [$self ParseStatusCodes $mucX]
         if {110 ni $codes} return
         if {[xsearch $mucX item -get @role] ne "none"} return
+        if {$fromOccupant && [dict get $Rooms($roomJid) joined]
+                && ![dict get $Rooms($roomJid) leaving]} {
+            jlog inform "$roomJid: an error stanza from an occupant says we are out; asking the room"
+            $self SelfPing $roomJid
+            return
+        }
         jlog inform "$roomJid: removed by an error stanza\
             ([dict get [stanza_error $stanza] condition])"
         # A room may answer a leave we asked for this way; re-entering

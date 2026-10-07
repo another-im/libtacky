@@ -1484,6 +1484,27 @@ test message-room-archive-holds-only-the-room \
             [lsort -unique [lmap n $::_opened {xsearch $n -get @from}]]
     } -result {{{the room's own}} 0 room@muc.example.com/bob}
 
+# Audit S12, the archive's side: a room's archived correction from the nick
+# we now hold, with no occupant-id, is whoever held the nick then -- not us --
+# so it may not correct our message.
+test message-room-archive-our-nick-is-not-us \
+    {a room's archived correction from our nick, naming no send of ours, does not edit our message} \
+    {*}$msg_common \
+    -body {
+        msg_muc_join room@muc.example.com me
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join timestamp 5000000 \
+            from_jid room@muc.example.com/me body original own_id mine-1 server_id s-mine]]
+        set fix [j message -type groupchat -from room@muc.example.com/me -id eve-fix {
+            j body -body forged
+            j replace -ns urn:xmpp:message-correct:0 -id mine-1
+        }]
+        $::_client message CatchupPage [dict create complete 1 messages \
+            [list [mam_result_with s-eve 2024-01-01T00:00:00Z $fix]]] room@muc.example.com?join
+        lmap m [msg_store_latest room@muc.example.com?join] {
+            list [dict get $m content body] [dict get $m own_id]
+        }
+    } -result {{original mine-1} {forged {}}}
+
 test message-catchup-decline-dropped {catch-up drops a relayed decline} \
     {*}$msg_common \
     -body {
