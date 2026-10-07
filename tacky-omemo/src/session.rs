@@ -424,7 +424,10 @@ impl State {
                 })
             })
             .transpose()?;
-        Ok(State {
+        // What to_bytes never writes: more skipped keys than are kept, a
+        // count of keys received with no chain to receive on, a pending key
+        // exchange of ours beside an accepted one of theirs.
+        let state = State {
             remote_identity: required_key(fields, 1)?,
             root: required_key(fields, 2)?,
             ratchet: KeyPair::from_secret(required_key(fields, 3)?),
@@ -438,7 +441,14 @@ impl State {
             pending,
             accepted_base: optional_key(fields, 12)?,
             since_sent: required_number(fields, 13)?,
-        })
+        };
+        if state.skipped.len() > MAX_SKIPPED_KEYS
+            || (state.received > 0 && state.their_ratchet.is_none())
+            || (state.pending.is_some() && state.accepted_base.is_some())
+        {
+            return Err(Error::Encoding);
+        }
+        Ok(state)
     }
 
     /// X3DH as Alice, against the peer's bundle.
@@ -539,13 +549,16 @@ impl State {
     /// RatchetEncrypt: the sending chain stepped once for a message, which
     /// carries the key exchange while it is pending.
     fn send<P: Profile>(&mut self, our_identity: &Key, key_material: &[u8]) -> Result<(Vec<u8>, bool), Error> {
+        // A counter at its end refuses (a peer's forged one, or a chain
+        // 2^32 messages long) rather than wrapping.
+        let sent = self.sent.checked_add(1).ok_or(Error::State)?;
         let (seed, sending) = chain_step(&self.sending);
         let keys = message_keys::<P>(&seed)?;
         let ciphertext = aes::encrypt(Mode::CbcPkcs7, &keys[..32], &iv(&keys), key_material).map_err(crypto)?;
         let header = Header { dh: self.ratchet.public, n: self.sent, pn: self.previous_sent };
         let message = wire::encode_message::<P>(&header, &ciphertext, &Zeroizing::new(key(&keys[32..64])), our_identity, &self.remote_identity);
         self.sending = *sending;
-        self.sent += 1;
+        self.sent = sent;
         self.since_sent = 0;
         Ok(match &self.pending {
             None => (message, false),
@@ -593,7 +606,7 @@ impl State {
                     return Err(Error::State);
                 }
                 self.skip(n)?;
-                self.next_receiving_seed()
+                self.next_receiving_seed()?
             }
         };
         let keys = message_keys::<P>(&seed)?;
@@ -645,7 +658,7 @@ impl State {
         crate::reserve_wiped(&mut self.skipped, until.saturating_sub(self.received) as usize);
         while self.received < until {
             let n = self.received;
-            let seed = self.next_receiving_seed();
+            let seed = self.next_receiving_seed()?;
             self.skipped.push(SkippedKey { dh, n, seed: *seed });
         }
         let excess = self.skipped.len().saturating_sub(MAX_SKIPPED_KEYS);
@@ -661,11 +674,14 @@ impl State {
     }
 
     /// The receiving chain stepped once; the step's message key seed.
-    fn next_receiving_seed(&mut self) -> Zeroizing<Key> {
+    /// [`Error::State`] at the end of the counter: a wrapped count would
+    /// let a message behind the chain read as ahead of it.
+    fn next_receiving_seed(&mut self) -> Result<Zeroizing<Key>, Error> {
+        let received = self.received.checked_add(1).ok_or(Error::State)?;
         let (seed, receiving) = chain_step(&self.receiving);
         self.receiving = *receiving;
-        self.received += 1;
-        seed
+        self.received = received;
+        Ok(seed)
     }
 }
 
@@ -976,6 +992,20 @@ mod tests {
     }
 
     #[test]
+    fn forgotten_previous_signed_prekey_refuses_a_late_prekey_message() {
+        let alice = Store::generate().unwrap();
+        let mut bob = Store::generate().unwrap();
+        let mut a = Omemo::initiate(&alice, &bundle_of(&bob, true)).unwrap();
+        let (late, _) = a.encrypt_key(&alice, b"late").unwrap();
+        bob.rotate_signed_prekey().unwrap();
+        assert!(Omemo::accept(&mut bob.clone(), &late).is_ok(), "within the window");
+        bob.forget_previous_signed_prekey();
+        let store = bob.clone();
+        assert_eq!(Omemo::accept(&mut bob, &late).unwrap_err(), Error::State);
+        assert_eq!(bob, store);
+    }
+
+    #[test]
     fn tampered_header_fields_fail_the_mac() {
         let (alice, mut a, mut bob, mut b) = established();
         let (bytes, _) = a.encrypt_key(&alice, b"intact").unwrap();
@@ -1177,6 +1207,49 @@ mod tests {
         for bytes in bad {
             assert_eq!(Omemo::from_bytes(&bytes).unwrap_err(), Error::Encoding);
         }
+
+        // Records whole but for a state to_bytes never makes.
+        let (_, _, _, b) = started();
+        let mut state = b.state.clone();
+        let refused = |state: &State| {
+            let mut writer = protobuf::Writer::new();
+            state.write(&mut writer);
+            Omemo::from_bytes(&writer.finish())
+        };
+        state.skipped = (0..MAX_SKIPPED_KEYS as u32).map(|n| SkippedKey { dh: [1; 32], n, seed: [2; 32] }).collect();
+        assert!(refused(&state).is_ok(), "as many skipped keys as are kept");
+        state.skipped.push(SkippedKey { dh: [1; 32], n: 5000, seed: [2; 32] });
+        assert_eq!(refused(&state).unwrap_err(), Error::Encoding, "one more");
+        let mut state = b.state.clone();
+        (state.their_ratchet, state.received) = (None, 1);
+        assert_eq!(refused(&state).unwrap_err(), Error::Encoding, "received with no chain");
+        let mut state = b.state.clone();
+        state.pending = Some(Pending { base: [3; 32], prekey_id: None, signed_prekey_id: 1 });
+        assert_eq!(refused(&state).unwrap_err(), Error::Encoding, "pending beside accepted");
+    }
+
+    #[test]
+    fn counters_at_u32_max_are_refused() {
+        let (alice, mut a, mut bob, mut b) = established();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"on Alice's chain");
+        let with = |session: &Omemo, field: fn(&mut protobuf::Writer)| {
+            let mut writer = protobuf::Writer::new();
+            field(&mut writer);
+            Omemo::from_bytes(&[&session.to_bytes()[..], &writer.finish()[..]].concat()).unwrap()
+        };
+        // Bob one message from the end of Alice's chain; hers says u32::MAX.
+        let mut b = with(&b, |w| _ = w.uint(9, u64::from(u32::MAX) - 1));
+        let (bytes, _) = a.encrypt_key(&alice, b"far").unwrap();
+        let header = Header { n: u32::MAX, ..wire::parse_message::<Legacy>(&bytes).unwrap().header };
+        let forged = wire::encode_message::<Legacy>(&header, &[0; 16], &[0; 32], &alice.identity().public, &bob.identity().public);
+        let before = b.to_bytes();
+        assert_eq!(b.decrypt_key(&mut bob, &forged, false).unwrap_err(), Error::State);
+        assert_eq!(b.to_bytes(), before);
+        // Alice with a sending chain at its end.
+        let mut a = with(&a, |w| _ = w.uint(5, u32::MAX.into()));
+        let before = a.to_bytes();
+        assert_eq!(a.encrypt_key(&alice, b"one too many").unwrap_err(), Error::State);
+        assert_eq!(a.to_bytes(), before);
     }
 
     #[test]

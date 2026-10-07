@@ -24,13 +24,20 @@
  *   - Statuses are 0 for success or a negative TACKY_OMEMO_E_* code. A
  *     failed call writes nothing and changes no handle: a message refused
  *     leaves the session and the store as they were.
+ *   - An output buffer must not overlap an input: a result is not written
+ *     in place (open a payload into a buffer of its own).
  *   - Handles come from a _new, _from_bytes, _initiate or _accept and go to
  *     the matching _free, which ignores NULL. A handle is used by one thread
  *     at a time; the functions may be called from any thread. No function
  *     keeps a pointer past its return.
  *   - The caller persists the store after every call that changes it
- *     (refill, rotate, accept, decrypt of a pre-key message) and a session
- *     after every encrypt and decrypt, from _to_bytes.
+ *     (refill, rotate, forget, accept, decrypt of a pre-key message) and a
+ *     session after every encrypt and decrypt, from _to_bytes. After an
+ *     accept, or a decrypt of a pre-key message, the store and the session
+ *     are written in one transaction: the store alone leaves the peer's
+ *     repeated pre-key messages refused (TACKY_OMEMO_E_STATE, the pre-key
+ *     gone and no session), the session alone leaves the one-time pre-key
+ *     usable again.
  */
 #ifndef TACKY_OMEMO_H
 #define TACKY_OMEMO_H
@@ -127,13 +134,23 @@ int tacky_omemo_store_refill_prekeys(tacky_omemo_store_t *store, size_t *made);
  * is forgotten. */
 int tacky_omemo_store_rotate_signed_prekey(tacky_omemo_store_t *store);
 
+/* Forget the previous signed pre-key (and what the store noted against it)
+ * once pre-key messages made against the bundle before the last rotation
+ * have had time to arrive: its secret then lives for that window rather
+ * than until the next rotation. `*forgotten` is 1 when there was one, else
+ * 0. Pre-key messages naming it are TACKY_OMEMO_E_STATE from then on. */
+int tacky_omemo_store_forget_previous_signed_prekey(tacky_omemo_store_t *store,
+                                                    int *forgotten);
+
 /* The fingerprint of a raw identity key, as clients show it: 64 lowercase
  * hex digits, not NUL-terminated. */
 int tacky_omemo_fingerprint(const uint8_t identity[32], char out[64]);
 
 /* Sign `message` with the store's identity key, as the signed pre-key is
  * signed (XEdDSA, libsignal's form): for what the host signs as this device
- * beyond the ratchet, XEP-0384's Sig(IK, data). */
+ * beyond the ratchet, XEP-0384's Sig(IK, data). A message of 33 bytes
+ * beginning 0x05 is a key as the wire encodes it, whose signature would
+ * vouch for it as a signed pre-key of ours: TACKY_OMEMO_E_ENCODING. */
 int tacky_omemo_store_sign(const tacky_omemo_store_t *store,
                              const uint8_t *message, size_t len,
                              uint8_t signature[64]);
@@ -141,7 +158,7 @@ int tacky_omemo_store_sign(const tacky_omemo_store_t *store,
 /* Check a signature tacky_omemo_store_sign (or any OMEMO 0.3 client) made
  * over `message` under a raw identity key: 0 when it verifies,
  * TACKY_OMEMO_E_CRYPTO when it does not, TACKY_OMEMO_E_ENCODING when
- * the key is not a point. */
+ * the key is not a point or is one of small order. */
 int tacky_omemo_verify(const uint8_t identity[32],
                          const uint8_t *message, size_t len,
                          const uint8_t signature[64]);
@@ -149,7 +166,8 @@ int tacky_omemo_verify(const uint8_t identity[32],
 /* Start a session with a peer device from its bundle, as the initiator, into
  * `*out`: its identity key, its signed pre-key's id, key and signature, and
  * one of its one-time pre-keys picked at random, or `prekey` NULL when the
- * bundle has none (`prekey_id` is then ignored). Keys raw. The signature is
+ * bundle has none (`prekey_id` is then ignored; with a pre-key it is never
+ * 0, TACKY_OMEMO_E_ENCODING). Keys raw. The signature is
  * verified under the identity: TACKY_OMEMO_E_CRYPTO when it does not.
  * Messages from the session are pre-key messages until the peer answers. */
 int tacky_omemo_session_initiate(const tacky_omemo_store_t *store,

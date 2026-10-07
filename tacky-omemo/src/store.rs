@@ -121,6 +121,16 @@ impl Store {
         Ok(())
     }
 
+    /// Forget the previous signed pre-key, and the base keys noted against
+    /// it, once the messages made against the bundle before the last
+    /// rotation have had time to arrive, so its secret lives for that
+    /// window rather than until the next rotation. Whether there was one.
+    pub fn forget_previous_signed_prekey(&mut self) -> bool {
+        let Some(forgotten) = self.previous.take() else { return false };
+        self.accepted.retain(|(id, _)| *id != forgotten.id);
+        true
+    }
+
     /// Note that a key exchange with base key `base` against the signed
     /// pre-key `signed_prekey_id` and without a one-time pre-key was
     /// accepted: [`Error::State`] when it was noted before, the key
@@ -189,7 +199,10 @@ impl Store {
     }
 
     /// The inverse of [`Store::to_bytes`]; anything else is
-    /// [`Error::Encoding`].
+    /// [`Error::Encoding`], a record whose keys do not hold together among
+    /// it: an id 0 or used twice, a next id not above every id, a signed
+    /// pre-key whose signature does not verify under the identity. Each
+    /// would otherwise surface as peers failing to start sessions.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let fields = protobuf::fields(bytes)?;
         let prekeys = crate::read_repeated(&fields, 4, |value| match value {
@@ -209,14 +222,30 @@ impl Store {
         if accepted.len() > MAX_ACCEPTED_BASES {
             return Err(Error::Encoding);
         }
-        Ok(Store {
+        let store = Store {
             identity: KeyPair::from_secret(array(protobuf::bytes(&fields, 1)?)?),
             signed: SignedPreKey::from_bytes(protobuf::bytes(&fields, 2)?.ok_or(Error::Encoding)?)?,
             previous: protobuf::bytes(&fields, 3)?.map(SignedPreKey::from_bytes).transpose()?,
             prekeys,
             next_id: id(protobuf::uint(&fields, 5)?)?,
             accepted,
-        })
+        };
+        store.check()?;
+        Ok(store)
+    }
+
+    /// What [`Store::from_bytes`] asks of a record beyond its encoding.
+    fn check(&self) -> Result<(), Error> {
+        let mut ids: Vec<u32> = self.prekeys.iter().map(|prekey| prekey.id).chain(std::iter::once(&self.signed).chain(&self.previous).map(|signed| signed.id)).collect();
+        ids.sort_unstable();
+        let unique = ids.windows(2).all(|pair| pair[0] != pair[1]);
+        if !unique || ids.first() == Some(&0) || ids.last().is_some_and(|&last| self.next_id <= last) {
+            return Err(Error::Encoding);
+        }
+        for signed in std::iter::once(&self.signed).chain(&self.previous) {
+            xeddsa::verify(&self.identity.public, &wire::encode_key::<Legacy>(&signed.pair.public), &signed.signature).map_err(|_| Error::Encoding)?;
+        }
+        Ok(())
     }
 
     /// A store of the keys given, the signed pre-key unsigned: for the
@@ -424,6 +453,41 @@ mod tests {
         assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).uint(4, 7).uint(5, 200)), Err(Error::Encoding));
         assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).bytes(4, &[0xff]).uint(5, 200)), Err(Error::Encoding));
         assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).bytes(4, &[]).uint(5, 200)), Err(Error::Encoding));
+    }
+
+    #[test]
+    fn from_bytes_refuses_duplicate_ids_and_a_stale_counter() {
+        let store = Store::generate().unwrap();
+        assert!(Store::from_bytes(&store.to_bytes()).is_ok());
+        let refused = |change: &dyn Fn(&mut Store)| {
+            let mut bad = store.clone();
+            change(&mut bad);
+            Store::from_bytes(&bad.to_bytes())
+        };
+        assert_eq!(refused(&|s| s.prekeys[1].id = s.prekeys[0].id), Err(Error::Encoding), "a pre-key id twice");
+        assert_eq!(refused(&|s| s.prekeys[0].id = s.signed.id), Err(Error::Encoding), "a pre-key's id the signed pre-key's");
+        assert_eq!(refused(&|s| s.prekeys[0].id = 0), Err(Error::Encoding), "id 0");
+        assert_eq!(refused(&|s| s.next_id = 101), Err(Error::Encoding), "a counter that would reissue 101");
+        assert_eq!(refused(&|s| s.signed.signature[0] ^= 1), Err(Error::Encoding), "a signature that does not verify");
+        let mut rotated = store.clone();
+        rotated.rotate_signed_prekey().unwrap();
+        assert!(Store::from_bytes(&rotated.to_bytes()).is_ok());
+        rotated.previous.as_mut().unwrap().signature[5] ^= 1;
+        assert_eq!(Store::from_bytes(&rotated.to_bytes()), Err(Error::Encoding), "nor the previous one's");
+    }
+
+    #[test]
+    fn forgetting_the_previous_signed_prekey_forgets_it_and_its_base_keys() {
+        let mut store = Store::generate().unwrap();
+        assert!(!store.forget_previous_signed_prekey(), "none yet");
+        let first = store.signed.id;
+        store.rotate_signed_prekey().unwrap();
+        store.note_accepted_base(first, &[4; 32]).unwrap();
+        assert!(store.signed_prekey(first).is_some());
+        assert!(store.forget_previous_signed_prekey());
+        assert_eq!((store.signed_prekey(first), store.accepted.len()), (None, 0));
+        assert!(store.signed_prekey(store.signed.id).is_some(), "the current one stays");
+        assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
     }
 
     #[test]

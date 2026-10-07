@@ -80,6 +80,16 @@ In short:
 - XEdDSA follows libsignal rather than the specification: the secret is never
   negated, and the sign bit of the Edwards point travels in the signature's
   top bit, as every OMEMO 0.3 client expects.
+- The version byte is read as libsignal reads it, the message version in
+  the high nibble (3), with the sender's version in the low one taken when
+  it is 3 or more: 0x34 is read, 0x32 is not.
+- XEdDSA verification refuses a key of small order, under which a forged
+  signature would verify every other time; signing refuses 33 bytes
+  beginning 0x05, a key as the wire encodes it.
+- A store record is checked as it is read: no id 0 or twice, a next id above
+  every id, signed pre-keys whose signatures verify. The previous signed
+  pre-key can be forgotten before the next rotation
+  (`forget_previous_signed_prekey`).
 - Our heartbeat wraps empty key material. picomemo's wraps 32 zero bytes.
   Either is accepted; what marks a heartbeat is the missing `<payload>`.
 

@@ -379,8 +379,73 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 23);
+    assert_eq!(defined.len(), 24);
     assert_eq!(defined, declared);
+}
+
+/// The header's codes are the Rust's, and its pre-key entry is laid out as
+/// `Prekey` is.
+#[test]
+fn header_codes_and_layout_match_the_source() {
+    let header = include_str!("../include/tacky_omemo.h");
+    let defined: Vec<(&str, c_int)> = header
+        .lines()
+        .filter_map(|line| line.strip_prefix("#define TACKY_OMEMO_E_"))
+        .map(|rest| {
+            let (name, value) = rest.split_once(char::is_whitespace).unwrap();
+            (name, value.trim().trim_matches(|c| c == '(' || c == ')').parse().unwrap())
+        })
+        .collect();
+    let source = [
+        ("RANDOM", TACKY_OMEMO_E_RANDOM),
+        ("ENCODING", TACKY_OMEMO_E_ENCODING),
+        ("CRYPTO", TACKY_OMEMO_E_CRYPTO),
+        ("STATE", TACKY_OMEMO_E_STATE),
+        ("NULL", TACKY_OMEMO_E_NULL),
+        ("LENGTH", TACKY_OMEMO_E_LENGTH),
+        ("IDENTITY", TACKY_OMEMO_E_IDENTITY),
+    ];
+    assert_eq!(defined, source);
+    assert!(header.contains("typedef struct tacky_omemo_prekey {\n    uint32_t id;\n    uint8_t key[32];\n} tacky_omemo_prekey_t;"));
+    assert_eq!((std::mem::size_of::<Prekey>(), std::mem::align_of::<Prekey>(), std::mem::offset_of!(Prekey, key)), (36, 4, 4));
+}
+
+#[test]
+fn a_failed_call_writes_nothing_not_even_the_length() {
+    let store = new_store();
+    let mut len = 4096;
+    let rc = unsafe { tacky_omemo_store_to_bytes(store, null_mut(), len, &mut len) };
+    assert_eq!((rc, len), (TACKY_OMEMO_E_NULL, 4096));
+    unsafe { tacky_omemo_store_free(store) };
+}
+
+#[test]
+fn signing_and_forgetting_through_the_abi() {
+    let (alice, bob) = (new_store(), new_store());
+    let mut signature = [7; 64];
+    let key = [&[0x05][..], &identity(bob)[..]].concat();
+    let (id, spk, sig, prekeys) = bundle(bob);
+    let mut session = null_mut();
+    let mut forgotten = -1;
+    unsafe {
+        // A key as the wire encodes it is not signed; one byte more or less, or another first byte, is.
+        assert_eq!(tacky_omemo_store_sign(alice, key.as_ptr(), 33, &mut signature), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(signature, [7; 64]);
+        assert_eq!(tacky_omemo_store_sign(alice, key.as_ptr(), 32, &mut signature), 0);
+        assert_eq!(tacky_omemo_store_sign(alice, key[1..].as_ptr(), 32, &mut signature), 0);
+        // A pre-key named 0.
+        let rc = tacky_omemo_session_initiate(alice, &identity(bob), id, &spk, &sig, 0, &prekeys[0].key, &mut session);
+        assert_eq!((rc, session.is_null()), (TACKY_OMEMO_E_ENCODING, true));
+        // The previous signed pre-key forgotten, once.
+        assert_eq!(tacky_omemo_store_forget_previous_signed_prekey(bob, &mut forgotten), 0);
+        assert_eq!(forgotten, 0);
+        assert_eq!(tacky_omemo_store_rotate_signed_prekey(bob), 0);
+        assert_eq!(tacky_omemo_store_forget_previous_signed_prekey(bob, &mut forgotten), 0);
+        assert_eq!(forgotten, 1);
+        assert_eq!(tacky_omemo_store_forget_previous_signed_prekey(bob, null_mut()), TACKY_OMEMO_E_NULL);
+        tacky_omemo_store_free(alice);
+        tacky_omemo_store_free(bob);
+    }
 }
 
 /// A C compiler is part of the build image, so its absence is a failure,

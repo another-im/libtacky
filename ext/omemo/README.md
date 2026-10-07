@@ -30,7 +30,9 @@ commands' shapes and the codes are unchanged.
   what is left. A store handle is not a session handle, and the other way
   round.
 - Every result is returned whole: the glue asks the ABI for the size and
-  calls again, which the ABI allows without advancing anything.
+  calls again, which the ABI allows without advancing anything. A ratchet
+  step (`accept`, `encrypt_key`, `decrypt_key`) is asked into a buffer its
+  result fits first, so it runs once; the pair is its fallback.
 
 ## Commands
 
@@ -50,7 +52,8 @@ is an ensemble over `store`, `session`, `payload`, `fingerprint` and `verify`.
 | `tacky::omemo::ratchet store bundle STORE` | `{identity KEY signed_prekey {id N key KEY signature SIG} prekeys {{id N key KEY} ...}}`, the pre-keys at most 100 |
 | `tacky::omemo::ratchet store refill_prekeys STORE` | how many pre-keys were made to bring them back to 100; republish the bundle when it is not 0 |
 | `tacky::omemo::ratchet store rotate_signed_prekey STORE` | empty; the old signed pre-key is kept for one more rotation |
-| `tacky::omemo::ratchet store sign STORE BYTES` | SIG: XEdDSA over BYTES with the identity key, as the signed pre-key is signed (XEP-0384's Sig(IK, data)) |
+| `tacky::omemo::ratchet store forget_previous_signed_prekey STORE` | 1 when there was a previous signed pre-key to forget, else 0: call it once messages made against the bundle before the last rotation have had time to arrive, so the old key's secret lives for that window rather than until the next rotation |
+| `tacky::omemo::ratchet store sign STORE BYTES` | SIG: XEdDSA over BYTES with the identity key, as the signed pre-key is signed (XEP-0384's Sig(IK, data)). ENCODING for 33 bytes beginning 0x05, a key as the wire encodes it, which would read as a signed pre-key of ours |
 | `tacky::omemo::ratchet fingerprint KEY` | 64 lowercase hex digits, as clients show it |
 | `tacky::omemo::ratchet verify KEY BYTES SIG` | 1 when SIG is a signature over BYTES by the identity KEY, else 0. ENCODING (raised) when KEY is not a point |
 
@@ -75,8 +78,12 @@ devices': `fingerprint [tacky::omemo::ratchet store identity $store]` is our own
 | `tacky::omemo::ratchet session free SESSION` | empty |
 
 What to persist when (the ABI's rule): the store after `accept`,
-`refill_prekeys`, `rotate_signed_prekey` and a `decrypt_key` of a pre-key
-message; the session after every `encrypt_key` and `decrypt_key`. A command
+`refill_prekeys`, `rotate_signed_prekey`, `forget_previous_signed_prekey`
+and a `decrypt_key` of a pre-key message; the session after every
+`encrypt_key` and `decrypt_key`. After `accept` or a `decrypt_key` of a
+pre-key message, write the store and the session in one transaction: the
+store alone leaves the peer's repeated pre-key messages refused (STATE),
+the session alone leaves the one-time pre-key usable again. A command
 that raises has changed nothing: a refused message leaves session and store
 as they were.
 

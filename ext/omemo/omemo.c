@@ -7,7 +7,8 @@
  *
  *   tacky::omemo::ratchet store new | from_bytes BYTES               -> STORE
  *   tacky::omemo::ratchet store to_bytes | identity | bundle | refill_prekeys |
- *                        rotate_signed_prekey | free  STORE
+ *                        rotate_signed_prekey | forget_previous_signed_prekey |
+ *                        free  STORE
  *   tacky::omemo::ratchet store sign STORE BYTES                      -> SIG
  *   tacky::omemo::ratchet fingerprint KEY                             -> 64 hex digits
  *   tacky::omemo::ratchet verify KEY BYTES SIG                        -> 1|0
@@ -35,7 +36,9 @@
  * Results of a length only the ABI knows are fetched twice: first with no
  * room, which reports the size and changes nothing (the header promises it,
  * even of a decrypt that would advance a session), then into a byte array
- * of that size.
+ * of that size. The ratchet's steps (accept, encrypt_key, decrypt_key) are
+ * asked into STEP_ROOM bytes of stack first, which their results fit, so a
+ * step runs once and the pair is only their fallback.
  *
  * Errors raise with -errorcode {TACKY tacky::omemo <code> <NAME>}, the ABI's
  * status and its TACKY_OMEMO_E_* name without the prefix (RANDOM,
@@ -197,6 +200,33 @@ fetched(Tcl_Obj *obj, size_t len)
     if (obj == NULL) return Tcl_NewByteArrayObj(NULL, 0);
     Tcl_SetByteArrayLength(obj, (Tcl_Size) len);
     return obj;
+}
+
+/* Zero a secret the C stack held, through a volatile pointer, so the
+ * stores are not dropped as dead before the function returns. */
+static void
+wipe(void *p, size_t n)
+{
+    volatile unsigned char *v = (volatile unsigned char *) p;
+    while (n-- > 0) *v++ = 0;
+}
+
+/* Room on the C stack for a ratchet step's result, which is asked for into
+ * it first: key material is 16 or 32 bytes (other clients' heartbeats 32),
+ * a wrapped key under 200, so one call does the step and the ask-then-fetch
+ * pair is the rare fallback for a larger one. Each step is then run once,
+ * not twice, and does not rest on the ABI's promise that a call refused for
+ * want of room changed nothing (the fallback still does). */
+#define STEP_ROOM 512
+
+/* A step's result: from `small` when the first call fitted, else the byte
+ * array the second call filled. `small` is wiped either way. */
+static Tcl_Obj *
+stepped(uint8_t small[STEP_ROOM], Tcl_Obj *obj, size_t len)
+{
+    Tcl_Obj *result = obj != NULL ? fetched(obj, len) : atcl_new_bytes(small, (Tcl_Size) len);
+    wipe(small, STEP_ROOM);
+    return result;
 }
 
 /* Raise the ABI's status, dropping the result that was being fetched. */
@@ -366,6 +396,21 @@ StoreRotateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
+/* tacky::omemo::ratchet store forget_previous_signed_prekey STORE -> 1|0 */
+static int
+StoreForgetCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_store_t *store;
+    int forgotten = 0, rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
+    if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_store_forget_previous_signed_prekey(store, &forgotten);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(forgotten));
+    return TCL_OK;
+}
+
 /* tacky::omemo::ratchet fingerprint KEY -> 64 hex digits */
 static int
 FingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -477,6 +522,7 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     const unsigned char *message;
     Tcl_Size mlen;
     Tcl_Obj *key = NULL, *result;
+    uint8_t small[STEP_ROOM];
     size_t len = 0;
     uint32_t used = 0;
     int rc;
@@ -484,12 +530,15 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "store bytes");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[2], &mlen)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_session_accept(store, message, (size_t) mlen, &session, NULL, 0, &len, &used);
+    rc = tacky_omemo_session_accept(store, message, (size_t) mlen, &session, small, sizeof small, &len, &used);
     if (rc == TACKY_OMEMO_E_LENGTH) {
         rc = tacky_omemo_session_accept(store, message, (size_t) mlen, &session, room(&key, len), len, &len, &used);
     }
-    if (rc != 0) return fail_fetch(interp, objv, rc, key);
-    result = pair_dict("session", atcl_handle_new(sessions(interp), session), "key_material", fetched(key, len));
+    if (rc != 0) {
+        wipe(small, sizeof small);
+        return fail_fetch(interp, objv, rc, key);
+    }
+    result = pair_dict("session", atcl_handle_new(sessions(interp), session), "key_material", stepped(small, key, len));
     Tcl_DictObjPut(NULL, result, Tcl_NewStringObj("used_prekey", -1), Tcl_NewWideIntObj(used));
     Tcl_SetObjResult(interp, result);
     return TCL_OK;
@@ -504,6 +553,7 @@ SessionEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     const unsigned char *material;
     Tcl_Size mlen;
     Tcl_Obj *out = NULL;
+    uint8_t small[STEP_ROOM];
     size_t len = 0;
     int prekey = 0, rc;
     (void) cd;
@@ -511,12 +561,15 @@ SessionEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
     if ((material = atcl_bytes(interp, objv[3], &mlen)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_session_encrypt_key(session, store, material, (size_t) mlen, NULL, 0, &len, &prekey);
+    rc = tacky_omemo_session_encrypt_key(session, store, material, (size_t) mlen, small, sizeof small, &len, &prekey);
     if (rc == TACKY_OMEMO_E_LENGTH) {
         rc = tacky_omemo_session_encrypt_key(session, store, material, (size_t) mlen, room(&out, len), len, &len, &prekey);
     }
-    if (rc != 0) return fail_fetch(interp, objv, rc, out);
-    Tcl_SetObjResult(interp, pair_dict("bytes", fetched(out, len), "prekey", Tcl_NewBooleanObj(prekey)));
+    if (rc != 0) {
+        wipe(small, sizeof small);
+        return fail_fetch(interp, objv, rc, out);
+    }
+    Tcl_SetObjResult(interp, pair_dict("bytes", stepped(small, out, len), "prekey", Tcl_NewBooleanObj(prekey)));
     return TCL_OK;
 }
 
@@ -530,6 +583,7 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     const unsigned char *message;
     Tcl_Size mlen;
     Tcl_Obj *key = NULL;
+    uint8_t small[STEP_ROOM];
     size_t len = 0;
     uint32_t used = 0;
     int prekey, rc;
@@ -539,12 +593,15 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[3], &mlen)) == NULL) return TCL_ERROR;
     if (Tcl_GetBooleanFromObj(interp, objv[4], &prekey) != TCL_OK) return TCL_ERROR;
-    rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, NULL, 0, &len, &used);
+    rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, small, sizeof small, &len, &used);
     if (rc == TACKY_OMEMO_E_LENGTH) {
         rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, room(&key, len), len, &len, &used);
     }
-    if (rc != 0) return fail_fetch(interp, objv, rc, key);
-    Tcl_SetObjResult(interp, pair_dict("key_material", fetched(key, len), "used_prekey", Tcl_NewWideIntObj(used)));
+    if (rc != 0) {
+        wipe(small, sizeof small);
+        return fail_fetch(interp, objv, rc, key);
+    }
+    Tcl_SetObjResult(interp, pair_dict("key_material", stepped(small, key, len), "used_prekey", Tcl_NewWideIntObj(used)));
     return TCL_OK;
 }
 
@@ -644,15 +701,6 @@ SessionFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
 
 /* ---- payloads ------------------------------------------------------------ */
 
-/* Zero a secret the C stack held, through a volatile pointer, so the
- * stores are not dropped as dead before the function returns. */
-static void
-wipe(void *p, size_t n)
-{
-    volatile unsigned char *v = (volatile unsigned char *) p;
-    while (n-- > 0) *v++ = 0;
-}
-
 /* tacky::omemo::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES} */
 static int
 PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -720,6 +768,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::store::bundle",               StoreBundleCmd},
         {"::tacky::omemo::ratchet::store::refill_prekeys",       StoreRefillCmd},
         {"::tacky::omemo::ratchet::store::rotate_signed_prekey", StoreRotateCmd},
+        {"::tacky::omemo::ratchet::store::forget_previous_signed_prekey", StoreForgetCmd},
         {"::tacky::omemo::ratchet::store::sign",                 StoreSignCmd},
         {"::tacky::omemo::ratchet::fingerprint",                 FingerprintCmd},
         {"::tacky::omemo::ratchet::verify",                      VerifyCmd},

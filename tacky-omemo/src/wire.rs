@@ -129,7 +129,7 @@ pub fn parse_message<P: Profile>(bytes: &[u8]) -> Result<Message, Error> {
     let f = P::FIELDS;
     let signed_len = bytes.len().checked_sub(P::MAC_LEN).ok_or(Error::Encoding)?;
     let (signed, mac) = bytes.split_at(signed_len);
-    let fields = protobuf::fields(strip(P::VERSION, signed)?)?;
+    let fields = protobuf::fields(strip_version::<P>(signed)?)?;
     Ok(Message {
         header: Header {
             dh: decode_key::<P>(required(protobuf::bytes(&fields, f.message_dh))?)?,
@@ -165,7 +165,7 @@ pub fn encode_prekey_message<P: Profile>(message: &PreKeyMessage) -> Vec<u8> {
 /// The inverse of [`encode_prekey_message`].
 pub fn parse_prekey_message<P: Profile>(bytes: &[u8]) -> Result<PreKeyMessage, Error> {
     let f = P::FIELDS;
-    let fields = protobuf::fields(strip(P::VERSION, bytes)?)?;
+    let fields = protobuf::fields(strip_version::<P>(bytes)?)?;
     Ok(PreKeyMessage {
         prekey_id: uint32(&fields, f.prekey_id)?,
         signed_prekey_id: required(uint32(&fields, f.signed_prekey_id))?,
@@ -175,14 +175,30 @@ pub fn parse_prekey_message<P: Profile>(bytes: &[u8]) -> Result<PreKeyMessage, E
     })
 }
 
+/// `bytes` without its version byte, when the profile has one. libsignal
+/// reads the message version from the high nibble and takes the low one,
+/// the sender's current version, as it comes; here the high nibble must be
+/// the profile's and the low one at least that, since a sender writing
+/// version 3 runs version 3 or later: 0x34 is a version 3 message as 0x33
+/// is, and 0x32, 0x43 or 0x23 is none. The MAC covers the byte as sent.
+fn strip_version<P: Profile>(bytes: &[u8]) -> Result<&[u8], Error> {
+    match P::VERSION {
+        Some(version) => match bytes.split_first() {
+            Some((&byte, rest)) if byte >> 4 == version >> 4 && byte & 0xf >= version & 0xf => Ok(rest),
+            _ => Err(Error::Encoding),
+        },
+        None => Ok(bytes),
+    }
+}
+
 /// The profile's version byte, if it has one, in front of `writer`'s
 /// protobuf.
 fn versioned<P: Profile>(writer: Writer) -> Vec<u8> {
     P::VERSION.into_iter().chain(writer.finish()).collect()
 }
 
-/// `bytes` without a leading `byte` (the profile's version byte or key
-/// prefix), which must be there when the profile has one.
+/// `bytes` without a leading `byte` (the profile's key prefix), which must
+/// be there when the profile has one.
 fn strip(byte: Option<u8>, bytes: &[u8]) -> Result<&[u8], Error> {
     match byte {
         Some(byte) => bytes.strip_prefix(&[byte]).ok_or(Error::Encoding),
@@ -358,6 +374,13 @@ mod tests {
         assert!(prekey_refused(&prekey[1..]), "no version byte");
         assert!(prekey_refused(&[]), "nothing");
         assert!(refused(&[&message[..1], &[0x0f], &message[1..]].concat()), "a protobuf that does not parse");
+        // Version 3 is the high nibble, as libsignal reads it.
+        for byte in [0x43, 0x23, 0x32] {
+            assert!(refused(&[&[byte], &message[1..]].concat()) && prekey_refused(&[&[byte], &prekey[1..]].concat()), "{byte:#x}");
+        }
+        let newer = parse_message::<Legacy>(&[&[0x34], &message[1..]].concat()).unwrap();
+        assert_eq!((newer.header, newer.signed[0]), (parse_message::<Legacy>(&message).unwrap().header, 0x34), "0x34 read, its byte kept for the MAC");
+        assert!(parse_prekey_message::<Legacy>(&[&[0x34], &prekey[1..]].concat()).is_ok());
     }
 
     /// Each field of each message dropped in turn, and the keys and
