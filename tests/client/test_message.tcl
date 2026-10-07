@@ -1458,6 +1458,32 @@ test message-catchup-invite-meets-the-stranger-rule \
         } finally { tacky setting set -key messages_from_strangers -value 1 }
     } -result {0 1}
 
+# A room's archive speaks for that room alone (audit S1): a chat message it
+# claims is from a contact, or a groupchat from another room, is dropped
+# before anything files or opens it -- never filed in the room's chat, never
+# handed to omemo decryptForwarded, where it would be read under the
+# contact's identity or the other room's occupant-ids.
+test message-room-archive-holds-only-the-room \
+    {a room's catch-up drops a result not from the room or its occupants, unopened, and keeps the room's own} \
+    {*}$msg_common \
+    -body {
+        set ::_opened {}
+        set probe {apply {{cmd op} {lappend ::_opened [lindex $cmd 5]}}}
+        trace add execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        try {
+            set page [dict create complete 1 messages [list \
+                [mam_result id r1 from alice@example.com/phone type chat body "from alice"] \
+                [mam_result id r2 from other@muc.example.com/eve type groupchat body "from another room"] \
+                [mam_result id r3 from room@muc.example.com/bob type groupchat body "the room's own"]]]
+            $::_client message CatchupPage $page room@muc.example.com?join
+        } finally {
+            trace remove execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        }
+        list [lmap m [msg_store_latest room@muc.example.com?join] {dict get $m content body}] \
+            [llength [msg_store_latest alice@example.com]] \
+            [lsort -unique [lmap n $::_opened {xsearch $n -get @from}]]
+    } -result {{{the room's own}} 0 room@muc.example.com/bob}
+
 test message-catchup-decline-dropped {catch-up drops a relayed decline} \
     {*}$msg_common \
     -body {

@@ -882,6 +882,23 @@ snit::type tacky_message {
                 }
             }
 
+            # The stranger rule (OnMessage) holds for what the archive kept
+            # while we were away as much as for what arrives live: a
+            # stranger's message is not stored, not alerted on and, sealed,
+            # never opened (no pre-key spent, no heartbeat or heal sent
+            # back, which would tell the stranger this account reads).
+            # Our own copies, a subscribed room's, an invite the rule
+            # already judged (RoomKnownOrAdmitted) and a PM from a room we
+            # know pass, as they do live. It still bounds the page.
+            if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                    && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
+                jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
+                set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                    set archiveFloor $rts
+                }
+                continue
+            }
             set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
             set verdict [dict get $r verdict]
             if {[dict exists $r timestamp]} {
@@ -1071,6 +1088,17 @@ snit::type tacky_message {
         if {[catch {$client bookmarks Row $bare} bm] == 0 && $bm ne ""} { return 1 }
         if {[catch {$client muc Subscribed $bare} sub] == 0 && $sub} { return 1 }
         return 0
+    }
+
+    # The stranger rule over an account-archive result from $fromBare filed
+    # under $chatJid: a room-relayed invite was judged where it was filed
+    # (CatchupPage), and a room's PM passes when the room is one we know
+    # (bookmarked, joined, joining or subscribed), joined or not yet at
+    # catch-up time; the rest as live (StrangerBlocked).
+    method ArchiveStrangerBlocked {fromBare chatJid msgNode} {
+        if {[IsRoomChatJid $chatJid]} { return 0 }
+        if {[string match */* $chatJid] && [$self IsKnownRoom $fromBare]} { return 0 }
+        $self StrangerBlocked $fromBare $msgNode
     }
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage).
@@ -5397,6 +5425,20 @@ snit::type tacky_message {
             jlog warn "MAM: skipping result with unroutable address" \
                 -stanza $resultNode
             return [dict create verdict drop timestamp $ts]
+        }
+        # A room's own archive speaks for that room alone: a result whose
+        # message is not from the room or one of its occupants (a chat
+        # message "from" a contact, a groupchat from another room) is the
+        # room service putting words in someone else's mouth, and is
+        # never filed, nor opened under that someone's OMEMO identity
+        # (decryptForwarded's 1:1 branch) or another room's occupant-ids.
+        if {!$roomCopy && [IsRoomChatJid $chatJid]} {
+            set room [jid norm [regsub {\?join$} $chatJid {}]]
+            set from [xsearch $msgNode -get @from]
+            if {![jid valid $from] || [jid norm [jid bare $from]] ne $room} {
+                jlog warn "MAM: $room's archive holds a message from '$from'; dropped"
+                return [dict create verdict drop timestamp $ts]
+            }
         }
         if {$roomCopy} {
             set inner [$self MucsubArchived $msgNode]
