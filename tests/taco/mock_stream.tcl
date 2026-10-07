@@ -25,7 +25,9 @@
 #   mockstream::sent H               the nodes sent and not yet taken; take
 #                                    clears them
 #   mockstream::take H               the same, and forget them
-#   mockstream::wire H               what was written since the last call, as
+#   mockstream::wire H               what reached the wire since the last call
+#                                    (a write is queued by the call and goes
+#                                    out once the event loop turns), as
 #                                    XML text: a header as <stream:stream ...>
 #                                    (or <open/>), each element as
 #                                    tacky::xml::write has it, a close as
@@ -165,7 +167,7 @@ proc mockstream::Cmd {sub args} {
             }
             set h tackystream[incr N]
             set H($h) [dict create command [lindex $args 1] config {} calls new \
-                out {} opened 0 closed 0 binding {} onsend {} closing auto \
+                out {} queue {} flush "" opened 0 closed 0 binding {} onsend {} closing auto \
                 headers {} link {}]
             set Last $h
             return $h
@@ -191,7 +193,7 @@ proc mockstream::Cmd {sub args} {
             set attrs [lindex $args 1]
             dict set H($h) opened 1
             dict lappend H($h) headers $attrs
-            dict lappend H($h) out [list open $attrs]
+            Queue $h [list open $attrs]
             return
         }
         send {
@@ -202,15 +204,24 @@ proc mockstream::Cmd {sub args} {
                 Fail ARG "node has no tag"
             }
             if {[catch {Xml $node} xml]} { Fail ARG $xml }
-            dict lappend H($h) out [list send $node]
+            Queue $h [list send $node]
             set cmd [dict get $H($h) onsend]
             if {$cmd ne ""} { {*}$cmd $h $node }
             return [string length [encoding convertto utf-8 $xml]]
         }
         close {
+            # As tacky_stream_close: before connect STATE, after the end
+            # CLOSED. Polite on an open connection, what is queued goes out
+            # and the footer behind it; else the connection is cut and what
+            # was queued and not written is lost.
             set polite [expr {[llength $args] > 1 ? [lindex $args 1] : 1}]
-            if {[dict get $H($h) closed]} return
-            dict lappend H($h) out [list close $polite]
+            if {[dict get $H($h) config] eq ""} { Fail STATE "close: not connected" }
+            if {[dict get $H($h) closed]} { Fail CLOSED "close: the connection has ended" }
+            if {$polite && [dict get $H($h) link] ne ""} {
+                Queue $h [list close [dict get $H($h) opened]]
+            } else {
+                dict set H($h) queue {}
+            }
             dict set H($h) closed 1
             if {[dict get $H($h) closing] eq "auto"} {
                 after 0 [list ::mockstream::Deliver $h closed [dict create reason eof text "closed by the host"]]
@@ -236,11 +247,12 @@ proc mockstream::Cmd {sub args} {
             return [dict create bytes_in 0 bytes_out 0 last_read_ms $lr queued_out 0]
         }
         destroy {
-            # What it was given and nobody read yet stays readable: a
-            # session writes a stream error and destroys the handle in one
-            # breath.
+            # What reached the wire and nobody read yet stays readable;
+            # what was queued and never written is lost, as on a real cut.
             variable Orphans
             append Orphans [wire $h]
+            set f [dict get $H($h) flush]
+            if {$f ne ""} { after cancel $f }
             unset H($h)
             return
         }
@@ -257,6 +269,25 @@ proc mockstream::Xml {node} {
         if {![dict exists $node $k]} { dict set node $k {} }
     }
     return [tacky::xml::write $node]
+}
+
+# Writes are the I/O thread's: queued by the call and on the wire once the
+# event loop has turned (Flush), so a cut right behind a send loses it as
+# the real connection would.
+proc mockstream::Queue {h item} {
+    variable H
+    dict lappend H($h) queue $item
+    if {[dict get $H($h) flush] eq ""} {
+        dict set H($h) flush [after 0 [list ::mockstream::Flush $h]]
+    }
+}
+
+proc mockstream::Flush {h} {
+    variable H
+    if {![info exists H($h)]} return
+    dict set H($h) flush ""
+    dict set H($h) out [concat [dict get $H($h) out] [dict get $H($h) queue]]
+    dict set H($h) queue {}
 }
 
 proc mockstream::Deliver {h kind data} {
@@ -280,7 +311,7 @@ proc mockstream::closing {h how} { variable H; dict set H($h) closing $how }
 proc mockstream::sent {h} {
     variable H
     set nodes {}
-    foreach item [dict get $H($h) out] {
+    foreach item [concat [dict get $H($h) out] [dict get $H($h) queue]] {
         if {[lindex $item 0] eq "send"} { lappend nodes [lindex $item 1] }
     }
     return $nodes
@@ -290,6 +321,7 @@ proc mockstream::take {h} {
     variable H
     set nodes [sent $h]
     dict set H($h) out {}
+    dict set H($h) queue {}
     return $nodes
 }
 

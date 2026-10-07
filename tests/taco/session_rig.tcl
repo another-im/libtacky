@@ -10,12 +10,11 @@
 #                                  me/secret, resource desk, STARTTLS on
 #                                  127.0.0.1:1); returns the handle
 #   rig::connect                   connect, and play the server up to Ready
-#   rig::open ?LINK? ?HEADER?      connect and open the stream only, up to
-#                                  the server's header
+#   rig::open ?LINK? ?HEADER?      the host's connect (a new dial), the stream
+#                                  opened, up to the server's header
 #   rig::login ?FEATURES?          the pre-auth features, PLAIN, the restart,
 #                                  and the post-auth FEATURES (bind and sm by
 #                                  default)
-#   rig::bind ?SID?                answer the bind and the <enable/>
 #   rig::events / rig::notable / rig::states / rig::types
 #                                  the events delivered since the last call
 #                                  (notable leaves the log lines out)
@@ -54,8 +53,6 @@ proc rig::new {args} {
     set S [tacky::session::open -command ::rig::OnEvent]
     tacky::session::configure $S -domain example.test -host 127.0.0.1 -port 1 \
         -username me -password secret -resource desk {*}$args
-    # The first tick reads the wall clock beside the monotonic one, as a
-    # shell's first tick does.
     return $S
 }
 
@@ -103,7 +100,7 @@ proc rig::h {} {
 }
 
 proc rig::wire {} {
-    set h [h]
+    drain
     set text [mockstream::orphans]
     foreach x [mockstream::handles] { append text [mockstream::wire $x] }
     return $text
@@ -197,7 +194,7 @@ proc rig::msg {id} {
         body {} tail {} children [list [dict create tag body ns jabber:client attrs {} body $id tail {} children {}]]]
 }
 
-# The ids of the elements in `text` named `tag`.
+# How many times `pattern` (a regexp) matches in `text`.
 proc rig::count {text pattern} {
     return [regexp -all -- $pattern $text]
 }

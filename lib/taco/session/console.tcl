@@ -24,8 +24,9 @@
 # there, at a character boundary, and says so; its size is still the whole.
 # None of this is ever logged or stored.
 #
-# The dict, Get $S console: on, count, bytes (the ring's bounds), ring (a
-# list of {dir xml bytes ts}, oldest first), held (bytes of text in it).
+# The dict, Get $S console: on, count, bytes (the ring's bounds; `bytes`
+# counts characters, a memory cap, not UTF-8 bytes), ring (a list of {dir
+# xml bytes ts}, oldest first), held (characters of text in it).
 
 namespace eval ::tacky::session::console {
     namespace path ::tacky::session
@@ -81,6 +82,8 @@ proc ::tacky::session::console::Backlog {S} {
     return $out
 }
 
+# The byte bound counts characters of the text kept, a memory cap, not its
+# UTF-8 bytes (the size a line reports is bytes).
 proc ::tacky::session::console::Trim {S} {
     set ring [G $S ring]
     set held [G $S held]
@@ -96,8 +99,9 @@ proc ::tacky::session::console::Trim {S} {
 }
 
 # One rendered line: kept when the backlog keeps anything (one longer than
-# the byte bound alone is not kept, and drops nothing), an event when the
-# console is on.
+# the byte bound alone is not kept, and drops nothing; the bound counts
+# characters, a memory cap, not UTF-8 bytes), an event when the console is
+# on.
 proc ::tacky::session::console::Line {S dir xml bytes} {
     set ts [liveness::Wall]
     if {[RingOn $S] && [string length $xml] <= [G $S bytes]} {

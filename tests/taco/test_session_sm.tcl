@@ -196,8 +196,9 @@ test sm-r12-the-replay-is-asked-about-at-once {after a resume the replayed stanz
     rig::open
     rig::login
     set w [rig::wire]
-    list [string match "*<resumed*" $w] [regexp {id='m1'.*<r xmlns='urn:xmpp:sm:3'/>$} $w]
-} -result {0 1}
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    list [dict get $e resumed] [regexp {id='m1'.*<r xmlns='urn:xmpp:sm:3'/>$} $w]
+} -result {1 1}
 
 test sm-r12-ack-timeout-from-the-r {an <r/> behind a send unanswered for the ack timeout ends the connection} -body {
     set S [ready -ack-timeout 500 -ping-interval 0]
@@ -400,7 +401,7 @@ test sm-r15-an-ack-above-the-send-count {an <a/> claiming more than was sent is 
     set w [rig::wire]
     set e [lindex [rig::notable] 0]
     set out [list [dict get $e type] [dict get $e reason] [dict get $e condition] [rig::st unacked] \
-        [regexp {<handled-count-too-high xmlns='urn:xmpp:sm:3' h='3' send-count='1'/>} $w] \
+        [regexp {<handled-count-too-high xmlns='urn:xmpp:sm:3' h='3' send-count='1'/>.*</stream:stream>$} $w] \
         [string match *undefined-condition* $w] [rig::st resumable]]
     rig::advance 100
     rig::open
@@ -422,36 +423,35 @@ test sm-r15-a-resume-claiming-more-than-was-sent {a <resumed h/> above what the 
     set evs [rig::notable]
     set e [lsearch -inline -index 1 $evs conn_error]
     set out [list [dict get $e reason] [dict get $e condition] [rig::st unacked] [rig::st resumable] \
-        [llength [lsearch -all -index 1 $evs ready]]]
-    rig::wire
+        [llength [lsearch -all -index 1 $evs ready]] \
+        [regexp {h='4' send-count='2'/>.*</stream:stream>$} [rig::wire]]]
     rig::advance 100
     rig::open
     rig::login
     set w [rig::wire]
     lappend out [string match *<resume* $w] [regexp {id='m1'.*id='m2'} $w]
-} -result {{stream error: undefined-condition: handled-count-too-high: the server reports 4 handled, 2 were sent} undefined-condition 2 0 0 0 1}
+} -result {{stream error: undefined-condition: handled-count-too-high: the server reports 4 handled, 2 were sent} undefined-condition 2 0 0 1 0 1}
 
-test sm-r15-a-resume-below-the-send-count-counts-the-resends {a <resumed h='0'/> after three sends replays all three; the bound on the next <a/> counts the first copies and the resends, so h=6 is believed and h=7 is not} -body {
+test sm-r15-a-resume-below-the-send-count-counts-the-resends {a <resumed h='0'/> after three sends resumes with nothing confirmed and replays all three; the bound counts the first copies and the resends, so h=6 confirms the three and h=7 is the stream error at that bound (runner.rs a_resume_below_the_send_count_counts_the_resends_toward_the_bound)} -body {
     set S [ready -autoreconnect 1 -backoff {100}]
     foreach i {1 2 3} { tacky::session::send $S [rig::msg m$i] }
     rig::wire
     drop
+    rig::events
     rig::advance 100
     set ::rig::Server(resume_h) 0
     rig::open
     rig::login
+    set evs [rig::notable]
+    set ready [lsearch -inline -index 1 $evs ready]
     set w [rig::wire]
-    set out [list [regexp {id='m1'.*id='m2'.*id='m3'} $w] [rig::st unacked]]
-    rig::events
-    rig::el "<a xmlns='urn:xmpp:sm:3' h='3'/>"
-    lappend out [acked_ids [rig::events]] [rig::st ready]
-    # Three more sent and acked: the server's honest count is six.
-    foreach i {4 5 6} { tacky::session::send $S [rig::msg m$i] }
+    set out [list [dict get $ready resumed] [acked_ids $evs] [regexp {id='m1'.*id='m2'.*id='m3'} $w] [rig::st unacked]]
     rig::el "<a xmlns='urn:xmpp:sm:3' h='6'/>"
-    lappend out [rig::st ready] [rig::st unacked]
-    rig::el "<a xmlns='urn:xmpp:sm:3' h='10'/>"
-    lappend out [rig::st ready]
-} -result {1 3 {{m1 m2 m3}} 1 1 0 0}
+    lappend out [acked_ids [rig::events]] [rig::st unacked] [rig::st state]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='7'/>"
+    set e [lsearch -inline -index 1 [rig::notable] conn_error]
+    lappend out [string match "*7 handled, 6 were sent*" [dict get $e reason]]
+} -result {1 {} 1 3 {{m1 m2 m3}} 0 connected 1}
 
 test sm-r15-an-ack-without-a-count {an <a/> whose h is missing or not a number is a negotiation failure, not an answer} -body {
     set S [ready]

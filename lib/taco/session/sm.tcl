@@ -97,7 +97,6 @@ proc ::tacky::session::sm::Connected {S} {
 proc ::tacky::session::sm::Resumable {S} { return [expr {[G $S id] ne ""}] }
 proc ::tacky::session::sm::Enabled {S} { return [G $S enabled] }
 proc ::tacky::session::sm::Unacked {S} { return [llength [G $S unacked]] }
-proc ::tacky::session::sm::Pending {S} { return [llength [G $S unacked]] }
 proc ::tacky::session::sm::ResumeSent {S} { return [G $S resume_sent] }
 proc ::tacky::session::sm::ResumeRefused {S} { return [G $S resume_refused] }
 
@@ -396,6 +395,9 @@ proc ::tacky::session::sm::CountError {S h} {
     variable NS_STREAM
     variable NS_STREAMS
     set sent [G $S sent_h]
+    # The error must reach the server before the socket goes, the footer
+    # behind it: the end that follows is polite.
+    Set $S polite_end 1
     session::Send $S [dict create tag error ns $NS_STREAM attrs {} body {} tail {} children [list \
         [dict create tag undefined-condition ns $NS_STREAMS attrs {} body {} tail {} children {}] \
         [dict create tag handled-count-too-high ns $NS attrs [dict create h $h send-count $sent] \

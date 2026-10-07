@@ -325,8 +325,9 @@ test live-r18-auth-errors-are-never-retried {an authentication failure is auth_e
     rig::el "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>"
     set evs [rig::notable]
     set e [lsearch -inline -index 1 $evs auth_error]
-    list [dict get $e condition] [dict get $e relink] [lindex [rig::states] end] [rig::st state] [sleep $S]
-} -result {not-authorized 0 {} disconnected {}}
+    set states [lmap x $evs { expr {[dict get $x type] eq "state" ? [dict get $x state] : [continue]} }]
+    list [dict get $e condition] [dict get $e relink] [lindex $states end] [rig::st state] [sleep $S]
+} -result {not-authorized 0 disconnected disconnected {}}
 
 # -- R20: close and suspend --------------------------------------------------------------
 

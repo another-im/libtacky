@@ -113,8 +113,6 @@ proc ::tacky::session::liveness::Inbound {S} {
     }
 }
 
-proc ::tacky::session::liveness::Outbound {S} {}
-
 # An <r/> went out behind a send: the oldest unanswered one is what the ack
 # timeout runs from.
 proc ::tacky::session::liveness::AckAsked {S now} {
@@ -528,7 +526,12 @@ proc ::tacky::session::liveness::Tick {S} {
             NetworkChanged $S
         }
     }
-    Settle $S
+    # The timer is re-armed even when settling fails: an error here must
+    # not leave the session with no deadline watched.
+    if {[catch {Settle $S} msg opts]} {
+        if {[Exists $S]} { Arm $S [Now] }
+        return -options $opts $msg
+    }
 }
 
 proc ::tacky::session::liveness::TickAll {} {

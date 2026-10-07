@@ -145,7 +145,9 @@ proc ::tacky::session::stream::OnStream {S gen h kind data} {
         cert    { OnCert $S $data }
         log     {
             # The core's levels in jlog's words.
-            set level [string map {warn warning} [dict get $data level]]
+            set level [dict get $data level]
+            set level [expr {[dict exists {error error warn warning info info debug debug} $level]
+                ? [dict get {error error warn warning info info debug debug} $level] : "debug"}]
             session::Log $S $level [dict get $data text]
         }
         trace   { OnTrace $S [dict get $data dir] [dict get $data text] }
@@ -392,11 +394,12 @@ proc ::tacky::session::stream::OnActive {S node} {
     variable NS_STREAM
     if {[Get $S mode] eq "client" && [dict get $node tag] eq "features"
         && [dict get $node ns] eq $NS_STREAM} {
-        set was [Get $S provisional]
+        # They replace the Bind 2 list that stood in for them; a CSI word
+        # held meanwhile keeps its delay, as the Rust session's did, and
+        # goes then only if these offer CSI (csi::Due).
         Set $S features $node
         Set $S provisional 0
         if {[info commands ::tacky::session::bind::Features] ne ""} { bind::Features $S $node }
-        if {$was} { csi::Features $S $node }
         return
     }
     if {[sm::Handle $S $node]} return

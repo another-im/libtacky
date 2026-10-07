@@ -38,10 +38,10 @@ test csi-r16-the-word-waits-for-ready {a word given during the dial is recorded 
     mockstream::closed [rig::h]
     rig::connect $::POST
     set w [rig::wire]
-    lappend out [regexp {<enabled[^>]*>.*$} $w] [string match "*<inactive xmlns='urn:xmpp:csi:0'/>" $w] [rig::st csi]
+    lappend out [regexp {<enable [^>]*/>.*<inactive xmlns='urn:xmpp:csi:0'/>$} $w] [string match "*<inactive xmlns='urn:xmpp:csi:0'/>" $w] [rig::st csi]
     tacky::session::active $S 1
     lappend out [rig::wire]
-} -result {{} 0 1 1 {<active xmlns='urn:xmpp:csi:0'/>}}
+} -result {{} 1 1 1 {<active xmlns='urn:xmpp:csi:0'/>}}
 
 test csi-r16-a-fresh-active-stream-says-nothing {a fresh stream starts active on the server: an active host says nothing at Ready} -body {
     set S [rig::new]
@@ -63,13 +63,15 @@ test csi-r16-said-again-on-every-resume {a resumed stream is told the word again
     set S [rig::new -autoreconnect 1 -backoff {100}]
     rig::connect $::POST
     rig::wire
+    rig::events
     mockstream::closed [rig::h]
     rig::advance 100
     rig::open
     rig::login $::POST
     set w [rig::wire]
-    list [string match *<resumed* $w] [string match "*<active xmlns='urn:xmpp:csi:0'/>" $w]
-} -result {0 1}
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    list [dict get $e resumed] [string match "*<resume *<active xmlns='urn:xmpp:csi:0'/>" $w]
+} -result {1 1}
 
 test csi-r16-held-while-provisional-then-said {Ready on the Bind 2 list holds the word 100 ms; with no features of the server's meanwhile it goes when the delay is up} -body {
     set S [rig::new]

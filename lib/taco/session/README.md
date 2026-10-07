@@ -25,8 +25,9 @@ tests/taco/mock_session.tcl):
     tacky::session::active H 0|1 | online H 0|1          (online -> 0|1)
     tacky::session::console H 0|1 -> backlog | console_ring H COUNT ?BYTES?
     tacky::session::console_backlog H -> list of {dir xml bytes ts}
-    tacky::session::status H -> dict state connected ready sm_enabled resumable
-                                     unacked pending durable_h attempt last_error
+    tacky::session::status H -> dict state connected ready sm_enabled encrypted
+                                     resumable csi unacked pending durable_h attempt
+                                     retry_in_ms last_error link {..}
     tacky::session::fast_token_stored H TOKEN
 
     CB is called as {*}CB H EVENT, EVENT one of
@@ -48,17 +49,17 @@ tests/taco/mock_session.tcl):
       {type console dir in|out xml X bytes N ts T}
 
 The `-option`s of `configure` are the ones `tacky::core settings` took
-(native/tacky-core/src/ffi/session.rs, `Settings`), with the same names and
-defaults; the session reads them from its own dict now. tests/tcl/test_session.tcl
-is the contract suite: green on the Rust session before, green on this one after.
-core_open and core_close are gone with the core; `-core` is accepted and ignored
-by `open` for one release.
+(ext/tackycore/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
+defaults and words for what is wrong; the session reads them from its own dict
+now. tests/tcl/test_session.tcl is the contract suite: green on the Rust session
+before, green on this one after. `-core` is accepted and ignored by `open`, and
+`core_open` and `core_close` are no-op stubs in connection.tcl, for one release.
 
 ## Files and owners
 
 | file | holds |
 |---|---|
-| session.tcl | `::tacky::session`: the public commands above; per-handle state (`disconnected connecting connected ready waiting offline closed`); the pending send queue; Ready; the end of a connection split into transport and auth outcomes; `status`; the `link` dict; event emission in the order the hosts rely on (a credential event before `disconnected`, `conn_error` before `waiting`) |
+| session.tcl | `::tacky::session`: the public commands above; per-handle state (`disconnected connecting authenticating binding connected waiting suspended offline`, Rust's eight); the pending send queue; Ready; the end of a connection split into transport and auth outcomes; `status`; the `link` dict; event emission in the order the hosts rely on (a credential event before `disconnected`, `conn_error` before `waiting`) |
 | stream.tcl | one dial over `tacky::stream`: the generation guard (a dying handle's events are ignored), the header and its checks (R21), the restart after `<success/>`, dispatch of inbound elements by phase, `<stream:error/>` with `see-other-host` and `see-other-uri` (R19), the component handshake (R22), bare mode |
 | sasl.tcl | RFC 6120 SASL and XEP-0388 SASL2: mechanism policy (R2), XEP-0440 types, XEP-0474 (R4), PLAIN only under TLS, the exception rule (R3), OAUTHBEARER and X-OAUTH2 with discovery (R8), XEP-0480 tasks (R9), `<user-agent/>`, the one-round-trip `<authenticate/>` carrying Bind 2 and the SM request (R1) |
 | scram.tcl | SCRAM-SHA-1 and SCRAM-SHA-256 with -PLUS (R5): pure procedures over tclcrypto |
@@ -85,12 +86,13 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
     generation  the dial's generation; an event for another is dropped
     link        [tacky::stream info]: transport host port tls_version cipher
                 encrypted exception pinned certificate ...
-    phase       header | features | sasl | bind | sm | ready | closing
+    phase       "" (before OPEN) | header | features | handshake | sasl | bind | sm | ready
     features    the current <stream:features/> node, or the Bind 2 inline list
                 while provisional (bind.tcl says which; csi.tcl reads it)
     provisional 1 while `features` stands in for the server's own
     jid         the bound JID after bind, "" before
-    sm          sm.tcl's dict (enabled, id, inbound, outbound, unacked, base_h, ...)
+    sm          sm.tcl's dict (id, durable_h, handled_h, base_h, delivered_h, unacked,
+                sent_h across dials; enabled, received, outbound, resume flags per dial)
     fast        fast.tcl's dict (stored token, issued token, mechanism, expiry, count)
     liveness    liveness.tcl's dict (deadlines against [tacky::stream now], attempt, srtt)
     console     console.tcl's dict (on, ring, count, bytes)
@@ -99,6 +101,8 @@ A session handle `S` is `tackysessionN`. Its state is one dict,
     auth        what the sign-in negotiated, for `status`'s link: a dict of
                 sasl_mechanism channel_binding sasl2 fast bind2 (sasl.tcl and
                 bind.tcl set the keys they know; session.tcl clears it per dial)
+    scramkeys   sasl.tcl's {hash salt iterations} -> {ClientKey ServerKey} for the
+                configured password (fast::Configure drops it when -password changes)
     mode        client | bare | component, from `config` (-mode)
     encrypted   1 when the link is under TLS (the `open` event's link says)
 
@@ -153,10 +157,12 @@ may assume them):
     scram.tcl     (pure procedures, no session state; HASH is sha-1|sha-256)
                   Hash MECH -> HASH; Nonce; Name USER (n='s escapes)
                   ClientFirst HASH USER NONCE GS2 -> message (GS2 the flag: n | y | p=TYPE)
-                  ClientFinal HASH PASSWORD CLIENTFIRST SERVERFIRST CBDATA -> {message serversig}
+                  ClientFinal HASH PASSWORD CLIENTFIRST SERVERFIRST CBDATA ?KEYS?
+                                 -> {message serversig keys}: KEYS {ClientKey ServerKey} given
+                                 back skip PBKDF2; sasl.tcl keeps them in `scramkeys`
                   Verify SERVERFINAL SERVERSIG -> 0|1      (constant time, tclcrypto equal)
-                  Iterations SERVERFIRST -> N|""; IterationsOk N; Salted HASH PASSWORD SALT N (XEP-0480)
-                  Cached keys per {hash salt iterations password}; iterations outside 1..1000000 refused
+                  Iterations SERVERFIRST -> N|""; IterationsOk N; Salt SERVERFIRST;
+                  Salted HASH PASSWORD SALT N (XEP-0480); iterations outside 1..1000000 refused
     fast.tcl      Present S MECHS -> TOKEN|""      the stored token to present under the <fast/>
                                                mechanisms, its count +1 and binding bytes in it
                   Request S MECHS -> MECH|""       the mechanism to ask a new token for
@@ -194,7 +200,9 @@ may assume them):
                                                at the post-auth features when an id is held,
                                                bind.tcl after a bind result; a <failed/>
                                                resume calls bind::Begin S FEATURES itself
-                  Handle S NODE -> 0|1           <enabled/> <resumed/> <failed/> <a/> <r/> at any phase
+                  Handle S NODE -> 0|1           an element in XEP-0198's namespace (1 consumed):
+                                               <enabled/> <resumed/> <failed/> acted on in
+                                               phase sm, <a/> <r/> in phase ready
                   Inline S NODE                  the same, arriving inside SASL2 (bind.tcl calls it
                                                for <failed/>, <resumed/> and each child of <bound/>
                                                in XEP-0198's namespace; it says no Ready and starts
@@ -202,17 +210,22 @@ may assume them):
                   Count S NODE                   an inbound stanza was handed to the host (h++)
                   Sent S NODE OP                 an outbound stanza went out (queue it)
                   Handled S N; Durable S; Resumable S -> 0|1; Drop S (forget the id)
-                  Probe S                        an <r/> now (liveness); Pending S -> count
-    csi.tcl       Word S -> active|inactive; Inline S -> NODE|""; AfterReady S; OnResume S;
-                  Features S NODE (provisional cleared: say the held word, or drop it)
-    liveness.tcl  Connected S; Ready S; Inbound S; Outbound S; Ended S WHY -> {redial_ms | offline | stop}
-                  NetworkChanged S -> 0|1; Online S 0|1 -> 0|1; Active S 0|1; Suspend S
-                  Now -> ms ([tacky::stream now]); constants R17 as `variable`s
+                  Probe S                        an <r/> now (liveness); Unacked S -> count
+                  Reset S                        the per-dial books emptied (session::Dial, Abandon)
+    csi.tcl       Word S -> active|inactive; Inline S -> NODE|""; AfterReady S RESUMED
+                  (a held word goes at its delay to whatever features the stream has then)
+    liveness.tcl  Dialling S RESUMING; Connected S; Ready S; Inbound S;
+                  Ended S transport|auth -> auth | {offline HEDGE} | {redial DELAY ATONCE ATTEMPT} | stop
+                  NetworkChanged S -> 0|1; Online S 0|1 -> 0|1; Active S 0|1; Stop S
+                  Settle S (after every command and event); Now -> ms ([tacky::stream now]);
+                  constants R17 as `variable`s
     console.tcl   On S 0|1 -> backlog; Ring S COUNT BYTES; Backlog S; Record S in|out NODE BYTES
 
-An element the phase does not expect is `End S transport protocol ...` with a
-stream error written first where RFC 6120 asks for one. No file reads another
-file's dict key except through the calls above.
+An element the phase does not expect is ignored, as the Rust stream ignored
+it; only a <stream:error/> ends the stream wherever it comes. The one stream
+error the session writes itself is XEP-0198's handled-count-too-high, and the
+end that follows it is polite, so the error and the footer reach the server.
+No file reads another file's dict key except through the calls above.
 
 ## What the session asks of `tacky::stream` besides (session.tcl, stream.tcl)
 
@@ -233,7 +246,7 @@ Two things the session relies on that the section leaves open:
 `tacky::stream new -command PREFIX` calls `{*}PREFIX H KIND DATA`, KIND and DATA:
 
     open     link dict {transport host port endpoint_source direct_tls encrypted
-             tls_version cipher exception pinned certificate}
+             tls_version cipher exception pinned opened certificate}
     header   the server's header as a childless node dict (attrs include xmlns)
     element  a node dict {tag ns body tail attrs children}
     footer   the node dict of a WebSocket <close/>, else ""

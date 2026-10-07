@@ -523,7 +523,10 @@ proc ::tacky::session::session::End {S kind reason {condition ""} {relink ""}} {
     if {![Exists $S] || ![Get $S conn]} return
     if {$relink eq ""} { set relink [Get $S relink] }
     sm::Ended $S [Get $S ready]
-    stream::Drop $S 0
+    # Polite only after a stream error of ours (a count too high), which
+    # must reach the server, the footer behind it, before the socket goes.
+    stream::Drop $S [expr {[Get $S polite_end 0] && [Get $S opened]}]
+    Set $S polite_end 0
     Set $S conn 0
     Set $S ready 0
     Set $S opened 0

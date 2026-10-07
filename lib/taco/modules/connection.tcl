@@ -264,9 +264,10 @@
 #
 # The session's own diagnostic lines (what it resolved, which address it
 # dialled and why that failed, the TLS upgrade, the bind, the schedule) arrive
-# as `Log` events and are filed with jlog under ::tacky::core (the core that
-# runs the session; ::axs until 2026-09-29), prefixed with the endpoint, at the level the
-# session gave them. jlog's level for ::tacky::core -- the default, so
+# as `log` events and are filed with jlog under ::tacky::core (the name the
+# session's lines have kept since the core ran it; ::axs until 2026-09-29),
+# prefixed with the endpoint, at the level the session gave them. jlog's
+# level for ::tacky::core -- the default, so
 # `--debug-level verbose` or the client's log-level setting -- is what
 # decides how much of it is kept; nothing else has to be switched on.
 #
@@ -363,8 +364,8 @@ snit::type bareconn {
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/>; see taco.tcl's -allow-plain. Off by default.
     option -allow-plain -default 0
-    # The tacky::core the session is an account on; "" shares the
-    # interpreter's (see tacky::session).
+    # Accepted and ignored since the session left the core (2026-10-07);
+    # gone after one release.
     option -core -default ""
 
     variable Handle ""
@@ -577,9 +578,8 @@ snit::type conn {
     # took back would otherwise stay accepted until the next `connect`.
     option -tls-overrides -default {} -configuremethod SetTlsOverrides
     option -oncertificate -default ""
-    # The tacky::core the session is an account on (a taco's own, handed
-    # down through taco_client); "" shares the interpreter's. Read when the
-    # session handle is first opened, i.e. at the first connect.
+    # Accepted and ignored since the session left the core (2026-10-07);
+    # gone after one release.
     option -core -default ""
 
     # Event callback: {*}$cmd conn <Event> ...
@@ -880,9 +880,10 @@ snit::type conn {
         return [expr {$connState eq "connected"}]
     }
 
-    # The session's own account of itself, as the core's `status` gives it: state,
-    # connected, ready, sm_enabled, encrypted, resumable, unacked,
-    # pending, durable_h, attempt, last_error. Empty before the first connect.
+    # The session's own account of itself, as tacky::session::status gives it:
+    # state, connected, ready, sm_enabled, encrypted, resumable, csi, unacked,
+    # pending, durable_h, attempt, retry_in_ms, last_error and link. Empty
+    # before the first connect.
     # What the integration suites read where they once had `[c sm] getInfo`.
     method status {args} {
         if {$Handle eq ""} { return {} }

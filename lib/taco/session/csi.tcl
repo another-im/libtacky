@@ -78,8 +78,6 @@ proc ::tacky::session::csi::AfterReady {S resumed} {
     Say $S
 }
 
-proc ::tacky::session::csi::OnResume {S} { AfterReady $S 1 }
-
 # The host's word. Recorded whatever the state; on a ready stream said at
 # once, or held as Ready holds it. A word already held goes as it is when
 # the delay is up, so nothing goes now.
@@ -108,8 +106,3 @@ proc ::tacky::session::csi::Deadline {S} {
     if {$t0 eq ""} { return "" }
     return [expr {$t0 + $R_DELAY}]
 }
-
-# The server's own features replaced the provisional list. The held word
-# keeps its delay, as the Rust session's did: Due says it then, to these
-# features, or drops it when they lack CSI.
-proc ::tacky::session::csi::Features {S node} {}

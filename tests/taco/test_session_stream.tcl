@@ -214,13 +214,15 @@ test stream-r22-component {a component opens in jabber:component:accept with no 
     mockstream::header [rig::h] {from comp.example.test id abc version {}}
     rig::drain
     set hs [lindex [mockstream::headers [rig::h]] 0]
-    set hand [lindex [mockstream::take [rig::h]] 0]
+    set hand [lindex [mockstream::sent [rig::h]] 0]
+    set w [rig::wire]
     set want [binary encode hex [tclcrypto::digest sha-1 abcs3cret]]
     rig::el "<handshake/>"
     set e [first ready]
+    # The secret itself never goes on the wire, only its digest.
     list [dict get $cfg tls] $hs [dict get $hand tag] [expr {[dict get $hand body] eq $want}] \
-        [string match "*s3cret*" [rig::wire]] [dict get $e jid] [rig::st state]
-} -result {none {to comp.example.test version 1.0 xmlns jabber:component:accept} handshake 1 0 comp.example.test connected}
+        [string match "*s3cret*" $w] [string match "*$want*" $w] [dict get $e jid] [rig::st state]
+} -result {none {to comp.example.test version 1.0 xmlns jabber:component:accept} handshake 1 0 1 comp.example.test connected}
 
 test stream-r22-component-stanzas {a component's stanzas reach the host with no SM count, and features announced to it are ignored} -body {
     set S [rig::new -mode component -domain comp.example.test -password s]
