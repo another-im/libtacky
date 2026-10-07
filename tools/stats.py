@@ -83,7 +83,7 @@ PARTS = [
     # Before ext/: first match wins.
     ('tclcrypto', ('ext/tclcrypto/',)),
     ('tclemnotify', ('ext/tclemnotify/',)),
-    ("ext/tackymedia (the another-rtc backend's Tcl binding)", ('ext/tackymedia/',)),
+    ("ext/tackymedia (the native media backends' Tcl binding)", ('ext/tackymedia/',)),
     ('ext/ (the Tcl bindings)', ('ext/',)),
     ('embed/', ('embed/',)),
     ('tools/', ('tools/',)),
@@ -318,10 +318,14 @@ COMPONENTS = [
      ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/tackymedia`', 'C, Tcl',
-     "the another-rtc backend's Tcl 9 binding: `tackymedia::rtc` over another-rtc's C ABI "
-     "(`another_rtc.h`, any implementation of it, linked or loaded by path), and the Tk viewer "
+     "the native media backends' Tcl 9 binding: `tackymedia::rtc` over native/tacky-media's C ABI "
+     "(`another_rtc.h`, either implementation, linked or loaded by path), and the Tk viewer "
      "of a frame stream `tackymedia::view`",
      ('ext/tackymedia/',)),
+    ('`lib/tackymedia`', 'Tcl',
+     'the `tacky::media` contract calls run on, and its backends: the native adapter over '
+     '`ext/tackymedia` (`webrtc` or `another-rtc`, one per build), `host` and `remote`',
+     ('lib/tackymedia/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
      'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
      # after ext/sqlite3 and ext/tackytls above: ext/common and the three
@@ -329,9 +333,6 @@ COMPONENTS = [
     ('`ext/tclcrypto`, `ext/tclemnotify`', 'C',
      "the push envelope, the browser's event notifier",
      ('ext/tclcrypto/', 'ext/tclemnotify/', 'lib/tclcrypto/')),
-    # The webrtc backend only since 2026-10-05: the in-process stack
-    # (libdatachannel, rtc-ma, rtc-mv: the `another-rtc` backend) is the
-    # another-rtc repository's, and only its Tcl adapter is counted here.
     ('`native/tacky-xmpp`', 'Rust',
      'the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket',
      ('native/tacky-xmpp/',)),
@@ -344,12 +345,21 @@ COMPONENTS = [
     ('`native/tacky-omemo`', 'C',
      'OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding',
      ('native/tacky-omemo/', 'lib/tackyomemo/')),
-    ('`native/tacky-media`', 'C, C++, Tcl',
-     'call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; '
-     'the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the '
-     'another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and '
-     '`remote` backends share',
-     ('native/tacky-media/', 'lib/tackymedia/')),
+    # native/tacky-media's parts; its build files (Makefile, webrtc.mk, the
+    # CMake projects, docker/, tools/) are everything else's.
+    ('`native/tacky-media/include`, `src`', 'C',
+     "libanother_rtc: the media library's C API (`another_rtc.h`) over libdatachannel, rtc-ma "
+     'and rtc-mv; its tests hold both implementations to the header',
+     ('native/tacky-media/include/', 'native/tacky-media/src/', 'native/tacky-media/tests/')),
+    ('`native/tacky-media/rtc-ma`', 'C',
+     'the audio engine: miniaudio devices, Opus, the jitter buffer, RTP',
+     ('native/tacky-media/rtc-ma/',)),
+    ('`native/tacky-media/rtc-mv`', 'C',
+     'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
+     ('native/tacky-media/rtc-mv/',)),
+    ('`native/tacky-media/webrtc`', 'C++, C',
+     'libanother_rtc_webrtc: the same C API over libwebrtc, with its frame stream writer',
+     ('native/tacky-media/webrtc/',)),
     ('`embed/`', 'C, Rust, Tcl',
      '`tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend',
      ('embed/',)),
@@ -357,8 +367,9 @@ COMPONENTS = [
 # Whatever no component claims: examples/, tools/, the build files,
 # and tests/'s runner (run.tcl, cov.tcl), build check and
 # server scripts.
-REST = ('everything else', 'Tcl, Python, sh, make',
-        'examples/, tools/, the test runner and server scripts, the build files; not in the total')
+REST = ('everything else', 'Tcl, Python, sh, make, CMake',
+        'examples/, tools/, the test runner and server scripts, the build files (native/tacky-media\'s '
+        'among them); not in the total')
 
 # The shared tests/ tree, before the prefixes: first match wins. tests/taco/
 # and tests/tcl/ are the client's suites, peers and helpers unless a suite's
@@ -368,7 +379,7 @@ TEST_RULES = [
     (r'^tests/taco/test_tackywire', '`lib/tackywire`'),
     (r'^tests/(taco|tcl)/test_tackystorage', '`lib/tackystorage`, `ext/sqlite3`'),
     (r'^tests/taco/test_tackyhttp', '`lib/tackyhttp`, `ext/tackytls`'),
-    (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`native/tacky-media`'),
+    (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/tackymedia`'),
     (r'^tests/taco/test_(jid|lenpipe|xmppnode|libtacky_init)\.tcl$|^tests/tcl/test_libtacky\.tcl$',
      '`lib/jid`, `lib/xmppnode`, `lib/lenpipe`, `lib/libtacky`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`'),
@@ -443,10 +454,6 @@ def component_coverage(cov, root):
                 add('Rust', fn, covered, total)
     for label, covered, total in c:
         path = label.split(': ', 1)[1]
-        # another-rtc's rows are another repository's lines: REPORT.md lists
-        # them, this table (libtacky's lines, per component) does not.
-        if path.startswith('another-rtc/'):
-            continue
         add('C', path, covered, total)
     for f, covered, total in t or ():
         add('Tcl', 'lib/' + f, covered, total)
@@ -561,7 +568,9 @@ FAMILIES = [
      re.compile(r'^(ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
      TCL_CASE),
     ('C: tacky-omemo (ctest programs)', re.compile(r'^native/tacky-omemo/tests/.*\.c$'), C_CASE),
-    ('C: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
+    ('C: tacky-media: libanother_rtc, rtc-ma, rtc-mv (ctest programs)',
+     re.compile(r'^native/tacky-media/(rtc-m[av]/)?tests/.*\.c$'), C_CASE),
+    ('C++: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
 ]
 
 
@@ -664,21 +673,20 @@ def c_rows(cov):
             # tclcrypto and tclemnotify among them), native/tacky-omemo/tcl/, the OMEMO C library
             # (native/tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
-            # libraries under them. The another-rtc backend's rtc-ma, rtc-mv,
-            # the Tcl bindings under its ext/ before its v0.2 and its C
-            # library (src/another_rtc.c, the tree another_rtc) come from
-            # another-rtc's own `make coverage` (coverage.mk's
+            # libraries under them. native/tacky-media's rtc-ma, rtc-mv and
+            # libanother_rtc (src/another_rtc.c, the tree another_rtc) come
+            # from its own `make coverage` (coverage.mk's
             # coverage-another-rtc) as c/<tree>.gcov.txt
-            # (c/media-<tree>.gcov.txt before its v0.1), their sources under
-            # an another-rtc checkout (rtc-ma's src/speexdsp/ is vendored);
-            # its own ext/ is checked for first, since the pattern for ours
-            # would read it as ours. Our binding over it, ext/tackymedia, is
-            # c/tackymedia.gcov.txt, one of ours.
+            # (c/media-<tree>.gcov.txt from older runs), named by their place
+            # in it (rtc-ma's src/speexdsp/ is vendored); checked for first,
+            # since the pattern for ext/ would read an older run's engine
+            # bindings as ours. The binding over it, ext/tackymedia, is
+            # c/tackymedia.gcov.txt.
             prefix = ''
             if ext in ANOTHER_RTC_TREES or ext.startswith('media-'):
                 lib = '|src' if ext.endswith('another_rtc') else ''
                 m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|ext/(?:rtcma|rtcmv|rtc/tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
-                prefix = 'another-rtc/'
+                prefix = 'native/tacky-media/'
             else:
                 m2 = re.search(r'(?:^|/)((?:ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
             if not m2:

@@ -53,9 +53,9 @@ __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
     /* push.tcl requires tclcrypto at load, so a daemon without it does not
      * boot at all; the archive was already linked in (EXT_STATIC_LIBS). */
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
-    /* The media binding, for an embedder that links it in; libtacky's own
-     * builds define TACKY_WITHOUT_AV since 2026-10-05 (the Makefile says
-     * why), and then the another-rtc backend says it is not in the build. */
+    /* The media binding, on a webrtc build (EXT_STATIC_LIBS has it); every
+     * other build defines TACKY_WITHOUT_AV (the Makefile says why), and then
+     * the native backends say they are not in the build. */
 #ifndef TACKY_WITHOUT_AV
     Tcl_StaticLibrary(NULL, "Tackymedia", Tackymedia_Init, NULL);
 #endif

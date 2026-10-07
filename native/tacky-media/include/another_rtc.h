@@ -388,8 +388,9 @@ ANOTHER_RTC_API int another_rtc_close(another_rtc_backend *b);
 ANOTHER_RTC_API int another_rtc_poll(another_rtc_backend *b, int timeout_ms);
 
 /* A descriptor readable while events wait for another_rtc_poll, for a host's own
- * loop (select, poll, Tcl_CreateFileHandler, a GSource). Owned by another-rtc; do
- * not read it. -1 with ANOTHER_RTC_FLAG_EVENT_THREAD or on a platform without. */
+ * loop (select, poll, the host loop's file-handler API, a GSource). Owned by
+ * another-rtc; do not read it. -1 with ANOTHER_RTC_FLAG_EVENT_THREAD or on a
+ * platform without. */
 ANOTHER_RTC_API int another_rtc_poll_fd(another_rtc_backend *b);
 
 /* Make a another_rtc_poll that waits return now. Any thread. */

@@ -7,14 +7,11 @@ functions of the header and the test hooks of `src/test_hooks.h`, nothing
 else; libwebrtc and its bundled libc++ stay private, so it loads next to
 libstdc++ (Qt). It has no soname: a host loads it by path.
 
-This directory was libtacky's `webrtc` media backend (`libtacky_webrtc.so`,
-a Tcl 9 stubs extension whose `Op` command took each verb of
-`lib/tackymedia/media.tcl`), imported here with its history. The verbs are the
-header's functions now (`CreatePeer` is `another_rtc_create_peer`, ...), and
-its events the header's `another_rtc_event`; the libwebrtc side -- threads,
-observers, the data-channel glare rule and receive budget, the camera's
-fan-out, the microphone gain policy, the frame stream writer -- is what it
-was. There is no Tcl anywhere.
+This directory is the previous wrapper over libwebrtc, imported with its
+history and given the header's functions and events; the libwebrtc side --
+threads, observers, the data-channel glare rule and receive budget, the
+camera's fan-out, the microphone gain policy, the frame stream writer -- is
+what it was.
 
 ## What differs from libanother_rtc
 
@@ -80,9 +77,9 @@ pc's tag through a registry, and a tag leaves the registry before its pc is
 torn down, so a libwebrtc callback that comes after the pc (or its backend)
 closed finds nothing and is dropped.
 
-Every call that touches a pc or the engine holds one lock (`g_ops`), where
-every verb used to run on the one Tcl thread: the engine and the camera are
-the process's. It is never held while the event callback runs and never
+Every call that touches a pc or the engine holds one lock (`g_ops`), so
+calls run one at a time from whatever thread the host makes them: the
+engine and the camera are the process's. It is never held while the event callback runs and never
 taken on a libwebrtc thread, so a call may wait on one of them (the
 device module's calls on the worker, `SetRemoteDescription`'s offer, which
 waits up to 5 s for the description to apply before sending on the offered
@@ -96,12 +93,12 @@ frame stream writer's, never stderr.
 
 ## Test hooks
 
-`src/test_hooks.h`, exported as `another_rtc_test_*`, are the Tcl tests' `Op`
-hooks in C: `another_rtc_test_drive` queues any event as if libwebrtc had made
-it (test-drive), `another_rtc_test_recv_cap` lowers the receive budget of new
-channels (test-recv-cap), `another_rtc_test_camera` reports the shared camera
-(test-camera) and `another_rtc_test_streams` a pc's frame counts
-(test-streams). test-stats is `another_rtc_pc_stats`'s RTP counters.
+`src/test_hooks.h`, exported as `another_rtc_test_*`, are for
+`tests/test_contract.c`'s `hooks`: `another_rtc_test_drive` queues any event
+as if libwebrtc had made it, `another_rtc_test_recv_cap` lowers the receive
+budget of new channels, `another_rtc_test_camera` reports the shared camera
+and `another_rtc_test_streams` a pc's frame counts; a pc's RTP counters are
+`another_rtc_pc_stats`'s.
 
 `ANOTHER_RTC_WEBRTC_DUMMY_AUDIO=1` puts a null audio module in place of the
 platform's (`src/null_adm.cc`; a container has no sound server): one device

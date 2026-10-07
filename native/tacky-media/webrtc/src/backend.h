@@ -86,9 +86,9 @@ struct another_rtc_backend {
 
 namespace tackywebrtc {
 
-// Every another_rtc_* call that touches a pc or the engine holds this, as
-// every Op once ran on the one Tcl thread: the engine and the camera are the
-// process's, so the lock is too. Never held while the event callback runs,
+// Every another_rtc_* call that touches a pc or the engine holds this, so
+// they run one at a time whatever thread the host calls from: the engine and
+// the camera are the process's, so the lock is too. Never held while the event callback runs,
 // and never taken on a libwebrtc thread (they only queue), so an op may wait
 // on one (BlockingCall) while holding it.
 extern std::mutex g_ops;

@@ -9,8 +9,7 @@ project(rtcmv
 # The library splits into a dependency-free CORE (RTP framing, the SPSC
 # shared-memory frame ring, colour conversion, logging) and the CODEC /
 # TRANSPORT layer (libvpx VP8 encode/decode, camera backends, the
-# libdatachannel send/receive wiring). The Tcl binding over it is libtacky's
-# ext/another_rtc/video since v0.2.
+# libdatachannel send/receive wiring). Hosts reach it through another_rtc.h.
 #
 # RTCMV_CORE_ONLY=ON builds and tests just the core - no libvpx, no
 # libdatachannel - which is what CI and `ctest` exercise while the codec

@@ -3,10 +3,11 @@
 # webrtc and another-rtc the build carries. No default, no stored preference,
 # and no fallback (the user, 2026-10-05: one native backend per build, never
 # both): a backend that will not open is a taco_type that does not
-# construct. The another-rtc binding (tackymedia::rtc) is made present here by
-# tests/taco/mock_rtc.tcl and absent by the adapter's own flag (`Have`, which
-# Compiled reads), so every case runs on a webrtc build too; the ones that
-# need it for real are under `anotherRtc`.
+# construct. another-rtc's implementation in the binding (tackymedia::rtc) is
+# made present here by tests/taco/mock_rtc.tcl and absent by the adapter's
+# own flag (`Have`, which Compiled reads), so every case runs on a webrtc
+# build too; the ones that need a native backend for real are under
+# `nativeMedia`.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -39,9 +40,8 @@ proc mb_logging {script} {
 }
 
 set ::mb_webrtc_beside [file join [file dirname [info nameofexecutable]] \
-    libtacky_webrtc[info sharedlibextension]]
-testConstraint noWebrtcBesideExe [expr {![file exists $::mb_webrtc_beside]
-    && "webrtc" ni [::tacky::media available]}]
+    libanother_rtc_webrtc[info sharedlibextension]]
+testConstraint noWebrtcBesideExe [expr {![file exists $::mb_webrtc_beside]}]
 
 # The fixture runs on the backend tests/taco/helpers.tcl picks.
 set media_backend_env [tacky_env -capture-emit 1]
@@ -61,10 +61,11 @@ test media-backend-opening-is-quiet {a backend that opens emits nothing} \
         set out
     } -result {}
 
-test media-backend-capabilities {another-rtc reports what it can do} \
-    -constraints anotherRtc {*}$media_backend_env -body {
-        list [tacky media backend] [dict get [tacky media capabilities] audioDevices]
-    } -result {another-rtc 1}
+test media-backend-capabilities {the native backend reports what it can do} \
+    -constraints nativeMedia {*}$media_backend_env -body {
+        list [expr {[tacky media backend] eq [tacky_native_backend]}] \
+            [dict get [tacky media capabilities] audioDevices]
+    } -result {1 1}
 
 test media-backend-selection-is-before-clients \
     {a backend is open by the time a call could start} \
@@ -100,7 +101,7 @@ test media-backend-remote-spelling {-media remote is -media-backend remote} -bod
     set got [::taco_mb media backend]
     ::taco_mb destroy
     ::tacky::media close
-    ::tacky::media open [tacky_test_backend]
+    tacky_media_reopen
     set got
 } -result remote
 
@@ -115,10 +116,10 @@ test media-backend-missing-webrtc-is-an-error-not-a-fallback \
     mb_another_rtc 1
 } -body {
     set rc [catch {taco_type create ::taco_mb -transient 1 \
-        -media-backend webrtc -webrtc-lib /nonexistent/libtacky_webrtc.so} err]
+        -media-backend webrtc -webrtc-lib /nonexistent/libanother_rtc_webrtc.so} err]
     catch {::taco_mb destroy}
     set st [::tacky::media status]
-    list $rc [string match {*media backend webrtc would not open: no library at /nonexistent/libtacky_webrtc.so} $err] \
+    list $rc [string match {*media backend webrtc would not open: no library at /nonexistent/libanother_rtc_webrtc.so} $err] \
         [dict get $st requested] [dict get $st fallback] [dict get $st backend]
 } -cleanup mb_restore -result {1 1 webrtc 0 {}}
 
@@ -133,12 +134,13 @@ test media-backend-missing-another-rtc-is-an-error-not-a-fallback \
 } -cleanup mb_restore -result {1 1 0}
 
 test media-backend-bare-webrtc-name-is-the-linkers \
-    {a -webrtc-lib with no directory is not probed for but loaded, the dynamic linker searching for it; one it cannot find is the linker's error, and the backend does not open} -body {
+    {a -webrtc-lib with no directory is not probed for but loaded, the dynamic linker searching for it; one it cannot find is the linker's error, and the backend does not open} \
+    -constraints nativeMedia -body {
     set rc [catch {taco_type create ::taco_mb -transient 1 \
-        -media-backend webrtc -webrtc-lib libtacky_webrtc_nowhere.so} err]
+        -media-backend webrtc -webrtc-lib libanother_rtc_webrtc_nowhere.so} err]
     catch {::taco_mb destroy}
     list $rc $err
-} -match glob -result {1 {*media backend webrtc would not open: couldn't load file "libtacky_webrtc_nowhere.so": *}}
+} -match glob -result {1 {*media backend webrtc would not open: libanother_rtc_webrtc_nowhere.so: cannot open shared object file*}}
 
 test media-backend-primary-is-no-fallback \
     {the backend named opens as itself, not as a fallback} -setup {
@@ -176,9 +178,9 @@ test media-backend-auto-takes-the-named-webrtc-library \
     mb_another_rtc 1
 } -body {
     catch {taco_type create ::taco_mb -transient 1 \
-        -media-backend auto -webrtc-lib /nonexistent/libtacky_webrtc.so} err
+        -media-backend auto -webrtc-lib /nonexistent/libanother_rtc_webrtc.so} err
     catch {::taco_mb destroy}
-    list [string match {*media backend webrtc would not open: no library at /nonexistent/libtacky_webrtc.so} $err] \
+    list [string match {*media backend webrtc would not open: no library at /nonexistent/libanother_rtc_webrtc.so} $err] \
         [dict get [::tacky::media status] requested]
 } -cleanup mb_restore -result {1 auto}
 

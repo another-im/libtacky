@@ -20,15 +20,14 @@ ctest --test-dir build
 frame stream, colour conversion) - no libvpx, no libdatachannel. Turn it off for
 the full codec/transport layer; see CMakeLists.txt for the libvpx,
 libdatachannel build options. Hosts reach rtc-mv through `another_rtc.h`
-and read its frame streams with `RtcmvFrameReader` (libtacky's Tk viewer,
-`tackymedia::view`, does); from v0.2 until that binding its Tcl binding was
-libtacky's `ext/another_rtc/video`.
+and read its frame streams with `RtcmvFrameReader` (a host's renderer
+links it alone).
 
 ## Status
 
 Full pipeline works: camera capture, VP8 encode/decode, RTP framing and
 reassembly, the frame stream (Unix socket, or a named pipe on Windows), and
-a host's renderer reading the stream (libtacky's Tk viewer). Verified against a real libdatachannel loopback
+a host's renderer reading the stream. Verified against a real libdatachannel loopback
 and, live, against Conversations. Windows/macOS camera backends aren't
 implemented yet.
 

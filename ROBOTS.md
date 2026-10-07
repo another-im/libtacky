@@ -57,11 +57,13 @@ one exception is the browser tab: its worker has no sockets (`-transfer
 none`) and the page keeps its own fetch, under the browser's TLS and trust.
 
 **Media.** Calls are Jingle in Tcl; the media engine is the backend the
-host names (`-media-backend`): libwebrtc as a loaded `libtacky_webrtc.so`
-(`webrtc`), the another-rtc repository's libdatachannel with rtc-ma/rtc-mv
-(`another-rtc`), or the host's or the page's own (`host`, `remote`). A build
-carries one native backend, webrtc or another-rtc, never both (deps.mk's
-`MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
+host names (`-media-backend`): one of native/tacky-media's two
+implementations of `another_rtc.h` under the one binding `ext/tackymedia`
+-- libwebrtc as `libanother_rtc_webrtc.so`, opened by path (`webrtc`), or
+libdatachannel with rtc-ma/rtc-mv as the linked libanother_rtc
+(`another-rtc`) -- or the host's or the page's own (`host`, `remote`). A
+build carries one native backend, webrtc or another-rtc, never both
+(deps.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who
 calls whom.

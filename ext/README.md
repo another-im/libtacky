@@ -16,7 +16,7 @@ is dropped there: if it does not build from source it is not reproducible.
 | `tackytls/` | `tackytls` | `make tackytls` | TLS as a Tcl stacked channel over `native/tacky-core`'s sans-io rustls (`tacky_tls_*`) |
 | `tclcrypto/` | `tclcrypto` | `make tclcrypto` | LibreSSL's libcrypto (standalone: its own Makefile, README and tests) |
 | `tclemnotify/` | `tclemnotify` | the wasm build (`platforms/wasm.mk`) | the browser's event notifier (standalone, like tclcrypto) |
-| `tackymedia/` | `tackymedia::rtc` (and `tackymedia::view`) | `make another-rtc` (a `MEDIA_BACKEND=another-rtc` build) | another-rtc's C ABI, `another_rtc.h`: libanother_rtc (libdatachannel, rtc-ma and rtc-mv) from the submodule `native/tacky-media/another-rtc` (pinned to its v0.3.0), installed by its own make first, or any library implementing the header, loaded by path (`open -lib`); `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built where Tk's headers are and linked with rtc-mv's stream reader |
+| `tackymedia/` | `tackymedia::rtc` (and `tackymedia::view`) | `make media` (`another-rtc` or `webrtc`, whichever `MEDIA_BACKEND` names) | `native/tacky-media`'s C ABI, `another_rtc.h`: on `another-rtc`, linked against libanother_rtc (libdatachannel, rtc-ma and rtc-mv), installed by that directory's make first; on `webrtc`, built with no implementation linked in (`-DTACKYMEDIA_NO_LINKED`) and opening `dist/libanother_rtc_webrtc.so` by path (`open -lib`), as either build can any library implementing the header; `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built on another-rtc where Tk's headers are and linked with rtc-mv's stream reader |
 
 One more extension is built from outside this directory into the same
 `_build/ext/`: `tackyomemo` from `native/tacky-omemo/tcl` (`make tackyomemo`,
@@ -26,9 +26,8 @@ with libomemo-c and LibreSSL's libcrypto linked in).
 `tackyomemo` and `tclcrypto` at load time (tackystorage.tcl, storage.tcl,
 connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and `tackyhttp` (Tcl,
 lib/tackyhttp) loads `tackytls` at its first https request; `tackymedia::rtc`
-is loaded by the `another-rtc` media backend only (a webrtc build has none:
-its backend is `dist/libtacky_webrtc.so`; a webrtc build's tree has no
-`_build/ext/tackymedia/` at all). They are built under
+is loaded by the native media backends only (`webrtc` or `another-rtc`; a
+build with neither has no `_build/ext/tackymedia/` at all). They are built under
 `_build/ext/` rather than into `lib/` because Tcl scans one level of
 subdirectories of every `auto_path` entry, and `lib/` is the script tree
 tcl.mk bundles; the shared objects are the development form of what tcl.mk

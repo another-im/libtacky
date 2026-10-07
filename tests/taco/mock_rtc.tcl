@@ -27,7 +27,7 @@ namespace eval mockrtc {
     variable Fail {}
     variable Command ""       ;# the event callback `open` was given
     variable Installed 0
-    variable WasHave 0
+    variable WasHave {0 0}
     # What buffered-amount answers: a full buffer unless a suite says
     # otherwise (mockrtc::buffered).
     variable Buffered 1048576
@@ -54,9 +54,10 @@ proc mockrtc::install {} {
         if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
         proc $cmd args [format {return [mockrtc::Dispatch %s {*}$args]} [list $name]]
     }
-    # The adapter counts the binding as in the build while the mock stands
-    # in for it, as it would the real one.
-    set WasHave $::tacky::media::native::Have
+    # The adapter counts the binding, with libanother_rtc linked in, as in
+    # the build while the mock stands in for it, as it would the real one.
+    set WasHave [list $::tacky::media::native::Binding $::tacky::media::native::Have]
+    set ::tacky::media::native::Binding 1
     set ::tacky::media::native::Have 1
     set Installed 1
     reset
@@ -72,7 +73,7 @@ proc mockrtc::uninstall {} {
         catch {rename $cmd ""}
         catch {rename ${cmd}__real $cmd}
     }
-    set ::tacky::media::native::Have $WasHave
+    lassign $WasHave ::tacky::media::native::Binding ::tacky::media::native::Have
     set Installed 0
     reset
 }
@@ -161,7 +162,7 @@ proc mockrtc::Dispatch {name args} {
             return {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1
                 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1
                 sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1
-                iceRestart 0 preview 0}
+                iceRestart 0 preview 0 dataBackpressure 1}
         }
         codecs { return {audio opus video vp8} }
         payload-types {

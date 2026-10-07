@@ -49,12 +49,11 @@ namespace eval ::test::calls_int {
     }
 
     # another-rtc: the binding's audio calls become no-ops, so libanother_rtc
-    # opens no device; the pc, DTLS and ICE stay real. A no-op on webrtc,
-    # which has no such commands and runs on its dummy audio device instead
-    # (server_tacky).
+    # opens no device; the pc, DTLS and ICE stay real. Not on webrtc, which
+    # runs on its dummy audio device instead (server_tacky).
     proc muteAudio {} {
         variable _audioMuted
-        if {$_audioMuted} return
+        if {$_audioMuted || [server_media_backend] ne "another-rtc"} return
         foreach cmd {attach-audio set-audio-device set-audio-volume} {
             set cmd ::tacky::media::rtc::$cmd
             if {[info commands $cmd] eq ""} continue

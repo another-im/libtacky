@@ -79,7 +79,7 @@ test_an_another_rtc_build_builds_another_rtc_alone() {
 
 test_the_another_rtc_build_installs_libanother_rtc_with_the_tree_s_libressl_then_links_the_binding() {
     # The sub-make installs libanother_rtc with the tree's LibreSSL prefix and
-    # no Tcl (another-rtc is C alone since its v0.2), into its stage; the one
+    # no Tcl (native/tacky-media is C alone), into its stage; the one
     # binding, ext/tackymedia, is compiled against the staged another_rtc.h
     # with the machine's Tcl stub library and linked against the staged
     # library, into _build/ext/tackymedia beside it. A dry run (make -n)
@@ -104,10 +104,30 @@ test_the_another_rtc_build_installs_libanother_rtc_with_the_tree_s_libressl_then
     done
 }
 
+test_a_webrtc_build_builds_the_webrtc_lane_and_a_binding_that_links_none() {
+    # native/tacky-media's webrtc and webrtc-verify through its own make,
+    # the prebuilt under the tree's _build/webrtc/<its release>; the library
+    # copied to WEBRTC_SO; the binding compiled with no implementation
+    # linked in. A dry run, over a stand-in for the media Makefile (make -n
+    # runs a recipe that calls $(MAKE)).
+    n=$tmp/tacky-media-fake; mkdir -p "$n"; printf 'webrtc:\nwebrtc-verify:\n' > "$n/Makefile"
+    out=$($MAKE -n -s -f deps.mk ANOTHER_RTC_DIR="$n" TCL9_STUB=/x/libtclstub.a webrtc 2>&1) || {
+        echo "webrtc failed: $out"; return 1; }
+    case $(printf '%s\n' "$out" | grep -E "^make -C $n .* webrtc$") in
+        *"WEBRTC_PREBUILT=$root/_build/webrtc/\$(WEBRTC_RELEASE)"*) ;;
+        *) echo "the webrtc lane is not called with the tree's prebuilt: $out"; return 1 ;;
+    esac
+    printf '%s\n' "$out" | grep -q "cp -f $root/_build/another-rtc/webrtc/libanother_rtc_webrtc.so ./dist/libanother_rtc_webrtc.so" || {
+        echo "the library is not copied to dist/: $out"; return 1; }
+    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "tackymedia\.c")
+    case $cc in *-DTACKYMEDIA_NO_LINKED*"-I$n/include"*) ;; *) echo "the binding links an implementation: $cc"; return 1 ;; esac
+    case $cc in *-lanother_rtc*) echo "the binding links libanother_rtc: $cc"; return 1 ;; esac
+}
+
 test_an_another_rtc_build_without_the_checkout_names_the_command() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$tmp/no-another-rtc" another-rtc-checkout 2>&1) && {
-        echo "a missing another-rtc checkout passed"; return 1; }
-    case $out in *"git submodule update --init --checkout --recursive native/tacky-media/another-rtc"*) ;;
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=another-rtc TACKY_DIR="$tmp/no-checkout" another-rtc-checkout 2>&1) && {
+        echo "a missing libdatachannel checkout passed"; return 1; }
+    case $out in *"git submodule update --init --recursive native/tacky-media/third_party/libdatachannel"*) ;;
         *) echo "no command named: $out"; return 1 ;; esac
 }
 
@@ -159,10 +179,10 @@ test_the_daemon_suite_builds_the_daemon_first() {
 }
 
 test_a_skipped_suite_passes_and_fails_under_require() {
-    out=$($MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libtacky_webrtc.so 2>&1) || {
+    out=$($MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libanother_rtc_webrtc.so 2>&1) || {
         echo "the skip failed without REQUIRE: $out"; return 1; }
     case $out in skip:*) ;; *) echo "no skip line: $out"; return 1 ;; esac
-    if $MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libtacky_webrtc.so REQUIRE=1 >/dev/null 2>&1; then
+    if $MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libanother_rtc_webrtc.so REQUIRE=1 >/dev/null 2>&1; then
         echo "REQUIRE=1 let the skip pass"; return 1; fi
 }
 

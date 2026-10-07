@@ -6,8 +6,9 @@
 # handshake in ten failed at once ("Handshake failed: fatal I/O error"); every
 # pair must now connect.
 #
-# Skipped, not failed, under the `anotherRtc` constraint (tests/taco/helpers.tcl)
-# on a build without the another-rtc extensions: a MEDIA_BACKEND=webrtc build.
+# The same pairs run over webrtc on a webrtc build, where libwebrtc's DTLS
+# is the one met at once. Skipped, not failed, under the `nativeMedia`
+# constraint (tests/taco/helpers.tcl) on a build with no native backend.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -22,13 +23,17 @@ namespace eval ::dr {
 }
 
 # Every event of pc $h: descriptions and candidates go to its partner, the
-# connection state is kept.
+# connection state is kept. The partner answers an offer itself where the
+# backend does not (autoAnswer 0: webrtc), as taco does.
 proc ::dr::event {h other ev} {
     variable State
     switch -- [dict get $ev type] {
         localDescription {
             set type [dict get $ev sdpType]
             ::tacky::media setRemoteDescription $other -sdp [dict get $ev sdp] -type $type
+            if {$type eq "offer" && ![::tacky::media capability autoAnswer]} {
+                ::tacky::media setLocalDescription $other -type answer
+            }
         }
         iceCandidate {
             ::tacky::media addRemoteCandidate $other \
@@ -49,10 +54,10 @@ proc ::dr::settled {} {
 
 test media-dtls-pairs-connected-at-once-all-connect \
     {data pcs connected in pairs, all at once, over the loopback: every DTLS handshake completes} \
-    -constraints anotherRtc -setup {
+    -constraints nativeMedia -setup {
         set ::dr_was [::tacky::media backend]
         ::tacky::media close
-        ::tacky::media open another-rtc
+        tacky_media_reopen
         set ::dr_bind [expr {[info exists ::tacky::media::native::BindAddress] ? $::tacky::media::native::BindAddress : ""}]
         set ::tacky::media::native::BindAddress 127.0.0.1
         array unset ::dr::State

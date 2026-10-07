@@ -142,9 +142,8 @@ raw `hw:` id.
 
 ## Bindings
 
-Hosts reach rtc-ma through `another_rtc.h` (libanother_rtc). Until v0.2 its
-Tcl 9 binding was `ext/rtcma` here, then libtacky's `ext/another_rtc/audio`
-until libtacky's `ext/tackymedia` bound the header instead.
+Hosts reach rtc-ma through `another_rtc.h` (libanother_rtc), never through
+a binding of the engine itself.
 
 ## Sharing a track's callbacks
 

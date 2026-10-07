@@ -87,7 +87,4 @@ if(NOT RTCMV_CORE_ONLY)
       target_link_libraries(test_camera_v4l2 PRIVATE pthread)
     endif()
   endif()
-
-  # The Tcl binding's and the Tk viewer's tests run in libtacky,
-  # ext/another_rtc/video, since v0.2.
 endif()

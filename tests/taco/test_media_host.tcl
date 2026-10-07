@@ -138,7 +138,7 @@ test media-host-selected-by-name {-media-backend host opens it} -body {
     set got [::taco_mh media backend]
     ::taco_mh destroy
     ::tacky::media close
-    ::tacky::media open [tacky_test_backend]
+    tacky_media_reopen
     set got
 } -result host
 
@@ -148,7 +148,7 @@ test media-host-commands-are-events {a command for the app leaves as media <Host
     } -extra-cleanup {
         ::taco_mh destroy
         ::tacky::media close
-        ::tacky::media open [tacky_test_backend]
+        tacky_media_reopen
     }] -body {
         ::tacky::media createPeer p3 -command host_pc_sink
         set out {}

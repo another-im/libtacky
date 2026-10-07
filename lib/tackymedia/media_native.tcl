@@ -1,38 +1,39 @@
 # The native media backends: tacky::media over tackymedia::rtc
-# (ext/tackymedia), libtacky's one binding of another-rtc's C ABI
-# (another_rtc.h, the submodule native/tacky-media/another-rtc). The header
-# is the contract of media.tcl in C, so each verb below is one command of the
-# binding with the caller's options as they came, and the binding's events
-# are already in the shape ::tacky::media::emit takes. What a backend does --
-# the m-lines, the device fallback, the data channel's pacing, the teardown
-# order -- is the implementation's, in C, and its own suites prove it.
+# (ext/tackymedia), libtacky's one binding of the media library's C ABI
+# (native/tacky-media/include/another_rtc.h). The header is the contract of
+# media.tcl in C, so each verb below is one command of the binding with the
+# caller's options as they came, and the binding's events are already in the
+# shape ::tacky::media::emit takes. What a backend does -- the m-lines, the
+# device fallback, the data channel's pacing, the teardown order -- is the
+# implementation's, in C or C++, and its own suites prove it.
 #
-# Registered here:
+# Two backends, the same verbs over the same binding, one per build:
 #
 #   another-rtc  libanother_rtc (libdatachannel, rtc-ma, rtc-mv), the
-#                implementation the binding is linked against
-#
-# libtacky's libwebrtc wrapper is being ported to the same header as
-# libanother_rtc_webrtc.so. Once that library exists it registers here as
-# `webrtc`, the same verbs over the same binding, opened with `-lib <path>`
-# (taco's -webrtc-lib names it, as it names libtacky_webrtc.so today):
-#
-#   ::tacky::media register webrtc ::tacky::media::native::Op
-#
-# with taco's loader passing -lib in webrtc's open options.
+#                implementation the binding is linked against; registered
+#                here
+#   webrtc       libanother_rtc_webrtc (libwebrtc), opened by path: Open's
+#                -lib, which taco's loader passes (its -webrtc-lib, or the
+#                library beside the executable); registered by that loader
+#                (RegisterWebrtc) once it has found the library, since only
+#                it knows where to look
 #
 # Until 2026-10-07 the another-rtc backend was assembled here in Tcl over three
 # bindings of the engines and of libdatachannel (media_another_rtc.tcl over
-# another_rtc::{rtc,audio,video}); libanother_rtc is that file ported to C.
+# another_rtc::{rtc,audio,video}), and webrtc was a Tcl extension of its own;
+# both are C now, behind the one header.
 
 package provide tackymedia::native 0.1
 package require tackymedia
 
 namespace eval ::tacky::media::native {
-    # The binding is in this build when its package loads: a build made for
-    # webrtc, or the browser's, has none, and the backend then says so
-    # (`Compiled`) instead of failing at open.
-    variable Have [expr {![catch {package require tackymedia::rtc}]}]
+    # The binding is in this build when its package loads (webrtc's
+    # Compiled): the browser's build, or one with no native backend, has
+    # none, and the backend then says so instead of failing at open.
+    variable Binding [expr {![catch {package require tackymedia::rtc}]}]
+    # And another-rtc's implementation is linked into it (another-rtc's
+    # Compiled): a webrtc build's binding links none.
+    variable Have [expr {$Binding && $::tacky::media::rtc::linked}]
     variable B ""           ;# the open backend's handle
     # When set, every pc gathers ICE on this local address only (libjuice's
     # bind address): the loopback suites set 127.0.0.1, since on a host
@@ -45,7 +46,18 @@ namespace eval ::tacky::media::native {
 
 ::tacky::media register another-rtc ::tacky::media::native::Op
 
+proc ::tacky::media::native::RegisterWebrtc {} {
+    ::tacky::media register webrtc ::tacky::media::native::WebrtcOp
+}
+
 proc ::tacky::media::native::Op {op args} {
+    return [$op {*}$args]
+}
+
+# webrtc is every verb of another-rtc but this one.
+proc ::tacky::media::native::WebrtcOp {op args} {
+    variable Binding
+    if {$op eq "Compiled"} { return $Binding }
     return [$op {*}$args]
 }
 
@@ -57,7 +69,7 @@ proc ::tacky::media::native::Compiled {} {
 
 # -frame-dir: where the video frame streams listen; -lib: the library that
 # implements another_rtc.h, when it is not the one the binding was linked
-# against.
+# against (webrtc's, always).
 proc ::tacky::media::native::Open {args} {
     variable B
     set B [::tacky::media::rtc::open -command ::tacky::media::emit {*}$args]
@@ -145,16 +157,17 @@ foreach {verb command} {
 }
 unset verb command
 
-# jlog's native log sources (lib/taco/modules/jlog.tcl). The implementation
+# jlog's native log sources (lib/taco/modules/jlog.tcl). An implementation
 # has one sink and one level for all of its engines, its lines prefixed with
 # the engine's name ("rtc: " libdatachannel, "rtcma: ", "rtcmv: ", and
-# "another-rtc: " the library's own, heard as libdatachannel's), so the
-# sink runs at the most verbose level any source asks for and each line goes
-# to its source's command when that source wants its level.
+# "another-rtc: " the library's own, heard as libdatachannel's; "webrtc: "
+# libanother_rtc_webrtc's), so the sink runs at the most verbose level any
+# source asks for and each line goes to its source's command when that
+# source wants its level.
 proc ::tacky::media::native::set-log-level {source level {command ""}} {
     variable LogLevels
-    variable Have
-    if {!$Have} { error "tackymedia::rtc is not available in this build" }
+    variable Binding
+    if {!$Binding} { error "tackymedia::rtc is not available in this build" }
     if {$level eq "none" || $command eq ""} {
         unset -nocomplain LogLevels($source)
     } else {
@@ -175,6 +188,7 @@ proc ::tacky::media::native::Log {level line} {
     switch -glob -- $line {
         "rtcma: *" { set source rtcma }
         "rtcmv: *" { set source rtcmv }
+        "webrtc: *" { set source webrtc }
         default    { set source libdatachannel }
     }
     if {![info exists LogLevels($source)]} return

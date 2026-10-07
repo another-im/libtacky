@@ -5,8 +5,8 @@
 
 The Makefile's coverage-report runs `gcov -p` over every object of a tree in
 one call. Where one source is built into two objects -- rtc-ma's sources go
-into the shipped rtcma (MA_NO_NULL) and the test-only rtcma_testnull,
-rtcma_tcl.c into rtcma.so and rtcma_testnull.so -- gcov writes one .gcov file
+into the shipped rtcma (MA_NO_NULL) and the test-only rtcma_testnull --
+gcov writes one .gcov file
 for the source: each line first with its count merged over the objects, then
 again under every function once per object ("instances", between
 `------------------` rules). Its printed summary ("Lines executed:P% of N")

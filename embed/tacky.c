@@ -34,13 +34,12 @@ extern int Tackytls_Init(Tcl_Interp *);
 extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
-/* The native media binding (ext/tackymedia), static. Every archive libtacky
- * builds defines TACKY_WITHOUT_AV since 2026-10-05, when the another-rtc stack
- * left for its own repository (the Makefile says why): `package require
- * tackymedia::rtc` then finds the shared extension when the host puts it on
- * auto_path, or nothing, and the another-rtc backend says it is not in the
- * build. The registration stays for an embedder that links the binding into
- * its own build. */
+/* The native media binding (ext/tackymedia), static: in the desktop archive
+ * of a webrtc build, with no implementation linked in (it opens
+ * libanother_rtc_webrtc by path). Every other archive defines
+ * TACKY_WITHOUT_AV (the Makefile says why): `package require tackymedia::rtc`
+ * then finds the shared extension when the host puts it on auto_path, or
+ * nothing, and the backend says it is not in the build. */
 #ifndef TACKY_WITHOUT_AV
 extern int Tackymedia_Init(Tcl_Interp *);
 #endif

@@ -131,7 +131,7 @@ _rtcma_library(rtcma)
 target_compile_definitions(rtcma PRIVATE MA_NO_NULL)
 
 # The test variant: the same sources with miniaudio's null backend, so
-# test_headless_audio and test_tcl_binding run the Player and Capturer
+# test_headless_audio and a host's own suites run the Player and Capturer
 # where no sound card exists (a container, a CI box), and the test seams
 # of src/rtcma_internal.h (failures injected where a working machine has
 # none, the null device's period) let test_faults run every failure path.
@@ -147,10 +147,6 @@ if(RTCMA_TEST_NULL_BACKEND)
 endif()
 
 add_library(Rtcma::rtcma ALIAS rtcma)
-
-# No Tcl here: the binding over this library, `another_rtc::audio`, is
-# libtacky's ext/another_rtc/audio since v0.2 and is built there against
-# librtcma.a (and librtcma_testnull.a for its suite).
 
 enable_testing()
 add_subdirectory(tests)

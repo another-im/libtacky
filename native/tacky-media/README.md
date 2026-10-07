@@ -11,15 +11,18 @@ Opus or libvpx itself.
 
 - **a C program**, or anything that binds C: links `libanother_rtc` (shared or
   static) and includes `another_rtc.h` ("From C" below).
-- **libtacky**: the XMPP client library binds `another_rtc.h` once, as its
-  Tcl 9 extension `ext/tackymedia` (`tackymedia::rtc`), and loads either
-  implementation by path, `libanother_rtc.so.1` or
-  `libanother_rtc_webrtc.so` ("From libtacky"). Until v0.2 its Tcl bindings
-  over the engines were this repository's `ext/`, then libtacky's
-  `ext/another_rtc` until `ext/tackymedia` replaced them.
+- **a host that loads by path**: resolves the header's functions from
+  either implementation, `libanother_rtc.so.1` or
+  `libanother_rtc_webrtc.so`, with `dlopen` and `dlsym`, so one binding of
+  the header serves both ("From a host's build").
 
-Release 0.3.0 (tag `v0.3.0`, what libtacky pins its submodule to; ABI 1.1): C alone,
-no Tcl anywhere. The C ABI
+History: until v0.2 this directory carried Tcl bindings of its engines
+(`ext/`), which moved to libtacky as `ext/another_rtc` and gave way there to
+one Tcl binding of the header, `ext/tackymedia`, on 2026-10-07; the
+libwebrtc implementation in `webrtc/` was libtacky's Tcl extension
+`libtacky_webrtc.so` until the same day. Since then nothing here is Tcl.
+
+Release 0.3.0 (tag `v0.3.0`; ABI 1.1). The C ABI
 is versioned apart, 1.1 (`ANOTHER_RTC_ABI_MAJOR.MINOR`, the soname's
 major): a program built against 1.y runs on any 1.z with z >= y, whatever
 the release. Licence GPL-3.0-or-later
@@ -36,7 +39,7 @@ sounded like, we fart on WebRTC ☺. Until 2026-10-05 the code was
 | `rtc-ma/` | C, CMake | the audio engine: miniaudio devices, Opus, the jitter buffer, RTP | 2,253 | 2,632 | C 99.9 % lines |
 | `rtc-mv/` | C, CMake | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 2,972 | 3,529 | C 98.8 % lines |
 | `webrtc/` | C++, C, CMake | libanother_rtc_webrtc: the same C API over libwebrtc, with its frame stream writer | 3,850 | 271 | -- |
-| everything else | make, Python, CMake, sh, Docker | the Makefile, the CMake projects, docker/, tools/ | 1,436 | 0 | -- |
+| everything else | make, Python, CMake, sh, Docker | the Makefile, the CMake projects, docker/, tools/ | 1,402 | 0 | -- |
 | **total** (without *everything else*) | C 8,251 · C++ 2,598 | | **11,427** | **8,863** | C 99.5 % lines |
 
 *code*: lines of code, without blank lines, comments, the vendored sources (libdatachannel, speexdsp, miniaudio); the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component. *coverage*: the lines of the component's C that `make coverage` ran, on 2026-10-05 at commit `780be5a`.
@@ -58,8 +61,8 @@ How the pieces fit: a host opens a *backend* with one event callback, creates
 hands SDP and ICE candidates in and out through its own signalling. Audio
 tracks are attached to rtc-ma, which decodes into a playback device and
 encodes a capture device; video tracks to rtc-mv, which decodes into a frame
-stream in `frame_dir` (a Unix socket a renderer connects to; the Tk viewer and
-libtacky's hosts read it) and encodes a camera. libdatachannel's, rtc-ma's
+stream in `frame_dir` (a Unix socket a host's renderer connects to) and
+encodes a camera. libdatachannel's, rtc-ma's
 and rtc-mv's threads only queue; events are delivered on the thread that
 calls `another_rtc_poll`, or from a thread of the library's own.
 
@@ -85,14 +88,14 @@ Status, per feature:
 | Audio | **Echo cancellation, noise suppression.** None: miniaudio has none and nothing is added. | 🔴 TODO |
 | Video | **VP8 over libvpx**, payload type 96, 90 kHz, with NACK, PLI, CCM FIR and REMB; keyframes on request, throttled; the encoder retuned to the peer's REMB. | 🔵 MOSTLY |
 | Video | **Cameras.** V4L2 on Linux with enumeration, selection and hot swap (a camera per pc; a swap that fails keeps the camera it had), and a synthetic test camera (`RTCMV_CAMERA=test`). No camera on Windows yet: receive-only there. | 🟡 WIP |
-| Video | **Frame streams.** Decoded I420 frames into a shared-memory ring behind a Unix socket in `frame_dir`, with a reader (`rtc-mv/src/rtcmv_stream_reader.c`) and a Tk viewer; the `videoChannel` event names the stream. A frame *callback* in the C API, for a host that renders in-process, is not there yet. | 🟡 WIP |
+| Video | **Frame streams.** Decoded I420 frames into a shared-memory ring behind a Unix socket in `frame_dir`, with a reader (`rtc-mv/src/rtcmv_stream_reader.c`); the `videoChannel` event names the stream. A frame *callback* in the C API, for a host that renders in-process, is not there yet. | 🟡 WIP |
 | Video | **Preview, shared capture.** `another_rtc_open_preview` wants one camera shared by every pc, and another-rtc opens one per pc: `ANOTHER_RTC_E_UNSUPPORTED`, capabilities 0. The per-pc preview stream (`videoChannel direction preview`) works. | 🔴 TODO |
 | Data | **Data channels.** A data pc (one channel, no media) with open, close, binary messages, the buffered amount and `dataLow` pacing; incoming messages wait in libdatachannel until the host polls, so a host that stalls holds the peer back through SCTP flow control instead of buffering without bound; a closed channel is replaced by the next one (glare handled as libwebrtc does). | 🔵 MOSTLY |
 | Host | **Events and threads.** One callback per backend; delivery on the polling thread by default (`another_rtc_poll`, `another_rtc_poll_fd` for a host's own loop) or from the library's thread (`ANOTHER_RTC_FLAG_EVENT_THREAD`); calls from any thread and from inside the callback; no event of a pc after `another_rtc_close_peer` returns. | 🔵 MOSTLY |
 | Host | **Logging.** One process-wide sink for libdatachannel's, rtc-ma's, rtc-mv's and the library's lines, with a level. | 🔵 MOSTLY |
 | Host | **Linking.** `libanother_rtc.so.1` (engines, Opus and libvpx inside, only `another_rtc_*` exported, RUNPATH `$ORIGIN`) and `libanother_rtc.a`, both against a shared libdatachannel; `another_rtc.pc`. No CMake package config yet. | 🟡 WIP |
 | Platforms | **Linux** (x86-64; glibc) built and tested in the container. **macOS** builds on the host with Xcode's toolchain (miniaudio's CoreAudio; no camera backend). **Windows x64** cross-built as `libanother_rtc.dll` (`win-lib`), receive-only video, not run here. No Android or iOS build of this stack: libtacky's mobile builds use its libwebrtc backend. | 🟡 WIP |
-| Tcl | **The binding** is libtacky's `ext/tackymedia` (`tackymedia::rtc`): one command per `another_rtc.h` function, the library loaded by path so either implementation drops in, events through `another_rtc_poll_fd`; its Tk viewer `tackymedia::view` reads rtc-mv's frame streams. It replaced libtacky's engine-level bindings (`ext/another_rtc`, v0.2 to 0.3) on 2026-10-07. | 🔵 MOSTLY |
+| Host | **Either implementation by path.** Both libraries export the same `another_rtc_*` functions and nothing else of the header's, so a host that resolves them by name from a path takes either one; `another_rtc_abi_version` before `another_rtc_open` tells it the ABI it got. | 🔵 MOSTLY |
 
 ## Status and tests
 
@@ -101,7 +104,7 @@ Status, per feature:
 <!-- /stats:summary -->
 
 `make test` runs the engines' ctest suites and libanother_rtc's, all
-headless (libtacky's binding suites run in libtacky, `make test-media` there): audio on miniaudio's null backend, video on the synthetic camera,
+headless (a host's binding suites run in the host): audio on miniaudio's null backend, video on the synthetic camera,
 a loopback call between two backends in one process (offer/answer and
 trickle ICE through the events, audio both ways, video one way read back
 off the frame stream, a data channel round trip, every refusal and error
@@ -229,49 +232,26 @@ has. An event added in a minor reaches only a program whose
 1.0 program hears a lost device as the advisory `error op attachAudio`);
 `another_rtc.h` keeps the list.
 
-### From Tcl
+### From a host's build
 
-The Tcl 9 binding is libtacky's `ext/tackymedia` (package
-`tackymedia::rtc`, namespace `::tacky::media::rtc`): one command per
-function of `another_rtc.h` with the header's own options, over a table of
-function pointers filled from the linked `libanother_rtc.so.1` or, with
-`open -lib PATH`, from either implementation by `dlopen`; events reach the
-Tcl thread through `another_rtc_poll_fd`. Its Tk viewer, `tackymedia::view`,
-reads rtc-mv's frame streams. Until v0.2 the bindings were this
-repository's `ext/{rtc,rtcma,rtcmv}` and `make tcl-ext`; from v0.2 they were
-libtacky's `ext/another_rtc` (`another_rtc::{rtc,audio,video}`, over the
-engines and libdatachannel rather than the header) until `ext/tackymedia`
-replaced them on 2026-10-07; until 2026-10-05 the packages were
-`tackymedia::datachannel::*`.
-
-### From libtacky
-
-libtacky's build calls, with `MEDIA_BACKEND=another-rtc`,
+A host builds this directory through its own make, as a sub-make (which
+never starts a container of its own: it runs where the host's make runs):
 
 ```sh
-make -C <another-rtc> install PREFIX=<its stage> BUILD_DIR=<its media build tree> \
+make -C <this directory> install PREFIX=<its stage> BUILD_DIR=<its media build tree> \
      DL_DIR=<its download dir> LIBRESSL_PREFIX=<its LibreSSL prefix> JOBS=…
+make -C <this directory> webrtc BUILD_DIR=… WEBRTC_PREBUILT=<its prebuilt dir>
 ```
 
-and compiles `ext/tackymedia` against the staged `another_rtc.h` and
-`libanother_rtc.so`, which it copies beside the extension with the
-libdatachannel it links (RUNPATH `$ORIGIN`); the Tk viewer links rtc-mv's
-archive (`BUILD_DIR/rtcmv/librtcmv.a`) for the frame stream's reader. For
-its suites it links this repository's sources once more against
-`librtcma_testnull.a` (rtc-ma's null backend) into a test-only
-`libanother_rtc_testnull.so`, loaded by path. Its `test-media` runs `test`
-here and its binding suites; its `coverage-all` runs `coverage-build`,
-`coverage-run` and `coverage-report` the same way. That make is a sub-make
-(and normally already in libtacky's image), so it runs where libtacky's make
-runs and never starts a container of its own.
-
-Since 2026-10-07 libtacky's libwebrtc wrapper (its
-`native/tacky-media/webrtc`, a Tcl extension) is also this repository's
-`webrtc/`, turned into a second implementation of `another_rtc.h`:
-`libanother_rtc_webrtc.so`, the same `another_rtc_*` symbols over libwebrtc
-("The webrtc implementation" below), which the same binding loads by path.
-Which library is still the build's choice, one per build, with no fallback
-from one to the other.
+and compiles against the staged `another_rtc.h`: linking `libanother_rtc.so`,
+copied beside it with the libdatachannel it links (RUNPATH `$ORIGIN`), or
+loading `BUILD_DIR/webrtc/libanother_rtc_webrtc.so` by path. A renderer of
+the frame streams links rtc-mv's archive (`BUILD_DIR/rtcmv/librtcmv.a`) for
+its reader. A host's own suites can link `src/another_rtc.c` and
+`src/common.c` once more against `librtcma_testnull.a` (rtc-ma's null
+backend) for an implementation that needs no sound card; `test`,
+`test-webrtc`, `coverage-build`, `coverage-run` and `coverage-report` run
+here the same way.
 
 ## Building
 
@@ -336,8 +316,8 @@ as a label):
 
 | profile | image | from | what is in it |
 |---|---|---|---|
-| `linux` | `another-rtc-build:linux` | `docker/linux.Dockerfile` (Debian trixie, pinned by digest) | gcc, cmake, ninja, ccache, nasm, python3 (Tcl 9.0 and Tk 9.0 with their headers are still in it from the time the bindings were here; nothing uses them); no OpenSSL |
-| `windows` | `another-rtc-build:windows` | `docker/windows.Dockerfile` (Rocky 9, the vault snapshot) | MinGW-w64 (Fedora's packages: gcc, posix threads, winpthreads-static), cmake, ninja, nasm, unzip, xwin 0.10.0 (the MSVC CRT and SDK for `win-webrtc`; and a native `tclsh9.0`, unused since v0.2) |
+| `linux` | `another-rtc-build:linux` | `docker/linux.Dockerfile` (Debian trixie, pinned by digest) | gcc, cmake, ninja, ccache, nasm, python3; no OpenSSL |
+| `windows` | `another-rtc-build:windows` | `docker/windows.Dockerfile` (Rocky 9, the vault snapshot) | MinGW-w64 (Fedora's packages: gcc, posix threads, winpthreads-static), cmake, ninja, nasm, unzip, xwin 0.10.0 (the MSVC CRT and SDK for `win-webrtc`) |
 
 The toolchains are the ones libtacky's own images carry for the same
 sources (the same Debian digest, the same Rocky snapshot and MinGW
@@ -368,8 +348,7 @@ make test-webrtc       # its ctest suite
 make webrtc-verify     # its exports, what it links, its glibc floor
 ```
 
-What it is built from, and why, is libtacky's recipe (its
-`platforms/webrtc.mk`) without the Tcl, now `webrtc.mk` here:
+What it is built from, and why (`webrtc.mk`):
 
 - **libwebrtc**, prebuilt and static, never from source (that is a 30 GB
   depot_tools checkout and hours of compiling): the release assets of
@@ -402,8 +381,8 @@ is -- libtacky's `_build/webrtc/m154.8037.1.1`, copied in or mounted with
 the names `webrtc/CMakeLists.txt` looks for; the links are absolute, `/src/…`
 when made in the container, and followed there. `webrtc` configures
 `webrtc/` with CMake and Ninja into `BUILD_DIR/webrtc` and builds it; the
-library has no soname (a host loads it by path, as libtacky loaded
-`libtacky_webrtc.so`). The image needs nothing more: the clang package
+library has no soname (a host loads it by path). The image needs nothing
+more: the clang package
 brings its own `ld.lld`, and the static unwinder is gcc's `libgcc_eh.a`.
 
 The other platforms carry over as lanes of their own, each with a fetch, a

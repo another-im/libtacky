@@ -529,10 +529,9 @@ snit::type taco_type {
     destructor {
         # Detach native log callbacks before teardown so no queued line
         # dispatches onto a dead thread.
-        foreach src {libdatachannel rtcma rtcmv} {
+        foreach src {libdatachannel rtcma rtcmv webrtc} {
             catch {::tacky::media::native::set-log-level $src none}
         }
-        catch {::tacky::media::webrtc::set-log-level none}
         catch {
             foreach jid [$self account list] {
                 set client $self.client($jid)

@@ -24,16 +24,14 @@ What is counted: the files git tracks, so a count is the same on every clone
 of one commit. Skipped: third_party/ (the libdatachannel submodule), the
 vendored sources (rtc-ma's speexdsp/ and miniaudio.h), and prose and data
 (Markdown, licences, patches, .gitignore). A line is blank, comment or code.
-A file under a tests/ directory is test code. Generated files (none since
-v0.2: the rtc binding's generated C went to libtacky) are counted apart and not as
-code. The counting is this file's own, not cloc's: the build images carry no
+A file under a tests/ directory is test code. Generated files (GENERATED,
+none today) are counted apart and not as code. The counting is this file's own, not cloc's: the build images carry no
 cloc, and a count must not depend on which machine made it.
 
 Coverage: C lines, from COV_DIR/c/<tree>.gcov.txt (gcov's per-file
 summaries, rewritten by tools/gcov-union.py so a source built into two
 objects counts once), aggregated per component over its own sources, as
-tools/coverage-report.py lists them. The Tcl in this repository is tests
-and a generator, so there is no Tcl coverage.
+tools/coverage-report.py lists them.
 """
 import os
 import re
@@ -53,19 +51,17 @@ SKIP_NAME = ('LICENSE', 'COPYING')
 
 
 def syntax(path):
-    """The comment syntax of a file by its name: 'c', 'tcl', 'hash' or None."""
+    """The comment syntax of a file by its name: 'c', 'hash' or None."""
     base = os.path.basename(path)
     if base in SKIP_NAME or path.endswith(SKIP_EXT):
         return None
     if base == 'CMakeLists.txt' or path.endswith(('.cmake', '.cmake.in')):
         return 'hash'
     ext = os.path.splitext(path)[1]
-    if path.endswith('.tcl.in'):
-        return 'tcl'
     if path.endswith('.pc.in'):
         return 'hash'
     return {'.c': 'c', '.h': 'c', '.cc': 'c', '.cpp': 'c', '.hpp': 'c', '.mm': 'c',
-            '.tcl': 'tcl', '.py': 'hash', '.sh': 'hash', '.mk': 'hash',
+            '.py': 'hash', '.sh': 'hash', '.mk': 'hash',
             '.Dockerfile': 'hash', '': 'hash' if base in ('Makefile',) else None}.get(ext)
 
 
@@ -74,8 +70,6 @@ def language(path):
     base = os.path.basename(path)
     if s == 'c':
         return 'C++' if path.endswith(('.cc', '.cpp', '.hpp', '.mm')) else 'C'
-    if s == 'tcl':
-        return 'Tcl'
     if path.endswith('.py'):
         return 'Python'
     if base == 'CMakeLists.txt' or '.cmake' in path:
@@ -113,7 +107,7 @@ def classify(lines, kind):
                     in_block = True
                 continue
             code += 1
-        else:  # tcl, hash: a line is a comment when it starts with #
+        else:  # hash: a line is a comment when it starts with #
             if line.startswith('#'):
                 comment += 1
             else:
@@ -285,7 +279,7 @@ def architecture(root, cells, total_cell, run):
         lines.append('| %s | %s | %s | %s%s | %s | %s |' % (
             name, ', '.join(c['langs']), what, fmt(c['code']), gen, fmt(c['tests']),
             cells.get(name, '--')))
-    split = ' \u00b7 '.join('%s %s' % (l, fmt(by_lang[l])) for l in ('C', 'C++', 'Tcl') if by_lang.get(l))
+    split = ' \u00b7 '.join('%s %s' % (l, fmt(by_lang[l])) for l in ('C', 'C++') if by_lang.get(l))
     lines.append('| **total** (without *everything else*) | %s | | **%s** | **%s** | %s |'
                  % (split, fmt(code), fmt(tests), total_cell))
     lines.append('')
@@ -302,29 +296,16 @@ def fmt(n):
     return '{:,}'.format(n)
 
 
-TCLTEST = re.compile(r'^\s*test\s+\S+', re.M)
-
-
 def count_tests(root):
-    """[(family, files, cases)]: C test programs (one case each, a ctest entry), tcltest cases."""
-    fams = [('C: libanother_rtc (tests/, ctest programs)', r'^tests/.*\.c$', 'c'),
-            ('C: rtc-ma (ctest programs)', r'^rtc-ma/tests/.*\.c$', 'c'),
-            ('C: rtc-mv (ctest programs)', r'^rtc-mv/tests/.*\.c$', 'c'),
+    """[(family, files, cases)]: C test programs, one case each (a ctest entry)."""
+    fams = [('C: libanother_rtc (tests/, ctest programs)', r'^tests/.*\.c$'),
+            ('C: rtc-ma (ctest programs)', r'^rtc-ma/tests/.*\.c$'),
+            ('C: rtc-mv (ctest programs)', r'^rtc-mv/tests/.*\.c$'),
             ]
     rows = []
-    for fam, rule, kind in fams:
-        files = cases = 0
-        for path in tracked_files(root):
-            if not re.search(rule, path):
-                continue
-            files += 1
-            if kind == 'c':
-                cases += 1
-            else:
-                with open(os.path.join(root, path), encoding='utf-8', errors='replace') as f:
-                    n = len(TCLTEST.findall(f.read()))
-                cases += n if n else 1
-        rows.append((fam, files, cases))
+    for fam, rule in fams:
+        files = sum(1 for path in tracked_files(root) if re.search(rule, path))
+        rows.append((fam, files, files))
     return rows
 
 

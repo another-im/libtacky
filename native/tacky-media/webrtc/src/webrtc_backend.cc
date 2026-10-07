@@ -1,9 +1,6 @@
-// another_rtc.h over libwebrtc. This was libtacky's tacky::media backend, a
-// Tcl extension whose Op command took each media.tcl verb; every verb is an
-// another_rtc_* function now, and every event libwebrtc's threads queued to
-// the Tcl thread is an Item on the backend's queue (src/common.c), delivered
-// by another_rtc_poll or the event thread. What ran on the one Tcl thread
-// runs under g_ops.
+// another_rtc.h over libwebrtc. Every event libwebrtc's threads produce is
+// an Item on the backend's queue (src/common.c), delivered by
+// another_rtc_poll or the event thread, and every call runs under g_ops.
 #include "backend.h"
 #include "recv_budget.h"
 #include "test_hooks.h"

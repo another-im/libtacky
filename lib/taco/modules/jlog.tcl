@@ -74,14 +74,15 @@ snit::type jlog_type {
     # to most severe, with "none" last as a silence-everything threshold.
     typevariable LEVELS {verbose debug info warning error fatal none}
 
-    # Each a command prefix taking `level ?callback?`: the another-rtc
-    # backend's three engines share one sink, which its adapter splits by
-    # source (lib/tackymedia/media_native.tcl).
+    # Each a command prefix taking `level ?callback?`: an implementation's
+    # engines share one sink, which the native backends' adapter splits by
+    # source (lib/tackymedia/media_native.tcl): libdatachannel, rtcma and
+    # rtcmv are another-rtc's, webrtc is libanother_rtc_webrtc's.
     typevariable NATIVE {
         libdatachannel {::tacky::media::native::set-log-level libdatachannel}
         rtcma          {::tacky::media::native::set-log-level rtcma}
         rtcmv          {::tacky::media::native::set-log-level rtcmv}
-        webrtc         ::tacky::media::webrtc::set-log-level
+        webrtc         {::tacky::media::native::set-log-level webrtc}
     }
 
     constructor args {

@@ -1,7 +1,6 @@
 /*
  * tackymedia.c - Tcl 9 extension: libtacky's one native media binding, over
- * another-rtc's C ABI (include/another_rtc.h in the another-rtc repository,
- * the submodule native/tacky-media/another-rtc).
+ * the media library's C ABI (native/tacky-media/include/another_rtc.h).
  *
  * The header is the C form of the tacky::media contract
  * (lib/tackymedia/media.tcl), so this file only converts: Tcl values to C
@@ -11,10 +10,13 @@
  * lib/tackymedia/media_native.tcl registers the backend over these commands.
  *
  * Any implementation of the header can sit behind it: the libanother_rtc
- * this extension is linked against (another-rtc's libdatachannel + rtc-ma +
- * rtc-mv), or a library named with `open -lib PATH`, loaded with dlopen and
- * reached through the same table of function pointers (Api below) -- the
- * form libtacky's libwebrtc wrapper is being given, libanother_rtc_webrtc.so.
+ * this extension is linked against (libdatachannel + rtc-ma + rtc-mv), or a
+ * library named with `open -lib PATH`, loaded with dlopen and reached
+ * through the same table of function pointers (Api below) --
+ * libanother_rtc_webrtc.so, the implementation over libwebrtc. Built with
+ * -DTACKYMEDIA_NO_LINKED (a MEDIA_BACKEND=webrtc build, which has no
+ * libanother_rtc) it links none, and every open names its library;
+ * ::tacky::media::rtc::linked says which build this is (1 or 0).
  *
  *   tacky::media::rtc::open -command CMD ?-lib PATH? ?-frame-dir DIR?
  *                           ?-sanitize-sdp BOOL?                    -> handle
@@ -157,11 +159,13 @@ typedef struct {
 #undef X
 } Api;
 
+#ifndef TACKYMEDIA_NO_LINKED
 static const Api linkedApi = {
 #define X(ret, name, params) name,
     ABI_FUNCTIONS(X)
 #undef X
 };
+#endif
 
 /* One open backend. */
 typedef struct {
@@ -589,7 +593,15 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     be = (Backend *) Tcl_Alloc(sizeof *be);
     memset(be, 0, sizeof *be);
     be->interp = interp;
+#ifdef TACKYMEDIA_NO_LINKED
+    if (v[1] == NULL) {
+        Tcl_Free((char *) be);
+        return atcl_error(interp, PKG, TACKYMEDIA_E_LOAD, "LOAD",
+                          "no implementation is linked into this build: name its library with -lib");
+    }
+#else
     be->api = &linkedApi;
+#endif
     if (v[1] != NULL && LoadApi(interp, Tcl_GetString(v[1]), be) != TCL_OK) {
         Tcl_Free((char *) be);
         return TCL_ERROR;
@@ -1318,6 +1330,11 @@ Tackymedia_Init(Tcl_Interp *interp)
         snprintf(name, sizeof name, NS "%s", cmds[i].name);
         Tcl_CreateObjCommand2(interp, name, cmds[i].proc, NULL, NULL);
     }
+#ifdef TACKYMEDIA_NO_LINKED
+    Tcl_SetVar2Ex(interp, NS "linked", NULL, Tcl_NewBooleanObj(0), TCL_GLOBAL_ONLY);
+#else
+    Tcl_SetVar2Ex(interp, NS "linked", NULL, Tcl_NewBooleanObj(1), TCL_GLOBAL_ONLY);
+#endif
     Tcl_CallWhenDeleted(interp, LogInterpDeleted, NULL);
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
 }

@@ -143,20 +143,21 @@ class Coverage(unittest.TestCase):
         crates, _ = stats.rust_rows(self.cov, self.root)
         self.assertIn(('tacky-xmpp', 1, 2), crates)
 
-    def test_another_rtcs_rows_are_named_under_its_checkout_and_grouped(self):
+    def test_tacky_medias_rows_are_named_by_their_place_in_it_grouped_and_counted(self):
         write(self.cov, 'c/media-another_rtc.gcov.txt',
               "File '/src/another-rtc/src/another_rtc.c'\nLines executed:100.00% of 4\n"
               "File '/src/another-rtc/tests/test_another_rtc.c'\nLines executed:90.00% of 10\n")
         write(self.cov, 'c/media-rtcma.gcov.txt',
               "File '/src/another-rtc/rtc-ma/src/engine.c'\nLines executed:50.00% of 2\n")
         rows = stats.c_rows(self.cov)
-        self.assertIn(('media-another_rtc: another-rtc/src/another_rtc.c', 4, 4), rows)
-        self.assertIn(('media-rtcma: another-rtc/rtc-ma/src/engine.c', 1, 2), rows)
+        self.assertIn(('media-another_rtc: native/tacky-media/src/another_rtc.c', 4, 4), rows)
+        self.assertIn(('media-rtcma: native/tacky-media/rtc-ma/src/engine.c', 1, 2), rows)
         self.assertFalse([r for r in rows if 'tests/' in r[0]])
         self.assertEqual(stats.c_group('media-another_rtc', 'src/another_rtc.c'),
                          'another-rtc: libanother_rtc (the C API)')
         per = stats.component_coverage(self.cov, self.root)
-        self.assertEqual(per['**total**']['C'], [20, 40])
+        self.assertEqual(per['`native/tacky-media/rtc-ma`']['C'], [1, 2])
+        self.assertEqual(per['**total**']['C'], [25, 46])
 
     def test_the_coverage_command_writes_report_md(self):
         out = subprocess.run([sys.executable, os.path.join(HERE, 'stats.py'), 'coverage', self.cov, self.root],
@@ -216,7 +217,7 @@ class Components(unittest.TestCase):
         self.assertEqual(stats.component_of('tests/taco/test_tackywire.tcl'), '`lib/tackywire`')
         self.assertEqual(stats.component_of('tests/tcl/test_tackystorage.tcl'), STORE)
         self.assertEqual(stats.component_of('tests/taco/test_lenpipe.tcl'), PKGS)
-        self.assertEqual(stats.component_of('tests/taco/test_media_host.tcl'), '`native/tacky-media`')
+        self.assertEqual(stats.component_of('tests/taco/test_media_host.tcl'), '`lib/tackymedia`')
         self.assertEqual(stats.component_of('tests/run.tcl'), 'everything else')
 
     def test_a_components_own_tests_and_cfg_test_modules_count_as_its_tests(self):

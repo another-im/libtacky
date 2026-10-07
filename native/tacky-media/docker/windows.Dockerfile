@@ -8,15 +8,10 @@
 # (/usr/x86_64-w64-mingw32/sys-root/mingw, the Makefile's WIN_SYSROOT), so
 # a DLL built here and libtacky's archive come out of one compiler.
 #
-#   gcc, cmake, ninja, ccache, nasm   the native half: the host Tcl below
-#                        and the cmake/ninja runs that drive the cross
-#                        compilers; nasm for libvpx's x86 assembly
+#   gcc, cmake, ninja, ccache, nasm   the native half: the cmake/ninja
+#                        runs that drive the cross compilers; nasm for
+#                        libvpx's x86 assembly
 #   mingw64-*            the cross toolchain (CRB)
-#   tclsh9.0             a native Tcl 9 built from its pinned tarball: the
-#                        bindings' test directories' configure wants an
-#                        interpreter, and Tcl's own win/configure for the
-#                        MinGW stub library runs one; /usr/local/bin/tclsh9.0
-#                        is the Makefile's WIN_TCLSH
 #   xwin                 lays the MSVC CRT and Windows SDK down for
 #                        libanother_rtc_webrtc.dll (win-webrtc-fetch), at build
 #                        time and into the build tree: licensed material,
@@ -52,19 +47,6 @@ RUN dnf -y --disablerepo='*' --enablerepo='vault-*' --enablerepo=epel install \
     && dnf clean all \
     && sed -i 's/^enabled=1/enabled=0/' /etc/yum.repos.d/rocky*.repo
 
-# The native Tcl: the Makefile's TCL_VER and TCL_SHA256, the same tarball the
-# MinGW stub library is built from.
-ARG TCL_VERSION=9.0.3
-ARG TCL_SHA256=2537ba0c86112c8c953f7c09d33f134dd45c0fb3a71f2d7f7691fd301d2c33a6
-RUN curl -fsSL -o /tmp/tcl.tar.gz \
-        https://prdownloads.sourceforge.net/tcl/tcl${TCL_VERSION}-src.tar.gz \
-    && printf '%s  %s\n' "${TCL_SHA256}" /tmp/tcl.tar.gz | sha256sum -c - \
-    && tar xzf /tmp/tcl.tar.gz -C /tmp \
-    && cd /tmp/tcl${TCL_VERSION}/unix \
-    && ./configure --prefix=/usr/local --disable-shared \
-    && make -j"$(nproc)" && make install \
-    && rm -rf /tmp/tcl.tar.gz /tmp/tcl${TCL_VERSION}
-
 ARG XWIN_VERSION=0.10.0
 ARG XWIN_SHA256=d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88
 RUN curl -fsSL -o /tmp/xwin.tar.gz \
@@ -76,7 +58,6 @@ RUN curl -fsSL -o /tmp/xwin.tar.gz \
     && xwin --version
 
 # The ccache shims first (they cover x86_64-w64-mingw32-gcc/g++ too), then
-# the host tclsh9.0.
+# xwin.
 ENV PATH=/usr/lib64/ccache:/usr/local/bin:$PATH
-ENV ANOTHER_IM_TCLSH9=/usr/local/bin/tclsh9.0
 WORKDIR /src

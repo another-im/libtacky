@@ -1,8 +1,8 @@
 /* test_hooks.h -- what libanother_rtc_webrtc.so exports beside another_rtc.h,
- * for tests only: the hooks libtacky's Tcl tests drove the wrapper's Op with
- * (test-drive, test-recv-cap, test-camera, test-streams; test-stats is
- * another_rtc_pc_stats's RTP counters now). Not part of the ABI: no host
- * calls them, and they may change with the library. */
+ * for tests only (tests/test_contract.c's `hooks`): playing the peer, the
+ * data channels' receive cap, the shared camera's state, a pc's frame
+ * counts. Not part of the ABI: no host calls them, and they may change with
+ * the library. */
 
 #ifndef ANOTHER_RTC_WEBRTC_TEST_HOOKS_H
 #define ANOTHER_RTC_WEBRTC_TEST_HOOKS_H

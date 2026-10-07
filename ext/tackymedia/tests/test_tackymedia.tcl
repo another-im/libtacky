@@ -116,13 +116,13 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.1 name another-rtc peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.2 name another-rtc peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: another-rtc's} -setup {
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
-} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0}
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1}
 
 test tackymedia-sanitize-sdp {-sanitize-sdp 1: the implementation strips, so the caller need not} -setup {
     set h [rtc open -command ev -sanitize-sdp 1]

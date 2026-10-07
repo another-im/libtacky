@@ -71,6 +71,3 @@ _rtcma_add_test(test_audible_loopback     AUDIBLE TIMEOUT 30)
 _rtcma_add_test(test_audible_mic_loopback AUDIBLE TIMEOUT 30)
 _rtcma_add_test(test_device_reopen        AUDIBLE TIMEOUT 15)
 _rtcma_add_test(test_destroy_device_race  AUDIBLE TIMEOUT 30)
-
-# The Tcl binding's suites (test_tcl_device_id, test_tcl_binding over
-# rtcma_testnull) run in libtacky, ext/another_rtc/audio, since v0.2.

@@ -343,7 +343,7 @@ test jlog-set_native_level-none-turns-off {none reads back as off} \
     } -result none
 
 test jlog-set_native_level-stops-jlog-refiltering {the library's own filter is the only one} \
-    -constraints anotherRtc {*}$native -body {
+    -constraints nativeMedia {*}$native -body {
         package require tackymedia::native
         jprobe set_native_level -source rtcma -level debug
         jprobe getLevel ::rtcma

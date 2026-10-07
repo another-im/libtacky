@@ -91,13 +91,14 @@ test calls-status-is-the-media-layers {calls status reports what calls run on: t
     {*}$calls_env -body {
         set st [c.calls status]
         set open [::tacky::media backend]
-        # The open backend is whichever the fixture opened (another-rtc when its
-        # binding or the mock is there, else remote): what matters is that
-        # status names it open.
+        # The open backend is whichever the fixture opened (another-rtc when
+        # it is linked into the binding or the mock is there, webrtc on a
+        # webrtc build, else remote): what matters is that status names it
+        # open.
         list [lsort [dict keys $st]] \
             [expr {[dict get $st media] eq [::tacky::media status]}] \
             [expr {[dict get $st backends] eq [::tacky::media backends]}] \
-            [expr {$open in {another-rtc remote}}] [dict get $st backends $open]
+            [expr {$open in {another-rtc webrtc remote}}] [dict get $st backends $open]
     } -result {{backends media} 1 1 1 open}
 
 # -- Outbound JMI --

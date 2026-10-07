@@ -55,12 +55,11 @@ namespace eval ::test::groupcall_int {
     # -- Audio stubs (as test_calls.tcl) ------------------------------------
 
     # another-rtc: the binding's audio calls become no-ops, so libanother_rtc
-    # opens no device; the pc, DTLS and ICE stay real. A no-op on webrtc,
-    # which has no such commands and runs on its dummy audio device instead
-    # (server_tacky).
+    # opens no device; the pc, DTLS and ICE stay real. Not on webrtc, which
+    # runs on its dummy audio device instead (server_tacky).
     proc muteAudio {} {
         variable _audioMuted
-        if {$_audioMuted} return
+        if {$_audioMuted || [server_media_backend] ne "another-rtc"} return
         foreach cmd {attach-audio set-audio-device set-audio-volume} {
             set cmd ::tacky::media::rtc::$cmd
             if {[info commands $cmd] eq ""} continue
@@ -301,8 +300,8 @@ namespace eval ::test::groupcall_int {
         # On another-rtc, loopback candidates only, as test_jinglefile_rtc.tcl
         # does: this host's IPv6 host candidates make libjuice fail a leg
         # now and then ("media path failed (ICE/DTLS)"), which is not what
-        # these test. webrtc gathers its own and needs no such hint, and
-        # a webrtc build does not load the adapter at all, so
+        # these test. webrtc ignores the hint (libwebrtc has no bind
+        # address), and a build with neither backend has no adapter, so
         # the hint is set only where its namespace is.
         if {[namespace exists ::tacky::media::native]} {
             set ::tacky::media::native::BindAddress 127.0.0.1

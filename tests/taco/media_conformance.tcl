@@ -38,7 +38,7 @@ namespace eval mediaconform {
     variable CAPABILITIES {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
-        audioCalls videoCalls iceRestart preview
+        audioCalls videoCalls iceRestart preview dataBackpressure
     }
     variable PC_STATES {new connecting connected disconnected failed closed}
     variable OFFER_SDP "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\n"

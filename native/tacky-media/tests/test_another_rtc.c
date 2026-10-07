@@ -667,7 +667,7 @@ static void t_call(void)
     CHECK(find(&A, "call", ANOTHER_RTC_EV_GATHERING_STATE, from));
     EQ(count(&B, "call", ANOTHER_RTC_EV_TRACK, from), 2);
     rec *bt = find(&B, "call", ANOTHER_RTC_EV_TRACK, from);
-    /* pre-added: before B's answer in B's events, as media_another_rtc.tcl's emit was */
+    /* pre-added: the remote offer's tracks, before B's answer in B's events */
     CHECK(bt < answer);
     char b_audio[64] = "", b_video[64] = "";
     for (int i = from; i < g_nrec; i++) {

@@ -2,8 +2,8 @@
 # dependencies cross-built, then the Makefile's win-lib merges them.
 #
 #   make docker-windows                           from the host: this file and
-#                                                 webrtc.mk's win-dll in
-#                                                 docker/windows.Dockerfile
+#                                                 native/tacky-media's win-webrtc
+#                                                 in docker/windows.Dockerfile
 #   make -f platforms/windows.mk windows-deps     every archive libtacky-win.a will merge
 #   make -f platforms/windows.mk verify-windows   that each one is PE/COFF x86-64, with sizes
 #   make -f platforms/windows.mk libtacky-win     those, then win-lib -> dist/libtacky-win.a
@@ -21,12 +21,12 @@
 # anotherim-desktop/cmake).
 #
 # Webrtc-only since 2026-10-05 (the user: "when the webrtc is available
-# (android, ios, windows etc) we use webrtc"): media on Windows is the
-# libtacky_webrtc DLL, webrtc.mk's `win-dll` (clang-cl over the MSVC CRT),
-# loaded beside the executable under the `webrtc` backend. The static
+# (android, ios, windows etc) we use webrtc"): media on Windows is
+# libanother_rtc_webrtc.dll, native/tacky-media's `win-webrtc` (clang-cl over
+# the MSVC CRT), beside the executable under the `webrtc` backend. The static
 # libdatachannel and the opus/libvpx sources this file built for the
 # archive's rtc, rtcma and rtcmv bindings went with that stack to the
-# another-rtc repository, and the archive carries no a/v (the Makefile's win-lib
+# native/tacky-media, and the archive carries no a/v (the Makefile's win-lib
 # compiles the shim with -DTACKY_WITHOUT_AV).
 #
 # WHY A FILE OF ITS OWN, rather than targets in build.mk -- the reason
@@ -50,7 +50,7 @@
 # takes android.mk's, compiles the Tcl extensions against the MinGW Tcl
 # tcl.mk builds, and merges the lot into
 # another-tacky/dist/libtacky-win.a. Nothing in this file runs libtacky's
-# make. The webrtc media backend DLL is webrtc.mk's `win-dll`, a different
+# make. The webrtc media DLL is native/tacky-media's `win-webrtc`, a different
 # toolchain altogether (clang-cl over the MSVC CRT), and is not merged either.
 #
 # The Rust FFI archive is tacky-core's: the keyring and the session (its

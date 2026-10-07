@@ -292,13 +292,12 @@ endif
 # ---- the another-rtc backend's C (MEDIA_BACKEND=another-rtc) ------------
 #
 # The in-process media stack's own C -- rtc-ma (audio), rtc-mv (video) and
-# libanother_rtc -- was counted here (coverage-media) until it moved to the
-# another-rtc repository on 2026-10-05. another-rtc's own make counts it now
-# (`make coverage COV_DIR=<dir>`, its three steps callable apart):
-# coverage-build makes the instrumented trees under COV_DIR/media,
-# coverage-run runs its ctest suites there, coverage-report writes
+# libanother_rtc -- is counted by native/tacky-media's own make (`make
+# coverage COV_DIR=<dir>`, its three steps callable apart): coverage-build
+# makes the instrumented trees under COV_DIR/media, coverage-run runs its
+# ctest suites there, coverage-report writes
 # COV_DIR/c/{rtcma,rtcmv,another_rtc}.gcov.txt, the rows tools/stats.py reads
-# as another-rtc's. The binding over its header is ours (ext/tackymedia), so
+# as native/tacky-media's parts. For the binding over its header (ext/tackymedia)
 # between its build and run this file compiles the binding again,
 # instrumented, against the instrumented libanother_rtc, into
 # COV_DIR/ext/tackymedia (where the Tcl suites load it from, through
@@ -307,9 +306,7 @@ endif
 # runs the three around its own: the build after coverage-all-build (which
 # empties COV_DIR/ext and COV_DIR/c), the report before stats.py's, so
 # REPORT.md carries the C media rows and the binding's. A webrtc build has
-# none to count (the libwebrtc wrapper is C++ outside this coverage, as
-# before). Until 2026-10-07 the rows of ours were the three bindings over the
-# engines, ext/another_rtc, c/another_rtc-tcl.gcov.txt.
+# none to count (libanother_rtc_webrtc is C++ outside this coverage).
 ANOTHER_RTC_COV_MAKE = $(ANOTHER_RTC_MAKE) COV_DIR=$(COV_DIR)
 COV_TACKYMEDIA       := $(COV_DIR)/ext/tackymedia
 

@@ -1,9 +1,7 @@
 # webrtc.mk -- the second implementation of include/another_rtc.h:
 # libanother_rtc_webrtc.so, the C++ under webrtc/ over a pinned prebuilt
 # libwebrtc, exporting the same another_rtc_* symbols as libanother_rtc.
-# Included by the Makefile (its BUILD_DIR, JOBS, OFFLINE and `fetch` apply);
-# the recipe is libtacky's platforms/webrtc.mk, where the wrapper was a Tcl
-# extension until 2026-10-07, with the Tcl taken out.
+# Included by the Makefile (its BUILD_DIR, JOBS, OFFLINE and `fetch` apply).
 #
 # Opt-in: nothing in `lib`, `test` or `coverage` reaches it, because the
 # first `make webrtc` downloads 1.4 GB (the prebuilt, Chromium's clang, the

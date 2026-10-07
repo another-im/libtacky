@@ -528,8 +528,9 @@ static void t_preview(void)
 
 static void t_ice(void)
 {
-    /* As libtacky's extdisco builds them (webrtc/tests/ice_servers.tcl):
-     * each alone, then all on one pc. */
+    /* As a host builds them from XEP-0215 external services (TURN
+     * credentials percent-encoded, IPv6 in brackets): each alone, then all
+     * on one pc. */
     static const char *const urls[] = {
         "stun:192.0.2.1:3478",
         "turn:1789622312%3Aabc:c2VjcmV0%2B%2F%3D@192.0.2.1:3478?transport=udp",

@@ -9,10 +9,8 @@
 #   make webrtc      libanother_rtc_webrtc.so, another_rtc.h over a prebuilt
 #                    libwebrtc (webrtc.mk; opt-in: it fetches 1.4 GB)
 #
-# Nothing here is Tcl (since v0.2; the user: "make another-rtc pure C, while
-# move tcl part to libtacky repo"): libtacky binds another_rtc.h once, as its
-# ext/tackymedia, against what this Makefile's `install` stages
-# (MEDIA_BACKEND=another-rtc), and loads either implementation by path.
+# A host binds another_rtc.h once, against what `install` stages, and loads
+# either implementation by path.
 # win-lib cross-builds libanother_rtc as a Windows x64 DLL (MinGW-w64).
 #
 #   make help        the goals, the variables and where each goal runs
@@ -130,7 +128,7 @@ LIBDC_PATCHES := $(sort $(wildcard $(ANOTHER_RTC_DIR)/patches/libdatachannel-*.p
 
 # ---- the build tree ------------------------------------------------------
 # The engines' cmake trees, configured once each, and what comes out of
-# them: the archives libanother_rtc (and libtacky's bindings) link.
+# them: the archives libanother_rtc links.
 RTCMA_TREE    := $(BUILD_DIR)/rtcma
 RTCMV_TREE    := $(BUILD_DIR)/rtcmv
 RTCMA_LIB     := $(RTCMA_TREE)/librtcma.a
@@ -183,8 +181,7 @@ TEST_LDPATH    = LD_LIBRARY_PATH=$(RTC_PREFIX)/lib$(if $(LD_LIBRARY_PATH),:$(LD_
 docs:
 	$(PYTHON3) $(ANOTHER_RTC_DIR)/tools/stats.py --readme $(if $(COV),--cov $(COV)) $(if $(DOCS_CHECK),--check) $(ANOTHER_RTC_DIR)
 help:
-	@echo "another-rtc -- a WebRTC media stack as a C library (libanother_rtc, another_rtc.h);"
-	@echo "               libtacky's Tcl 9 binding over the header is its ext/tackymedia"
+	@echo "another-rtc -- a WebRTC media stack as a C library (libanother_rtc, another_rtc.h)"
 	@echo
 	@echo "where the goals run:"
 	@echo "  Linux host   every goal but help in this repository's build image another-rtc-build:linux"
@@ -316,7 +313,7 @@ engines: $(RTCMA_LIB) $(RTCMV_LIB)
 
 # One configure per tree. RTCMA_TEST_NULL_BACKEND builds rtcma_testnull,
 # rtc-ma on miniaudio's null backend, beside the engine: the headless tests,
-# libanother_rtc's suite and libtacky's audio binding suite link it, nothing
+# libanother_rtc's suite and a host's own suites link it, nothing
 # shipped does.
 $(RTCMA_STAMP): $(RTCMA_SRC)/CMakeLists.txt $(RTCMA_SRCS) $(OPUS_SRC)/CMakeLists.txt $(LIBDC_CONFIG)
 	$(CMAKE_ENV) $(CMAKE) -S $(RTCMA_SRC) -B $(RTCMA_TREE) -G Ninja \
@@ -347,7 +344,7 @@ $(RTCMV_LIB): $(RTCMV_STAMP)
 # ---- libdatachannel ------------------------------------------------------
 ##
 ## libdatachannel: the shared library, installed to BUILD_DIR/prefix (its
-##   .so goes beside libanother_rtc.so, and beside libtacky's rtc binding)
+##   .so goes beside libanother_rtc.so)
 libdatachannel: $(LIBDC_CONFIG)
 
 $(LIBDC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
@@ -384,7 +381,7 @@ $(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
 # The CMake project at the top of this repository (CMakeLists.txt) builds
 # include/another_rtc.h's library from src/another_rtc.c, src/common.c and
 # the engines' archives (the trees above, with the Opus and libvpx they
-# bundled). No Tcl anywhere in it.
+# bundled).
 #   $(call another_rtc_configure,TREE,RTCMA_TREE,RTCMV_TREE,EXTRA_CMAKE_ARGS)
 define another_rtc_configure
 	$(CMAKE_ENV) $(CMAKE) -S $(ANOTHER_RTC_DIR) -B $(1) -G Ninja \
@@ -513,9 +510,7 @@ coverage-report:
 # (docker/windows.Dockerfile, another-rtc-build:windows: Fedora's mingw64
 # toolchain on Rocky, nasm): `make win-lib` from a Linux host, which
 # docker/run.sh windows runs as docker/in-image.sh win-lib with every tree
-# under _build/windows. Until v0.2 this slice built the three Tcl bindings
-# as DLLs (win-tcl-ext); they are libtacky's now, and its Windows archive is
-# webrtc-only, so what is left is the C library:
+# under _build/windows:
 #
 #   win-libressl        LibreSSL, static, into WIN_BUILD_DIR/prefix
 #   win-libdatachannel  the patched libdatachannel, a DLL over that LibreSSL,

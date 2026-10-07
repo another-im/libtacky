@@ -4,9 +4,8 @@
 # (LibreSSL, from a pinned tarball), the sqlite3 Tcl package (SQLCipher, from
 # a pinned tarball, over LibreSSL), libomemo-c and tacky-omemo, the Rust
 # FFI archive (the keyring and session crates), the one native media backend
-# MEDIA_BACKEND names (webrtc: platforms/webrtc.mk's library; another-rtc: the
-# another-rtc repository's libanother_rtc under the binding ext/tackymedia),
-# and the shared Tcl 9
+# MEDIA_BACKEND names (native/tacky-media's libanother_rtc_webrtc or
+# libanother_rtc, under the one binding ext/tackymedia), and the shared Tcl 9
 # extensions in _build/ext/ that the test suites load into the machine's own
 # tclsh. Plus those suites.
 #
@@ -28,8 +27,8 @@
 #
 # One crypto library for the whole tree: LibreSSL, built here for every build
 # alike, since no distribution we build on packages it. tacky-omemo uses it
-# directly, another-rtc's libdatachannel is built against it for DTLS-SRTP
-# (ANOTHER_RTC_MAKE hands it the prefix), the sqlite3
+# directly, native/tacky-media's libdatachannel is built against it for
+# DTLS-SRTP (ANOTHER_RTC_MAKE hands it the prefix), the sqlite3
 # package's SQLCipher runs on it (ext/sqlite3/sqlcipher_libressl.c), and the
 # XMPP stream's TLS is rustls inside
 # tacky-xmpp. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
@@ -38,38 +37,27 @@
 # Nothing here needs mbedtls.
 
 TACKY_DIR     ?= .
-# The media library: native/tacky-media/, a directory of this repository since
-# 2026-09-29 (it was a repository then named another-rtc, not today's
-# another-rtc below). What is left of it is the libwebrtc
-# wrapper (webrtc/, which platforms/webrtc.mk builds, with its own frame
-# stream writer in webrtc/framestream/: a webrtc build needs nothing of
-# another-rtc). The
-# in-process stack -- the libdatachannel binding, rtc-ma, rtc-mv's codec and
-# camera halves, the pinned libdatachannel, Opus and libvpx -- is the
-# another-rtc repository since 2026-10-05 (the user's ruling: the stack
-# separated into a repository of its own, webrtc or another-rtc selectable per
-# build, not both).
-MEDIA_DIR     := $(TACKY_DIR)/native/tacky-media
 
 # MEDIA_BACKEND: the one native media backend this build carries, never two
 # (lib/taco/modules/media.tcl: one per build, no fallback between them):
 #
-#   webrtc   libwebrtc: the library libtacky_webrtc.so beside the archive,
-#            loaded rather than linked (platforms/webrtc.mk builds it; `make
-#            webrtc`). The default, and what every build that bundles
-#            libwebrtc uses: Android, iOS and Windows are webrtc-only
-#            (platforms/*.mk), the desktop packages ship the library.
-#   another-rtc  the another-rtc repository's in-process stack, for a build without
+#   webrtc   libwebrtc: native/tacky-media's libanother_rtc_webrtc.so (its
+#            webrtc.mk: another_rtc.h over a pinned prebuilt libwebrtc) in
+#            dist/ beside the archive, loaded by path rather than linked
+#            (`make webrtc`), under the binding ext/tackymedia built with no
+#            implementation linked in, which libtacky.a merges. The default,
+#            and what every build that bundles libwebrtc uses: Android, iOS
+#            and Windows are webrtc-only (platforms/*.mk), the desktop
+#            packages ship the library.
+#   another-rtc  native/tacky-media's in-process stack, for a build without
 #            libwebrtc (optional): its `make install` puts libanother_rtc
 #            (another_rtc.h's library, over libdatachannel, rtc-ma and rtc-mv)
 #            and the libdatachannel it links into ANOTHER_RTC_BUILD/stage,
 #            built against this tree's LibreSSL (ANOTHER_RTC_MAKE below), and
-#            the one binding of that header, ext/tackymedia (the package
-#            tackymedia::rtc), is linked against it into EXT_DIR/tackymedia
-#            with both libraries beside it; its `make test` runs behind
-#            test-media. Not merged into libtacky.a: the archive is built
-#            with -DTACKY_WITHOUT_AV whichever backend is named, and a
-#            bundled host on another-rtc loads the shared extension.
+#            the binding is linked against it into EXT_DIR/tackymedia with
+#            both libraries beside it; its `make test` runs behind
+#            test-media. Not merged into libtacky.a: a bundled host on
+#            another-rtc loads the shared extension.
 #   none     neither: calls run on the host's or the page's stack (the host
 #            and remote backends), or nowhere.
 #
@@ -84,10 +72,10 @@ MEDIA_BACKEND ?= webrtc
 ifneq ($(origin MEDIA_BACKENDS),undefined)
 MEDIA_BACKENDS_LIST := $(sort $(subst $(comma), ,$(MEDIA_BACKENDS)))
 ifneq ($(words $(MEDIA_BACKENDS_LIST)),1)
-$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) names $(words $(MEDIA_BACKENDS_LIST)) backends: a build carries one native media backend since 2026-10-05, never both -- say MEDIA_BACKEND=webrtc, another-rtc or none (MEDIA_BACKENDS is gone; the in-process stack is the another-rtc repository))
+$(error MEDIA_BACKENDS=$(MEDIA_BACKENDS) names $(words $(MEDIA_BACKENDS_LIST)) backends: a build carries one native media backend since 2026-10-05, never both -- say MEDIA_BACKEND=webrtc, another-rtc or none (MEDIA_BACKENDS is gone))
 endif
 ifeq ($(MEDIA_BACKENDS_LIST),datachannel)
-$(warning MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=another-rtc since 2026-10-05 (the stack moved to the another-rtc repository); read so for this release)
+$(warning MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=another-rtc since 2026-10-05; read so for this release)
 override MEDIA_BACKEND := another-rtc
 else ifeq ($(MEDIA_BACKENDS_LIST),webrtc)
 $(warning MEDIA_BACKENDS=webrtc is MEDIA_BACKEND=webrtc since 2026-10-05; read so for this release)
@@ -99,7 +87,7 @@ endif
 MEDIA_BACKEND_OLD := fartc datachannel
 ifeq ($(words $(MEDIA_BACKEND)),1)
 ifneq ($(filter $(MEDIA_BACKEND_OLD),$(MEDIA_BACKEND)),)
-$(warning MEDIA_BACKEND=$(MEDIA_BACKEND) is MEDIA_BACKEND=another-rtc (the in-process stack is the another-rtc repository); read so for this release)
+$(warning MEDIA_BACKEND=$(MEDIA_BACKEND) is MEDIA_BACKEND=another-rtc; read so for this release)
 override MEDIA_BACKEND := another-rtc
 endif
 endif
@@ -112,36 +100,28 @@ endif
 MEDIA_ANOTHER_RTC := $(filter another-rtc,$(MEDIA_BACKEND))
 MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 
-# another-rtc, when MEDIA_BACKEND=another-rtc: the submodule another-rtc/ (the another-rtc
-# repository, https://dev.another.im/another-im/another-rtc.git), which no clone
-# checks out by default -- .gitmodules marks it `update = none`, so a webrtc
-# build, the default, never fetches it or the libdatachannel submodule inside
-# it. An another-rtc build checks it out once:
-#
-#     git submodule update --init --checkout --recursive native/tacky-media/another-rtc
-#
-# ANOTHER_RTC_DIR names another checkout instead (the workspace's ../another-rtc, a
-# branch of it). The build image mounts only this checkout (docker/run.sh),
-# so one outside it is made visible with a bind mount and named by its path
-# inside; ../another-rtc beside the checkout is /another-rtc there:
-#
-#     LIBTACKY_RUN_ARGS="-v $PWD/../another-rtc:/another-rtc" \
-#         docker/run.sh docker/in-image.sh all test MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR=/another-rtc
-#
-# (a `make ... MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR=/another-rtc` from the host
-# delegates the same way: LIBTACKY_RUN_ARGS reaches docker/run.sh, the
-# variables the make inside).
-ANOTHER_RTC_DIR   ?= $(TACKY_DIR)/native/tacky-media/another-rtc
-override ANOTHER_RTC_DIR := $(abspath $(ANOTHER_RTC_DIR))
-# Its build tree and its downloads (Opus and libvpx, fetched by checksum):
-# another-rtc's own objects (libdatachannel, the codecs, the engines and
-# libanother_rtc) under this tree's build root, as every other dependency's are, so a
+# The media library: native/tacky-media, both implementations of its one
+# header include/another_rtc.h with their own Makefile, which this file
+# calls (ANOTHER_RTC_MAKE below; its README says what each goal does).
+# libanother_rtc's libdatachannel is the submodule
+# native/tacky-media/third_party/libdatachannel, with submodules of its own:
+# an another-rtc build checks it out (another-rtc-checkout), a webrtc one
+# needs none of it for `media`.
+ANOTHER_RTC_DIR   := $(abspath $(TACKY_DIR)/native/tacky-media)
+# (under TACKY_DIR, as git names it)
+ANOTHER_RTC_LIBDC := native/tacky-media/third_party/libdatachannel
+# Its build tree and its downloads (Opus and libvpx, fetched by checksum)
+# under this tree's build root, as every other dependency's are, so a
 # container run never meets a host one (docker/in-image.sh moves the tree
-# under _build/linux; the tarballs stay shared).
+# under _build/linux; the tarballs stay shared). The libwebrtc prebuilt and
+# its toolchain, 1.4 GB, go to WEBRTC_DIR/<release>, shared by the build
+# trees of every image as the tarballs are.
 ANOTHER_RTC_BUILD ?= $(TACKY_DIR)/_build/another-rtc
 override ANOTHER_RTC_BUILD := $(abspath $(ANOTHER_RTC_BUILD))
 ANOTHER_RTC_DL    ?= $(TACKY_DIR)/_build/dl
 override ANOTHER_RTC_DL := $(abspath $(ANOTHER_RTC_DL))
+WEBRTC_DIR        ?= $(TACKY_DIR)/_build/webrtc
+override WEBRTC_DIR := $(abspath $(WEBRTC_DIR))
 
 # The Cargo workspace is this repository's root (Cargo.toml here, the three
 # crates as submodules). Every cargo call names its manifest; the target tree
@@ -174,9 +154,10 @@ LIBOMEMO_DIR  := $(OMEMO_DIR)/third_party/libomemo-c
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our LibreSSL provider (LOCALSTORE.md §2);
-#   ext/tackymedia    tackymedia::rtc, the binding of another-rtc's C ABI
-#                     (another_rtc.h), and tackymedia::view, the Tk viewer of
-#                     a frame stream: MEDIA_BACKEND=another-rtc's (`another-rtc`);
+#   ext/tackymedia    tackymedia::rtc, the binding of native/tacky-media's C
+#                     ABI (another_rtc.h), for either backend (`media`), and
+#                     tackymedia::view, the Tk viewer of a frame stream
+#                     (another-rtc's);
 #   native/tacky-omemo/tcl   tackyomemo, the binding beside the C library it binds;
 #   ext/tclcrypto/ ext/tclemnotify/
 #                     general-purpose extensions, each a directory with its own
@@ -369,20 +350,22 @@ $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a &: $(OMEM
 	$(NINJA) -C $(OMEMO_BUILD) -j $(JOBS)
 	touch $(OMEMO_BUILD)/libtacky-omemo.a $(OMEMO_BUILD)/libprotobuf-c-runtime.a
 
-## media: the one media backend MEDIA_BACKEND names -- webrtc: its library,
-##   dist/libtacky_webrtc.so (`webrtc` below); another-rtc: libanother_rtc and
-##   the binding over its header, ext/tackymedia, into _build/ext/tackymedia;
-##   none: nothing. Never both, and nothing of the other one is fetched or
-##   built.
-.PHONY: media another-rtc another-rtc-checkout another-rtc-testnull
+## media: the one media backend MEDIA_BACKEND names, under the one binding
+##   ext/tackymedia in _build/ext/tackymedia -- webrtc: libanother_rtc_webrtc.so
+##   into dist/ (`webrtc` below); another-rtc: libanother_rtc beside the
+##   binding (`another-rtc`); none: nothing. Never both, and nothing of the
+##   other one is fetched or built.
+.PHONY: media another-rtc another-rtc-checkout another-rtc-testnull webrtc
 media: $(if $(MEDIA_ANOTHER_RTC),another-rtc) $(if $(MEDIA_WEBRTC),webrtc)
 
-# another-rtc's make with what its interface takes (another-rtc's README): its
-# build tree and downloads, the LibreSSL prefix it builds libdatachannel's
-# DTLS against, and the parallelism. No Tcl: since its v0.2 another-rtc is C
-# alone, and the Tcl binding is ext/tackymedia here (below).
+# native/tacky-media's make with what its interface takes (its README,
+# "From libtacky"): its build tree and downloads, the LibreSSL prefix it
+# builds libdatachannel's DTLS against, where the libwebrtc prebuilt is
+# (WEBRTC_RELEASE is its own, read in that make), and the parallelism. A
+# sub-make, so it builds here and never starts a container of its own.
 ANOTHER_RTC_MAKE = $(MAKE) -C $(ANOTHER_RTC_DIR) BUILD_DIR=$(ANOTHER_RTC_BUILD) \
-    DL_DIR=$(ANOTHER_RTC_DL) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) JOBS=$(JOBS)
+    DL_DIR=$(ANOTHER_RTC_DL) LIBRESSL_PREFIX=$(LIBRESSL_PREFIX) JOBS=$(JOBS) \
+    'WEBRTC_PREBUILT=$(WEBRTC_DIR)/$$(WEBRTC_RELEASE)'
 # What its `install` leaves (lib/libanother_rtc.so*, lib/libdatachannel.so*,
 # include/another_rtc.h), and its engine trees, whose rtc-mv archive carries
 # the frame stream's reader the Tk viewer links and whose rtc-ma tree the
@@ -400,24 +383,28 @@ TK9_INCLUDE   ?= $(if $(ANOTHER_IM_TK9_INCLUDE),$(ANOTHER_IM_TK9_INCLUDE),/usr/i
 TK9_STUB      ?= $(if $(ANOTHER_IM_TK9_STUB),$(ANOTHER_IM_TK9_STUB),/usr/lib/x86_64-linux-gnu/libtkstub9.0.a)
 TACKYMEDIA_VIEW := $(if $(wildcard $(TK9_INCLUDE)/tk.h),$(TACKYMEDIA_DIR)/tackymedia_view.so)
 
-# The checkout is there, or the build stops with the command that makes it.
+# libdatachannel and its own submodules are there, checked out here when
+# they are not (git, where the checkout's history is reachable: not in the
+# container, which mounts the worktree alone), or the build stops with the
+# command that does it.
 another-rtc-checkout:
-	@test -f $(ANOTHER_RTC_DIR)/Makefile || { \
-	   echo "deps.mk: another-rtc is not checked out at $(ANOTHER_RTC_DIR) (MEDIA_BACKEND=another-rtc):"; \
-	   echo "    git submodule update --init --checkout --recursive native/tacky-media/another-rtc"; \
-	   echo "  or ANOTHER_RTC_DIR=<a checkout of it> (deps.mk, MEDIA_BACKEND)"; exit 1; }
+	@test -f $(TACKY_DIR)/$(ANOTHER_RTC_LIBDC)/deps/libjuice/CMakeLists.txt \
+	 || git -C $(TACKY_DIR) submodule update --init --recursive $(ANOTHER_RTC_LIBDC) \
+	 || { echo "deps.mk: $(ANOTHER_RTC_LIBDC) is not checked out (libanother_rtc's libdatachannel); on the host:"; \
+	      echo "    git submodule update --init --recursive $(ANOTHER_RTC_LIBDC)"; exit 1; }
 
 ## another-rtc: the binding tackymedia::rtc (ext/tackymedia/tackymedia.c)
 ##   into _build/ext/tackymedia (MEDIA_BACKEND=another-rtc's `media`):
-##   another-rtc's `install` first, through its own make, from the submodule
-##   or ANOTHER_RTC_DIR, against the tree's LibreSSL (its make decides what of
-##   that is up to date); the binding is linked against the libanother_rtc it
-##   staged, which lands beside it with its libdatachannel (RUNPATH $ORIGIN,
-##   so the directory moves as a unit). tackymedia::view, the Tk viewer of a
-##   frame stream, where Tk's headers are.
+##   native/tacky-media's `install` first, through its own make, against the
+##   tree's LibreSSL (its make decides what of that is up to date); the
+##   binding is linked against the libanother_rtc it staged, which lands
+##   beside it with its libdatachannel (RUNPATH $ORIGIN, so the directory
+##   moves as a unit). tackymedia::view, the Tk viewer of a frame stream,
+##   where Tk's headers are. The directory is made afresh: a webrtc build's
+##   binding is another file of the same name.
 another-rtc: another-rtc-checkout $(LIBRESSL_LIB)
 	$(ANOTHER_RTC_MAKE) install PREFIX=$(ANOTHER_RTC_STAGE)
-	mkdir -p $(TACKYMEDIA_DIR)
+	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
 	cp -a $(ANOTHER_RTC_STAGE)/lib/libanother_rtc.so* $(ANOTHER_RTC_STAGE)/lib/libdatachannel.so* $(TACKYMEDIA_DIR)/
 	$(CC) $(TCLEXT_CFLAGS) -shared -I$(ANOTHER_RTC_STAGE)/include -o $(TACKYMEDIA_DIR)/tackymedia.so \
 	    $(TACKYMEDIA_SRC)/tackymedia.c -L$(ANOTHER_RTC_STAGE)/lib -lanother_rtc -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
@@ -437,34 +424,52 @@ define tackymedia_pkgindex
 	    '}' > $(1)/pkgIndex.tcl
 endef
 
-# The suites' implementation of another_rtc.h: libanother_rtc's source again,
-# linked with rtc-ma's null backend (librtcma_testnull.a, which the shipped
-# library never carries) so audio opens and plays with no sound card, as
-# another-rtc's own test_another_rtc does. The binding loads it by path
-# (`open -lib`), which is what makes it the suite of that path too.
-# -Bsymbolic: its calls of its own another_rtc_* functions stay inside it
-# rather than binding to the libanother_rtc the binding loaded first.
+# The suites' implementation of another_rtc.h: libanother_rtc's source again
+# (src/another_rtc.c with src/common.c, the part of the header both
+# implementations share), linked with rtc-ma's null backend
+# (librtcma_testnull.a, which the shipped library never carries) so audio
+# opens and plays with no sound card, as native/tacky-media's own
+# test_another_rtc does. The binding loads it by path (`open -lib`), which
+# is what makes it the suite of that path too. -Bsymbolic: its calls of its
+# own another_rtc_* functions stay inside it rather than binding to the
+# libanother_rtc the binding loaded first.
 ANOTHER_RTC_TESTNULL := $(ANOTHER_RTC_BUILD)/testnull/libanother_rtc_testnull.so
 another-rtc-testnull: another-rtc
 	mkdir -p $(dir $(ANOTHER_RTC_TESTNULL))
 	$(CC) -std=gnu11 -O2 -fPIC -fvisibility=hidden -shared -DANOTHER_RTC_BUILDING \
-	    -I$(ANOTHER_RTC_DIR)/include -I$(ANOTHER_RTC_DIR)/rtc-ma/include -I$(ANOTHER_RTC_DIR)/rtc-mv/include \
-	    -I$(ANOTHER_RTC_PREFIX)/include -o $(ANOTHER_RTC_TESTNULL) $(ANOTHER_RTC_DIR)/src/another_rtc.c \
+	    -I$(ANOTHER_RTC_DIR)/include -I$(ANOTHER_RTC_DIR)/src -I$(ANOTHER_RTC_DIR)/rtc-ma/include \
+	    -I$(ANOTHER_RTC_DIR)/rtc-mv/include -I$(ANOTHER_RTC_PREFIX)/include -o $(ANOTHER_RTC_TESTNULL) \
+	    $(ANOTHER_RTC_DIR)/src/another_rtc.c $(ANOTHER_RTC_DIR)/src/common.c \
 	    $(ANOTHER_RTC_RTCMA_TREE)/librtcma_testnull.a $(ANOTHER_RTC_RTCMA_TREE)/vendor/lib/libopus.a \
 	    $(ANOTHER_RTC_RTCMV_TREE)/librtcmv.a $(ANOTHER_RTC_RTCMV_TREE)/vendor/lib/libvpx.a \
 	    -L$(ANOTHER_RTC_PREFIX)/lib -ldatachannel -lpthread -ldl -lm \
 	    -Wl,-Bsymbolic -Wl,--exclude-libs,ALL '-Wl,-rpath,$(ANOTHER_RTC_PREFIX)/lib'
 
-## webrtc: the webrtc backend's library, dist/libtacky_webrtc.so, when
-##   MEDIA_BACKEND is webrtc (platforms/webrtc.mk linux-so: the pinned
-##   libwebrtc prebuilt and Chromium's clang are fetched by checksum, the
-##   wrapper is compiled against the bundled interpreter's prefix)
-.PHONY: webrtc
-# That file's variables (WEBRTC_PREBUILT, WEBRTC_BUILD, ...) reach it from
-# the command line; WEBRTC_TCL_PREFIX also from the Makefile, which names
-# tcl.mk's prefix (the interpreter libtacky.a carries) and builds it first.
+## webrtc: MEDIA_BACKEND=webrtc's `media`: native/tacky-media's webrtc lane
+##   (its webrtc.mk: the pinned libwebrtc prebuilt, Chromium's clang and the
+##   libc++ sources fetched by checksum into WEBRTC_DIR/<release>, staged,
+##   webrtc/ built), its library copied to WEBRTC_SO and described
+##   (webrtc-verify: its exports, what it needs, its glibc floor); then the
+##   binding with no implementation linked in (-DTACKYMEDIA_NO_LINKED: every
+##   open names the library by path) into _build/ext/tackymedia, made
+##   afresh as `another-rtc` makes it. libtacky.a merges the same binding
+##   (the Makefile). Nothing on another build, where it would put this
+##   binding in place of the one linked against libanother_rtc.
+WEBRTC_SO ?= $(TACKY_DIR)/dist/libanother_rtc_webrtc.so
+ifeq ($(MEDIA_WEBRTC),)
 webrtc:
-	$(if $(MEDIA_WEBRTC),$(MAKE) -C $(TACKY_DIR) -f platforms/webrtc.mk linux-so JOBS=$(JOBS) $(if $(WEBRTC_TCL_PREFIX),WEBRTC_TCL_PREFIX=$(WEBRTC_TCL_PREFIX)),@echo "webrtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not webrtc")
+	@echo "webrtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not webrtc"
+else
+webrtc:
+	$(ANOTHER_RTC_MAKE) webrtc
+	mkdir -p $(dir $(WEBRTC_SO))
+	cp -f $(ANOTHER_RTC_BUILD)/webrtc/libanother_rtc_webrtc.so $(WEBRTC_SO)
+	$(ANOTHER_RTC_MAKE) webrtc-verify
+	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
+	$(CC) $(TCLEXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -shared -I$(ANOTHER_RTC_DIR)/include \
+	    -o $(TACKYMEDIA_DIR)/tackymedia.so $(TACKYMEDIA_SRC)/tackymedia.c -ldl $(TCL9_STUB)
+	$(call tackymedia_pkgindex,$(TACKYMEDIA_DIR))
+endif
 
 # Every tarball this file downloads, one way (the 2026-09-29 review, M2 and
 # H2): curl -f, so an HTTP error page is a failure and not a file; into
@@ -690,7 +695,7 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(TACKYOMEMO_TCL)/tackyomemo.c $(OMEMO_DIR)
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
-EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC),tackymedia)
+EXT_NAMES := sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo $(if $(MEDIA_ANOTHER_RTC)$(MEDIA_WEBRTC),tackymedia)
 
 another-tacky: rust omemo sqlite3 tackykeyring tackyxml tackytls tackycore tclcrypto tackyomemo
 	@printf 'lappend auto_path [file normalize %s/lib]\n' \
@@ -763,14 +768,16 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 
 # ---------------------------------------------------------------------------
 # The suites. Every one runs in-process and needs no network (ROBOTS.md §8);
-# test-media (MEDIA_BACKEND=another-rtc) enumerates audio devices and cameras; a
-# container reports dummy ones, which is enough.
+# the media suites run on each implementation's stand-in devices (rtc-ma's
+# null backend and rtc-mv's test camera; libwebrtc's dummy audio module and
+# its synthetic camera), so a container without a sound card or a camera
+# runs them all.
 
 ## floor-test: every suite of the floor and of Tacky itself (what `make test`
 ##   in this repository runs; build.mk's `test` adds the superproject's own)
 ##   REQUIRE=1 (the gate sets it): a suite whose prerequisite is missing
 ##   fails instead of printing `skip:` and passing -- test-media-webrtc
-##   without dist/libtacky_webrtc.so (MEDIA_BACKEND=webrtc), test-tk-example without wish9.0 or
+##   without WEBRTC_SO (MEDIA_BACKEND=webrtc), test-tk-example without wish9.0 or
 ##   xvfb-run, test-tclemnotify without emcc, node or the Tcl tarball,
 ##   test-lib without dist/libtacky.a.
 floor-test: test-rust test-omemo test-sqlite3 test-libressl test-tackykeyring test-tackyxml test-tackytls test-tackycore test-tclcrypto \
@@ -838,17 +845,17 @@ test-rust-full:
 test-omemo: omemo
 	$(CTEST) --test-dir $(OMEMO_BUILD) --output-on-failure
 
-## test-media: MEDIA_BACKEND=another-rtc's suites -- another-rtc's own `make test`
-##   (its C ctest programs, against the same build tree: the engines on
-##   rtc-ma's null backend and rtc-mv's test camera, libanother_rtc's
-##   loopback), then the binding's (ext/tackymedia/tests/test_tackymedia.tcl:
-##   every command and every event's shape over the linked libanother_rtc,
-##   a loopback call over the null-backend build loaded by path, the refusals,
-##   and paths that are not an implementation), on the test camera
-##   (RTCMV_CAMERA=test), and the Tk viewer's under xvfb-run where the viewer
-##   was built. The Tcl media suites under tests/taco (test-tacky) run
-##   against the same extension. The bindings' ctest over ext/another_rtc ran
-##   here until 2026-10-07, when ext/tackymedia replaced them.
+## test-media: MEDIA_BACKEND=another-rtc's suites -- native/tacky-media's
+##   `make test` (its C ctest programs, against the same build tree: the
+##   engines on rtc-ma's null backend and rtc-mv's test camera,
+##   libanother_rtc's loopback and the header's contract), then the
+##   binding's (ext/tackymedia/tests/test_tackymedia.tcl: every command and
+##   every event's shape over the linked libanother_rtc, a loopback call
+##   over the null-backend build loaded by path, the refusals, and paths
+##   that are not an implementation), on the test camera (RTCMV_CAMERA=test),
+##   and the Tk viewer's under xvfb-run where the viewer was built. The Tcl
+##   media suites under tests/taco (test-tacky) run against the same
+##   extension.
 XVFB_RUN := $(shell command -v xvfb-run 2>/dev/null)
 test-media: another-rtc another-rtc-testnull
 	$(ANOTHER_RTC_MAKE) test
@@ -858,31 +865,23 @@ test-media: another-rtc another-rtc-testnull
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\
 	    @echo "test-media: the Tk viewer's suite needs tackymedia::view built (Tk's headers) and xvfb-run")
 
-## test-media-webrtc: the libwebrtc backend's own ctest (the camera fan-out's
-##   contract, platforms/webrtc.mk test-linux: RemoveSink returns only once no
-##   delivery to that sink is in progress), its loopback -- two peer
-##   connections through tacky::media, audio and video both ways over the test
-##   camera and dummy audio -- its peer handles and preview re-attach (a second
-##   createPeer under a live handle is refused; attachVideoSender twice keeps
-##   publishing), its data-channel glare (both sides opening a channel, 30
-##   rounds under a timeout: a hung round is the 2026-09-28 M2 deadlock), and
-##   its ICE-server parsing, against the shared library platforms/webrtc.mk
-##   makes (`make webrtc`, which fetches the pinned libwebrtc and its clang:
-##   not something a test should start). Skips with a note when the library
-##   is not there. The superproject's test-webrtc until 2026-09-29.
-WEBRTC_SO ?= $(TACKY_DIR)/dist/libtacky_webrtc.so
-WEBRTC_GLARE_ROUNDS ?= 30
+## test-media-webrtc: MEDIA_BACKEND=webrtc's suites -- native/tacky-media's
+##   test-webrtc: webrtc/'s C++ unit tests (the camera fan-out, the
+##   microphone gain, the receive budget), then test_contract_webrtc and
+##   test_another_rtc_shared_webrtc, the header's contract program that
+##   test-media runs against libanother_rtc, here against
+##   libanother_rtc_webrtc.so on libwebrtc's dummy audio and synthetic
+##   camera. Those programs are built in libanother_rtc's CMake project, so
+##   the goal builds libanother_rtc too (libdatachannel checked out, against
+##   the tree's LibreSSL). The Tcl media suites under tests/taco (test-tacky)
+##   then run over the same library through the binding. Skips with a note
+##   when WEBRTC_SO is not built (`make webrtc` fetches the pinned libwebrtc
+##   and its clang: not something a test should start).
 test-media-webrtc:
 	@test -f $(WEBRTC_SO) || $(call skip,$(WEBRTC_SO) is not built (make webrtc)); \
-	 set -e; export TACKY_LIB=$(abspath $(TACKY_DIR)/lib); \
-	 $(MAKE) -C $(TACKY_DIR) -f platforms/webrtc.mk test-linux; \
-	 TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 \
-	    $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/loopback.tcl $(abspath $(WEBRTC_SO)); \
-	 TACKY_WEBRTC_FAKE_CAMERA=1 TACKY_WEBRTC_DUMMY_AUDIO=1 \
-	    $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/peer_handles.tcl $(abspath $(WEBRTC_SO)); \
-	 TACKY_WEBRTC_DUMMY_AUDIO=1 timeout 300 \
-	    $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/datachannel_glare.tcl $(abspath $(WEBRTC_SO)) $(WEBRTC_GLARE_ROUNDS); \
-	 $(TCLSH9) $(MEDIA_DIR)/webrtc/tests/ice_servers.tcl $(abspath $(WEBRTC_SO))
+	 set -e; \
+	 $(MAKE) -f $(firstword $(MAKEFILE_LIST)) another-rtc-checkout libressl; \
+	 $(ANOTHER_RTC_MAKE) test-webrtc
 
 ## test-sqlite3: the sqlite3 package under the machine's tclsh
 ##   (ext/sqlite3/tests): it loads and reports SQLCipher's version, a raw
@@ -1025,8 +1024,11 @@ test-tclemnotify-native:
 ##   Green since Phase 3 (2026-09-17). `tclsh9.0 tests/run.tcl -v` in this
 ##   directory prints each failure's detail. The file suites transfer over
 ##   Tacky's own client (TRANSFER.md §8), lib/tackyhttp over tackytls.
+# On a webrtc build the suites that need a native backend for real run over
+# WEBRTC_SO through the binding (tests/taco/helpers.tcl: TACKY_WEBRTC_LIB).
+TACO_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
 test-tacky: another-tacky
-	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS)
+	cd $(TACKY_DIR) && $(TACO_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
 # ---------------------------------------------------------------------------
@@ -1115,7 +1117,7 @@ coverage-tclemnotify:
 
 coverage-tcl: another-tacky
 	rm -rf $(COV_DIR)/tcl && mkdir -p $(COV_DIR)/tcl
-	cd $(TACKY_DIR) && TACO_COVER=$(COV_DIR)/tcl $(TCLSH9) tests/run.tcl -j $(JOBS)
+	cd $(TACKY_DIR) && TACO_COVER=$(COV_DIR)/tcl $(TACO_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
 
 ## test-tacky-prosody / test-tacky-ejabberd: Tacky's integration suites against
 ##   a real server (tests/taco_integration, backported from legacy-tacky
@@ -1300,7 +1302,7 @@ docs: gen-api doc stats doap
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
-##   Cargo's target tree, the OMEMO and another-rtc build trees, every extension in
+##   Cargo's target tree, the OMEMO and native/tacky-media build trees, every extension in
 ##   _build/ext/, libtacky.a and dist/ (the engine with it), the LibreSSL
 ##   build, the SQLCipher tree and objects, and the zipfs image. Kept: tcl.mk's
 ##   Tcl toolchain and its downloaded sources under _build/{local,deps} (a long

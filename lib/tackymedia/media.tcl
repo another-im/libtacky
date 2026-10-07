@@ -1,11 +1,12 @@
 # The backend-neutral media API: the one boundary taco_calls, taco_audio and
-# taco_video talk to. Two in-process backends, one per build: `webrtc`
-# (libtacky_webrtc.so over libwebrtc, wherever libwebrtc is bundled) or
-# `another-rtc` (the another-rtc repository's libanother_rtc, libdatachannel +
-# rtc-ma + rtc-mv, for a build without it, under the binding ext/tackymedia;
-# lib/tackymedia/media_native.tcl). `host` (media owned by the embedding app)
-# and `remote` (the browser page's) plug in the same way. another-rtc's C ABI,
-# include/another_rtc.h, is this file's contract in C.
+# taco_video talk to. Two in-process backends, one per build, both
+# native/tacky-media's under the one binding ext/tackymedia
+# (lib/tackymedia/media_native.tcl): `webrtc` (libanother_rtc_webrtc.so over
+# libwebrtc, wherever libwebrtc is bundled) or `another-rtc` (libanother_rtc,
+# libdatachannel + rtc-ma + rtc-mv, for a build without it). `host` (media
+# owned by the embedding app) and `remote` (the browser page's) plug in the
+# same way. The media library's C ABI, native/tacky-media/include/
+# another_rtc.h, is this file's contract in C.
 #
 # Shape is RTCPeerConnection's: peer connections, tracks, local/remote
 # descriptions, candidates, state. Every command is asynchronous - none
@@ -75,6 +76,13 @@
 #   iceRestart    a pc that is up takes a second setRemoteDescription(offer)
 #                 carrying new ICE credentials and answers it (the peer's
 #                 ICE restart); without it the caller does not try
+#   dataBackpressure  incoming data-channel messages wait in the backend
+#                 and the peer is held back by flow control, so nothing is
+#                 lost however slowly the caller takes them (another-rtc);
+#                 without it (webrtc) the backend queues up to 16 MiB not
+#                 yet delivered and closes the channel past that, so the
+#                 caller takes them at the pace of the wire, as the event
+#                 loop does
 #
 # Commands:
 #
@@ -184,7 +192,7 @@ namespace eval ::tacky::media {
     variable CAPABILITIES {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
-        audioCalls videoCalls iceRestart preview
+        audioCalls videoCalls iceRestart preview dataBackpressure
     }
 
     # The data channel's pacing constants, shared by every sender over it.
@@ -217,7 +225,7 @@ proc ::tacky::media::available {} {
 }
 
 # A backend this build carries but that registers itself only once loaded
-# (webrtc: libtacky_webrtc beside the executable). $probe returns "" when it
+# (webrtc: libanother_rtc_webrtc beside the executable). $probe returns "" when it
 # can be loaded and the reason when it cannot; $load loads it, after which it
 # is registered like any other.
 proc ::tacky::media::loader {name probe load} {
@@ -226,23 +234,25 @@ proc ::tacky::media::loader {name probe load} {
     return
 }
 
-# Is $name in this build? A registered backend is unless it says otherwise
-# (the another-rtc adapter answers `Compiled` 0 in a build without its
-# binding); a loader's backend is when its probe finds nothing wrong.
-# Returns "" or the reason it is not.
+# Is $name in this build? A loader's backend is when its probe finds
+# nothing wrong, asked again even once it is registered, since what the
+# probe looks for may have moved (webrtc's library, named per taco); a
+# registered backend with no loader, or whose loader went with its taco, is
+# unless it says otherwise (the native adapter answers `Compiled` 0 in a
+# build without the implementation). Returns "" or the reason it is not.
 proc ::tacky::media::Missing {name} {
     variable Backends
     variable Loaders
+    set probed [expr {[dict exists $Loaders $name]
+        && [catch {{*}[lindex [dict get $Loaders $name] 0]} why] == 0}]
+    if {$probed} { return $why }
     if {[dict exists $Backends $name]} {
         set cmd [dict get $Backends $name]
         if {[catch {{*}$cmd Compiled} compiled]} { return "" }
         if {$compiled} { return "" }
         return "its native binding is not in this build"
     }
-    if {[dict exists $Loaders $name]} {
-        if {[catch {{*}[lindex [dict get $Loaders $name] 0]} why]} { return $why }
-        return $why
-    }
+    if {[dict exists $Loaders $name]} { return $why }
     return "not in this build"
 }
 

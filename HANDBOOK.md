@@ -2593,16 +2593,19 @@ What `make` produces, bottom up:
   Rust core, OMEMO and LibreSSL; `embed/tacky.h` is its ABI. Beside it
   `dist/tackyd-json`, the one-file daemon, and `dist/tacky-tk`, the Tk
   example as one file (`make tacky-tk`).
-- **the media backend**: `MEDIA_BACKEND=webrtc` (the default) builds
-  `dist/libtacky_webrtc.so`, the libwebrtc wrapper over a pinned prebuilt
-  that is fetched by checksum (`platforms/webrtc.mk`), loaded at run time
-  beside the archive. `MEDIA_BACKEND=another-rtc` builds instead the
-  another-rtc repository's libanother_rtc (libdatachannel, rtc-ma and rtc-mv
-  behind its C ABI, `another_rtc.h`) and the one Tcl binding of that header,
-  `ext/tackymedia` (`tackymedia::rtc`), into `_build/ext/tackymedia`, from the
-  submodule `native/tacky-media/another-rtc`, which no clone checks out until asked
-  (`git submodule update --init --checkout --recursive
-  native/tacky-media/another-rtc`). One backend per build, never both;
+- **the media backend**: both implementations of one C ABI,
+  `another_rtc.h`, live in `native/tacky-media` (its own Makefile and
+  `webrtc.mk`, which deps.mk calls), under one Tcl binding of that header,
+  `ext/tackymedia` (`tackymedia::rtc`, in `_build/ext/tackymedia`).
+  `MEDIA_BACKEND=webrtc` (the default) builds `dist/libanother_rtc_webrtc.so`
+  over a pinned prebuilt libwebrtc fetched by checksum into
+  `_build/webrtc/<release>`, opened by path at run time beside the archive,
+  which merges the binding. `MEDIA_BACKEND=another-rtc` builds instead
+  libanother_rtc (libdatachannel, rtc-ma and rtc-mv), the binding linked
+  against it, from the submodule
+  `native/tacky-media/third_party/libdatachannel` (`git submodule update
+  --init --recursive native/tacky-media/third_party/libdatachannel`, which
+  the build runs itself where it can). One backend per build, never both;
   `none` leaves media to the host or the page.
 
 The other platforms, each its own makefile under `platforms/` and its own
@@ -2610,7 +2613,9 @@ build tree under `_build/<platform>/`:
 
 | goal | what | where it runs |
 |---|---|---|
-| `make docker-windows` | `dist/libtacky-win.a` (MinGW-w64) and `dist/libtacky_webrtc-win.dll` | the Windows image, `docker/windows.Dockerfile` |
+| `make docker-windows` | `dist/libtacky-win.a` (MinGW-w64) and `dist/libanother_rtc_webrtc-win.dll` | the Windows image, `docker/windows.Dockerfile` |
+| `make webrtc-android` | `dist/libanother_rtc_webrtc-android.so` and `dist/webrtc-android.jar` | an image with the NDK (a client's) |
+| `make webrtc-macos` | `dist/libanother_rtc_webrtc.dylib` | a Mac with Xcode |
 | `make wasm` | `dist/wasm/`: Tcl, the packages, OMEMO, libcrypto and the Rust core for `wasm32-unknown-emscripten`, which anotherim-js's worker links | the Linux image |
 | `make -f platforms/android.mk libtacky-android` | the Android arm64 archive | an image with the NDK (a client's) |
 | `make -f platforms/ios.mk libtacky-ios` | `dist/ios/AnotherTacky.xcframework` | a Mac with Xcode |
