@@ -360,7 +360,7 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
 ## Decisions (2026-10-07)
 
 1. **Keepalive: an XEP-0199 ping to the server domain.** Both rigs were
-   probed with a raw XEP-0114 client: Prosody 13 and ejabberd 26.09 answer
+   probed with a raw XEP-0114 client: Prosody 13.0 and ejabberd (the rig's :latest image, 2026-10-07) answer
    `<iq type='get' from='component.example.local' to='example.local'><ping
    xmlns='urn:xmpp:ping'/></iq>` with `<iq type='result'
    from='example.local' to='component.example.local'/>`. So the session's

@@ -99,6 +99,12 @@ failures for the host for 7 days.
   are Tcl.
 - `lib/taco/session/*.tcl`: the XMPP session (stream, SASL, bind, FAST, SM,
   CSI, liveness, console); its README is the contract with connection.tcl.
+- `lib/xmpp/*.tcl`: JIDs (RFC 7622), the stanza node (`j`), `xsearch` and
+  the XEP-0004 data form dict (`::tacky::forms::*`) -- pure protocol
+  helpers with no client, shared by taco and by `lib/xmpp/component`.
+  `lib/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
+  a handle over one `tacky::session` with no client loaded; its README is
+  the contract between its files.
 - `tacky-core/src`: the stream core (`stream/`: resolve, connect,
   TLS, the XML reader), the element view, the C ABI (`ffi/`, headers
   `include/tacky_stream.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
@@ -209,6 +215,22 @@ develop's counts (Prosody 134/0/10, ejabberd 130/0/14), twice. Still to
 come: the keyring's JSON boundary (`tackykeyring::call METHOD JSON`)
 becomes a typed C ABI on its own branch, and tcllib's json leaves the
 archive.
+
+**The component host (2026-10-07).** `lib/xmpp/component` (`tacky::xmpp::component`)
+is Tcl over the same `tacky::session` a client signs in with (`-mode
+component`): the dial, the SHA-1 handshake, the namespace swap, reconnects
+and backoff are the session's; the package adds the handle, the default
+`from`, the iq router, the addressing rule and the XEP-0030 and XEP-0050
+responders. Nothing of it is in the wire schema -- a component is a Tcl
+package for server-side programs, not a tackyd method, so `schema/tacky.schema.json`
+and `make check-api` know nothing of it, and its README is the whole
+contract. No snit: a handle is a dict in one array, as the session's own
+is, and a component host loads no client to need taco's object system.
+Both rigs (Prosody 13.0, ejabberd :latest on 2026-10-07) answer an XEP-0199 ping from a
+component to its server domain, so the session's liveness probes a
+component stream under `-ping-interval` exactly like a client one's,
+through `-ping-to` (the component's `-server`, by default its domain minus
+its leftmost label); a component with no `-ping-to` is not probed.
 
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over

@@ -244,6 +244,10 @@ COMPONENTS = [
     ('`lib/http`', 'Tcl',
      "HTTP/1.1 over libtacky's TLS channel",
      ('lib/http/',)),
+    ('`lib/xmpp/component`', 'Tcl',
+     'the XEP-0114 component host: a handle over one `tacky::session`, the iq router and addressing '
+     'rule, and the XEP-0030 and XEP-0050 responders, with no client loaded',
+     ('lib/xmpp/component/',)),
     ('`lib/xmpp`, `tests/driver`', 'Tcl',
      'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
      ('lib/xmpp/', 'tests/driver/')),
@@ -322,6 +326,7 @@ TEST_RULES = [
     (r'^tests/c/fault_shim\.c$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/emnotify/', '`embed/`'),
+    (r'^tests/(taco|taco_integration)/test_component', '`lib/xmpp/component`'),
     (r'^tests/(taco|taco_integration|tcl)/', '`lib/taco`'),
 ]
 
