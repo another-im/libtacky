@@ -54,6 +54,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1730,7 +1732,16 @@ int main(void)
 
     printf("names\n");   t_names();
     printf("open\n");    t_open();
+    /* A frame stream a crashed run left behind: bound, never unlinked, so
+     * it refuses connections. The first open sweeps it. */
+    struct sockaddr_un sa = { .sun_family = AF_UNIX };
+    CHECK(snprintf(sa.sun_path, sizeof(sa.sun_path), "%s/tv-stale.sock", g_frame_dir) < (int)sizeof(sa.sun_path));
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(fd >= 0 && bind(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+    close(fd);
+    CHECK(access(sa.sun_path, F_OK) == 0);
     open_backend(&A, 0, 1);
+    CHECK(access(sa.sun_path, F_OK) != 0);
     open_backend(&B, 0, 0);
     printf("devices\n"); t_devices();
     printf("call\n");    t_call();

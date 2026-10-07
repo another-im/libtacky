@@ -2,7 +2,7 @@
  * Diagnostic: call rtcma_enumerate_devices and dump each entry's id
  * as both a C string (printf %s) and a hex dump of the bytes up to
  * strlen + a few extra. If the id strings look like "pulse:..." here
- * but show up mangled in the Tcl layer, the bug is in the binding.
+ * but show up mangled in a host's binding, the bug is in the binding.
  */
 
 #include "rtcma.h"

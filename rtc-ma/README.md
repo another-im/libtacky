@@ -140,15 +140,15 @@ endpoints from `rtcma_enumerate_devices` on a stock system gets you
 shareable aliases - the conflict only happens if you hand-construct a
 raw `hw:` id.
 
-## Tcl bindings
+## Bindings
 
-The Tcl 9 binding over this surface, `another_rtc::audio`, is libtacky's
-`ext/another_rtc/audio` (its README has the command reference and the
-device-selection examples); until v0.2 it was `ext/rtcma` here.
+Hosts reach rtc-ma through `another_rtc.h` (libanother_rtc). Until v0.2 its
+Tcl 9 binding was `ext/rtcma` here, then libtacky's `ext/another_rtc/audio`
+until libtacky's `ext/tackymedia` bound the header instead.
 
-## libdatachannel-tcl coexistence
+## Sharing a track's callbacks
 
-rtc-ma uses the per-track user pointer (`rtcSet/GetUserPointer`); `rtcma_player_attach` replaces any previously-installed `rtcSetMessageCallback` (e.g. a Tcl trampoline); detach sets the slot to NULL - it does *not* restore a previous callback.
+rtc-ma uses the per-track user pointer (`rtcSet/GetUserPointer`); `rtcma_player_attach` replaces any previously-installed `rtcSetMessageCallback` (e.g. a host's event trampoline); detach sets the slot to NULL - it does *not* restore a previous callback.
 
 ## Threading
 

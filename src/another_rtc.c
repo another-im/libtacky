@@ -1169,6 +1169,9 @@ int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out
         free(b);
         return rc;
     }
+    /* Streams a crashed run left in the frame directory refuse connections:
+     * gone before this backend opens its own, as the libwebrtc one does. */
+    if (*b->frame_dir) rtcmv_stream_sweep(b->frame_dir);
     pthread_mutex_lock(&g_log_lock);
     int apply = config->on_log || !g_ldc_logger;
     if (config->on_log) {

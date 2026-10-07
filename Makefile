@@ -10,11 +10,10 @@
 #                    libwebrtc (webrtc.mk; opt-in: it fetches 1.4 GB)
 #
 # Nothing here is Tcl (since v0.2; the user: "make another-rtc pure C, while
-# move tcl part to libtacky repo"): the Tcl 9 bindings over the engines and
-# libdatachannel, another_rtc::{rtc,audio,video}, are libtacky's
-# ext/another_rtc, which its deps.mk builds against this Makefile's `engines`
-# and `libdatachannel` (MEDIA_BACKEND=another-rtc). win-lib cross-builds
-# libanother_rtc as a Windows x64 DLL (MinGW-w64).
+# move tcl part to libtacky repo"): libtacky binds another_rtc.h once, as its
+# ext/tackymedia, against what this Makefile's `install` stages
+# (MEDIA_BACKEND=another-rtc), and loads either implementation by path.
+# win-lib cross-builds libanother_rtc as a Windows x64 DLL (MinGW-w64).
 #
 #   make help        the goals, the variables and where each goal runs
 
@@ -185,7 +184,7 @@ docs:
 	$(PYTHON3) $(ANOTHER_RTC_DIR)/tools/stats.py --readme $(if $(COV),--cov $(COV)) $(if $(DOCS_CHECK),--check) $(ANOTHER_RTC_DIR)
 help:
 	@echo "another-rtc -- a WebRTC media stack as a C library (libanother_rtc, another_rtc.h);"
-	@echo "               its Tcl 9 bindings are libtacky's ext/another_rtc"
+	@echo "               libtacky's Tcl 9 binding over the header is its ext/tackymedia"
 	@echo
 	@echo "where the goals run:"
 	@echo "  Linux host   every goal but help in this repository's build image another-rtc-build:linux"
@@ -312,7 +311,7 @@ endef
 ##
 ## engines: rtc-ma and rtc-mv, each configured in its own cmake tree with
 ##   Opus or libvpx bundled (BUILD_DIR/rtcma, BUILD_DIR/rtcmv), built as the
-##   archives libanother_rtc links (and libtacky's bindings, ext/another_rtc)
+##   archives libanother_rtc links
 engines: $(RTCMA_LIB) $(RTCMV_LIB)
 
 # One configure per tree. RTCMA_TEST_NULL_BACKEND builds rtcma_testnull,
@@ -383,9 +382,9 @@ $(LIBDC_STATIC_CONFIG): $(LIBDC_BUILD_STAMP) $(LIBRESSL_LIB)
 
 # ---- libanother_rtc --------------------------------------------------------
 # The CMake project at the top of this repository (CMakeLists.txt) builds
-# include/another_rtc.h's library from src/another_rtc.c and the engines'
-# archives (the trees above, with the Opus and libvpx they bundled). No Tcl
-# anywhere in it.
+# include/another_rtc.h's library from src/another_rtc.c, src/common.c and
+# the engines' archives (the trees above, with the Opus and libvpx they
+# bundled). No Tcl anywhere in it.
 #   $(call another_rtc_configure,TREE,RTCMA_TREE,RTCMV_TREE,EXTRA_CMAKE_ARGS)
 define another_rtc_configure
 	$(CMAKE_ENV) $(CMAKE) -S $(ANOTHER_RTC_DIR) -B $(1) -G Ninja \
@@ -417,8 +416,8 @@ install: lib
 
 # ---- tests ---------------------------------------------------------------
 ##
-## test: the engines' ctest suites and libanother_rtc's (the Tcl bindings'
-##   suites are libtacky's test-media, over the same trees)
+## test: the engines' ctest suites and libanother_rtc's (libtacky's binding
+##   suites are its test-media, over the same trees)
 test: test-audio test-video test-another-rtc
 
 ## test-audio: rtc-ma's ctest suite, the `audible` label (a real device)

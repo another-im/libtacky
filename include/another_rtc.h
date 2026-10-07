@@ -369,7 +369,9 @@ typedef struct another_rtc_config {
 /* Open a backend. The strings are copied. The log sink
  * is process-wide (libdatachannel, rtc-ma and rtc-mv log through one): the
  * last another_rtc_open with an on_log wins, and another_rtc_close of that backend
- * silences it. ANOTHER_RTC_E_VERSION for a config of another ABI, ANOTHER_RTC_E_INVALID
+ * silences it. A frame_dir given is swept of the frame streams a process
+ * that died left there (tv-*.sock sockets that refuse connections).
+ * ANOTHER_RTC_E_VERSION for a config of another ABI, ANOTHER_RTC_E_INVALID
  * without on_event. */
 ANOTHER_RTC_API int another_rtc_open(const another_rtc_config *config, another_rtc_backend **out);
 
