@@ -132,10 +132,6 @@ snit::type taco_file {
 
     typevariable NS         urn:xmpp:http:upload:0
     typevariable NS_STORAGE urn:libtacky:storage:0
-    typevariable NS_BOB     urn:xmpp:bob
-    # XEP-0231 max-age: what we say of the cids we serve, and how long a
-    # blob that names none is kept.
-    typevariable BOB_MAX_AGE 86400
     typevariable DISCO_ITEMS http://jabber.org/protocol/disco#items
     typevariable DISCO_INFO  http://jabber.org/protocol/disco#info
     # An HTTP transfer fails when nothing moves for TIMEOUT_MS: the watch
@@ -165,8 +161,6 @@ snit::type taco_file {
     variable DownloadByUrl    ;# array: url -> id (active downloads, for coalescing)
     variable Counter 0
     variable ReadCache        ;# array: hash -> plaintext bytes (`read`, MEDIA.md §2)
-    variable BobOurs          ;# array: cid -> {mime base64}: the blobs we published
-    variable BobWaiters       ;# array: from|cid -> commands waiting on a fetch
     variable ReadOrder {}     ;# hashes, least recently read first
     variable ReadBytes 0
     typevariable FILE_READ_CACHE_BYTES 268435456
@@ -189,13 +183,9 @@ snit::type taco_file {
         # XEP-0447, whose shares message.tcl sends and reads (with XEP-0446
         # metadata, sources attached later, XEP-0448 encryption).
         $client caps addFeature urn:xmpp:sfs:0
-        # XEP-0264 thumbnails, and XEP-0231 for their bytes: the cids we
-        # published are served (OnBobGet), a cid not inlined is fetched.
+        # XEP-0264 thumbnails: the bytes ride as XEP-0231 (modules/bob.tcl,
+        # loaded before this module), a cid not inlined fetched through it.
         $client caps addFeature urn:xmpp:thumbs:1
-        $client caps addFeature $NS_BOB
-        $client iq handler get $NS_BOB [mymethod OnBobGet]
-        array set BobOurs {}
-        array set BobWaiters {}
         # XEP-0300 §5: the hashes namespace and one feature per function
         # this build can check.
         $client caps addFeature urn:xmpp:hashes:2
@@ -211,7 +201,6 @@ snit::type taco_file {
     destructor {
         catch {$self SweepCancel}
         catch {$client bus unsubscribe $self}
-        catch {$client iq unhandler get $NS_BOB}
         foreach id [array names Transfers] {
             catch {after cancel [dict get $Transfers($id) timer]}
             catch {$self Transfer forget [dict get $Transfers($id) httptoken]}
@@ -1988,128 +1977,15 @@ snit::type taco_file {
 
     # --- XEP-0231 Bits of Binary --------------------------------------------
     #
-    # The blobs are thumbnails (XEP-0264). Ours are published by the one
-    # sender that cannot inline them -- a Jingle offer (jinglefile.tcl; an
-    # IQ carries one payload) -- and served to whoever names the cid; a
-    # message inlines its <data/> and publishes nothing. Theirs are checked
-    # before anything uses them: the cid is the hash of the bytes (bob_check),
-    # the type one we would draw, the size under thumb_max_bytes. A blob
-    # fetched or received is kept for its max-age (BOB_MAX_AGE when it names
-    # none; 0, never kept), as module state `bob` under its cid, so a second
-    # offer or message naming it asks nobody.
-
-    # BobPublish -mime M -data BASE64: a thumbnail of ours, served by cid
-    # from now on (for this session). Answers the cid, "" for bytes
-    # thumb_data_uri would refuse.
-    method BobPublish {args} {
-        array set opts {-mime "" -data ""}
-        array set opts $args
-        if {[thumb_data_uri $opts(-mime) $opts(-data)] eq ""} { return "" }
-        set bytes [binary decode base64 -strict $opts(-data)]
-        set cid [bob_cid $bytes]
-        set BobOurs($cid) [list [string tolower $opts(-mime)] [binary encode base64 $bytes]]
-        return $cid
-    }
-
-    # An <iq type=get><data xmlns=urn:xmpp:bob cid=.../></iq>: one of the
-    # cids we published, or item-not-found -- never a blob we received,
-    # whose bytes are someone else's and may have come encrypted.
-    method OnBobGet {stanza} {
-        set cid [xsearch $stanza data -ns $NS_BOB -get @cid]
-        if {$cid eq "" || ![info exists BobOurs($cid)]} {
-            $client iq respond -type error -for $stanza -payload [j error -type cancel {
-                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
-            }]
-            return
-        }
-        lassign $BobOurs($cid) mime b64
-        $client iq respond -for $stanza -payload \
-            [j data -ns $NS_BOB -cid $cid -type $mime -max-age $BOB_MAX_AGE -body $b64]
-    }
-
-    # BobGet -cid CID: {mime base64} of a blob kept from a fetch or a
-    # stanza and not yet expired, or {}.
-    method BobGet {args} {
-        array set opts {-cid ""}
-        array set opts $args
-        set cid $opts(-cid)
-        if {[info exists BobOurs($cid)]} { return $BobOurs($cid) }
-        if {$cid eq "" || [catch {[$client store] module_get_text [$client account_id] bob $cid} text]
-                || $text eq ""} {
-            return {}
-        }
-        lassign $text mime b64 expires
-        if {![string is entier -strict $expires] || $expires <= [clock seconds]} {
-            catch {[$client store] commit [list [::tacky::storage::op_module_delete \
-                [$client account_id] bob $cid]]}
-            return {}
-        }
-        return [list $mime $b64]
-    }
-
-    # BobKeep -node DATA: a <data/> that came with a stanza, checked
-    # (bob_check) and kept for its max-age. Answers {mime base64}, or {}
-    # for one refused.
-    method BobKeep {args} {
-        array set opts {-node ""}
-        array set opts $args
-        set node $opts(-node)
-        set cid [xsearch $node -get @cid]
-        set mime [string tolower [xsearch $node -get @type]]
-        if {[catch {bob_check $cid $mime [xsearch $node -get body]} bytes]} { return {} }
-        set b64 [binary encode base64 $bytes]
-        set age [xsearch $node -get @max-age]
-        if {![string is entier -strict $age] || $age < 0} { set age $BOB_MAX_AGE }
-        # XEP-0231 §3: max-age 0 is not to be cached.
-        if {$age > 0 && ![info exists BobOurs($cid)]} {
-            catch {[$client store] commit [list [::tacky::storage::op_module_put_text \
-                [$client account_id] bob $cid [list $mime $b64 [expr {[clock seconds] + $age}]]]]}
-        }
-        return [list $mime $b64]
-    }
-
-    # BobFetch -from FULL -cid CID -command CB: a thumbnail's bytes not
-    # inlined, asked of whoever named them. CB gets {mime base64}, or {}
-    # when they cannot be had or do not check. A kept blob answers at once;
-    # a second fetch of a cid in flight from the same peer waits on the
-    # first. The caller decides whether asking is right: an IQ to the sender
-    # tells it the message was rendered.
-    method BobFetch {args} {
-        array set opts {-from "" -cid "" -command ""}
-        array set opts $args
-        set cid $opts(-cid)
-        set cmd $opts(-command)
-        set have [$self BobGet -cid $cid]
-        if {$have ne {} || $opts(-from) eq "" || ![jid valid $opts(-from)] || ![bob_cid_valid $cid]} {
-            if {$cmd ne ""} { after idle [list {*}$cmd $have] }
-            return
-        }
-        set key $opts(-from)|$cid
-        if {[info exists BobWaiters($key)]} {
-            lappend BobWaiters($key) $cmd
-            return
-        }
-        set BobWaiters($key) [list $cmd]
-        $client iq request -type get -to $opts(-from) \
-            -payload [j data -ns $NS_BOB -cid $cid] \
-            -command [mymethod OnBobFetched $key $cid]
-    }
-
-    method OnBobFetched {key cid stanza} {
-        set waiters [expr {[info exists BobWaiters($key)] ? $BobWaiters($key) : {}}]
-        unset -nocomplain BobWaiters($key)
-        set got {}
-        if {[xsearch $stanza -get @type] eq "result"} {
-            set node [xsearch $stanza data -ns $NS_BOB -get node]
-            # The answer names the cid we asked for, or it is not the answer.
-            if {$node ne "" && [xsearch $node -get @cid] eq $cid} {
-                set got [$self BobKeep -node $node]
-            }
-        }
-        foreach cmd $waiters {
-            if {$cmd ne ""} { catch {{*}$cmd $got} }
-        }
-    }
+    # The blobs are thumbnails (XEP-0264): published by the one sender that
+    # cannot inline them (a Jingle offer, jinglefile.tcl; an IQ carries one
+    # payload) through `$client bob put`, and served, kept and fetched by
+    # modules/bob.tcl (`$client bob put|get|fetch`), loaded before this
+    # module; a message inlines its <data/> and publishes nothing (message.tcl's
+    # own BobData reads it straight off the stanza). This file keeps only
+    # is_thumb_mime/thumb_max_bytes/thumb_data_uri/thumb_data_parts below:
+    # what makes a blob a thumbnail at all, which the bob module's `keep`
+    # still gates on since every caller of it is one.
 
     # Drop the downloaded original, its key row, its read cache entry and
     # the hashes its shares advertised for a source. Only ever touches
@@ -2304,49 +2180,36 @@ proc is_thumb_mime {mime} {
         {image/png image/jpeg image/gif image/webp}}]
 }
 
-# XEP-0231 names a blob by the hash of its bytes.
+# XEP-0231 names a blob by the hash of its bytes: the shared primitive
+# (tacky/xmpp/bob.tcl, ::tacky::bob::cid), kept under this name for the
+# callers left of this module that still use it (modules/adhoc.tcl's tests
+# among them; its own module call has moved to the primitive directly).
 proc bob_cid {bytes} {
-    return "sha1+[sha1::sha1 $bytes]@bob.xmpp.org"
+    return [::tacky::bob::cid $bytes]
 }
 
 # The most a data form's XEP-0221 media may be (a CAPTCHA's picture or
 # sound, inline as XEP-0231): more than a thumbnail, and still bounded.
 proc form_media_max {} { return 1048576 }
 
-# Whether a cid has XEP-0231's shape in a hash function we can check:
-# `sha1+HEX@bob.xmpp.org` (the one the XEP names), or a XEP-0300 function
-# of hash_algos in place of sha1.
+# Whether a cid has XEP-0231's shape in a hash function we can check: the
+# shared primitive (::tacky::bob::valid), kept under this name for the same
+# reason as bob_cid.
 proc bob_cid_valid {cid} {
-    if {![regexp {^([a-z0-9-]+)\+([0-9a-f]+)@bob\.xmpp\.org$} $cid -> algo hex]} { return 0 }
-    return [expr {$algo eq "sha1" || $algo in [hash_algos]}]
+    return [::tacky::bob::valid $cid]
 }
 
-# The bytes of a <data/>'s base64 when they are what its cid says (the
-# audit of 2026-09-30: the cid was never checked against the data, so a
-# stanza could put any picture under another's name), strictly base64 and
-# no more than $max bytes; an error otherwise. $mime, when given, must be a
-# type we would draw (is_thumb_mime); "" skips that check, for a caller
-# whose blob is not a thumbnail (a form's CAPTCHA, whose own field says).
+# The bytes of a <data/>'s base64 when they are what its cid says, strictly
+# base64 and no more than $max bytes (the shared primitive, ::tacky::bob::check);
+# $mime, when given, must additionally be a type we would draw (is_thumb_mime),
+# the one restriction this file still adds over the primitive. Left here
+# in case modules/adhoc.tcl still called it; as of 2026-10-07
+# `grep -rn bob_check tacky` shows no caller anywhere, not even this file's
+# own, so it is free for the coordinator to drop.
 proc bob_check {cid mime b64 {max ""}} {
     if {$max eq ""} { set max [thumb_max_bytes] }
     if {$mime ne "" && ![is_thumb_mime $mime]} { error "not a type we draw: $mime" }
-    if {![regexp {^([a-z0-9-]+)\+([0-9a-f]+)@bob\.xmpp\.org$} $cid -> algo hex]} {
-        error "not a XEP-0231 cid"
-    }
-    set clean [string map {" " "" "\n" "" "\r" "" "\t" ""} $b64]
-    # Four base64 characters are three bytes: refused before decoding.
-    if {[string length $clean] / 4 * 3 > $max} { error "larger than $max bytes" }
-    if {[catch {binary decode base64 -strict $clean} bytes]} { error "not base64" }
-    if {[string length $bytes] > $max} { error "larger than $max bytes" }
-    if {$algo eq "sha1"} {
-        set have [sha1::sha1 $bytes]
-    } elseif {$algo in [hash_algos]} {
-        set have [binary encode hex [hash_digest $algo $bytes]]
-    } else {
-        error "a cid in $algo, which cannot be checked"
-    }
-    if {$have ne $hex} { error "the data does not hash to its cid" }
-    return $bytes
+    return [::tacky::bob::check $cid $b64 $max]
 }
 
 # A `data:` URI for base64 that came off the wire, or "" if we will not have

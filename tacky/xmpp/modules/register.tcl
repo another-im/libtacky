@@ -806,9 +806,9 @@ snit::type taco_register_session {
                 set var [dict get $mediaFields $cid]
                 # Decoded here: callers get image bytes, and the JSON wire
                 # re-encodes them once. Strictly, capped, and only when the
-                # bytes hash to their cid (bob_check, file.tcl): the lax
+                # bytes hash to their cid (::tacky::bob::check): the lax
                 # tcllib decode took anything, of any size.
-                if {[catch {bob_check $cid "" [dict get $dataNode body] [form_media_max]} bytes]} {
+                if {[catch {::tacky::bob::check $cid [dict get $dataNode body] [form_media_max]} bytes]} {
                     continue
                 }
                 dict set mediaBytes $var $bytes

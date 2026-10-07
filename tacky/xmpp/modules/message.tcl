@@ -2354,7 +2354,7 @@ snit::type taco_message {
         set share [dict merge {thumb ""} $share]
         lassign [thumb_data_parts [dict get $share thumb]] tMime tData
         if {$tData eq ""} { return {} }
-        return [list [bob_cid [binary decode base64 $tData]] $tMime $tData]
+        return [list [::tacky::bob::cid [binary decode base64 $tData]] $tMime $tData]
     }
 
     # XEP-0447 <file-sharing/>: XEP-0446 metadata -- media type, name, size,
@@ -6189,7 +6189,7 @@ snit::type taco_message {
 
     # A thumbnail named by a cid the message did not inline (XEP-0231 §4):
     # asked of the sender with an IQ, and put on the row when its bytes
-    # check (file.tcl's BobFetch). Only when the sender is one whose files
+    # check (modules/bob.tcl's fetch). Only when the sender is one whose files
     # we would fetch by ourselves (AutofetchAllowed) and the resource that
     # sent it is online: the question tells the sender the message was
     # rendered, and a message from the archive is not worth an IQ to a
@@ -6208,7 +6208,7 @@ snit::type taco_message {
                 set targetId [dict getdef $parseArgs -origin_id ""]
                 if {$targetId eq ""} { set targetId [dict getdef $parseArgs -server_id ""] }
                 if {$targetId ne "" && [$self MayFetchThumbnail $rawFrom]} {
-                    catch {$client file BobFetch -from $rawFrom -cid $cid -command \
+                    catch {$client bob fetch -from $rawFrom -cid $cid -command \
                         [mymethod OnThumbnailFetched $chatJid $targetId \
                             [NormalizeAuthorJid $chatJid $rawFrom] $idx $mime]}
                 }
@@ -6895,7 +6895,7 @@ proc MergeThumbnail {msgNode ms att} {
     if {$b64 eq ""} {
         # Not inlined (or not what its cid says): the cid is kept for
         # ParseMessage to fetch from the sender when it may (FetchThumbnails).
-        if {[bob_cid_valid $cid]} {
+        if {[::tacky::bob::valid $cid]} {
             dict set att thumb_cid $cid
             dict set att thumb_cid_type $mime
             foreach {attr key} {@width thumb_width @height thumb_height} {
@@ -6917,13 +6917,13 @@ proc MergeThumbnail {msgNode ms att} {
 }
 
 # XEP-0231: the <data/> in this stanza with that content id, as {mime base64}.
-# Only a <data/> whose bytes hash to its cid (bob_check, file.tcl) counts:
+# Only a <data/> whose bytes hash to its cid (::tacky::bob::check) counts:
 # the cid was never checked before (the audit of 2026-09-30), so a stanza
 # could carry any picture under a name that promises another.
 proc BobData {msgNode cid} {
     foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
         if {[xsearch $node -get @cid] ne $cid} continue
-        if {[catch {bob_check $cid "" [xsearch $node -get body]} bytes]} continue
+        if {[catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} continue
         return [list [xsearch $node -get @type] [binary encode base64 $bytes]]
     }
     return {}

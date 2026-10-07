@@ -3498,10 +3498,17 @@ test sims-thumbnail-whose-bytes-are-not-its-cid-is-refused {an inline <data/> th
     dict get [lindex [ExtractAttachments $m ""] 0] thumb
 } -result {}
 
+# Thumbnail publishing (jinglefile.tcl's own gate before `$client bob put`):
+# a thumbnail is only ever one thumb_data_uri would not refuse.
+proc bob_publish {mime b64} {
+    if {[thumb_data_uri $mime $b64] eq ""} { return "" }
+    return [$::_client bob put [string tolower $mime] [binary decode base64 -strict $b64]]
+}
+
 test bob-serves-our-published-cids {a cid we published is served with its max-age; any other is item-not-found} \
     {*}[tacky_env -mock conn -account $acc] -body {
-    set cid [$::_client file BobPublish -mime image/webp -data $thumb_b64]
-    set refused [$::_client file BobPublish -mime image/svg+xml -data $thumb_b64]
+    set cid [bob_publish image/webp $thumb_b64]
+    set refused [bob_publish image/svg+xml $thumb_b64]
     $::_client conn clear
     $::_client conn feed [j iq -type get -id b1 -from bob@example.com/phone -to $::acc/r {
         j data -ns urn:xmpp:bob -cid $cid
@@ -3534,48 +3541,48 @@ test bob-fetch-checks-and-keeps {a fetched blob is checked against its cid and k
     {*}[tacky_env -mock conn -account $acc] -body {
     set cid [bob_cid [binary decode base64 $thumb_b64]]
     set ::_got NONE
-    $::_client file BobFetch -from bob@example.com/phone -cid $cid -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch -from bob@example.com/phone -cid $cid -command {apply {{b} {set ::_got $b}}}
     set q [bob_answer $cid $thumb_b64 60]
     set first [list [xsearch $q -get @type] [xsearch $q -get @to] [xsearch $q data -get @cid] \
-        [expr {[lindex $::_got 1] eq $thumb_b64}] [expr {[$::_client file BobGet -cid $cid] ne {}}]]
+        [expr {[lindex $::_got 1] eq $thumb_b64}] [expr {[$::_client bob get $cid] ne {}}]]
     # Kept: a second fetch asks nobody.
     $::_client conn clear
     set ::_got NONE
-    $::_client file BobFetch -from bob@example.com/phone -cid $cid -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch -from bob@example.com/phone -cid $cid -command {apply {{b} {set ::_got $b}}}
     update
     lappend first [llength [$::_client conn get_written]] [expr {$::_got ne {}}]
     # Other bytes under the cid, and max-age 0.
     set cid2 [bob_cid wanted]
     set ::_got NONE
-    $::_client file BobFetch -from bob@example.com/phone -cid $cid2 -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch -from bob@example.com/phone -cid $cid2 -command {apply {{b} {set ::_got $b}}}
     bob_answer $cid2 $thumb_b64
     set forged $::_got
     set b [binary decode base64 $thumb_b64]
     $::_client file uncache -url https://nothing
     set cid3 "sha-256+[binary encode hex [hash_digest sha-256 $b]]@bob.xmpp.org"
     set ::_got NONE
-    $::_client file BobFetch -from bob@example.com/phone -cid $cid3 -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch -from bob@example.com/phone -cid $cid3 -command {apply {{b} {set ::_got $b}}}
     bob_answer $cid3 $thumb_b64 0
-    list $first $forged [expr {$::_got ne {}}] [$::_client file BobGet -cid $cid3]
+    list $first $forged [expr {$::_got ne {}}] [$::_client bob get $cid3]
 } -result {{get bob@example.com/phone sha1+* 1 1 0 1} {} 1 {}} -match glob
 
 test bob-fetch-answer-naming-another-cid-is-refused {an answer whose <data/> names another cid than asked is no answer} \
     {*}[tacky_env -mock conn -account $acc] -body {
     set b [binary decode base64 $thumb_b64]
     set ::_got NONE
-    $::_client file BobFetch -from bob@example.com/phone -cid [bob_cid asked] -command {apply {{b} {set ::_got $b}}}
+    $::_client bob fetch -from bob@example.com/phone -cid [bob_cid asked] -command {apply {{b} {set ::_got $b}}}
     bob_answer [bob_cid asked] $thumb_b64 60 [bob_cid $b]
-    list $::_got [$::_client file BobGet -cid [bob_cid $b]]
+    list $::_got [$::_client bob get [bob_cid $b]]
 } -result {{} {}}
 
 test bob-kept-blob-expires {a kept blob past its max-age is gone} \
     {*}[tacky_env -mock conn -account $acc] -body {
     set b [binary decode base64 $thumb_b64]
     set node [j data -ns urn:xmpp:bob -cid [bob_cid $b] -type image/webp -max-age 1 -body $thumb_b64]
-    set kept [$::_client file BobKeep -node $node]
-    set now [expr {[$::_client file BobGet -cid [bob_cid $b]] ne {}}]
+    set kept [$::_client bob keep -node $node]
+    set now [expr {[$::_client bob get [bob_cid $b]] ne {}}]
     after 2100
-    list [expr {$kept ne {}}] $now [$::_client file BobGet -cid [bob_cid $b]]
+    list [expr {$kept ne {}}] $now [$::_client bob get [bob_cid $b]]
 } -result {1 1 {}}
 
 proc bob_asks {} {

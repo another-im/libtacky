@@ -280,12 +280,10 @@ snit::type taco_jinglefile {
         # fetch cross the server in clear, and the picture would with them.
         if {!$jet} {
             lassign [thumb_data_parts [dict getdef $att thumb ""]] tMime tData
-            if {$tData ne ""} {
-                set cid [$client file BobPublish -mime $tMime -data $tData]
-                if {$cid ne ""} {
-                    dict set s thumb [dict create cid $cid mime $tMime \
-                        width [dict getdef $att thumb_width 0] height [dict getdef $att thumb_height 0]]
-                }
+            if {$tData ne "" && [thumb_data_uri $tMime $tData] ne ""} {
+                set cid [$client bob put [string tolower $tMime] [binary decode base64 -strict $tData]]
+                dict set s thumb [dict create cid $cid mime $tMime \
+                    width [dict getdef $att thumb_width 0] height [dict getdef $att thumb_height 0]]
             }
         }
         dict set s transports $transports
@@ -592,7 +590,7 @@ snit::type taco_jinglefile {
         if {$thumb ne ""} {
             dict set att thumb_width [dict get $thumb width]
             dict set att thumb_height [dict get $thumb height]
-            set kept [$client file BobGet -cid [dict get $thumb cid]]
+            set kept [$client bob get [dict get $thumb cid]]
             if {$kept ne {}} {
                 set uri [thumb_data_uri [dict get $thumb mime] [lindex $kept 1]]
                 if {$uri ne ""} { dict set att thumb $uri; set thumb "" }
@@ -622,13 +620,13 @@ snit::type taco_jinglefile {
             [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
     }
 
-    # Ask the offerer for its offer's thumbnail (file.tcl, BobFetch), once.
+    # Ask the offerer for its offer's thumbnail (modules/bob.tcl, fetch), once.
     method FetchThumbnail {sid} {
         set s [dict get $Sessions $sid]
         if {[dict get $s thumb_fetch] eq ""} return
         lassign [dict get $s thumb_fetch] cid mime
         dict set Sessions $sid thumb_fetch ""
-        $client file BobFetch -from [dict get $s peer] -cid $cid \
+        $client bob fetch -from [dict get $s peer] -cid $cid \
             -command [mymethod OnThumbnail [dict get $s chat] [dict get $s row_ts] $mime]
     }
 
@@ -642,7 +640,7 @@ snit::type taco_jinglefile {
         if {$t eq ""} { return "" }
         set uri [xsearch $t -get @uri]
         set mime [string tolower [xsearch $t -get @media-type]]
-        if {![regexp {^cid:(.+)$} $uri -> cid] || ![bob_cid_valid $cid] || ![is_thumb_mime $mime]} {
+        if {![regexp {^cid:(.+)$} $uri -> cid] || ![::tacky::bob::valid $cid] || ![is_thumb_mime $mime]} {
             return ""
         }
         set out [dict create cid $cid mime $mime width 0 height 0]
@@ -653,7 +651,7 @@ snit::type taco_jinglefile {
         return $out
     }
 
-    # The offer's thumbnail came back checked (file.tcl, BobFetch): onto
+    # The offer's thumbnail came back checked (modules/bob.tcl, fetch): onto
     # its row, which may have outlived the session.
     method OnThumbnail {chat ts mime blob} {
         if {$blob eq {}} return
