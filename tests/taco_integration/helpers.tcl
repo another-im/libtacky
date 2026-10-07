@@ -21,6 +21,8 @@ namespace eval ::test::server {
     # The launcher's port (tests/servers/_lib.sh exports XMPP_PORT), 5222
     # when none is set.
     variable PORT   [expr {[info exists ::env(XMPP_PORT)] && $::env(XMPP_PORT) ne "" ? $::env(XMPP_PORT) : 5222}]
+    # And its HTTP port (XMPP_HTTP_PORT: Prosody's OAuth endpoints), 5280.
+    variable HTTP_PORT [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne "" ? $::env(XMPP_HTTP_PORT) : 5280}]
     variable DOMAIN example.local
 }
 

@@ -90,7 +90,10 @@ media natives. The suites that dial a real server are `tests/taco_integration/`,
 opt-in: `make test-tacky-prosody` and `make test-tacky-ejabberd` start that
 server in a container with the OMEMO bot beside it, run them and tear
 everything down; `make test-integration` runs them against a server already
-up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT` in the environment).
+up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT` in the environment). The two
+rigs run side by side when each is given its own ports: `XMPP_PORT` for the
+client port (5222) and `XMPP_HTTP_PORT` for the server's HTTP port (5280,
+Prosody's OAuth endpoints), say 6222 and 6280 for the second.
 
 Coverage: `make coverage` counts each language from its own tests; `make
 coverage-all` builds the extensions instrumented, runs every suite against

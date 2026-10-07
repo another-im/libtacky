@@ -117,10 +117,10 @@ namespace eval ::test::groupcall_video {
         set sid [dict get $legs $peer]
         set h [lindex [array names ::tacky::media::PcCb */$sid] 0]
         if {$h eq ""} { return -1 }
-        dict get [::tacky::media::webrtc::Op test-streams $h] incoming
+        dict get [::tacky::media::native::WebrtcOp TestStreams $h] incoming
     }
 
-    proc camera {} { ::tacky::media::webrtc::Op test-camera }
+    proc camera {} { ::tacky::media::native::WebrtcOp TestCamera }
 
     # $script's count grows by $by within the live timeout: frames flowing now.
     proc grows {script {by 10}} {

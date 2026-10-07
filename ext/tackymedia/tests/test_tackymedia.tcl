@@ -27,6 +27,12 @@ interp alias {} rtc {} ::tacky::media::rtc
 set TESTNULL [expr {[info exists env(TACKYMEDIA_TESTNULL)] ? $env(TACKYMEDIA_TESTNULL) : ""}]
 testConstraint testnull [expr {$TESTNULL ne "" && [file exists $TESTNULL]}]
 testConstraint testCamera [expr {[info exists env(RTCMV_CAMERA)] && $env(RTCMV_CAMERA) eq "test"}]
+# libtackymedia_webrtc.so, the one implementation with test hooks: this
+# build's, when it is a webrtc build (TACKY_WEBRTC_LIB, else dist/).
+set WEBRTC [expr {[info exists env(TACKY_WEBRTC_LIB)] ? $env(TACKY_WEBRTC_LIB)
+    : [file join [file dirname [file dirname [file dirname [file dirname [file normalize [info script]]]]]] \
+        dist libtackymedia_webrtc.so]}]
+testConstraint webrtcLib [file exists $WEBRTC]
 
 # -- the events -------------------------------------------------------------
 
@@ -96,6 +102,7 @@ test tackymedia-commands {the binding's commands, one per call of the header} -b
     open-data-channel send-data buffered-amount close-data attach-audio
     set-audio-device set-audio-volume attach-video-sender attach-video-receiver
     set-video-enabled set-video-device open-preview close-preview stats
+    test-camera test-streams
 }]
 
 # -- the backend ------------------------------------------------------------
@@ -247,7 +254,7 @@ test tackymedia-no-such-pc {every pc command refuses an id that is no live pc} -
         {rtc attach-audio $h nope t} {rtc set-audio-device $h nope -kind capture -id x}
         {rtc set-audio-volume $h nope -kind capture -volume 1} {rtc attach-video-sender $h nope t}
         {rtc attach-video-receiver $h nope t} {rtc set-video-enabled $h nope -on 0}
-        {rtc set-video-device $h nope -id x} {rtc stats $h nope}
+        {rtc set-video-device $h nope -id x} {rtc stats $h nope} {rtc test-streams $h nope}
     } {
         catch [subst $call] err
         lappend out [list $err [lindex $::errorCode 3]]
@@ -528,6 +535,40 @@ test tackymedia-log {log-level: the implementation's lines, each `level line` on
 test tackymedia-log-bad-level {log-level takes the header's levels} -body {
     rtc log-level loud {apply {{l m} {}}}
 } -returnCodes error -result {bad level "loud": must be none, fatal, error, warning, info, debug, or verbose}
+
+# -- the test hooks -------------------------------------------------------------
+
+test tackymedia-test-hooks-refused {the linked implementation has no test hooks: both are UNSUPPORTED, by name} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    set out {}
+    foreach call {{rtc test-camera $h} {rtc test-streams $h p}} {
+        catch [subst $call] err
+        lappend out [list $err [lindex $::errorCode 2] [lindex $::errorCode 3]]
+    }
+    set out
+} -cleanup { rtc close $h } -result {{{test-camera: the implementation has no test hooks} -3 UNSUPPORTED} {{test-streams: the implementation has no test hooks} -3 UNSUPPORTED}}
+
+test tackymedia-test-hooks-testnull {a library opened by path without the hooks is refused the same way} -constraints testnull -body {
+    set h [rtc open -command ev -lib $::TESTNULL]
+    list [catch {rtc test-camera $h} err] $err
+} -cleanup { rtc close $h } -result {1 {test-camera: the implementation has no test hooks}}
+
+test tackymedia-test-hooks-webrtc {libtackymedia_webrtc's hooks: the camera's state and a pc's frame counts, nothing moving yet} -constraints webrtcLib -setup {
+    set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    set h [rtc open -command ev -lib $::WEBRTC]
+    rtc create-peer $h p
+} -body {
+    set cam [rtc test-camera $h]
+    list [lsort [dict keys $cam]] [dict get $cam open] [dict get $cam users] \
+        [rtc test-streams $h p] [catch {rtc test-streams $h nope} err] $err
+} -cleanup { rtc close $h } -result {{open opens preview users} 0 0 {preview 0 incoming 0} 1 {no such peer connection: nope}}
+
+test tackymedia-test-hooks-args {the hooks take a handle, and a pc} -body {
+    list [catch {::tacky::media::rtc::test-camera} e1] $e1 [catch {::tacky::media::rtc::test-streams x} e2] $e2
+} -result {1 {wrong # args: should be "::tacky::media::rtc::test-camera handle"} 1 {wrong # args: should be "::tacky::media::rtc::test-streams handle pc"}}
 
 # A failure fails the make that ran this (tcltest alone exits 0).
 set failed $::tcltest::numTests(Failed)

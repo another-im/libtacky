@@ -83,9 +83,14 @@ trap cleanup EXIT INT TERM HUP
 # Whichever launcher is running: its container name says which, and each
 # server registers an account with its own ctl tool (same argument order).
 echo ">>> Locating server container"
-SERVER_CONTAINER="$("$CTR" ps --filter 'name=prosody-test-' --format '{{.Names}}' | head -n1)"
-REGISTER=(prosodyctl register)
-if [ -z "$SERVER_CONTAINER" ]; then
+# The launcher that started us says which server (XMPP_SERVER); without
+# it, whichever is running. Both may run at once, each on its own ports.
+SERVER_CONTAINER=""
+if [ "${XMPP_SERVER-}" != "ejabberd" ]; then
+  SERVER_CONTAINER="$("$CTR" ps --filter 'name=prosody-test-' --format '{{.Names}}' | head -n1)"
+  REGISTER=(prosodyctl register)
+fi
+if [ -z "$SERVER_CONTAINER" ] && [ "${XMPP_SERVER-}" != "prosody" ]; then
   SERVER_CONTAINER="$("$CTR" ps --filter 'name=ejabberd-test-' --format '{{.Names}}' | head -n1)"
   REGISTER=(ejabberdctl register)
 fi

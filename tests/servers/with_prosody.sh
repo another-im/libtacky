@@ -24,7 +24,7 @@
 # tip.tar.gz there, or set PROSODY_MODULES_REFRESH=1, to take a newer tip),
 # unpacked and mounted at /opt/prosody-modules, which plugin_paths names.
 #
-# HTTP is plain, on 5280, with http_external_url http://127.0.0.1:5280/:
+# HTTP is plain, on XMPP_HTTP_PORT (5280), with http_external_url http://127.0.0.1:5280/:
 # the client takes plain http only from a loopback host, and the build image
 # the suites run in shares the host's network. So the OAuth endpoints are
 #   http://127.0.0.1:5280/.well-known/oauth-authorization-server  (RFC 8414)
@@ -131,13 +131,16 @@ modules_enabled = {
 }
 plugin_paths = { "/opt/prosody-modules" }
 c2s_ports = { ${PORT_HOST} }
+-- No server-to-server: the rig is one domain, and the ejabberd rig may run
+-- beside this one on the same host network (both would take 5269).
+s2s_ports = { }
 
 -- HTTP for the OAuth endpoints (see the header): plain, on the host's
 -- loopback, and every Host header served as the test domain.
-http_ports = { 5280 }
+http_ports = { ${HTTP_PORT_HOST} }
 http_interfaces = { "127.0.0.1" }
 https_ports = { }
-http_external_url = "http://127.0.0.1:5280/"
+http_external_url = "http://127.0.0.1:${HTTP_PORT_HOST}/"
 http_default_host = "${DOMAIN}"
 
 -- mod_http_oauth2. PKCE (S256) is required by default

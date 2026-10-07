@@ -3,6 +3,7 @@
 # Prosody (with_prosody.sh) is the one rig with the whole of it: OAUTHBEARER
 # in core, the authorization server from the community mod_http_oauth2
 # (RFC 8414 metadata at http://127.0.0.1:5280/.well-known/oauth-authorization-server,
+# the port XMPP_HTTP_PORT when the rig was given one,
 # RFC 7591 registration, PKCE required) and XEP-0494 from
 # mod_client_management. The suite plays the browser itself: it opens the
 # URL oauth_begin answers, posts the login form (username, password) to
@@ -182,7 +183,7 @@ namespace eval ::test::oauth_int {
                 lassign [split $pair =] k v
                 dict set q $k [::tacky::UriDecode $v]
             }
-            list [string match http://127.0.0.1:5280/oauth2/authorize?* $url] \
+            list [string match http://127.0.0.1:$::test::server::HTTP_PORT/oauth2/authorize?* $url] \
                 [dict get $q response_type] [dict get $q code_challenge_method] \
                 [dict get $q redirect_uri] \
                 [expr {[dict get $q state] eq [dict get $begun state]}] \
@@ -204,7 +205,7 @@ namespace eval ::test::oauth_int {
                 [field $TEST oauth_token_endpoint] \
                 [expr {[field $TEST oauth_client_id] ne ""}] \
                 [expr {[field $TEST oauth_client_secret] ne ""}]
-        } -result {test@example.local {} 1 1 http://127.0.0.1:5280/oauth2/token 1 1}
+        } -result [list test@example.local {} 1 1 http://127.0.0.1:$::test::server::HTTP_PORT/oauth2/token 1 1]
 
     test oauth-int-oauth-sign-in-is-issued-a-fast-token \
         {the OAUTHBEARER sign-in asks for a FAST token inline, and the row holds it} \

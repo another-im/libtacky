@@ -102,12 +102,7 @@ listen:
     starttls: true
     starttls_required: false
   -
-    port: 5269
-    ip: "::"
-    module: ejabberd_s2s_in
-    max_stanza_size: 524288
-  -
-    port: 5280
+    port: ${HTTP_PORT_HOST}
     ip: "::"
     module: ejabberd_http
     request_handlers:

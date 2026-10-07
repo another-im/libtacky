@@ -17,7 +17,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 run_args=(--network host)
-for v in XMPP_SERVER SPOOF_SSL_CERT XMPP_CONNECT_HOST XMPP_PORT \
+for v in XMPP_SERVER SPOOF_SSL_CERT XMPP_CONNECT_HOST XMPP_PORT XMPP_HTTP_PORT \
          OMEMO_BOT_JID OMEMO_BOT_PASSWORD OMEMO_BOT_CONTAINER \
          XMPP_OAUTH_TOKEN; do
   if [ -n "${!v-}" ]; then run_args+=(-e "$v=${!v}"); fi

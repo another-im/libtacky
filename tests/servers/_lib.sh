@@ -40,6 +40,12 @@ DOMAIN="example.local"
 # the bot connects to it.
 PORT_HOST="${XMPP_PORT:-5222}"
 export XMPP_PORT="$PORT_HOST"
+# The server's HTTP port (Prosody's OAuth endpoints, ejabberd's API):
+# XMPP_HTTP_PORT, else 5280; exported for the OAuth suite. Two rigs run side
+# by side on the host's network with their own XMPP_PORT and XMPP_HTTP_PORT
+# (5222/5280 and 6222/6280, say).
+HTTP_PORT_HOST="${XMPP_HTTP_PORT:-5280}"
+export XMPP_HTTP_PORT="$HTTP_PORT_HOST"
 # The address the suites dial for DOMAIN (helpers.tcl: server_args).
 export XMPP_CONNECT_HOST=127.0.0.1
 

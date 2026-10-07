@@ -53,6 +53,13 @@
  *   tacky::media::rtc::open-preview H NAME ?-device-id ID?
  *   tacky::media::rtc::close-preview H NAME
  *   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
+ *   tacky::media::rtc::test-camera H     -> dict open opens users preview
+ *   tacky::media::rtc::test-streams H PC -> dict preview incoming
+ *
+ * The last two are the test hooks libtackymedia_webrtc exports beside the
+ * header (its src/test_hooks.h: the shared camera's state, a pc's frame
+ * counts), looked up by name when a library is opened by path and refused
+ * as UNSUPPORTED when it has none; the linked implementation has none.
  *
  * The options are the contract's own, so the adapter passes what it is given.
  *
@@ -167,12 +174,27 @@ static const Api linkedApi = {
 };
 #endif
 
+/* The test hooks of an implementation that has them (libtackymedia_webrtc's
+ * src/test_hooks.h, mirrored here so the binding needs only the ABI header):
+ * the shared camera's state and a pc's frame counts. Optional symbols,
+ * resolved by name beside the table; NULL when the library has none. */
+typedef struct {
+    int      open;
+    int      opens;
+    int      users;
+    uint64_t preview_frames;
+} TestCameraState;
+typedef void (*TestCameraFn)(TestCameraState *);
+typedef int (*TestStreamsFn)(tacky_media_pc *, uint64_t *, uint64_t *);
+
 /* One open backend. */
 typedef struct {
     Tcl_Interp *interp;
     const Api *api;           /* &linkedApi, or &loaded */
     Api loaded;
     void *dl;                 /* the -lib library, NULL for the linked one */
+    TestCameraFn test_camera; /* the hooks, or NULL */
+    TestStreamsFn test_streams;
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -569,6 +591,10 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     }
     ABI_FUNCTIONS(X)
 #undef X
+    sym = dlsym(be->dl, "tacky_media_test_camera");
+    memcpy(&be->test_camera, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_test_streams");
+    memcpy(&be->test_streams, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -1280,6 +1306,61 @@ StatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
+/* -- test hooks ---------------------------------------------------------- */
+
+static int
+NoHooks(Tcl_Interp *interp, const char *what)
+{
+    char msg[200];
+    snprintf(msg, sizeof msg, "%s: the implementation has no test hooks", what);
+    return atcl_error(interp, PKG, TACKY_MEDIA_E_UNSUPPORTED, "UNSUPPORTED", msg);
+}
+
+/* tacky::media::rtc::test-camera H -> the shared camera's state */
+static int
+TestCameraCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    TestCameraState st;
+    Tcl_Obj *d;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    be = GetBackend(interp, objv[1]);
+    if (be == NULL) return TCL_ERROR;
+    if (be->test_camera == NULL) return NoHooks(interp, "test-camera");
+    memset(&st, 0, sizeof st);
+    be->test_camera(&st);
+    d = Tcl_NewListObj(0, NULL);
+    Put(d, "open", Tcl_NewBooleanObj(st.open));
+    Put(d, "opens", Tcl_NewIntObj(st.opens));
+    Put(d, "users", Tcl_NewIntObj(st.users));
+    Put(d, "preview", Tcl_NewWideIntObj((Tcl_WideInt) st.preview_frames));
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::test-streams H PC -> the pc's frame counts */
+static int
+TestStreamsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    uint64_t preview = 0, incoming = 0;
+    Tcl_Obj *d;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    if (be->test_streams == NULL) return NoHooks(interp, "test-streams");
+    rc = be->test_streams(pc, &preview, &incoming);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "test-streams");
+    d = Tcl_NewListObj(0, NULL);
+    Put(d, "preview", Tcl_NewWideIntObj((Tcl_WideInt) preview));
+    Put(d, "incoming", Tcl_NewWideIntObj((Tcl_WideInt) incoming));
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
 /* -- init ---------------------------------------------------------------- */
 
 #ifdef _WIN32
@@ -1321,6 +1402,8 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "open-preview", OpenPreviewCmd },
         { "close-preview", ClosePreviewCmd },
         { "stats", StatsCmd },
+        { "test-camera", TestCameraCmd },
+        { "test-streams", TestStreamsCmd },
     };
     char name[64];
     size_t i;

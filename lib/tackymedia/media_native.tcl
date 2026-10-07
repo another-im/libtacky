@@ -157,6 +157,18 @@ foreach {verb command} {
 }
 unset verb command
 
+# The implementation's test hooks (the binding's test-camera and
+# test-streams), for the suites that count frames: refused by an
+# implementation without them.
+proc ::tacky::media::native::TestCamera {} {
+    variable B
+    return [::tacky::media::rtc::test-camera $B]
+}
+proc ::tacky::media::native::TestStreams {pc} {
+    variable B
+    return [::tacky::media::rtc::test-streams $B $pc]
+}
+
 # jlog's native log sources (lib/taco/modules/jlog.tcl). An implementation
 # has one sink and one level for all of its engines, its lines prefixed with
 # the engine's name ("rtc: " libdatachannel, "rtcma: ", "rtcmv: ", and
