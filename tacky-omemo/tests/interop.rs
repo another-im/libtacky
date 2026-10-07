@@ -416,7 +416,7 @@ fn payloads_open_on_the_other_side() {
     let text = b"Wohltemperiertes Klavier, BWV 846";
     let (mut ciphertext, mut key, mut iv) = (vec![0; text.len()], [0; 32], [0; 12]);
     assert_eq!(unsafe { c::omemoEncryptMessage(ciphertext.as_mut_ptr(), &mut key, &mut iv, text.as_ptr(), text.len()) }, 0);
-    assert_eq!(payload::open(&key, &iv, &ciphertext).unwrap(), text);
+    assert_eq!(payload::open(&key, &iv, &ciphertext).unwrap().as_slice(), text);
 
     let sealed = payload::seal(text).unwrap();
     let mut plain = vec![0; text.len()];
