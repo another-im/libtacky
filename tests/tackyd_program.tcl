@@ -1,0 +1,103 @@
+# dist/tackyd running programs (embed/tackyd_main.c): a script named on its
+# command line, and a program attached to a copy of it, which is how a Tcl
+# program on the tacky:: packages ships as one executable.
+#
+#   tclsh9.0 tests/tackyd_program.tcl path-to-tackyd
+#
+# Covered: no script and no program is the usage and exit 2; a script runs
+# with its arguments and finds the tacky:: packages and the extensions with
+# nothing from the machine's Tcl; its exit status is the script's; a copy
+# with a zip appended runs the zip's main.tcl from //zipfs:/main, every
+# argument the program's (one that looks like an option too), sourcing its
+# siblings; a zip without main.tcl leaves the copy a plain tackyd.
+
+set bin [file normalize [lindex $argv 0]]
+set dir [file join [file tempdir] tackyd-program-[pid]]
+file mkdir $dir
+set fails 0
+
+proc check {name cond} {
+    if {[uplevel 1 [list expr $cond]]} {
+        puts "ok   $name"
+    } else {
+        puts "FAIL $name"
+        incr ::fails
+    }
+}
+
+# {status output} of running CMD, stderr folded into the output.
+proc run {args} {
+    set rc [catch {exec {*}$args 2>@1} out opts]
+    set status 0
+    if {$rc} {
+        set code [dict get $opts -errorcode]
+        set status [expr {[lindex $code 0] eq "CHILDSTATUS" ? [lindex $code 2] : -1}]
+    }
+    return [list $status $out]
+}
+
+proc write {path text} {
+    file mkdir [file dirname $path]
+    set f [open $path w]
+    puts -nonewline $f $text
+    close $f
+}
+
+# A copy of tackyd with the zip of DIR appended, made the way a program's
+# build makes it: tackyd's own `zipfs mkzip`, then the bytes after the copy's.
+proc program {out dir} {
+    write $::dir/mkzip.tcl {lassign $argv out dir; zipfs mkzip $out $dir $dir}
+    lassign [run $::bin $::dir/mkzip.tcl $out.zip $dir] status output
+    if {$status != 0} { error "mkzip: $output" }
+    file copy -force $::bin $out
+    set o [open $out a]
+    set z [open $out.zip r]
+    fconfigure $o -translation binary
+    fconfigure $z -translation binary
+    fcopy $z $o
+    close $z
+    close $o
+    file attributes $out -permissions 0755
+    return $out
+}
+
+puts "-- no script"
+lassign [run $bin] status out
+check "usage and exit 2" {$status == 2 && [string match "usage:*" $out]}
+lassign [run $bin -x] status out
+check "an option is no script name" {$status == 2}
+
+puts "-- a script"
+write $dir/s.tcl {
+    package require tacky::xmpp::component
+    puts [list $argv [package present tacky::core] [tacky::core::json::object a 1] \
+        [string match //zipfs:/app/* [info library]] [llength [lsearch -all -not -glob $auto_path //zipfs:*]]]
+}
+lassign [run $bin $dir/s.tcl -data x y] status out
+check "runs with its arguments" {$status == 0 && [lindex $out 0] eq {-data x y}}
+check "the packages and extensions are the image's" {[lrange $out 1 2] eq {0.1 {{"a":1}}}}
+check "the Tcl library is the image's, auto_path nothing outside it" {[lrange $out 3 4] eq {1 0}}
+write $dir/e.tcl {exit 7}
+check "the exit status is the script's" {[lindex [run $bin $dir/e.tcl] 0] == 7}
+
+puts "-- a program"
+write $dir/app/main.tcl {
+    source [file join [file dirname [info script]] lib.tcl]
+    puts [list $argv [info script] [helper]]
+}
+write $dir/app/lib.tcl {proc helper {} { return sibling }}
+set prog [program $dir/prog $dir/app]
+lassign [run $prog -data /var/lib/x --flag] status out
+check "main.tcl runs with every argument" {$status == 0 && [lindex $out 0] eq {-data /var/lib/x --flag}}
+check "from //zipfs:/main, its siblings beside it" {[lrange $out 1 2] eq {//zipfs:/main/main.tcl sibling}}
+lassign [run $prog] status out
+check "with none too" {$status == 0 && [lindex $out 0] eq {}}
+write $dir/other/readme.txt "no main here"
+set plain [program $dir/plain $dir/other]
+lassign [run $plain $dir/s.tcl q] status out
+check "a zip without main.tcl leaves a plain tackyd" {$status == 0 && [lindex $out 0] eq {q}}
+
+file delete -force $dir
+puts ""
+if {$fails} { puts "$fails FAILED"; exit 1 }
+puts "all ok"

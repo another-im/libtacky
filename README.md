@@ -11,6 +11,12 @@ speaks XMPP itself.
 - **tackyd-json** (`make tackyd-json`, `embed/tackyd.c`): the library as a
   daemon speaking the wire on stdin/stdout, for a host that would rather
   spawn a process than link; `examples/tackyd-json/test.tcl` is its smoke test.
+- **tackyd** (`make tackyd`, `embed/tackyd_main.c`): the same interpreter
+  running a program written in Tcl on the `tacky::` packages instead of the
+  wire: a script named on its command line, or the `main.tcl` of a zip
+  appended to a copy of it, which is how such a program ships as one
+  executable with no Tcl on the machine (`zipfs mkzip` by tackyd, then
+  `cat dist/tackyd PROGRAM.zip > PROGRAM`).
 - **examples/tacky-tk**: a reference Tk client, driving taco in process
   through `tests/driver` rather than over the wire.
 
@@ -324,6 +330,7 @@ them). `HOST=1` runs a target on the host anyway.
 |---|---|
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make tackyd-json` | `dist/tackyd-json`, the daemon: `libtacky.a` behind length-prefixed JSON on stdin/stdout |
+| `make tackyd` | `dist/tackyd`, `libtacky.a`'s interpreter running a script or an appended program (`make test-tackyd`) |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
 | `make media`, `make webrtc`, `make tacky-media` | the native media backend `MEDIA_BACKEND` names, from `tacky-media`, with the binding `ext/media` in `_build/ext/media/`: `webrtc` (default; `dist/libtackymedia_webrtc.so`) or `datachannel` (libtackymedia beside the binding); `none` for a build without one |
 | `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `check-api`) |

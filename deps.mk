@@ -202,7 +202,7 @@ floor-clean:
 	@# The archive and its objects are tcl.mk's, under its BUILDDIR (the
 	@# Makefile's; _build when this file is read alone).
 	rm -rf $(TACKY_DIR)/dist $(addprefix $(or $(BUILDDIR),$(TACKY_DIR)/_build)/,libtacky.a \
-	       scripts.o scripts.zip shim.o ext-static tackyd.o)
+	       scripts.o scripts.zip shim.o ext-static tackyd.o tackyd_main.o)
 	rm -rf $(LIBRESSL_SRC) $(LIBRESSL_BUILD)/build $(LIBRESSL_PREFIX)
 	rm -rf $(SQLCIPHER_SRC) $(SQLITE3_TCL9_OBJ)
 	rm -f .tacky-load.tcl .rtc-load.tcl $(TACKY_DIR)/tests/.run-one.tcl

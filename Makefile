@@ -346,7 +346,7 @@ test-lib: dist/lib$(LIB_NAME).a
 .PHONY: all test help coverage-all
 all: floor dist
 
-test: floor-test
+test: floor-test test-tackyd
 
 ## help: list targets
 help:
@@ -441,6 +441,37 @@ ifeq ($(STRIP),1)
 	objcopy --only-keep-debug $@ $@.debug && strip -s $@ && objcopy --add-gnu-debuglink=$@.debug $@
 endif
 	@echo "$@ ready"
+
+# tackyd: the same interpreter running a program written on the tacky::
+# packages instead of the wire (embed/tackyd_main.c): a script, or the
+# main.tcl of a zip appended to a copy of it, which is how such a program
+# ships as one executable: the zip made by `zipfs mkzip` (run by tackyd),
+# then `cat dist/tackyd PROGRAM.zip > PROGRAM`. Not `zipfs mkimg`, which
+# takes the script tree inside tackyd's .rodata for an attached zip and cuts
+# the executable there.
+TACKYD_RUN     := dist/tackyd
+TACKYD_RUN_OBJ := $(BUILDDIR)/tackyd_main.o
+
+.PHONY: tackyd
+tackyd: $(TACKYD_RUN)
+
+$(TACKYD_RUN_OBJ): embed/tackyd_main.c embed/extensions.h $(TCL_STAMPS) $(EMBED_FLAGS_STAMP)
+	mkdir -p $(@D)
+	$(CC) -O2 -g -Wall -Wextra $(TCL_CFLAGS) $(EMBED_CFLAGS) -c -o $@ embed/tackyd_main.c
+
+$(TACKYD_RUN): $(TACKYD_RUN_OBJ) dist/lib$(LIB_NAME).a
+	mkdir -p $(@D)
+	$(CXX) -o $@ $(TACKYD_RUN_OBJ) dist/lib$(LIB_NAME).a -pthread $(TCL_SYSLIBS) -lrt $(SIZE_LDFLAGS)
+ifeq ($(STRIP),1)
+	objcopy --only-keep-debug $@ $@.debug && strip -s $@ && objcopy --add-gnu-debuglink=$@.debug $@
+endif
+	@echo "$@ ready"
+
+# test-tackyd: dist/tackyd runs a script and an appended program
+# (tests/tackyd_program.tcl).
+.PHONY: test-tackyd
+test-tackyd: tackyd
+	$(TCLSH9) tests/tackyd_program.tcl $(TACKYD_RUN)
 
 # ---------------------------------------------------------------------------
 # Android arm64 (README.md: the apk's backend archive).
