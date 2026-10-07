@@ -483,3 +483,59 @@ test sm-acked-names-the-ops {an acked event carries the op of each stanza beside
     llength [dict get $e ops]
 } -result 2
 
+
+# -- the review of 2026-10-07: a connection's books start at the dial -----------------
+
+test sm-review-b1-a-slow-redial-after-a-resume {after a resumed stream drops, the next dial's resume deadline does not start before <resume/> goes out: a dial slower than the deadline still resumes} -body {
+    set S [ready -autoreconnect 1 -backoff {100} -resume-timeout 5000 -connect-timeout 20000]
+    mockstream::closed [rig::h] eof gone
+    rig::advance 100
+    rig::open
+    rig::login
+    set out [dict get [lsearch -inline -index 1 [rig::notable] ready] resumed]
+    mockstream::closed [rig::h] eof gone
+    rig::advance 100
+    rig::events
+    rig::advance 6000
+    lappend out [rig::types] [rig::st state] [rig::st resumable]
+    rig::open
+    rig::login
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    lappend out [dict get $e resumed]
+} -result {1 {} connecting 1 1}
+
+test sm-review-b2-a-dial-refused-before-open-keeps-the-id {after a refused resume and a fresh bind, a later dial that dies before the stream opens keeps the new id} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    mockstream::closed [rig::h] eof gone
+    rig::advance 100
+    set ::rig::Server(resume) failed
+    set ::rig::Server(sid) sid-2
+    rig::open
+    rig::login
+    set out [rig::st resumable]
+    mockstream::closed [rig::h] eof gone
+    rig::advance 100
+    mockstream::closed [rig::h] refused "connection refused"
+    lappend out [rig::st resumable]
+    rig::advance 5000
+    set ::rig::Server(resume) resumed
+    rig::open
+    rig::login
+    lappend out [string match "*previd='sid-2'*" [rig::wire]]
+} -result {1 1 1}
+
+test sm-review-b4-no-stale-ack-due {an <r/> schedule of a stream abandoned by the host's connect does not reach the next stream as an ack deadline} -body {
+    set S [ready -ack-timeout 500 -ping-interval 0]
+    tacky::session::send $S [rig::msg m1]
+    tacky::session::connect $S
+    rig::advance 100
+    set ::rig::Server(resume_h) 1
+    # This dial, not another: the server answers it.
+    mockstream::onsend [rig::h] ::rig::Serve
+    mockstream::opened [rig::h]
+    mockstream::header [rig::h]
+    rig::login
+    rig::events
+    rig::advance 600
+    list [rig::st state] [rig::types]
+} -result {connected {}}

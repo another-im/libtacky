@@ -430,3 +430,12 @@ test stream-the-core-trace-and-log {the core's preamble shows in the console; th
     }
     set out
 } -result {2 warning 1 warning}
+
+test stream-review-c1-send-refuses-at-the-call {a node the stream would refuse is refused by send itself, on a ready stream and while queued, and nothing is kept} -body {
+    set bad [dict create tag {not a name} ns jabber:client attrs {} body {} tail {} children {}]
+    set S [rig::new]
+    set out [list [catch {tacky::session::send $S $bad}] [lindex $::errorCode 3] [rig::st pending]]
+    rig::connect
+    rig::wire
+    lappend out [catch {tacky::session::send $S $bad}] [lindex $::errorCode 3] [rig::st unacked] [rig::wire]
+} -result {1 ARG 0 1 ARG 0 {}}

@@ -339,7 +339,8 @@ proc ::tacky::session::stream::OnFeatures {S node} {
         return
     }
     if {![Get $S authenticated]} {
-        Phase $S sasl
+        # sasl::Begin says `authenticating` itself once it has a mechanism:
+        # a policy that refuses every one never says it.
         if {![sasl::Begin $S $node]} {
             # Neither SASL nor SASL2 before authentication: a server (or
             # whoever is in its place) skipping to <bind/> gets no bound

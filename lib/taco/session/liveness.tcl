@@ -163,6 +163,15 @@ proc ::tacky::session::liveness::Probe {S} {
     P $S probe [Now]
 }
 
+# When the core last read from the socket (tacky::stream stats, on the
+# clock of tacky::stream now), or "" when it cannot say.
+proc ::tacky::session::liveness::CoreRead {S} {
+    set h [Get $S stream]
+    if {$h eq "" || [catch {tacky::stream stats $h} st] || ![dict exists $st last_read_ms]} { return "" }
+    set ms [dict get $st last_read_ms]
+    return [expr {$ms > 0 ? $ms : ""}]
+}
+
 # The keepalive's XEP-0199 answer: an iq result or error with its id, from
 # the server (or from nobody, which on a client stream is the server too).
 # Anyone else's stanza with that id is the host's.
@@ -362,6 +371,11 @@ proc ::tacky::session::liveness::Settle {S} {
         csi::Due $S $now
         set interval [dict get $cfg -ping-interval]
         if {[KeepaliveDue $S] && $now - [G $S last_read] >= $interval} {
+            # Bytes read but not yet delivered count as heard from.
+            set read [CoreRead $S]
+            if {$read ne "" && $read > [G $S last_read]} { P $S last_read $read }
+        }
+        if {[KeepaliveDue $S] && $now - [G $S last_read] >= $interval} {
             if {[sm::Enabled $S]} {
                 sm::AskNow $S
                 set what "<r/>"
@@ -383,6 +397,19 @@ proc ::tacky::session::liveness::Settle {S} {
         if {[G $S resume_asked] eq "" && ![Get $S ready] && [sm::ResumeSent $S]} {
             P $S resume_asked $now
             session::Log $S verbose "<resume/> sent, ${rt}ms for the server to answer"
+        }
+        # Any byte off the socket answers a probe, read into an element or
+        # not yet: the core delivers a backlog sixteen elements a pass, and
+        # an answer already read may still be waiting behind a page of
+        # archive when the grace runs out.
+        set probe [G $S probe]
+        if {$probe ne "" && $now - $probe >= [Grace $S]} {
+            set read [CoreRead $S]
+            if {$read ne "" && $read >= $probe} {
+                NoteRtt $S [expr {$read - $probe}]
+                P $S probe ""
+                P $S last_read $read
+            }
         }
         set asked [G $S resume_asked]
         set probe [G $S probe]

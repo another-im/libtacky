@@ -33,6 +33,8 @@
 #   mockstream::binding H TYPE BYTES what `binding` answers (else UNAVAILABLE)
 #   mockstream::onsend H CMD         {*}CMD H NODE after every element sent: a
 #                                    scripted server answering as it goes
+#   mockstream::bytes H              the core read bytes now and has not
+#                                    delivered them (stats' last_read_ms)
 #   mockstream::closing H auto|manual  auto (the default): `close` is
 #                                    answered with `closed` from the event
 #                                    loop, as the core does after its grace
@@ -230,7 +232,8 @@ proc mockstream::Cmd {sub args} {
             return [dict get $H($h) link]
         }
         stats {
-            return [dict create bytes_in 0 bytes_out 0 last_read_ms 0 queued_out 0]
+            set lr [expr {[dict exists $H($h) last_read] ? [dict get $H($h) last_read] : 0}]
+            return [dict create bytes_in 0 bytes_out 0 last_read_ms $lr queued_out 0]
         }
         destroy {
             # What it was given and nobody read yet stays readable: a
@@ -269,6 +272,8 @@ proc mockstream::calls {h} { variable H; return [dict get $H($h) calls] }
 proc mockstream::headers {h} { variable H; return [dict get $H($h) headers] }
 proc mockstream::exists {h} { variable H; return [info exists H($h)] }
 proc mockstream::binding {h type bytes} { variable H; dict set H($h) binding $type $bytes }
+# The core read bytes now (stats' last_read_ms) that it has not delivered.
+proc mockstream::bytes {h} { variable H; dict set H($h) last_read [Now] }
 proc mockstream::onsend {h cmd} { variable H; dict set H($h) onsend $cmd }
 proc mockstream::closing {h how} { variable H; dict set H($h) closing $how }
 

@@ -428,3 +428,17 @@ test live-the-timer-fires-on-real-time {with the real clock the one timer wakes 
     set h2 [rig::h]
     lappend out [wait_until {[rig::h] ne $h2}] [string match *probe* [lsearch -inline -index 1 [rig::notable] conn_error]]
 } -result {1 1 1}
+
+test live-review-b3-bytes-answer-a-probe {bytes the core has read and not yet delivered answer a probe as an element would} -body {
+    set S [ready -probe-grace 200]
+    tacky::session::network_changed $S
+    rig::advance 100
+    mockstream::bytes [rig::h]
+    rig::advance 150
+    set out [rig::st state]
+    # A new probe, and bytes read before it answer nothing: the grace (three
+    # round trips of 100 ms by now) runs out.
+    tacky::session::network_changed $S
+    rig::advance 400
+    lappend out [rig::st state]
+} -result {connected disconnected}

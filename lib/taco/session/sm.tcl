@@ -70,14 +70,18 @@ proc ::tacky::session::sm::Ahead {a b} {
 proc ::tacky::session::sm::G {S k} { return [dict get $::tacky::session::State($S) sm $k] }
 proc ::tacky::session::sm::P {S k v} { dict set ::tacky::session::State($S) sm $k $v }
 
-# A new connection: the per-connection counters start over, and a client
-# holding an id offers it, with the count the host has made durable.
-proc ::tacky::session::sm::Connected {S} {
+# The per-connection books, empty: at every dial and every abandon.
+proc ::tacky::session::sm::Reset {S} {
     foreach {k v} {enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0
                    last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0
                    failed_h ""} {
         P $S $k $v
     }
+}
+
+# The connection is open: a client holding an id offers it, with the count
+# the host has made durable.
+proc ::tacky::session::sm::Connected {S} {
     set id [G $S id]
     if {[Get $S mode] eq "client" && $id ne ""} {
         set h [SessionDurable $S]

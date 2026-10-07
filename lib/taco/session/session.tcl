@@ -282,7 +282,19 @@ proc ::tacky::session::send {S node} {
     foreach k {ns attrs body tail children} {
         if {![dict exists $node $k]} { dict set node $k {} }
     }
-    session::Queue $S $node
+    # A node the stream would refuse is refused here, at the call, as the
+    # core refused it: sent at once, the stream's own check answers; queued,
+    # the writer checks it now.
+    if {![session::Now $S]} {
+        set probe $node
+        if {[dict get $probe ns] eq ""} { dict set probe ns jabber:client }
+        if {[catch {tacky::xml::write $probe} err]} {
+            return -code error -errorcode {ATCL tackycore 1 ARG} $err
+        }
+    }
+    if {[catch {session::Queue $S $node} err opts]} {
+        return -code error -errorcode {ATCL tackycore 1 ARG} $err
+    }
     liveness::Settle $S
     return
 }
@@ -440,6 +452,9 @@ proc ::tacky::session::session::Dial {S} {
     set cfg [Get $S config]
     if {$cfg eq ""} return
     Abandon $S
+    # A fresh connection from the dial on, not from the core's OPEN: a dial
+    # that dies before it opens must not read the last one's resume flags.
+    sm::Reset $S
     set mode [dict get $cfg -mode]
     set resuming [expr {$mode eq "client" && [sm::Resumable $S]}]
     set ep [Get $S redirect]
@@ -492,6 +507,11 @@ proc ::tacky::session::session::Abandon {S} {
     Set $S conn 0
     Set $S ready 0
     Set $S opened 0
+    # The connection's own books go with it, as the Rust session's Conn and
+    # Stream did: an abandoned stream's <r/> schedule or resume flags must
+    # not reach the next dial.
+    sm::Reset $S
+    liveness::ClearConn $S
 }
 
 # The connection is over. `kind` is transport or auth; what follows is
@@ -586,6 +606,11 @@ proc ::tacky::session::session::Send {S node} {
     return $bytes
 }
 
+# Whether a stanza queued now goes out at once.
+proc ::tacky::session::session::Now {S} {
+    return [expr {[Get $S ready] && ![llength [Get $S pending]]}]
+}
+
 # A stanza of the host's: out at once on a ready stream with nothing
 # queued before it, counted and kept for its ack; else held in order until
 # the next Ready.
@@ -609,8 +634,7 @@ proc ::tacky::session::session::Write {S node op} {
     if {[catch {tacky::stream send $h $node} bytes opts]} {
         set code [lindex [dict get $opts -errorcode] end]
         if {$code eq "ARG"} {
-            Log $S warn "a stanza the stream refused was dropped: $bytes"
-            return
+            return -options $opts $bytes
         }
         set bytes 0
     } else {
@@ -635,7 +659,11 @@ proc ::tacky::session::session::Flush {S} {
             Set $S pending [concat [lrange $pending $i [expr {$n - 1}]] [Get $S pending]]
             return
         }
-        Write $S {*}[lindex $pending $i]
+        if {[catch {Write $S {*}[lindex $pending $i]} err]} {
+            # Checked when it was queued; one the stream refuses anyway is
+            # dropped with a word rather than stopping the queue.
+            Log $S warning "a stanza the stream refused was dropped: $err"
+        }
     }
 }
 
