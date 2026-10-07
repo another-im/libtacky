@@ -1132,8 +1132,12 @@ test-media: tacky-media tacky-media-testnull
 ##   the tree's LibreSSL). The Tcl media suites under tests/client (test-tacky)
 ##   then run over the same library through the binding. Skips with a note
 ##   when WEBRTC_SO is not built (`make webrtc` fetches the pinned libwebrtc
-##   and its clang: not something a test should start).
-test-media-webrtc:
+##   and its clang: not something a test should start). When the same make
+##   also builds webrtc (make all test, make media test), the suite waits
+##   for it: tacky-media's test-webrtc configures and builds the same CMake
+##   tree, and two of those at once in one directory lose the library
+##   between them (seen twice on 2026-10-07 and 10-08 under -j).
+test-media-webrtc: | $(if $(filter all dist media webrtc,$(MAKECMDGOALS)),webrtc)
 	@test -f $(WEBRTC_SO) || $(call skip,$(WEBRTC_SO) is not built (make webrtc)); \
 	 set -e; \
 	 $(MAKE) -f $(firstword $(MAKEFILE_LIST)) tacky-media-checkout libressl; \

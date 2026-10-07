@@ -16,7 +16,7 @@
 //! | `device`     | 32 bytes the host hands in; on Android they sit behind the Android Keystore and a biometric prompt |
 //!
 //! The slot's name and its whole `kdf` (kind, salt, parameters, `hw`) are
-//! the AEAD's associated data (`"aad": 2`; see [`slot_aad`]), so a blob
+//! the AEAD's associated data (`"aad": 2`; see `slot_aad`), so a blob
 //! cannot be moved from one slot to another and no field of its derivation
 //! can be changed without the slot failing to open. The file is JSON:
 //!

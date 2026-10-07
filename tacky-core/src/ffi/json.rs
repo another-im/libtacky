@@ -2,7 +2,7 @@
 //!
 //! What a host reads as JSON (an OAuth discovery document, a request on the
 //! wire, a backup file) is parsed here by serde_json and handed out as a
-//! tree of plain C structs, [`tacky_json_node_t`], the way
+//! tree of plain C structs, `tacky_json_node_t`, the way
 //! [`crate::ffi::xml`] hands out an element: the host builds its own values
 //! from the tree and needs no parser of its own. Writing JSON stays the
 //! host's (quoting a string is all it takes; the Tcl binding does it in C).
@@ -19,7 +19,7 @@
 //! The codes are the stream's ([`crate::ffi::err`]): a NULL, bytes that are
 //! not UTF-8, or text that is not one JSON value (whitespace may surround
 //! it) is `TACKY_STREAM_E_ARG`, the message saying where. A parsed document
-//! holds its strings until [`tacky_json_free`], which zeroes them. Every
+//! holds its strings until `tacky_json_free`, which zeroes them. Every
 //! function may be called from any thread.
 
 use std::ffi::c_int;
