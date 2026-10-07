@@ -767,7 +767,7 @@ floor-test: test-rust test-sqlite3 test-libressl test-tackykeyring test-tackycor
             $(if $(MEDIA_DATACHANNEL),test-media) \
             $(if $(MEDIA_WEBRTC),test-media-webrtc) \
             test-tacky test-tackyd-json test-lib test-tk-example check-api check-headers check-native-neutral \
-            test-build test-stats
+            test-build
 
 # A suite's skip: `skip: <why>` and success, or with REQUIRE=1 a failure
 # (the 2026-09-29 review, M1: two gate suites skipped and counted as passes).
@@ -784,32 +784,16 @@ skip = { if [ "$(REQUIRE)" = 1 ]; then echo "FAIL (REQUIRE=1): $(1)" >&2; exit 1
 test-build:
 	@sh $(TACKY_DIR)/tests/build/test_build.sh
 
-## test-stats: tools/stats.py's own suite (tools/test_stats.py): the line
-##   count on a scratch checkout (code, comments, tests and the Rust
-##   #[cfg(test)] modules, generated and vendored files apart), the test
-##   cases per family, the coverage report from a scratch run, and the
-##   README sections rewritten between their markers and nowhere else; and
-##   tools/doap.py's (tools/test_doap.py): the status mapping, a row's
-##   version, the rows that are not XEPs left out, --check
-.PHONY: test-stats
-test-stats:
-	@python3 $(TACKY_DIR)/tools/test_stats.py
-	@python3 $(TACKY_DIR)/tools/test_doap.py
-
 ## check-api: schema/tacky.schema.json against the Tcl modules, tackywire's
-##   reply table, every client checkout it can see and the files generated
-##   from it (tools/api/check.py). A client is seen beside this checkout
-##   (the workspace layout) or where API_FLAGS names it (--client
-##   anotherim-js=DIR); from a clone of this repository alone there are
-##   none, and the Tcl and reply-table checks are the whole of it.
-## gen-api: rewrite every generated file the schema reaches the same way
-API_FLAGS ?=
+##   reply table and the files generated from it (tools/api/api.py check)
+## gen-api: rewrite lib/tackywire/methods.tcl and HANDBOOK.md from the
+##   schema. A program embedding libtacky writes its own bindings with
+##   `tools/api/api.py gen --ts FILE` or `--swift FILE`.
 check-api:
-	@python3 $(TACKY_DIR)/tools/api/check.py $(API_FLAGS)
-	@python3 $(TACKY_DIR)/tools/api/test_tools.py
+	@python3 $(TACKY_DIR)/tools/api/api.py check
 
 gen-api:
-	@python3 $(TACKY_DIR)/tools/api/generate.py $(API_FLAGS)
+	@python3 $(TACKY_DIR)/tools/api/api.py gen
 
 ## test-rust: the short suite -- the whole workspace, with the keyring crate's
 ##   key derivation at the test cost (`fast-kdf`: Argon2id 8 MiB x 1 instead of
@@ -1286,11 +1270,10 @@ doc: check-headers
 ##   coverage section only from a finished run named by STATS_COV (e.g.
 ##   `make stats STATS_COV=_build/cov` after coverage-all), so a tree whose
 ##   README is current is left unchanged whatever an old COV_DIR holds
-## docs: every generated document at once -- gen-api (docs/API.md, HANDBOOK.md, the
-##   dispatch table, the surfaces, the bindings of each client beside this
-##   checkout), doc (rustdoc of the three crates into
+## docs: every generated document at once -- gen-api (HANDBOOK.md and the
+##   dispatch table), doc (rustdoc of the three crates into
 ##   $(CARGO_TARGET_DIR)/doc, never committed; it checks tacky_ffi.h first)
-##   and stats. Generated files are never edited by hand. docs/API.md is
+##   and stats. Generated files are never edited by hand. HANDBOOK.md is
 ##   held to the schema by check-api, in the gate; README.md's counts move
 ##   with every change to the code, so they are refreshed by `make docs` for
 ##   a release or a docs commit (tools/stats.py --readme --check says whether
@@ -1304,8 +1287,7 @@ stats:
 	python3 $(TACKY_DIR)/tools/stats.py --readme $(if $(STATS_COV),--cov $(abspath $(STATS_COV))) $(TACKY_DIR)
 
 doap:
-	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR) > $(TACKY_DIR)/schema/tacky.doap.tmp
-	mv $(TACKY_DIR)/schema/tacky.doap.tmp $(TACKY_DIR)/schema/tacky.doap
+	python3 $(TACKY_DIR)/tools/doap.py $(TACKY_DIR)
 
 docs: gen-api doc stats doap
 

@@ -99,7 +99,7 @@ def rust_functions(rust_dir):
             _, _, ty = a.partition(':')
             types.append(c_of_rust(ty, aliases))
         out[fn] = (c_of_rust(ret, aliases), types, where)
-    return out, aliases
+    return out
 
 
 def header_functions(header):
@@ -129,7 +129,7 @@ def header_functions(header):
 def main():
     header = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'native/tacky-core/include/tacky_core.h')
     rust_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'native/tacky-core/src')
-    rust, _ = rust_functions(rust_dir)
+    rust = rust_functions(rust_dir)
     c, typedef_fns = header_functions(header)
     bad = []
     for fn in sorted(set(rust) - set(c)):

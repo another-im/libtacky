@@ -25,8 +25,8 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | `lib/tackyhttp` | Tcl | HTTP/1.1 over libtacky's TLS channel | 726 | 1,075 | Tcl 100.0 % procs |
 | `lib/tackymedia` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/tackymedia` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 969 | 1,701 | Tcl 96.3 % procs |
 | `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,033 | 1,005 | Tcl 100.0 % procs · C 100.0 % lines |
-| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 679 | 265 | Tcl 100.0 % procs |
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,359 | 65,888 | Tcl 99.8 % procs |
+| `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 701 | 296 | Tcl 100.0 % procs |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,357 | 65,665 | Tcl 99.8 % procs |
 | `lib/xmpp`, `lib/tackydriver` | Tcl | JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example | 481 | 154 | Tcl 100.0 % procs |
 | `ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo` | C, Tcl | the Tcl bindings of tacky-core (the core, the XML boundary, the TLS channel), tacky-keyring and tacky-ratchet, and the JSON helpers they share | 2,997 | 2,078 | Tcl 100.0 % procs · C 99.8 % lines |
 | `ext/tackycrypto`, `native/tacky-crypto` | C, Rust | the crypto the store and the `tclcrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding (the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2) | 1,043 | 1,334 | C 100.0 % lines |
@@ -40,15 +40,14 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | `native/tacky-media/webrtc` | C++, C | libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer | 3,851 | 271 | -- |
 | `native/tacky-ratchet` | Rust | the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI | 1,254 | 1,547 | -- |
 | `native/tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 9,302 | 12,185 | Rust 99.3 % lines |
-| everything else | Tcl, Python, sh, make, CMake | examples/, tools/, the test runner and server scripts, the build files (native/tacky-media's among them); not in the total | 9,777 | 1,576 | -- |
-| **total** (without *everything else*) | Tcl 41,280 · C/C++ 16,304 · Rust 14,370 | | **72,737** | **100,211** | Tcl 99.7 % procs · Rust 99.3 % lines · C 99.8 % lines |
+| everything else | Tcl, Python, sh, make, CMake | examples/, tools/, the test runner and server scripts, the build files (native/tacky-media's among them); not in the total | 7,275 | 1,576 | -- |
+| **total** (without *everything else*) | Tcl 41,300 · C/C++ 16,304 · Rust 14,370 | | **72,757** | **100,019** | Tcl 99.7 % procs · Rust 99.3 % lines · C 99.8 % lines |
 
 *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`.
 <!-- /stats:architecture -->
 
 The handbook of the API a host speaks: [HANDBOOK.md](HANDBOOK.md) (how to
-run the backend, every module's signatures, the guides); the same contract as
-tables: [docs/API.md](docs/API.md). The architecture in brief and the rules for AI
+run the backend, every module's signatures, the guides). The architecture in brief and the rules for AI
 agents working here: [ROBOTS.md](ROBOTS.md). The handbook's prose is under
 `docs/`.
 
@@ -259,7 +258,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-72,737 lines of code and 100,211 lines of tests (the table under Architecture), 4,909 of them the integration suites run against a real server; 5,801 test cases defined (below). Coverage: Tcl 99.7 % procs · Rust 99.3 % lines · C 99.8 % lines (the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`).
+72,757 lines of code and 100,019 lines of tests (the table under Architecture), 4,909 of them the integration suites run against a real server; 5,803 test cases defined (below). Coverage: Tcl 99.7 % procs · Rust 99.3 % lines · C 99.8 % lines (the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -270,7 +269,7 @@ defines, per suite family:
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/taco, tests/tcl) | 148 | 4173 |
+| Tacky unit suites (tests/taco, tests/tcl) | 147 | 4175 |
 | Tacky integration suites (tests/taco_integration, need a server) | 21 | 142 |
 | Rust: tacky-xmpp | 38 | 509 |
 | Rust: tacky-core | 19 | 89 |
@@ -280,7 +279,7 @@ defines, per suite family:
 | Tcl extensions (ext/*) | 16 | 685 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 41 | 41 |
 | C++: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **309** | **5801** |
+| **total** | **308** | **5803** |
 <!-- /stats:tests -->
 
 ## How to use it
@@ -326,7 +325,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make tackyd-json` | `dist/tackyd-json`, the daemon: `libtacky.a` behind length-prefixed JSON on stdin/stdout |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
 | `make media`, `make webrtc`, `make tacky-media` | the native media backend `MEDIA_BACKEND` names, from `native/tacky-media`, with the binding `ext/tackymedia` in `_build/ext/tackymedia/`: `webrtc` (default; `dist/libtackymedia_webrtc.so`) or `datachannel` (libtackymedia beside the binding); `none` for a build without one |
-| `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `test-stats`, `check-api`) |
+| `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `check-api`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |
 | `make host-web` | what anotherim-js builds against (`libtacky.a`, the wasm backend, `api.ts`) |
@@ -334,7 +333,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make docker-windows` | from the host: `dist/libtacky-win.a` (MinGW-w64) and `dist/libtackymedia_webrtc-win.dll` in the Windows image (`docker/windows.Dockerfile`) |
 | `make webrtc-android`, `make webrtc-macos` | the webrtc library for Android arm64 (with libwebrtc's `webrtc.jar`) and for macOS, into `dist/`: in an image with the NDK, on a Mac |
 | `make gen-api`, `make check-api` | regenerate / check everything generated from the schema |
-| `make docs` | `HANDBOOK.md` and `docs/API.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |
+| `make docs` | `HANDBOOK.md` (the handbook: how to run the backend, every module's signatures, the guides), the README's generated sections and the Rust API docs (rustdoc, not committed) |
 | `make help` | every target, and where each one runs |
 
 A host links `embed/tacky.h`:

@@ -2,7 +2,7 @@
 # here once took only an iq's own -command, so a tokened call over the wire
 # (tackywire hands it -command and -onerror) waited for a reply that never
 # came. check-api's heuristic took that iq's -command for an answer; it now
-# looks for a read of the caller's own (tools/api/tcl_api.py reads_command).
+# looks for a read of the caller's own (tools/api/tcl.py reads_command).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

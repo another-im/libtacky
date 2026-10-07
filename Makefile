@@ -373,25 +373,20 @@ wasm:
 ## host-web: everything anotherim-js builds against, in one target --
 ##   dist/libtacky.a with embed/tacky.h (what the Tauri shells link),
 ##   dist/libtackymedia_webrtc.so (their media backend; HOST_WEB_WEBRTC=0
-##   leaves it out, since it fetches the libwebrtc prebuilt), dist/wasm (the browser
-##   worker's backend, platforms/wasm.mk) and gen-api, which writes the
-##   client's ui/src/protocol/generated/api.ts when anotherim-js is checked
-##   out beside this repository. The client's own build does the rest (vite,
-##   the worker's link, the Tauri bundle); its `make backend` makes the same
-##   inputs from its nested tacky/.
+##   leaves it out, since it fetches the libwebrtc prebuilt) and dist/wasm (the
+##   browser worker's backend, platforms/wasm.mk). The client's own build does
+##   the rest (its bindings, vite, the worker's link, the Tauri bundle); its
+##   `make backend` makes the same inputs from its nested tacky/.
 ## host-swift: everything anotherim-swift builds against, on a Mac with
 ##   Xcode: platforms/ios.mk's libtacky-ios (dist/ios/AnotherTacky.xcframework
-##   and its Package.swift), then gen-api for the client's
-##   AnotherIM/Tacky/Generated/TackyWire.swift when anotherim-swift is beside
-##   this repository. Unexecuted: no Mac has run it. (The workspace's
+##   and its Package.swift). Unexecuted: no Mac has run it. (The workspace's
 ##   mac-host-swift, which ran it over ssh, went with the workspace.)
 HOST_WEB_WEBRTC ?= 1
 .PHONY: host-web host-swift
-host-web: dist $(if $(filter 1,$(HOST_WEB_WEBRTC)),webrtc) wasm gen-api
+host-web: dist $(if $(filter 1,$(HOST_WEB_WEBRTC)),webrtc) wasm
 
 host-swift:
 	$(MAKE) -f $(TACKY_DIR)/platforms/ios.mk TACKY_DIR=$(TACKY_DIR) libtacky-ios
-	$(MAKE) gen-api
 
 ## docker-windows: from the host, what a Windows host links and ships --
 ##   dist/libtacky-win.a (platforms/windows.mk: MinGW-w64) and

@@ -1,47 +1,40 @@
-**Where things are.** [ROBOTS.md](ROBOTS.md) has the architecture and the
-layout: `native/` the libraries (the Rust crates tacky-core, tacky-keyring
-and tacky-xmpp; tacky-crypto; tacky-ratchet, the OMEMO ratchet; tacky-media),
-`ext/` their Tcl bindings, `lib/` the Tcl packages
-(`lib/taco/modules/*.tcl`, one module per protocol
-area, is most of the client), `embed/` the C a host links, `schema/` the
-wire contract, `docs/` this handbook's sources. The rules there are not
-optional: build and test in the container, no real servers in tests,
-peers' input is checked, secrets are redacted, one small commit per change
-with a descriptive paragraph.
+## Layout
 
-**The contract first.** `schema/tacky.schema.json` is the API: a method
-not in it does not exist, and `lib/tackywire` refuses the frame. To add or
-change a method: edit the schema (its format is `schema/README.md`), give
-every argument and the reply a type and a doc string, run `make gen-api`
-(it rewrites `lib/tackywire/methods.tcl`, `docs/API.md`, this handbook, and the
-clients' `api.ts` and `TackyWire.swift` when their checkouts sit beside this
-one), implement the `tackymethod` in the module, give `lib/tackywire`'s
-reply table the reply's type when it is not a string, and run `make
-check-api`, which compares the schema with the Tcl that implements it and
-with the hosts that call it. Methods are `snake_case`, events
-`<PascalCase>`, types `PascalCase`; a getter is a bare noun or `get_x`, a
-setter `set_x`, a predicate `is_x` or `has_x`.
+| directory | what |
+|---|---|
+| `native/` | the libraries: Rust crates, the OMEMO ratchet, media |
+| `ext/` | their Tcl bindings |
+| `lib/` | the Tcl packages; `lib/taco/modules/` is most of the client |
+| `embed/` | the C API a host links |
+| `schema/` | the wire contract |
+| `docs/` | this handbook's prose |
 
-**A new XEP** is a module in `lib/taco/modules/<name>.tcl` (a snit type
-like its neighbours), registered in `lib/taco/taco.tcl`, its disco feature
-added in `caps.tcl`, its stanzas handled through the client bus with the
-sender checked, its methods and events in the schema, and a suite
-`tests/taco/test_<name>.tcl` over `mock_conn`: the happy path, a spoofed
-sender, the errors. XEP-0333 chat markers in `message.tcl` and
-`tests/taco/test_message*.tcl` are the worked example. Every fix gets a test
-that fails without it.
+## Adding a method
 
-**This handbook** is generated: the signatures from the schema, the prose
-from `docs/`. `docs/using.md`, `docs/building.md`, `docs/debugging.md` and
-`docs/hacking.md` are its hand-written parts; `docs/modules/<module>.md`
-is spliced after that module's signatures (none exist yet: write one when a
-module needs more than its doc strings say); `docs/guides/NN-title.md` are
-the guides, each starting with its `## Title`; `docs/order` is the modules'
-order. `make gen-api` rewrites `HANDBOOK.md`, `make check-api` fails when it
-is stale.
+1. Add it to `schema/tacky.schema.json`, with types and a doc string.
+2. Run `make gen-api`.
+3. Implement it in the module.
+4. Run `make check-api`.
 
-**Generated, never edited.** `docs/API.md`, `HANDBOOK.md`,
-`lib/tackywire/methods.tcl`, the surfaces `tests/taco/{qt,ios}_surface.tcl`,
-`native/tacky-core/include/tacky_ffi.h` (`make headers`, cbindgen) and the
-README's tables (`make stats`, `tools/stats.py`) and `schema/tacky.doap`
-(`make doap`). `make docs` runs all of it.
+Naming: methods `snake_case`, events `<PascalCase>`, types `PascalCase`.
+
+A host can generate typed bindings from the schema:
+
+    python3 tools/api/api.py gen --ts api.ts --swift TackyWire.swift
+
+## Adding a XEP
+
+- a module `lib/taco/modules/<name>.tcl`
+- its methods and events in the schema
+- a suite `tests/taco/test_<name>.tcl`: the normal case, a spoofed sender,
+  the errors
+
+## Generated files
+
+Never edit these by hand; `make docs` rewrites them all.
+
+- `HANDBOOK.md`
+- `lib/tackywire/methods.tcl`
+- `native/tacky-core/include/tacky_ffi.h`
+- the README's tables
+- `schema/tacky.doap`

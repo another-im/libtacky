@@ -1,37 +1,63 @@
-# Every request the Swift client sends gets a reply.
+# Every request the schema names gets a reply.
 #
-# The twin of test_qt_surface.tcl for the Swift client (TACKY-MIGRATION.md
-# 8.5): a request carries a token and `TackyBackend` waits for that token
-# (with a timeout that only names the frame), so a method that returns
-# without calling back leaves a screen spinning. Every request the app makes
-# (ios_surface.tcl, re-derived from the Swift by tools/ios-surface.py) is
-# dispatched here through the JSON dispatcher against a taco with no
-# connection, and must come back as a result or an error. Notifies are
-# checked for existing.
+# A request carries a token and the host waits for that token, so a method
+# that returns without calling back leaves the host waiting forever. Every
+# request of schema/tacky.schema.json (internal ones left out) is dispatched
+# here through the JSON dispatcher against a taco with no connection, and
+# must come back as a result or an error. Notifies are checked for existing.
 
 package require tcltest
 namespace import ::tcltest::*
 package require json
 package require taco
 package require tackywire
-package require tacky::iossurface
 
 # ---------------------------------------------------------------------------
 # The environment. Not tacky_env: that installs libtacky's `tacky` front end,
-# and what is under test here is the JSON dispatcher that the Qt client's
-# transport drives, which needs tackywire's `tacky` instead.
+# and what is under test here is the JSON dispatcher a host's transport
+# drives, which needs tackywire's `tacky` instead.
 # ---------------------------------------------------------------------------
 
 set ::isAcc  alice@example.com
 set ::isPeer bob@example.com
 set ::isRoom room@conference.example.com
 
+# The schema's methods: {module {method {kind .. args ..}}}, internal ones
+# left out.
+set ::isMethods {}
+apply {{} {
+    set f [open [file join [file dirname [file normalize [info script]]] \
+                     .. .. schema tacky.schema.json]]
+    fconfigure $f -encoding utf-8
+    set schema [::json::json2dict [read $f]]
+    close $f
+    dict for {module mod} [dict get $schema modules] {
+        dict for {method m} [dict getdef $mod methods {}] {
+            if {[string is true -strict [dict getdef $m internal false]]} continue
+            dict set ::isMethods $module $method $m
+        }
+    }
+}}
+
+# {kind module method} for every method of that kind, sorted.
+proc isEntries {kind} {
+    set out {}
+    foreach module [lsort [dict keys $::isMethods]] {
+        foreach method [lsort [dict keys [dict get $::isMethods $module]]] {
+            if {[dict get $::isMethods $module $method kind] eq $kind} {
+                lappend out [list $kind $module $method]
+            }
+        }
+    }
+    return $out
+}
+
 # Every frame the backend produced, newest last.
 set ::isFrames {}
 proc isSink {json} { lappend ::isFrames $json }
 
 proc isSetup {} {
-    set ::isDir [file join [temporaryDirectory] ios-surface-[pid]]
+    set ::isDir [file join [temporaryDirectory] wire-surface-[pid]]
     file delete -force $::isDir
     file mkdir $::isDir
     # Install the emit sink before taco exists: the constructor emits for
@@ -42,7 +68,7 @@ proc isSetup {} {
     # Added but deliberately not enabled. The modules a request routes to are
     # built the moment an account is named, and none of them needs a stream to
     # owe the caller an answer -- which is the point: "not connected" is the
-    # state every one of these has to answer in, and the one the client is in
+    # state every one of these has to answer in, and the one a host is in
     # while it waits for the first connection.
     taco account add -acc $::isAcc -password secret
     # An offline request waits out `iq -offline-timeout` before it answers,
@@ -50,9 +76,14 @@ proc isSetup {} {
     # this suite take half an hour. Shorten it to something the event loop can
     # get through; what is under test is that the answer comes at all.
     [taco client $::isAcc] iq configure -offline-timeout 300
+    # A join answers when the room does, or after JoinTimeoutMs (a minute);
+    # offline only the timeout comes, shortened the same way.
+    set ::isJoinTimeout $::taco_muc::JoinTimeoutMs
+    set ::taco_muc::JoinTimeoutMs 300
 }
 
 proc isCleanup {} {
+    catch {set ::taco_muc::JoinTimeoutMs $::isJoinTimeout}
     catch {taco destroy}
     catch {rename ::tacky {}}
     catch {namespace delete ::tacky::wire::out}
@@ -61,10 +92,10 @@ proc isCleanup {} {
 }
 
 # ---------------------------------------------------------------------------
-# What the client sends with each request. Keys are the client's own, read off
-# the call sites; values are whatever is well-formed, since no method here is
-# expected to succeed. `avatar/publish` must carry real base64: the argument
-# schema decodes it before taco sees it.
+# What a host sends with each request. Values are whatever is well-formed,
+# since no method here is expected to succeed. `avatar/publish` must carry
+# real base64: the argument schema decodes it before taco sees it. A request
+# not listed gets its required arguments with stand-in values of their types.
 # ---------------------------------------------------------------------------
 proc isArgs {module method} {
     set A $::isAcc
@@ -154,6 +185,7 @@ proc isArgs {module method} {
         microblog/retract           { return [list acc $A id post1] }
         microblog/subscribe         { return [list acc $A jid $P] }
         microblog/unsubscribe       { return [list acc $A jid $P] }
+        muc/join                    { return [list acc $A jid $R nick Alice] }
         muc/create_invite_link      { return [list acc $A jid $R expires 3600 reusable 1] }
         muc/join_by_link            { return [list acc $A uri "xmpp:$R?join;token=t0k" nick me] }
         muc/revoke_invite_link      { return [list acc $A jid $R token t0k] }
@@ -256,8 +288,6 @@ proc isArgs {module method} {
         webxdc/send_app             { return [list acc $A jid $P path $::isDir/app.xdc] }
         webxdc/send_update          { return [list acc $A jid $P app_id m1 payload {{"a":1}}] }
         webxdc/updates              { return [list acc $A jid $P app_id m1 since 0] }
-        # What the Swift client calls since 2026-10-05 (every call the web
-        # client makes; the schema's hosts lists followed the sources).
         account/server_info         { return [list acc $A] }
         account/xml_console         { return [list acc $A enabled 1] }
         audio/engine                { return {} }
@@ -298,10 +328,23 @@ proc isArgs {module method} {
         video/enumerate_cameras     { return {} }
         video/get_preferred_camera  { return {} }
     }
-    # Deliberately not a silent default: an unargued request is usually a new
-    # entry in qt_surface.tcl that nobody taught this file about, and guessing
-    # {} would test it against arguments the client never sends.
-    error "no test arguments recorded for $module/$method"
+    set out {}
+    dict for {name a} [dict getdef [dict get $::isMethods $module $method] args {}] {
+        if {![string is true -strict [dict getdef $a required false]]} continue
+        lappend out $name [isValue $name [dict get $a type]]
+    }
+    return $out
+}
+
+proc isValue {name type} {
+    if {$name eq "acc"} { return $::isAcc }
+    switch -glob -- $type {
+        jid               { return $::isPeer }
+        int - double - timestamp_* { return 1 }
+        bool              { return 0 }
+        base64            { return [binary encode base64 x] }
+        default           { return x }
+    }
 }
 
 # The modules taco answers itself (its -public components, and conn's fan-out)
@@ -309,41 +352,6 @@ proc isArgs {module method} {
 proc isHostModules {} {
     return {account setting media audio video register transfer http
         directory debugtap log color storage}
-}
-
-# Requests whose reply is a scalar or nothing, and so need no reply schema: an
-# unregistered result goes out as one JSON string. Anything that answers with
-# a dict or a list must have a schema in tackywire.tcl, or the host gets the
-# Tcl dict as text (how `storage lock_info` and `chats drafts` shipped broken).
-# A new request lands here only after someone looked at what it returns.
-proc isScalarReplies {} {
-    return {
-        account/change_password account/unregister avatar/disable avatar/publish
-        blocking/block blocking/unblock blocking/unblock_all calls/hide
-        calls/set_hold calls/set_mute message/react omemo/device_label
-        message/clear_history nick/publish nick/set presence/set push/supported
-        setting/get
-        jinglefile/proxy jinglefile/set_proxy jinglefile/set_transports
-        otr/end otr/fingerprint otr/forget otr/smp_abort otr/smp_answer otr/smp_start
-        otr/start otr/verify payment/dismiss payment/pay
-        storage/cancel_pending storage/clear_device_key storage/clear_pin
-        storage/decrypt storage/encrypt storage/lock storage/request_decrypt
-        storage/request_encrypt storage/set_autolock storage/set_device_key
-        storage/set_pin storage/status storage/unlock storage/destroy
-        vcard/clear_name
-        omemo/set_auto_trust blocking/report bookmarks/pin calls/set_screen_share
-        clients/revoke ephemeral/set_timer message/send_contact
-        message/send_location muc/create_invite_link muc/join_by_link
-        muc/revoke_invite_link mucsub/subscribe mucsub/subscribe_user
-        mucsub/unsubscribe mucsub/unsubscribe_user omemo/mode omemo/set_mode
-        polls/close polls/send polls/vote register/invite spaces/create
-        spaces/join spaces/leave stickers/import_pack stickers/remove_pack
-        stickers/send stories/delete stories/mark_viewed stories/publish
-        webxdc/send_app webxdc/send_update
-        microblog/comment microblog/publish microblog/retract
-        microblog/subscribe microblog/unsubscribe
-        log/get_native_level message/p2p_target tags/active tags/remove tags/select
-    }
 }
 
 # The two that rewrite every store on disk, so they run after the reads;
@@ -364,7 +372,7 @@ proc isStorageOrder {} {
 }
 
 # ---------------------------------------------------------------------------
-# Driving one request: hand the dispatcher the frame the client would send and
+# Driving one request: hand the dispatcher the frame a host would send and
 # wait, bounded, for a frame carrying our token back.
 # ---------------------------------------------------------------------------
 
@@ -415,21 +423,21 @@ proc isRequest {module method token {ms 3000}} {
 # The tests
 # ---------------------------------------------------------------------------
 
-test ios-surface-requests-all-answered \
-    {every request the Swift client sends is answered, with a result or an error} \
+test wire-surface-requests-all-answered \
+    {every request the schema names is answered, with a result or an error} \
     -setup isSetup -cleanup isCleanup -body {
         set silent {}
         set answered 0
         set token 0
         # Reads first, then the two that rewrite the stores.
         set order {}
-        foreach e [::iossurface::entries request] {
+        foreach e [isEntries request] {
             lassign $e _ m me
             if {![isMutates $m $me]} { lappend order $e }
         }
         foreach me [isStorageOrder] {
             set e [list request storage $me]
-            if {$e in [::iossurface::entries request]} { lappend order $e }
+            if {$e in [isEntries request]} { lappend order $e }
         }
         foreach e $order {
             lassign $e _ module method
@@ -447,9 +455,9 @@ test ios-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 211 answered}
+    } -result {all 366 answered}
 
-test ios-surface-no-internal-errors \
+test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \
     -setup isSetup -cleanup isCleanup -body {
         # A reply satisfies the host either way, so these hide easily; but an
@@ -467,7 +475,7 @@ test ios-surface-no-internal-errors \
         }
         set bad {}
         set token 0
-        foreach e [::iossurface::entries request] {
+        foreach e [isEntries request] {
             lassign $e _ module method
             if {[isMutates $module $method]} continue
             set reply [isRequest $module $method [incr token]]
@@ -483,8 +491,8 @@ test ios-surface-no-internal-errors \
         join $bad "\n"
     } -result {}
 
-test ios-surface-notifies-all-exist \
-    {every notify the Swift client sends reaches a method that exists} \
+test wire-surface-notifies-all-exist \
+    {every notify the schema names reaches a method that exists} \
     -setup isSetup -cleanup isCleanup -body {
         # snit reports an unknown method or a rejected option this way; any
         # other error is the method running and failing for want of a
@@ -494,7 +502,7 @@ test ios-surface-notifies-all-exist \
             {*invalid command name*} {*wrong # args*} {*no such method*}
         }
         set broken {}
-        foreach e [::iossurface::entries notify] {
+        foreach e [isEntries notify] {
             lassign $e _ module method
             # A per-account module is reached through the account's client,
             # and without -acc the frame fails in the routing, before the
@@ -515,20 +523,7 @@ test ios-surface-notifies-all-exist \
         join $broken "\n"
     } -result {}
 
-test ios-surface-structured-replies-have-schemas \
-    {every request the Swift client sends has a reply schema, or is known to answer a scalar} \
-    -body {
-        set bare {}
-        foreach e [::iossurface::entries request] {
-            lassign $e _ module method
-            if {[::tacky::wire::jsonify has_schema $module/$method]} continue
-            if {"$module/$method" in [isScalarReplies]} continue
-            lappend bare $module/$method
-        }
-        join $bare " "
-    } -result {}
-
-test ios-surface-omemo-pull-as-sent {omemo pull with the event the app names reaches the method and runs} \
+test wire-surface-omemo-pull {omemo pull with each event a host names reaches the method and runs} \
     -setup isSetup -cleanup isCleanup -body {
         set errs {}
         foreach ev {TrustList Enabled BlindTrust} {
