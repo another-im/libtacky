@@ -182,7 +182,7 @@ impl core::fmt::Debug for Bindings {
 impl Drop for Bindings {
     fn drop(&mut self) {
         for v in [&mut self.exporter, &mut self.tls12_exporter, &mut self.end_point].into_iter().flatten() {
-            v.iter_mut().for_each(|b| *b = 0);
+            crate::view::wipe(v);
         }
     }
 }
@@ -230,6 +230,8 @@ struct Shared {
     bytes_in: u64,
     bytes_out: u64,
     last_read_ms: u64,
+    /// A polite close's end: its call plus [`CLOSE_GRACE`].
+    close_by: Option<Instant>,
 }
 
 type WakeFn = Box<dyn Fn() + Send + Sync>;
@@ -566,13 +568,30 @@ impl Stream {
     pub fn close(&mut self, polite: bool) -> Result<(), StreamError> {
         match self.state {
             State::Idle => return Err(StreamError::State("close: not connected".into())),
-            State::Closing | State::Done => return Err(StreamError::Closed),
+            State::Done => return Err(StreamError::Closed),
             _ if lock(&self.inner.shared).ended => return Err(StreamError::Closed),
+            // A polite close under way may be cut short, nothing else.
+            State::Closing if polite => return Err(StreamError::Closed),
             _ => {}
         }
         if polite && self.state == State::Open {
             self.state = State::Closing;
+            let by = Instant::now() + CLOSE_GRACE;
+            lock(&self.inner.shared).close_by = Some(by);
             self.queue(Op::Close { footer: self.opened });
+            // The grace counts from here, whatever the I/O thread is still
+            // writing: past it the socket is cut, which ends a write the
+            // server no longer reads, and the thread reports the close.
+            let inner = self.inner.clone();
+            let _ = std::thread::Builder::new().name("tacky-stream-close".into()).spawn(move || {
+                std::thread::sleep(by.saturating_duration_since(Instant::now()));
+                let g = lock(&inner.shared);
+                if !g.ended {
+                    if let Some(tcp) = &g.tcp {
+                        let _ = tcp.shutdown(std::net::Shutdown::Both);
+                    }
+                }
+            });
             return Ok(());
         }
         self.state = State::Closing;
@@ -725,12 +744,17 @@ fn run(ctx: Ctx) {
 }
 
 /// The class of a transport error, read off its words: the transport hands
-/// back text, not kinds.
-fn classify(e: &Error) -> ClosedCode {
+/// back text, not kinds (until the module moves here, M4). The names the
+/// text may quote (the host, the domain, a URL) are taken out first, so a
+/// host called tls.example does not make a socket error a TLS one.
+fn classify(e: &Error, names: &[&str]) -> ClosedCode {
     match e {
         Error::Timeout => ClosedCode::Timeout,
         Error::Io(s) => {
-            let l = s.to_ascii_lowercase();
+            let mut l = s.to_ascii_lowercase();
+            for n in names.iter().filter(|n| !n.is_empty()) {
+                l = l.replace(&n.to_ascii_lowercase(), "");
+            }
             if l.contains("connection refused") {
                 ClosedCode::Refused
             } else if l.starts_with("resolving ") || l.contains("resolved to no addresses") {
@@ -842,9 +866,13 @@ fn attempt(ctx: &Ctx, c: &Candidate) -> Result<(Transport, Option<Vec<u8>>), Fai
             cert: Some(r),
         })
     };
-    let mut t = match Transport::connect_with(c, &cfg.domain, &cfg.trust, &trace, &dialled) {
+    let stop = || ctx.cut();
+    let mut t = match Transport::connect_bounded(c, &cfg.domain, &cfg.trust, &trace, &dialled, cfg.step_timeout, &stop) {
         Ok(t) => t,
-        Err(e) => return Err(refused().unwrap_or_else(|| Fail::new(classify(&e), e.to_string()))),
+        Err(e) => {
+            let name = c.to_string();
+            return Err(refused().unwrap_or_else(|| Fail::new(classify(&e, &[&name, &cfg.domain]), e.to_string())));
+        }
     };
     let secured = secure(ctx, &mut t);
     if secured.is_err() {
@@ -883,7 +911,8 @@ fn secure(ctx: &Ctx, t: &mut Transport) -> Result<Option<Vec<u8>>, Fail> {
             let cert = cfg.trust.rejected.take();
             Fail { code: ClosedCode::Cert, reason: e.error.to_string(), cert }
         } else {
-            let code = if classify(&e.error) == ClosedCode::Timeout { ClosedCode::Timeout } else { ClosedCode::Tls };
+            let host = t.link().host;
+            let code = if classify(&e.error, &[&host, &cfg.domain]) == ClosedCode::Timeout { ClosedCode::Timeout } else { ClosedCode::Tls };
             Fail::new(code, e.error.to_string())
         }
     })?;
@@ -896,7 +925,8 @@ fn secure(ctx: &Ctx, t: &mut Transport) -> Result<Option<Vec<u8>>, Fail> {
 /// stream: the reader that saw them is dropped here.
 fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble, Fail> {
     let cfg = &ctx.cfg;
-    let io = |e: Error| Fail::new(classify(&e), format!("STARTTLS: {e}"));
+    let host = t.link().host;
+    let io = |e: Error| Fail::new(classify(&e, &[&host, &cfg.domain]), format!("STARTTLS: {e}"));
     let bound = |t: &Transport, d: Option<Duration>| {
         if let Some(tcp) = t.tcp() {
             let _ = tcp.set_read_timeout(d);
@@ -1040,7 +1070,10 @@ fn serve(ctx: &Ctx) {
         return;
     }
     let framing = if websocket { Framing::Framed } else { Framing::Open };
+    let host = t.link().host;
     let mut buf: Vec<u8> = Vec::with_capacity(16 * 1024);
+    // The WebSocket sweep stopped at the cap with frames left in tungstenite.
+    let mut held = false;
     loop {
         // 1. The host's orders.
         let (ops, stalled) = {
@@ -1074,7 +1107,8 @@ fn serve(ctx: &Ctx) {
                             Framing::Framed => b"<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>",
                         };
                         if write_counted(ctx, &mut t, f).is_ok() {
-                            await_footer(&mut t, framing);
+                            let deadline = lock(&ctx.inner.shared).close_by.unwrap_or_else(|| Instant::now() + CLOSE_GRACE);
+                            await_footer(&mut t, framing, deadline);
                         }
                     }
                     t.shutdown();
@@ -1097,7 +1131,7 @@ fn serve(ctx: &Ctx) {
                 }
                 Err(e) => return fail(ctx, &t, ClosedCode::Io, e.to_string()),
             }
-        } else if t.buffered_plaintext() {
+        } else if held || t.buffered_plaintext() {
             true
         } else {
             let Some(fd) = t.tcp().map(wakeup::handle) else {
@@ -1127,14 +1161,29 @@ fn serve(ctx: &Ctx) {
             let _ = tcp.set_nonblocking(true);
         }
         let first = t.read(&mut buf);
+        if matches!(first, Ok(n) if n > 0) {
+            // Any byte read, a WebSocket's Ping included, is the server
+            // being there (what a host's liveness asks of last_read_ms).
+            lock(&ctx.inner.shared).last_read_ms = now_ms();
+        }
         match first {
             Ok(0) => end = Some((ClosedCode::Eof, "connection closed by the server".into())),
             Ok(_) => {
                 if websocket {
                     // tungstenite may hold frames the socket no longer
-                    // shows as readable: sweep them, without blocking.
+                    // shows as readable: sweep them, without blocking, and
+                    // no further than the queue's cap.
+                    let room = INPUT_CAP.saturating_sub(lock(&ctx.inner.shared).buffered);
                     let mut more = Vec::new();
+                    held = false;
                     loop {
+                        if buf.len() >= room {
+                            // Frames tungstenite already holds stay there,
+                            // unseen by poll(2): read on without waiting
+                            // once the queue has room.
+                            held = true;
+                            break;
+                        }
                         more.clear();
                         match t.read(&mut more) {
                             Ok(0) | Err(Error::Timeout) => break,
@@ -1148,7 +1197,7 @@ fn serve(ctx: &Ctx) {
                 }
             }
             Err(Error::Timeout) => {}
-            Err(e) => end = Some((classify(&e), e.to_string())),
+            Err(e) => end = Some((classify(&e, &[&host, &ctx.cfg.domain]), e.to_string())),
         }
         if let Some(tcp) = t.tcp() {
             let _ = tcp.set_nonblocking(false);
@@ -1157,7 +1206,6 @@ fn serve(ctx: &Ctx) {
         if !buf.is_empty() {
             let mut g = lock(&ctx.inner.shared);
             g.bytes_in += buf.len() as u64;
-            g.last_read_ms = now_ms();
             drop(g);
             items.push(Item::Bytes(std::mem::take(&mut buf)));
         }
@@ -1191,17 +1239,23 @@ fn write_counted(ctx: &Ctx, t: &mut Transport, bytes: &[u8]) -> Result<(), Error
 
 fn fail(ctx: &Ctx, t: &Transport, code: ClosedCode, reason: String) {
     t.shutdown();
-    ctx.closed(code, reason);
+    // Under a polite close, a write that failed (the grace ran out and cut
+    // the socket, or the server went) is the end the host asked for.
+    if lock(&ctx.inner.shared).close_by.is_some() {
+        ctx.closed(ClosedCode::Eof, "closed by the host");
+    } else {
+        ctx.closed(code, reason);
+    }
 }
 
-/// After our footer: the server's, its hang-up, or [`CLOSE_GRACE`],
-/// whichever comes first (the runner's `await_footer`).
-fn await_footer(t: &mut Transport, framing: Framing) {
+/// After our footer: the server's, its hang-up, or `deadline` (the polite
+/// close's call plus [`CLOSE_GRACE`]), whichever comes first (the runner's
+/// `await_footer`).
+fn await_footer(t: &mut Transport, framing: Framing, deadline: Instant) {
     let footer: &[u8] = match framing {
         Framing::Open => b"</stream:stream>",
         Framing::Framed => b"<close",
     };
-    let deadline = Instant::now() + CLOSE_GRACE;
     let mut seen: Vec<u8> = Vec::new();
     let mut buf = Vec::new();
     loop {
@@ -1257,12 +1311,15 @@ mod tests {
 
     #[test]
     fn transport_errors_are_classified_by_their_words() {
-        assert_eq!(classify(&Error::Timeout), ClosedCode::Timeout);
-        assert_eq!(classify(&Error::Io("connecting to h:1: Connection refused (os error 111)".into())), ClosedCode::Refused);
-        assert_eq!(classify(&Error::Io("resolving nope.invalid: failed".into())), ClosedCode::Resolve);
-        assert_eq!(classify(&Error::Io("TLS with h:1: no answer within 1s".into())), ClosedCode::Timeout);
-        assert_eq!(classify(&Error::Io("tls setup: x".into())), ClosedCode::Tls);
-        assert_eq!(classify(&Error::Io("broken pipe".into())), ClosedCode::Io);
-        assert_eq!(classify(&Error::Closed), ClosedCode::Io);
+        assert_eq!(classify(&Error::Timeout, &[]), ClosedCode::Timeout);
+        assert_eq!(classify(&Error::Io("connecting to h:1: Connection refused (os error 111)".into()), &[]), ClosedCode::Refused);
+        assert_eq!(classify(&Error::Io("resolving nope.invalid: failed".into()), &[]), ClosedCode::Resolve);
+        assert_eq!(classify(&Error::Io("TLS with h:1: no answer within 1s".into()), &[]), ClosedCode::Timeout);
+        assert_eq!(classify(&Error::Io("tls setup: x".into()), &[]), ClosedCode::Tls);
+        assert_eq!(classify(&Error::Io("broken pipe".into()), &[]), ClosedCode::Io);
+        assert_eq!(classify(&Error::Closed, &[]), ClosedCode::Io);
+        // The host's own name says nothing about the error.
+        let unreachable = Error::Io("connecting to tls.example:5222: Network is unreachable".into());
+        assert_eq!(classify(&unreachable, &["tls.example"]), ClosedCode::Io);
     }
 }

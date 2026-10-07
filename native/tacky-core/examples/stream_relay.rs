@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! stream-relay --mode plain|starttls|direct|ws|wss (--echo | --peer HOST:PORT)
-//!              [--cert PATH] [--name NAME]... [--domain DOMAIN] [--tls12] [--expired]
+//!              [--cert PATH] [--name NAME]... [--domain DOMAIN] [--tls12] [--expired] [--inject]
 //! ```
 //!
 //! Listens on 127.0.0.1, an ephemeral port, and prints `port N` on stdout;
@@ -23,7 +23,8 @@
 //! | `direct` | TLS from the first byte (XEP-0368) |
 //! | `ws`, `wss` | RFC 7395 over a WebSocket (subprotocol `xmpp`), `wss` under TLS |
 //!
-//! `--tls12` limits the TLS to 1.2 (the server then has no RFC 9266
+//! `--inject` (starttls) writes a stanza in the clear right behind
+//! `<proceed/>`, in the same write. `--tls12` limits the TLS to 1.2 (the server then has no RFC 9266
 //! exporter, only the TLS 1.2 one).
 //!
 //! **`--peer HOST:PORT`**: the plaintext after the TLS (and after the
@@ -56,6 +57,8 @@
 //! | `<bottomless/>` | 200 nested `<a>` that never close |
 //! | `<binding/>` | `<binding exporter='HEX' tls12-exporter='HEX' end-point='HEX'/>`, its view of the channel |
 //! | `<garbage/>` | bytes that are not XML |
+//! | `<wide n='N'/>` | one `<message/>` with N empty children |
+//! | `<attrs n='N'/>` | one `<message/>` with N attributes (its `id` beside them) |
 //! | `<ping/>` | a WebSocket Ping (on a WebSocket), then `<pinged/>` |
 
 #![allow(missing_docs, missing_debug_implementations, dead_code, clippy::indexing_slicing)]
@@ -121,11 +124,15 @@ pub struct RelayConfig {
     pub domain: String,
     pub tls12: bool,
     pub expired: bool,
+    /// STARTTLS: write a stanza in the clear right behind `<proceed/>`, in
+    /// the same write (`--inject`), the injection a client must not read
+    /// as its secured stream.
+    pub inject: bool,
 }
 
 impl RelayConfig {
     pub fn echo(mode: Mode) -> Self {
-        Self { mode, target: Target::Echo, names: Vec::new(), domain: "localhost".into(), tls12: false, expired: false }
+        Self { mode, target: Target::Echo, names: Vec::new(), domain: "localhost".into(), tls12: false, expired: false, inject: false }
     }
 }
 
@@ -444,7 +451,11 @@ fn preamble(ctx: &Ctx, mut sock: Sock) -> std::io::Result<Sock> {
                     sock.write(out.as_bytes())?;
                 }
                 Incoming::Stanza(el) if el.is("starttls", NS_TLS) => {
-                    sock.write(format!("<proceed xmlns='{NS_TLS}'/>").as_bytes())?;
+                    let mut proceed = format!("<proceed xmlns='{NS_TLS}'/>");
+                    if ctx.cfg.inject {
+                        proceed.push_str("<message xmlns='jabber:client' id='injected'/>");
+                    }
+                    sock.write(proceed.as_bytes())?;
                     let Sock::Bytes(Bytes::Plain(tcp)) = sock else {
                         return Err(std::io::Error::other("STARTTLS on a socket that is not plain"));
                     };
@@ -567,6 +578,14 @@ fn command(
             sock.write(deep.as_bytes())?;
         }
         "garbage" => sock.write(b"<<<&&&not xml")?,
+        "wide" => {
+            let kids = "<x/>".repeat(n);
+            sock.write(format!("<message xmlns='jabber:client' id='wide'>{kids}</message>").as_bytes())?;
+        }
+        "attrs" => {
+            let attrs: String = (0..n).map(|i| format!(" a{i}='v'")).collect();
+            sock.write(format!("<message xmlns='jabber:client' id='attrs'{attrs}/>").as_bytes())?;
+        }
         "ping" => {
             if let Sock::Ws(ws) = sock {
                 ws.send(tungstenite::Message::Ping(b"relay".to_vec().into())).map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -637,7 +656,7 @@ fn forward(ctx: &Ctx, mut sock: Sock, addr: SocketAddr) -> std::io::Result<()> {
 fn usage() -> ! {
     eprintln!(
         "usage: stream-relay --mode plain|starttls|direct|ws|wss (--echo | --peer HOST:PORT) \
-         [--cert PATH] [--name NAME]... [--domain DOMAIN] [--tls12] [--expired]"
+         [--cert PATH] [--name NAME]... [--domain DOMAIN] [--tls12] [--expired] [--inject]"
     );
     std::process::exit(2);
 }
@@ -665,6 +684,7 @@ fn main() {
             "--domain" => cfg.domain = args.next().unwrap_or_else(|| usage()),
             "--tls12" => cfg.tls12 = true,
             "--expired" => cfg.expired = true,
+            "--inject" => cfg.inject = true,
             _ => usage(),
         }
     }

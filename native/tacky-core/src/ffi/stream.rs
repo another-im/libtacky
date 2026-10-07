@@ -176,7 +176,8 @@ impl Drop for Last {
 
 /// The link and the strings it points at, kept until destroy.
 struct LinkView {
-    _text: Vec<String>,
+    /// The host, the TLS version and the cipher the link points into.
+    _text: (String, String, String),
     #[cfg(not(target_os = "emscripten"))]
     _cert: Option<CertReportView>,
     link: Box<tacky_stream_link_t>,
@@ -184,7 +185,7 @@ struct LinkView {
 
 impl LinkView {
     fn new(l: &Link) -> LinkView {
-        let text = vec![l.host.clone(), l.tls_version.clone(), l.cipher.clone()];
+        let text = (l.host.clone(), l.tls_version.clone(), l.cipher.clone());
         #[cfg(not(target_os = "emscripten"))]
         let cert = l.certificate.as_ref().map(CertReportView::new);
         #[cfg(not(target_os = "emscripten"))]
@@ -193,10 +194,10 @@ impl LinkView {
         let certificate = tacky_cert_report_t::EMPTY;
         let link = Box::new(tacky_stream_link_t {
             transport: tacky_str_t::of(l.transport),
-            host: tacky_str_t::of(&text[0]),
+            host: tacky_str_t::of(&text.0),
             endpoint_source: tacky_str_t::of(l.endpoint_source),
-            tls_version: tacky_str_t::of(&text[1]),
-            cipher: tacky_str_t::of(&text[2]),
+            tls_version: tacky_str_t::of(&text.1),
+            cipher: tacky_str_t::of(&text.2),
             port: l.port,
             direct_tls: l.direct_tls.into(),
             encrypted: l.encrypted.into(),

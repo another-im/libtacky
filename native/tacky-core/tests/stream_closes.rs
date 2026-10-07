@@ -153,7 +153,7 @@ fn a_starttls_upgrade_that_cannot_be_set_up_ends_the_connection() {
 }
 
 /// A WebSocket frame that stops halfway holds the I/O thread in its read;
-/// the host's watchdog (Tcl's now) gives up with close(0): CLOSED at once,
+/// the host's watchdog (the host's now) gives up with close(0): CLOSED at once,
 /// and the socket cut is what returns the read.
 #[test]
 fn a_websocket_frame_cut_off_halfway_is_cut_by_an_impolite_close() {
@@ -232,4 +232,49 @@ fn a_stalled_websocket_handshake_left_alone_ends_at_the_connect_timeout() {
     };
     assert_eq!(code, CLOSED_TIMEOUT, "{reason}");
     assert!(t0.elapsed() >= Duration::from_secs(9), "{:?}", t0.elapsed());
+}
+
+/// A server that stops reading: the footer cannot even be written behind
+/// what is queued. The grace counts from the close, and the socket is cut
+/// when it ends: CLOSED comes on time all the same.
+#[test]
+fn a_polite_close_to_a_server_that_stops_reading_ends_at_the_grace() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, false);
+        w.answer_open();
+        std::thread::sleep(Duration::from_secs(6));
+        drop(w);
+    });
+    let c = scripted(port, false);
+    c.send_ok(&big_message());
+    std::thread::sleep(Duration::from_millis(200));
+    let t0 = Instant::now();
+    assert_eq!(c.close(true), OK);
+    assert_eq!(c.expect_closed(), (CLOSED_EOF, "closed by the host".to_owned()));
+    let took = t0.elapsed();
+    assert!(took >= CLOSE_GRACE - Duration::from_millis(100) && took < CLOSE_GRACE + Duration::from_secs(1), "{took:?}");
+    server.join().unwrap();
+}
+
+/// close(0) may follow a polite close still under way, and cuts at once.
+#[test]
+fn an_impolite_close_cuts_a_polite_one_short() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, false);
+        w.answer_open();
+        std::thread::sleep(Duration::from_secs(4));
+        drop(w);
+    });
+    let c = scripted(port, false);
+    c.send_ok(&big_message());
+    assert_eq!(c.close(true), OK);
+    assert_eq!(c.close(true), E_CLOSED);
+    let t0 = Instant::now();
+    assert_eq!(c.close(false), OK);
+    assert_eq!(c.expect_closed().0, CLOSED_EOF);
+    assert!(t0.elapsed() < Duration::from_millis(500), "{:?}", t0.elapsed());
+    assert_eq!(c.close(false), E_CLOSED);
+    server.join().unwrap();
 }

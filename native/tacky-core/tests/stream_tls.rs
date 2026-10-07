@@ -179,3 +179,21 @@ fn a_bad_trust_anchor_or_override_is_refused_by_connect() {
     assert_eq!(c.connect(&Cfg::relay(&r, Mode::Plain, TLS_NONE)), OK);
     c.expect_open();
 }
+
+/// Plaintext written right behind `<proceed/>` is never read as the secured
+/// stream: the preamble's reader and what it read go with the upgrade.
+#[test]
+fn plaintext_injected_after_proceed_never_reaches_the_host() {
+    let r = relay::spawn(RelayConfig { inject: true, ..RelayConfig::echo(Mode::StartTls) });
+    let c = Client::new();
+    c.connect(&Cfg::relay(&r, Mode::StartTls, TLS_REQUIRED));
+    let (ev, _) = c.until(|e| matches!(e, Ev::Open(_) | Ev::Closed(..)));
+    if let Ev::Open(link) = ev {
+        assert!(link.encrypted);
+        c.open_and_read();
+        c.send_ok(&message("mine", "x"));
+        let m = c.expect_element();
+        assert_eq!(attr(&m, "id"), Some("mine"));
+    }
+    // Opened or refused, nothing injected arrived.
+}

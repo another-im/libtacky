@@ -1,6 +1,6 @@
 //! One connection in the browser: the host's [`Stream`] handle over the
 //! page's WebSocket (RFC 7395), the same interface the native I/O thread
-//! gives (`conn`), so `ffi::stream` and the Tcl session above it run
+//! gives (`conn`), so `ffi::stream` and the host's session above it run
 //! unchanged in the worker.
 //!
 //! # What a browser has and has not
@@ -47,7 +47,7 @@
 //! # The mailbox, which is the thing to be careful about
 //!
 //! A browser callback runs when the C stack has been unwound -- for a host
-//! that waits in an Asyncify sleep (Tcl's notifier, embed/tclemnotify.c),
+//! that waits in an Asyncify sleep (its notifier),
 //! inside it -- and it can also run *from inside* one of our own calls into
 //! the browser: registering handlers on a socket whose connection already
 //! failed delivers the failure at once, and so can a send on a socket the
@@ -844,8 +844,10 @@ impl Stream {
     pub fn close(&mut self, polite: bool) -> Result<(), StreamError> {
         match self.state {
             State::Idle => return Err(StreamError::State("close: not connected".into())),
-            State::Closing | State::Done => return Err(StreamError::Closed),
+            State::Done => return Err(StreamError::Closed),
             _ if self.ended => return Err(StreamError::Closed),
+            // A polite close under way may be cut short, nothing else.
+            State::Closing if polite => return Err(StreamError::Closed),
             _ => {}
         }
         if polite && self.state == State::Open && self.opened {

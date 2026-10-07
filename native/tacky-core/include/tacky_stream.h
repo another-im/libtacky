@@ -225,8 +225,12 @@ typedef struct {
  *
  * Threading: wake runs on the I/O thread. It fires when poll goes from
  * having nothing to having something, and again only after poll has once
- * answered kind 0. It must only nudge the host's event loop and must not
- * call into the library. It never runs once tacky_stream_destroy has
+ * answered kind 0. It may also run on the host's own thread from inside a
+ * call: from tacky_stream_close(s, 0), which queues CLOSED itself, from a
+ * tacky_stream_connect whose thread cannot start, and in
+ * a browser build (which has no I/O thread) from any call or callback. It
+ * must only nudge the host's event loop and must not call into the
+ * library. It never runs once tacky_stream_destroy has
  * returned, so its user data may be freed right after. destroy cuts the
  * connection without waiting for the thread; the thread ends without
  * touching the handle.
@@ -316,8 +320,12 @@ typedef struct {
     size_t n_overrides;
     int discover_websocket;                 /* SRV: 1 to try XEP-0156's
                                              * wss:// last */
-    uint32_t step_timeout_ms;               /* each connect step; 0 the
-                                             * default (10 s) */
+    uint32_t step_timeout_ms;               /* each connect step: a TCP
+                                             * connect (per address), a
+                                             * WebSocket's handshake, the
+                                             * STARTTLS preamble, a TLS
+                                             * handshake; 0 the default
+                                             * (10 s) */
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */
@@ -375,7 +383,7 @@ typedef struct {
 } tacky_stream_event_t;
 
 typedef struct {
-    uint64_t bytes_in;                      /* off the socket, before TLS */
+    uint64_t bytes_in;                      /* plaintext read (after TLS) */
     uint64_t bytes_out;
     uint64_t last_read_ms;                  /* tacky_stream_now_ms() of the
                                              * last read; 0 none yet */
@@ -412,7 +420,10 @@ void tacky_stream_release(tacky_stream_t *s);
  * that namespace to and from "jabber:client" in every element after it, so
  * the host speaks one namespace either way. Before OPEN is
  * TACKY_STREAM_E_STATE. When the link says `opened` (the core opened the
- * stream in the clear), the host's first open is already the restart. */
+ * stream in the clear), the host's first open is already the restart.
+ * A restart is exact only when open is called before the next
+ * tacky_stream_poll after the element that asks for it (<success/>,
+ * <proceed/>): call it while handling that element. */
 int tacky_stream_open(tacky_stream_t *s, const tacky_xml_node_t *header);
 
 /* Write one element (one WebSocket frame). `*wire_len` (when not NULL)
@@ -422,9 +433,11 @@ int tacky_stream_open(tacky_stream_t *s, const tacky_xml_node_t *header);
 int tacky_stream_send(tacky_stream_t *s, const tacky_xml_node_t *el, size_t *wire_len);
 
 /* End the connection. `polite` 1 writes the stream footer and waits (2 s at
- * most) for the server's before cutting; 0 cuts at once, dropping what was
- * not polled yet. CLOSED follows either way, with code
- * TACKY_STREAM_CLOSED_EOF and the text "closed by the host". */
+ * most, counted from this call, whatever is still being written) for the
+ * server's before cutting; 0 cuts at once, dropping what was not polled
+ * yet, and may follow a polite close still under way. CLOSED follows
+ * either way, with code TACKY_STREAM_CLOSED_EOF and the text "closed by
+ * the host". */
 int tacky_stream_close(tacky_stream_t *s, int polite);
 
 /* The channel binding `type` (TACKY_STREAM_CB_*) of the secured connection,

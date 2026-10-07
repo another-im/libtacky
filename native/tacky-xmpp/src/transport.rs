@@ -311,14 +311,19 @@ fn wrap_tls(
 /// for the kernel's own timeout, which is minutes.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Resolve and dial, trying every address the name resolves to. `trace`
-/// hears what was resolved and which addresses failed, one line each.
-///
-/// Blocking and unbounded but for [`CONNECT_TIMEOUT`] per address: the XMPP
-/// dial, whose thread the runner's watchdog abandons.
-pub(crate) fn dial(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<TcpStream, Error> {
+/// Resolve and dial, trying every address the name resolves to,
+/// `per_attempt` each (the runner's is [`CONNECT_TIMEOUT`]), giving up
+/// between addresses once `stop` says so. `trace` hears what was resolved
+/// and which addresses failed, one line each.
+fn dial_bounded(
+    host: &str,
+    port: u16,
+    per_attempt: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
     let addrs = resolve(host, port, trace)?;
-    try_each(host, port, &addrs, CONNECT_TIMEOUT, trace)
+    try_each(host, port, &addrs, per_attempt, stop, trace)
 }
 
 fn resolve(host: &str, port: u16, trace: &dyn Fn(String)) -> Result<Vec<std::net::SocketAddr>, Error> {
@@ -343,10 +348,14 @@ fn try_each(
     port: u16,
     addrs: &[std::net::SocketAddr],
     per_attempt: Duration,
+    stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
     let mut last = None;
     for addr in addrs {
+        if stop() {
+            return Err(Error::Io(format!("connecting to {host}:{port}: given up")));
+        }
         let t0 = std::time::Instant::now();
         match TcpStream::connect_timeout(addr, per_attempt) {
             Ok(s) => {
@@ -395,7 +404,7 @@ pub fn discover_websocket_at(
 ) -> Result<String, Error> {
     let trust = trust.with_fresh_rejections();
     let addrs = resolve(host, port, trace)?;
-    let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, trace)?;
+    let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
     tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
     tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
     let mut tls = wrap_tls(tcp, domain, &trust, false, &Default::default())?;
@@ -450,6 +459,15 @@ pub fn discover_websocket_at(
         .ok_or_else(|| Error::Io(format!("host-meta: {domain} names no wss:// WebSocket endpoint")))
 }
 
+/// The WebSocket limits: a frame or message past the reader's stanza bound
+/// (with room for framing) is refused by tungstenite before it is buffered,
+/// rather than at its 64 MiB default.
+#[cfg(feature = "net")]
+fn ws_config() -> tungstenite::protocol::WebSocketConfig {
+    let max = crate::xmlstream::MAX_STANZA_BYTES + 64 * 1024;
+    tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(max)).max_frame_size(Some(max))
+}
+
 /// The `Host` a WebSocket handshake to `url` carries (RFC 6455 §4.1, RFC
 /// 9110 §7.2): the URL's host, with its port when that is not the scheme's
 /// default.
@@ -488,6 +506,23 @@ impl Transport {
         trace: &dyn Fn(String),
         dialled: &dyn Fn(&TcpStream),
     ) -> Result<Self, Error> {
+        Self::connect_bounded(endpoint, domain, trust, trace, dialled, CONNECT_TIMEOUT, &|| false)
+    }
+
+    /// [`Transport::connect_with`] with `step` in place of
+    /// [`CONNECT_TIMEOUT`] (each TCP connect, each read and write of a
+    /// WebSocket's handshake), and `stop` asked between the addresses a
+    /// name resolves to, so a driver that gave up on the dial is not held
+    /// for the rest of them (the stream core's).
+    pub fn connect_bounded(
+        endpoint: &Endpoint,
+        domain: &str,
+        trust: &TlsTrust,
+        trace: &dyn Fn(String),
+        dialled: &dyn Fn(&TcpStream),
+        step: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Self, Error> {
         let peer: (String, u16);
         let excepted = crate::certtrust::ExceptionFlag::default();
         let inner = match endpoint {
@@ -500,13 +535,13 @@ impl Transport {
             }
             Endpoint::StartTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = dial(host, *port, trace)?;
+                let tcp = dial_bounded(host, *port, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Plain(tcp)
             }
             Endpoint::DirectTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = dial(host, *port, trace)?;
+                let tcp = dial_bounded(host, *port, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Tls(wrap_tls(tcp, domain, trust, true, &excepted)?)
             }
@@ -553,7 +588,7 @@ impl Transport {
                 };
                 let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
                 peer = (host.to_owned(), port);
-                let tcp = dial(host, port, trace)?;
+                let tcp = dial_bounded(host, port, step, stop, trace)?;
                 let _ = tcp.set_nodelay(true);
                 dialled(&tcp);
                 // The TLS and HTTP Upgrade exchange below are blocking
@@ -563,22 +598,22 @@ impl Transport {
                 // thread, its socket and its wakeup for as long as it held
                 // the connection: each redial leaked one more. Each read and
                 // write now gets what a TCP connect gets.
-                tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
-                tcp.set_write_timeout(Some(CONNECT_TIMEOUT))?;
+                tcp.set_read_timeout(Some(step))?;
+                tcp.set_write_timeout(Some(step))?;
                 let connector = if secure {
                     tungstenite::Connector::Rustls(tls_config_flagged(trust, excepted.clone())?)
                 } else {
                     tungstenite::Connector::Plain
                 };
                 let (ws, _) =
-                    tungstenite::client_tls_with_config(request, tcp, None, Some(connector))
+                    tungstenite::client_tls_with_config(request, tcp, Some(ws_config()), Some(connector))
                         .map_err(|e| match e {
                             // A timed-out read or write is WouldBlock to
                             // tungstenite, which reports it as a handshake
                             // to be resumed; nothing resumes it here.
                             tungstenite::HandshakeError::Interrupted(_) => Error::Io(format!(
                                 "websocket: no answer from {host}:{port} within {}s",
-                                CONNECT_TIMEOUT.as_secs()
+                                step.as_secs_f32()
                             )),
                             tungstenite::HandshakeError::Failure(e) => Error::Io(format!("websocket: {e}")),
                         })?;

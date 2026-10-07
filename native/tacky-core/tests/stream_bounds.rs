@@ -7,6 +7,7 @@ mod stream_support;
 use std::time::Duration;
 
 use stream_support::*;
+use tacky_core::stream::INPUT_CAP;
 use tacky_core::view::OwnedNode;
 
 fn breach(c: &Client) -> String {
@@ -63,6 +64,10 @@ fn input_past_the_queue_cap_waits_and_arrives_in_order() {
     const N: usize = 60_000;
     c.send_ok(&cmd("burst").attr("n", &N.to_string()));
     std::thread::sleep(Duration::from_millis(500));
+    // Nobody polled: the thread read up to the cap (and one read past
+    // it), then stopped.
+    let held = c.stats().bytes_in;
+    assert!(held >= INPUT_CAP as u64 && held < (INPUT_CAP + 64 * 1024) as u64, "{held}");
     for i in 0..N {
         let m = c.expect_element();
         assert_eq!(attr(&m, "id"), Some(format!("b{i}").as_str()));
@@ -85,4 +90,52 @@ fn an_outbound_tree_past_the_bounds_is_refused_before_a_byte() {
     assert_eq!(c.send(&wide).0, E_ARG);
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(c.stats().bytes_out, before);
+}
+
+/// The same over a WebSocket, whose reads sweep the frames tungstenite
+/// holds: the sweep stops at the cap too.
+#[test]
+fn websocket_input_past_the_queue_cap_waits_and_arrives_in_order() {
+    let (_r, c, _) = echo(Mode::Ws, TLS_NONE);
+    c.open_and_read();
+    const N: usize = 40_000;
+    c.send_ok(&cmd("burst").attr("n", &N.to_string()));
+    let deadline = std::time::Instant::now() + T;
+    while c.stats().bytes_in < INPUT_CAP as u64 {
+        assert!(std::time::Instant::now() < deadline, "{:?}", c.stats());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let held = c.stats().bytes_in;
+    assert!(held < (INPUT_CAP + 64 * 1024) as u64, "{held}");
+    for i in 0..N {
+        let m = c.expect_element();
+        assert_eq!(attr(&m, "id"), Some(format!("b{i}").as_str()));
+    }
+}
+
+/// 65,536 elements in one stanza arrive (the root counts); one more is the
+/// end of the connection.
+#[test]
+fn an_inbound_element_of_65536_elements_arrives_and_one_more_is_closed_io() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    c.send_ok(&cmd("wide").attr("n", "65535"));
+    assert_eq!(c.expect_element().children.len(), 65_535);
+    c.send_ok(&cmd("wide").attr("n", "65536"));
+    let reason = breach(&c);
+    assert!(reason.contains("elements"), "{reason}");
+}
+
+/// 256 attributes on a start tag arrive (the namespace declaration counts
+/// as one: xmlns, id and 254 more); 257 are the end.
+#[test]
+fn an_inbound_tag_of_256_attributes_arrives_and_one_more_is_closed_io() {
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("attrs").attr("n", "254"));
+    assert_eq!(c.expect_element().attrs.len(), 255);
+    c.send_ok(&cmd("attrs").attr("n", "255"));
+    let reason = breach(&c);
+    assert!(reason.contains("256 attributes"), "{reason}");
 }
