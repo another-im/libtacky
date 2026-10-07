@@ -20,8 +20,8 @@ What `make` produces, bottom up:
   OMEMO library over libomemo-c (`make omemo`), the one media backend
   `MEDIA_BACKEND` names (`make media`), and the shared Tcl 9 extensions a
   machine's own `tclsh9.0` can load, one directory each under `_build/ext/`
-  (`sqlite3`, `tackykeyring`, `tackyxml`, `tackytls`, `tackycore`,
-  `tclcrypto`, `tackyomemo`; `ext/README.md`). The suites load these.
+  (`sqlite3`, `tackykeyring`, `tackycore`, `tclcrypto`, `tackyomemo`;
+  `ext/README.md`). The suites load these.
 - **the archive** (`make dist`): `dist/libtacky.a`, the interpreter with
   the script tree as a zipfs image, every extension linked statically, the
   Rust core, OMEMO and LibreSSL; `embed/tacky.h` is its ABI. Beside it
@@ -58,13 +58,13 @@ drops the fetched sources too.
 ## Testing
 
 `make test` is `floor-test`: `cargo test` over the workspace (`test-rust`),
-each extension's own suite (`test-tackykeyring`, `test-tackyxml`,
-`test-tackytls`, `test-tackycore`, `test-tackyomemo`, `test-sqlite3`,
-`test-tclcrypto`), the media backend's (`test-media-webrtc`, or
-`test-media` on an another-rtc build), Tacky's own 4,000-odd Tcl tests
-(`test-tacky`), the daemon and the Tk example coming up (`test-tackyd-json`,
-`test-tk-example`), the C ABI (`test-lib`), the makefiles' own suite
-(`test-build`), the stats and DOAP tools' (`test-stats`) and `check-api`.
+each extension's own suite (`test-tackykeyring`, `test-tackycore`,
+`test-tackyomemo`, `test-sqlite3`, `test-tclcrypto`), the media backend's
+(`test-media-webrtc`, or `test-media` on an another-rtc build), Tacky's own
+4,000-odd Tcl tests (`test-tacky`), the daemon and the Tk example coming up
+(`test-tackyd-json`, `test-tk-example`), the C ABI (`test-lib`), the
+makefiles' own suite (`test-build`), the stats and DOAP tools'
+(`test-stats`) and `check-api`.
 A suite whose prerequisite is missing prints `skip: <why>` and passes;
 `REQUIRE=1` turns every skip into a failure, which is the gate.
 

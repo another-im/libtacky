@@ -4,8 +4,8 @@ The messenger core under every host (`src/`: the `Backend` trait, the XMPP
 backend over tacky-xmpp, `Core` and its frame dispatcher;
 the crate docs and libtacky's README say what each holds) and, in its
 `ffi` module (`src/ffi/`, the crate another-xmpp-ffi until 2026-09-29), the
-one C ABI every host links. libtacky's ext/tackycore, ext/tackykeyring,
-ext/tackytls and ext/tackyxml bind it for Tcl.
+one C ABI every host links. libtacky's ext/tackycore (with its tackyxml and
+tackytls packages) and ext/tackykeyring bind it for Tcl.
 
 ## The C ABI (`src/ffi/`)
 

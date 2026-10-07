@@ -1,4 +1,4 @@
-# Test of the tackyxml extension under tclsh 9: the XML boundary
+# Test of the tackyxml package under tclsh 9: the XML boundary
 # (tacky::xml::parse / tacky::xml::write), both ways. Plain asserts like the
 # sibling suites. Self-contained: nothing from another-tacky/lib is needed.
 # The two commands were the `axs` extension's parse_element/write_element
@@ -7,7 +7,7 @@
 # the controls XML allows, non-ASCII) through both JSON halves, namespaced
 # and xml: attributes, and the writer's refusals (depth, attrs, children).
 #
-# Usage: tclsh9.0 test_tackyxml.tcl /path/to/_build/ext/tackyxml
+# Usage: tclsh9.0 test_tackyxml.tcl /path/to/_build/ext/tackycore
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
 package require tackyxml

@@ -10,10 +10,8 @@ is dropped there: if it does not build from source it is not reproducible.
 |---|---|---|---|
 | `common/` | — | — | the header layer the bindings share: `another_tcl.h`, `atcl_json.h`, and the fault shim their fault suites preload |
 | `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our LibreSSL provider (`sqlcipher_libressl.c`) |
-| `tackycore/` | `tackycore` | `make tackycore` | `native/tacky-core` through the FFI (`tacky_core.h`) |
+| `tackycore/` | `tackycore`, `tackyxml`, `tackytls` | `make tackycore` | the binding of `native/tacky-core`, one shared object (`tackycore/README.md`): the core through the FFI (`tacky_core.h`), the XML boundary (`axs_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
 | `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `native/tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
-| `tackyxml/` | `tackyxml` | `make tackyxml` | the XML boundary of `native/tacky-xmpp` |
-| `tackytls/` | `tackytls` | `make tackytls` | TLS as a Tcl stacked channel over `native/tacky-core`'s sans-io rustls (`tacky_tls_*`) |
 | `tclcrypto/` | `tclcrypto` | `make tclcrypto` | LibreSSL's libcrypto (standalone: its own Makefile, README and tests) |
 
 | `another_rtc/` | `another_rtc::rtc`, `another_rtc::audio`, `another_rtc::video` (and `another_rtc::view`) | `make another-rtc` (a `MEDIA_BACKEND=another-rtc` build) | the another-rtc repository's libdatachannel, rtc-ma (Opus bundled) and rtc-mv (libvpx bundled), from the submodule `native/tacky-media/another-rtc` (pinned to its v0.3.0), built by its own make first; the bindings are `another_rtc/{rtc,audio,video}/` here, one CMake project (`another_rtc/README.md`), into `_build/ext/another_rtc/{rtc,audio,video}/` |
@@ -25,7 +23,9 @@ with libomemo-c and LibreSSL's libcrypto linked in).
 `taco` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`,
 `tackyomemo` and `tclcrypto` at load time (tackystorage.tcl, storage.tcl,
 connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and `tackyhttp` (Tcl,
-lib/tackyhttp) loads `tackytls` at its first https request; the a/v three
+lib/tackyhttp) loads `tackytls` at its first https request
+(`tackycore`, `tackyxml` and `tackytls` are one shared object, so the
+first of them to be required provides the other two); the a/v three
 are loaded by the `another-rtc` media backend only (a webrtc build has none
 of them: its backend is `dist/libtacky_webrtc.so`; a webrtc build's tree has
 no `_build/ext/another_rtc/` at all). They are built under

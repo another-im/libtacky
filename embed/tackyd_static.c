@@ -4,8 +4,9 @@
  *
  * The two embeddings need the same static packages (seven, ten with a/v:
  * sqlite3, tackykeyring, tackyxml, tackytls, tackycore, tackyomemo,
- * tclcrypto, and the three tacky-media ones). `tackyhttp` is not among them
- * since 2026-09-29: it is Tcl (lib/tackyhttp), and loads Tackytls at its
+ * tclcrypto, and the three tacky-media ones; tackyxml, tackytls and
+ * tackycore are one library, Tackycore). `tackyhttp` is not among them
+ * since 2026-09-29: it is Tcl (lib/tackyhttp), and loads tackytls at its
  * first https request (HTTP-TCL.md §4).
  * `libtacky.a` registers them from embed/tacky.c, which tcl.mk's `lib` target
  * compiles as the project's shim (LIB_SHIM_SRC). The launchers,
@@ -34,8 +35,6 @@
 
 extern int Sqlite3_Init(Tcl_Interp *);
 extern int Tackykeyring_Init(Tcl_Interp *);
-extern int Tackyxml_Init(Tcl_Interp *);
-extern int Tackytls_Init(Tcl_Interp *);
 extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
@@ -48,8 +47,6 @@ extern int Anotherrtcvideo_Init(Tcl_Interp *);
 __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
     Tcl_StaticLibrary(NULL, "Sqlite3", Sqlite3_Init, NULL);
     Tcl_StaticLibrary(NULL, "Tackykeyring", Tackykeyring_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Tackyxml", Tackyxml_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Tackytls", Tackytls_Init, NULL);
     Tcl_StaticLibrary(NULL, "Tackycore", Tackycore_Init, NULL);
     Tcl_StaticLibrary(NULL, "Tackyomemo", Tackyomemo_Init, NULL);
     /* push.tcl requires tclcrypto at load, so a daemon without it does not

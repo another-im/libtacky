@@ -75,8 +75,9 @@ APP_EXCLUDE  := tests dist
 # shared extensions (deps.mk, MEDIA_BACKEND), so every archive is built with
 # -DTACKY_WITHOUT_AV (below). No XML parser:
 # tacky-xmpp parses and writes the stream, and the carried elements go
-# through tacky::xml (tackyxml); tests/taco/xmlpeer.tcl, which plays the
-# *server*, runs against the checkout with the system tdom.
+# through tacky::xml (the tackyxml package of ext/tackycore);
+# tests/taco/xmlpeer.tcl, which plays the *server*, runs against the
+# checkout with the system tdom.
 #
 # Transitive deps are not resolved automatically, so every tcllib module taco
 # requires has to be listed. See the `package require` scan in ROBOTS.md §9.
@@ -181,25 +182,14 @@ SQLCIPHER_TCLSH := $(abspath $(TCLSH))
 $(SQLCIPHER_AMALG): $(TCLSH)
 endif
 
-$(EXT_STATIC_DIR)/libtackyxml.a: $(EXT_SRC)/tackyxml/tackyxml.c $(EXT_SRC)/tackyxml/tackyxml.h $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
+# tackycore: the binding of tacky-core, its three packages (the core's
+# commands, the XML boundary, the TLS channel) over the same Rust archive.
+$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackycore.h $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/tackyxml -c -o $(@D)/tackyxml.o $<
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackyxml.o
-
-# tackytls: TLS as a Tcl stacked channel over the tacky_tls_* half of the
-# same Rust archive (HTTP-TCL.md §2).
-$(EXT_STATIC_DIR)/libtackytls.a: $(EXT_SRC)/tackytls/tackytls.c $(EXT_SRC)/tackytls/tackytls.h $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
-	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/tackytls -c -o $(@D)/tackytls.o $<
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackytls.o
-
-# tackycore: the core's two commands (tacky::core call/poll), over the
-# tacky_core_* half of the same Rust archive.
-
-$(EXT_STATIC_DIR)/libtackycore.a: $(EXT_SRC)/tackycore/tackycore.c $(EXT_SRC)/tackycore/tackycore.h $(EXT_COMMON)/atcl_json.h $(EXT_COMMON)/another_tcl.h $(TCLSH)
-	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/tackycore -c -o $(@D)/tackycore.o $<
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
 $(EXT_STATIC_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c $(TCLSH)
 	mkdir -p $(@D)
@@ -212,7 +202,6 @@ $(EXT_STATIC_DIR)/libtclcrypto.a: $(TCLCRYPTO_DIR)/tclcrypto.c $(TCLSH) $(LIBRES
 	rm -f $@ && $(AR) rcs $@ $(@D)/tclcrypto.o
 
 EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackykeyring.a \
-                   $(EXT_STATIC_DIR)/libtackyxml.a $(EXT_STATIC_DIR)/libtackytls.a \
                    $(EXT_STATIC_DIR)/libtackycore.a $(EXT_STATIC_DIR)/libtackyomemo.a \
                    $(EXT_STATIC_DIR)/libtclcrypto.a
 
@@ -493,8 +482,7 @@ ANDROID_PROTOBUF_A ?= $(abspath _build/android/deps/omemo/libprotobuf-c-runtime.
 A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
-A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackykeyring.a $(A_EXT_DIR)/libtackyxml.a $(A_EXT_DIR)/libtackytls.a \
-              $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
+A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackykeyring.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
               $(A_EXT_DIR)/libtclcrypto.a
 
 $(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
@@ -512,20 +500,12 @@ $(A_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	$(A_CC) $(A_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(ANDROID_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_libressl.o
 
-$(A_EXT_DIR)/libtackyxml.a: $(EXT_SRC)/tackyxml/tackyxml.c
+$(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/tackyxml -c -o $(@D)/tackyxml.o $<
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackyxml.o
-
-$(A_EXT_DIR)/libtackytls.a: $(EXT_SRC)/tackytls/tackytls.c
-	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/tackytls -c -o $(@D)/tackytls.o $<
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackytls.o
-
-$(A_EXT_DIR)/libtackycore.a: $(EXT_SRC)/tackycore/tackycore.c
-	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/tackycore -c -o $(@D)/tackycore.o $<
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
 $(A_EXT_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c
 	mkdir -p $(@D)
@@ -644,8 +624,7 @@ IOS_PROTOBUF_A ?= $(abspath _build/ios/$(IOS_SDK)/omemo/libprotobuf-c-runtime.a)
 I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
-I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackykeyring.a $(I_EXT_DIR)/libtackyxml.a $(I_EXT_DIR)/libtackytls.a \
-              $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
+I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackykeyring.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
               $(I_EXT_DIR)/libtclcrypto.a
 
 $(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
@@ -663,20 +642,12 @@ $(I_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	$(I_CC) $(I_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(IOS_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_libressl.o
 
-$(I_EXT_DIR)/libtackyxml.a: $(EXT_SRC)/tackyxml/tackyxml.c
+$(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/tackyxml -c -o $(@D)/tackyxml.o $<
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackyxml.o
-
-$(I_EXT_DIR)/libtackytls.a: $(EXT_SRC)/tackytls/tackytls.c
-	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/tackytls -c -o $(@D)/tackytls.o $<
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackytls.o
-
-$(I_EXT_DIR)/libtackycore.a: $(EXT_SRC)/tackycore/tackycore.c
-	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/tackycore -c -o $(@D)/tackycore.o $<
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
 $(I_EXT_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c
 	mkdir -p $(@D)
@@ -816,8 +787,7 @@ WIN_PROTOBUF_A   ?= $(WIN_DEPS_OUT)/omemo/libprotobuf-c-runtime.a
 W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -I$(EXT_COMMON) -DUSE_TCL_STUBS -DSTATIC_BUILD \
                 -O2 -fvisibility=hidden -Wall -Wextra
 
-W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackykeyring.a $(W_EXT_DIR)/libtackyxml.a $(W_EXT_DIR)/libtackytls.a \
-              $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
+W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackykeyring.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
               $(W_EXT_DIR)/libtclcrypto.a
 
 $(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/tackykeyring/tackykeyring.c
@@ -835,20 +805,12 @@ $(W_EXT_DIR)/libsqlite3tcl.a: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER)
 	$(W_CC) $(W_EXT_CFLAGS) -I$(SQLCIPHER_SRC) -I$(WIN_PREFIX)/include $(SQLCIPHER_CFLAGS) -c -o $(@D)/sqlcipher_libressl.o $(SQLITE3_PROVIDER)
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/sqlite3.o $(@D)/tclsqlite.o $(@D)/sqlcipher_libressl.o
 
-$(W_EXT_DIR)/libtackyxml.a: $(EXT_SRC)/tackyxml/tackyxml.c
+$(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/tackyxml -c -o $(@D)/tackyxml.o $<
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackyxml.o
-
-$(W_EXT_DIR)/libtackytls.a: $(EXT_SRC)/tackytls/tackytls.c
-	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/tackytls -c -o $(@D)/tackytls.o $<
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackytls.o
-
-$(W_EXT_DIR)/libtackycore.a: $(EXT_SRC)/tackycore/tackycore.c
-	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/tackycore -c -o $(@D)/tackycore.o $<
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/tackycore/tackycore.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/tackycore/tackyxml.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/tackycore/tackytls.c
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o
 
 $(W_EXT_DIR)/libtackyomemo.a: $(TACKYOMEMO_TCL)/tackyomemo.c
 	mkdir -p $(@D)

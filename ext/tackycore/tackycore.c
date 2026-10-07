@@ -1,6 +1,10 @@
 /*
- * tackycore.c - the `tackycore` Tcl 9 extension: the core (tacky-core)
- * through two commands.
+ * tackycore.c - the `tackycore` Tcl 9 extension, the binding of tacky-core:
+ * the core through two commands, here, and two more of the crate's C ABIs as
+ * packages of their own from the same Init -- `tackyxml` (tackyxml.c, the
+ * XML boundary) and `tackytls` (tackytls.c, the TLS channel) -- so a
+ * `package require` of any of the three loads the one shared object and
+ * provides all three.
  *
  *   tacky::core open ?-command PREFIX?                -> handle
  *   tacky::core call HANDLE FRAME                     -> reply frame | ""
@@ -49,7 +53,8 @@
  * handled (taco's client.tcl); nothing is acked without it.
  *
  * The other three are the conversions a Tcl caller needs to speak frames
- * (the shared code of ../common/atcl_json.h, which tackyxml.c uses too):
+ * (the shared code of ../common/atcl_json.h, which tackyxml.c and
+ * tackytls.c use too):
  *   settings  the XMPP account settings object (account.add's `config`,
  *             account.configure's) from the options lib/taco's conn type
  *             speaks -- -domain -host -port -tls -url -username -password
@@ -890,5 +895,9 @@ Tackycore_Init(Tcl_Interp *interp)
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
+    if (tackyxml_init(interp) != TCL_OK) return TCL_ERROR;
+#ifndef TACKY_WITHOUT_TLS
+    if (tackytls_init(interp) != TCL_OK) return TCL_ERROR;
+#endif
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
 }

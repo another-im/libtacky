@@ -111,8 +111,8 @@ class Coverage(unittest.TestCase):
         write(self.cov, 'rust/summary.json', json.dumps({'data': [{'files': [
             {'filename': os.path.join(self.root, 'native/tacky-xmpp/src/session.rs'),
              'summary': {'lines': {'covered': 9, 'count': 10}}}]}]}))
-        write(self.cov, 'c/tackyxml.gcov.txt',
-              "File '/src/ext/tackyxml/tackyxml.c'\nLines executed:50.00% of 40\n"
+        write(self.cov, 'c/tackycore.gcov.txt',
+              "File '/src/ext/tackycore/tackyxml.c'\nLines executed:50.00% of 40\n"
               "File '/usr/include/tcl9.0/tclDecls.h'\nLines executed:10.00% of 10\n")
         write(self.cov, 'tcl/test_a.tsv', 'taco/modules/a.tcl\t::a::one\t1\ntaco/modules/b.tcl\t::b::two\t0\n')
         write(self.cov, 'tcl/test_b.tsv', 'taco/modules/b.tcl\t::b::two\t1\ntaco/modules/b.tcl\t::b::three\t0\n')
@@ -133,7 +133,7 @@ class Coverage(unittest.TestCase):
         text = stats.coverage_markdown(self.cov, self.root)
         self.assertIn('| taco/modules/b.tcl | 2 | 1 | 50.0 |', text)
         self.assertNotIn('| taco/modules/a.tcl |', text)
-        self.assertIn('| C: binding: tackyxml | 40 | 20 | 50.0 |', text)
+        self.assertIn('| C: binding: tackycore | 40 | 20 | 50.0 |', text)
         self.assertIn('| Rust: tacky-xmpp | 10 | 9 | 90.0 |', text)
 
     def test_a_source_named_as_the_container_saw_it_is_still_its_crates(self):
@@ -182,7 +182,7 @@ class Components(unittest.TestCase):
             'lib/tackystorage/tackystorage.tcl': 'proc s {} {}\n',              # 1
             'ext/sqlite3/p.c': 'int p;\n',                                     # 1
             'ext/sqlite3/tests/test_p.tcl': 'test p {} {} 1\n',                # 1 test
-            'ext/tackyxml/x.c': 'int x;\n// c\n',                              # 1
+            'ext/tackycore/x.c': 'int x;\n// c\n',                              # 1
             'lib/lenpipe/lenpipe.tcl': 'proc l {} {}\n',                        # 1
             'native/tacky-xmpp/src/lib.rs': 'fn f() {}\n#[cfg(test)]\nmod t {\n}\n',   # 1, 3 tests
             'tests/taco/test_a.tcl': 'test a {} {} 1\ntest b {} {} 1\n',       # 2 tests: lib/taco
@@ -202,7 +202,7 @@ class Components(unittest.TestCase):
             {'filename': os.path.join(self.root, 'native/tacky-xmpp/src/lib.rs'),
              'summary': {'lines': {'covered': 3, 'count': 4}}}]}]}))
         write(self.cov, 'c/sqlite3.gcov.txt', "File '/src/ext/sqlite3/p.c'\nLines executed:25.00% of 8\n")
-        write(self.cov, 'c/tackyxml.gcov.txt', "File '/src/ext/tackyxml/x.c'\nLines executed:100.00% of 2\n")
+        write(self.cov, 'c/tackycore.gcov.txt', "File '/src/ext/tackycore/x.c'\nLines executed:100.00% of 2\n")
         write(self.cov, 'tcl/test_a.tsv', 'taco/modules/a.tcl\t::a\t1\ntackystorage/tackystorage.tcl\t::s\t1\n'
               'tackystorage/tackystorage.tcl\t::t\t0\n')
         write(self.cov, 'RUN', 'date 2026-10-01\ncommit abc1234\n')
@@ -224,7 +224,7 @@ class Components(unittest.TestCase):
         self.assertEqual((rows[STORE]['code'], rows[STORE]['tests']), (2, 2))
         self.assertEqual((rows['`native/tacky-xmpp`']['code'], rows['`native/tacky-xmpp`']['tests']), (1, 3))
         self.assertEqual((rows['`lib/taco`']['code'], rows['`lib/taco`']['tests']), (2, 3))
-        self.assertEqual(rows['`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`']['code'], 1)
+        self.assertEqual(rows['`ext/tackycore`, `ext/tackykeyring`']['code'], 1)
         self.assertEqual((rows['everything else']['code'], rows['everything else']['tests']), (1, 1))
 
     def test_the_architecture_totals_are_the_loc_totals_without_everything_else(self):
