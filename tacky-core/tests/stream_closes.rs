@@ -262,13 +262,25 @@ fn a_stalled_websocket_handshake_left_alone_ends_at_the_connect_timeout() {
 /// A server that stops reading: the footer cannot even be written behind
 /// what is queued. The grace counts from the close, and the socket is cut
 /// when it ends: CLOSED comes on time all the same.
+///
+/// The server holds the socket until the test has seen CLOSED, not for a
+/// fixed time from the accept: send() serialises the 16 MiB element on the
+/// caller's thread, about 0.25 s in the plain test build but about 4 s under
+/// -C instrument-coverage with the other tests running beside it, and a
+/// fixed six-second hold then ran out inside the grace, so the server's
+/// hang-up, not the grace, ended the close (CLOSED after 0.5 s). The
+/// bounds are the behaviour itself, measured from the close: not before
+/// the grace (less a little for the clocks), and within a second of it,
+/// which the cut is a sleep and a shutdown away from.
 #[test]
 fn a_polite_close_to_a_server_that_stops_reading_ends_at_the_grace() {
     let (l, port) = listener();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         let mut w = Wire::accept(&l, false);
         w.answer_open();
-        std::thread::sleep(Duration::from_secs(6));
+        // Never reads again; a test that fails drops the sender.
+        let _ = done_rx.recv();
         drop(w);
     });
     let c = scripted(port, false);
@@ -278,18 +290,29 @@ fn a_polite_close_to_a_server_that_stops_reading_ends_at_the_grace() {
     assert_eq!(c.close(true), OK);
     assert_eq!(c.expect_closed(), (CLOSED_EOF, "closed by the host".to_owned()));
     let took = t0.elapsed();
+    done_tx.send(()).unwrap();
     assert!(took >= CLOSE_GRACE - Duration::from_millis(100) && took < CLOSE_GRACE + Duration::from_secs(1), "{took:?}");
     server.join().unwrap();
 }
 
 /// close(0) may follow a polite close still under way, and cuts at once.
+///
+/// The server holds the socket, unread, until the test is done with it,
+/// not for a fixed time from the accept: send() of the 16 MiB element takes
+/// about 4 s under -C instrument-coverage with the other tests beside it
+/// (about 0.25 s plain), and a fixed four-second hold let the server hang
+/// up first, so the connection had ended before the polite close was even
+/// asked for. The 500 ms bound stays: close(0) queues CLOSED on the
+/// caller's thread, with no I/O to wait for, in any build.
 #[test]
 fn an_impolite_close_cuts_a_polite_one_short() {
     let (l, port) = listener();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         let mut w = Wire::accept(&l, false);
         w.answer_open();
-        std::thread::sleep(Duration::from_secs(4));
+        // Never reads again; a test that fails drops the sender.
+        let _ = done_rx.recv();
         drop(w);
     });
     let c = scripted(port, false);
@@ -299,7 +322,9 @@ fn an_impolite_close_cuts_a_polite_one_short() {
     let t0 = Instant::now();
     assert_eq!(c.close(false), OK);
     assert_eq!(c.expect_closed().0, CLOSED_EOF);
-    assert!(t0.elapsed() < Duration::from_millis(500), "{:?}", t0.elapsed());
+    let took = t0.elapsed();
+    assert!(took < Duration::from_millis(500), "{took:?}");
     assert_eq!(c.close(false), E_CLOSED);
+    done_tx.send(()).unwrap();
     server.join().unwrap();
 }

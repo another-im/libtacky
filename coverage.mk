@@ -96,8 +96,14 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 # binaries and the two are unioned by line.
 COV_ALL_IGNORE := '--ignore-filename-regex=(/\.cargo/|/rustc[-/]|/tests/|/target/)'
 
+# The cargo test profiles are the ones without a lane's prefix: deps.mk's
+# cov-rust-crate, which coverage-all-build shares with coverage-rust since
+# 61ee893c, names them %p-%m.profraw, not cargo-%p-%m.profraw as this lane
+# once did, and a cargo-*.profraw glob found none.
+COV_ALL_CARGO_PROF = $(filter-out $(addprefix $(COV_ALL_PROF)/,build-% ext-% tcl-%),$(wildcard $(COV_ALL_PROF)/*.profraw))
+
 coverage-all-report:
-	$(LLVM_PROFDATA) merge -sparse $(COV_ALL_PROF)/cargo-*.profraw -o $(COV_DIR)/rust/tests.profdata
+	$(LLVM_PROFDATA) merge -sparse $(COV_ALL_CARGO_PROF) -o $(COV_DIR)/rust/tests.profdata
 	$(LLVM_PROFDATA) merge -sparse $(wildcard $(COV_ALL_PROF)/ext-*.profraw) $(wildcard $(COV_ALL_PROF)/tcl-*.profraw) \
 	    -o $(COV_DIR)/rust/suites.profdata
 	$(LLVM_COV) export -instr-profile=$(COV_DIR)/rust/tests.profdata $(COV_ALL_IGNORE) \
