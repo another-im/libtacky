@@ -247,7 +247,10 @@ snit::type tacky_client {
             -own-jid-command [mymethod cget -jid]
 
         # Create internal pub/sub bus
-        install bus using tacky_client_bus $self.bus
+        # A subscriber's failure is logged and the rest still run (bus.tcl).
+        install bus using tacky_client_bus $self.bus -onerror [list apply {{event msg opts} {
+            jlog error "a subscriber of $event failed: $msg\n[dict get $opts -errorinfo]"
+        }}]
 
         # Create modules
         $self InitModules

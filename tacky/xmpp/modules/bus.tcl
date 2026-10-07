@@ -7,8 +7,18 @@
 #
 #   $bus subscribe TAG EVENT CMD   {*}CMD ARG .. on every publish of EVENT
 #   $bus unsubscribe TAG           every subscription made under TAG
-#   $bus publish EVENT ?ARG ..?    synchronous, in subscription order; an
-#                                  error of a subscriber is the publisher's
+#   $bus publish EVENT ?ARG ..?    synchronous, in subscription order;
+#                                  every subscriber runs whatever an
+#                                  earlier one did
+#
+# One subscriber's failure (a store error in message:<OwnRead>, an early
+# module throwing in <Ready>) must not cost the subscribers after it their
+# event (the audit of 2026-10-08, S16). Each failure goes to -onerror,
+# {*}CMD EVENT MSG OPTIONS, and publish returns normally: the client's bus
+# logs there, so its publisher goes on too (`emit` hands the event to the
+# host after the bus). With no -onerror (a component's, whose entity logs
+# what publish raises) the first failure is raised once every subscriber
+# has run.
 #
 # Until 2026-10-07 it sat at the end of client.tcl.
 package require snit
@@ -16,8 +26,11 @@ package require snit
 snit::type tacky_client_bus {
     variable Subs       ;# dict: event -> list of {tag command}
 
+    option -onerror ""
+
     constructor args {
         set Subs [dict create]
+        $self configurelist $args
     }
 
     method subscribe {tag event cmd} {
@@ -42,8 +55,19 @@ snit::type tacky_client_bus {
 
     method publish {event args} {
         if {![dict exists $Subs $event]} return
+        set failed {}
         foreach entry [dict get $Subs $event] {
-            {*}[lindex $entry 1] {*}$args
+            if {[catch {{*}[lindex $entry 1] {*}$args} err opts] == 1} {
+                if {$options(-onerror) ne ""} {
+                    catch {{*}$options(-onerror) $event $err $opts}
+                } elseif {$failed eq ""} {
+                    set failed [list $err $opts]
+                }
+            }
+        }
+        if {$failed ne ""} {
+            lassign $failed err opts
+            return -options $opts $err
         }
     }
 }
