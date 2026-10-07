@@ -227,3 +227,19 @@ test dispatch-a-lone-surrogate-reaches-backend-as-the-replacement-character \
         list [lmap c [split $v ""] { format %X [scan $c %c] }] \
             [binary encode hex [encoding convertto utf-8 $v]]
     } -result {{61 FFFD 62 FFFD 63 1F600} 61efbfbd62efbfbd63f09f9880}
+
+# -- event frames ----------------------------------------------------------------
+
+test wire-a-debugtap-stanza-is-a-json-object \
+    {debugtap <Stanza> carries the stanza as a Node object, its attrs a map and its children nodes, not the node dict's text as a string} \
+    {*}$dw -body {
+        set node [::tacky::core::xml::parse {<iq xmlns='jabber:client' type='get' id='c1'><ping xmlns='urn:xmpp:ping'/></iq>}]
+        tacky emit debugtap <Stanza> -tap 3 -dir in -stanza $node
+        set f [lindex $::dwFrames 0]
+        set ev [lindex [::tacky::core::json::parse $f] 3]
+        set st [dict get $ev stanza]
+        list [lrange [::tacky::core::json::parse $f] 0 2] \
+            [string match {*"stanza":\{"tag":"iq",*} $f] [string match {*"attrs":\{*} $f] \
+            [dict get $ev tap] [dict get $st tag] [dict get $st attrs id] [dict get [lindex [dict get $st children] 0] ns]
+    } -result {{event debugtap Stanza} 1 1 3 iq c1 urn:xmpp:ping}
+

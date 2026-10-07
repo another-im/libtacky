@@ -268,6 +268,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         server_form {fields {map list}}
         xmpp_link   {ibr bool}
         xep_support {supported bool}
+        node        {attrs {map string} children {list node}}
     } \
     -schemas {
         message/history         {list message}
@@ -541,7 +542,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<Invited>     {dict {timestamp int video bool}}
         tags/<Changed>          {dict {tags {list tag}}}
         media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
-        debugtap/<Stanza>       {dict {tap int}}
+        debugtap/<Stanza>       {dict {tap int stanza node}}
     } \
     -argschemas {
         avatar/publish          {data base64 png base64}
