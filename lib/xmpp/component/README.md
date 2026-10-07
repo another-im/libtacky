@@ -3,21 +3,21 @@
 A server-side program (a gateway, a directory, a bot) that speaks to an
 XMPP server as an external component (XEP-0114, `jabber:component:accept`)
 loads `package require tacky::xmpp::component`. It is Tcl over the same
-`tacky::session` the client signs in with (lib/taco/session, `-mode
+`tacky::xmpp::session` the client signs in with (lib/xmpp/session, `-mode
 component`): the dial, the SHA-1 handshake, the namespace swap, reconnects,
 backoff and the keepalive are the session's. This package adds what a
 component does on top: the default `from`, the iq router (requests with
 their answers and timeouts, handlers by type and namespace), the addressing
 rule, and the XEP-0030 and XEP-0050 responders. Nothing here is in the wire
-schema; this file is its contract. It needs `tacky::session`, `xmpp` and
-`tackycrypto` (through the session), and nothing of taco, lib/storage,
-lib/keyring or snit.
+schema; this file is its contract. It needs `tacky::xmpp::session`, `tacky::xmpp`
+and `tackycrypto` (through the session), and nothing of the client
+(`tacky::xmpp::client`), lib/storage, lib/keyring or snit.
 
 ## Files
 
 | file | holds |
 |---|---|
-| component.tcl | the public ensemble; a handle over one `tacky::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel) |
+| component.tcl | the public ensemble; a handle over one `tacky::xmpp::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel) |
 | disco.tcl | the XEP-0030 responder: identities, features, XEP-0128 forms and items per node for the component's own JID; the entity callback for sub-JIDs |
 | adhoc.tcl | the XEP-0050 responder: commands by node, sessions, stages, actions, cancel, timeouts, the commands list under disco#items |
 | ../pkgIndex.tcl | `package ifneeded tacky::xmpp::component 0.1`, pointing in here (pkgUnknown looks only one level below lib/) |
@@ -158,7 +158,7 @@ One dict per handle, read with `[Get H key ?default?]` and written with
 one key of a file's own dict). component.tcl's keys:
 
     cmd          the host's -command prefix
-    session      the tacky::session handle
+    session      the tacky::xmpp::session handle
     domain       D, as given
     server       the server's domain
     opts         {name reconnect request_timeout session_timeout max_sessions}

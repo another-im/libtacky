@@ -1,7 +1,18 @@
 set dir [file dirname [info script]]
-package ifneeded xmpp 0.1 [list source [file join $dir xmpp.tcl]]
-# The XEP-0114 component host (component/README.md), over tacky::session
-# with no client. component/ cannot carry its own index: Tcl's pkgUnknown
-# looks only one directory level below each auto_path entry.
+package ifneeded tacky::xmpp 0.1 [list source [file join $dir xmpp.tcl]]
+# session/, client/ and component/ cannot carry their own pkgIndex.tcl: Tcl's
+# pkgUnknown scans only one directory level below each auto_path entry, so
+# this index registers all four. Until 2026-10-07 these were the packages
+# `xmpp`, `tacky::session` and `taco`, the last two indexed from lib/taco/.
+#
+# The XMPP session (session/README.md), standing on its own for a host with
+# no client.
+package ifneeded tacky::xmpp::session 0.1 \
+    [list source [file join $dir session session_pkg.tcl]]
+# The client: the client object and one module per area.
+package ifneeded tacky::xmpp::client 0.1 \
+    [list source [file join $dir client client.tcl]]
+# The XEP-0114 component host (component/README.md), over tacky::xmpp::session
+# with no client.
 package ifneeded tacky::xmpp::component 0.1 \
     [list source [file join $dir component component.tcl]]

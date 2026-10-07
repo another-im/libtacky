@@ -1,0 +1,848 @@
+# session.tcl - `::tacky::xmpp::session`, one XMPP account across connections.
+#
+# This is the seam connection.tcl's conn and bareconn talk to (see the
+# README beside this file for the commands and the event dicts, and
+# connection.tcl's header for what each means to a host). Until 2026-10-07
+# it mapped those commands onto the Rust session behind the core's frames; now the
+# session is Tcl, over one tacky::stream per connection, and this file is
+# its spine: the handle and its state, the commands, the pending queue, the
+# moment a stream becomes Ready, the end of a connection split into a
+# transport failure and an authentication one, `status`, and the delivery
+# of events.
+#
+# Events are queued and delivered from the event loop, never from inside
+# the call that caused them, as the Rust session's were: a host's callback
+# may call back into the session (a stanza handler that sends, a state
+# handler that reads `status`) without finding it half way through an
+# element. The order of the queue is the order the hosts rely on: a
+# conn_error before the `waiting` it explains, the credential events and
+# the acks already queued before the `disconnected` of a close, and
+# nothing else of a connection the host has closed.
+#
+# Every file of the directory keeps its state in one dict per handle,
+# ::tacky::xmpp::session::State($S), through Get and Set; the procs other files
+# call on this one (Emit, Send, Queue, End, Ready) live in
+# ::tacky::xmpp::session::session.
+
+package require tackycore
+
+namespace eval ::tacky::xmpp::session {
+    variable N 0
+    variable State
+    array set State {}
+    # What the session does with a configure option it has no value for:
+    # the defaults the Rust session's settings had until 2026-10-07.
+    variable Defaults {
+        -domain "" -host "" -port "" -tls starttls -url ""
+        -username "" -password "" -resource "" -mode client
+        -autoreconnect 0 -connect-timeout 20000
+        -backoff {1000 2000 3000 5000 10000 15000 30000}
+        -ack-timeout 60000 -probe-grace 1000 -resume-timeout 5000
+        -ping-interval 90000 -ping-to "" -allow-plain 0 -tls-ca-pem "" -tls-overrides {}
+        -user-agent-id "" -device-name "" -software ""
+        -fast-token "" -fast-token-mechanism "" -fast-token-count ""
+        -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
+        -oauth-token "" -oauth-discover 0
+    }
+    variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
+}
+
+namespace eval ::tacky::xmpp::session::session {
+    namespace path ::tacky::xmpp::session
+}
+
+# -- state ---------------------------------------------------------------------
+
+proc ::tacky::xmpp::session::Get {S key {default ""}} {
+    variable State
+    if {[dict exists $State($S) $key]} { return [dict get $State($S) $key] }
+    return $default
+}
+
+proc ::tacky::xmpp::session::Set {S key value} {
+    variable State
+    dict set State($S) $key $value
+}
+
+# One key of a file's dict: `Dget $S sm id`, `Dset $S sm id $v`.
+proc ::tacky::xmpp::session::Dget {S key sub {default ""}} {
+    variable State
+    if {[dict exists $State($S) $key $sub]} { return [dict get $State($S) $key $sub] }
+    return $default
+}
+
+proc ::tacky::xmpp::session::Dset {S key sub value} {
+    variable State
+    dict set State($S) $key $sub $value
+}
+
+proc ::tacky::xmpp::session::Exists {S} {
+    variable State
+    return [info exists State($S)]
+}
+
+# The handle, or the error the core gave for one it did not know.
+proc ::tacky::xmpp::session::Check {S} {
+    variable State
+    if {![info exists State($S)]} {
+        return -code error -level 2 -errorcode {ATCL tackycore -1 BAD_HANDLE} "no such session: $S"
+    }
+}
+
+proc ::tacky::xmpp::session::Arg {msg} {
+    return -code error -level 2 -errorcode {ATCL tackycore 1 ARG} $msg
+}
+
+# -- the commands ----------------------------------------------------------------
+
+proc ::tacky::xmpp::session::open {args} {
+    variable N
+    variable State
+    if {[llength $args] % 2} {
+        Arg "wrong # args: should be \"tacky::xmpp::session::open -command prefix ?-core handle?\""
+    }
+    set command ""
+    foreach {k v} $args {
+        switch -- $k {
+            -command { set command $v }
+            -core    {}
+            default  { Arg "expected -command or -core" }
+        }
+    }
+    if {$command eq ""} { Arg "-command is required" }
+    set S tackysession[incr N]
+    set State($S) [dict create \
+        cmd $command config {} stream "" generation 0 link {} phase "" \
+        features {} provisional 0 jid "" sm {} fast {} liveness {} console {} \
+        inline {} auth {} mode client encrypted 0 \
+        state disconnected events {} evhead 0 deliver "" \
+        pending {} opseq 0 attempt 0 last_error "" \
+        conn 0 opened 0 ready 0 resumed 0 framed 0 \
+        dialled "" redirect "" redirects 0 relink 0 bound_jid "" dying {} bury {}]
+    sm::Init $S
+    liveness::Init $S
+    console::Init $S
+    csi::Init $S
+    return $S
+}
+
+proc ::tacky::xmpp::session::configure {S args} {
+    variable Defaults
+    Check $S
+    set cfg [Settings {*}$args]
+    if {[info commands ::tacky::xmpp::session::fast::Configure] ne ""} {
+        set cfg [fast::Configure $S $cfg]
+    }
+    Set $S config $cfg
+    Set $S mode [dict get $cfg -mode]
+    return
+}
+
+# The options checked as the Rust session's settings were (until
+# 2026-10-07), in their words,
+# and the dict the session reads: every option present, defaults filled.
+proc ::tacky::xmpp::session::Settings {args} {
+    variable Defaults
+    if {[llength $args] % 2} {
+        Arg "wrong # args: should be \"configure H -domain D ?-option value ...?\""
+    }
+    set cfg $Defaults
+    set named {}
+    foreach {opt val} $args {
+        if {![dict exists $Defaults $opt]} { Arg "unknown option $opt" }
+        lappend named $opt
+        switch -- $opt {
+            -port {
+                # "" means not given, same as the default: component mode
+                # says so below, where -mode is known too.
+                if {$val ne ""} {
+                    if {![string is entier -strict $val]} { Arg "expected integer but got \"$val\"" }
+                    if {$val < 1 || $val > 65535} { Arg "-port out of range" }
+                }
+            }
+            -autoreconnect - -allow-plain - -fast-token-invalidate - -oauth-discover {
+                if {![string is boolean -strict $val]} { Arg "expected boolean value but got \"$val\"" }
+                set val [expr {$val ? 1 : 0}]
+            }
+            -connect-timeout - -ack-timeout - -probe-grace - -resume-timeout - -ping-interval {
+                if {![string is entier -strict $val]} { Arg "expected integer but got \"$val\"" }
+                if {$val < 0} { Arg "$opt must be >= 0" }
+            }
+            -fast-token-count {
+                if {$val ne ""} {
+                    if {![string is entier -strict $val]} { Arg "expected integer but got \"$val\"" }
+                    if {$val < 0 || $val > 4294967295} {
+                        Arg "-fast-token-count must be a count from 0 to 4294967295"
+                    }
+                }
+            }
+            -tls {
+                if {$val ni {starttls direct}} { Arg "-tls must be starttls or direct" }
+            }
+            -mode {
+                if {$val ni {client bare component}} { Arg "-mode must be client, bare or component" }
+            }
+            -backoff {
+                if {[catch {llength $val}]} { Arg "-backoff takes non-negative milliseconds" }
+                foreach ms $val {
+                    if {![string is entier -strict $ms] || $ms < 0} {
+                        Arg "-backoff takes non-negative milliseconds"
+                    }
+                }
+                # An empty schedule keeps the default one, as the core did.
+                if {![llength $val]} { set val [dict get $Defaults -backoff] }
+            }
+            -tls-overrides {
+                foreach o $val {
+                    if {[catch {dict size $o}] || ![dict exists $o host] || [dict get $o host] eq ""} {
+                        Arg "-tls-overrides: an entry names no host"
+                    }
+                    if {[dict exists $o sha256] && [dict get $o sha256] ne ""} {
+                        set hex [string map {: "" " " ""} [dict get $o sha256]]
+                        if {[string length $hex] != 64 || ![string is xdigit -strict $hex]} {
+                            Arg "-tls-overrides: \"[dict get $o sha256]\" is not a SHA-256 fingerprint"
+                        }
+                    }
+                    if {[dict exists $o ignore_until] && [dict get $o ignore_until] ne ""} {
+                        set u [dict get $o ignore_until]
+                        if {![string is entier -strict $u] || $u < 0} {
+                            Arg "-tls-overrides: ignore_until must be >= 0"
+                        }
+                    }
+                }
+            }
+        }
+        dict set cfg $opt $val
+    }
+    if {[dict get $cfg -domain] eq ""} { Arg "-domain is required" }
+    # A component is never the client's c2s fallback (XEP-0114 names no
+    # well-known port, and a component speaking to a server's c2s listener
+    # on 5222 would not be answered as one): no silent default here, unlike
+    # the client's 5222 below. A WebSocket URL names its own endpoint, so
+    # it alone excuses a component from naming a port.
+    if {[dict get $cfg -mode] eq "component" && [dict get $cfg -url] eq "" \
+            && [dict get $cfg -port] eq ""} {
+        Arg "-port is required in component mode"
+    }
+    # Where the dial goes: a WebSocket URL outranks a host, a host is TCP
+    # (STARTTLS or direct, on 5222 unless named), nothing named is the
+    # domain's SRV records. -port alone names nothing, as in the core.
+    if {[dict get $cfg -url] ne ""} {
+        set ep [dict create kind websocket url [dict get $cfg -url]]
+    } elseif {"-host" in $named && [dict get $cfg -host] ne ""} {
+        set port [dict get $cfg -port]
+        if {$port eq ""} { set port 5222 }
+        set ep [dict create kind [expr {[dict get $cfg -tls] eq "direct" ? "directtls" : "starttls"}] \
+            host [dict get $cfg -host] port $port]
+    } else {
+        set ep [dict create kind srv]
+    }
+    dict set cfg endpoint $ep
+    return $cfg
+}
+
+proc ::tacky::xmpp::session::connect {S} {
+    Check $S
+    if {[Get $S config] eq ""} {
+        return -code error -errorcode {ATCL tackycore 1 ERROR} "connect: the session is not configured"
+    }
+    session::Dial $S
+    liveness::Settle $S
+    return
+}
+
+proc ::tacky::xmpp::session::close {S} {
+    Check $S
+    session::Close $S
+    liveness::Settle $S
+    return
+}
+
+proc ::tacky::xmpp::session::suspend {S} {
+    Check $S
+    set did [session::Suspend $S]
+    liveness::Settle $S
+    return $did
+}
+
+proc ::tacky::xmpp::session::network_changed {S} {
+    Check $S
+    set did [liveness::NetworkChanged $S]
+    liveness::Settle $S
+    return $did
+}
+
+proc ::tacky::xmpp::session::active {S on} {
+    Check $S
+    if {![string is boolean -strict $on]} { Arg "expected boolean value but got \"$on\"" }
+    liveness::Active $S [expr {$on ? 1 : 0}]
+    liveness::Settle $S
+    return
+}
+
+proc ::tacky::xmpp::session::online {S on} {
+    Check $S
+    if {![string is boolean -strict $on]} { Arg "expected boolean value but got \"$on\"" }
+    set did [liveness::Online $S [expr {$on ? 1 : 0}]]
+    liveness::Settle $S
+    return $did
+}
+
+proc ::tacky::xmpp::session::send {S node} {
+    Check $S
+    if {[catch {dict size $node}] || ![dict exists $node tag] || [dict get $node tag] eq ""} {
+        Arg "node has no tag"
+    }
+    foreach k {ns attrs body tail children} {
+        if {![dict exists $node $k]} { dict set node $k {} }
+    }
+    # A node the stream would refuse is refused here, at the call, as the
+    # core refused it: sent at once, the stream's own check answers; queued,
+    # the writer checks it now.
+    if {![session::Now $S]} {
+        set probe $node
+        if {[dict get $probe ns] eq ""} { dict set probe ns jabber:client }
+        if {[catch {tacky::xml::write $probe} err]} {
+            return -code error -errorcode {ATCL tackycore 1 ARG} $err
+        }
+    }
+    if {[catch {session::Queue $S $node} err opts]} {
+        return -code error -errorcode {ATCL tackycore 1 ARG} $err
+    }
+    liveness::Settle $S
+    return
+}
+
+proc ::tacky::xmpp::session::handled {S n} {
+    Check $S
+    if {![string is entier -strict $n] || $n < 0} {
+        Arg "handled: expected a count, got \"$n\""
+    }
+    if {$n > 4294967295} {
+        Arg "handled: h (a count) must be from 0 to 4294967295, got $n"
+    }
+    sm::Handled $S $n
+    return
+}
+
+# Everything this session handed to the host and the host reported handled
+# is on disk: the acks held for it go out (LOCALSTORE.md §4).
+proc ::tacky::xmpp::session::durable {S} {
+    Check $S
+    sm::Durable $S
+    liveness::Settle $S
+    return
+}
+
+# The same for every open session: the call a host that owns the receipt
+# makes (the browser worker after a sync to IndexedDB).
+proc ::tacky::xmpp::session::durable_all {} {
+    variable State
+    foreach S [array names State] {
+        sm::Durable $S
+        liveness::Settle $S
+    }
+    return
+}
+
+proc ::tacky::xmpp::session::console {S on} {
+    Check $S
+    if {![string is boolean -strict $on]} { Arg "expected boolean value but got \"$on\"" }
+    return [console::On $S [expr {$on ? 1 : 0}]]
+}
+
+proc ::tacky::xmpp::session::console_ring {S count {bytes ""}} {
+    variable BACKLOG_BYTES
+    Check $S
+    if {![string is entier -strict $count] || $count < 0} {
+        Arg "console_ring: expected a count, got \"$count\""
+    }
+    if {$bytes eq ""} {
+        set bytes $BACKLOG_BYTES
+    } elseif {![string is entier -strict $bytes] || $bytes < 0} {
+        Arg "console_ring: expected a byte count, got \"$bytes\""
+    }
+    console::Ring $S $count $bytes
+    return
+}
+
+proc ::tacky::xmpp::session::console_backlog {S} {
+    Check $S
+    return [console::Backlog $S]
+}
+
+proc ::tacky::xmpp::session::status {S} {
+    Check $S
+    return [session::Status $S]
+}
+
+proc ::tacky::xmpp::session::fast_token_stored {S token} {
+    Check $S
+    if {[info commands ::tacky::xmpp::session::fast::Stored] ne ""} {
+        fast::Stored $S $token
+    }
+    return
+}
+
+proc ::tacky::xmpp::session::destroy {S} {
+    variable State
+    Check $S
+    session::Abandon $S
+    foreach h [Get $S dying] { catch {tacky::stream destroy $h} }
+    dict for {h id} [Get $S bury] { after cancel $id }
+    liveness::Cancel $S
+    set d [Get $S deliver]
+    if {$d ne ""} { after cancel $d }
+    unset State($S)
+    return
+}
+
+# -- events ----------------------------------------------------------------------
+
+# Queue one event for the host; delivery runs from the event loop.
+proc ::tacky::xmpp::session::session::Emit {S ev} {
+    variable ::tacky::xmpp::session::State
+    dict lappend State($S) events $ev
+    if {[dict get $State($S) deliver] eq ""} {
+        dict set State($S) deliver [after 0 [list ::tacky::xmpp::session::session::Deliver $S]]
+    }
+}
+
+proc ::tacky::xmpp::session::session::Log {S level text} {
+    Emit $S [dict create type log level $level text $text]
+}
+
+proc ::tacky::xmpp::session::session::Deliver {S} {
+    variable ::tacky::xmpp::session::State
+    if {![info exists State($S)]} return
+    dict set State($S) deliver ""
+    while {[info exists State($S)]} {
+        set i [dict get $State($S) evhead]
+        set events [dict get $State($S) events]
+        if {$i >= [llength $events]} {
+            dict set State($S) events {}
+            dict set State($S) evhead 0
+            return
+        }
+        dict set State($S) evhead [expr {$i + 1}]
+        set ev [lindex $events $i]
+        set cmd [dict get $State($S) cmd]
+        # As tackycore's delivery did: an error in the host's script is
+        # reported through bgerror, and delivery goes on.
+        if {[catch {{*}$cmd $S $ev} msg opts]} {
+            after 0 [list return -options $opts $msg]
+        }
+    }
+}
+
+# What a close keeps of the events not yet delivered: what changes the
+# host's own records -- a FAST token issued, used or refused, an OAuth token
+# refused, an ack -- and nothing else.
+proc ::tacky::xmpp::session::session::KeepRecords {S} {
+    variable ::tacky::xmpp::session::State
+    set i [dict get $State($S) evhead]
+    set kept {}
+    foreach ev [lrange [dict get $State($S) events] $i end] {
+        if {[dict get $ev type] in {fast_token fast_token_used fast_token_rejected oauth_token_rejected acked}} {
+            lappend kept $ev
+        }
+    }
+    dict set State($S) events $kept
+    dict set State($S) evhead 0
+}
+
+# The host's word for the session's state, said once per change.
+proc ::tacky::xmpp::session::session::SetState {S state} {
+    if {[Get $S state] eq $state} return
+    Set $S state $state
+    Emit $S [dict create type state state $state]
+}
+
+# -- the dial and its ends ---------------------------------------------------------
+
+# Dial with the stored config, abandoning any connection attached and any
+# reconnect scheduled. A redirect followed takes the place of the configured
+# endpoint once; a dial of the configured one starts the count over.
+proc ::tacky::xmpp::session::session::Dial {S} {
+    set cfg [Get $S config]
+    if {$cfg eq ""} return
+    Abandon $S
+    # A fresh connection from the dial on, not from the core's OPEN: a dial
+    # that dies before it opens must not read the last one's resume flags.
+    sm::Reset $S
+    set mode [dict get $cfg -mode]
+    set resuming [expr {$mode eq "client" && [sm::Resumable $S]}]
+    set ep [Get $S redirect]
+    if {$ep eq ""} {
+        Set $S redirects 0
+        set ep [dict get $cfg endpoint]
+    }
+    Set $S redirect ""
+    Set $S dialled $ep
+    Set $S conn 1
+    Set $S opened 0
+    Set $S ready 0
+    Set $S resumed 0
+    Set $S relink 0
+    Set $S phase ""
+    Set $S features {}
+    Set $S provisional 0
+    Set $S inline {}
+    Set $S auth {}
+    Set $S link {}
+    Set $S encrypted 0
+    Set $S framed [expr {[dict get $ep kind] eq "websocket"}]
+    liveness::Dialling $S $resuming
+    set attempt [Get $S attempt]
+    set line "dialling [dict get $cfg -domain] ([EndpointText $ep])"
+    if {$attempt > 0} { append line ", reconnect attempt $attempt" }
+    append line "; connect timeout [dict get $cfg -connect-timeout]ms"
+    if {$resuming} { append line ", a resume id is held" }
+    # The state first: a host reads the queue in order, and the line
+    # describes the state it follows.
+    SetState $S connecting
+    Log $S info $line
+    stream::Dial $S
+}
+
+proc ::tacky::xmpp::session::session::EndpointText {ep} {
+    switch -- [dict get $ep kind] {
+        starttls  { return "starttls [dict get $ep host]:[dict get $ep port]" }
+        directtls { return "direct-tls [dict get $ep host]:[dict get $ep port]" }
+        websocket { return "websocket [dict get $ep url]" }
+        default   { return srv }
+    }
+}
+
+# Cut the attached connection off without ceremony; nothing it says
+# afterwards lands (the generation moves on).
+proc ::tacky::xmpp::session::session::Abandon {S} {
+    if {![Get $S conn]} return
+    stream::Drop $S 0
+    Set $S conn 0
+    Set $S ready 0
+    Set $S opened 0
+    # The connection's own books go with it, as the Rust session's Conn and
+    # Stream did: an abandoned stream's <r/> schedule or resume flags must
+    # not reach the next dial.
+    sm::Reset $S
+    liveness::ClearConn $S
+}
+
+# The connection is over. `kind` is transport or auth; what follows is
+# liveness's to decide (a redial, offline, or the end), and the host hears
+# it in that order: an auth_error then `disconnected`; a conn_error then
+# `waiting` (or `connecting` for a redial at once); a disconnected then
+# `disconnected`; or, with no network, `offline` alone.
+proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink ""}} {
+    if {![Exists $S] || ![Get $S conn]} return
+    if {$relink eq ""} { set relink [Get $S relink] }
+    sm::Ended $S [Get $S ready]
+    # Polite only after a stream error of ours (a count too high), which
+    # must reach the server, the footer behind it, before the socket goes.
+    stream::Drop $S [expr {[Get $S polite_end 0] && [Get $S opened]}]
+    Set $S polite_end 0
+    Set $S conn 0
+    Set $S ready 0
+    Set $S opened 0
+    Set $S last_error $reason
+    set what [expr {$kind eq "auth" ? "authentication" : "transport"}]
+    set ended "connection ended ($what): $reason"
+    set next [liveness::Ended $S $kind]
+    switch -- [lindex $next 0] {
+        auth {
+            Emit $S [dict create type auth_error reason $reason condition $condition \
+                relink [expr {$relink ? 1 : 0}]]
+            SetState $S disconnected
+            Log $S debug $ended
+        }
+        offline {
+            SetState $S offline
+            Log $S debug $ended
+            Log $S info "no network: waiting for the host, a dial of our own in [lindex $next 1]ms"
+        }
+        redial {
+            lassign $next - delay atonce attempt
+            Emit $S [dict create type conn_error reason $reason condition $condition retry_in_ms $delay]
+            SetState $S [expr {$atonce ? "connecting" : "waiting"}]
+            Log $S debug $ended
+            Log $S info [expr {$atonce ? "reconnect attempt $attempt now"
+                                       : "reconnect attempt $attempt in ${delay}ms"}]
+        }
+        default {
+            Emit $S [dict create type disconnected reason $reason condition $condition]
+            SetState $S disconnected
+            Log $S debug $ended
+        }
+    }
+    # The deadline that redials (at once, or after the backoff) is armed
+    # from the loop, out of whatever element or timer ended the connection.
+    liveness::Later $S
+}
+
+# Close politely and stop retrying: the footer, the resume id dropped, the
+# queues kept for the next fresh session, and one `disconnected` with
+# nothing after it but the records the host must still hear.
+proc ::tacky::xmpp::session::session::Close {S} {
+    if {[Get $S conn]} {
+        stream::Drop $S [Get $S opened]
+        Set $S conn 0
+        Set $S ready 0
+        Set $S opened 0
+    }
+    sm::Drop $S
+    liveness::Stop $S
+    KeepRecords $S
+    SetState $S disconnected
+}
+
+# Drop the socket without a footer and stop retrying, so the server keeps
+# the XEP-0198 session for the next connect to resume. Whether there was
+# anything to suspend.
+proc ::tacky::xmpp::session::session::Suspend {S} {
+    if {[Get $S state] in {disconnected suspended}} { return 0 }
+    Abandon $S
+    liveness::Stop $S
+    SetState $S suspended
+    Log $S debug "suspended: the socket is dropped, the server keeps the session"
+    return 1
+}
+
+# -- sending -----------------------------------------------------------------------
+
+# Write one element now, outside stream management's count: negotiation,
+# nonzas. The bytes it took on the wire, 0 when there is no stream to take
+# it.
+proc ::tacky::xmpp::session::session::Send {S node} {
+    set h [Get $S stream]
+    if {$h eq "" || ![Get $S opened]} { return 0 }
+    if {[catch {tacky::stream send $h $node} bytes opts]} {
+        Log $S debug "write refused: $bytes"
+        return 0
+    }
+    console::Record $S out $node $bytes
+    return $bytes
+}
+
+# Whether a stanza queued now goes out at once.
+proc ::tacky::xmpp::session::session::Now {S} {
+    return [expr {[Get $S ready] && ![llength [Get $S pending]]}]
+}
+
+# A stanza of the host's: out at once on a ready stream with nothing
+# queued before it, counted and kept for its ack; else held in order until
+# the next Ready.
+proc ::tacky::xmpp::session::session::Queue {S node {op ""}} {
+    if {$op eq ""} {
+        set op [dict get [dict incr ::tacky::xmpp::session::State($S) opseq] opseq]
+    }
+    if {[Get $S ready] && ![llength [Get $S pending]]} {
+        Write $S $node $op
+    } else {
+        dict lappend ::tacky::xmpp::session::State($S) pending [list $node $op]
+    }
+}
+
+# One stanza onto the stream and into stream management's books. A stream
+# that has just died under it still counts it sent: the end that follows
+# keeps it for the replay.
+proc ::tacky::xmpp::session::session::Write {S node op} {
+    set h [Get $S stream]
+    set bytes 0
+    if {[catch {tacky::stream send $h $node} bytes opts]} {
+        set code [lindex [dict get $opts -errorcode] end]
+        if {$code eq "ARG"} {
+            return -options $opts $bytes
+        }
+        set bytes 0
+    } else {
+        console::Record $S out $node $bytes
+    }
+    sm::Sent $S $node $op
+}
+
+# Send what the pending queue holds, oldest first, as far as stream
+# management's window lets; the rest follows as the server's acks free room.
+proc ::tacky::xmpp::session::session::Flush {S} {
+    if {![Get $S ready]} return
+    set pending [Get $S pending]
+    if {![llength $pending]} return
+    set room [sm::Room $S]
+    set n [expr {min($room, [llength $pending])}]
+    Set $S pending [lrange $pending $n end]
+    for {set i 0} {$i < $n} {incr i} {
+        if {![Get $S ready]} {
+            # The window overflowed, or the stream went: the rest goes back
+            # in front of what was queued since.
+            Set $S pending [concat [lrange $pending $i [expr {$n - 1}]] [Get $S pending]]
+            return
+        }
+        if {[catch {Write $S {*}[lindex $pending $i]} err]} {
+            # Checked when it was queued; one the stream refuses anyway is
+            # dropped with a word rather than stopping the queue.
+            Log $S warning "a stanza the stream refused was dropped: $err"
+        }
+    }
+}
+
+# -- ready ---------------------------------------------------------------------------
+
+# The stream is bound (or resumed): the JID checked, stream management's
+# books settled against what the server says it had, the replay and the
+# queue sent, the CSI word said, and the host told.
+proc ::tacky::xmpp::session::session::Ready {S resumed} {
+    if {![Get $S conn] || [Get $S ready]} return
+    set cfg [Get $S config]
+    set mode [dict get $cfg -mode]
+    set jid [Get $S jid]
+    # A fresh bind must be for the account asked for: a server that hands
+    # back someone else's JID is not one to keep talking to.
+    if {$mode eq "client" && !$resumed} {
+        set want [string tolower "[dict get $cfg -username]@[dict get $cfg -domain]"]
+        set got [string tolower [lindex [split $jid /] 0]]
+        if {$jid eq "" || $got ne $want} {
+            End $S auth "Server bound an unexpected JID"
+            return
+        }
+    }
+    if {[catch {sm::Settle $S $resumed} acked]} {
+        # A count above what was ever sent: sm.tcl wrote the stream error
+        # and dropped the id; the connection ends on it.
+        End $S transport $acked undefined-condition
+        return
+    }
+    Set $S ready 1
+    Set $S resumed $resumed
+    Set $S phase ready
+    Set $S last_error ""
+    liveness::Ready $S
+    if {$jid ne "" && !$resumed} { Set $S bound_jid $jid }
+    if {[llength $acked]} { sm::EmitAcked $S $acked }
+    # The unacknowledged stanzas first, then what the host queued while the
+    # stream was not ready, all counted afresh.
+    set replay [sm::TakeUnacked $S]
+    if {[llength $replay]} { Set $S pending [concat $replay [Get $S pending]] }
+    Flush $S
+    if {![Get $S ready]} return
+    sm::AfterReplay $S
+    csi::AfterReady $S $resumed
+    set effective [expr {$resumed ? [Get $S bound_jid] : $jid}]
+    if {$mode eq "component"} { set effective [dict get $cfg -domain] }
+    set features [Features $S]
+    SetState $S connected
+    Emit $S [dict create type ready jid $effective resumed [expr {$resumed ? 1 : 0}] \
+        features $features inline [Get $S inline]]
+    set shown [expr {$effective eq "" ? "(no jid)" : $effective}]
+    Log $S info "ready as $shown ([expr {$resumed ? "resumed" : "fresh bind"}]); sm\
+        [expr {[sm::Enabled $S] ? "on" : "off"}], encrypted\
+        [expr {[Get $S encrypted] ? "yes" : "no"}], features: [join $features " "]"
+}
+
+# The namespaces the stream's features offer: the server's own
+# <stream:features/>, or the Bind 2 inline list while that stands in.
+proc ::tacky::xmpp::session::session::Features {S} {
+    set f [Get $S features]
+    if {[Get $S provisional]} { return $f }
+    if {$f eq "" || [catch {dict get $f children} kids]} { return {} }
+    set out {}
+    foreach c $kids { lappend out [dict get $c ns] }
+    return $out
+}
+
+# -- status --------------------------------------------------------------------------
+
+proc ::tacky::xmpp::session::session::Status {S} {
+    set ready [Get $S ready]
+    set waiting [expr {[Get $S state] eq "waiting"}]
+    set retry ""
+    if {$waiting} { set retry [liveness::RetryIn $S] }
+    return [dict create \
+        state [Get $S state] \
+        connected [Get $S conn] \
+        ready $ready \
+        sm_enabled [expr {$ready && [sm::Enabled $S]}] \
+        encrypted [expr {[Get $S conn] && [Get $S encrypted]}] \
+        resumable [sm::Resumable $S] \
+        csi [expr {$ready && [csi::Offered $S]}] \
+        unacked [sm::Unacked $S] \
+        pending [llength [Get $S pending]] \
+        durable_h [Dget $S sm durable_h 0] \
+        attempt [Get $S attempt] \
+        retry_in_ms $retry \
+        last_error [Get $S last_error] \
+        link [Link $S]]
+}
+
+# What the current connection is made of: the stream core's word on the
+# transport once the connection is open, the endpoint dialled before, and
+# the negotiation's own facts.
+proc ::tacky::xmpp::session::session::Link {S} {
+    set l [dict create transport "" host "" port 0 direct_tls 0 endpoint_source "" \
+        tls_version "" cipher "" channel_binding "" sasl_mechanism "" sasl2 0 fast 0 \
+        bind2 0 resumed 0]
+    if {![Get $S conn]} { return $l }
+    set link [Get $S link]
+    if {$link ne ""} {
+        foreach k {transport host port direct_tls endpoint_source tls_version cipher} {
+            if {[dict exists $link $k]} { dict set l $k [dict get $link $k] }
+        }
+    } else {
+        set ep [Get $S dialled]
+        switch -- [expr {$ep eq "" ? "srv" : [dict get $ep kind]}] {
+            starttls - directtls {
+                dict set l host [dict get $ep host]
+                dict set l port [dict get $ep port]
+                dict set l direct_tls [expr {[dict get $ep kind] eq "directtls"}]
+                dict set l endpoint_source manual
+            }
+            websocket {
+                lassign [UrlHostPort [dict get $ep url]] host port secure
+                dict set l host $host
+                dict set l port $port
+                dict set l direct_tls $secure
+                dict set l endpoint_source manual
+            }
+        }
+    }
+    if {[Get $S opened] && [dict get $l transport] eq ""} {
+        dict set l transport [expr {[Get $S framed] ? "websocket" : "tcp"}]
+    }
+    set auth [Get $S auth]
+    foreach k {channel_binding sasl_mechanism sasl2 fast bind2} {
+        if {[dict exists $auth $k]} { dict set l $k [dict get $auth $k] }
+    }
+    dict set l resumed [expr {[Get $S ready] && [Get $S resumed]}]
+    return $l
+}
+
+# The host and port of a WebSocket URL and whether it is wss://; "" and 0
+# for what it does not say.
+proc ::tacky::xmpp::session::session::UrlHostPort {url} {
+    set secure 0
+    set rest $url
+    if {[regexp {^([A-Za-z][A-Za-z0-9+.-]*)://(.*)$} $url -> scheme rest]} {
+        set secure [string equal -nocase $scheme wss]
+    }
+    set authority [lindex [split $rest "/?#"] 0]
+    set authority [lindex [split $authority @] end]
+    set default [expr {$secure ? 443 : 80}]
+    if {[string index $authority 0] eq "\["} {
+        set close [string first "\]" $authority]
+        if {$close < 0} { return [list [string range $authority 1 end] $default $secure] }
+        set host [string range $authority 1 [expr {$close - 1}]]
+        set after [string range $authority [expr {$close + 1}] end]
+        set port $default
+        if {[string index $after 0] eq ":" && [string is entier -strict [string range $after 1 end]]} {
+            set port [string range $after 1 end]
+        }
+        return [list $host $port $secure]
+    }
+    set i [string last : $authority]
+    if {$i >= 0} {
+        set p [string range $authority [expr {$i + 1}] end]
+        set host [string range $authority 0 [expr {$i - 1}]]
+        if {![string is entier -strict $p]} { set p $default }
+        return [list $host $p $secure]
+    }
+    return [list $authority $default $secure]
+}

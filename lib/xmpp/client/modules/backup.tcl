@@ -1,0 +1,1973 @@
+# The portable backup: the whole installation as one XEP-0227 document,
+# plain or sealed under a passphrase. Tcl since 2026-09-29 (LOCALSTORE.md §8);
+# until then tacky-storage's `pie` module, whose formats this file writes and
+# reads unchanged, so a file made on either side of the move opens on the
+# other.
+#
+# XEP-0227 (Portable Import/Export Format for XMPP-IM Servers) is the format
+# the ModernXMPP portability project settled on for moving an account between
+# servers: <server-data xmlns='urn:xmpp:pie:0'> holding one <host> per domain
+# and one <user> per account, and under each user the roster
+# (jabber:iq:roster), the PEP nodes (pubsub and pubsub#owner), and the message
+# archive as XEP-0313 <result> elements under <archive xmlns='urn:xmpp:pie:0#mam'>.
+# Servers and migration tools read it; so does this module. A client's data is
+# a superset of a server's, so what the specification has no element for
+# travels in a namespace of ours, urn:libtacky:pie:0, placed where the
+# specification allows extensions and shaped so that a reader that ignores it
+# still gets a complete, meaningful account.
+#
+# The document:
+#
+#   <?xml version='1.0' encoding='UTF-8'?>
+#   <server-data xmlns='urn:xmpp:pie:0'>
+#     <installation xmlns='urn:libtacky:pie:0' created='…' generator='…'>
+#       <app-state module='…' key='…'>base64</app-state>*      installation settings
+#     </installation>
+#     <host jid='example.org'>
+#       <user name='alice' password='…'>
+#         <query xmlns='jabber:iq:roster'>…</query>            RFC 6121 roster
+#         <pubsub xmlns='…/pubsub#owner'><configure node=…/></pubsub>
+#         <pubsub xmlns='…/pubsub'><items node=…><item id=…>payload</item></items></pubsub>
+#         <archive xmlns='urn:xmpp:pie:0#mam'>
+#           <result xmlns='urn:xmpp:mam:2' id='…'>
+#             <forwarded xmlns='urn:xmpp:forward:0'>
+#               <delay xmlns='urn:xmpp:delay' stamp='…'/>
+#               <message xmlns='jabber:client' …/>
+#             </forwarded>
+#             <row xmlns='urn:libtacky:pie:0' chat='…' ts='…' …/>   the row's own facets
+#           </result>*
+#           <call xmlns='urn:libtacky:pie:0' …/>*  <hole …/>*     what has no stanza
+#         </archive>
+#         <client xmlns='urn:libtacky:pie:0'>
+#           <account …/> <read …/>* <notify …/>*
+#           <reaction …>…</reaction>* <module-state …>base64</module-state>*
+#           <pep-item …>base64</pep-item>*
+#         </client>
+#       </user>
+#     </host>
+#   </server-data>
+#
+# The PEP nodes are the account's own: bookmarks (XEP-0402, kept as a Tcl
+# dict in the store and written as the <conference/> the node carries on the
+# wire) and the nickname (XEP-0172). OMEMO's nodes are left out on purpose, as
+# is everything that belongs to *this device* rather than to the account: the
+# OMEMO identity, pre-keys and ratchet sessions, the XEP-0198 resume state,
+# the XEP-0484 token and its user-agent id, push registrations, and the
+# caches. A restored installation is a new device; what is kept of OMEMO is
+# the peers' identities and the trust decisions the user made about them.
+# The password goes into the <user> element's `password` attribute, as the
+# specification provides, unless the caller asks for a document without
+# credentials. An <otr-key/> or <otr-fingerprint/> a document from before
+# OTR's removal (2026-10-01) carries is ignored on import, as any element
+# this reader does not know is.
+#
+# The two files. A plain export (.xml) is the document as above, mode 0600.
+# A sealed export (.aimbak) is the same document under a passphrase:
+#
+#   AIMBAK2\n
+#   {"v":2,"created":<unix>,"accounts":N,"format":"urn:xmpp:pie:0",
+#    "compression":"gzip",
+#    "kdf":{"alg":"argon2id","m":..,"t":..,"p":..,"salt":b64},
+#    "dek":{"nonce":b64,"ct":b64},"stream":b64}\n
+#   <chunk>*
+#
+# The backup's random DEK is wrapped with XChaCha20-Poly1305 under
+# Argon2id(passphrase) with associated data `aimbak/dek`, the same parameters
+# a keyring slot uses, so a sealed document costs an attacker exactly what a
+# store passphrase does. The document is gzipped -- compressing before
+# sealing is the only order that compresses at all -- and follows as chunks
+# of at most 64 KiB of plaintext, each `flag(1) len(4, BE) ciphertext`,
+# sealed under the DEK with nonce `stream(16) ‖ counter(8, BE)` and associated
+# data `aimbak/stream` ‖ flag; the flag is 1 on the last chunk and 0 before
+# it, so a file cut short fails as truncated rather than as a shorter
+# document, and a chunk moved or repeated fails its tag. The primitives are
+# the keyring crate's (tacky::keyring argon2id / seal / open / random).
+#
+# Reading. `inspect` tells a sealed document from a plain one (gzipped or
+# not: a .xml.gz is read as the document it holds) without a passphrase, and
+# `import` restores either onto a fresh installation: nothing of the target
+# is touched until every table has been written into a staging directory
+# beside the accounts database, and a failure leaves the target as it was.
+# The v1 `.aimbak` (the 0.3.x SQLCipher-page backup, magic AIMBAK1) is no
+# longer read: the portable format replaced it on 2026-09-23 and nothing
+# shipped since exports it; the file is named for what it is and refused.
+#
+# How the document is parsed. The XML boundary is tacky::xml::parse, the
+# same minidom the wire uses, under the wire's caps: one element of at most
+# 1 MiB, 65,536 elements and 100 levels. An archive of years is far past all
+# three as one document, so the document is never parsed whole. A scanner
+# here (Walk) reads the text tag by tag, tracks the nesting and the namespace
+# declarations in scope, and hands each element the caller wants -- one
+# roster item, one PEP item, one archived message with its <row/>, one
+# <client/> child -- to the parser on its own, wrapped in the declarations
+# its ancestors made, so every namespace resolves as it would in the whole.
+# The caps therefore bound one element of ours, not the document; the
+# document's own bounds are the ones pie.rs set, 256 MiB inflated and 64
+# levels deep, checked before anything is parsed. The export writes the
+# same way: containers by hand, leaves through tacky::xml::write.
+#
+# Divergences from pie.rs, on purpose: <archive-sync/> is neither written nor
+# read, since the archive_sync table it mirrored was never written by anything
+# and went with the schema reset (LOCALSTORE.md §0, §6); a stored stanza under jabber:server
+# (or no namespace) is moved to jabber:client together with its descendants,
+# where pie.rs moved only the <message/> and lost the body on restore (the
+# ignored test in tacky-storage/tests/portable_documents.rs); an element
+# written on its own carries its xmlns where pie.rs's children inherited it,
+# which reads the same.
+
+package require tacky::keyring
+package require tackyxml
+package require tacky::xmpp
+package require json
+package require json::write
+package require sqlite3
+
+namespace eval ::taco_backup {
+    namespace export export inspect import
+    namespace ensemble create
+
+    variable Magic    "AIMBAK2"
+    variable MagicV1  "AIMBAK1"
+    variable Version  2
+    # Plaintext bytes per sealed chunk, and the tag a chunk grows by.
+    variable Chunk    65536
+    variable Tag      16
+    variable AadDek    "aimbak/dek"
+    variable AadStream "aimbak/stream"
+    variable StreamLen 16
+    variable SaltLen   16
+    variable NonceLen  24
+    # A header line is at most this long.
+    variable MaxLine [expr {1 << 20}]
+    # The most a document may be, inflated, before it is read: 256 MiB. A
+    # gzip member inflates a thousandfold, so the 1 MiB file a user was sent
+    # could otherwise claim a gigabyte before anything had looked at it. A
+    # variable so the suite can prove the bound without writing 256 MiB.
+    variable MaxDocument [expr {256 * 1024 * 1024}]
+    # The deepest element nesting a document may have. XEP-0227's own tree is
+    # a dozen deep at most, with the stanzas inside <forwarded/> a few more.
+    variable MaxDepth 64
+    # Argon2id for the sealed DEK: the keyring slot's parameters (64 MiB,
+    # three passes, one lane -- tacky-keyring's ARGON2_FULL).
+    variable Argon2 {m 65536 t 3 p 1}
+    # What a *file* may ask for: 1 GiB, 32 passes, 16 lanes at most, and
+    # what argon2 itself accepts at least (t >= 1, p >= 1, 8 KiB per lane).
+    variable Argon2Max {m 1048576 t 32 p 16}
+    variable Argon2MinMPerLane 8
+
+    variable NS_PIE       "urn:xmpp:pie:0"
+    variable NS_PIE_MAM   "urn:xmpp:pie:0#mam"
+    variable NS_AIM       "urn:libtacky:pie:0"
+    variable NS_MAM       "urn:xmpp:mam:2"
+    variable NS_FORWARD   "urn:xmpp:forward:0"
+    variable NS_DELAY     "urn:xmpp:delay"
+    variable NS_CLIENT    "jabber:client"
+    variable NS_SERVER    "jabber:server"
+    variable NS_ROSTER    "jabber:iq:roster"
+    variable NS_PUBSUB    "http://jabber.org/protocol/pubsub"
+    variable NS_PUBSUB_OWNER "http://jabber.org/protocol/pubsub#owner"
+    variable NS_DATA      "jabber:x:data"
+    variable NS_NODE_CONFIG "http://jabber.org/protocol/pubsub#node_config"
+    variable NS_BOOKMARKS "urn:xmpp:bookmarks:1"
+    variable NS_NICK      "http://jabber.org/protocol/nick"
+    variable NS_SID       "urn:xmpp:sid:0"
+    variable NS_OCCUPANT  "urn:xmpp:occupant-id:0"
+    variable NS_XINCLUDE  "http://www.w3.org/2001/XInclude"
+
+    # Which per-account state, beyond the tables the specification covers,
+    # travels in <module-state/>: the user's own decisions, never a cache and
+    # never this device's keys. OMEMO is listed by key prefix.
+    variable ModulesKept   {setting roster bookmarks}
+    variable OmemoKeysKept {device/}
+    # PEP nodes that are device state and stay out.
+    variable PepNodesSkipped {eu.siacs.conversations.axolotl urn:xmpp:omemo}
+
+    # A row of chat_message, every column the document carries.
+    variable RowColumns {
+        chat_jid timestamp from_jid from_resource body server_id own_id origin_id
+        occupant_id edited_ts retracted reply_id reply_to raw_xml kind server_status
+        remote_status encryption sender_fp fail_reason mentions_me attachments call
+        forward thread thread_parent media mentions invite invite_room invite_id
+        invite_state
+    }
+    # The entry name of the installation-wide store.
+    variable AccountsEntry "accounts.db"
+
+    # The state of the walk an import or inspect is running (one at a time).
+    variable st
+    array set st {}
+}
+
+# ---------------------------------------------------------------------------
+# errors
+# ---------------------------------------------------------------------------
+
+# Every refusal is -errorcode {TACO BACKUP <NAME>}: FORMAT (not a backup,
+# or a document this build does not read), TRUNCATED, TAMPERED, WRONG_KEY
+# (the passphrase does not open a sealed file), TARGET_NOT_EMPTY, IO.
+proc ::taco_backup::Fail {name msg} {
+    return -code error -errorcode [list TACO BACKUP $name] $msg
+}
+
+proc ::taco_backup::Format {msg} { Fail FORMAT $msg }
+
+proc ::taco_backup::Tampered {what} { Fail TAMPERED "backup tampered with: $what" }
+
+proc ::taco_backup::Truncated {} { Fail TRUNCATED "backup truncated: the file ends before its last chunk" }
+
+proc ::taco_backup::IoErr {what path msg} { Fail IO "cannot $what $path: $msg" }
+
+# ---------------------------------------------------------------------------
+# small codecs: bytes, stamps, nodes
+# ---------------------------------------------------------------------------
+
+proc ::taco_backup::B64 {bytes} { binary encode base64 $bytes }
+
+proc ::taco_backup::UnB64 {text} {
+    if {[catch {binary decode base64 -strict [string trim $text]} bytes]} {
+        Format "a base64 value that does not decode"
+    }
+    return $bytes
+}
+
+proc ::taco_backup::Utf8 {text} { encoding convertto utf-8 $text }
+proc ::taco_backup::FromUtf8 {bytes} { encoding convertfrom utf-8 $bytes }
+
+proc ::taco_backup::EscAttr {s} {
+    string map {& &amp; < &lt; > &gt; ' &apos; \" &quot;} $s
+}
+
+# Days since 1970-01-01 to a civil date and back (Howard Hinnant's
+# algorithms), so a stamp never depends on the clock's locale or range.
+proc ::taco_backup::CivilFromDays {z} {
+    set z [expr {$z + 719468}]
+    set era [expr {$z >= 0 ? $z / 146097 : ($z - 146096) / 146097}]
+    set doe [expr {$z - $era * 146097}]
+    set yoe [expr {($doe - $doe/1460 + $doe/36524 - $doe/146096) / 365}]
+    set y [expr {$yoe + $era * 400}]
+    set doy [expr {$doe - (365*$yoe + $yoe/4 - $yoe/100)}]
+    set mp [expr {(5*$doy + 2) / 153}]
+    set d [expr {$doy - (153*$mp + 2)/5 + 1}]
+    set m [expr {$mp < 10 ? $mp + 3 : $mp - 9}]
+    return [list [expr {$m <= 2 ? $y + 1 : $y}] $m $d]
+}
+
+proc ::taco_backup::DaysFromCivil {y m d} {
+    if {$m <= 2} { incr y -1 }
+    set era [expr {$y >= 0 ? $y / 400 : ($y - 399) / 400}]
+    set yoe [expr {$y - $era * 400}]
+    set mp [expr {$m > 2 ? $m - 3 : $m + 9}]
+    set doy [expr {(153*$mp + 2)/5 + $d - 1}]
+    set doe [expr {$yoe*365 + $yoe/4 - $yoe/100 + $doy}]
+    return [expr {$era * 146097 + $doe - 719468}]
+}
+
+proc ::taco_backup::FloorDiv {a b} { expr {$a >= 0 ? $a / $b : -((-$a + $b - 1) / $b)} }
+
+# Microseconds since the epoch as an XEP-0082 stamp with six fractional
+# digits: 2026-09-23T12:00:00.000000Z.
+proc ::taco_backup::Stamp {micros} {
+    set secs [FloorDiv $micros 1000000]
+    set frac [expr {$micros - $secs * 1000000}]
+    set days [FloorDiv $secs 86400]
+    set sod [expr {$secs - $days * 86400}]
+    lassign [CivilFromDays $days] y m d
+    format "%04d-%02d-%02dT%02d:%02d:%02d.%06dZ" $y $m $d \
+        [expr {$sod / 3600}] [expr {($sod % 3600) / 60}] [expr {$sod % 60}] $frac
+}
+
+# An XEP-0082 stamp (YYYY-MM-DDThh:mm:ss[.fff…](Z|±hh:mm)) to microseconds
+# since the epoch, or "" for anything else.
+proc ::taco_backup::ParseStamp {s} {
+    set s [string trim $s]
+    if {![regexp {^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$} \
+              $s -> y mo d h mi sec fracDigits zone]} {
+        return ""
+    }
+    scan "$y $mo $d $h $mi $sec" "%d %d %d %d %d %d" y mo d h mi sec
+    if {$mo < 1 || $mo > 12 || $d < 1 || $d > 31 || $h > 23 || $mi > 59 || $sec > 60} {
+        return ""
+    }
+    set frac 0
+    if {$fracDigits ne ""} {
+        set frac [scan [string range "${fracDigits}000000" 0 5] %d]
+    }
+    set offset 0
+    if {$zone ne "Z"} {
+        scan [string range $zone 1 2] %d oh
+        scan [string range $zone 4 5] %d om
+        set offset [expr {$oh * 3600 + $om * 60}]
+        if {[string index $zone 0] eq "-"} { set offset [expr {-$offset}] }
+    }
+    set days [DaysFromCivil $y $mo $d]
+    set secs [expr {$days * 86400 + $h * 3600 + $mi * 60 + $sec - $offset}]
+    return [expr {$secs * 1000000 + $frac}]
+}
+
+proc ::taco_backup::NowSecs {} { clock seconds }
+
+# -- the node dict (lib/xmpp) ---------------------------------------------
+
+proc ::taco_backup::Node {tag ns {attrs {}} {body ""} {children {}}} {
+    dict create tag $tag body $body tail {} children $children ns $ns attrs $attrs
+}
+
+proc ::taco_backup::Is {node ns tag} {
+    expr {[dict get $node tag] eq $tag && [dict get $node ns] eq $ns}
+}
+
+proc ::taco_backup::Attr {node name {default ""}} {
+    set attrs [dict get $node attrs]
+    if {[dict exists $attrs $name]} { return [dict get $attrs $name] }
+    return $default
+}
+
+proc ::taco_backup::HasAttr {node name} { dict exists [dict get $node attrs] $name }
+
+# Every text node at this level, as minidom's Element::text(): the body and
+# each child's tail.
+proc ::taco_backup::Text {node} {
+    set out [dict get $node body]
+    foreach c [dict get $node children] { append out [dict get $c tail] }
+    return $out
+}
+
+proc ::taco_backup::Children {node ns tag} {
+    lmap c [dict get $node children] {
+        if {![Is $c $ns $tag]} continue
+        set c
+    }
+}
+
+proc ::taco_backup::Child {node ns tag} {
+    foreach c [dict get $node children] {
+        if {[Is $c $ns $tag]} { return $c }
+    }
+    return ""
+}
+
+proc ::taco_backup::BoolAttr {node name} {
+    expr {[Attr $node $name] in {true 1}}
+}
+
+proc ::taco_backup::IntAttr {node name {default 0}} {
+    set v [Attr $node $name]
+    expr {[string is entier -strict $v] ? entier($v) : $default}
+}
+
+# One leaf element as text: `indent`, the element, a newline.
+proc ::taco_backup::El {node indent} {
+    return "$indent[::tacky::xml::write $node]\n"
+}
+
+# The `<tag attr='v' …>` a container opens with, written by hand so the
+# children can be streamed one by one; `attrs` is a dict.
+proc ::taco_backup::OpenTag {tag ns attrs} {
+    set s "<$tag xmlns='[EscAttr $ns]'"
+    dict for {k v} $attrs { append s " $k='[EscAttr $v]'" }
+    return "$s>"
+}
+
+# ---------------------------------------------------------------------------
+# the store side of the export
+# ---------------------------------------------------------------------------
+
+# A MUC conversation's chat key is room?join; a MUC private chat's is room/nick.
+proc ::taco_backup::IsRoomChat {chat} { string match "*?join" $chat }
+proc ::taco_backup::RoomOf {chat} {
+    expr {[IsRoomChat $chat] ? [string range $chat 0 end-5] : $chat}
+}
+
+proc ::taco_backup::IsOwn {row me} {
+    if {[dict get $row own_id] ne ""} { return 1 }
+    if {[IsRoomChat [dict get $row chat_jid]]} { return 0 }
+    expr {[dict get $row from_jid] eq $me}
+}
+
+# Move a node and every descendant that shares its namespace (or has none)
+# onto `ns`: what a stanza stored under jabber:server, or without a stream
+# namespace, needs before it goes into a jabber:client archive.
+proc ::taco_backup::Rehome {node from ns} {
+    if {[dict get $node ns] in [list $from ""]} { dict set node ns $ns }
+    dict set node children [lmap c [dict get $node children] { Rehome $c $from $ns }]
+    return $node
+}
+
+# The <message/> for a row: the stored stanza where there is one that parses,
+# with the addressing a reader needs filled in; otherwise one built from the
+# columns.
+proc ::taco_backup::MessageElement {row me} {
+    variable NS_CLIENT
+    variable NS_SID
+    set own [IsOwn $row $me]
+    set chat [dict get $row chat_jid]
+    set room [IsRoomChat $chat]
+    set el ""
+    set raw [dict get $row raw_xml]
+    if {$raw ne "" && ![catch {::tacky::xml::parse $raw} parsed]
+            && [dict get $parsed tag] eq "message"} {
+        set el $parsed
+        if {[dict get $el ns] ne $NS_CLIENT} {
+            set el [Rehome $el [dict get $el ns] $NS_CLIENT]
+        }
+    }
+    if {$el eq ""} {
+        set children {}
+        if {[dict get $row body] ne ""} {
+            lappend children [Node body $NS_CLIENT {} [dict get $row body]]
+        }
+        if {[dict get $row thread] ne ""} {
+            set tattrs {}
+            if {[dict get $row thread_parent] ne ""} {
+                dict set tattrs parent [dict get $row thread_parent]
+            }
+            lappend children [Node thread $NS_CLIENT $tattrs [dict get $row thread]]
+        }
+        set el [Node message $NS_CLIENT {} "" $children]
+    }
+    if {![HasAttr $el type]} {
+        dict set el attrs type [expr {$room ? "groupchat" : "chat"}]
+    }
+    if {$own && !$room} {
+        set from $me
+    } elseif {[dict get $row from_resource] eq ""} {
+        set from [dict get $row from_jid]
+    } else {
+        set from "[dict get $row from_jid]/[dict get $row from_resource]"
+    }
+    if {$room} {
+        set to [RoomOf $chat]
+    } elseif {$own} {
+        set to $chat
+    } else {
+        set to $me
+    }
+    if {![HasAttr $el from] && $from ne ""} { dict set el attrs from $from }
+    if {![HasAttr $el to] && $to ne ""} { dict set el attrs to $to }
+    set id [expr {[dict get $row own_id] ne "" ? [dict get $row own_id] : [dict get $row origin_id]}]
+    if {![HasAttr $el id] && $id ne ""} { dict set el attrs id $id }
+    if {[dict get $row origin_id] ne "" && [Child $el $NS_SID origin-id] eq ""} {
+        dict lappend el children [Node origin-id $NS_SID [dict create id [dict get $row origin_id]]]
+    }
+    if {[dict get $row server_id] ne "" && [Child $el $NS_SID stanza-id] eq ""} {
+        set by [expr {$room ? [RoomOf $chat] : $me}]
+        dict lappend el children [Node stanza-id $NS_SID \
+            [dict create id [dict get $row server_id] by $by]]
+    }
+    return $el
+}
+
+# A row's facets that no stanza carries, as our <row/>.
+proc ::taco_backup::RowExtension {row} {
+    variable NS_AIM
+    set attrs [dict create chat [dict get $row chat_jid] ts [dict get $row timestamp] \
+        from [dict get $row from_jid]]
+    foreach {attr col} {
+        resource from_resource server-id server_id own-id own_id origin-id origin_id
+        occupant-id occupant_id reply-id reply_id reply-to reply_to thread thread
+        thread-parent thread_parent server-status server_status encryption encryption
+        sender-fp sender_fp fail-reason fail_reason media media
+        invite-room invite_room invite-id invite_id invite-state invite_state
+    } {
+        if {[dict get $row $col] ne ""} { dict set attrs $attr [dict get $row $col] }
+    }
+    set remote [dict get $row remote_status]
+    if {$remote ne "none" && $remote ne ""} { dict set attrs remote-status $remote }
+    if {[dict get $row edited_ts] != 0} { dict set attrs edited-ts [dict get $row edited_ts] }
+    if {[dict get $row retracted] != 0} { dict set attrs retracted 1 }
+    if {[dict get $row mentions_me] != 0} { dict set attrs mentions-me 1 }
+    set children {}
+    if {[dict get $row attachments] ne ""} {
+        lappend children [Node attachments $NS_AIM {} [dict get $row attachments]]
+    }
+    if {[dict get $row forward] ne ""} {
+        lappend children [Node forward $NS_AIM {} [dict get $row forward]]
+    }
+    # XEP-0372 mentions and an invitation (message.tcl "Invites"), Tcl
+    # values as the store keeps them.
+    if {[dict get $row mentions] ne ""} {
+        lappend children [Node mentions $NS_AIM {} [dict get $row mentions]]
+    }
+    if {[dict get $row invite] ne ""} {
+        lappend children [Node invite $NS_AIM {} [dict get $row invite]]
+    }
+    return [Node row $NS_AIM $attrs "" $children]
+}
+
+proc ::taco_backup::DictGet {d k {default ""}} {
+    expr {[dict exists $d $k] ? [dict get $d $k] : $default}
+}
+
+# A bookmark as the client stores it (jid name autojoin nick password
+# extensions) to the XEP-0402 <conference/>; an error for a value that is not
+# such a dict.
+proc ::taco_backup::BookmarkToElement {payload} {
+    variable NS_BOOKMARKS
+    set d [FromUtf8 $payload]
+    if {[catch {dict size $d}]} { error "a bookmark that is not a dict" }
+    set attrs [dict create autojoin [expr {[DictGet $d autojoin] in {1 true} ? "true" : "false"}]]
+    if {[DictGet $d name] ne ""} { dict set attrs name [DictGet $d name] }
+    set children {}
+    if {[DictGet $d nick] ne ""} { lappend children [Node nick $NS_BOOKMARKS {} [DictGet $d nick]] }
+    if {[DictGet $d password] ne ""} {
+        lappend children [Node password $NS_BOOKMARKS {} [DictGet $d password]]
+    }
+    set ext [DictGet $d extensions]
+    if {$ext ne ""} {
+        if {![dict exists $ext tag]} { error "a bookmark extension that is not a node" }
+        if {[dict get $ext ns] eq ""} { dict set ext ns $NS_BOOKMARKS }
+        lappend children $ext
+    }
+    return [Node conference $NS_BOOKMARKS $attrs "" $children]
+}
+
+# The inverse: a <conference/> for room `jid` to the client's value.
+proc ::taco_backup::ElementToBookmark {jid el} {
+    variable NS_BOOKMARKS
+    set nick [Child $el $NS_BOOKMARKS nick]
+    set password [Child $el $NS_BOOKMARKS password]
+    set ext [Child $el $NS_BOOKMARKS extensions]
+    Utf8 [dict create jid $jid name [Attr $el name] \
+        autojoin [expr {[Attr $el autojoin] in {true 1} ? 1 : 0}] \
+        nick [expr {$nick eq "" ? "" : [Text $nick]}] \
+        password [expr {$password eq "" ? "" : [Text $password]}] \
+        extensions $ext]
+}
+
+# The node configuration form XEP-0227 wants beside each exported node.
+proc ::taco_backup::NodeConfig {node} {
+    variable NS_PUBSUB_OWNER
+    variable NS_DATA
+    variable NS_NODE_CONFIG
+    variable NS_BOOKMARKS
+    set access [expr {$node in [list $NS_BOOKMARKS storage:bookmarks] ? "whitelist" : "open"}]
+    set field [list {var value {type ""}} {
+        set attrs [dict create var $var]
+        if {$type ne ""} { dict set attrs type $type }
+        ::taco_backup::Node field $::taco_backup::NS_DATA $attrs "" \
+            [list [::taco_backup::Node value $::taco_backup::NS_DATA {} $value]]
+    }]
+    set x [Node x $NS_DATA [dict create type submit] "" [list \
+        [apply $field FORM_TYPE $NS_NODE_CONFIG hidden] \
+        [apply $field pubsub#access_model $access] \
+        [apply $field pubsub#persist_items true] \
+        [apply $field pubsub#max_items max]]]
+    Node configure $NS_PUBSUB_OWNER [dict create node $node] "" [list $x]
+}
+
+# One account's <user> element as text, streamed leaf by leaf. `store` is
+# the account's taco_store or "" for an account that never connected.
+proc ::taco_backup::WriteUser {store settings passwords} {
+    variable NS_AIM
+    variable NS_ROSTER
+    variable NS_PUBSUB
+    variable NS_PUBSUB_OWNER
+    variable NS_PIE_MAM
+    variable NS_MAM
+    variable NS_FORWARD
+    variable NS_DELAY
+    variable NS_BOOKMARKS
+    variable NS_NICK
+    variable RowColumns
+    variable PepNodesSkipped
+    variable ModulesKept
+    variable OmemoKeysKept
+    set me [dict get $settings jid]
+    jid explode $me e
+    set open "    <user name='[EscAttr $e(username)]'"
+    if {$passwords && [dict get $settings password] ne ""} {
+        append open " password='[EscAttr [dict get $settings password]]'"
+    }
+    append open ">\n"
+    set out $open
+
+    # Our own facets of the account, and the per-account state that has no
+    # element in the specification, gathered while the tables are read and
+    # written as the last child.
+    set acct [dict create enabled [expr {[dict get $settings enabled] ? "true" : "false"}]]
+    foreach {attr key} {resource resource websocket-url websocket_url host host port port tls tls} {
+        if {[dict exists $settings $key] && [dict get $settings $key] ne ""} {
+            dict set acct $attr [dict get $settings $key]
+        }
+    }
+    set client [list [Node account $NS_AIM $acct]]
+
+    set acc ""
+    if {$store ne ""} { set acc [$store account_find $me] }
+    if {$acc eq ""} {
+        append out [ClientText $client] "    </user>\n"
+        return $out
+    }
+    set db [$store db]
+
+    # The roster.
+    set items {}
+    $db eval {SELECT bare_jid, name, subscription, ask, groups, approved FROM roster
+              WHERE account_id = $acc ORDER BY bare_jid} r {
+        set attrs [dict create jid $r(bare_jid) subscription $r(subscription)]
+        if {$r(name) ne ""} { dict set attrs name $r(name) }
+        if {$r(ask) ne ""} { dict set attrs ask $r(ask) }
+        if {$r(approved) != 0} { dict set attrs approved true }
+        set groups [lmap g [split $r(groups) \n] { if {$g eq ""} continue; Node group $NS_ROSTER {} $g }]
+        lappend items [Node item $NS_ROSTER $attrs "" $groups]
+    }
+    if {[llength $items]} {
+        set qattrs {}
+        set version [$db onecolumn {SELECT version FROM roster_meta WHERE account_id = $acc}]
+        if {$version ne ""} { dict set qattrs ver $version }
+        append out "      [OpenTag query $NS_ROSTER $qattrs]\n"
+        foreach item $items { append out [El $item "        "] }
+        append out "      </query>\n"
+    }
+
+    # The account's own PEP nodes, grouped by node (the query orders them).
+    set nodes {}
+    $db eval {SELECT node, item_id, payload, at FROM pep_items
+              WHERE account_id = $acc AND publisher = $me ORDER BY node, item_id} r {
+        set skip 0
+        foreach p $PepNodesSkipped { if {[string match "$p*" $r(node)]} { set skip 1 } }
+        if {$skip} continue
+        set converted ""
+        if {$r(node) eq $NS_BOOKMARKS} {
+            catch {set converted [BookmarkToElement $r(payload)]}
+        } elseif {$r(node) eq $NS_NICK} {
+            set converted [Node nick $NS_NICK {} [FromUtf8 $r(payload)]]
+        } else {
+            catch {set converted [::tacky::xml::parse [FromUtf8 $r(payload)]]}
+        }
+        if {$converted ne ""} {
+            dict lappend nodes $r(node) [Node item $NS_PUBSUB [dict create id $r(item_id)] "" [list $converted]]
+        } else {
+            lappend client [Node pep-item $NS_AIM \
+                [dict create node $r(node) id $r(item_id) at $r(at)] [B64 $r(payload)]]
+        }
+    }
+    if {[dict size $nodes]} {
+        append out "      [OpenTag pubsub $NS_PUBSUB_OWNER {}]\n"
+        foreach node [dict keys $nodes] { append out [El [NodeConfig $node] "        "] }
+        append out "      </pubsub>\n"
+        append out "      [OpenTag pubsub $NS_PUBSUB {}]\n"
+        dict for {node list} $nodes {
+            append out "        [OpenTag items $NS_PUBSUB [dict create node $node]]\n"
+            foreach item $list { append out [El $item "          "] }
+            append out "        </items>\n"
+        }
+        append out "      </pubsub>\n"
+    }
+
+    # The archive: every row, oldest first, across the account's chats.
+    set opened 0
+    $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
+              ORDER BY timestamp, chat_jid" r {
+        if {!$opened} {
+            append out "      [OpenTag archive $NS_PIE_MAM {}]\n"
+            set opened 1
+        }
+        set row [dict create]
+        foreach c $RowColumns { dict set row $c $r($c) }
+        if {$r(kind) eq "hole"} {
+            set el [Node hole $NS_AIM [dict create chat $r(chat_jid) ts $r(timestamp)]]
+        } elseif {$r(call) ne ""} {
+            set el [Node call $NS_AIM [dict create chat $r(chat_jid) ts $r(timestamp) from $r(from_jid)] $r(call)]
+        } else {
+            set id "local-$r(timestamp)"
+            foreach cand [list $r(server_id) $r(origin_id) $r(own_id)] {
+                if {$cand ne ""} { set id $cand; break }
+            }
+            set forwarded [Node forwarded $NS_FORWARD {} "" [list \
+                [Node delay $NS_DELAY [dict create stamp [Stamp $r(timestamp)]]] \
+                [MessageElement $row $me]]]
+            set el [Node result $NS_MAM [dict create id $id] "" [list $forwarded [RowExtension $row]]]
+        }
+        append out [El $el "        "]
+    }
+    if {$opened} { append out "      </archive>\n" }
+
+    # What else the client keeps per account. (<archive-sync/>, which pie.rs
+    # wrote from the archive_sync table, is gone with that table: nothing
+    # ever wrote it, LOCALSTORE.md §0; a document carrying one is read past.)
+    $db eval {SELECT chat_jid, read_ts, read_id FROM chat_own_read WHERE account_id = $acc ORDER BY chat_jid} r {
+        set attrs [dict create chat $r(chat_jid) ts $r(read_ts)]
+        if {$r(read_id) ne ""} { dict set attrs id $r(read_id) }
+        lappend client [Node read $NS_AIM $attrs]
+    }
+    $db eval {SELECT chat_jid, muted, mentions FROM chat_notify WHERE account_id = $acc ORDER BY chat_jid} r {
+        lappend client [Node notify $NS_AIM [dict create chat $r(chat_jid) \
+            muted [expr {$r(muted) ? "true" : "false"}] mentions [expr {$r(mentions) ? "true" : "false"}]]]
+    }
+    $db eval {SELECT chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts FROM message_reaction
+              WHERE account_id = $acc ORDER BY chat_jid, target_id, sender_id} r {
+        set attrs [dict create chat $r(chat_jid) target $r(target_id) sender $r(sender_id) ts $r(ts)]
+        if {$r(sender_label) ne ""} { dict set attrs label $r(sender_label) }
+        if {$r(is_own)} { dict set attrs own true }
+        lappend client [Node reaction $NS_AIM $attrs $r(emojis)]
+    }
+    $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
+        if {![ModuleStateKept $r(module) $r(key)]} continue
+        lappend client [Node module-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $r(value)]]
+    }
+    append out [ClientText $client] "    </user>\n"
+    return $out
+}
+
+proc ::taco_backup::ModuleStateKept {module key} {
+    variable ModulesKept
+    variable OmemoKeysKept
+    if {$module in $ModulesKept} { return 1 }
+    if {$module eq "omemo"} {
+        foreach p $OmemoKeysKept { if {[string match "$p*" $key]} { return 1 } }
+    }
+    return 0
+}
+
+proc ::taco_backup::ClientText {children} {
+    variable NS_AIM
+    set out "      [OpenTag client $NS_AIM {}]\n"
+    foreach c $children { append out [El $c "        "] }
+    append out "      </client>\n"
+}
+
+# The document, from <?xml to </server-data>, as a list of {name text}
+# sections: the installation's part under the accounts entry's name, then
+# one per account, in file order. `files` is the dict entry name -> live
+# path; `rawkey` opens the live files ("" for a plaintext installation).
+proc ::taco_backup::WriteDocument {files rawkey passwords generator} {
+    variable NS_PIE
+    variable NS_AIM
+    variable AccountsEntry
+    if {![dict exists $files $AccountsEntry]} { Format "no accounts.db among the entries" }
+    set keyopts [expr {$rawkey ne "" ? [list -rawkey $rawkey] : {}}]
+    set accounts [taco_store %AUTO% -path [dict get $files $AccountsEntry] {*}$keyopts]
+    try {
+        set settings [$accounts account_list]
+        set head "<?xml version='1.0' encoding='UTF-8'?>\n<server-data xmlns='$NS_PIE'>\n"
+        append head "  [OpenTag installation $NS_AIM [dict create \
+            created [Stamp [expr {[NowSecs] * 1000000}]] generator $generator]]\n"
+        set db [$accounts db]
+        $db eval {SELECT module, key, value FROM app_state ORDER BY module, key} r {
+            append head [El [Node app-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $r(value)]] "    "]
+        }
+        append head "  </installation>\n"
+    } finally {
+        $accounts destroy
+    }
+    set sections [list [list $AccountsEntry $head]]
+
+    # Accounts grouped by domain, each domain one <host/>.
+    set byHost [dict create]
+    foreach s $settings {
+        jid explode [dict get $s jid] e
+        dict lappend byHost $e(domain) $s
+    }
+    foreach host [lsort [dict keys $byHost]] {
+        lappend sections [list "" "  <host jid='[EscAttr $host]'>\n"]
+        foreach s [dict get $byHost $host] {
+            set name "[dict get $s jid].aps"
+            set store ""
+            if {[dict exists $files $name]} {
+                set store [taco_store %AUTO% -path [dict get $files $name] {*}$keyopts]
+            }
+            try {
+                lappend sections [list $name [WriteUser $store $s $passwords]]
+            } finally {
+                if {$store ne ""} { $store destroy }
+            }
+        }
+        lappend sections [list "" "  </host>\n"]
+    }
+    lappend sections [list "" "</server-data>\n"]
+    return $sections
+}
+
+# ---------------------------------------------------------------------------
+# export
+# ---------------------------------------------------------------------------
+
+proc ::taco_backup::CreatePrivate {path} {
+    if {[catch {open $path {WRONLY CREAT EXCL} 0o600} fh]} {
+        IoErr create $path $fh
+    }
+    fconfigure $fh -translation binary
+    return $fh
+}
+
+# Write the installation -- `files` a dict of entry name -> live path, the
+# names being accounts.db and <jid>.aps -- as a XEP-0227 document to `out`.
+#
+#   taco_backup export OUT PASSPHRASE FILES ?-format sealed|plain?
+#       ?-passwords 0|1? ?-generator TEXT? ?-rawkey DEK?
+#
+# -rawkey opens the live files (the DEK of an encrypted installation; none
+# for a plaintext one); they are read through connections of their own and
+# never written to. The passphrase is required for a sealed export and
+# ignored for a plain one. Returns {entries {{name N size N sha256 {}} …}
+# bytes N accounts {jid …}}, the entry sizes being each part's bytes in the
+# document; on any error `out` is removed.
+proc ::taco_backup::export {out passphrase files args} {
+    variable Magic
+    variable Version
+    variable Chunk
+    variable StreamLen
+    variable SaltLen
+    variable NonceLen
+    variable AadDek
+    variable AadStream
+    variable Argon2
+    variable NS_PIE
+    set format sealed; set passwords 1; set generator ""; set rawkey ""
+    foreach {k v} $args {
+        switch -- $k {
+            -format    { set format $v }
+            -passwords { set passwords $v }
+            -generator { set generator $v }
+            -rawkey    { set rawkey $v }
+            default    { error "taco_backup export: unknown option $k" }
+        }
+    }
+    if {$format ni {sealed plain}} { error "format must be sealed or plain" }
+    if {![dict size $files]} { Format "nothing to back up" }
+    if {[file exists $out]} { Fail IO "$out already exists" }
+    if {$format eq "sealed" && $passphrase eq ""} { Format "a sealed backup needs a passphrase" }
+    set fh [CreatePrivate $out]
+    try {
+        set sections [WriteDocument $files $rawkey $passwords $generator]
+        set entries {}
+        set accounts {}
+        set doc ""
+        foreach s $sections {
+            lassign $s name text
+            set bytes [Utf8 $text]
+            append doc $bytes
+            if {$name ne ""} {
+                lappend entries [dict create name $name size [string length $bytes] sha256 ""]
+                if {$name ne "accounts.db"} { lappend accounts [file rootname $name] }
+            }
+        }
+        if {$format eq "plain"} {
+            puts -nonewline $fh $doc
+        } else {
+            set dek [::tackykeyring::random 32]
+            set salt [::tackykeyring::random $SaltLen]
+            set kek [::tackykeyring::argon2id $passphrase $salt \
+                [dict get $Argon2 m] [dict get $Argon2 t] [dict get $Argon2 p]]
+            set nonce [::tackykeyring::random $NonceLen]
+            set ct [::tackykeyring::seal $kek $nonce [Utf8 $AadDek] $dek]
+            set stream [::tackykeyring::random $StreamLen]
+            set header [HeaderJson [dict create v $Version created [NowSecs] \
+                accounts [llength $accounts] format $NS_PIE compression gzip \
+                kdf [dict create alg argon2id m [dict get $Argon2 m] t [dict get $Argon2 t] \
+                    p [dict get $Argon2 p] salt $salt] \
+                dek [dict create nonce $nonce ct $ct] stream $stream]]
+            puts -nonewline $fh "$Magic\n"
+            puts -nonewline $fh [Utf8 $header]
+            puts -nonewline $fh "\n"
+            set gz [zlib gzip $doc]
+            # Whole chunks with flag 0, then whatever is left -- nothing,
+            # when the length is a multiple of the chunk -- with flag 1, as
+            # pie's SealedWriter emitted them.
+            set n [string length $gz]
+            set counter 0
+            set pos 0
+            while {$pos + $Chunk <= $n} {
+                WriteChunk $fh $dek $stream $counter 0 [string range $gz $pos [expr {$pos + $Chunk - 1}]]
+                incr counter
+                incr pos $Chunk
+            }
+            WriteChunk $fh $dek $stream $counter 1 [string range $gz $pos end]
+        }
+        close $fh
+        set fh ""
+        set total 0
+        foreach e $entries { incr total [dict get $e size] }
+        return [dict create entries $entries bytes $total accounts $accounts]
+    } on error {msg opts} {
+        if {$fh ne ""} { catch {close $fh} }
+        catch {file delete -force -- $out}
+        return -options $opts $msg
+    }
+}
+
+proc ::taco_backup::WriteChunk {fh dek stream counter flag plain} {
+    variable AadStream
+    set nonce "$stream[binary format W $counter]"
+    set aad "[Utf8 $AadStream][binary format c $flag]"
+    set ct [::tackykeyring::seal $dek $nonce $aad $plain]
+    puts -nonewline $fh [binary format cI $flag [string length $ct]]
+    puts -nonewline $fh $ct
+}
+
+# Line 2 of a sealed file, as one line of JSON.
+proc ::taco_backup::HeaderJson {h} {
+    set indented [::json::write indented]
+    set aligned [::json::write aligned]
+    ::json::write indented 0
+    ::json::write aligned 0
+    try {
+        set kdf [dict get $h kdf]
+        set dek [dict get $h dek]
+        return [::json::write object \
+            v [dict get $h v] created [dict get $h created] accounts [dict get $h accounts] \
+            format [::json::write string [dict get $h format]] \
+            compression [::json::write string [dict get $h compression]] \
+            kdf [::json::write object alg [::json::write string [dict get $kdf alg]] \
+                m [dict get $kdf m] t [dict get $kdf t] p [dict get $kdf p] \
+                salt [::json::write string [B64 [dict get $kdf salt]]]] \
+            dek [::json::write object nonce [::json::write string [B64 [dict get $dek nonce]]] \
+                ct [::json::write string [B64 [dict get $dek ct]]]] \
+            stream [::json::write string [B64 [dict get $h stream]]]]
+    } finally {
+        ::json::write indented $indented
+        ::json::write aligned $aligned
+    }
+}
+
+# ---------------------------------------------------------------------------
+# the sealed file, read
+# ---------------------------------------------------------------------------
+
+proc ::taco_backup::ReadFile {path} {
+    if {[catch {open $path rb} fh]} { IoErr open $path $fh }
+    try { return [read $fh] } finally { close $fh }
+}
+
+# Which kind of file `bytes` are, from their first 64 bytes: v1 (refused by
+# the caller), sealed, or plain.
+proc ::taco_backup::Sniff {bytes} {
+    variable Magic
+    variable MagicV1
+    set head [string range $bytes 0 63]
+    if {[string range $head 0 [string length $MagicV1]] eq "$MagicV1\n"} { return v1 }
+    if {[string range $head 0 [string length $Magic]] eq "$Magic\n"} { return sealed }
+    if {[string range $head 0 1] eq "\x1f\x8b"} { return plain }
+    if {[string range $head 0 2] eq "\xef\xbb\xbf"} { set head [string range $head 3 end] }
+    set text [string trimleft [FromUtf8 $head]]
+    if {[string match "<?xml*" $text] || [string match "<server-data*" $text]} { return plain }
+    Format "not a backup: neither a sealed file nor an XML document"
+}
+
+# One \n-terminated line from `pos`, without the terminator, capped at
+# MaxLine; returns {line nextPos}.
+proc ::taco_backup::ReadLine {bytes pos} {
+    variable MaxLine
+    set nl [string first "\n" $bytes $pos]
+    if {$nl < 0} {
+        if {[string length $bytes] - $pos >= $MaxLine} { Format "a header line is too long" }
+        Truncated
+    }
+    if {$nl - $pos >= $MaxLine} { Format "a header line is too long" }
+    return [list [string range $bytes $pos [expr {$nl - 1}]] [expr {$nl + 1}]]
+}
+
+# The magic and the header line of a sealed file: {header nextPos}, the
+# header a dict with the bytes fields decoded.
+proc ::taco_backup::ReadSealedHeader {bytes} {
+    variable Magic
+    variable Version
+    variable NS_PIE
+    lassign [ReadLine $bytes 0] magic pos
+    if {$magic ne $Magic} { Format "the file does not start with the backup magic" }
+    lassign [ReadLine $bytes $pos] line pos
+    if {[catch {
+        set h [::json::json2dict [FromUtf8 $line]]
+        if {![string is entier -strict [dict get $h v]]} { error "v is not a number" }
+        set kdf [dict get $h kdf]
+        set dek [dict get $h dek]
+        set header [dict create v [dict get $h v] created [dict get $h created] \
+            accounts [dict get $h accounts] format [dict get $h format] \
+            compression [expr {[dict exists $h compression] ? [dict get $h compression] : ""}] \
+            kdf [dict create alg [dict get $kdf alg] m [dict get $kdf m] t [dict get $kdf t] \
+                p [dict get $kdf p] salt [UnB64 [dict get $kdf salt]]] \
+            dek [dict create nonce [UnB64 [dict get $dek nonce]] ct [UnB64 [dict get $dek ct]]] \
+            stream [UnB64 [dict get $h stream]]]
+    } err]} {
+        Format "header: $err"
+    }
+    if {[dict get $header v] != $Version} {
+        Format "backup format v[dict get $header v], this build reads v$Version"
+    }
+    if {[dict get $header kdf alg] ne "argon2id"} {
+        Format "unknown key derivation `[dict get $header kdf alg]`"
+    }
+    if {[dict get $header format] ne $NS_PIE} {
+        Format "sealed content `[dict get $header format]` is not a XEP-0227 document"
+    }
+    set c [dict get $header compression]
+    if {$c ne "" && $c ne "gzip"} { Format "unknown compression `$c`" }
+    return [list $header $pos]
+}
+
+# Refuse Argon2 parameters a file asks for that no build of ours ever wrote:
+# read unbounded, they are an allocation the file chooses.
+proc ::taco_backup::CheckArgon2 {kdf} {
+    variable Argon2Max
+    variable Argon2MinMPerLane
+    set m [dict get $kdf m]; set t [dict get $kdf t]; set p [dict get $kdf p]
+    foreach v [list $m $t $p] {
+        if {![string is entier -strict $v] || $v < 0} { Format "argon2 parameters are not numbers" }
+    }
+    if {$m > [dict get $Argon2Max m] || $t > [dict get $Argon2Max t] || $p > [dict get $Argon2Max p]} {
+        Format "argon2 parameters m=$m KiB t=$t p=$p are beyond what this build derives with\
+                (at most m=[dict get $Argon2Max m] KiB t=[dict get $Argon2Max t] p=[dict get $Argon2Max p])"
+    }
+    if {$t < 1 || $p < 1 || $m < $Argon2MinMPerLane * $p} {
+        Format "argon2 parameters m=$m KiB t=$t p=$p are below what argon2 derives with\
+                (at least t=1, p=1 and m=$Argon2MinMPerLane KiB per lane)"
+    }
+}
+
+# The sealed stream from `pos` to the end of `bytes`, opened chunk by chunk
+# under `dek`; the plaintext.
+proc ::taco_backup::OpenStream {bytes pos dek stream} {
+    variable Chunk
+    variable Tag
+    variable StreamLen
+    variable AadStream
+    if {[string length $stream] != $StreamLen} { Format "the stream nonce is not 16 bytes" }
+    set n [string length $bytes]
+    set out ""
+    set counter 0
+    while {1} {
+        if {$n - $pos < 5} { Truncated }
+        binary scan $bytes "@${pos}cuIu" flag len
+        if {$flag > 1} { Tampered "a chunk flag" }
+        if {$len > $Chunk + $Tag} { Tampered "a chunk length" }
+        incr pos 5
+        if {$n - $pos < $len} { Truncated }
+        set ct [string range $bytes $pos [expr {$pos + $len - 1}]]
+        incr pos $len
+        set nonce "$stream[binary format W $counter]"
+        set aad "[Utf8 $AadStream][binary format c $flag]"
+        if {[catch {::tackykeyring::open $dek $nonce $aad $ct} plain]} {
+            Tampered "chunk $counter"
+        }
+        append out $plain
+        incr counter
+        if {$flag == 1} {
+            if {$pos < $n} { Tampered "bytes after the last chunk" }
+            return $out
+        }
+    }
+}
+
+# `bytes` gunzipped if they are a gzip member, as they are otherwise; never
+# more than MaxDocument of either. The member is inflated in pieces so a
+# bomb is stopped at the bound rather than at the end.
+proc ::taco_backup::GunzipIfNeeded {bytes} {
+    variable MaxDocument
+    if {[string range $bytes 0 1] ne "\x1f\x8b"} { return [WithinSize $bytes] }
+    set out ""
+    set s ""
+    if {[catch {
+        set s [zlib stream gunzip]
+        set n [string length $bytes]
+        # `get` hands out one buffer (64 KiB) at a time, so it is drained
+        # after every piece put in, the bound checked as it fills.
+        for {set pos 0} {$pos < $n && ![$s eof] && [string length $out] <= $MaxDocument} {incr pos 65536} {
+            $s put [string range $bytes $pos [expr {$pos + 65535}]]
+            while {[set piece [$s get]] ne "" && [string length $out] <= $MaxDocument} {
+                append out $piece
+            }
+        }
+        if {![$s eof] && [string length $out] <= $MaxDocument} {
+            $s finalize
+            while {[set piece [$s get]] ne "" && [string length $out] <= $MaxDocument} {
+                append out $piece
+            }
+        }
+        $s close
+    } err]} {
+        if {$s ne ""} { catch {$s close} }
+        Format "gzip: $err"
+    }
+    return [WithinSize $out]
+}
+
+proc ::taco_backup::WithinSize {bytes} {
+    variable MaxDocument
+    if {[string length $bytes] > $MaxDocument} {
+        Format "the document is larger than [expr {$MaxDocument >> 20}] MiB, the most this build reads"
+    }
+    return $bytes
+}
+
+# ---------------------------------------------------------------------------
+# the document, walked
+# ---------------------------------------------------------------------------
+
+# Read the XML text tag by tag and hand the caller's elements to the parser
+# one at a time (see the file header).
+#
+#   Walk TEXT MODECMD NODECMD
+#
+# For each start tag not inside an element already being captured or
+# skipped, `{*}$MODECMD path ns local` decides: `descend` (its children are
+# walked; NODECMD gets `start path attrsNode` now and `end path` at its close),
+# `capture` (the whole element goes to the parser at its close; NODECMD gets
+# `node path node`), or `skip`. `path` is the list of {ns local} pairs from
+# the root to the element. Nesting past MaxDepth, a DTD, a prefix nobody
+# declared, a second root, text outside the root and anything else that is
+# not one well-formed element are FORMAT refusals.
+proc ::taco_backup::Walk {text modeCmd nodeCmd} {
+    variable MaxDepth
+    set n [string length $text]
+    set pos 0
+    # Each open element: {raw R ns N local L start S decls D mode M}.
+    set stack {}
+    set path {}
+    # The stack index of the innermost captured or skipped element, or -1.
+    set held -1
+    set rootDone 0
+    while {1} {
+        set lt [string first "<" $text $pos]
+        if {$lt < 0} {
+            if {[llength $stack]} {
+                Format "not an XML document: <[dict get [lindex $stack end] raw]> is never closed"
+            }
+            if {![string is space [string range $text $pos end]]} {
+                Format "not an XML document: text outside the root element"
+            }
+            if {!$rootDone} { Format "not an XML document: no element" }
+            return
+        }
+        if {![llength $stack] && ![string is space [string range $text $pos [expr {$lt - 1}]]]} {
+            Format "not an XML document: text outside the root element"
+        }
+        set c [string index $text [expr {$lt + 1}]]
+        if {$c eq "?"} {
+            set end [string first "?>" $text $lt]
+            if {$end < 0} { Format "not an XML document: an unterminated processing instruction" }
+            set pos [expr {$end + 2}]
+            continue
+        }
+        if {$c eq "!"} {
+            if {[string range $text $lt [expr {$lt + 3}]] eq "<!--"} {
+                set end [string first "-->" $text [expr {$lt + 4}]]
+                if {$end < 0} { Format "not an XML document: an unterminated comment" }
+                set pos [expr {$end + 3}]
+                continue
+            }
+            if {[string range $text $lt [expr {$lt + 8}]] eq "<!\[CDATA\["} {
+                set end [string first "\]\]>" $text [expr {$lt + 9}]]
+                if {$end < 0} { Format "not an XML document: an unterminated CDATA section" }
+                set pos [expr {$end + 3}]
+                continue
+            }
+            Format "not an XML document: a DTD or an unknown <! construct"
+        }
+        if {$c eq "/"} {
+            set gt [string first ">" $text $lt]
+            if {$gt < 0} { Format "not an XML document: an unterminated end tag" }
+            set name [string trim [string range $text [expr {$lt + 2}] [expr {$gt - 1}]]]
+            if {![llength $stack]} { Format "not an XML document: </$name> with nothing open" }
+            set top [lindex $stack end]
+            if {[dict get $top raw] ne $name} {
+                Format "not an XML document: </$name> closes <[dict get $top raw]>"
+            }
+            set pos [expr {$gt + 1}]
+            WalkClose $gt
+            continue
+        }
+        # A start tag; attribute values may hold '>' so they are units.
+        if {![regexp -indices -start $lt {<([^\s/>]+)((?:[^>"']|"[^"]*"|'[^']*')*)>} $text all nameIdx attrIdx]
+                || [lindex $all 0] != $lt} {
+            Format "not an XML document: a malformed tag at byte $lt"
+        }
+        set gt [lindex $all 1]
+        set raw [string range $text {*}$nameIdx]
+        set attrText [string range $text {*}$attrIdx]
+        set selfClosing 0
+        if {[string index [string trimright $attrText] end] eq "/"} {
+            set selfClosing 1
+            set attrText [string range [string trimright $attrText] 0 end-1]
+        }
+        if {$rootDone} { Format "not an XML document: content after the root element" }
+        if {[llength $stack] + 1 > $MaxDepth} {
+            Format "elements nested more than $MaxDepth deep; no XEP-0227 document is"
+        }
+        # The declarations this tag makes, and the element's own namespace.
+        set decls [dict create]
+        foreach {whole prefix dq sq} [regexp -all -inline \
+                {\sxmlns(?::([^\s=]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')} " $attrText"] {
+            dict set decls $prefix [expr {$dq ne "" ? $dq : $sq}]
+        }
+        set prefix ""
+        set local $raw
+        if {[set colon [string first ":" $raw]] >= 0} {
+            set prefix [string range $raw 0 [expr {$colon - 1}]]
+            set local [string range $raw [expr {$colon + 1}] end]
+        }
+        set ns [WalkResolve $stack $decls $prefix]
+        if {$ns eq "?"} { Format "not an XML document: the prefix `$prefix` is not declared" }
+        lappend path [list $ns $local]
+        if {$held >= 0} {
+            set mode inner
+        } else {
+            set mode [{*}$modeCmd $path $ns $local]
+            if {$mode in {capture skip}} { set held [llength $stack] }
+        }
+        lappend stack [dict create raw $raw ns $ns local $local start $lt decls $decls mode $mode]
+        if {$mode eq "descend"} {
+            set attrsNode [WalkParse $stack "<$raw$attrText/>"]
+            {*}$nodeCmd $path start $attrsNode
+        }
+        set pos [expr {$gt + 1}]
+        if {$selfClosing} { WalkClose $gt }
+    }
+}
+
+# The namespace of `prefix` ("" for the default) from the declarations on
+# this tag and the open elements, innermost first; "?" when undeclared.
+proc ::taco_backup::WalkResolve {stack decls prefix} {
+    if {[dict exists $decls $prefix]} { return [dict get $decls $prefix] }
+    for {set i [expr {[llength $stack] - 1}]} {$i >= 0} {incr i -1} {
+        set d [dict get [lindex $stack $i] decls]
+        if {[dict exists $d $prefix]} { return [dict get $d $prefix] }
+    }
+    if {$prefix eq ""} { return "" }
+    if {$prefix eq "xml"} { return "http://www.w3.org/XML/1998/namespace" }
+    return "?"
+}
+
+# Close the innermost open element at text index `gt` (its '>'), running the
+# capture or the end event it was opened for. Runs in Walk's frame.
+proc ::taco_backup::WalkClose {gt} {
+    upvar 1 stack stack path path held held rootDone rootDone text text nodeCmd nodeCmd
+    set el [lindex $stack end]
+    set stack [lrange $stack 0 end-1]
+    switch -- [dict get $el mode] {
+        capture {
+            set held -1
+            set node [WalkParse $stack [string range $text [dict get $el start] $gt]]
+            {*}$nodeCmd $path node $node
+        }
+        skip { set held -1 }
+        descend { {*}$nodeCmd $path end }
+    }
+    set path [lrange $path 0 end-1]
+    if {![llength $stack]} { set rootDone 1 }
+}
+
+# One element's text through tacky::xml::parse, wrapped in the namespace
+# declarations the open elements made so every name resolves as it would in
+# the whole document; the parsed node.
+proc ::taco_backup::WalkParse {stack fragment} {
+    set seen [dict create]
+    set wrap "<w"
+    for {set i [expr {[llength $stack] - 1}]} {$i >= 0} {incr i -1} {
+        dict for {prefix uri} [dict get [lindex $stack $i] decls] {
+            if {[dict exists $seen $prefix]} continue
+            dict set seen $prefix 1
+            set attr [expr {$prefix eq "" ? "xmlns" : "xmlns:$prefix"}]
+            # The URI as it stood in the text, quotes chosen to fit it.
+            if {[string first "'" $uri] < 0} {
+                append wrap " $attr='$uri'"
+            } else {
+                append wrap " $attr=\"$uri\""
+            }
+        }
+    }
+    append wrap ">" $fragment "</w>"
+    if {[catch {::tacky::xml::parse $wrap} node]} {
+        Format "not an XML document: $node"
+    }
+    set children [dict get $node children]
+    if {[llength $children] != 1} { Format "not an XML document: a fragment that is not one element" }
+    return [lindex $children 0]
+}
+
+# -- the modes of a XEP-0227 document -----------------------------------------
+
+# The mode of every element an import reads. Shared with inspect, which
+# captures less (its own mode filters further).
+proc ::taco_backup::ImportMode {path ns local} {
+    variable NS_PIE
+    variable NS_AIM
+    variable NS_XINCLUDE
+    variable NS_ROSTER
+    variable NS_PUBSUB
+    variable NS_PUBSUB_OWNER
+    variable NS_PIE_MAM
+    variable NS_MAM
+    set depth [llength $path]
+    if {$depth == 1} {
+        if {$ns ne $NS_PIE || $local ne "server-data"} {
+            Format "the document's root is <$local xmlns='$ns'>, not XEP-0227's <server-data xmlns='$NS_PIE'>"
+        }
+        return descend
+    }
+    if {$ns eq $NS_XINCLUDE && $local eq "include" && $depth <= 3} {
+        Format "a document split with XInclude; export it as one file"
+    }
+    set parent [lindex $path end-1]
+    switch -- $depth {
+        2 {
+            if {$ns eq $NS_AIM && $local eq "installation"} { return descend }
+            if {$ns eq $NS_PIE && $local eq "host"} { return descend }
+        }
+        3 {
+            if {$parent eq [list $NS_AIM installation]} {
+                if {$ns eq $NS_AIM && $local eq "app-state"} { return capture }
+            } elseif {$parent eq [list $NS_PIE host]} {
+                if {$ns eq $NS_PIE && $local eq "user"} { return descend }
+            }
+        }
+        4 {
+            if {$parent ne [list $NS_PIE user]} { return skip }
+            if {$ns eq $NS_ROSTER && $local eq "query"} { return descend }
+            if {$ns eq $NS_PUBSUB && $local eq "pubsub"} { return descend }
+            if {$ns eq $NS_PIE_MAM && $local eq "archive"} { return descend }
+            if {$ns eq $NS_AIM && $local eq "client"} { return descend }
+        }
+        5 {
+            if {$parent eq [list $NS_ROSTER query]} {
+                if {$ns eq $NS_ROSTER && $local eq "item"} { return capture }
+            } elseif {$parent eq [list $NS_PUBSUB pubsub]} {
+                if {$ns eq $NS_PUBSUB && $local eq "items"} { return descend }
+            } elseif {$parent eq [list $NS_PIE_MAM archive]} {
+                if {($ns eq $NS_MAM && $local eq "result") || ($ns eq $NS_AIM && $local in {hole call})} {
+                    return capture
+                }
+            } elseif {$parent eq [list $NS_AIM client]} {
+                if {$ns eq $NS_AIM} { return capture }
+            }
+        }
+        6 {
+            if {$parent eq [list $NS_PUBSUB items] && $ns eq $NS_PUBSUB && $local eq "item"} {
+                return capture
+            }
+        }
+    }
+    return skip
+}
+
+# What inspect and the import's first pass need: the users, their passwords
+# and <account/> facets, the installation's stamp and app-state.
+proc ::taco_backup::SurveyMode {path ns local} {
+    variable NS_AIM
+    variable NS_PIE
+    set mode [ImportMode $path $ns $local]
+    if {$mode ne "capture"} { return $mode }
+    set depth [llength $path]
+    if {$depth == 3} { return capture }
+    if {$depth == 5 && [lindex $path end-1] eq [list $NS_AIM client] && $local eq "account"} {
+        return capture
+    }
+    return skip
+}
+
+# The survey's events: st(users) is the list of {jid userNode accountNode}
+# in document order, st(created) the installation's stamp (micros) or "",
+# st(appstate) the list of app-state nodes.
+proc ::taco_backup::SurveyNode {path event {node ""}} {
+    variable st
+    variable NS_PIE
+    variable NS_AIM
+    set depth [llength $path]
+    switch -- $event {
+        start {
+            if {$depth == 2 && [lindex $path end] eq [list $NS_AIM installation]} {
+                set created [ParseStamp [Attr $node created]]
+                if {$created ne ""} { set st(created) $created }
+            } elseif {$depth == 2 && [lindex $path end] eq [list $NS_PIE host]} {
+                if {![HasAttr $node jid]} { Format "a <host/> without a jid" }
+                set st(host) [Attr $node jid]
+            } elseif {$depth == 3 && [lindex $path end] eq [list $NS_PIE user]} {
+                if {![HasAttr $node name]} { Format "a <user/> without a name" }
+                set full "[Attr $node name]@$st(host)"
+                # The JID names the user's store, <jid>.aps in the data
+                # directory, so it has to be one account add would take and
+                # one file name on this platform: on Windows `:` makes a
+                # drive-relative path and `\` a separator, and either puts
+                # the store outside the data directory.
+                if {![jid valid-account $full] || [llength [file split "$full.aps"]] != 1} {
+                    Format "`$full` is not a JID"
+                }
+                set st(user) [list $full $node ""]
+            }
+        }
+        node {
+            if {$depth == 3} {
+                lappend st(appstate) $node
+            } elseif {$depth == 5} {
+                lset st(user) 2 $node
+            }
+        }
+        end {
+            if {$depth == 3 && [lindex $path end] eq [list $NS_PIE user]} {
+                lappend st(users) $st(user)
+            }
+        }
+    }
+}
+
+proc ::taco_backup::Survey {text} {
+    variable st
+    array unset st
+    array set st {users {} created "" appstate {} host "" user ""}
+    Walk $text ::taco_backup::SurveyMode ::taco_backup::SurveyNode
+    return [array get st]
+}
+
+# ---------------------------------------------------------------------------
+# inspect
+# ---------------------------------------------------------------------------
+
+# What the file at `path` is and holds, without a passphrase:
+# {version 2 created <unix> entries N encrypted 1 format pie-sealed} for a
+# sealed document, {version 0 … encrypted 0 format pie} for a plain one,
+# `entries` the accounts it lists and `created` the installation's stamp
+# (the file's modification time failing that).
+proc ::taco_backup::inspect {path} {
+    variable Version
+    set bytes [ReadFile $path]
+    switch -- [Sniff $bytes] {
+        v1 { Format "a 0.3.x backup (AIMBAK1), which this build no longer reads" }
+        sealed {
+            lassign [ReadSealedHeader $bytes] h _
+            return [dict create version $Version created [dict get $h created] \
+                entries [dict get $h accounts] encrypted 1 format pie-sealed]
+        }
+    }
+    set text [DocumentText [GunzipIfNeeded $bytes]]
+    set survey [Survey $text]
+    set created [dict get $survey created]
+    if {$created ne ""} {
+        set created [FloorDiv $created 1000000]
+    } elseif {[catch {file mtime $path} created]} {
+        set created 0
+    }
+    dict create version 0 created $created entries [llength [dict get $survey users]] \
+        encrypted 0 format pie
+}
+
+# The document's text from its bytes: UTF-8, a byte-order mark dropped.
+proc ::taco_backup::DocumentText {bytes} {
+    if {[string range $bytes 0 2] eq "\xef\xbb\xbf"} { set bytes [string range $bytes 3 end] }
+    FromUtf8 $bytes
+}
+
+# ---------------------------------------------------------------------------
+# import
+# ---------------------------------------------------------------------------
+
+# Restore the file at `path` -- a sealed document or a plain one -- onto a
+# fresh installation: `accounts` is where accounts.db goes, `accountDir`
+# where the <jid>.aps files go. `passphrase` opens a sealed file and is
+# ignored for a plain one. `slots` lists the secrets (tacky::keyring's
+# dicts) the restored installation's keyring wraps its fresh DEK under,
+# the first of them written first; empty means one passphrase slot with
+# `passphrase`, which a plain document does not otherwise need and which is
+# therefore simply the restored install's.
+#
+# The target is checked to be fresh -- no keyring, no per-account file the
+# backup would land on, an accounts database that is absent, empty, or a
+# plaintext one with no account rows -- before anything is written; every
+# table is written into `.aimbak-import` beside the accounts database; only
+# then do the files move into place, keyring first, then accounts.db, then
+# the per-account stores (a crash between two renames leaves either a
+# keyring beside a plaintext store, which the next launch drops, or a store
+# whose missing per-account file is an empty archive). Returns the export's
+# summary shape: {entries … bytes N accounts {jid …}}, sizes being the
+# staged files'.
+proc ::taco_backup::import {path passphrase accounts accountDir {slots {}}} {
+    variable AadDek
+    if {![llength $slots]} {
+        set slots [list [dict create kind passphrase secret $passphrase]]
+    }
+    set bytes [ReadFile $path]
+    switch -- [Sniff $bytes] {
+        v1 { Format "a 0.3.x backup (AIMBAK1), which this build no longer reads" }
+        sealed {
+            lassign [ReadSealedHeader $bytes] h pos
+            CheckArgon2 [dict get $h kdf]
+            set kek [::tackykeyring::argon2id $passphrase [dict get $h kdf salt] \
+                [dict get $h kdf m] [dict get $h kdf t] [dict get $h kdf p]]
+            if {[catch {::tackykeyring::open $kek [dict get $h dek nonce] [Utf8 $AadDek] [dict get $h dek ct]} dek]} {
+                Fail WRONG_KEY "the passphrase does not open this backup"
+            }
+            if {[string length $dek] != 32} { Format "the wrapped key is not 32 bytes" }
+            set doc [OpenStream $bytes $pos $dek [dict get $h stream]]
+            if {[dict get $h compression] ne ""} { set doc [GunzipIfNeeded $doc] }
+            set text [DocumentText [WithinSize $doc]]
+        }
+        plain {
+            set text [DocumentText [GunzipIfNeeded $bytes]]
+        }
+    }
+    return [ImportDocument $text $slots $accounts $accountDir]
+}
+
+# Fresh means: no keyring, no per-account file the backup would land on,
+# and an accounts database that is absent, empty, or a plaintext one with
+# no account rows -- the last being what a host that opened its store once
+# and showed a welcome screen has left behind.
+proc ::taco_backup::CheckFresh {accounts accountDir names} {
+    variable AccountsEntry
+    set keyring [KeyringPath $accounts]
+    if {[::tackykeyring::exists $keyring]} { Fail TARGET_NOT_EMPTY "$keyring exists" }
+    if {[file exists $accounts] && [file size $accounts] > 0} {
+        sqlite3 ::taco_backup::probe $accounts
+        try {
+            if {[catch {::taco_backup::probe eval {SELECT count(*) FROM sqlite_master}} msg]} {
+                if {[string match "*file is not a database*" $msg]} {
+                    Fail TARGET_NOT_EMPTY "$accounts is encrypted"
+                }
+                Fail IO "cannot read $accounts: $msg"
+            }
+            if {[catch {::taco_backup::probe onecolumn {SELECT count(*) FROM accounts}} count]} {
+                set count -1
+            }
+            if {$count != 0} { Fail TARGET_NOT_EMPTY "$accounts has accounts" }
+        } finally {
+            catch {::taco_backup::probe close}
+        }
+    }
+    foreach name $names {
+        if {$name eq $AccountsEntry} continue
+        set dest [Destination $accounts $accountDir $name]
+        if {[file exists $dest]} { Fail TARGET_NOT_EMPTY "$dest exists" }
+    }
+}
+
+proc ::taco_backup::KeyringPath {db} { return "$db.keys" }
+
+proc ::taco_backup::Destination {accounts accountDir name} {
+    variable AccountsEntry
+    expr {$name eq $AccountsEntry ? $accounts : [file join $accountDir $name]}
+}
+
+proc ::taco_backup::ImportDocument {text slots accounts accountDir} {
+    variable AccountsEntry
+    set survey [Survey $text]
+    set users [dict get $survey users]
+    if {![llength $users]} { Format "the document lists no user" }
+    set names [list $AccountsEntry]
+    set seen [dict create]
+    foreach u $users {
+        set jid [lindex $u 0]
+        if {[dict exists $seen $jid]} { Format "`$jid` is listed twice" }
+        dict set seen $jid 1
+        lappend names "$jid.aps"
+    }
+    CheckFresh $accounts $accountDir $names
+    set parent [file dirname $accounts]
+    set stage [file join $parent .aimbak-import]
+    file delete -force -- $stage
+    file mkdir $stage
+    catch {file attributes $stage -permissions 0o700}
+    try {
+        return [ImportInto $text $survey $slots $accounts $accountDir $stage $names]
+    } finally {
+        file delete -force -- $stage
+    }
+}
+
+proc ::taco_backup::ImportInto {text survey slots accounts accountDir stage names} {
+    variable AccountsEntry
+    variable st
+    # This device's keyring and key.
+    set stagedKeyring [file join $stage [file tail [KeyringPath $accounts]]]
+    set dek [::tackykeyring::new $stagedKeyring [lindex $slots 0]]
+    foreach s [lrange $slots 1 end] { ::tackykeyring::set_slot $stagedKeyring $s $dek }
+
+    # The accounts store: every user's row and settings, and the
+    # installation's own state.
+    set stagedAccounts [file join $stage $AccountsEntry]
+    set store [taco_store %AUTO% -path $stagedAccounts -rawkey $dek]
+    try {
+        set db [$store db]
+        $db transaction {
+            foreach u [dict get $survey users] {
+                lassign $u jid userNode accountNode
+                set acc [$store account_id $jid]
+                set password [Attr $userNode password]
+                set enabled [expr {$accountNode eq "" || [BoolAttr $accountNode enabled] ? 1 : 0}]
+                set resource ""; set websocket ""; set host ""; set port ""; set tls ""
+                if {$accountNode ne ""} {
+                    set resource [Attr $accountNode resource]
+                    set websocket [Attr $accountNode websocket-url]
+                    set host [Attr $accountNode host]
+                    set port [Attr $accountNode port]
+                    set tls [Attr $accountNode tls]
+                }
+                set havePort [expr {[string is integer -strict $port] && $port >= 1 && $port <= 65535}]
+                set port [expr {$havePort ? int($port) : 0}]
+                if {$tls ni {starttls direct}} { set tls "" }
+                $db eval {UPDATE accounts SET resource = NULLIF($resource, ''), enabled = $enabled,
+                    password = NULLIF($password, ''), websocket_url = NULLIF($websocket, ''),
+                    host = NULLIF($host, ''), port = CASE WHEN $havePort THEN $port ELSE NULL END,
+                    tls = NULLIF($tls, '')
+                    WHERE id = $acc}
+            }
+            foreach el [dict get $survey appstate] {
+                set module [Attr $el module]
+                set key [Attr $el key]
+                if {$module eq "" || $key eq ""} continue
+                set value [UnB64 [Text $el]]
+                $db eval {INSERT OR REPLACE INTO app_state(module, key, value) VALUES ($module, $key, @value)}
+            }
+        }
+    } finally {
+        $store destroy
+    }
+    set entries [list [dict create name $AccountsEntry size [file size $stagedAccounts] sha256 ""]]
+
+    # The per-account stores, one user at a time as the document is walked
+    # again, each element landing as it is read.
+    array unset st
+    array set st [list stage $stage dek $dek store "" db "" acc "" me "" host "" jids {}]
+    try {
+        Walk $text ::taco_backup::ImportMode ::taco_backup::ImportNode
+    } finally {
+        if {$st(store) ne ""} { catch {$st(store) destroy} }
+    }
+    set accounts_ {}
+    foreach jid $st(jids) {
+        set name "$jid.aps"
+        lappend entries [dict create name $name size [file size [file join $stage $name]] sha256 ""]
+        lappend accounts_ $jid
+    }
+
+    # The swap: the keyring first, then accounts.db, then the per-account
+    # stores; a sidecar left at a destination would be replayed against the
+    # new file's pages.
+    set keyringPath [KeyringPath $accounts]
+    if {[catch {file rename -force -- $stagedKeyring $keyringPath} err]} { IoErr move $keyringPath $err }
+    foreach name $names {
+        # -force: the welcome screen's empty accounts.db is what CheckFresh
+        # allowed, and it is replaced.
+        set dest [Destination $accounts $accountDir $name]
+        file mkdir [file dirname $dest]
+        foreach suffix {-wal -shm -journal} { file delete -force -- $dest$suffix }
+        if {[catch {file rename -force -- [file join $stage $name] $dest} err]} { IoErr move $dest $err }
+    }
+    set total 0
+    foreach e $entries { incr total [dict get $e size] }
+    return [dict create entries $entries bytes $total accounts $accounts_]
+}
+
+# The import's events: a user opens its staged store, each captured element
+# lands in it, the user's end closes it.
+proc ::taco_backup::ImportNode {path event {node ""}} {
+    variable st
+    variable NS_PIE
+    variable NS_AIM
+    variable NS_ROSTER
+    variable NS_PUBSUB
+    variable NS_MAM
+    set depth [llength $path]
+    set here [lindex $path end]
+    switch -- $event {
+        start {
+            if {$depth == 2 && $here eq [list $NS_PIE host]} {
+                set st(host) [Attr $node jid]
+            } elseif {$depth == 3 && $here eq [list $NS_PIE user]} {
+                set jid "[Attr $node name]@$st(host)"
+                set st(me) $jid
+                set st(store) [taco_store %AUTO% -path [file join $st(stage) "$jid.aps"] -rawkey $st(dek)]
+                set st(db) [$st(store) db]
+                set st(acc) [$st(store) account_id $jid]
+                $st(db) eval {BEGIN}
+            } elseif {$depth == 5 && $here eq [list $NS_PUBSUB items]} {
+                set st(pepnode) [Attr $node node]
+            }
+        }
+        end {
+            if {$depth == 3 && $here eq [list $NS_PIE user]} {
+                $st(db) eval {COMMIT}
+                $st(store) destroy
+                set st(store) ""
+                lappend st(jids) $st(me)
+            }
+        }
+        node {
+            if {$depth == 3} return
+            set parent [lindex $path end-1]
+            if {$parent eq [list $NS_ROSTER query]} {
+                ImportRosterItem $node
+            } elseif {$parent eq [list $NS_PUBSUB items]} {
+                ImportPepItem $st(pepnode) $node
+            } elseif {$parent eq [list $NS_AIM client]} {
+                ImportClientChild $node
+            } else {
+                ImportArchived $node
+            }
+        }
+    }
+}
+
+proc ::taco_backup::ImportRosterItem {item} {
+    variable st
+    variable NS_ROSTER
+    set bare [Attr $item jid]
+    if {[catch {jid explode $bare e}] || $e(resource) ne "" || $e(query) ne "" || [jid bare $bare] ne $bare} return
+    set name [Attr $item name]
+    set subscription [Attr $item subscription none]
+    if {$subscription eq ""} { set subscription none }
+    set ask [Attr $item ask]
+    set groups [join [lmap g [Children $item $NS_ROSTER group] {
+        set t [Text $g]
+        if {$t eq ""} continue
+        set t
+    }] \n]
+    set approved [BoolAttr $item approved]
+    set acc $st(acc)
+    $st(db) eval {INSERT OR REPLACE INTO roster(account_id, bare_jid, name, subscription, ask, groups, approved)
+        VALUES ($acc, $bare, NULLIF($name, ''), $subscription, NULLIF($ask, ''), $groups, $approved)}
+}
+
+proc ::taco_backup::ImportPepItem {node item} {
+    variable st
+    variable NS_BOOKMARKS
+    variable NS_NICK
+    variable PepNodesSkipped
+    if {$node eq ""} return
+    foreach p $PepNodesSkipped { if {[string match "$p*" $node]} return }
+    set children [dict get $item children]
+    if {![llength $children]} return
+    set payloadNode [lindex $children 0]
+    set itemId [Attr $item id current]
+    if {$itemId eq ""} { set itemId current }
+    if {$node eq $NS_BOOKMARKS && [Is $payloadNode $NS_BOOKMARKS conference]} {
+        set payload [ElementToBookmark $itemId $payloadNode]
+    } elseif {$node eq $NS_NICK && [Is $payloadNode $NS_NICK nick]} {
+        set payload [Utf8 [Text $payloadNode]]
+    } else {
+        if {[catch {::tacky::xml::write $payloadNode} xml]} { Format "cannot serialise a PEP item: $xml" }
+        set payload [Utf8 $xml]
+    }
+    set acc $st(acc); set me $st(me)
+    set at [clock milliseconds]
+    $st(db) eval {INSERT OR REPLACE INTO pep_items(account_id, publisher, node, item_id, payload, at)
+        VALUES ($acc, $me, $node, $itemId, @payload, $at)}
+}
+
+proc ::taco_backup::ImportClientChild {el} {
+    variable st
+    variable NS_AIM
+    variable PepNodesSkipped
+    set acc $st(acc); set me $st(me)
+    set db $st(db)
+    set now [clock milliseconds]
+    switch -- [dict get $el tag] {
+        pep-item {
+            set node [Attr $el node]
+            if {$node eq ""} return
+            foreach p $PepNodesSkipped { if {[string match "$p*" $node]} return }
+            set itemId [Attr $el id]
+            set payload [UnB64 [Text $el]]
+            set at [IntAttr $el at $now]
+            $db eval {INSERT OR REPLACE INTO pep_items(account_id, publisher, node, item_id, payload, at)
+                VALUES ($acc, $me, $node, $itemId, @payload, $at)}
+        }
+        module-state {
+            set module [Attr $el module]
+            set key [Attr $el key]
+            if {$key eq "" || ![ModuleStateKept $module $key]} return
+            set value [UnB64 [Text $el]]
+            $db eval {INSERT OR REPLACE INTO module_state(account_id, module, key, value)
+                VALUES ($acc, $module, $key, @value)}
+        }
+        read {
+            set chat [Attr $el chat]
+            set ts [IntAttr $el ts 0]
+            set id [Attr $el id]
+            $db eval {INSERT OR REPLACE INTO chat_own_read(account_id, chat_jid, read_ts, read_id) VALUES ($acc, $chat, $ts, $id)}
+        }
+        notify {
+            set chat [Attr $el chat]
+            set muted [BoolAttr $el muted]
+            set mentions [expr {![HasAttr $el mentions] || [BoolAttr $el mentions] ? 1 : 0}]
+            $db eval {INSERT OR REPLACE INTO chat_notify(account_id, chat_jid, muted, mentions) VALUES ($acc, $chat, $muted, $mentions)}
+        }
+        reaction {
+            set chat [Attr $el chat]; set target [Attr $el target]; set sender [Attr $el sender]
+            set label [Attr $el label]; set own [BoolAttr $el own]; set emojis [Text $el]
+            set ts [IntAttr $el ts 0]
+            $db eval {INSERT OR REPLACE INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts)
+                VALUES ($acc, $chat, $target, $sender, $label, $own, $emojis, $ts)}
+        }
+    }
+}
+
+# A blank row of chat_message, to fill.
+proc ::taco_backup::EmptyRow {} {
+    variable RowColumns
+    set row [dict create]
+    foreach c $RowColumns { dict set row $c "" }
+    dict set row timestamp 0; dict set row edited_ts 0; dict set row retracted 0
+    dict set row mentions_me 0; dict set row kind message; dict set row remote_status none
+    return $row
+}
+
+proc ::taco_backup::BareOf {jid} { lindex [split $jid /] 0 }
+proc ::taco_backup::ResourceOf {jid} {
+    set i [string first / $jid]
+    expr {$i < 0 ? "" : [string range $jid [expr {$i + 1}] end]}
+}
+
+# One archived element -- a <result/>, a <hole/> or a <call/> -- into the
+# current user's store.
+proc ::taco_backup::ImportArchived {el} {
+    variable st
+    variable NS_MAM
+    variable NS_AIM
+    set acc $st(acc)
+    if {[Is $el $NS_MAM result]} {
+        set row [RowFromResult $el $st(me)]
+        if {$row ne ""} { InsertRow $row }
+    } elseif {[Is $el $NS_AIM hole]} {
+        set ts [IntAttr $el ts 0]
+        set chat [Attr $el chat]
+        if {$ts != 0 && $chat ne ""} {
+            $st(db) eval {INSERT OR IGNORE INTO chat_message(account_id, timestamp, chat_jid, kind) VALUES ($acc, $ts, $chat, 'hole')}
+        }
+    } elseif {[Is $el $NS_AIM call]} {
+        set ts [IntAttr $el ts 0]
+        set chat [Attr $el chat]
+        if {$ts != 0 && $chat ne ""} {
+            set row [EmptyRow]
+            dict set row chat_jid $chat
+            dict set row timestamp $ts
+            dict set row from_jid [Attr $el from]
+            dict set row call [Text $el]
+            InsertRow $row
+        }
+    }
+}
+
+# Insert a row, bumping its stamp by a microsecond past any row already at
+# it: one row per (chat, microsecond) is the table's invariant.
+proc ::taco_backup::InsertRow {row} {
+    variable st
+    variable RowColumns
+    set acc $st(acc)
+    set db $st(db)
+    dict with row {
+        while {[$db exists {SELECT 1 FROM chat_message WHERE account_id = $acc AND chat_jid = $chat_jid AND timestamp = $timestamp}]} {
+            incr timestamp
+        }
+        $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, from_resource, body,
+            server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
+            server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
+            forward, thread, thread_parent, media, mentions, invite, invite_room,
+            invite_id, invite_state)
+            VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
+            $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
+            $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
+            $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
+            $invite_room, $invite_id, $invite_state)}
+    }
+}
+
+# The row for one archived message. With our <row/> beside the <forwarded/>
+# every column is what it was; without it, the row is what the client would
+# have stored on receiving the stanza: the conversation from the addressing,
+# the stamp from <delay/>, the ids from the stanza. "" for a result with no
+# jabber:client message in it.
+proc ::taco_backup::RowFromResult {result me} {
+    variable NS_FORWARD
+    variable NS_CLIENT
+    variable NS_DELAY
+    variable NS_SID
+    variable NS_AIM
+    variable NS_OCCUPANT
+    set forwarded [Child $result $NS_FORWARD forwarded]
+    if {$forwarded eq ""} { return "" }
+    set message [Child $forwarded $NS_CLIENT message]
+    if {$message eq ""} { return "" }
+    set delay [Child $forwarded $NS_DELAY delay]
+    set delayUs [expr {$delay eq "" ? "" : [ParseStamp [Attr $delay stamp]]}]
+    if {[catch {::tacky::xml::write $message} rawXml]} { Format "cannot serialise a message: $rawXml" }
+    set bodyEl [Child $message $NS_CLIENT body]
+    set body [expr {$bodyEl eq "" ? "" : [Text $bodyEl]}]
+    # XEP-0201: the stanza's own thread, for any export; our <row/> repeats
+    # it and wins where present.
+    set threadEl [Child $message $NS_CLIENT thread]
+    set stanzaThread ""; set stanzaParent ""
+    if {$threadEl ne ""} {
+        set stanzaThread [string trim [Text $threadEl]]
+        set stanzaParent [Attr $threadEl parent]
+    }
+    set originEl [Child $message $NS_SID origin-id]
+    set originId [expr {$originEl eq "" ? "" : [Attr $originEl id]}]
+    set stanzaIds [lmap c [Children $message $NS_SID stanza-id] { list [Attr $c by] [Attr $c id] }]
+    set resultId [Attr $result id]
+
+    set row [EmptyRow]
+    dict set row body $body
+    dict set row raw_xml $rawXml
+    set ext [Child $result $NS_AIM row]
+    if {$ext ne ""} {
+        set ts [IntAttr $ext ts 0]
+        if {$ts == 0} { Format "a <row/> without a stamp" }
+        foreach {col attr} {
+            chat_jid chat from_jid from from_resource resource server_id server-id own_id own-id
+            origin_id origin-id occupant_id occupant-id reply_id reply-id reply_to reply-to
+            server_status server-status encryption encryption sender_fp sender-fp fail_reason fail-reason
+            media media invite_room invite-room invite_id invite-id invite_state invite-state
+        } {
+            dict set row $col [Attr $ext $attr]
+        }
+        dict set row timestamp $ts
+        dict set row edited_ts [IntAttr $ext edited-ts 0]
+        dict set row retracted [expr {[Attr $ext retracted] eq "1" ? 1 : 0}]
+        dict set row mentions_me [expr {[Attr $ext mentions-me] eq "1" ? 1 : 0}]
+        set remote [Attr $ext remote-status]
+        dict set row remote_status [expr {$remote eq "" ? "none" : $remote}]
+        set atts [Child $ext $NS_AIM attachments]
+        dict set row attachments [expr {$atts eq "" ? "" : [Text $atts]}]
+        set fwd [Child $ext $NS_AIM forward]
+        dict set row forward [expr {$fwd eq "" ? "" : [Text $fwd]}]
+        foreach col {mentions invite} {
+            set el [Child $ext $NS_AIM $col]
+            dict set row $col [expr {$el eq "" ? "" : [Text $el]}]
+        }
+        dict set row thread [expr {[HasAttr $ext thread] ? [Attr $ext thread] : $stanzaThread}]
+        dict set row thread_parent [expr {[HasAttr $ext thread-parent] ? [Attr $ext thread-parent] : $stanzaParent}]
+        return $row
+    }
+
+    # Somebody else's export: derive what the client would have stored.
+    set from [Attr $message from]
+    set to [Attr $message to]
+    set groupchat [expr {[Attr $message type] eq "groupchat"}]
+    set own [expr {[BareOf $from] eq $me || $from eq ""}]
+    if {$groupchat} {
+        set room [BareOf $from]
+        set chat "$room?join"; set fromJid $from; set fromResource ""
+    } elseif {$own} {
+        set chat [BareOf $to]; set fromJid $me; set fromResource ""
+    } else {
+        set chat [BareOf $from]; set fromJid [BareOf $from]; set fromResource [ResourceOf $from]
+    }
+    if {$chat eq "" || $chat eq "?join"} { return "" }
+    set serverId $resultId
+    foreach pair $stanzaIds {
+        lassign $pair by id
+        if {($groupchat && $by eq [RoomOf $chat]) || (!$groupchat && $by eq $me)} {
+            set serverId $id
+            break
+        }
+    }
+    set messageId [Attr $message id]
+    set ownId ""
+    if {$own && !$groupchat} {
+        set ownId [expr {$originId eq "" ? $messageId : $originId}]
+    }
+    if {$delayUs eq "" || $delayUs == 0} {
+        Format "archived message `$resultId` has no <delay/> stamp"
+    }
+    set occupant [Child $message $NS_OCCUPANT occupant-id]
+    dict set row chat_jid $chat
+    dict set row timestamp $delayUs
+    dict set row from_jid $fromJid
+    dict set row from_resource $fromResource
+    dict set row server_id $serverId
+    dict set row own_id $ownId
+    dict set row origin_id [expr {$originId eq "" && $own ? $messageId : $originId}]
+    dict set row occupant_id [expr {$occupant eq "" ? "" : [Attr $occupant id]}]
+    dict set row thread $stanzaThread
+    dict set row thread_parent $stanzaParent
+    return $row
+}

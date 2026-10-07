@@ -5,7 +5,7 @@ its C ABI (`include/tacky_omemo.h`), converting arguments and results and
 nothing more. The ratchet does the cryptography of OMEMO 0.3
 (`eu.siacs.conversations.axolotl`); everything else, device lists, bundles in
 XML, trust, which session belongs to which device, the stanzas and what is
-kept on disk, is `lib/taco/modules/omemo.tcl`.
+kept on disk, is `lib/xmpp/client/modules/omemo.tcl`.
 
     package require tackyomemo 0.2
 

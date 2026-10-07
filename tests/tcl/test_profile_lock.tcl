@@ -11,7 +11,7 @@
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 lappend auto_path [file join $root lib] [file join $root lib stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build/ext *]]
-package require taco
+package require tacky::xmpp::client
 package require tackykeyring
 
 set ::events {}

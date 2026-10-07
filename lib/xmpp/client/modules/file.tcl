@@ -1,0 +1,2614 @@
+package require sha1
+# XEP-0300's other hash functions (tackycrypto::digest); a build without the
+# extension computes sha-256 alone, through ::tacky::omemo::sha256.
+catch {package require tackycrypto}
+
+# File transfers (XEP-0363 upload + download). Every transfer has an id and
+# reports progress/completion through one event, both directions:
+#
+#   file <Update> -id ID -direction upload|download -state active|done|failed|idle|offered \
+#       -loaded L -total T -url U -localpath P \
+#       -encrypted 0|1 -error MSG -verified 0|1 \
+#       -transport http|p2p|ibb -peer FULLJID -message TS
+#
+# -verified, on a download (or direct receive) that ended `done`: 1 when
+# the bytes were checked -- a hash the sender gave that we compute matched
+# them (a share's XEP-0300 hash, a direct offer's or checksum's), or an
+# OMEMO or JET file's GCM tag held -- or they are our own file; 0 when they
+# were kept with nothing to check them by (a plain share with no hash, or
+# none we compute; a direct file whose sender gave none). A download that
+# fails a check is never `done`: it fails, `hash mismatch`, `decrypt: ...`
+# or `checksum mismatch`. `file describe` and `message media` report the
+# same flag for a file on disk, and a direct file's row carries it.
+#
+# A direct transfer (JINGLE-FT.md; jinglefile.tcl drives it through the
+# p2p* methods below) reports `-transport p2p` (the data channel) or `ibb`,
+# the peer's full JID, and `-message`, the timestamp of the message row it
+# belongs to (the sender's own row, or the row the offer made); an HTTP
+# transfer reports `-transport http` and -message 0. `offered` is an
+# incoming offer waiting for `file accept -id ID` or `file decline -id ID`;
+# a declined one ends `failed` with -error `declined`. Its file is filed
+# under a `p2p:<sha-256 hex>/<name>` url, which `download`, `describe`,
+# `read`, `export`, `plain_copy` and `uncache` take like any other
+# (it is never fetched: it names a cached copy or nothing).
+#
+# `idle` is the neutral end: nothing transferring, nothing on disk, a fetch
+# will start it. That covers a declined autofetch, a size-capped abort and a
+# cancel. -error is only ever set on `failed`.
+#
+# Upload id is the caller's (the message own_id), known before the GET URL
+# exists. A download has two possible sources: -url is wire data, fetched or
+# refused, and -path is one of our own files, served where it lies. Pass both
+# and the file is used while it is there, the url once it is not. Transfers are
+# keyed and coalesced by the url, or by the path when there is no url yet.
+# Thumbnails are the host's (the user's ruling of 2026-09-29, tclwuffs out):
+# it decodes the plaintext bytes `read` hands it, a ciphertext-at-rest file's
+# included, at whatever size its display needs.
+#
+# Downloaded originals live under the data dir; upload staging under the
+# cache dir, since a purge can regenerate it.
+#
+# The bytes are moved outside Tacky (TRANSFER.md): the GET and the PUT go
+# through the taco's transfer object (modules/transfer.tcl), which hands them
+# through Tacky's own client, to the host program, or refuses,
+# as the taco's -transfer says. Everything else -- which URL, when, the gates,
+# the XEP-0454 key, decryption, the rows, progress -- stays here.
+#
+# XEP-0454 (OMEMO media): `upload -encrypt 1` AES-256-GCMs the file, PUTs the
+# ciphertext, and returns an aesgcm:// URL carrying the key/iv in its fragment;
+# `download` recognises that scheme and fetches the https:// form.
+#
+# At rest (MEDIA.md §0.2), two modes, chosen by the installation setting
+# `keep_attachments_decrypted` (default 0; OnTheFly). *Decrypt on the fly*
+# (the default): an OMEMO download is kept on disk exactly as downloaded,
+# ciphertext, in every storage mode, and its {iv key} is recorded as module
+# state `attachment_key` under the same hash AttachPath names the file
+# with; the bytes are decrypted in memory, on demand, by `read`
+# (whole-file, tag-verified once, kept in a small LRU) and never written
+# out as plaintext for viewing -- a locked store is an unreadable key row
+# is an unreadable file. Such a file reports -encrypted 1 with no
+# -localpath. *Keep decrypted* (the setting at 1, the user's "if checked
+# then keep attachments decrypted"): an OMEMO download is decrypted to
+# plaintext once, when it lands, and is a plain file from then on. A plain
+# (non-OMEMO) download is plaintext on disk in either mode. In both the GCM
+# tag is checked when the download lands, and a file whose tag fails, or
+# whose plaintext does not hash to what its share advertised
+# (ExpectHashes), is refused then rather than kept to fail later.
+#
+# When the setting flips, `OnSetting` sweeps this account's cached OMEMO
+# files (Sweep): turned on, every file with a key row is decrypted in place
+# and loses the row (Unseal); turned off, every plaintext one is sealed
+# again. A straggler is fixed on its first access (Settle). A sealed file
+# is the share's own ciphertext again: it is encrypted under the key and iv
+# its aesgcm:// url carries, so two accounts holding the same file agree on
+# it. The plaintext files a keep-decrypted spell left behind are sealed
+# once per account when its client is built in the default mode
+# (SealOnce, then the module-state flag `file sealed`, which a client built
+# keeping decrypted clears so the next default start looks again).
+#
+# taco's `-decrypt-on-the-fly` option and the earlier installation setting
+# `attachment_decrypt_on_the_fly` are ignored: the old setting's default
+# was the opposite of this one's, so a stored value of it is not read.
+#
+# A download the client starts by itself (rendering an inline image) passes
+# -auto 1 -from SENDER and is subject to the autofetch policy and size cap
+# (AutofetchRefusal: a url on our own server is fetched whoever sent it,
+# anywhere else needs a sender the policy admits and foreign hosts allowed);
+# one the user asked for is never gated. Either gate ends the transfer `idle`.
+#
+# Public API:
+#   $client file download [-url U] [-path P] [-command {cb $localPath}] \
+#       [-auto 0|1] [-from JID]     ;# "" on failure, and for ciphertext
+#   $client file read     -url U | -path P [-offset N] [-length N]  ;# the plaintext bytes
+#   $client file describe [-url U] [-path P]   ;# what is on disk, no transfer:
+#       -> {hash H downloaded 0|1 localpath P encrypted 0|1}
+#   $client file export   -url U | -path P -to DEST [-command {cb ok}]
+#   $client file plain_copy -url U | -path P [-command {cb $path}] ;# a scratch copy, for an external app
+#   $client file upload   -id ID -path P [-encrypt 0|1] [-personal 0|1] \
+#       -command {cb $getUrl}                                  ;# "" on failure
+#   $client file slot     -name N -size BYTES [-mime M] [-personal 0|1] \
+#       -command {cb $slotDict} [-onerror {cb $why}]
+#   $client file keep     -url U -command {cb $newUrl} [-onerror {cb $why}]
+#   $client file services                                     ;# the two slot services
+#   $client file cancel   -id ID | -url U | -path P
+#   $client file uncache  -url U | -path P
+#   $client file set_thumbnail -url U | -path P -data BYTES [-mime M] \
+#       [-width W -height H]          ;# keep a thumbnail the host drew (see below)
+#   $client file get_thumbnail -url U | -path P  ;# -> {data mime width height}
+#
+# Two slot services (STORAGE.md 6.1). The domain's disco items are all
+# probed: the one advertising urn:libtacky:storage:0 beside XEP-0363 is the
+# personal storage (storage.<domain>: quota-bound, never expiring), the first
+# other XEP-0363 item is the transient upload service (media.<domain>:
+# retention by size). `-personal 1` asks the storage service and is what the
+# chat with oneself (Saved messages) uses; against a server with no storage
+# service it falls back to the upload service and says so in the log. `keep`
+# is the storage service's XEP-0050 `keep` command: one of our transient URLs
+# copied into the personal storage, the new URL handed back -- with the
+# aesgcm fragment of the original carried over, since the bytes are the same.
+
+snit::type taco_file {
+    option -client -readonly yes
+
+    typevariable NS         urn:xmpp:http:upload:0
+    typevariable NS_STORAGE urn:libtacky:storage:0
+    typevariable NS_BOB     urn:xmpp:bob
+    # XEP-0231 max-age: what we say of the cids we serve, and how long a
+    # blob that names none is kept.
+    typevariable BOB_MAX_AGE 86400
+    typevariable DISCO_ITEMS http://jabber.org/protocol/disco#items
+    typevariable DISCO_INFO  http://jabber.org/protocol/disco#info
+    # An HTTP transfer fails when nothing moves for TIMEOUT_MS: the watch
+    # (Watch) is re-armed by every progress report, so a large file on a
+    # slow link runs as long as it keeps moving. The transfer object's own
+    # deadline, the whole exchange on every backend (TRANSFER.md), is only
+    # the backstop behind it.
+    typevariable TIMEOUT_MS 60000
+    typevariable BACKSTOP_MS [expr {6 * 3600 * 1000}]
+    typevariable AUTOFETCH_DEFAULT contacts
+    typevariable AUTOFETCH_MAX_DEFAULT 5242880
+
+    variable client
+    variable ServiceJid  ""   ;# discovered upload component ("" = none/unknown)
+    variable MaxFileSize 0    ;# bytes; 0 = unknown / no advertised limit
+    variable StorageJid  ""   ;# the personal storage service ("" = none)
+    variable StorageMaxFileSize 0
+    variable Candidate   ""   ;# the transient service seen so far in a probe
+    variable CandidateMax 0
+    variable Discovered  0    ;# whether discovery has been attempted this session
+    variable ServiceWaiters {} ;# commands waiting on the probe in flight
+    # The probe's generation: a drop starts a new one, so the answers to a
+    # walk the drop cut off (iq.tcl keeps its requests across a drop) are
+    # dropped instead of ending that walk with "no service" for the session.
+    variable ProbeGen 0
+    variable Transfers        ;# array: id -> transfer dict
+    variable DownloadByUrl    ;# array: url -> id (active downloads, for coalescing)
+    variable Counter 0
+    variable ReadCache        ;# array: hash -> plaintext bytes (`read`, MEDIA.md §2)
+    variable BobOurs          ;# array: cid -> {mime base64}: the blobs we published
+    variable BobWaiters       ;# array: from|cid -> commands waiting on a fetch
+    variable ReadOrder {}     ;# hashes, least recently read first
+    variable ReadBytes 0
+    typevariable FILE_READ_CACHE_BYTES 268435456
+    typevariable FILE_READ_CACHE_COUNT 32
+    variable ThumbMeta        ;# array: hash -> {size stamp}, the thumbnails kept
+    variable ThumbLoaded 0
+    variable ThumbBytes 0
+    typevariable FILE_THUMB_CACHE_BYTES 67108864
+    typevariable FILE_THUMB_MAX_BYTES 262144
+    typevariable FILE_THUMB_REFRESH 86400
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        array set Transfers {}
+        array set DownloadByUrl {}
+        array set ReadCache {}
+        array set ThumbMeta {}
+        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        # XEP-0447, whose shares message.tcl sends and reads (with XEP-0446
+        # metadata, sources attached later, XEP-0448 encryption).
+        $client caps addFeature urn:xmpp:sfs:0
+        # XEP-0264 thumbnails, and XEP-0231 for their bytes: the cids we
+        # published are served (OnBobGet), a cid not inlined is fetched.
+        $client caps addFeature urn:xmpp:thumbs:1
+        $client caps addFeature $NS_BOB
+        $client iq handler get $NS_BOB [mymethod OnBobGet]
+        array set BobOurs {}
+        array set BobWaiters {}
+        # XEP-0300 §5: the hashes namespace and one feature per function
+        # this build can check.
+        $client caps addFeature urn:xmpp:hashes:2
+        foreach algo [hash_algos] {
+            $client caps addFeature urn:xmpp:hash-function-text-names:$algo
+        }
+        # Plaintext OMEMO files from a keep-decrypted spell, sealed once.
+        if {[catch {$self SealOnce} err]} {
+            jlog inform "attachment seal: [log_redact $err]"
+        }
+    }
+
+    destructor {
+        catch {$self SweepCancel}
+        catch {$client bus unsubscribe $self}
+        catch {$client iq unhandler get $NS_BOB}
+        foreach id [array names Transfers] {
+            catch {after cancel [dict get $Transfers($id) timer]}
+            catch {$self Transfer forget [dict get $Transfers($id) httptoken]}
+        }
+        if {$ScratchDir ne ""} {
+            catch {file delete -force -- $ScratchDir}
+        }
+        # The decrypted buffers go with the module: a `storage lock` destroys
+        # the clients, so nothing decrypted outlives the key that opened it.
+        $self ReadCacheClear
+    }
+
+    # A reconnect may land on a different server, so forget the discovered
+    # service and re-probe lazily on the next upload. A waiter left over from
+    # a cut-off probe would block that re-probe from starting; its upload ends
+    # on its own timeout either way.
+    method OnDisconnect {args} {
+        set ServiceJid ""
+        set MaxFileSize 0
+        set StorageJid ""
+        set StorageMaxFileSize 0
+        set Candidate ""
+        set CandidateMax 0
+        set Discovered 0
+        set ServiceWaiters {}
+        incr ProbeGen
+    }
+
+    # --- Transfer registry ----------------------------------------------
+
+    # The taco's transfer object, the one HTTP door (modules/transfer.tcl).
+    # A request names this account, for the certificates its user accepted
+    # (CERTPIN, transfer.tcl's -acc).
+    method Transfer {args} {
+        if {[lindex $args 0] eq "request"} {
+            lappend args -acc [jid bare [$client cget -jid]]
+        }
+        [$client cget -taco] transfer {*}$args
+    }
+
+    method NewTransfer {direction url {id ""} {maxbytes 0}} {
+        if {$id eq ""} { set id [incr Counter] }
+        set Transfers($id) [dict create \
+            direction $direction state active loaded 0 total 0 \
+            url $url localpath "" encrypted 0 error "" \
+            cmds {} done 0 lastfrac -1 timer "" httptoken "" \
+            mediakey "" mediaiv "" tmpfile "" maxbytes $maxbytes \
+            abortstate "" abortreason "" \
+            transport http peer "" message 0 sid "" cancelcb "" auto 0 \
+            verified 0 from ""]
+        return $id
+    }
+
+    # Test seam: a field of a live transfer (the suite lands a download
+    # through OnDownloaded without a network).
+    method SetTransfer {id key value} { dict set Transfers($id) $key $value }
+
+    method EmitUpdate {id} {
+        set t $Transfers($id)
+        $client emit file <Update> -id $id \
+            -direction [dict get $t direction] -state [dict get $t state] \
+            -loaded [dict get $t loaded] -total [dict get $t total] \
+            -url [dict get $t url] -localpath [dict get $t localpath] \
+            -encrypted [dict get $t encrypted] \
+            -error [dict get $t error] -verified [dict get $t verified] \
+            -transport [dict get $t transport] -peer [dict get $t peer] \
+            -message [dict get $t message]
+    }
+
+    # Throttled to whole-percent steps so large transfers don't flood the bus.
+    method ProgressCb {id token current total} {
+        if {![info exists Transfers($id)]} return
+        $self Watch $id
+        if {[$self OverMaxBytes $id $total $current]} {
+            $self Abort $id idle autofetch-too-large
+            return
+        }
+        dict set Transfers($id) loaded $current
+        dict set Transfers($id) total $total
+        set frac [expr {$total > 0 ? double($current) / $total : 0.0}]
+        if {$frac - [dict get $Transfers($id) lastfrac] < 0.01 && $frac < 1.0} {
+            return
+        }
+        dict set Transfers($id) lastfrac $frac
+        $self EmitUpdate $id
+    }
+
+    # (Re)arm the stall watch of a transfer: TIMEOUT_MS from now with no
+    # progress ends it failed/timeout through Abort, which also stops the
+    # exchange still running.
+    method Watch {id} {
+        catch {after cancel [dict get $Transfers($id) timer]}
+        dict set Transfers($id) timer \
+            [after $TIMEOUT_MS [mymethod Abort $id failed timeout]]
+    }
+
+    # total is Content-Length; current catches a server that understated it.
+    method OverMaxBytes {id total current} {
+        set max [dict get $Transfers($id) maxbytes]
+        if {$max <= 0} { return 0 }
+        return [expr {$total > $max || $current > $max}]
+    }
+
+    # The transfer's cancel runs its completion callback with error/cancelled
+    # (OnDownloaded or OnPutDone, which end in Terminal), so the state and
+    # reason are recorded first: Terminal reports these rather than its
+    # caller's, in that order or should a completion have been queued
+    # already. The Terminal below is then a no-op, or the only report for a
+    # transfer that never reached the wire.
+    method Abort {id state reason} {
+        if {![info exists Transfers($id)]} return
+        set t $Transfers($id)
+        dict set Transfers($id) abortstate $state
+        dict set Transfers($id) abortreason $reason
+        if {[dict get $t httptoken] ne ""} {
+            catch {$self Transfer cancel [dict get $t httptoken]}
+        }
+        # A direct transfer's session is told first, so its terminate goes
+        # out before the host sees the end (the hook ends in Terminal too,
+        # which the `done` flag makes a no-op the second time).
+        if {[dict get $t cancelcb] ne ""} {
+            dict set Transfers($id) cancelcb ""
+            catch {{*}[dict get $t cancelcb]}
+        }
+        $self Terminal $id $state $reason
+    }
+
+    # Single terminal point for both directions: set state, emit, invoke the
+    # per-transfer commands with the result (getUrl for upload; for a
+    # download the local path when there is a plaintext one, "" for a
+    # ciphertext file, which a host reads with `read`; "" on anything but
+    # done), then drop the registry entry.
+    # The reason is diagnostic; only a failure puts it on the event.
+    method Terminal {id state {reason ""}} {
+        if {![info exists Transfers($id)]} return
+        if {[dict get $Transfers($id) done]} return
+        if {[dict get $Transfers($id) abortstate] ne ""} {
+            set state [dict get $Transfers($id) abortstate]
+            set reason [dict get $Transfers($id) abortreason]
+        }
+        dict set Transfers($id) done 1
+        dict set Transfers($id) state $state
+        dict set Transfers($id) error [expr {$state eq "failed" ? $reason : ""}]
+        set t $Transfers($id)
+        catch {after cancel [dict get $t timer]}
+        if {[dict get $t tmpfile] ne ""} {
+            catch {file delete -- [dict get $t tmpfile]}
+        }
+        if {$reason ne "" && $state in {failed idle}} {
+            jlog inform "file transfer $state: [log_redact $reason]"
+        }
+        $self EmitUpdate $id
+        if {$state eq "done"} {
+            set res [expr {[dict get $t direction] eq "upload"
+                ? [dict get $t url] : [dict get $t localpath]}]
+        } else {
+            set res ""
+        }
+        foreach c [dict get $t cmds] { {*}$c $res }
+        if {[dict get $t direction] eq "download"} {
+            catch {unset DownloadByUrl([dict get $t url])}
+        }
+        unset Transfers($id)
+    }
+
+    method cancel {args} {
+        array set opts {-id "" -url "" -path ""}
+        array set opts $args
+        set id $opts(-id)
+        set srcKey [$self SourceKey $opts(-url) $opts(-path)]
+        if {$id eq "" && $srcKey ne "" \
+                && [info exists DownloadByUrl($srcKey)]} {
+            set id $DownloadByUrl($srcKey)
+        }
+        if {$id eq "" || ![info exists Transfers($id)]} return
+        $self Abort $id idle cancelled
+    }
+
+    # --- Direct transfers (JINGLE-FT.md; driven by jinglefile.tcl) ---------
+
+    # A direct transfer's registry entry, under the caller's id (the row
+    # timestamp of a send) or a fresh one (an offer). -message is the row
+    # the host keys it by.
+    method p2p_open {args} {
+        array set opts {-id "" -direction download -transport p2p -peer "" \
+            -total 0 -path "" -sid "" -message 0}
+        array set opts $args
+        set id [$self NewTransfer $opts(-direction) "" $opts(-id)]
+        dict set Transfers($id) total $opts(-total)
+        dict set Transfers($id) transport $opts(-transport)
+        dict set Transfers($id) peer $opts(-peer)
+        dict set Transfers($id) message $opts(-message)
+        dict set Transfers($id) sid $opts(-sid)
+        dict set Transfers($id) localpath $opts(-path)
+        dict set Transfers($id) cancelcb [list $client jinglefile cancel -sid $opts(-sid)]
+        $self EmitUpdate $id
+        return $id
+    }
+
+    method p2pProgress {id loaded} {
+        if {![info exists Transfers($id)]} return
+        $self ProgressCb $id "" $loaded [dict get $Transfers($id) total]
+    }
+
+    method p2pState {id state} {
+        if {![info exists Transfers($id)]} return
+        dict set Transfers($id) state $state
+        $self EmitUpdate $id
+    }
+
+    method p2pTransport {id transport} {
+        if {![info exists Transfers($id)]} return
+        dict set Transfers($id) transport $transport
+        $self EmitUpdate $id
+    }
+
+    method p2pDone {id url} {
+        if {![info exists Transfers($id)]} return
+        dict set Transfers($id) url $url
+        dict set Transfers($id) cancelcb ""
+        $self Terminal $id done
+    }
+
+    method p2pFail {id reason} {
+        if {![info exists Transfers($id)]} return
+        dict set Transfers($id) cancelcb ""
+        $self Terminal $id failed $reason
+    }
+
+    # The received bytes go to rest: from the session's .part to the
+    # attachments directory under their `p2p:` url, exactly as a download
+    # of the same file would be kept (MEDIA.md §0.2). A JET transfer's
+    # ciphertext stays so with its key row on the fly and is decrypted now
+    # keeping decrypted; the url's hash is of the bytes
+    # as stored. -verified is jinglefile's verdict (0: the sender gave no
+    # hash), recorded for `describe`. Answers {url localpath encrypted}.
+    method p2p_land {args} {
+        array set opts {-id "" -part "" -name "" -key "" -iv "" -verified 1}
+        array set opts $args
+        set id $opts(-id)
+        set part $opts(-part)
+        set sealed 0
+        if {$opts(-key) eq ""} {
+            # A plain file is hashed in pieces, never read whole.
+            set digest [hash_file_digest sha-256 $part]
+        } else {
+            set bytes [read_file $part]
+            # The GCM tag is checked now in either mode: a file whose tag
+            # fails is refused here, never kept to fail each later `read`.
+            set plain [::tacky::omemo::media_decrypt $opts(-key) $opts(-iv) $bytes]
+            if {[$self OnTheFly]} {
+                set sealed 1
+            } else {
+                set bytes $plain
+                write_file_atomic $part $bytes
+            }
+            unset plain
+            set digest [::tacky::omemo::sha256 $bytes]
+            unset bytes
+        }
+        set url [p2p_url [binary encode base64 $digest] $opts(-name)]
+        set hash [$self UrlHash $url]
+        set full [$self AttachPath $url $hash]
+        file mkdir [file dirname $full]
+        file rename -force -- $part $full
+        set out [dict create url $url localpath "" encrypted 0]
+        if {$sealed} {
+            $self StoreAttachKey $hash $opts(-iv) $opts(-key)
+            dict set out encrypted 1
+        } else {
+            dict set out localpath $full
+        }
+        set verified [expr {$opts(-verified) ? 1 : 0}]
+        $self RecordVerified $hash $verified
+        if {[info exists Transfers($id)]} {
+            dict set Transfers($id) verified $verified
+            foreach k {url localpath encrypted} {
+                dict set Transfers($id) $k [dict get $out $k]
+            }
+        }
+        return $out
+    }
+
+    # accept -id ID | decline -id ID: an offer's answer (JINGLE-FT.md §3.3).
+    tackymethod accept {args} {
+        array set opts {-id ""}
+        array set opts $args
+        set id $opts(-id)
+        if {$id eq "" || ![info exists Transfers($id)]} { error "no such transfer" }
+        $client jinglefile accept -sid [dict get $Transfers($id) sid]
+        return
+    }
+
+    tackymethod decline {args} {
+        array set opts {-id ""}
+        array set opts $args
+        set id $opts(-id)
+        if {$id eq "" || ![info exists Transfers($id)]} { error "no such transfer" }
+        $client jinglefile decline -sid [dict get $Transfers($id) sid]
+        return
+    }
+
+    # request_direct -chat CHAT -timestamp TS: ask the device that offered a
+    # row's file directly for it again (XEP-0234 §5), once its transfer
+    # ended without the file; resumed from the bytes kept, when any
+    # (jinglefile.tcl, Request). Answers the transfer's id: its progress
+    # and end are `file <Update>` events like an offer's, -message TS.
+    tackymethod request_direct {args} {
+        array set opts {-chat "" -timestamp ""}
+        array set opts $args
+        if {$opts(-chat) eq "" || ![string is entier -strict $opts(-timestamp)]} {
+            error "request_direct: -chat and -timestamp are required"
+        }
+        set row [$client message messagestore rowAt $opts(-chat) $opts(-timestamp)]
+        if {$row eq ""} { error "no such message" }
+        set att [lindex [dict get $row attachments] 0]
+        if {![dict getdef $att p2p 0] || [dict getdef $att url ""] ne ""} {
+            error "not a direct offer still without its file"
+        }
+        return [$client jinglefile Request -chat $opts(-chat) -timestamp $opts(-timestamp)]
+    }
+
+    # --- Download ------------------------------------------------------
+
+    # The autofetch settings are global: taco-level store, not the client's.
+    method AutofetchMax {} {
+        return [taco_setting_get $client attachment_autofetch_max \
+            $AUTOFETCH_MAX_DEFAULT]
+    }
+
+    # Defaults to "contacts": a fetch is an outbound request to a host the
+    # sender chose, so under "everyone" a stranger's message reports our IP on
+    # arrival. Callers exempt the user's own sends by omitting -auto. This is
+    # the sender half of the gate; `download` lets a url on our own server
+    # through without it (AutofetchRefusal).
+    method AutofetchAllowed {from} {
+        switch -- [taco_setting_get $client attachment_autofetch \
+                $AUTOFETCH_DEFAULT] {
+            never { return 0 }
+            contacts { return [$self SenderIsContact $from] }
+            default { return 1 }
+        }
+    }
+
+    # A sender with a subscription either way. In a room the sender is
+    # room/nick, never a roster item: it counts as the occupant's real JID
+    # when the room told us that (a non-anonymous room, or one we moderate)
+    # and the nick is present now. An anonymous room's occupant is nobody
+    # we know -- a bookmarked room vouches for no one in it -- so it is a
+    # stranger.
+    method SenderIsContact {from} {
+        if {$from eq "" || ![jid valid $from]} { return 0 }
+        set subscribed {to from both}
+        set bare [jid bare $from]
+        if {[$client roster subscription -jid $bare] in $subscribed} { return 1 }
+        set nick [jid resource $from]
+        if {$nick eq ""
+                || [catch {$client muc occupant -jid $bare -nick $nick} occ]
+                || $occ eq "" || [dict getdef $occ jid ""] eq ""
+                || ![jid valid [dict get $occ jid]]} {
+            return 0
+        }
+        return [expr {[$client roster subscription -jid [jid bare [dict get $occ jid]]] in $subscribed}]
+    }
+
+    # Why an automatic fetch of $url sent by $from is not made, "" when it
+    # is. "never" refuses all. A url on our own server (the account's domain
+    # or a subdomain: the upload service, a gateway such as tg.example.org)
+    # is fetched whoever sent it: the request goes where our client already
+    # talks, and tells the sender nothing it chose. Anywhere else needs both
+    # `attachment_autofetch_foreign` and a sender the policy admits.
+    method AutofetchRefusal {url from} {
+        if {[taco_setting_get $client attachment_autofetch $AUTOFETCH_DEFAULT] eq "never"} {
+            return autofetch-blocked
+        }
+        if {[$self OwnHost $url]} { return "" }
+        if {![$self AutofetchAllowed $from]} { return autofetch-blocked }
+        if {![$self AutofetchHostAllowed $url]} { return autofetch-foreign }
+        return ""
+    }
+
+    # The setting `attachment_autofetch_foreign` (default 0): an automatic
+    # fetch goes only to our own server -- the URL's host is the account's
+    # domain or a subdomain of it (upload.example.org for example.org;
+    # notexample.org is not) -- so a message cannot make the client dial an
+    # address of the sender's choosing without a tap. An aesgcm:// URL is
+    # judged by its https form. The user's own download is never gated.
+    method AutofetchHostAllowed {url} {
+        set v [taco_setting_get $client attachment_autofetch_foreign 0]
+        if {[string is boolean -strict $v] && $v} { return 1 }
+        return [$self OwnHost $url]
+    }
+
+    # Whether $url's host is the account's domain or a subdomain of it.
+    method OwnHost {url} {
+        return [host_within [attachment_url_host $url] [jid domain [$client cget -jid]]]
+    }
+
+    # What a transfer is keyed by, and the url its <Update> echoes: the wire
+    # url, or the local file when there is no url yet. Fixed by the pair, so a
+    # caller can match an update without knowing which one we served.
+    method SourceKey {url path} {
+        return [expr {$url ne "" ? $url : $path}]
+    }
+
+    # Resolve a download from one of our own files, served where it lies:
+    # plaintext by definition, so it has a path.
+    method ServeLocal {srcKey src cmd} {
+        set id [$self NewTransfer download $srcKey]
+        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+        dict set Transfers($id) localpath $src
+        dict set Transfers($id) verified 1
+        $self Terminal $id done
+    }
+
+    # Resolve a download from the cached copy of a url, plaintext or
+    # ciphertext at rest; the setting is applied to it first (Settle).
+    method ServeCached {srcKey full cmd} {
+        set id [$self NewTransfer download $srcKey]
+        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+        if {[catch {$self Settle $full $srcKey} err]} {
+            $self Terminal $id failed "at rest: $err"
+            return
+        }
+        $self Finish $id $full
+    }
+
+    # The tail every resolved download of a cached copy shares: the path of
+    # the file at $full when it is plaintext, the flag when not, then done.
+    method Finish {id full} {
+        if {![info exists Transfers($id)]} return
+        set url [dict get $Transfers($id) url]
+        set hash [$self UrlHash $url]
+        set row [$self AttachKeyRow $hash]
+        if {$row eq {}} {
+            dict set Transfers($id) localpath $full
+        } else {
+            dict set Transfers($id) encrypted 1
+        }
+        dict set Transfers($id) verified [$self Verified $hash]
+        $self Terminal $id done
+    }
+
+    method download {args} {
+        array set opts {-url "" -path "" -command "" -auto 0 -from ""}
+        array set opts $args
+        set url $opts(-url)
+        set cmd $opts(-command)
+        set srcKey [$self SourceKey $opts(-url) $opts(-path)]
+
+        # Join an in-flight download of the same source.
+        if {[info exists DownloadByUrl($srcKey)]} {
+            if {$cmd ne ""} {
+                dict lappend Transfers($DownloadByUrl($srcKey)) cmds $cmd
+            }
+            return
+        }
+
+        # Our own file, while we still have it, is served where it lies.
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
+            $self ServeLocal $srcKey $opts(-path) $cmd
+            return
+        }
+
+        # A url is peer data: it names our cache entry by hash, and is never
+        # opened where it points. A direct transfer's `p2p:` url names a
+        # cached copy or nothing: it is never fetched.
+        if {[is_p2p_url $url]} {
+            set full [$self AttachPath $url]
+            set id [$self NewTransfer download $srcKey]
+            if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+            if {[file isfile $full]} {
+                if {[catch {$self Settle $full $url} err]} {
+                    $self Terminal $id failed "at rest: $err"
+                    return
+                }
+                $self Finish $id $full
+            } else {
+                $self Terminal $id failed "not received on this device"
+            }
+            return
+        }
+
+        # Past the local file a url is the only source left, including for a
+        # send whose file has since been deleted. One we cannot fetch ends here.
+        if {![is_remote_attachment_url $url]} {
+            set id [$self NewTransfer download $srcKey]
+            if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+            $self Terminal $id failed [expr {$url eq ""
+                ? "file not readable" : "unsupported url scheme"}]
+            return
+        }
+
+        # A url is peer data: it names our cache entry by hash, and is never
+        # opened where it points.
+        set full [$self AttachPath $url]
+        if {[file isfile $full]} {
+            $self ServeCached $srcKey $full $cmd
+            return
+        }
+
+        # Gated below the on-disk lookups: tightening the policy must not blank
+        # an image already fetched.
+        if {$opts(-auto)} {
+            set refusal [$self AutofetchRefusal $url $opts(-from)]
+            if {$refusal ne ""} {
+                set id [$self NewTransfer download $srcKey]
+                if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+                $self Terminal $id idle $refusal
+                return
+            }
+        }
+
+        # Fresh remote download. An aesgcm:// URL fetches its https:// form;
+        # the ciphertext lands in .part and is decrypted in OnDownloaded.
+        set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
+        set id [$self NewTransfer download $srcKey "" $max]
+        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+        dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
+        dict set Transfers($id) from $opts(-from)
+        set DownloadByUrl($srcKey) $id
+        set fetchUrl $url
+        set parsed [aesgcm_parse $url]
+        if {$parsed ne ""} {
+            lassign $parsed fetchUrl iv key
+            dict set Transfers($id) mediakey $key
+            dict set Transfers($id) mediaiv  $iv
+        } elseif {[is_aesgcm_url $url]} {
+            # The scheme with no key that could open what it names: nothing
+            # to fetch, as for a scheme we do not fetch at all.
+            $self Terminal $id failed "malformed aesgcm url"
+            return
+        }
+        file mkdir [file dirname $full]
+        # Terminal drops tmpfile, covering every failure path including an
+        # abort from inside ProgressCb. The backend owns the file while it
+        # runs: opened by the request, closed before -command runs, or by
+        # cancel. The size cap goes along as -max-bytes so a backend stops
+        # reading at it; ProgressCb judges the Content-Length first.
+        dict set Transfers($id) tmpfile $full.part
+        $self EmitUpdate $id
+        # An automatic fetch may be redirected only within the gate above:
+        # each hop is judged before it is dialed (the builtin backend), so no
+        # connection is made to a host the gate refuses. The user's own
+        # download follows any redirect.
+        set rule {}
+        if {$opts(-auto)} {
+            set rule [list -redirect-allowed [mymethod AutofetchHostAllowed]]
+        }
+        if {[catch {
+            $self Watch $id
+            set tok [$self Transfer request -method GET -url $fetchUrl \
+                -file $full.part -timeout $BACKSTOP_MS -max-bytes $max \
+                -progress [mymethod ProgressCb $id] {*}$rule \
+                -command [mymethod OnDownloaded $id $full]]
+            dict set Transfers($id) httptoken $tok
+        } err]} {
+            $self Terminal $id failed "download: $err"
+        }
+    }
+
+    # A completed exchange arrives as status ok with the HTTP code, whatever
+    # it was; anything not 2xx is a failure here. A backend that hit the
+    # size cap before any progress reached ProgressCb says "too large", and
+    # that is the cap's idle end, not a failure.
+    method OnDownloaded {id full token result} {
+        if {![info exists Transfers($id)]} return
+        set st [dict get $result status]
+        set nc [dict get $result code]
+        if {$st ne "ok" && [dict exists $result error]
+                && [dict get $result error] eq "too large"} {
+            $self Abort $id idle autofetch-too-large
+            return
+        }
+        if {$st ne "ok" && [dict exists $result error]
+                && [string match "redirect refused: *" [dict get $result error]]} {
+            jlog inform "autofetch of [log_url [dict get $Transfers($id) url]] was redirected\
+                outside the account's domain: [log_redact [dict get $result error]]"
+            $self Terminal $id idle autofetch-foreign
+            return
+        }
+        if {$st ne "ok" || $nc < 200 || $nc >= 300} {
+            set why [expr {[dict exists $result error]
+                ? [dict get $result error] : "http status=$st code=$nc"}]
+            $self Terminal $id failed "download: $why"
+            return
+        }
+        # The URL that answered, when the backend says (a redirect was
+        # followed). The builtin backend already refused a foreign hop before
+        # dialing it (-redirect-allowed); this is the backstop for the host
+        # backend, which cannot be told the rule. The host gate above judged
+        # the URL the message named;
+        # an automatic fetch a redirect carried to a host the gate refuses
+        # is dropped here, the bytes deleted with the .part (Terminal), the
+        # row left idle as a declined autofetch is. The user's own download
+        # keeps the file, the redirect noted in the log.
+        set answered [dict getdef $result url ""]
+        if {$answered ne "" && [attachment_url_host $answered] ne
+                [attachment_url_host [dict get $Transfers($id) url]]} {
+            if {[dict get $Transfers($id) auto] && ![$self AutofetchHostAllowed $answered]} {
+                jlog inform "autofetch of [log_url [dict get $Transfers($id) url]] was redirected\
+                    to [attachment_url_host $answered], outside the account's domain: dropped"
+                $self Terminal $id idle autofetch-foreign
+                return
+            }
+            jlog inform "download of [log_url [dict get $Transfers($id) url]] answered by\
+                [attachment_url_host $answered]"
+        }
+        # The bytes are judged before anything is kept (the audit of
+        # 2026-09-30): an OMEMO share's GCM tag in either at-rest mode -- on
+        # the fly the ciphertext used to be filed unchecked and fail each
+        # later `read` -- and the hash its share advertised (XEP-0300 in the
+        # XEP-0446 or XEP-0385 metadata, ExpectHashes), of the plaintext. A
+        # file that fails either is refused, the .part deleted (Terminal).
+        # An OMEMO share is read whole once, as the decrypt needs it; a plain
+        # one is hashed from the file in pieces, and with no hash to check it
+        # by is not read at all: a user's download has no size cap.
+        set mediakey [dict get $Transfers($id) mediakey]
+        set url [dict get $Transfers($id) url]
+        set from [dict get $Transfers($id) from]
+        set verdict unknown
+        if {$mediakey eq "" && [$self HashesToCheck $url $from]} {
+            if {[catch {$self HashVerdictFile $url $from $full.part} verdict]} {
+                $self Terminal $id failed "read: $verdict"
+                return
+            }
+        } elseif {$mediakey ne ""} {
+            if {[catch {read_file $full.part} bytes]} {
+                $self Terminal $id failed "read: $bytes"
+                return
+            }
+            set plain $bytes
+            if {$mediakey ne "" && [catch {::tacky::omemo::media_decrypt $mediakey \
+                    [dict get $Transfers($id) mediaiv] $bytes} plain]} {
+                $self Terminal $id failed "decrypt: $plain"
+                return
+            }
+            set verdict [$self HashVerdict $url $from $plain]
+        }
+        if {$verdict eq "mismatch"} {
+            $self Terminal $id failed "hash mismatch"
+            return
+        }
+        # Checked: a hash we compute matched, or the tag held (the decrypt).
+        set verified [expr {$verdict eq "ok" || $mediakey ne ""}]
+        if {[catch {
+            if {$mediakey ne "" && ![$self OnTheFly]} {
+                # Keeping decrypted: a plain file from here on.
+                write_file_atomic $full $plain
+                file delete -- $full.part
+            } else {
+                # Kept exactly as downloaded -- for an OMEMO share that is
+                # the ciphertext, with its transit key recorded for `read`
+                # to decrypt on demand; a plain share is plaintext either way.
+                file rename -force -- $full.part $full
+                if {$mediakey ne ""} {
+                    $self StoreAttachKey [$self UrlHash [dict get $Transfers($id) url]] \
+                        [dict get $Transfers($id) mediaiv] $mediakey
+                }
+            }
+            $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] $verified
+        } err]} {
+            $self Terminal $id failed "at rest: $err"
+            return
+        }
+        unset -nocomplain bytes plain
+        if {![info exists Transfers($id)]} return
+        $self Finish $id $full
+    }
+
+    # Whether a url's shares advertised a hash HashVerdict would check for a
+    # download from $from: one in a function this build computes.
+    method HashesToCheck {url from} {
+        foreach pair [$self JudgingHashes [$self HashRecords $url] $from] {
+            if {[lindex $pair 0] in [hash_algos]} { return 1 }
+        }
+        return 0
+    }
+
+    # ExpectHashes -url U -hashes {{algo base64} ...} [-from SENDER]: what a
+    # share said its file hashes to (the <hash/> of its XEP-0446 or XEP-0385
+    # metadata, message.tcl's ParseMessage), kept under the url's hash beside
+    # the key row, per sender, and checked against the plaintext when the
+    # download lands (HashVerdict). Anyone can repeat a url, so one sender's
+    # hashes never judge another's share: a stranger who names a url with a
+    # bogus hash used to make its download refuse for good. Two shares of
+    # one sender that disagree make the download refuse (hash_check wants
+    # every hash we can compute to match). A `p2p:` url is the direct
+    # transfer's to check (jinglefile.tcl) and is not recorded.
+    method ExpectHashes {args} {
+        array set opts {-url "" -hashes {} -from ""}
+        array set opts $args
+        set url $opts(-url)
+        # A url, or the key message.tcl keeps a share's hashes under until a
+        # later <sources/> brings its url (sfs_hash_key).
+        if {!([is_remote_attachment_url $url] || [string match sfs:* $url])
+                || [llength $opts(-hashes)] == 0} return
+        set recs [$self HashRecords $url]
+        set from $opts(-from)
+        # A url named by many keeps a bounded record: the first senders.
+        if {![dict exists $recs $from] && [dict size $recs] >= 16} return
+        set have [dict getdef $recs $from {}]
+        set merged $have
+        foreach pair $opts(-hashes) {
+            if {[llength $pair] != 2} continue
+            lassign $pair algo value
+            set pair [list [string tolower $algo] [string trim $value]]
+            if {$pair ni $merged} { lappend merged $pair }
+        }
+        # A url named over and over keeps a bounded record.
+        set merged [lrange $merged 0 15]
+        if {$merged eq $have} return
+        dict set recs $from $merged
+        [$client store] commit [list \
+            [::tacky::storage::op_module_put_text [$client account_id] \
+                attachment_hashes [$self UrlHash $url] $recs] \
+            [::tacky::storage::op_module_delete [$client account_id] \
+                attachment_hash [$self UrlHash $url]]]
+    }
+
+    # sender -> {{algo base64} ...} for a url, {} for none: module
+    # `attachment_hashes`. A record from before they were kept per sender
+    # (module `attachment_hash`, a plain list of pairs) is the unknown
+    # sender's, "", until the url's next share rewrites it.
+    method HashRecords {url} {
+        if {$url eq ""} { return {} }
+        set store [$client store]
+        set acc [$client account_id]
+        set hash [$self UrlHash $url]
+        if {[catch {$store module_get_text $acc attachment_hashes $hash} recs]
+                || [catch {dict size $recs}]} {
+            set recs {}
+        }
+        if {![catch {$store module_get_text $acc attachment_hash $hash} old]
+                && $old ne "" && ![dict exists $recs ""]} {
+            dict set recs "" $old
+        }
+        return $recs
+    }
+
+    # The record key standing for $from: the sender itself, or its bare JID
+    # when shares were recorded under that (a 1:1 chat's sender); "" when
+    # $from has no record.
+    method HashSender {recs from} {
+        if {$from eq ""} { return "" }
+        if {[dict exists $recs $from]} { return $from }
+        # A room share is kept under its sharer's occupant-id when the room
+        # vouches for it (message.tcl HashAuthorKey): room/nick stands for
+        # whoever holds that nick now.
+        if {![catch {$client message hashAuthor $from} k] && [dict exists $recs $k]} {
+            return $k
+        }
+        if {![jid valid $from]} { return "" }
+        set bare [jid bare $from]
+        if {$bare ne $from && [dict exists $recs $bare]} { return $bare }
+        return ""
+    }
+
+    # The {algo base64} pairs advertised for a url: $from's when given,
+    # every sender's together otherwise; {} for none.
+    method ExpectedHashes {url {from ""}} {
+        set recs [$self HashRecords $url]
+        if {$from ne ""} {
+            set k [$self HashSender $recs $from]
+            return [expr {$k eq "" ? {} : [dict get $recs $k]}]
+        }
+        set out {}
+        dict for {k pairs} $recs {
+            foreach p $pairs { if {$p ni $out} { lappend out $p } }
+        }
+        return $out
+    }
+
+    # The pairs that judge a download from $from: that sender's (HashSender)
+    # when it is named; with none named, only the hashes recorded with no
+    # sender (a record from before they were kept per sender, or a share
+    # whose sender was not given), the share's own as far as we know. Any
+    # other sender's are not the share's: a stranger's bogus hash used to
+    # refuse a hash-less share downloaded without -from (the 2026-10-02
+    # audit), so those leave the download unverified rather than blocked.
+    method JudgingHashes {recs from} {
+        if {$from eq ""} { return [dict getdef $recs "" {}] }
+        set k [$self HashSender $recs $from]
+        return [expr {$k eq "" ? {} : [dict get $recs $k]}]
+    }
+
+    # Whether $bytes are the file the url's share advertised: ok, mismatch
+    # or unknown (hash_check) against the share's own hashes (JudgingHashes);
+    # a share with none leaves it unknown.
+    method HashVerdict {url from bytes} {
+        return [hash_check [$self JudgingHashes [$self HashRecords $url] $from] $bytes]
+    }
+
+    # HashVerdict over the file at $path, hashed in pieces.
+    method HashVerdictFile {url from path} {
+        return [hash_file_check [$self JudgingHashes [$self HashRecords $url] $from] $path]
+    }
+
+    # Whether $bytes are what any of the url's shares advertised, for a
+    # cached file no share is being downloaded for (Unseal): ok when some
+    # sender's hashes match them, mismatch only when some mismatch and none
+    # match, unknown when there is nothing to check.
+    method AnyHashVerdict {url bytes} {
+        set recs [$self HashRecords $url]
+        set verdict unknown
+        dict for {k pairs} $recs {
+            switch -- [hash_check $pairs $bytes] {
+                ok { return ok }
+                mismatch { set verdict mismatch }
+            }
+        }
+        return $verdict
+    }
+
+    # --- At rest: the mode, the sweep, the read cache --------------------
+
+    # Whether OMEMO files stay ciphertext on disk (MEDIA.md §0.2): unless
+    # the installation setting `keep_attachments_decrypted` is 1, they do.
+    method OnTheFly {} {
+        return [expr {[taco_setting_get $client keep_attachments_decrypted 0] ne "1"}]
+    }
+
+    # Apply the mode to a cached copy on first access: on the fly, a
+    # plaintext OMEMO file (from a keep-decrypted spell) is sealed; keeping
+    # decrypted, a ciphertext one is decrypted in place and loses its key
+    # row. A plain share has no key and is never touched; a direct (`p2p:`)
+    # file is only ever unsealed, as its url carries no key to seal under.
+    method Settle {full url} {
+        if {[is_p2p_url $url]} {
+            if {[$self OnTheFly]} return
+            set hash [$self UrlHash $url]
+            set row [$self AttachKeyRow $hash]
+            if {$row ne {}} { $self Unseal $hash $full $row $url }
+            return
+        }
+        if {![is_aesgcm_url $url]} return
+        set hash [$self UrlHash $url]
+        set row [$self AttachKeyRow $hash]
+        if {[$self OnTheFly]} {
+            if {$row eq {}} { $self Seal $hash $full $url }
+        } elseif {$row ne {}} {
+            $self Unseal $hash $full $row $url
+        }
+    }
+
+    # Bring a cached OMEMO file with no key row back to ciphertext and record
+    # its key row: the key and iv are the url's own, so the file becomes the
+    # bytes the share was downloaded as. A file that already decrypts under
+    # them (another account of this install sealed it, or kept it so) is
+    # only given the row. One that opens under another account's row is
+    # ciphertext too, sealed under a key of that account's own (an alpha1
+    # on-the-fly seal, or storage encrypt before it took the url's key):
+    # this account takes that row and the file is left as it is, where a
+    # second layer would lose it for both. A url with no usable key is left
+    # alone.
+    method Seal {hash full url} {
+        set parsed [aesgcm_parse $url]
+        if {$parsed eq ""} return
+        lassign $parsed - iv key
+        set data [read_file $full]
+        set row [list $iv $key]
+        set sealedNow 0
+        if {[catch {::tacky::omemo::media_decrypt $key $iv $data}]} {
+            set theirs [$self SealedByAnother $hash $data $row]
+            if {$theirs ne {}} {
+                set row $theirs
+            } else {
+                write_file_atomic $full [::tacky::omemo::media_encrypt_with $key $iv $data]
+                set sealedNow 1
+            }
+        }
+        unset data
+        $self StoreAttachKey $hash {*}$row
+        # Verified (MEDIA.md, Attachment.verified): a file whose GCM tag just
+        # held was checked. A plaintext one with no record at all is from
+        # before the record existed -- an alpha1 keep-decrypted download,
+        # whose tag was checked when it landed -- and counts as checked too;
+        # one recorded unchecked (an Unseal that could not judge its bytes)
+        # stays so.
+        if {!$sealedNow || [$self VerifiedRecord $hash] eq ""} {
+            $self RecordVerified $hash 1
+        }
+        $self ReadCacheDrop $hash
+    }
+
+    # Another account's key row for $hash that opens $data, or {}.
+    method SealedByAnother {hash data urlRow} {
+        foreach {jid theirs} [$self OtherAccountRows $hash] {
+            if {$theirs eq $urlRow || [llength $theirs] != 2} continue
+            lassign $theirs iv key
+            if {![catch {::tacky::omemo::media_decrypt $key $iv $data}]} { return $theirs }
+        }
+        return {}
+    }
+
+    # The other accounts' key rows for $hash, {jid {iv key} ...} (taco's
+    # attachKeyRows); none when this client has no taco.
+    method OtherAccountRows {hash} {
+        set taco [$client cget -taco]
+        if {$taco eq "" || [catch {$taco attachKeyRows $hash [jid bare [$client cget -jid]]} rows]} {
+            return {}
+        }
+        return $rows
+    }
+
+    # Decrypt a ciphertext cached file in place and drop its key row. Files
+    # are shared across the install's accounts under one hash, so the other
+    # accounts' rows that were this one lose it too (taco's attachKeyDrop):
+    # they would no longer open the file. Another account may also have
+    # unsealed this file already (one with no client built when it did, in
+    # a store this taco could not reach): an aesgcm:// file that does not
+    # decrypt under its url's own key, which sealed it, may be that
+    # plaintext. A corrupt or truncated ciphertext fails the same way, so
+    # the bytes are judged by the hashes the url's shares advertised: a
+    # mismatch is an error and the row stays; a match is the plaintext,
+    # verified; with nothing to judge them by they are taken as plaintext
+    # but no longer verified, so a host does not vouch for them. Any other
+    # failure is an error.
+    method Unseal {hash full row url} {
+        lassign $row iv key
+        set ct [read_file $full]
+        if {[catch {::tacky::omemo::media_decrypt $key $iv $ct} plain]} {
+            set parsed [expr {[is_aesgcm_url $url] ? [aesgcm_parse $url] : ""}]
+            if {$parsed eq "" || [lindex $parsed 1] ne $iv || [lindex $parsed 2] ne $key} {
+                error $plain
+            }
+            set verdict [$self AnyHashVerdict $url $ct]
+            if {$verdict eq "mismatch"} {
+                error "does not decrypt and does not match its advertised hash"
+            }
+            if {$verdict eq "ok"} {
+                $self RecordVerified $hash 1
+            } else {
+                $self RecordUnchecked $hash
+            }
+        } else {
+            write_file_atomic $full $plain
+            set taco [$client cget -taco]
+            if {$taco ne ""} {
+                catch {$taco attachKeyDrop $hash $row [jid bare [$client cget -jid]]}
+            }
+        }
+        unset ct plain
+        $self DropAttachKey $hash
+        $self ReadCacheDrop $hash
+    }
+
+    # taco relays an installation setting's change here (lib/xmpp/client/client.tcl,
+    # SettingChanged); only the at-rest switch matters.
+    method OnSetting {key value} {
+        if {$key ne "keep_attachments_decrypted"} return
+        if {[catch {$self Sweep} err]} {
+            jlog inform "attachment sweep: [log_redact $err]"
+        }
+    }
+
+    # Bring every cached OMEMO file of this account in line with the mode:
+    # on the fly seals what has no key row (and records it, the flag
+    # SealOnce reads); keeping decrypted unseals what has one (and clears
+    # the flag). A file that cannot be settled now is left to Settle.
+    #
+    # The walk runs in steps on the event loop (SweepStep), a few files at a
+    # time: a large cache sealed or unsealed in one go blocked the client's
+    # construction at the first start after an upgrade, or the `setting set`
+    # that flipped the mode (an ANR, or an OOM, on a phone). The flag is
+    # cleared when a walk starts and set only when a sealing walk has been
+    # through every file, so a process killed half way walks again on its
+    # next start. A file asked for meanwhile is settled on access (Settle).
+    method Sweep {} {
+        $self SweepStart [expr {[$self OnTheFly] ? "seal" : "unseal"}]
+    }
+
+    # Seal every cached OMEMO file of this account still plaintext, once:
+    # the module-state flag `file sealed` says it was done, so a start does
+    # not walk the history again. Keeping decrypted nothing is sealed and
+    # the flag is cleared, so the first start back on the fly looks again.
+    method SealOnce {} {
+        set acc [$client account_id]
+        set store [$client store]
+        set done [expr {![catch {$store module_get_text $acc file sealed} v] && $v eq "1"}]
+        if {![$self OnTheFly]} {
+            if {$done} {
+                $store commit [list [::tacky::storage::op_module_delete $acc file sealed]]
+            }
+            return
+        }
+        if {$done} return
+        $self SweepStart seal
+    }
+
+    variable SweepJob ""      ;# the `after` of the next SweepStep, or ""
+    variable SweepMode ""     ;# seal | unseal while a walk runs, else ""
+    variable SweepQueue {}    ;# {hash url ...} still to walk
+    variable SweepCount 0     ;# files settled by this walk
+    typevariable SWEEP_STEP_FILES 4
+    typevariable SWEEP_STEP_BYTES 33554432
+
+    # Start a walk in $mode, replacing one in progress.
+    method SweepStart {mode} {
+        $self SweepCancel
+        set acc [$client account_id]
+        set store [$client store]
+        $store commit [list [::tacky::storage::op_module_delete $acc file sealed]]
+        set urls [$self OmemoUrls]
+        set queue {}
+        if {$mode eq "seal"} {
+            set queue $urls
+        } else {
+            foreach {hash -} [$store module_prefix $acc attachment_key] {
+                lappend queue $hash [dict getdef $urls $hash ""]
+            }
+        }
+        set SweepMode $mode
+        set SweepQueue $queue
+        set SweepCount 0
+        set SweepJob [after idle [mymethod SweepStep]]
+    }
+
+    method SweepCancel {} {
+        if {$SweepJob ne ""} { after cancel $SweepJob }
+        set SweepJob ""
+        set SweepMode ""
+        set SweepQueue {}
+    }
+
+    # Whether a walk is still running (a test seam, and the host's patience).
+    method Sweeping {} { expr {$SweepMode ne ""} }
+
+    # One step of the walk: up to SWEEP_STEP_FILES files or about
+    # SWEEP_STEP_BYTES of them, then the next step after the events that
+    # queued meanwhile.
+    method SweepStep {} {
+        set SweepJob ""
+        if {$SweepMode eq ""} return
+        # The mode changed with no relay to this module: that walk is moot.
+        if {($SweepMode eq "seal") != [$self OnTheFly]} {
+            $self SweepCancel
+            return
+        }
+        set files 0
+        set bytes 0
+        while {[llength $SweepQueue] && $files < $SWEEP_STEP_FILES
+                && $bytes < $SWEEP_STEP_BYTES} {
+            set SweepQueue [lassign $SweepQueue hash url]
+            set full [$self CachedFile $hash]
+            if {$full eq ""} continue
+            set row [$self AttachKeyRow $hash]
+            if {$SweepMode eq "seal"} {
+                if {$row ne {}} continue
+                incr files
+                catch {incr bytes [file size $full]}
+                if {[catch {$self Seal $hash $full $url} err]} {
+                    jlog inform "attachment seal: [log_redact $err]"
+                } else {
+                    incr SweepCount
+                }
+            } else {
+                if {$row eq {}} continue
+                incr files
+                catch {incr bytes [file size $full]}
+                if {[catch {$self Unseal $hash $full $row $url} err]} {
+                    jlog inform "attachment unseal: [log_redact $err]"
+                } else {
+                    incr SweepCount
+                }
+            }
+        }
+        if {[llength $SweepQueue]} {
+            set SweepJob [after idle [mymethod SweepStep]]
+            return
+        }
+        set mode $SweepMode
+        set n $SweepCount
+        $self SweepCancel
+        if {$mode eq "seal"} {
+            [$client store] commit [list [::tacky::storage::op_module_put_text \
+                [$client account_id] file sealed 1]]
+            if {$n} { jlog inform "sealed $n plaintext OMEMO attachment(s) at rest" }
+        } elseif {$n} {
+            jlog inform "unsealed $n OMEMO attachment(s) at rest"
+        }
+    }
+
+    # hash -> url for every aesgcm:// attachment in this account's history,
+    # read from the attachments column alone.
+    method OmemoUrls {} {
+        set out [dict create]
+        foreach atts [$client message messagestore omemoAttachmentLists] {
+            foreach att $atts {
+                if {![dict exists $att url]} continue
+                set url [dict get $att url]
+                if {[is_aesgcm_url $url]} { dict set out [$self UrlHash $url] $url }
+            }
+        }
+        return $out
+    }
+
+    # The cached file for a hash, whatever its extension, or "".
+    method CachedFile {hash} {
+        set dir [file join [$self Root -data-dir] attachments]
+        foreach f [glob -nocomplain -directory $dir -- $hash $hash.*] {
+            if {[string match *.part $f] || [string match *.dec $f]} continue
+            if {[file isfile $f]} { return $f }
+        }
+        return ""
+    }
+
+    # What is on disk for a source, without a transfer and without
+    # fetching anything: {hash H downloaded 0|1 localpath P encrypted 0|1}.
+    tackymethod describe {args} {
+        array set opts {-url "" -path ""}
+        array set opts $args
+        set srcKey [$self SourceKey $opts(-url) $opts(-path)]
+        set hash [$self UrlHash $srcKey]
+        set out [dict create hash $hash downloaded 0 \
+            localpath "" encrypted 0 verified 0]
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
+            dict set out downloaded 1
+            dict set out localpath $opts(-path)
+            dict set out verified 1
+            return $out
+        }
+        if {![is_cached_attachment_url $srcKey]} { return $out }
+        set full [$self AttachPath $srcKey $hash]
+        if {![file isfile $full]} { return $out }
+        $self Settle $full $srcKey
+        set row [$self AttachKeyRow $hash]
+        dict set out downloaded 1
+        dict set out verified [$self Verified $hash]
+        if {$row eq {}} {
+            dict set out localpath $full
+        } else {
+            dict set out encrypted 1
+        }
+        return $out
+    }
+
+    # The plaintext bytes of a source on disk (our own file, a plain cached
+    # copy, or a ciphertext one decrypted in memory and kept in the read
+    # cache, so a player pulling ranges pays one decrypt). Errors when
+    # nothing is on disk. -offset/-length take a slice.
+    tackymethod read {args} {
+        array set opts {-url "" -path "" -offset 0 -length -1}
+        array set opts $args
+        set bytes [$self ReadPlain $opts(-url) $opts(-path)]
+        set off $opts(-offset)
+        if {![string is integer -strict $off] || $off < 0} { set off 0 }
+        if {[string is integer -strict $opts(-length)] && $opts(-length) >= 0} {
+            return [string range $bytes $off [expr {$off + $opts(-length) - 1}]]
+        }
+        return [string range $bytes $off end]
+    }
+
+    method ReadPlain {url path} {
+        if {$path ne "" && [file isfile $path]} { return [read_file $path] }
+        set srcKey [$self SourceKey $url $path]
+        set hash [$self UrlHash $srcKey]
+        set full [$self AttachPath $srcKey $hash]
+        if {![is_cached_attachment_url $srcKey] || ![file isfile $full]} {
+            error "file is not on disk"
+        }
+        $self Settle $full $srcKey
+        set row [$self AttachKeyRow $hash]
+        if {$row eq {}} { return [read_file $full] }
+        if {[info exists ReadCache($hash)]} {
+            set ReadOrder [lsearch -all -inline -exact -not $ReadOrder $hash]
+            lappend ReadOrder $hash
+            return $ReadCache($hash)
+        }
+        lassign $row iv key
+        set bytes [::tacky::omemo::media_decrypt $key $iv [read_file $full]]
+        $self ReadCachePut $hash $bytes
+        return $bytes
+    }
+
+    # The read cache: an LRU of decrypted files bounded by bytes and count.
+    # A file larger than the whole cache is answered and not kept.
+    method ReadCachePut {hash bytes} {
+        set n [string length $bytes]
+        if {$n > $FILE_READ_CACHE_BYTES} return
+        while {[llength $ReadOrder] && ($ReadBytes + $n > $FILE_READ_CACHE_BYTES
+                || [llength $ReadOrder] >= $FILE_READ_CACHE_COUNT)} {
+            $self ReadCacheDrop [lindex $ReadOrder 0]
+        }
+        set ReadCache($hash) $bytes
+        lappend ReadOrder $hash
+        incr ReadBytes $n
+    }
+
+    method ReadCacheDrop {hash} {
+        if {![info exists ReadCache($hash)]} return
+        incr ReadBytes -[string length $ReadCache($hash)]
+        unset ReadCache($hash)
+        set ReadOrder [lsearch -all -inline -exact -not $ReadOrder $hash]
+    }
+
+    # The cached hashes, least recently read first (tests).
+    method ReadOrderList {} { return $ReadOrder }
+
+    method ReadCacheClear {} {
+        array unset ReadCache
+        array set ReadCache {}
+        set ReadOrder {}
+        set ReadBytes 0
+    }
+
+    # The plaintext of a source written to a path the user chose (Save as);
+    # overwrites. Answers `ok`; a source not on disk is an error.
+    tackymethod export {args} {
+        array set opts {-url "" -path "" -to ""}
+        array set opts $args
+        if {$opts(-to) eq ""} { error "file export: -to is required" }
+        set bytes [$self ReadPlain $opts(-url) $opts(-path)]
+        file mkdir [file dirname $opts(-to)]
+        write_file_atomic $opts(-to) $bytes
+        return ok
+    }
+
+    # A plaintext scratch copy of a source, for an external application
+    # only (a view goes through the media server). Our own file or a plain
+    # cached copy is answered as it is; a ciphertext one is decrypted into
+    # the scratch root, which the module's destructor removes.
+    tackymethod plain_copy {args} {
+        array set opts {-url "" -path ""}
+        array set opts $args
+        if {$opts(-path) ne "" && [file isfile $opts(-path)]} { return $opts(-path) }
+        set srcKey [$self SourceKey $opts(-url) $opts(-path)]
+        set full [$self AttachPath $srcKey]
+        if {![is_cached_attachment_url $srcKey] || ![file isfile $full]} {
+            error "file is not on disk"
+        }
+        return [$self PlainPath $full]
+    }
+
+    # The transit key of an OMEMO attachment, {iv key} as bytes, or {} when
+    # none is recorded. Kept as module state under the file's hash; the two
+    # binary values ride as base64 inside one text value.
+    method AttachKeyRow {hash} {
+        set text [[$client store] module_get_text [$client account_id] attachment_key $hash]
+        if {$text eq ""} { return {} }
+        lassign $text ivB64 keyB64
+        return [list [binary decode base64 $ivB64] [binary decode base64 $keyB64]]
+    }
+
+    method StoreAttachKey {hash iv key} {
+        [$client store] commit [list [::tacky::storage::op_module_put_text [$client account_id] \
+            attachment_key $hash \
+            [list [binary encode base64 $iv] [binary encode base64 $key]]]]
+    }
+
+    method DropAttachKey {hash} {
+        [$client store] commit [list [::tacky::storage::op_module_delete [$client account_id] \
+            attachment_key $hash]]
+    }
+
+    # Whether the cached file under $hash had its bytes checked when it
+    # was kept (the <Update> -verified flag's record): module state beside
+    # the key row, `1` when checked, absent when not.
+    method Verified {hash} {
+        if {[catch {[$client store] module_get_text [$client account_id] \
+                attachment_verified $hash} text]} { return 0 }
+        return [expr {$text eq "1"}]
+    }
+
+    # The record itself: 1 checked, 0 recorded as unchecked (RecordUnchecked),
+    # "" for none, as every file kept before alpha2 has.
+    method VerifiedRecord {hash} {
+        if {[catch {[$client store] module_get_text [$client account_id] \
+                attachment_verified $hash} text]} { return "" }
+        return $text
+    }
+
+    # Unchecked, and recorded so: a later Seal does not take the file for
+    # one from before the record existed.
+    method RecordUnchecked {hash} {
+        [$client store] commit [list [::tacky::storage::op_module_put_text \
+            [$client account_id] attachment_verified $hash 0]]
+    }
+
+    method RecordVerified {hash verified} {
+        [$client store] commit [list [expr {$verified
+            ? [::tacky::storage::op_module_put_text [$client account_id] attachment_verified $hash 1]
+            : [::tacky::storage::op_module_delete [$client account_id] attachment_verified $hash]}]]
+    }
+
+    # RAM-backed scratch location when available: /dev/shm is guaranteed
+    # tmpfs on Linux; falls back to cache-dir elsewhere (Windows/macOS, or
+    # any /dev/shm-less sandbox). 0700 so no other local user can read it;
+    # destructor-cleaned so nothing outlives the session.
+    variable ScratchDir ""
+
+    method ScratchRoot {} {
+        if {$ScratchDir ne ""} { return $ScratchDir }
+        set shm /dev/shm
+        if {[file isdirectory $shm] && [file writable $shm]} {
+            set dir [file join $shm "tacky-attach-[pid]-[clock clicks]"]
+            if {![catch {
+                file mkdir $dir
+                file attributes $dir -permissions 0700
+            }]} {
+                set ScratchDir $dir
+                return $ScratchDir
+            }
+        }
+        set ScratchDir [file join [$self Root -cache-dir] attachments plain]
+        return $ScratchDir
+    }
+
+    # $full decrypted into a scratch copy (see ScratchRoot) for an external
+    # application to read (`plain_copy`; a view never comes here) - a no-op
+    # returning $full unchanged for a file with no recorded key (a plain
+    # share, or one kept plain by the setting). Attachments are immutable,
+    # so an existing scratch copy is reused.
+    method PlainPath {full} {
+        set hash [file rootname [file tail $full]]
+        set row [$self AttachKeyRow $hash]
+        if {$row eq {}} { return $full }
+        lassign $row iv key
+        set scratch [file join [$self ScratchRoot] [file tail $full]]
+        if {![file isfile $scratch]} {
+            set fh [open $full rb]
+            try { set ct [read $fh] } finally { close $fh }
+            set pt [::tacky::omemo::media_decrypt $key $iv $ct]
+            file mkdir [file dirname $scratch]
+            set tmp $scratch.part
+            set out [open $tmp wb]
+            try { puts -nonewline $out $pt } finally { close $out }
+            file rename -force -- $tmp $scratch
+        }
+        return $scratch
+    }
+
+    # Guarded: [file join "" x] is relative, so an unset root would write
+    # into the process cwd.
+    method Root {opt} {
+        set d [$client cget $opt]
+        if {$d eq ""} { error "taco_client $opt is not set" }
+        return $d
+    }
+
+    method UrlHash {url} {
+        return [attachment_url_hash $url]
+    }
+
+    method AttachPath {url {hash ""}} {
+        if {$hash eq ""} { set hash [$self UrlHash $url] }
+        set ext [file extension [attachment_basename $url]]
+        return [file join [$self Root -data-dir] attachments $hash$ext]
+    }
+
+    # --- Upload (XEP-0363) ----------------------------------------------
+
+    method upload {args} {
+        array set opts {-id "" -path "" -command "" -encrypt 0 -personal 0}
+        array set opts $args
+        set id $opts(-id)
+        set path $opts(-path)
+        set cmd $opts(-command)
+
+        set id [$self NewTransfer upload "" $id]
+        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+
+        if {![file isfile $path] || ![file readable $path]} {
+            $self Terminal $id failed "file not readable"
+            return
+        }
+        # Nothing to share: a host that lost the bytes on the way (an empty
+        # file handed over by its bridge) learns it here, not from the peer.
+        if {[file size $path] == 0} {
+            $self Terminal $id failed "file is empty"
+            return
+        }
+        # URL keeps the original filename (extension drives kind detection);
+        # an encrypted share PUTs the ciphertext as application/octet-stream.
+        set name [file tail $path]
+        set putPath $path
+        set mime [attachment_mime $name]
+        if {$opts(-encrypt)} {
+            if {[catch {$self EncryptToTemp $path} enc]} {
+                $self Terminal $id failed "encrypt: $enc"
+                return
+            }
+            lassign $enc putPath key iv
+            dict set Transfers($id) tmpfile $putPath
+            dict set Transfers($id) mediakey $key
+            dict set Transfers($id) mediaiv  $iv
+            set mime application/octet-stream
+        }
+        set size [file size $putPath]
+        dict set Transfers($id) total $size
+        dict set Transfers($id) localpath $path
+        # Discovery and the slot IQ under the same watch; the PUT re-arms it.
+        $self Watch $id
+        $self EmitUpdate $id
+        $self DiscoverService \
+            [mymethod OnServiceForUpload $id $putPath $size $name $mime $opts(-personal)]
+    }
+
+    # Encrypt $path to a temp ciphertext file under the cache dir. Returns
+    # {ciphertextPath key iv}; Terminal cleans up the temp.
+    method EncryptToTemp {path} {
+        set fh [open $path rb]
+        try { set plain [read $fh] } finally { close $fh }
+        set enc [::tacky::omemo::media_encrypt $plain]
+        set tmp [file join [$self Root -cache-dir] attachments upload \
+            "[clock microseconds].enc"]
+        file mkdir [file dirname $tmp]
+        set out [open $tmp wb]
+        try {
+            puts -nonewline $out [dict get $enc ct]
+        } finally {
+            close $out
+        }
+        return [list $tmp [dict get $enc key] [dict get $enc iv]]
+    }
+
+    method OnServiceForUpload {id path size name mime personal serviceJid} {
+        if {![info exists Transfers($id)]} return
+        lassign [$self PickService $personal $serviceJid] serviceJid max
+        if {$serviceJid eq ""} {
+            $self Terminal $id failed "no upload service advertised by server"
+            return
+        }
+        if {$max > 0 && $size > $max} {
+            $self Terminal $id failed "file exceeds server limit ($size > $max)"
+            return
+        }
+        $self RequestSlot $serviceJid $name $size $mime \
+            [mymethod OnSlotForUpload $id $path $mime]
+    }
+
+    # {jid maxsize} of the service a transfer goes to: the personal storage
+    # for -personal 1 when the server has one, else the transient service --
+    # a personal upload against an older server is still an upload.
+    method PickService {personal fallback} {
+        if {$personal && $StorageJid ne ""} {
+            return [list $StorageJid $StorageMaxFileSize]
+        }
+        if {$personal && $fallback ne ""} {
+            jlog inform "no personal storage service advertised; using $fallback"
+        }
+        return [list $fallback $MaxFileSize]
+    }
+
+    # The slot services as discovered this session, for a front end that
+    # shows the limits: {upload J upload_max N storage J storage_max N
+    # discovered 0|1}.
+    method services {args} {
+        return [dict create upload $ServiceJid upload_max $MaxFileSize \
+            storage $StorageJid storage_max $StorageMaxFileSize \
+            discovered $Discovered]
+    }
+
+    method OnSlotForUpload {id path mime slot} {
+        if {![info exists Transfers($id)]} return
+        lassign $slot putUrl getUrl headers why
+        if {$putUrl eq "" || $getUrl eq ""} {
+            $self Terminal $id failed [expr {$why ne "" ? $why : "server returned no slot"}]
+            return
+        }
+        if {[catch {
+            $self Watch $id
+            set tok [$self Transfer request -method PUT -url $putUrl -file $path \
+                -type $mime -headers $headers -timeout $BACKSTOP_MS \
+                -progress [mymethod ProgressCb $id] \
+                -command [mymethod OnPutDone $id $getUrl]]
+            dict set Transfers($id) httptoken $tok
+        } err]} {
+            $self Terminal $id failed "PUT: $err"
+        }
+    }
+
+    method OnPutDone {id getUrl token result} {
+        set st [dict get $result status]
+        set nc [dict get $result code]
+        if {![info exists Transfers($id)]} return
+        if {$st eq "ok" && $nc >= 200 && $nc < 300} {
+            set key [dict get $Transfers($id) mediakey]
+            if {$key ne ""} {
+                set getUrl [aesgcm_url $getUrl \
+                    [dict get $Transfers($id) mediaiv] $key]
+            }
+            dict set Transfers($id) url $getUrl
+            $self Terminal $id done
+        } else {
+            set why "PUT status=$st code=$nc"
+            if {[dict exists $result error]} { append why " ([dict get $result error])" }
+            $self Terminal $id failed $why
+        }
+    }
+
+    # --- Slot request (XEP-0363) ----------------------------------------
+
+    # A slot, for a caller that will do the PUT itself.
+    #
+    # `upload` above is the whole transfer -- discover, slot, PUT, report --
+    # and is what a host with a transfer backend wants. A browser is the other
+    # case: it has no filesystem path to hand us and an HTTP client of its own,
+    # better than any we could carry, so what it needs from here is only the
+    # half that is XMPP. This is that half, and it is the same disco and the
+    # same IQ; nothing about XEP-0363 is duplicated by having two doors onto
+    # it.
+    #
+    # `-size` is the number of bytes that will actually be PUT, which for an
+    # encrypted share is not the size of the file (see `message upload_slot`,
+    # which is where that adjustment belongs because that is where the decision
+    # to encrypt is taken).
+    method slot {args} {
+        array set opts {-name "" -size 0 -mime "" -command "" -onerror "" -personal 0}
+        array set opts $args
+        set name $opts(-name)
+        if {$name eq ""} {
+            $self SlotFailed $opts(-onerror) "a slot needs a filename"
+            return
+        }
+        set mime $opts(-mime)
+        if {$mime eq ""} { set mime [attachment_mime $name] }
+        $self DiscoverService [mymethod OnServiceForSlot \
+            $name $opts(-size) $mime $opts(-command) $opts(-onerror) $opts(-personal)]
+    }
+
+    method OnServiceForSlot {name size mime cmd ecb personal serviceJid} {
+        lassign [$self PickService $personal $serviceJid] serviceJid max
+        if {$serviceJid eq ""} {
+            $self SlotFailed $ecb "no upload service advertised by server"
+            return
+        }
+        # Refused here rather than on the PUT: the server would reject it, but
+        # only after the caller had sent every byte.
+        if {$max > 0 && $size > $max} {
+            $self SlotFailed $ecb "file exceeds server limit ($size > $max)"
+            return
+        }
+        $self RequestSlot $serviceJid $name $size $mime \
+            [mymethod OnSlotForCaller $cmd $ecb $max]
+    }
+
+    method OnSlotForCaller {cmd ecb max slot} {
+        lassign $slot putUrl getUrl headers why
+        if {$putUrl eq "" || $getUrl eq ""} {
+            $self SlotFailed $ecb [expr {$why ne "" ? $why : "server returned no slot"}]
+            return
+        }
+        if {$cmd eq ""} return
+        {*}$cmd [dict create put_url $putUrl get_url $getUrl \
+            headers $headers max_file_size $max]
+    }
+
+    # --- Keep (STORAGE.md 4.6) ------------------------------------------
+
+    # One of our transient URLs copied into the personal storage by the
+    # storage service's `keep` command; the callback gets the new URL. An
+    # aesgcm:// URL is sent as its https:// form (the fragment is the key,
+    # and the service must not see it) and the fragment is put back on the
+    # URL that comes out, since the ciphertext is copied byte for byte.
+    method keep {args} {
+        array set opts {-url "" -command "" -onerror ""}
+        array set opts $args
+        if {$opts(-url) eq ""} {
+            $self SlotFailed $opts(-onerror) "keep needs a url"
+            return
+        }
+        $self DiscoverService \
+            [mymethod OnServiceForKeep $opts(-url) $opts(-command) $opts(-onerror)]
+    }
+
+    method OnServiceForKeep {url cmd ecb serviceJid} {
+        if {$StorageJid eq ""} {
+            $self SlotFailed $ecb "no personal storage advertised by server"
+            return
+        }
+        set wire $url
+        if {[is_aesgcm_url $url]} {
+            set parsed [aesgcm_parse $url]
+            if {$parsed eq ""} {
+                $self SlotFailed $ecb "malformed aesgcm url"
+                return
+            }
+            set wire [lindex $parsed 0]
+        }
+        $client adhoc execute -jid $StorageJid -node keep -values [list url $wire] \
+            -command [mymethod OnKeepStage $url $cmd $ecb] \
+            -onerror [mymethod SlotFailed $ecb]
+    }
+
+    method OnKeepStage {url cmd ecb stage} {
+        if {[dict get $stage status] ne "completed"} {
+            $self SlotFailed $ecb "keep did not complete ([dict get $stage status])"
+            return
+        }
+        set newUrl ""
+        if {[dict get $stage form] ne ""} {
+            foreach f [dict get [dict get $stage form] fields] {
+                if {[dict get $f var] eq "url"} {
+                    set newUrl [lindex [dict get $f value] 0]
+                }
+            }
+        }
+        if {$newUrl eq ""} {
+            $self SlotFailed $ecb "keep answered without a url"
+            return
+        }
+        if {[is_aesgcm_url $url]} {
+            lassign [aesgcm_parse $url] _ iv key
+            set newUrl [aesgcm_url $newUrl $iv $key]
+        }
+        if {$cmd ne ""} { {*}$cmd $newUrl }
+    }
+
+    # A slot request has no transfer behind it, so there is no `file <Update>`
+    # to carry a failure and the caller's own error leg is the only report.
+    method SlotFailed {ecb why} {
+        if {$ecb eq ""} {
+            jlog warn "upload slot: $why"
+            return
+        }
+        {*}$ecb $why
+    }
+
+    method RequestSlot {serviceJid filename size mime cmd} {
+        $client iq request -type get -to $serviceJid \
+            -payload [j request -ns $NS \
+                -filename $filename -size $size -content-type $mime] \
+            -command [mymethod OnSlotResult $cmd]
+    }
+
+    # The answer to a slot request, as {putUrl getUrl headers ""}, or
+    # {"" "" {} WHY} when there is none. WHY is what the host's error
+    # reads (the schema's notes on `file slot`): `slot refused: CONDITION`
+    # with the stanza error's condition (`unknown` when it names none), and
+    # for XEP-0363 §5's <file-too-large/> the service's limit after it,
+    # `slot refused: file-too-large max-file-size=N`, when it says one.
+    method OnSlotResult {cmd stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set why "slot refused: [dict get [stanza_error $stanza] condition]"
+            set tooLarge [xsearch $stanza error file-too-large -ns $NS -get node]
+            if {$tooLarge ne ""} {
+                set why "slot refused: file-too-large"
+                set max [string trim [xsearch $tooLarge max-file-size -get body]]
+                if {[string is entier -strict $max] && $max >= 0} {
+                    append why " max-file-size=$max"
+                }
+            }
+            {*}$cmd [list "" "" {} $why]
+            return
+        }
+        set putUrl [xsearch $stanza slot put -get @url]
+        set getUrl [xsearch $stanza slot get -get @url]
+        # XEP-0363 §4.1: both URLs are HTTPS. A plain http slot would send the
+        # file and its Authorization header in the clear, and an encrypted
+        # share of it becomes an aesgcm:// link its recipients fetch as
+        # https:// from a plain port.
+        foreach u [list $putUrl $getUrl] {
+            if {![string match -nocase https://* $u]} {
+                # Scheme and host only: a slot's path and query are often
+                # its capability (a signed token).
+                regexp {^[^/?#]*(?://[^/?#]*)?} $u shown
+                jlog warn "upload slot: refused, not an https URL: $shown"
+                {*}$cmd [list "" "" {} "slot refused: not an https URL"]
+                return
+            }
+        }
+        set headers {}
+        # XEP-0363 §4.2 allows three header names; anything else a slot
+        # names is dropped, so a service cannot make the client send
+        # arbitrary headers to the upload URL. The values lose any newline,
+        # as §4.2 requires of the client.
+        xsearch $stanza slot put header -script h {
+            set n [xsearch $h -get @name]
+            set v [string map {\r "" \n ""} [xsearch $h -get body]]
+            if {[string tolower $n] in {authorization cookie expires}} {
+                lappend headers $n $v
+            }
+        }
+        {*}$cmd [list $putUrl $getUrl $headers ""]
+    }
+
+    # --- Service discovery ----------------------------------------------
+
+    # Uploads started before the probe finishes queue behind it instead of
+    # each running their own disco#items plus a disco#info per component.
+    method DiscoverService {cmd} {
+        if {$Discovered} {
+            {*}$cmd $ServiceJid
+            return
+        }
+        lappend ServiceWaiters $cmd
+        if {[llength $ServiceWaiters] > 1} return
+        set Candidate ""
+        set CandidateMax 0
+        set StorageJid ""
+        set StorageMaxFileSize 0
+        set domain [jid domain [$client cget -jid]]
+        $client iq request -type get -to $domain \
+            -payload [j query -ns $DISCO_ITEMS] \
+            -command [mymethod IfProbe $ProbeGen OnDiscoItems]
+    }
+
+    # A probe answer, unless a drop has started a new probe since it was asked.
+    method IfProbe {gen method args} {
+        if {$gen != $ProbeGen} return
+        $self $method {*}$args
+    }
+
+    method ServiceResolved {jid maxsize} {
+        set ServiceJid $jid
+        set MaxFileSize $maxsize
+        set Discovered 1
+        set waiters $ServiceWaiters
+        set ServiceWaiters {}
+        foreach cmd $waiters { {*}$cmd $ServiceJid }
+    }
+
+    method OnDiscoItems {stanza} {
+        set items {}
+        xsearch $stanza query item -script it {
+            set ij [xsearch $it -get @jid]
+            if {$ij ne ""} { lappend items $ij }
+        }
+        $self ProbeNext $items
+    }
+
+    # Probe the components one at a time, all of them: the first with the
+    # upload feature alone is the transient service, the one with the
+    # storage feature beside it the personal one. Caches the result for the
+    # rest of the session.
+    method ProbeNext {items} {
+        if {[llength $items] == 0} {
+            $self ServiceResolved $Candidate $CandidateMax
+            return
+        }
+        set items [lassign $items first]
+        $client iq request -type get -to $first \
+            -payload [j query -ns $DISCO_INFO] \
+            -command [mymethod IfProbe $ProbeGen OnDiscoInfo $first $items]
+    }
+
+    method OnDiscoInfo {jidProbed rest stanza} {
+        if {[llength [xsearch $stanza query feature @var $NS]] > 0} {
+            set max [$self ReadMaxFileSize $stanza]
+            if {[llength [xsearch $stanza query feature @var $NS_STORAGE]] > 0} {
+                if {$StorageJid eq ""} {
+                    set StorageJid $jidProbed
+                    set StorageMaxFileSize $max
+                }
+            } elseif {$Candidate eq ""} {
+                set Candidate $jidProbed
+                set CandidateMax $max
+            }
+        }
+        $self ProbeNext $rest
+    }
+
+    # XEP-0363 §3: the limit is the max-file-size of the XEP-0128 form
+    # whose FORM_TYPE is urn:xmpp:http:upload:0, never of another form a
+    # component's disco#info carries beside it.
+    method ReadMaxFileSize {stanza} {
+        set size 0
+        foreach x [xsearch $stanza query x -ns jabber:x:data] {
+            set formType ""
+            set max ""
+            foreach f [xsearch $x field] {
+                switch -- [xsearch $f -get @var] {
+                    FORM_TYPE     { set formType [string trim [xsearch $f value -get body]] }
+                    max-file-size { set max [string trim [xsearch $f value -get body]] }
+                }
+            }
+            if {$formType eq $NS && [string is entier -strict $max] && $max >= 0} {
+                set size $max
+            }
+        }
+        return $size
+    }
+
+    # --- XEP-0231 Bits of Binary --------------------------------------------
+    #
+    # The blobs are thumbnails (XEP-0264). Ours are published by the one
+    # sender that cannot inline them -- a Jingle offer (jinglefile.tcl; an
+    # IQ carries one payload) -- and served to whoever names the cid; a
+    # message inlines its <data/> and publishes nothing. Theirs are checked
+    # before anything uses them: the cid is the hash of the bytes (bob_check),
+    # the type one we would draw, the size under thumb_max_bytes. A blob
+    # fetched or received is kept for its max-age (BOB_MAX_AGE when it names
+    # none; 0, never kept), as module state `bob` under its cid, so a second
+    # offer or message naming it asks nobody.
+
+    # BobPublish -mime M -data BASE64: a thumbnail of ours, served by cid
+    # from now on (for this session). Answers the cid, "" for bytes
+    # thumb_data_uri would refuse.
+    method BobPublish {args} {
+        array set opts {-mime "" -data ""}
+        array set opts $args
+        if {[thumb_data_uri $opts(-mime) $opts(-data)] eq ""} { return "" }
+        set bytes [binary decode base64 -strict $opts(-data)]
+        set cid [bob_cid $bytes]
+        set BobOurs($cid) [list [string tolower $opts(-mime)] [binary encode base64 $bytes]]
+        return $cid
+    }
+
+    # An <iq type=get><data xmlns=urn:xmpp:bob cid=.../></iq>: one of the
+    # cids we published, or item-not-found -- never a blob we received,
+    # whose bytes are someone else's and may have come encrypted.
+    method OnBobGet {stanza} {
+        set cid [xsearch $stanza data -ns $NS_BOB -get @cid]
+        if {$cid eq "" || ![info exists BobOurs($cid)]} {
+            $client iq respond -type error -for $stanza -payload [j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }]
+            return
+        }
+        lassign $BobOurs($cid) mime b64
+        $client iq respond -for $stanza -payload \
+            [j data -ns $NS_BOB -cid $cid -type $mime -max-age $BOB_MAX_AGE -body $b64]
+    }
+
+    # BobGet -cid CID: {mime base64} of a blob kept from a fetch or a
+    # stanza and not yet expired, or {}.
+    method BobGet {args} {
+        array set opts {-cid ""}
+        array set opts $args
+        set cid $opts(-cid)
+        if {[info exists BobOurs($cid)]} { return $BobOurs($cid) }
+        if {$cid eq "" || [catch {[$client store] module_get_text [$client account_id] bob $cid} text]
+                || $text eq ""} {
+            return {}
+        }
+        lassign $text mime b64 expires
+        if {![string is entier -strict $expires] || $expires <= [clock seconds]} {
+            catch {[$client store] commit [list [::tacky::storage::op_module_delete \
+                [$client account_id] bob $cid]]}
+            return {}
+        }
+        return [list $mime $b64]
+    }
+
+    # BobKeep -node DATA: a <data/> that came with a stanza, checked
+    # (bob_check) and kept for its max-age. Answers {mime base64}, or {}
+    # for one refused.
+    method BobKeep {args} {
+        array set opts {-node ""}
+        array set opts $args
+        set node $opts(-node)
+        set cid [xsearch $node -get @cid]
+        set mime [string tolower [xsearch $node -get @type]]
+        if {[catch {bob_check $cid $mime [xsearch $node -get body]} bytes]} { return {} }
+        set b64 [binary encode base64 $bytes]
+        set age [xsearch $node -get @max-age]
+        if {![string is entier -strict $age] || $age < 0} { set age $BOB_MAX_AGE }
+        # XEP-0231 §3: max-age 0 is not to be cached.
+        if {$age > 0 && ![info exists BobOurs($cid)]} {
+            catch {[$client store] commit [list [::tacky::storage::op_module_put_text \
+                [$client account_id] bob $cid [list $mime $b64 [expr {[clock seconds] + $age}]]]]}
+        }
+        return [list $mime $b64]
+    }
+
+    # BobFetch -from FULL -cid CID -command CB: a thumbnail's bytes not
+    # inlined, asked of whoever named them. CB gets {mime base64}, or {}
+    # when they cannot be had or do not check. A kept blob answers at once;
+    # a second fetch of a cid in flight from the same peer waits on the
+    # first. The caller decides whether asking is right: an IQ to the sender
+    # tells it the message was rendered.
+    method BobFetch {args} {
+        array set opts {-from "" -cid "" -command ""}
+        array set opts $args
+        set cid $opts(-cid)
+        set cmd $opts(-command)
+        set have [$self BobGet -cid $cid]
+        if {$have ne {} || $opts(-from) eq "" || ![jid valid $opts(-from)] || ![bob_cid_valid $cid]} {
+            if {$cmd ne ""} { after idle [list {*}$cmd $have] }
+            return
+        }
+        set key $opts(-from)|$cid
+        if {[info exists BobWaiters($key)]} {
+            lappend BobWaiters($key) $cmd
+            return
+        }
+        set BobWaiters($key) [list $cmd]
+        $client iq request -type get -to $opts(-from) \
+            -payload [j data -ns $NS_BOB -cid $cid] \
+            -command [mymethod OnBobFetched $key $cid]
+    }
+
+    method OnBobFetched {key cid stanza} {
+        set waiters [expr {[info exists BobWaiters($key)] ? $BobWaiters($key) : {}}]
+        unset -nocomplain BobWaiters($key)
+        set got {}
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set node [xsearch $stanza data -ns $NS_BOB -get node]
+            # The answer names the cid we asked for, or it is not the answer.
+            if {$node ne "" && [xsearch $node -get @cid] eq $cid} {
+                set got [$self BobKeep -node $node]
+            }
+        }
+        foreach cmd $waiters {
+            if {$cmd ne ""} { catch {{*}$cmd $got} }
+        }
+    }
+
+    # Drop the downloaded original, its key row, its read cache entry and
+    # the hashes its shares advertised for a source. Only ever touches
+    # hash-derived paths under our own roots, so the file behind a -path is
+    # never at risk.
+    method uncache {args} {
+        array set opts {-url "" -path ""}
+        array set opts $args
+        set srcKey [$self SourceKey $opts(-url) $opts(-path)]
+        set hash [$self UrlHash $srcKey]
+        set full [$self AttachPath $srcKey $hash]
+        $self ReadCacheDrop $hash
+        catch {file delete -- [file join [$self ScratchRoot] [file tail $full]]}
+        catch {file delete -- $full}
+        $self DropAttachKey $hash
+        $self RecordVerified $hash 0
+        $self ThumbDrop $hash
+        # The hashes its shares advertised go too, the old single record
+        # with them: a stranger's bogus one would otherwise judge every
+        # later download of the url.
+        [$client store] commit [list \
+            [::tacky::storage::op_module_delete [$client account_id] attachment_hashes $hash] \
+            [::tacky::storage::op_module_delete [$client account_id] attachment_hash $hash]]
+    }
+
+    # --- Thumbnails a host drew, kept -------------------------------------
+    #
+    # A host draws its own thumbnail from the plaintext (`read`, or a fetch
+    # of its own) and hands it back with `set_thumbnail`, so that the next
+    # time the chat is opened, this run or the next, the row draws from
+    # `get_thumbnail` without decoding the original again, or fetching it
+    # at all (the user, 2026-10-02: "previews generated each time we load
+    # chat"). They are kept as module state `thumbnail` under the source's
+    # hash, in the account's store: a store encrypted at rest keeps them
+    # encrypted, `storage lock` closes them with the rest, and nothing
+    # derived from a picture is written beside the attachments (a scaled
+    # private photograph is still the photograph). The value is one line,
+    # "mime width height" (the original's size, so a row reserves its box
+    # before paint), then the image's bytes; `thumbnail_meta` keeps "size
+    # stamp" per hash, so the cap is enforced without reading the images.
+    # Per account at most FILE_THUMB_CACHE_BYTES, the least recently used
+    # dropped first (a get refreshes a stamp older than FILE_THUMB_REFRESH
+    # seconds, so reading is not a write each time); one image over
+    # FILE_THUMB_MAX_BYTES is refused. `uncache` drops it with the file.
+
+    # The meta rows, read once per client into ThumbMeta.
+    method ThumbIndex {} {
+        if {$ThumbLoaded} return
+        array unset ThumbMeta
+        set ThumbBytes 0
+        foreach {hash value} [[$client store] module_prefix [$client account_id] thumbnail_meta] {
+            lassign [encoding convertfrom utf-8 $value] size stamp
+            if {![string is wide -strict $size] || ![string is wide -strict $stamp]} continue
+            set ThumbMeta($hash) [list $size $stamp]
+            incr ThumbBytes $size
+        }
+        set ThumbLoaded 1
+    }
+
+    method ThumbKey {cmd opts} {
+        set srcKey [$self SourceKey [dict get $opts -url] [dict get $opts -path]]
+        if {$srcKey eq ""} { error "file $cmd: -url or -path is required" }
+        return [$self UrlHash $srcKey]
+    }
+
+    # The ops that forget one thumbnail, the index updated to match.
+    method ThumbForget {hash} {
+        if {[info exists ThumbMeta($hash)]} {
+            incr ThumbBytes -[lindex $ThumbMeta($hash) 0]
+            unset ThumbMeta($hash)
+        }
+        set acc [$client account_id]
+        return [list [::tacky::storage::op_module_delete $acc thumbnail $hash] \
+                     [::tacky::storage::op_module_delete $acc thumbnail_meta $hash]]
+    }
+
+    method ThumbDrop {hash} {
+        $self ThumbIndex
+        [$client store] commit [$self ThumbForget $hash]
+    }
+
+    method set_thumbnail {args} {
+        set opts [dict merge {-url "" -path "" -data "" -mime image/webp -width 0 -height 0} $args]
+        set hash [$self ThumbKey set_thumbnail $opts]
+        set data [dict get $opts -data]
+        set mime [dict get $opts -mime]
+        set n [string length $data]
+        if {$n == 0} { error "file set_thumbnail: -data is empty" }
+        if {$n > $FILE_THUMB_MAX_BYTES} {
+            error "file set_thumbnail: $n bytes, at most $FILE_THUMB_MAX_BYTES"
+        }
+        if {![regexp {^image/[A-Za-z0-9.+-]+$} $mime]} {
+            error "file set_thumbnail: -mime must be an image type, got \"$mime\""
+        }
+        foreach o {-width -height} {
+            set v [dict get $opts $o]
+            if {![string is integer -strict $v] || $v < 0} {
+                error "file set_thumbnail: $o must be a non-negative integer"
+            }
+        }
+        $self ThumbIndex
+        set ops [$self ThumbForget $hash]
+        # Oldest first, until the new one fits.
+        set order [lsort -integer -index 1 [lmap h [array names ThumbMeta] {
+            list $h [lindex $ThumbMeta($h) 1]
+        }]]
+        foreach entry $order {
+            if {$ThumbBytes + $n <= $FILE_THUMB_CACHE_BYTES} break
+            lappend ops {*}[$self ThumbForget [lindex $entry 0]]
+        }
+        set stamp [clock seconds]
+        set acc [$client account_id]
+        set head [encoding convertto utf-8 "$mime [dict get $opts -width] [dict get $opts -height]"]
+        lappend ops [::tacky::storage::op_module_put $acc thumbnail $hash $head\n$data] \
+                    [::tacky::storage::op_module_put_text $acc thumbnail_meta $hash "$n $stamp"]
+        [$client store] commit $ops
+        set ThumbMeta($hash) [list $n $stamp]
+        incr ThumbBytes $n
+        return
+    }
+
+    # {data mime width height}: data '' (and mime '') when none is kept.
+    tackymethod get_thumbnail {args} {
+        set opts [dict merge {-url "" -path ""} $args]
+        set hash [$self ThumbKey get_thumbnail $opts]
+        set value [[$client store] module_get [$client account_id] thumbnail $hash]
+        set nl [string first \n $value]
+        if {$nl < 0} { return [dict create data "" mime "" width 0 height 0] }
+        lassign [encoding convertfrom utf-8 [string range $value 0 $nl-1]] mime width height
+        $self ThumbIndex
+        if {[info exists ThumbMeta($hash)]} {
+            lassign $ThumbMeta($hash) size stamp
+            set now [clock seconds]
+            if {$now - $stamp > $FILE_THUMB_REFRESH} {
+                [$client store] commit [list [::tacky::storage::op_module_put_text \
+                    [$client account_id] thumbnail_meta $hash "$size $now"]]
+                set ThumbMeta($hash) [list $size $now]
+            }
+        }
+        return [dict create data [string range $value $nl+1 end] mime $mime \
+            width $width height $height]
+    }
+}
+
+proc read_file {path} {
+    set fh [open $path rb]
+    try { return [read $fh] } finally { close $fh }
+}
+
+# Bytes to a path through a sibling .part and a rename, so a reader never
+# sees a half-written file and a crash leaves the old one whole.
+proc write_file_atomic {path bytes} {
+    file mkdir [file dirname $path]
+    set out [open $path.part wb]
+    try { puts -nonewline $out $bytes } finally { close $out }
+    file rename -force -- $path.part $path
+}
+
+# --- Shared attachment helpers (also used by message.tcl and storage.tcl) --
+
+# Names the on-disk file for a download url (AttachPath), and the
+# attachment_key row for an OMEMO one - both taco_file and the storage
+# migration engine need to land on the same hash for the same url.
+proc attachment_url_hash {url} {
+    return [sha1::sha1 [encoding convertto utf-8 $url]]
+}
+
+# --- XEP-0264 thumbnails, carried in the stanza ----------------------------
+#
+# The only thumbnails Tacky handles. A host draws its own from a file already
+# downloaded (the bytes `file read` hands it); one that arrives inside the
+# message saves the download -- a picture draws before any
+# HTTP request exists, so the autofetch policy no longer means a grey box for
+# anyone outside the roster, and nothing tells the sender's chosen host our
+# address just because a message was rendered.
+#
+# The bytes ride as XEP-0231 Bits of Binary (`<data xmlns='urn:xmpp:bob'/>`)
+# in the same stanza, referenced by a `cid:` URI. We never issue the IQ that
+# `cid:` may *also* be fetched with: a thumbnail not already in our hands is
+# not worth a round trip, and asking for one tells the sender we read the
+# message.
+
+# The most we will take from a sender. A `<data/>` is inline in a stanza that
+# is stored forever, so a generous cap is a way to be filled up.
+proc thumb_max_bytes {} { return 65536 }
+
+# What may be rendered from a `data:` URI. An allowlist, not a check for
+# `image/*`: this string reaches an <img src> in a client, and the set of
+# types that are pictures is small and known.
+proc is_thumb_mime {mime} {
+    return [expr {[string tolower $mime] in
+        {image/png image/jpeg image/gif image/webp}}]
+}
+
+# XEP-0231 names a blob by the hash of its bytes.
+proc bob_cid {bytes} {
+    return "sha1+[sha1::sha1 $bytes]@bob.xmpp.org"
+}
+
+# The most a data form's XEP-0221 media may be (a CAPTCHA's picture or
+# sound, inline as XEP-0231): more than a thumbnail, and still bounded.
+proc form_media_max {} { return 1048576 }
+
+# Whether a cid has XEP-0231's shape in a hash function we can check:
+# `sha1+HEX@bob.xmpp.org` (the one the XEP names), or a XEP-0300 function
+# of hash_algos in place of sha1.
+proc bob_cid_valid {cid} {
+    if {![regexp {^([a-z0-9-]+)\+([0-9a-f]+)@bob\.xmpp\.org$} $cid -> algo hex]} { return 0 }
+    return [expr {$algo eq "sha1" || $algo in [hash_algos]}]
+}
+
+# The bytes of a <data/>'s base64 when they are what its cid says (the
+# audit of 2026-09-30: the cid was never checked against the data, so a
+# stanza could put any picture under another's name), strictly base64 and
+# no more than $max bytes; an error otherwise. $mime, when given, must be a
+# type we would draw (is_thumb_mime); "" skips that check, for a caller
+# whose blob is not a thumbnail (a form's CAPTCHA, whose own field says).
+proc bob_check {cid mime b64 {max ""}} {
+    if {$max eq ""} { set max [thumb_max_bytes] }
+    if {$mime ne "" && ![is_thumb_mime $mime]} { error "not a type we draw: $mime" }
+    if {![regexp {^([a-z0-9-]+)\+([0-9a-f]+)@bob\.xmpp\.org$} $cid -> algo hex]} {
+        error "not a XEP-0231 cid"
+    }
+    set clean [string map {" " "" "\n" "" "\r" "" "\t" ""} $b64]
+    # Four base64 characters are three bytes: refused before decoding.
+    if {[string length $clean] / 4 * 3 > $max} { error "larger than $max bytes" }
+    if {[catch {binary decode base64 -strict $clean} bytes]} { error "not base64" }
+    if {[string length $bytes] > $max} { error "larger than $max bytes" }
+    if {$algo eq "sha1"} {
+        set have [sha1::sha1 $bytes]
+    } elseif {$algo in [hash_algos]} {
+        set have [binary encode hex [hash_digest $algo $bytes]]
+    } else {
+        error "a cid in $algo, which cannot be checked"
+    }
+    if {$have ne $hex} { error "the data does not hash to its cid" }
+    return $bytes
+}
+
+# A `data:` URI for base64 that came off the wire, or "" if we will not have
+# it: an unusable type, something that is not base64, or one too big. Built
+# rather than passed through so a client can render the thumbnail with no
+# decoding, no second request and nothing of ours to get wrong.
+proc thumb_data_uri {mime b64} {
+    if {![is_thumb_mime $mime]} { return "" }
+    set clean [string map {" " "" "\n" "" "\r" "" "\t" ""} $b64]
+    if {![regexp {^[A-Za-z0-9+/]+={0,2}$} $clean]} { return "" }
+    # Four base64 characters are three bytes; checked before decoding so an
+    # enormous one is refused rather than decoded to find out.
+    if {[string length $clean] / 4 * 3 > [thumb_max_bytes]} { return "" }
+    return "data:[string tolower $mime];base64,$clean"
+}
+
+# The inverse: {mime base64} out of a `data:` URI, or {} if it is not one we
+# made. What goes back on the wire as XEP-0231, so it is checked as strictly
+# on the way out as on the way in.
+proc thumb_data_parts {uri} {
+    if {![regexp {^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$} $uri -> mime b64]} {
+        return {}
+    }
+    if {![is_thumb_mime $mime]} { return {} }
+    return [list $mime $b64]
+}
+
+# A URL as a log line may show it: an aesgcm:// URL's fragment, the file's
+# key and iv, becomes `#<redacted>` (log_redact, jlog.tcl, which also
+# serves the errors and reasons logged here); any other URL is shown as it is.
+proc log_url {url} {
+    return [log_redact $url]
+}
+
+# XEP-0454 aesgcm:// URL helpers. The fragment is hex(iv) || hex(key): the
+# key is always the last 32 bytes (64 hex chars); the iv is whatever precedes
+# it (12 bytes is what we and modern clients emit, but 16 is accepted on the
+# way in).
+proc is_aesgcm_url {url} {
+    return [string match -nocase "aesgcm://*" $url]
+}
+
+# Whether an attachment url off the wire is one we will fetch. A bare path, a
+# UNC share, file:// and data: are not.
+proc is_remote_attachment_url {url} {
+    foreach scheme {http:// https:// aesgcm://} {
+        if {[string match -nocase "$scheme*" $url]} { return 1 }
+    }
+    return 0
+}
+
+# A url that names a cached copy by hash: a remote one, or a direct
+# transfer's `p2p:` one (jinglefile.tcl), which is only ever on disk.
+proc is_cached_attachment_url {url} {
+    return [expr {[is_remote_attachment_url $url] || [is_p2p_url $url]}]
+}
+
+# Build an aesgcm:// URL from the https:// GET URL plus raw iv/key bytes.
+proc aesgcm_url {httpsUrl iv key} {
+    regsub {^[a-zA-Z][a-zA-Z0-9+.-]*://} $httpsUrl {aesgcm://} out
+    return "$out#[binary encode hex $iv][binary encode hex $key]"
+}
+
+# Parse an aesgcm:// URL into {httpsUrl iv key} (raw bytes), or "" if it isn't
+# one or the fragment is malformed: the fragment is hex, the key its last 64
+# digits (32 bytes), the iv the 24 (12 bytes, XEP-0454) or 32 (16 bytes,
+# older senders) before them, and anything else -- another length, a digit
+# that is not hex -- is not an aesgcm url. The url is a peer's: the check is
+# here so no caller decodes it first.
+proc aesgcm_parse {url} {
+    if {![is_aesgcm_url $url]} { return "" }
+    set hash [string first "#" $url]
+    if {$hash < 0} { return "" }
+    set base [string range $url 0 [expr {$hash - 1}]]
+    set frag [string range $url [expr {$hash + 1}] end]
+    if {[string length $frag] ni {88 96} || ![regexp {^[0-9a-fA-F]+$} $frag]} {
+        return ""
+    }
+    regsub -nocase {^aesgcm://} $base {https://} httpsUrl
+    set split [expr {[string length $frag] - 64}]
+    set ivHex  [string range $frag 0 [expr {$split - 1}]]
+    set keyHex [string range $frag $split end]
+    return [list $httpsUrl [binary decode hex $ivHex] [binary decode hex $keyHex]]
+}
+
+# XEP-0448: the <encrypted xmlns='urn:xmpp:esfs:0'/> source of a XEP-0447
+# share, as the aesgcm:// URL the rest of this module already fetches and
+# decrypts. It is the same cipher -- AES-256-GCM, the tag after the
+# ciphertext, a 12-byte iv (16 accepted) -- under a different envelope: the
+# key and iv are base64 children here and a hex fragment there, so the one
+# conversion is all that separates them. "" when the cipher is another, the
+# key or iv has the wrong size, or no http(s) source is named.
+proc esfs_url {encNode} {
+    if {[xsearch $encNode -get @cipher] ne "urn:xmpp:ciphers:aes-256-gcm-nopadding:0"} {
+        return ""
+    }
+    if {[catch {
+        set key [binary decode base64 -strict [string trim [xsearch $encNode key -get body]]]
+        set iv  [binary decode base64 -strict [string trim [xsearch $encNode iv -get body]]]
+    }]} {
+        return ""
+    }
+    if {[string length $key] != 32 || [string length $iv] ni {12 16}} { return "" }
+    # https only: the aesgcm:// form is fetched as https://, so an http
+    # source would become a TLS fetch against a plain port that never works.
+    foreach target [xsearch $encNode sources url-data -gather @target] {
+        if {[string match -nocase "https://*" $target]} {
+            return [aesgcm_url $target $iv $key]
+        }
+    }
+    return ""
+}
+
+# XEP-0300 sha-256 of a file, base64 as the <hash/> element carries it. The
+# digest is ::tacky::omemo::sha256 (omemo.tcl, over tackycrypto); a build without the
+# extension has none, and the caller treats that as "no hash", which
+# XEP-0447 allows.
+proc sha256_file_b64 {path} {
+    return [binary encode base64 [hash_file_digest sha-256 $path]]
+}
+
+# The raw digest of the file at $path under $algo, read in pieces where the
+# extension can (tackycrypto::digest_file), so a large file is never held in
+# memory whole; read whole otherwise.
+proc hash_file_digest {algo path} {
+    if {[llength [info commands ::tackycrypto::digest_file]]} {
+        if {$algo ni [hash_algos]} { error "unsupported hash function $algo" }
+        return [::tackycrypto::digest_file $algo $path]
+    }
+    return [hash_digest $algo [read_file $path]]
+}
+
+# --- XEP-0300 hashes -------------------------------------------------------
+#
+# The functions this build computes, by their text names: the MUST and
+# SHOULD ones of XEP-0300 §4 that libcrypto has (tackycrypto::digest), sha-256
+# first, the one every peer speaks and the one we send. BLAKE2b, the other
+# MUST, is not in LibreSSL. A peer's hash in any other function is one we
+# cannot check, never one we trust.
+proc hash_algos {} {
+    if {[llength [info commands ::tackycrypto::digest]]} {
+        return {sha-256 sha-512 sha3-256 sha3-512}
+    }
+    return {sha-256}
+}
+
+# The raw digest of $bytes under $algo; an error for a function not in
+# hash_algos.
+proc hash_digest {algo bytes} {
+    if {$algo ni [hash_algos]} { error "unsupported hash function $algo" }
+    if {[llength [info commands ::tackycrypto::digest]]} {
+        return [::tackycrypto::digest $algo $bytes]
+    }
+    return [::tacky::omemo::sha256 $bytes]
+}
+
+# The {algo base64} pairs of the XEP-0300 <hash/> children of $node, as a
+# peer wrote them (checked by hash_check, never trusted). Empty values and
+# repeats of one function are dropped; the first of a function stands.
+proc hash_nodes {node} {
+    set out {}
+    set seen {}
+    foreach h [xsearch $node hash -ns urn:xmpp:hashes:2] {
+        set algo [string tolower [xsearch $h -get @algo]]
+        set value [string trim [xsearch $h -get body]]
+        if {$algo eq "" || $value eq "" || $algo in $seen} continue
+        lappend seen $algo
+        lappend out [list $algo $value]
+    }
+    return $out
+}
+
+# Check bytes against a peer's {algo base64} pairs: `ok` when every pair in
+# a function we compute matches (at least one did), `mismatch` when one does
+# not (a value that is not base64 is a mismatch), `unknown` when there was
+# nothing we can compute.
+proc hash_check {hashes bytes} {
+    return [HashCheckWith $hashes [list hash_digest] $bytes]
+}
+
+# hash_check over the file at $path, hashed in pieces (hash_file_digest).
+proc hash_file_check {hashes path} {
+    return [HashCheckWith $hashes [list hash_file_digest] $path]
+}
+
+proc HashCheckWith {hashes digest subject} {
+    set checked 0
+    foreach pair $hashes {
+        lassign $pair algo value
+        if {$algo ni [hash_algos]} continue
+        if {[catch {binary decode base64 -strict $value} want]} { return mismatch }
+        if {[{*}$digest $algo $subject] ne $want} { return mismatch }
+        incr checked
+    }
+    return [expr {$checked ? "ok" : "unknown"}]
+}
+
+# The host of an http(s)/aesgcm URL, lower-cased, without userinfo or port;
+# "" for anything else.
+proc attachment_url_host {url} {
+    if {![regexp -nocase {^(?:https?|aesgcm)://([^/?#]*)} $url -> auth]} { return "" }
+    set host [lindex [split $auth @] end]
+    if {[string match {\[*} $host]} {
+        # A bracketed IPv6 literal, its port after the bracket.
+        set host [string range $host 0 [string first "\]" $host]]
+    } else {
+        set host [lindex [split $host :] 0]
+    }
+    return [string tolower $host]
+}
+
+# Whether $host is $domain or a subdomain of it, on a label boundary.
+proc host_within {host domain} {
+    set host [string tolower [string trimright $host .]]
+    set domain [string tolower [string trimright $domain .]]
+    if {$host eq "" || $domain eq ""} { return 0 }
+    if {$host eq $domain} { return 1 }
+    set suffix .$domain
+    set n [string length $suffix]
+    return [expr {[string length $host] > $n
+        && [string range $host end-[expr {$n - 1}] end] eq $suffix}]
+}
+
+# Filename component of a URL, with query/fragment stripped.
+proc attachment_basename {url} {
+    set bare [lindex [split $url "?#"] 0]
+    return [file tail $bare]
+}
+
+# The sender's filename, safe to show: controls and bidi overrides are stripped,
+# since in a label they hide the real extension. The url keeps the wire bytes.
+proc attachment_display_name {url} {
+    regsub -all {[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]} \
+        [attachment_basename $url] "" name
+    return $name
+}
+
+# image (renderable inline) vs file (chip with open/save).
+proc attachment_kind {nameOrUrl} {
+    set ext [string tolower [file extension [attachment_basename $nameOrUrl]]]
+    if {$ext in {.png .jpg .jpeg .gif .webp .bmp}} { return image }
+    return file
+}
+
+proc attachment_mime {name} {
+    switch -- [string tolower [file extension $name]] {
+        .png        { return image/png }
+        .jpg - .jpeg { return image/jpeg }
+        .gif        { return image/gif }
+        .webp       { return image/webp }
+        .bmp        { return image/bmp }
+        .pdf        { return application/pdf }
+        .txt        { return text/plain }
+        .mp4        { return video/mp4 }
+        .webm       { return video/webm }
+        .mp3        { return audio/mpeg }
+        .ogg - .oga { return audio/ogg }
+        .opus       { return audio/ogg }
+        .m4a        { return audio/mp4 }
+        .aac        { return audio/aac }
+        .wav        { return audio/wav }
+
+        default     { return application/octet-stream }
+    }
+}

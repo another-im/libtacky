@@ -5,14 +5,14 @@ places, and this module reads all three the way they route:
 
   lib/wire/tackywire.tcl           `::tacky::wire::dispatch`: every frame becomes
                                    `taco_call ::taco <module> <method> -k v ...`
-  lib/taco/taco.tcl                taco_type: a `component X -public X` is a
+  lib/xmpp/client/client.tcl                taco_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
                                    `method conn` fans five verbs out over the
                                    accounts and routes the rest; every
                                    other module goes through `delegate method
                                    *` to `_routeToClient`, i.e. to
                                    `[taco client -acc] <module> <method>`
-  lib/taco/modules/client.tcl      taco_client: its `mods` list (each a
+  lib/xmpp/client/modules/client.tcl      taco_client: its `mods` list (each a
                                    taco_<mod> component) plus conn, iq and bus
 
 A method is reachable over the wire when its name starts with a lower-case
@@ -22,7 +22,7 @@ positional parameter would receive "-acc". `delegate method {m x} to c as y`
 adds `x` to module `m`.
 
 The reply kind is read off the body: a `tackymethod` answers -command itself
-(taco.tcl's macro), a plain method that reads its caller's -command or
+(lib/xmpp/client/client.tcl's macro), a plain method that reads its caller's -command or
 -onerror (`dict get $args -command`, `$opts(-command)`, ...) answers it by
 hand, and one that only forwards `{*}$args` answers the way its target does.
 A `-command [mymethod ...]` the body hands an iq of its own is not an answer:
@@ -170,8 +170,8 @@ class TclTree:
     def __init__(self, tacky_dir):
         self.root = tacky_dir
         self.types = {}
-        mod_dir = os.path.join(tacky_dir, 'lib', 'taco', 'modules')
-        files = [os.path.join(tacky_dir, 'lib', 'taco', 'taco.tcl')]
+        mod_dir = os.path.join(tacky_dir, 'lib', 'xmpp', 'client', 'modules')
+        files = [os.path.join(tacky_dir, 'lib', 'xmpp', 'client', 'client.tcl')]
         files += sorted(os.path.join(mod_dir, f) for f in os.listdir(mod_dir)
                         if f.endswith('.tcl'))
         self.sources = {}
@@ -188,7 +188,7 @@ class TclTree:
     def _route(self):
         """-> {wire module: [(scope, TclType)]} in routing order."""
         taco = self.types['taco_type']
-        taco_src = self.sources[os.path.join(self.root, 'lib', 'taco', 'taco.tcl')]
+        taco_src = self.sources[os.path.join(self.root, 'lib', 'xmpp', 'client', 'client.tcl')]
         installs = {}
         for m in INSTALL_RE.finditer(taco_src):
             installs[m.group(1)] = m.group(2)
@@ -255,7 +255,7 @@ class TclTree:
         # The taco's own fan-out verbs of `conn` (no -acc) answer nothing
         # (they return a count, which no -command ever hears); with -acc they
         # reach the connection's own method of the same name.
-        taco_src = self.sources[os.path.join(self.root, 'lib', 'taco', 'taco.tcl')]
+        taco_src = self.sources[os.path.join(self.root, 'lib', 'xmpp', 'client', 'client.tcl')]
         m = re.search(r'method conn \{method args\} \{\s*if \{\$method ni \{([^}]*)\}',
                       taco_src)
         self.conn_fanout = m.group(1).split() if m else []
@@ -263,7 +263,7 @@ class TclTree:
             key = ('conn', verb)
             base = out.get(key, {'macro': 'method', 'args': [], 'forwards': [],
                                  'comment': '', 'text': '', 'owners': ['taco_type'],
-                                 'path': 'lib/taco/taco.tcl'})
+                                 'path': 'lib/xmpp/client/client.tcl'})
             out[key] = dict(base, answers=False, scope='both', fanout=True)
         # `_routeToClient`'s own detour: the host's answers to `file
         # <Transfer>` (`file transfer_progress|transfer_done`) carry no -acc and

@@ -1,15 +1,15 @@
-# A session (tacky::session, lib/taco/session over the tackycore
+# A session (tacky::xmpp::session, lib/xmpp/session over the tackycore
 # extension's tacky::stream) under tclsh9.0,
-# against the in-process transcript peer in tests/taco/fakepeer.tcl. Real
+# against the in-process transcript peer in tests/client/fakepeer.tcl. Real
 # SCRAM, real sockets on loopback, no network and nothing external. What the
 # old session extension's commands were tested for here until 2026-09-29, through the
 # commands conn calls now. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_session.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
-lappend auto_path [file join $root lib] [file join $root tests taco] \
+lappend auto_path [file join $root lib] [file join $root tests client] \
                   {*}[glob -nocomplain -type d [file join $root _build/ext *]]
-package require taco
-package require xmpp
+package require tacky::xmpp::client
+package require tacky::xmpp
 package require tacky::fakepeer
 # jwrite below: this file writes wire XML at the peer, not at the client.
 package require tacky::xmlpeer
@@ -55,15 +55,15 @@ proc msg {id body} {
 # -- a full session ----------------------------------------------------------
 
 fakepeer create ::peer
-set h [tacky::session::open -command on_event]
+set h [tacky::xmpp::session::open -command on_event]
 check "handle looks like tackysessionN" {[regexp {^tackysession\d+$} $h]}
-set st [tacky::session::status $h]
+set st [tacky::xmpp::session::status $h]
 check "status before connect" {![dict get $st connected] && ![dict get $st resumable]}
 
-check "connect before configure is the core's error" {[catch {tacky::session::connect $h}] && [lindex $::errorCode 3] eq "ERROR"}
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
+check "connect before configure is the core's error" {[catch {tacky::xmpp::session::connect $h}] && [lindex $::errorCode 3] eq "ERROR"}
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
     -username me -password secret -resource desk
-tacky::session::connect $h
+tacky::xmpp::session::connect $h
 set ready [wait_event $h ready]
 check "ready arrives" {$ready ne ""}
 check "ready carries the bound jid" {[dict get $ready jid] eq "me@example.test/desk"}
@@ -73,18 +73,18 @@ set states {}
 foreach e $::events { set ev [lindex $e 1]; if {[dict get $ev type] eq "state"} { lappend states [dict get $ev state] } }
 check "state events walk the whole machine" {$states eq {connecting authenticating binding connected}}
 if {$states ne {connecting authenticating binding connected}} { puts "   states seen: $states" }
-set st [tacky::session::status $h]
+set st [tacky::xmpp::session::status $h]
 check "status after ready" {[dict get $st connected] && [dict get $st ready] && [dict get $st sm_enabled] && [dict get $st state] eq "connected"}
 
 # Outbound: the peer sees the stanza; its <a/> frees it as an acked event.
-tacky::session::send $h [msg m1 hello]
+tacky::xmpp::session::send $h [msg m1 hello]
 set got [peer wait stanza]
 check "peer receives our message" {$got ne "" && [xsearch [lindex $got 1] -get @id] eq "m1"}
 check "and its body" {[xsearch [lindex $got 1] body -get body] eq "hello"}
 check "children inherit the client namespace on the wire" {[xsearch [lindex $got 1] body -get ns] eq "jabber:client"}
 set acked [wait_event $h acked]
 check "acked event names the stanza" {$acked ne "" && [xsearch [lindex [dict get $acked stanzas] 0] -get @id] eq "m1"}
-check "nothing left unacked" {[dict get [tacky::session::status $h] unacked] == 0}
+check "nothing left unacked" {[dict get [tacky::xmpp::session::status $h] unacked] == 0}
 
 # Inbound: the stanza arrives as a node dict tagged with its h. Raw XML here
 # on purpose: tail text and an entity are wire-level cases `j` cannot spell.
@@ -118,98 +118,98 @@ check "send refuses a kind XMPP does not have" {[catch {peer send stream} e] && 
 peer request-ack
 set a0 [peer wait ack]
 check "unhandled stanza is not acked" {$a0 ne "" && [lindex $a0 1] == 0}
-tacky::session::handled $h 1
+tacky::xmpp::session::handled $h 1
 peer request-ack
 set a1h [peer wait ack]
 check "handled alone still acks nothing" {$a1h ne "" && [lindex $a1h 1] == 0}
-tacky::session::durable $h
+tacky::xmpp::session::durable $h
 set a1 [peer wait ack]
 check "handled and durable acks one" {$a1 ne "" && [lindex $a1 1] == 1}
-tacky::session::handled $h 3
-tacky::session::durable $h
+tacky::xmpp::session::handled $h 3
+tacky::xmpp::session::durable $h
 set a3 [peer wait ack]
 check "the third handled and durable acks up to three" {$a3 ne "" && [lindex $a3 1] == 3}
-check "durable_h follows" {[dict get [tacky::session::status $h] durable_h] == 3}
+check "durable_h follows" {[dict get [tacky::xmpp::session::status $h] durable_h] == 3}
 
 # A namespaced attribute goes out the way it came in, whether keyed the expat
 # way (a {ns name} list) or the way modules write it through `j` (-xml:lang).
 set out [j message -to you@example.test -id m2 {j body -body Hallo}]
 dict set out attrs {http://www.w3.org/XML/1998/namespace lang} de
-tacky::session::send $h $out
+tacky::xmpp::session::send $h $out
 set got [peer wait stanza]
 check "outbound list-keyed xml:lang survives" {$got ne "" && [dict get [lindex $got 1] attrs {http://www.w3.org/XML/1998/namespace lang}] eq "de"}
-tacky::session::send $h [j message -to you@example.test -id m3 -xml:lang fr {j body -body Salut}]
+tacky::xmpp::session::send $h [j message -to you@example.test -id m3 -xml:lang fr {j body -body Salut}]
 set got [peer wait stanza]
 check "outbound -xml:lang survives" {$got ne "" && [dict get [lindex $got 1] attrs {http://www.w3.org/XML/1998/namespace lang}] eq "fr"}
 
 # Bad input is an error, not a crash.
-check "send refuses a node without a tag" {[catch {tacky::session::send $h {ns x}} e] && $e eq "node has no tag"}
-check "unknown handle is BAD_HANDLE" {[catch {tacky::session::status tackysession999}] && [lindex $::errorCode 3] eq "BAD_HANDLE"}
-check "configure refuses a bad port" {[catch {tacky::session::configure $h -domain d -port 70000}] && [lindex $::errorCode 3] eq "ARG"}
-check "configure refuses a bad backoff" {[catch {tacky::session::configure $h -domain d -backoff {1 x}}]}
-check "handled refuses a negative h" {[catch {tacky::session::handled $h -1}] && [lindex $::errorCode 3] eq "ARG"}
-check "handled wants an integer" {[catch {tacky::session::handled $h x}] && [lindex $::errorCode 3] eq "ARG"}
-check "handled refuses h above 32 bits, in the core's words" {[catch {tacky::session::handled $h 4294967296} e] && [string match {*h (a count)*} $e]}
+check "send refuses a node without a tag" {[catch {tacky::xmpp::session::send $h {ns x}} e] && $e eq "node has no tag"}
+check "unknown handle is BAD_HANDLE" {[catch {tacky::xmpp::session::status tackysession999}] && [lindex $::errorCode 3] eq "BAD_HANDLE"}
+check "configure refuses a bad port" {[catch {tacky::xmpp::session::configure $h -domain d -port 70000}] && [lindex $::errorCode 3] eq "ARG"}
+check "configure refuses a bad backoff" {[catch {tacky::xmpp::session::configure $h -domain d -backoff {1 x}}]}
+check "handled refuses a negative h" {[catch {tacky::xmpp::session::handled $h -1}] && [lindex $::errorCode 3] eq "ARG"}
+check "handled wants an integer" {[catch {tacky::xmpp::session::handled $h x}] && [lindex $::errorCode 3] eq "ARG"}
+check "handled refuses h above 32 bits, in the core's words" {[catch {tacky::xmpp::session::handled $h 4294967296} e] && [string match {*h (a count)*} $e]}
 
 # Polite close: the peer sees our footer; one state event, then silence. An
 # ack the server sent before the close and the host had not drained yet is
 # kept ahead of it (the session keeps the credential and ack events through
 # a close), so m3's may or may not come first, by the race with its <a/>.
 reset_events
-tacky::session::close $h
+tacky::xmpp::session::close $h
 check "peer sees the close" {[peer wait closed] ne ""}
 after 300 {set ::tick 0}; vwait ::tick
 set others {}
 foreach e $::events { if {[dict get [lindex $e 1] type] ne "acked"} { lappend others $e } }
 check "close delivers exactly one disconnected state" {[llength $others] == 1 && [dict get [lindex $others 0 1] type] eq "state" && [dict get [lindex $others 0 1] state] eq "disconnected" && [lindex $::events end] eq [lindex $others 0]}
-set st [tacky::session::status $h]
+set st [tacky::xmpp::session::status $h]
 check "closed status" {![dict get $st connected] && ![dict get $st resumable] && [dict get $st state] eq "disconnected"}
-tacky::session::destroy $h
-check "destroyed handle is gone" {[catch {tacky::session::status $h}] && [lindex $::errorCode 3] eq "BAD_HANDLE"}
+tacky::xmpp::session::destroy $h
+check "destroyed handle is gone" {[catch {tacky::xmpp::session::status $h}] && [lindex $::errorCode 3] eq "BAD_HANDLE"}
 peer destroy
 
 # -- durable-gated acks -------------------------------------------------------
 
 fakepeer create ::peer
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret
-tacky::session::connect $h
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret
+tacky::xmpp::session::connect $h
 check "ready" {[wait_event $h ready] ne ""}
 peer send message -from you@example.test/p { j body -body a }
 check "stanza with h 1" {[dict get [wait_event $h stanza] h] == 1}
 peer request-ack
 check "not acked before handled" {[lindex [peer wait ack] 1] == 0}
-tacky::session::handled $h 1
+tacky::xmpp::session::handled $h 1
 # Handled is not durable: the host says when its store has the stanza
 # (LOCALSTORE.md §4), and only then does the count move.
 peer request-ack
 check "handled alone does not ack" {[lindex [peer wait ack] 1] == 0}
-tacky::session::durable $h
+tacky::xmpp::session::durable $h
 peer request-ack
 check "acked once the host says durable" {[lindex [peer wait ack] 1] == 1}
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 peer destroy
 
 # -- drop and resume with replay ---------------------------------------------
 
 fakepeer create ::peer -answer-r 0
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret -resource desk
-tacky::session::connect $h
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret -resource desk
+tacky::xmpp::session::connect $h
 wait_event $h ready
-foreach id {r1 r2 r3} { tacky::session::send $h [msg $id $id] }
+foreach id {r1 r2 r3} { tacky::xmpp::session::send $h [msg $id $id] }
 foreach id {r1 r2 r3} { check "peer got $id" {[xsearch [lindex [peer wait stanza] 1] -get @id] eq $id} }
-check "three unacked" {[dict get [tacky::session::status $h] unacked] == 3}
+check "three unacked" {[dict get [tacky::xmpp::session::status $h] unacked] == 3}
 peer drop 2
 set d [wait_event $h disconnected]
 check "drop without autoreconnect is final" {$d ne "" && [dict get $d reason] ne ""}
 check "then the state is disconnected" {[dict get [wait_event $h state] state] eq "disconnected"}
-set st [tacky::session::status $h]
+set st [tacky::xmpp::session::status $h]
 check "resumable with the queue intact" {[dict get $st resumable] && [dict get $st unacked] == 3 && ![dict get $st connected]}
 check "last_error is kept" {[dict get $st last_error] ne ""}
-tacky::session::send $h [msg r4 r4]
-check "a send while disconnected waits" {[dict get [tacky::session::status $h] pending] == 1}
-tacky::session::connect $h
+tacky::xmpp::session::send $h [msg r4 r4]
+check "a send while disconnected waits" {[dict get [tacky::xmpp::session::status $h] pending] == 1}
+tacky::xmpp::session::connect $h
 set acked [wait_event $h acked]
 check "resume acks r1" {$acked ne "" && [llength [dict get $acked stanzas]] == 1 && [xsearch [lindex [dict get $acked stanzas] 0] -get @id] eq "r1"}
 set ready [wait_event $h ready]
@@ -218,70 +218,70 @@ check "resumed ready repeats the bound jid" {[dict get $ready jid] eq "me@exampl
 check "r2 replayed" {[xsearch [lindex [peer wait stanza] 1] -get @id] eq "r2"}
 check "r3 replayed" {[xsearch [lindex [peer wait stanza] 1] -get @id] eq "r3"}
 check "then the pending r4" {[xsearch [lindex [peer wait stanza] 1] -get @id] eq "r4"}
-check "ready clears last_error" {[dict get [tacky::session::status $h] last_error] eq ""}
+check "ready clears last_error" {[dict get [tacky::xmpp::session::status $h] last_error] eq ""}
 peer ack 4
 set acked [wait_event $h acked]
 check "explicit ack settles all three" {$acked ne "" && [llength [dict get $acked stanzas]] == 3}
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 peer destroy
 
 # -- autoreconnect: the runner waits, backs off and resumes by itself --------
 
 fakepeer create ::peer
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret \
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret \
     -autoreconnect 1 -backoff {100 200}
-tacky::session::connect $h
+tacky::xmpp::session::connect $h
 wait_event $h ready
 peer drop
 set e [wait_event $h conn_error]
 check "a retried failure is a conn_error" {$e ne "" && [dict get $e reason] ne ""}
 check "followed by waiting" {[dict get [wait_event $h state] state] eq "waiting"}
-check "attempt counts" {[dict get [tacky::session::status $h] attempt] == 1}
+check "attempt counts" {[dict get [tacky::xmpp::session::status $h] attempt] == 1}
 set ready [wait_event $h ready]
 check "and it resumes on its own" {$ready ne "" && [dict get $ready resumed] == 1}
-check "attempt resets" {[dict get [tacky::session::status $h] attempt] == 0}
+check "attempt resets" {[dict get [tacky::xmpp::session::status $h] attempt] == 0}
 # close while waiting cancels the schedule
 peer drop
 wait_event $h conn_error
 check "waiting again" {[dict get [wait_event $h state] state] eq "waiting"}
 peer forget
-tacky::session::close $h
+tacky::xmpp::session::close $h
 check "peer saw nothing reconnect" {[peer wait connected 600] eq ""}
-check "closed while waiting is disconnected" {[dict get [tacky::session::status $h] state] eq "disconnected"}
-tacky::session::destroy $h
+check "closed while waiting is disconnected" {[dict get [tacky::xmpp::session::status $h] state] eq "disconnected"}
+tacky::xmpp::session::destroy $h
 peer destroy
 
 # -- failures ------------------------------------------------------------------
 
 fakepeer create ::peer
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password wrong -autoreconnect 1
-tacky::session::connect $h
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password wrong -autoreconnect 1
+tacky::xmpp::session::connect $h
 set d [wait_event $h auth_error]
 check "wrong password is an auth_error even with autoreconnect" {$d ne "" && [string match *not-authorized* [dict get $d reason]]}
 peer forget
 check "and is not retried" {[dict get [wait_event $h state] state] eq "disconnected" && [peer wait connected 400] eq ""}
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 peer destroy
 
-set h [tacky::session::open -command on_event]
+set h [tacky::xmpp::session::open -command on_event]
 set l [socket -server {} -myaddr 127.0.0.1 0]; set deadport [lindex [fconfigure $l -sockname] 2]; close $l
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port $deadport -username me -password x
-tacky::session::connect $h
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port $deadport -username me -password x
+tacky::xmpp::session::connect $h
 set d [wait_event $h disconnected]
 check "refused connection is a disconnect" {$d ne "" && [dict get $d reason] ne ""}
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 
 # The connect watchdog: a listener that accepts and never speaks.
 set silent [socket -server {apply {{chan a p} { lappend ::held $chan }}} -myaddr 127.0.0.1 0]
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [lindex [fconfigure $silent -sockname] 2] \
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [lindex [fconfigure $silent -sockname] 2] \
     -username me -password x -connect-timeout 300
-tacky::session::connect $h
+tacky::xmpp::session::connect $h
 set d [wait_event $h disconnected 3000]
 check "the watchdog gives up on a silent peer" {$d ne "" && [string match *timed*out* [dict get $d reason]]}
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 close $silent
 
 # -- a stanza full of base64 survives the trip (an OMEMO bundle) -------------
@@ -340,10 +340,10 @@ proc bundle_dict {node} {
 }
 
 fakepeer create ::peer
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
     -username me -password secret
-tacky::session::connect $h
+tacky::xmpp::session::connect $h
 wait_event $h ready
 set A [tacky::ratchet store new]
 set B [tacky::ratchet store new]
@@ -373,21 +373,21 @@ foreach {label payload} [list compact [jwrite $bnodeLocal] pretty [jwrite -prett
     } err]}
 }
 tacky::ratchet store free $A; tacky::ratchet store free $B
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 peer destroy
 
 # -- bare mode (in-band registration's shape) ---------------------------------
 
 fakepeer create ::peer -features "<register xmlns='http://jabber.org/features/iq-register'/>"
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -mode bare
-tacky::session::connect $h
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -mode bare
+tacky::xmpp::session::connect $h
 set ready [wait_event $h ready]
 check "bare ready has no jid" {$ready ne "" && [dict get $ready jid] eq ""}
 set ev [wait_event $h stanza]
 check "features handed over" {$ev ne "" && [dict get [dict get $ev node] tag] eq "features"}
 check "with the register feature" {[xsearch [dict get $ev node] register -get node] ne ""}
-tacky::session::send $h [j iq -type get -id reg1 { j query -ns jabber:iq:register }]
+tacky::xmpp::session::send $h [j iq -type get -id reg1 { j query -ns jabber:iq:register }]
 set got [peer wait stanza]
 check "bare iq reaches the peer" {$got ne "" && [xsearch [lindex $got 1] -get @id] eq "reg1"}
 peer send iq -type result -id reg1 { j query -ns jabber:iq:register { j username } }
@@ -395,7 +395,7 @@ set ev [wait_event $h stanza]
 check "bare reply arrives" {$ev ne "" && [xsearch [dict get $ev node] -get @id] eq "reg1"}
 check "and carries the query" {[xsearch [dict get $ev node] query username -get node] ne ""}
 check "peer never authenticated" {[peer wait authenticated 200] eq ""}
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 peer destroy
 
 # -- suspend, resume, network change, XEP-0352 -------------------------------
@@ -405,51 +405,51 @@ peer destroy
 # and tell the server whether the user is looking.
 
 fakepeer create ::peer -answer-r 0 -post-features {<csi xmlns='urn:xmpp:csi:0'/>}
-set h [tacky::session::open -command on_event]
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
+set h [tacky::xmpp::session::open -command on_event]
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
     -username me -password secret -resource desk -autoreconnect 1 -backoff {100}
-tacky::session::connect $h
+tacky::xmpp::session::connect $h
 set ready [wait_event $h ready]
 check "ready lists the server's features" {$ready ne "" && "urn:xmpp:csi:0" in [dict get $ready features] && "urn:xmpp:sm:3" in [dict get $ready features]}
-check "status knows the server offers csi" {[dict get [tacky::session::status $h] csi]}
-tacky::session::active $h 0
+check "status knows the server offers csi" {[dict get [tacky::xmpp::session::status $h] csi]}
+tacky::xmpp::session::active $h 0
 set got [peer wait stanza]
 check "inactive reaches the wire" {$got ne "" && [dict get [lindex $got 1] tag] eq "inactive" && [dict get [lindex $got 1] ns] eq "urn:xmpp:csi:0"}
-tacky::session::send $h [msg s1 s1]
+tacky::xmpp::session::send $h [msg s1 s1]
 check "a stanza still goes out" {[xsearch [lindex [peer wait stanza] 1] -get @id] eq "s1"}
-check "one unacked: the nonza was not counted" {[dict get [tacky::session::status $h] unacked] == 1}
+check "one unacked: the nonza was not counted" {[dict get [tacky::xmpp::session::status $h] unacked] == 1}
 reset_events
-check "suspend says it did" {[tacky::session::suspend $h]}
+check "suspend says it did" {[tacky::xmpp::session::suspend $h]}
 check "peer sees the socket go" {[peer wait closed] ne ""}
 check "suspended state arrives" {[dict get [wait_event $h state] state] eq "suspended"}
-set st [tacky::session::status $h]
+set st [tacky::xmpp::session::status $h]
 check "suspended keeps the session and the queue" {[dict get $st resumable] && [dict get $st unacked] == 1 && ![dict get $st connected] && [dict get $st state] eq "suspended"}
-check "a second suspend has nothing to do" {![tacky::session::suspend $h]}
-check "network_changed while suspended does nothing" {![tacky::session::network_changed $h]}
+check "a second suspend has nothing to do" {![tacky::xmpp::session::suspend $h]}
+check "network_changed while suspended does nothing" {![tacky::xmpp::session::network_changed $h]}
 check "no reconnect while suspended" {[peer wait connected 400] eq ""}
-tacky::session::connect $h
+tacky::xmpp::session::connect $h
 set ready [wait_event $h ready]
 check "connect after suspend resumes" {$ready ne "" && [dict get $ready resumed] == 1}
 check "the resumed stream is told inactive again" {[dict get [lindex [peer wait stanza] 1] tag] eq "inactive"}
-tacky::session::active $h 1
+tacky::xmpp::session::active $h 1
 check "active reaches the wire" {[dict get [lindex [peer wait stanza] 1] tag] eq "active"}
 peer configure -answer-r 1
 peer forget
-check "network_changed probes a live stream" {[tacky::session::network_changed $h]}
+check "network_changed probes a live stream" {[tacky::xmpp::session::network_changed $h]}
 check "the probe is an <r/>" {[peer wait ack-requested] ne ""}
 after 300 {set ::tick 0}; vwait ::tick
-check "an answered probe changes nothing" {[dict get [tacky::session::status $h] state] eq "connected"}
-tacky::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
+check "an answered probe changes nothing" {[dict get [tacky::xmpp::session::status $h] state] eq "connected"}
+tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 \
     -username me -password secret -resource desk -autoreconnect 1 -backoff {30000}
 peer drop
 check "a drop is retried" {[dict get [wait_event $h state] state] eq "waiting"}
-check "network_changed while waiting says it did" {[tacky::session::network_changed $h]}
+check "network_changed while waiting says it did" {[tacky::xmpp::session::network_changed $h]}
 set ready [wait_event $h ready]
 check "and the wait is cut short by a resume" {$ready ne "" && [dict get $ready resumed] == 1}
-check "active refuses a non-boolean" {[catch {tacky::session::active $h maybe}]}
-tacky::session::close $h
+check "active refuses a non-boolean" {[catch {tacky::xmpp::session::active $h maybe}]}
+tacky::xmpp::session::close $h
 peer wait closed
-tacky::session::destroy $h
+tacky::xmpp::session::destroy $h
 peer destroy
 
 # -- interpreter teardown closes live handles -------------------------------
@@ -457,10 +457,10 @@ peer destroy
 fakepeer create ::peer
 set child [interp create]
 $child eval [list lappend auto_path {*}$::auto_path]
-$child eval {package require taco}
-set ch [$child eval {tacky::session::open -command {apply {{h ev} {}}}}]
-$child eval [list tacky::session::configure $ch -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret]
-$child eval [list tacky::session::connect $ch]
+$child eval {package require tacky::xmpp::client}
+set ch [$child eval {tacky::xmpp::session::open -command {apply {{h ev} {}}}}]
+$child eval [list tacky::xmpp::session::configure $ch -domain example.test -host 127.0.0.1 -port [peer port] -allow-plain 1 -username me -password secret]
+$child eval [list tacky::xmpp::session::connect $ch]
 check "child interp connected" {[peer wait authenticated] ne ""}
 interp delete $child
 check "deleting the interp drops the connection" {[peer wait closed] ne ""}

@@ -36,8 +36,8 @@ To use them:
     lappend auto_path {*}[glob -type d _build/ext/*]
     package require sqlite3; package require tackyomemo      ;# tclsh9.0
 
-`tests/run.tcl` does exactly that for the `tests/taco/` and
-`tests/taco_integration/` suites, and `deps.mk`'s `test-tackykeyring` /
+`tests/run.tcl` does exactly that for the `tests/client/` and
+`tests/integration/` suites, and `deps.mk`'s `test-tackykeyring` /
 `test-tackycore` run the `tests/tcl/*.tcl` ones; each extension's own suite
 is under its `tests/` (`make test-<name>`). Their fault halves
 (`test_<name>_faults.tcl`) run under `tests/c/fault_shim.c`

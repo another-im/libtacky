@@ -1,0 +1,484 @@
+# sm.tcl - XEP-0198 stream management for a session.
+#
+# The counts both ways, the queue of stanzas sent and not yet acknowledged
+# (each with the op id the host's `send` was given, for the `acked` event),
+# the acks the host releases, resumption and the replay after it, and the
+# checks on what the server says it handled.
+#
+# Inbound, the ack is the host's to release (LOCALSTORE.md §4): a stanza
+# reported `handled` is not acknowledged until the host says everything it
+# handled is on disk (`durable`), and only then does an <a/> carry it. The
+# count the host sees is one count across every session of the account: the
+# stream's own h starts over on each fresh bind, and a host still working
+# through the old stream's stanzas when the new one is up would otherwise
+# report old numbers against the new count. `base_h` is the host's count at
+# the start of the current session; the stream's h is the host's minus it,
+# and a resume keeps it. An <r/> answered short of what was received leaves
+# an <a/> owed, sent as soon as the durable count moves.
+#
+# Outbound, a stanza is asked about by one <r/> R_DELAY after the first
+# stanza not yet asked about, or at once on the R_BATCH-th, so a burst is
+# one request and not one per stanza; a probe asks about everything before
+# it too, and a replay is asked about at once. At most MAX_UNACKED stanzas
+# are out unacknowledged; the rest waits in the pending queue and goes as
+# the server's acks free room.
+#
+# A resume id is given up only when the server refuses it (<failed/>), when
+# the host closes, when the resume deadline passes, or when the server's
+# count cannot be true: an h above everything the session ever sent (resends
+# included) on <resumed/> or <failed/> is the stream error XEP-0198 §4 names,
+# confirms nothing, and the next dial binds afresh and replays the whole
+# queue. On a live stream's <a/> the same error ends the connection and the
+# id is kept, as the Rust session kept it.
+#
+# The dict, Get $S sm:
+#   across connections: id, durable_h, handled_h, base_h, delivered_h,
+#     unacked {{seq node op} ..}, sent_h (every stanza sent on this
+#     session, on every stream of it, resends included: the bound on any h
+#     the server reports)
+#   per connection: enabled, received, outbound, newid, max, r_pending,
+#     ack_owed, last_acked, unrequested {t0 n} or "", resume (the id this
+#     dial offers), resume_sent, resume_refused, failed_h
+
+namespace eval ::tacky::xmpp::session::sm {
+    namespace path ::tacky::xmpp::session
+    variable NS urn:xmpp:sm:3
+    variable NS_STREAM http://etherx.jabber.org/streams
+    variable NS_STREAMS urn:ietf:params:xml:ns:xmpp-streams
+    # How many stanzas may be out unacknowledged: a half-open connection
+    # never acks, and without a bound the queue grows until the process does.
+    variable MAX_UNACKED 5000
+    # The <r/> behind a send waits this long for more sends to cover.
+    variable R_DELAY 100
+    # ... or goes at once on this many sends without one.
+    variable R_BATCH 50
+}
+
+proc ::tacky::xmpp::session::sm::Init {S} {
+    variable MAX_UNACKED
+    Set $S sm [dict create id "" durable_h 0 handled_h 0 base_h 0 delivered_h 0 \
+        unacked {} sent_h 0 max_unacked $MAX_UNACKED \
+        enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
+        last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h ""]
+}
+
+# 32-bit arithmetic: whether `a` is at or ahead of `b`, and by how much.
+proc ::tacky::xmpp::session::sm::Ahead {a b} {
+    return [expr {($a - $b) & 0xFFFFFFFF}]
+}
+
+proc ::tacky::xmpp::session::sm::G {S k} { return [dict get $::tacky::xmpp::session::State($S) sm $k] }
+proc ::tacky::xmpp::session::sm::P {S k v} { dict set ::tacky::xmpp::session::State($S) sm $k $v }
+
+# The per-connection books, empty: at every dial and every abandon.
+proc ::tacky::xmpp::session::sm::Reset {S} {
+    foreach {k v} {enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0
+                   last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0
+                   failed_h ""} {
+        P $S $k $v
+    }
+}
+
+# The connection is open: a client holding an id offers it, with the count
+# the host has made durable.
+proc ::tacky::xmpp::session::sm::Connected {S} {
+    set id [G $S id]
+    if {[Get $S mode] eq "client" && $id ne ""} {
+        set h [SessionDurable $S]
+        P $S resume [dict create id $id h $h]
+        P $S received $h
+        # The id is a credential: its length says one is held, nothing more.
+        session::Log $S verbose "resuming session (id of [string length $id] chars) with inbound h=$h"
+    } else {
+        session::Log $S verbose "fresh session: no resume id"
+    }
+}
+
+proc ::tacky::xmpp::session::sm::Resumable {S} { return [expr {[G $S id] ne ""}] }
+proc ::tacky::xmpp::session::sm::Enabled {S} { return [G $S enabled] }
+proc ::tacky::xmpp::session::sm::Unacked {S} { return [llength [G $S unacked]] }
+proc ::tacky::xmpp::session::sm::ResumeSent {S} { return [G $S resume_sent] }
+proc ::tacky::xmpp::session::sm::ResumeRefused {S} { return [G $S resume_refused] }
+
+# Forget the resume id: the host closed, or the session cannot be resumed.
+proc ::tacky::xmpp::session::sm::Drop {S} { P $S id "" }
+
+# What the host has made durable, in the current session's count: what an
+# <a/> may carry. Nothing of this session yet while the host is still on
+# the old one's stanzas.
+proc ::tacky::xmpp::session::sm::SessionDurable {S} {
+    set d [Ahead [G $S durable_h] [G $S base_h]]
+    return [expr {$d < 0x80000000 ? $d : 0}]
+}
+
+proc ::tacky::xmpp::session::sm::Handled {S n} {
+    if {[Ahead $n [G $S handled_h]] < 0x80000000} { P $S handled_h $n }
+}
+
+# Everything handled is on disk: what the next <a/> may carry moves.
+proc ::tacky::xmpp::session::sm::Durable {S} {
+    set h [G $S handled_h]
+    set d [Ahead $h [G $S durable_h]]
+    if {$d != 0 && $d < 0x80000000} { P $S durable_h $h }
+}
+
+# An inbound stanza (message, presence, iq) on this stream.
+proc ::tacky::xmpp::session::sm::Count {S node} {
+    P $S received [expr {([G $S received] + 1) & 0xFFFFFFFF}]
+}
+
+# The h of the stanza being handed to the host, in the host's count.
+proc ::tacky::xmpp::session::sm::Delivered {S} {
+    set h [expr {([G $S base_h] + [G $S received]) & 0xFFFFFFFF}]
+    P $S delivered_h $h
+    return $h
+}
+
+# How many more stanzas the window takes now.
+proc ::tacky::xmpp::session::sm::Room {S} {
+    if {![G $S enabled]} { return 1000000000 }
+    return [expr {max(0, [G $S max_unacked] - [llength [G $S unacked]])}]
+}
+
+# A stanza of the host's went onto the stream: counted, kept for its ack,
+# and the <r/> behind it scheduled.
+proc ::tacky::xmpp::session::sm::Sent {S node op} {
+    set u [G $S unrequested]
+    if {$u eq ""} {
+        P $S unrequested [list [liveness::Now] 1]
+    } else {
+        P $S unrequested [list [lindex $u 0] [expr {[lindex $u 1] + 1}]]
+    }
+    if {![G $S enabled]} return
+    set seq [expr {([G $S outbound] + 1) & 0xFFFFFFFF}]
+    P $S outbound $seq
+    P $S sent_h [expr {([G $S sent_h] + 1) & 0xFFFFFFFF}]
+    # Appended in place: the queue may hold thousands, and a copy per send
+    # would make a burst quadratic.
+    upvar #0 ::tacky::xmpp::session::State($S) st
+    set sm [dict get $st sm]
+    dict set st sm {}
+    dict lappend sm unacked [list $seq $node $op]
+    dict set st sm $sm
+    unset sm
+    set n [llength [G $S unacked]]
+    if {$n > [G $S max_unacked]} {
+        session::End $S transport "SM queue full: $n unacknowledged stanzas"
+    }
+}
+
+# What the sign-in inlines (XEP-0388, XEP-0386): <resume/> when an id is
+# held and not refused, which counts as sent once this returns it (call it
+# only for what goes out), else <enable/> for the Bind 2 request.
+proc ::tacky::xmpp::session::sm::Request {S} {
+    set r [G $S resume]
+    if {$r ne "" && ![G $S resume_refused]} {
+        P $S resume_sent 1
+        return [Node resume [dict create h [dict get $r h] previd [dict get $r id]]]
+    }
+    return [Node enable [dict create resume true]]
+}
+
+proc ::tacky::xmpp::session::sm::Node {tag attrs} {
+    variable NS
+    return [dict create tag $tag ns $NS attrs $attrs body {} tail {} children {}]
+}
+
+# <r/> now, covering everything sent before it.
+proc ::tacky::xmpp::session::sm::AskNow {S} {
+    if {![G $S enabled]} { return 0 }
+    session::Send $S [Node r {}]
+    P $S unrequested ""
+    return 1
+}
+
+# A probe: <r/> on a ready stream under stream management, covering every
+# send before it. 0 when there is nothing to probe with.
+proc ::tacky::xmpp::session::sm::Probe {S} {
+    if {![Get $S ready] || ![G $S enabled]} { return 0 }
+    return [AskNow $S]
+}
+
+# The <r/> behind the sends, when its window is up or the batch is full.
+proc ::tacky::xmpp::session::sm::Due {S now} {
+    variable R_DELAY
+    variable R_BATCH
+    set u [G $S unrequested]
+    if {$u eq "" || ![G $S enabled]} return
+    lassign $u t0 n
+    if {$n >= $R_BATCH || $now - $t0 >= $R_DELAY} {
+        AskNow $S
+        liveness::AckAsked $S $now
+    }
+}
+
+# When the <r/> behind the sends is due, or "".
+proc ::tacky::xmpp::session::sm::Deadline {S} {
+    variable R_DELAY
+    set u [G $S unrequested]
+    if {$u eq "" || ![G $S enabled]} { return "" }
+    return [expr {[lindex $u 0] + $R_DELAY}]
+}
+
+# Send the <a/> owed for what the host has released: one the server asked
+# for, or one answered short before and now able to say more.
+proc ::tacky::xmpp::session::sm::Release {S} {
+    variable NS
+    if {![G $S enabled] || ![Get $S opened]} return
+    set dh [SessionDurable $S]
+    set moved [expr {[G $S last_acked] ne $dh}]
+    if {[G $S r_pending] || ([G $S ack_owed] && $moved)} {
+        session::Send $S [Node a [dict create h $dh]]
+        P $S last_acked $dh
+        P $S r_pending 0
+        P $S ack_owed [expr {$dh != [G $S received]}]
+    }
+}
+
+# RFC 6120 path: after the post-authentication features (an id held) or
+# after the bind. <resume/>, else <enable/>, else Ready without stream
+# management.
+proc ::tacky::xmpp::session::sm::Begin {S} {
+    if {[Get $S mode] ne "client" || ![Offered $S]} {
+        session::Ready $S 0
+        return
+    }
+    stream::Phase $S sm
+    set r [G $S resume]
+    if {$r ne "" && ![G $S resume_refused]} {
+        P $S resume_sent 1
+        session::Send $S [Node resume [dict create h [dict get $r h] previd [dict get $r id]]]
+        return
+    }
+    session::Send $S [Node enable [dict create resume true]]
+}
+
+# Whether the stream's features offered XEP-0198.
+proc ::tacky::xmpp::session::sm::Offered {S} {
+    variable NS
+    if {[Get $S provisional]} { return [expr {$NS in [Get $S features]}] }
+    set f [Get $S features]
+    if {$f eq "" || [catch {dict get $f children} kids]} { return 0 }
+    foreach c $kids {
+        if {[dict get $c tag] eq "sm" && [dict get $c ns] eq $NS} { return 1 }
+    }
+    return 0
+}
+
+proc ::tacky::xmpp::session::sm::Attr {node name} {
+    if {[dict exists $node attrs $name]} { return [dict get $node attrs $name] }
+    return ""
+}
+
+proc ::tacky::xmpp::session::sm::U32 {v} {
+    if {[regexp {^[0-9]+$} $v] && $v <= 4294967295} { return [expr {$v + 0}] }
+    return ""
+}
+
+# An element in the XEP-0198 namespace, at any phase: 1 when it was ours.
+proc ::tacky::xmpp::session::sm::Handle {S node} {
+    variable NS
+    if {[dict get $node ns] ne $NS} { return 0 }
+    switch -- [dict get $node tag] {
+        enabled - resumed - failed {
+            if {[Get $S phase] ne "sm"} { return 1 }
+            set r [Setup $S $node]
+            if {![Get $S conn]} { return 1 }
+            switch -- $r {
+                enabled  { session::Ready $S 0 }
+                resumed  { session::Ready $S 1 }
+                refused  { session::Ready $S 0 }
+                failed   {
+                    # The window expired: not an error, the way into a fresh
+                    # bind. The server will not repeat its features, so the
+                    # bind goes on the ones it sent.
+                    stream::Phase $S bind
+                    bind::Begin $S [Get $S features]
+                }
+            }
+            return 1
+        }
+        r {
+            if {[Get $S phase] ne "ready"} { return 1 }
+            # Not answered here: what may go out is what the host has made
+            # durable (Release, from the settle after this element).
+            P $S r_pending 1
+            Release $S
+            return 1
+        }
+        a {
+            if {[Get $S phase] ne "ready"} { return 1 }
+            set raw [Attr $node h]
+            set h [U32 $raw]
+            if {$h eq ""} {
+                stream::Fail $S "the server's <a/> carries no count: h=\"$raw\""
+                return 1
+            }
+            if {[TooHigh $S $h]} {
+                session::End $S transport [CountError $S $h] undefined-condition
+                return 1
+            }
+            liveness::Acked $S
+            set acked [Pop $S $h]
+            if {[llength $acked]} { EmitAcked $S $acked }
+            session::Flush $S
+            return 1
+        }
+    }
+    return 0
+}
+
+# <enabled/>, <resumed/> or <failed/>, alone (Handle) or inside a SASL2
+# success (Inline): the stream's books follow, and what it was is returned:
+# enabled, resumed, failed (a resume refused: bind afresh), refused (the
+# enable refused: go on without), or "" when <resumed/> could not be taken
+# and the connection has ended on it.
+proc ::tacky::xmpp::session::sm::Setup {S node} {
+    switch -- [dict get $node tag] {
+        enabled {
+            P $S enabled 1
+            set resumable [expr {[Attr $node resume] in {true 1}}]
+            P $S newid [expr {$resumable ? [Attr $node id] : ""}]
+            P $S max [expr {$resumable ? [Attr $node max] : ""}]
+            return enabled
+        }
+        resumed {
+            set r [G $S resume]
+            set previd [Attr $node previd]
+            if {$r eq "" || $previd eq "" || $previd ne [dict get $r id]} {
+                P $S resume_refused 1
+                stream::Fail $S "the server resumed a session other than the one asked for"
+                return ""
+            }
+            set h [U32 [Attr $node h]]
+            if {$h eq ""} {
+                P $S resume_refused 1
+                stream::Fail $S "the server's <resumed/> carries no count"
+                return ""
+            }
+            P $S enabled 1
+            P $S outbound $h
+            P $S newid [dict get $r id]
+            return resumed
+        }
+        failed {
+            if {[G $S resume_sent] && ![G $S resume_refused]} {
+                P $S failed_h [U32 [Attr $node h]]
+                P $S resume_refused 1
+                P $S received 0
+                P $S id ""
+                return failed
+            }
+            P $S enabled 0
+            return refused
+        }
+    }
+    return ""
+}
+
+# The same elements arriving inline in a SASL2 <success/> (sasl.tcl calls
+# it, then Ready itself). Returns what Setup did.
+proc ::tacky::xmpp::session::sm::Inline {S node} {
+    return [Setup $S $node]
+}
+
+# Whether `h` acknowledges more than this session was ever sent.
+proc ::tacky::xmpp::session::sm::TooHigh {S h} {
+    set ahead [Ahead $h [G $S sent_h]]
+    return [expr {$ahead != 0 && $ahead < 0x80000000}]
+}
+
+# XEP-0198 §4: <undefined-condition/> with <handled-count-too-high/>, then
+# the connection ends with the reason this returns.
+proc ::tacky::xmpp::session::sm::CountError {S h} {
+    variable NS
+    variable NS_STREAM
+    variable NS_STREAMS
+    set sent [G $S sent_h]
+    # The error must reach the server before the socket goes, the footer
+    # behind it: the end that follows is polite.
+    Set $S polite_end 1
+    session::Send $S [dict create tag error ns $NS_STREAM attrs {} body {} tail {} children [list \
+        [dict create tag undefined-condition ns $NS_STREAMS attrs {} body {} tail {} children {}] \
+        [dict create tag handled-count-too-high ns $NS attrs [dict create h $h send-count $sent] \
+            body {} tail {} children {}]]]
+    return "stream error: undefined-condition: handled-count-too-high: the server reports $h handled, $sent were sent"
+}
+
+# Every stanza the server's h confirms, oldest first, off the queue, as
+# {node op} pairs.
+proc ::tacky::xmpp::session::sm::Pop {S h} {
+    set unacked [G $S unacked]
+    set i 0
+    set acked {}
+    foreach e $unacked {
+        if {[Ahead $h [lindex $e 0]] >= 0x80000000} break
+        lappend acked [lrange $e 1 2]
+        incr i
+    }
+    if {$i} { P $S unacked [lrange $unacked $i end] }
+    return $acked
+}
+
+proc ::tacky::xmpp::session::sm::EmitAcked {S acked} {
+    set nodes {}
+    set ops {}
+    foreach a $acked {
+        lappend nodes [lindex $a 0]
+        lappend ops [lindex $a 1]
+    }
+    session::Emit $S [dict create type acked stanzas $nodes ops $ops]
+}
+
+# At Ready: every h the server reports for the old stream goes through
+# here -- the one on <resumed/>, or the one a <failed/> carried before the
+# fresh bind. One past what was ever sent is refused (the error is raised
+# with the reason; the id is gone); else the stanzas it confirms come back.
+# A fresh session counts from zero both ways; the host's count does not.
+proc ::tacky::xmpp::session::sm::Settle {S resumed} {
+    set old [expr {$resumed ? [G $S outbound] : [G $S failed_h]}]
+    if {$old ne "" && [TooHigh $S $old]} {
+        P $S id ""
+        return -code error [CountError $S $old]
+    }
+    P $S id [expr {[G $S enabled] ? [G $S newid] : ""}]
+    if {!$resumed} {
+        P $S base_h [G $S delivered_h]
+        P $S sent_h 0
+        # A fresh session counts inbound from zero too, whatever the resume
+        # this dial offered said: a SASL2 <success/> may bind afresh without
+        # answering the <resume/> at all, which refuses it as surely as
+        # <failed/> does.
+        P $S received 0
+        if {[G $S resume] ne ""} { P $S resume_refused 1 }
+    }
+    if {$old eq ""} { return {} }
+    return [Pop $S $old]
+}
+
+# The queue to replay, taken off: {node op} pairs, oldest first.
+proc ::tacky::xmpp::session::sm::TakeUnacked {S} {
+    set out {}
+    foreach e [G $S unacked] { lappend out [lrange $e 1 2] }
+    P $S unacked {}
+    return $out
+}
+
+# The replay is asked about at once: it is what the server is to confirm
+# before anything else.
+proc ::tacky::xmpp::session::sm::AfterReplay {S} {
+    if {[G $S unrequested] ne "" && [G $S enabled]} {
+        AskNow $S
+        liveness::AckAsked $S [liveness::Now]
+    }
+}
+
+# The connection ended. Only a stream that settled the question keeps an
+# answer: one that reached Ready has its id already; one refused keeps
+# none; one that died between the socket and <resumed/> leaves the id as it
+# was, the server still holding that session.
+proc ::tacky::xmpp::session::sm::Ended {S ready} {
+    if {!$ready && [G $S resume_refused]} { P $S id "" }
+    P $S enabled 0
+    P $S unrequested ""
+}

@@ -85,7 +85,7 @@ APP_EXCLUDE  := tests dist
 # XML parser:
 # tacky-core's stream core parses and writes the stream, and the carried elements go
 # through tacky::xml (the tackyxml package of ext/tackycore);
-# tests/taco/xmlpeer.tcl, which plays the *server*, runs against the
+# tests/client/xmlpeer.tcl, which plays the *server*, runs against the
 # checkout with the system tdom.
 #
 # Transitive deps are not resolved automatically, so every tcllib module taco
@@ -112,7 +112,7 @@ include $(TACKY_DIR)/deps.mk
 # tackymedia::rtc, one file for webrtc and datachannel -- goes into an image
 # only when the build carries one of them (MEDIA_BACKEND): a build with none
 # has nothing of it. taco requires the adapter only when a native backend is
-# asked for (lib/taco/modules/media.tcl, its loaders), and the index
+# asked for (lib/xmpp/client/modules/media.tcl, its loaders), and the index
 # registers the file only when it is there.
 APP_EXCLUDE += $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),,media_native.tcl)
 
@@ -226,7 +226,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # compiled with no implementation linked in (-DTACKYMEDIA_NO_LINKED), which
 # needs nothing but libdl and opens libtackymedia_webrtc.so by path, beside
 # the executable where the packages put it (the webrtc backend's loader,
-# lib/taco/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c
+# lib/xmpp/client/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c
 # calls its Init. Its archive is libtackymedia_ext.a, not libtackymedia.a,
 # which is the C library's own name in the tacky-media stage. Any other
 # build compiles the shim with -DTACKY_WITHOUT_AV, as iOS's always were:

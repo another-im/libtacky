@@ -1,5 +1,5 @@
-# xmpp: the XMPP primitives the rest of the Tcl tree is written over, with
-# no client and no XML in them.
+# tacky::xmpp: the XMPP primitives the rest of the Tcl tree is written over,
+# with no client and no XML in them (the package `xmpp` until 2026-10-07).
 #
 #   jid.tcl     the `jid` command: JIDs (RFC 7622), parsed, validated and
 #               prepared for comparison
@@ -13,7 +13,7 @@
 # form.tcl then) sat among taco's client modules until the same date,
 # although they are pure protocol helpers with no client and no taco in
 # them; moved here so a component host can use them without taco.
-package provide xmpp 0.1
+package provide tacky::xmpp 0.1
 
 source [file join [file dirname [info script]] jid.tcl]
 source [file join [file dirname [info script]] node.tcl]

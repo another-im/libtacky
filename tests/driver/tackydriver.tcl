@@ -248,7 +248,7 @@ oo::class create tacky_type {
 
     constructor {args} {
         next
-        package require taco
+        package require tacky::xmpp::client
         set Taco [taco_type taco {*}$args]
     }
 

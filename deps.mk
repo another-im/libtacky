@@ -40,7 +40,7 @@
 TACKY_DIR     ?= .
 
 # MEDIA_BACKEND: the one native media backend this build carries, never two
-# (lib/taco/modules/media.tcl: one per build, no fallback between them):
+# (lib/xmpp/client/modules/media.tcl: one per build, no fallback between them):
 #
 #   webrtc   libwebrtc: tacky-media's libtackymedia_webrtc.so (its
 #            webrtc.mk: tacky_media.h over a pinned prebuilt libwebrtc) in
@@ -242,7 +242,7 @@ cargo-in       = --manifest-path $(1)/Cargo.toml $(CARGO_LOCKED)
 # core, the stream core whose `ffi` module (src/ffi/, the crate
 # another-xmpp-ffi until then) is the C ABI every host links, one Rust
 # library: libtacky_core.a and libtacky_core.so. The XMPP session was the
-# crate tacky-xmpp until 2026-10-07; it is Tcl's now (lib/taco/session).
+# crate tacky-xmpp until 2026-10-07; it is Tcl's now (lib/xmpp/session).
 TACKY_KEYRING_DIR := $(TACKY_DIR)/tacky-keyring
 TACKY_CORE_DIR    := $(TACKY_DIR)/tacky-core
 TACKY_CORE_CARGO     := $(call cargo-in,$(TACKY_CORE_DIR))
@@ -318,7 +318,7 @@ $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
 ## tls-test-server: the HTTPS peer of the tackytls and tacky::http suites (the
-##   latter is tests/taco/test_http_client.tcl, lib/http's)
+##   latter is tests/client/test_http_client.tcl, lib/http's)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.
@@ -669,7 +669,7 @@ $(EXT_DIR)/tackycrypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
 
 ## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/tackyomemo/
 ##   One command per function of the ratchet's C ABI (ext/tackyomemo/README.md);
-##   OMEMO above the ratchet is lib/taco/modules/omemo.tcl. The crate is linked
+##   OMEMO above the ratchet is lib/xmpp/client/modules/omemo.tcl. The crate is linked
 ##   in statically: no handle crosses to another extension, so the reason the
 ##   others share libtacky_core.so does not apply.
 tackyomemo: $(EXT_DIR)/tackyomemo/tackyomemo.so
@@ -701,7 +701,7 @@ another-tacky: rust sqlite3 tackykeyring tackycore tackycrypto tackyomemo
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" >> .tacky-load.tcl
 	@printf 'set bad 0\n' >> .tacky-load.tcl
-	@printf 'foreach p {xmpp taco tackywire} {\n' >> .tacky-load.tcl
+	@printf 'foreach p {tacky::xmpp tacky::xmpp::client tackywire} {\n' >> .tacky-load.tcl
 	@printf '  if {[catch {package require $$p} e]} { puts "FAIL $$p: $$e"; incr bad } \\\n' >> .tacky-load.tcl
 	@printf '  else { puts "ok   $$p" }\n}\n' >> .tacky-load.tcl
 	@printf 'exit $$bad\n' >> .tacky-load.tcl
@@ -787,7 +787,7 @@ test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 ##   Tcl socket server for `tls none` and the stream core's relay
 ##   ($(STREAM_RELAY)) for TLS and WebSocket; under the shim, a stream that cannot be
 ##   made and connect's codes no config produces). Then Tacky's
-##   (tests/tcl/test_session.tcl over tests/taco/fakepeer.tcl): a session as
+##   (tests/tcl/test_session.tcl over tests/client/fakepeer.tcl): a session as
 ##   connection.tcl drives it -- SCRAM, bind, SM, acks, drop and resume,
 ##   backoff, bare mode, suspend, CSI, interpreter teardown. No network.
 # tackycore-suite: $(call tackycore-suite,DIR) runs the binding's three
@@ -1097,7 +1097,7 @@ $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 ##   over the null-backend build loaded by path, the refusals, and paths
 ##   that are not an implementation), on the test camera (RTCMV_CAMERA=test),
 ##   and the Tk viewer's under xvfb-run where the viewer was built. The Tcl
-##   media suites under tests/taco (test-tacky) run against the same
+##   media suites under tests/client (test-tacky) run against the same
 ##   extension.
 XVFB_RUN := $(shell command -v xvfb-run 2>/dev/null)
 test-media: tacky-media tacky-media-testnull
@@ -1116,7 +1116,7 @@ test-media: tacky-media tacky-media-testnull
 ##   libtackymedia_webrtc.so on libwebrtc's dummy audio and synthetic
 ##   camera. Those programs are built in libtackymedia's CMake project, so
 ##   the goal builds libtackymedia too (libdatachannel checked out, against
-##   the tree's LibreSSL). The Tcl media suites under tests/taco (test-tacky)
+##   the tree's LibreSSL). The Tcl media suites under tests/client (test-tacky)
 ##   then run over the same library through the binding. Skips with a note
 ##   when WEBRTC_SO is not built (`make webrtc` fetches the pinned libwebrtc
 ##   and its clang: not something a test should start).
@@ -1189,10 +1189,10 @@ test-tclemnotify-native:
 ##   directory prints each failure's detail. The file suites transfer over
 ##   Tacky's own client (TRANSFER.md §8), lib/http over tackytls.
 # On a webrtc build the suites that need a native backend for real run over
-# WEBRTC_SO through the binding (tests/taco/helpers.tcl: TACKY_WEBRTC_LIB).
+# WEBRTC_SO through the binding (tests/client/helpers.tcl: TACKY_WEBRTC_LIB).
 TACO_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
 # The sign-in's suites run their TLS cases over the stream core's relay
-# (tests/taco/session_auth_rig.tcl): built first, named in STREAM_RELAY, and
+# (tests/client/session_auth_rig.tcl): built first, named in STREAM_RELAY, and
 # with REQUIRE=1 a suite that cannot find it fails rather than skipping them.
 test-tacky: another-tacky stream-relay
 	cd $(TACKY_DIR) && $(TACO_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
@@ -1293,7 +1293,7 @@ coverage-tcl: another-tacky
 	cd $(TACKY_DIR) && TACO_COVER=$(COV_DIR)/tcl $(TACO_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
 
 ## test-tacky-prosody / test-tacky-ejabberd: Tacky's integration suites against
-##   a real server (tests/taco_integration, backported from legacy-tacky
+##   a real server (tests/integration, backported from legacy-tacky
 ##   2026-09-18). Opt-in and never part of `test`: each starts the server in a
 ##   container (podman or docker; CONTAINER_ENGINE picks), needs no root, and
 ##   tears everything down after. XMPP_PORT puts the server's client port

@@ -30,7 +30,7 @@ means only "no `tackytls`": the browser's core has no sans-io TLS object
 under the same ABI. No JSON crosses into the binding: an element is the
 element view both ways. Until 2026-10-07 the extension also carried the
 Rust session's frame commands, over the same delivery; the Tcl session
-(`lib/taco/session/`) took their place.
+(`lib/xmpp/session/`) took their place.
 
 `make test-tackycore` runs the three suites under `tests/`, each followed
 by its fault suite under `tests/c/fault_shim.c` (what no input makes
@@ -56,7 +56,7 @@ plain script that takes the extension's directory:
 
 One handle is one connection of the stream core (`tacky_stream.h`): it
 resolves, connects, secures and turns bytes into elements and back; what an
-element means is the Tcl session's (`lib/taco/session/`). CONFIG is a dict
+element means is the Tcl session's (`lib/xmpp/session/`). CONFIG is a dict
 of `tacky_stream_config_t`'s fields: `domain`, `endpoint srv|tcp|websocket`
 (srv), `host`, `port`, `url`, `direct_tls`, `tls required|prefer|none`
 (required), `ca_pem`, `overrides` (a list of `{host H sha256 HEX

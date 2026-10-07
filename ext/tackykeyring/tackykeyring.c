@@ -156,7 +156,7 @@ CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * once therefore bind the same full JID, and the server drops one of them.
  *
  * That alone would be survivable, because taco already answers <conflict/> by
- * minting a fresh resource (taco/modules/client.tcl, OnResourceConflict). The
+ * minting a fresh resource (lib/xmpp/client/modules/client.tcl, OnResourceConflict). The
  * reason it is not survivable: reroll_resource persists the new resource into
  * the *shared* store, which is exactly where the rival reads it from, so the
  * two can never diverge -- they take turns knocking each other offline for as
@@ -170,7 +170,7 @@ CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * wrong. A pidfile needs all three, and a recovery path that guesses wrong
  * reintroduces precisely the failure being prevented.
  *
- * Held for the life of the taco instance rather than the process: taco.tcl
+ * Held for the life of the taco instance rather than the process: lib/xmpp/client/client.tcl
  * takes it in its constructor and drops it in its destructor, so a host that
  * tears one taco down and builds another on the same directory still works,
  * which the tests do. Two *live* taco instances on one profile are the same

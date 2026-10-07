@@ -26,7 +26,7 @@ tests/servers/with_prosody.sh \
     tclsh9.0 tests/run.tcl -integration test_omemo_peers.tcl
 ```
 
-Those two suites live in `tests/taco_integration/`; `with_ejabberd.sh` in
+Those two suites live in `tests/integration/`; `with_ejabberd.sh` in
 place of `with_prosody.sh` runs them against ejabberd. `make
 test-tacky-prosody` / `test-tacky-ejabberd`, from the repository root, run
 the whole integration set this way, bot included; they are opt-in and

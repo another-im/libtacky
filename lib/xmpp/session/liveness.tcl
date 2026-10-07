@@ -1,0 +1,558 @@
+# liveness.tcl - keeping a session's link honest, and getting it back.
+#
+# The connect watchdog, the reconnect schedule with its backoff, the
+# offline hold and its hedge dial, the cap on the wait after an instant
+# failure, the probes and their grace (growing with the link's measured
+# round trip), the idle keepalive, the clock-jump detector, the redial at
+# once after a silent probe or an unanswered resume, and the host's words
+# about the network: `network_changed`, `online`, `active`. The rules and
+# the numbers are the Rust session's (its session.rs and LIVENESS.md as
+# runner.rs restates it, until 2026-10-07); this file is where they live now.
+#
+# Every deadline is a moment on `tacky::stream now`, the monotonic clock,
+# and is checked against it whenever anything happens (Settle, after every
+# command and every event of the stream) and when the one timer a session
+# keeps fires. `after` itself only wakes the session; a timer that fires
+# early, late or after the machine slept finds the deadlines as they are.
+# The wall clock is read beside it only to notice a process that slept:
+# the monotonic clock stops while the machine sleeps and the wall clock does
+# not, so a tick that finds the wall far ahead of the monotonic one is a
+# socket the network has meanwhile forgotten, and is treated as a network
+# change.
+#
+# The dict, Get $S liveness: started, dial_deadline, resuming, next_attempt,
+# redial_now, srtt, probe, probe_failed, ack_due, resume_asked, last_read,
+# last_wall, last_mono, ping_id, pings, online, timer, timer_at.
+
+namespace eval ::tacky::xmpp::session::liveness {
+    namespace path ::tacky::xmpp::session
+    # How the wall clock is read (a test moves it: mock_stream.tcl).
+    variable WallCmd {clock milliseconds}
+    # The default -probe-grace: how long a probe waits for any byte back.
+    variable PROBE_GRACE 1000
+    # The most the probe grace grows to with the link's round trip.
+    variable PROBE_GRACE_MAX 10000
+    # Wall clock ahead of the monotonic one by more than this between two
+    # ticks: the process slept.
+    variable CLOCK_JUMP 10000
+    # The offline hedge: a dial of our own this often, the host's word about
+    # the network notwithstanding; and the same while the user is away.
+    variable OFFLINE_RETRY 60000
+    variable OFFLINE_RETRY_AWAY 600000
+    # A dial that ends within FAST_FAILURE of starting failed instantly (no
+    # route, no resolver, a refused port) and waits at most
+    # FAST_FAILURE_WAIT; while the user is away only the first
+    # FAST_FAILURE_ATTEMPTS in a row do.
+    variable FAST_FAILURE 2000
+    variable FAST_FAILURE_WAIT 5000
+    variable FAST_FAILURE_ATTEMPTS 3
+    # The states a scheduled redial fires in.
+    variable WAITS {waiting connecting offline}
+}
+
+proc ::tacky::xmpp::session::liveness::Now {} { return [tacky::stream now] }
+
+proc ::tacky::xmpp::session::liveness::Wall {} {
+    variable WallCmd
+    return [{*}$WallCmd]
+}
+
+proc ::tacky::xmpp::session::liveness::G {S k} { return [dict get $::tacky::xmpp::session::State($S) liveness $k] }
+proc ::tacky::xmpp::session::liveness::P {S k v} { dict set ::tacky::xmpp::session::State($S) liveness $k $v }
+
+proc ::tacky::xmpp::session::liveness::Init {S} {
+    Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
+        redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" resume_asked "" \
+        last_read 0 last_wall 0 last_mono 0 ping_id "" pings 0 online 1 timer "" timer_at ""]
+}
+
+# The deadlines of one connection, gone with it.
+proc ::tacky::xmpp::session::liveness::ClearConn {S} {
+    foreach k {dial_deadline probe ack_due resume_asked ping_id} { P $S $k "" }
+    P $S probe_failed 0
+}
+
+# A dial begins: the watchdog runs from now until Ready, whether the
+# socket opens or not (a front door that forwards nothing leaves a socket
+# open and silent for ever).
+proc ::tacky::xmpp::session::liveness::Dialling {S resuming} {
+    set now [Now]
+    ClearConn $S
+    set ct [dict get [Get $S config] -connect-timeout]
+    P $S dial_deadline [expr {$ct > 0 ? $now + $ct : ""}]
+    P $S resuming $resuming
+    P $S next_attempt ""
+    P $S started $now
+    P $S last_read $now
+    P $S last_mono $now
+    P $S last_wall [Wall]
+    csi::Reset $S
+}
+
+proc ::tacky::xmpp::session::liveness::Connected {S} {
+    set now [Now]
+    P $S last_read $now
+    P $S last_mono $now
+    P $S last_wall [Wall]
+}
+
+proc ::tacky::xmpp::session::liveness::Ready {S} {
+    Set $S attempt 0
+}
+
+# Something arrived: a live server, whatever it carries. A probe sent while
+# an archive page was streaming in must not read the page's length as
+# silence; the acks our own stanzas wait for keep their own clock.
+proc ::tacky::xmpp::session::liveness::Inbound {S} {
+    set now [Now]
+    P $S last_read $now
+    set t0 [G $S probe]
+    if {$t0 ne ""} {
+        NoteRtt $S [expr {$now - $t0}]
+        P $S probe ""
+    }
+}
+
+# An <r/> went out behind a send: the oldest unanswered one is what the ack
+# timeout runs from.
+proc ::tacky::xmpp::session::liveness::AckAsked {S now} {
+    if {[G $S ack_due] eq ""} { P $S ack_due $now }
+}
+
+# An <a/>: whatever it answers, a round trip measured.
+proc ::tacky::xmpp::session::liveness::Acked {S} {
+    set t0 [G $S probe]
+    if {$t0 eq ""} { set t0 [G $S ack_due] }
+    if {$t0 ne ""} { NoteRtt $S [expr {[Now] - $t0}] }
+    P $S probe ""
+    P $S ack_due ""
+}
+
+# One round-trip sample into the smoothed value (RFC 6298's 1/8), which
+# outlives the connection.
+proc ::tacky::xmpp::session::liveness::NoteRtt {S sample} {
+    set p [G $S srtt]
+    if {$p eq ""} {
+        P $S srtt $sample
+    } else {
+        P $S srtt [expr {$p - $p / 8 + $sample / 8}]
+    }
+}
+
+# The grace a probe runs under: -probe-grace (or -ack-timeout where it is
+# zero), grown to three round trips when that is longer, up to
+# PROBE_GRACE_MAX: a link that answers in two seconds is slow, not dead.
+proc ::tacky::xmpp::session::liveness::Grace {S} {
+    variable PROBE_GRACE_MAX
+    set cfg [Get $S config]
+    set floor [dict get $cfg -probe-grace]
+    if {$floor == 0} { set floor [dict get $cfg -ack-timeout] }
+    set srtt [G $S srtt]
+    if {$srtt eq ""} { return $floor }
+    return [expr {max($floor, min($srtt * 3, max($PROBE_GRACE_MAX, $floor)))}]
+}
+
+# Ask the server for <a/>, and give the link up if no byte comes back
+# within the grace: the network may have changed under it. One at a time.
+proc ::tacky::xmpp::session::liveness::Probe {S} {
+    if {[G $S probe] ne ""} return
+    if {![sm::Probe $S]} return
+    session::Log $S verbose "probe: <r/> sent, [Grace $S]ms to answer"
+    P $S probe [Now]
+}
+
+# When the core last read from the socket (tacky::stream stats, on the
+# clock of tacky::stream now), or "" when it cannot say.
+proc ::tacky::xmpp::session::liveness::CoreRead {S} {
+    set h [Get $S stream]
+    if {$h eq "" || [catch {tacky::stream stats $h} st] || ![dict exists $st last_read_ms]} { return "" }
+    set ms [dict get $st last_read_ms]
+    return [expr {$ms > 0 ? $ms : ""}]
+}
+
+# The keepalive's XEP-0199 answer: an iq result or error with its id, from
+# the server the ping went to (PingTo) -- or, on a client stream, from
+# nobody, which there is the server too. On a component stream a stanza
+# with no `from` is not the server's word (the server stamps what it routes
+# and answers as itself), so only the server's own `from` counts. Anyone
+# else's stanza with that id is the host's.
+proc ::tacky::xmpp::session::liveness::PingAnswer {S node} {
+    set id [G $S ping_id]
+    if {$id eq "" || [dict get $node tag] ne "iq"} { return 0 }
+    set a [dict get $node attrs]
+    if {![dict exists $a type] || [dict get $a type] ni {result error}} { return 0 }
+    if {![dict exists $a id] || [dict get $a id] ne $id} { return 0 }
+    if {[dict exists $a from]} {
+        if {![string equal -nocase [dict get $a from] [PingTo $S]]} { return 0 }
+    } elseif {[Get $S mode] eq "component"} {
+        return 0
+    }
+    P $S ping_id ""
+    return 1
+}
+
+# Where the keepalive's ping goes: -ping-to, else the domain (a client's
+# server). A component's domain is its own, so a component stream is pinged
+# only when -ping-to names its server (KeepaliveDue).
+proc ::tacky::xmpp::session::liveness::PingTo {S} {
+    set cfg [Get $S config]
+    set to [dict get $cfg -ping-to]
+    if {$to eq ""} { set to [dict get $cfg -domain] }
+    return $to
+}
+
+proc ::tacky::xmpp::session::liveness::Young {S} {
+    set t0 [G $S started]
+    if {$t0 eq ""} { return 0 }
+    set limit [dict get [Get $S config] -resume-timeout]
+    return [expr {$limit != 0 && [Now] - $t0 < $limit}]
+}
+
+proc ::tacky::xmpp::session::liveness::OfflineRetry {S} {
+    variable OFFLINE_RETRY
+    variable OFFLINE_RETRY_AWAY
+    return [expr {[csi::IsActive $S] ? $OFFLINE_RETRY : $OFFLINE_RETRY_AWAY}]
+}
+
+# A connection ended (session::End): what comes next. `auth` for an
+# authentication failure (never retried), `offline HEDGE` with no network,
+# `redial DELAY ATONCE ATTEMPT` under -autoreconnect, `stop` otherwise.
+proc ::tacky::xmpp::session::liveness::Ended {S kind} {
+    variable FAST_FAILURE
+    variable FAST_FAILURE_WAIT
+    variable FAST_FAILURE_ATTEMPTS
+    set now [Now]
+    # A silent probe is the one death recovery follows at once; so is the
+    # resume deadline, which set redial_now itself. Taken in every arm, so
+    # a flag left behind never skips a later backoff.
+    set atonce [expr {[G $S redial_now] || [G $S probe_failed]}]
+    P $S redial_now 0
+    ClearConn $S
+    set cfg [Get $S config]
+    set auto [dict get $cfg -autoreconnect]
+    if {$kind eq "auth"} { return auth }
+    if {!$auto} { return stop }
+    if {![G $S online]} {
+        # The host said there is no network: not a failure to count or to
+        # announce, a wait for its next word, with a hedge in case it was
+        # wrong.
+        set hedge [OfflineRetry $S]
+        P $S next_attempt [expr {$now + $hedge}]
+        P $S started ""
+        return [list offline $hedge]
+    }
+    set backoff [dict get $cfg -backoff]
+    set attempt [Get $S attempt]
+    set idx [expr {min($attempt, [llength $backoff] - 1)}]
+    set t0 [G $S started]
+    set fast [expr {$t0 ne "" && $now - $t0 < $FAST_FAILURE}]
+    if {$atonce} {
+        set delay 0
+    } else {
+        set delay [lindex $backoff $idx]
+        if {$delay eq ""} { set delay 5000 }
+        if {$fast && ([csi::IsActive $S] || $attempt < $FAST_FAILURE_ATTEMPTS)} {
+            set delay [expr {min($delay, $FAST_FAILURE_WAIT)}]
+        }
+    }
+    incr attempt
+    Set $S attempt $attempt
+    P $S next_attempt [expr {$now + $delay}]
+    return [list redial $delay $atonce $attempt]
+}
+
+# The host closed or suspended: no retry pending, none counted.
+proc ::tacky::xmpp::session::liveness::Stop {S} {
+    Set $S attempt 0
+    P $S next_attempt ""
+    P $S redial_now 0
+    ClearConn $S
+}
+
+proc ::tacky::xmpp::session::liveness::RetryIn {S} {
+    set due [G $S next_attempt]
+    if {$due eq ""} { return "" }
+    return [expr {max(0, $due - [Now])}]
+}
+
+# The host's network changed.
+proc ::tacky::xmpp::session::liveness::NetworkChanged {S} {
+    set liveSm [expr {[Get $S ready] && [sm::Enabled $S]}]
+    set state [Get $S state]
+    if {$state in {disconnected suspended}} { return 0 }
+    if {$state eq "connected" && $liveSm} {
+        session::Log $S debug "network changed: probing the connection with <r/>"
+        Probe $S
+        return 1
+    }
+    if {$state in {connecting authenticating binding} && [Young $S]} {
+        # The dial under way is the one this signal would start; a phone
+        # waking up says so several times over, and restarting it each time
+        # is how a connect never finishes.
+        session::Log $S debug "network changed: a dial is already under way"
+        return 0
+    }
+    # The wait is over, whatever it waited for (offline included); a
+    # connected stream without stream management cannot be probed.
+    Set $S attempt 0
+    P $S next_attempt ""
+    session::Log $S debug "network changed: redialling now"
+    session::Dial $S
+    return 1
+}
+
+# The host says whether there is a network at all (LIVENESS.md §9).
+proc ::tacky::xmpp::session::liveness::Online {S on} {
+    set was [G $S online]
+    P $S online $on
+    set liveSm [expr {[Get $S ready] && [sm::Enabled $S]}]
+    set state [Get $S state]
+    if {$state in {disconnected suspended}} { return 0 }
+    if {$on} {
+        if {$state eq "connected"} {
+            if {!$was && $liveSm} {
+                session::Log $S debug "network back: probing the connection with <r/>"
+                Probe $S
+                return 1
+            }
+            return 0
+        }
+        if {$state in {connecting authenticating binding} && [Young $S]} {
+            session::Log $S debug "network back: a dial is already under way"
+            return 0
+        }
+        Set $S attempt 0
+        P $S next_attempt ""
+        session::Log $S debug "network back: redialling now"
+        session::Dial $S
+        return 1
+    }
+    if {$state eq "connected" && $liveSm} {
+        # Probed rather than dropped: "no network" can be a route that
+        # changed under a socket that is fine. A silent probe ends the
+        # connection into `offline`, online being 0 by then.
+        session::Log $S debug "no network, says the host: probing the connection with <r/>"
+        Probe $S
+        return 1
+    }
+    if {$state eq "offline"} { return 0 }
+    # A dial or a wait with no network under it: given up for `offline`,
+    # the session held, the hedge timer running.
+    session::Abandon $S
+    Set $S attempt 0
+    P $S redial_now 0
+    P $S started ""
+    ClearConn $S
+    set hedge [OfflineRetry $S]
+    P $S next_attempt [expr {[Now] + $hedge}]
+    session::SetState $S offline
+    session::Log $S info "no network, says the host: holding the session, a dial of our own in ${hedge}ms"
+    return 1
+}
+
+# XEP-0352's word, recorded whatever the state; back in front while offline
+# brings the away hedge down to the short one.
+proc ::tacky::xmpp::session::liveness::Active {S on} {
+    variable OFFLINE_RETRY
+    if {$on && [Get $S state] eq "offline"} {
+        set soon [expr {[Now] + $OFFLINE_RETRY}]
+        set due [G $S next_attempt]
+        if {$due eq "" || $due > $soon} { P $S next_attempt $soon }
+    }
+    csi::Active $S $on
+}
+
+# -- time --------------------------------------------------------------------------
+
+proc ::tacky::xmpp::session::liveness::KeepaliveDue {S} {
+    return [expr {[Get $S ready] && [G $S probe] eq "" && [G $S ack_due] eq ""
+        && [dict get [Get $S config] -ping-interval] != 0
+        && ([sm::Enabled $S] || [Get $S mode] eq "client"
+            || ([Get $S mode] eq "component" && [dict get [Get $S config] -ping-to] ne ""))}]
+}
+
+# What the session owes the wire, the deadlines that have passed, the redial
+# that is due, and the timer for the soonest deadline left.
+proc ::tacky::xmpp::session::liveness::Settle {S} {
+    variable WAITS
+    if {![Exists $S]} return
+    set cfg [Get $S config]
+    if {$cfg eq ""} return
+    set now [Now]
+    if {[Get $S conn]} {
+        sm::Due $S $now
+        csi::Due $S $now
+        set interval [dict get $cfg -ping-interval]
+        if {[KeepaliveDue $S] && $now - [G $S last_read] >= $interval} {
+            # Bytes read but not yet delivered count as heard from.
+            set read [CoreRead $S]
+            if {$read ne "" && $read > [G $S last_read]} { P $S last_read $read }
+        }
+        if {[KeepaliveDue $S] && $now - [G $S last_read] >= $interval} {
+            if {[sm::Enabled $S]} {
+                sm::AskNow $S
+                set what "<r/>"
+            } else {
+                set pings [expr {[G $S pings] + 1}]
+                P $S pings $pings
+                set id tacky-keepalive-$pings
+                set attrs [dict create type get id $id to [PingTo $S]]
+                # A component names itself: the server routes by `from` on
+                # a component stream, and answers to it.
+                if {[Get $S mode] eq "component"} { dict set attrs from [dict get $cfg -domain] }
+                session::Send $S [dict create tag iq ns jabber:client \
+                    attrs $attrs body {} tail {} \
+                    children [list [dict create tag ping ns urn:xmpp:ping attrs {} body {} tail {} children {}]]]
+                P $S ping_id $id
+                set what "an XEP-0199 ping"
+            }
+            session::Log $S verbose "keepalive: nothing read for ${interval}ms, $what sent, [Grace $S]ms to answer"
+            P $S probe $now
+        }
+        sm::Release $S
+        set rt [dict get $cfg -resume-timeout]
+        if {[G $S resume_asked] eq "" && ![Get $S ready] && [sm::ResumeSent $S]} {
+            P $S resume_asked $now
+            session::Log $S verbose "<resume/> sent, ${rt}ms for the server to answer"
+        }
+        # Any byte off the socket answers a probe, read into an element or
+        # not yet: the core delivers a backlog sixteen elements a pass, and
+        # an answer already read may still be waiting behind a page of
+        # archive when the grace runs out.
+        set probe [G $S probe]
+        if {$probe ne "" && $now - $probe >= [Grace $S]} {
+            set read [CoreRead $S]
+            if {$read ne "" && $read >= $probe} {
+                NoteRtt $S [expr {$read - $probe}]
+                P $S probe ""
+                P $S last_read $read
+            }
+        }
+        set asked [G $S resume_asked]
+        set probe [G $S probe]
+        set ackDue [G $S ack_due]
+        if {$asked ne "" && ![Get $S ready] && ![sm::ResumeRefused $S] && $rt != 0
+            && $now - $asked >= $rt} {
+            # The server had its chance to answer the resume; the session
+            # it may still hold is given up for a fresh bind now, not after
+            # a backoff. What it queued comes back through the catch-up.
+            sm::Drop $S
+            P $S redial_now 1
+            session::End $S transport \
+                "resume timed out after ${rt}ms: no <resumed/> or <failed/> (the id is dropped)"
+        } elseif {$probe ne "" && $now - $probe >= [Grace $S]} {
+            P $S probe_failed 1
+            session::End $S transport "no answer from the server within [Grace $S]ms of a probe\
+                (a network change or the keepalive)"
+        } elseif {$ackDue ne "" && $now - $ackDue >= [dict get $cfg -ack-timeout]} {
+            session::End $S transport \
+                "no ack from the server within [dict get $cfg -ack-timeout]ms of an ack request"
+        }
+        # The connect watchdog, opened or not: until Ready. The resume id
+        # is kept: the socket, TLS or SASL did not finish, and the server
+        # still holds the session.
+        set dd [G $S dial_deadline]
+        if {[Get $S conn] && ![Get $S ready] && $dd ne "" && $now >= $dd} {
+            set held [expr {[G $S resuming] ? " (the resume id is kept)" : ""}]
+            session::End $S transport "connect timed out after [dict get $cfg -connect-timeout]ms$held"
+        }
+    }
+    set due [G $S next_attempt]
+    if {![Get $S conn] && $due ne "" && $now >= $due && [Get $S state] in $WAITS} {
+        session::Dial $S
+    }
+    Arm $S $now
+}
+
+# Whatever ends soonest of the deadlines the session is under.
+proc ::tacky::xmpp::session::liveness::Soonest {S} {
+    variable WAITS
+    set cfg [Get $S config]
+    set due {}
+    if {[Get $S conn]} {
+        set ready [Get $S ready]
+        if {!$ready} {
+            lappend due [G $S dial_deadline]
+            set rt [dict get $cfg -resume-timeout]
+            set asked [G $S resume_asked]
+            if {$asked ne "" && $rt != 0 && ![sm::ResumeRefused $S]} { lappend due [expr {$asked + $rt}] }
+        }
+        set p [G $S probe]
+        if {$p ne ""} { lappend due [expr {$p + [Grace $S]}] }
+        set a [G $S ack_due]
+        if {$a ne ""} { lappend due [expr {$a + [dict get $cfg -ack-timeout]}] }
+        lappend due [csi::Deadline $S] [sm::Deadline $S]
+        if {[KeepaliveDue $S]} {
+            lappend due [expr {[G $S last_read] + [dict get $cfg -ping-interval]}]
+        }
+    } elseif {[Get $S state] in $WAITS} {
+        lappend due [G $S next_attempt]
+    }
+    set best ""
+    foreach t $due {
+        if {$t ne "" && ($best eq "" || $t < $best)} { set best $t }
+    }
+    return $best
+}
+
+# One timer per session, for the soonest deadline; it is only a wake-up. A
+# timer already set for earlier than that is left to fire (it settles and
+# sets the next): under a flood every element moves the keepalive's
+# deadline, and re-arming on each would cost a timer per element.
+proc ::tacky::xmpp::session::liveness::Arm {S now} {
+    set at [Soonest $S]
+    set timer [G $S timer]
+    if {$timer ne "" && ($at eq "" || $at >= [G $S timer_at])} return
+    if {$timer ne ""} { after cancel $timer }
+    P $S timer_at $at
+    if {$at eq ""} {
+        P $S timer ""
+        return
+    }
+    P $S timer [after [expr {max(0, $at - $now)}] [list ::tacky::xmpp::session::liveness::Tick $S]]
+}
+
+proc ::tacky::xmpp::session::liveness::Cancel {S} {
+    set timer [G $S timer]
+    if {$timer ne ""} { after cancel $timer }
+    P $S timer ""
+    P $S timer_at ""
+}
+
+# Settle again from the event loop: after an end, out of whatever element
+# or timer ended the connection.
+proc ::tacky::xmpp::session::liveness::Later {S} {
+    after 0 [list ::tacky::xmpp::session::liveness::Settle $S]
+}
+
+# Time passed: the timer, or a test moving the clock. The clock-jump check
+# runs here, as the Rust session's ran on its ticks.
+proc ::tacky::xmpp::session::liveness::Tick {S} {
+    variable CLOCK_JUMP
+    if {![Exists $S]} return
+    P $S timer ""
+    P $S timer_at ""
+    set now [Now]
+    set wall [Wall]
+    if {[Get $S conn]} {
+        set jumped [expr {[Get $S opened]
+            && ($wall - [G $S last_wall]) > ($now - [G $S last_mono]) + $CLOCK_JUMP}]
+        P $S last_wall $wall
+        P $S last_mono $now
+        if {$jumped} {
+            P $S last_read $now
+            session::Log $S debug "the clock jumped: the process slept; treating it as a network change"
+            NetworkChanged $S
+        }
+    }
+    # The timer is re-armed even when settling fails: an error here must
+    # not leave the session with no deadline watched.
+    if {[catch {Settle $S} msg opts]} {
+        if {[Exists $S]} { Arm $S [Now] }
+        return -options $opts $msg
+    }
+}
+
+proc ::tacky::xmpp::session::liveness::TickAll {} {
+    foreach S [array names ::tacky::xmpp::session::State] { Tick $S }
+}

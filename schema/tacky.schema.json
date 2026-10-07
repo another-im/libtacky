@@ -1234,7 +1234,7 @@
       }
     },
     "ServerConnection": {
-      "doc": "The account's current connection, as the session negotiated it (lib/taco/session over the stream core). A field nobody could know is \"\", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are \"\" there.",
+      "doc": "The account's current connection, as the session negotiated it (lib/xmpp/session over the stream core). A field nobody could know is \"\", 0 or false, never invented: a browser's WebSocket hides its TLS, so tls_version and cipher are \"\" there.",
       "kind": "object",
       "open": false,
       "fields": {
@@ -1599,7 +1599,7 @@
     "account": {
       "doc": "The account list: add, change, enable and remove accounts, and link a second device (account.tcl).",
       "scope": "process",
-      "tcl": ["lib/taco/modules/account.tcl"],
+      "tcl": ["lib/xmpp/client/modules/account.tcl"],
       "methods": {
         "add": {
           "kind": "notify",
@@ -2006,7 +2006,7 @@
     "adhoc": {
       "doc": "XEP-0050 ad-hoc commands on any entity: list them and run one, stage by stage.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/adhoc.tcl"],
+      "tcl": ["lib/xmpp/client/modules/adhoc.tcl"],
       "methods": {
         "execute": {
           "kind": "request",
@@ -2039,7 +2039,7 @@
     "audio": {
       "doc": "Audio devices and volumes for calls, process-wide; every account's live calls follow a change.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/audio.tcl"],
+      "tcl": ["lib/xmpp/client/modules/audio.tcl"],
       "methods": {
         "engine": {
           "kind": "request",
@@ -2116,7 +2116,7 @@
     "author": {
       "doc": "The display names of a chat's authors, as the store resolves them.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/author.tcl"],
+      "tcl": ["lib/xmpp/client/modules/author.tcl"],
       "methods": {
         "get": {
           "kind": "request",
@@ -2145,7 +2145,7 @@
     "avatar": {
       "doc": "XEP-0084 avatars: our own (publish, disable) and the cache of everyone else's.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/avatar.tcl"],
+      "tcl": ["lib/xmpp/client/modules/avatar.tcl"],
       "methods": {
         "cancel": {
           "kind": "notify",
@@ -2268,7 +2268,7 @@
     "blocking": {
       "doc": "XEP-0191 blocking: the server-side block list. Support is read off the server's disco#info that caps asks for. A message the server refuses because we block its addressee (urn:xmpp:blocking:errors) fails with fail_reason blocked.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/blocking.tcl"],
+      "tcl": ["lib/xmpp/client/modules/blocking.tcl"],
       "methods": {
         "block": {
           "kind": "request",
@@ -2347,7 +2347,7 @@
     "bookmarks": {
       "doc": "XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/bookmarks.tcl"],
+      "tcl": ["lib/xmpp/client/modules/bookmarks.tcl"],
       "methods": {
         "autojoin": {
           "kind": "request",
@@ -2536,7 +2536,7 @@
     "calls": {
       "doc": "One-to-one Jingle audio and video calls, and the page-side media bridge the browser uses.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/calls.tcl"],
+      "tcl": ["lib/xmpp/client/modules/calls.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
@@ -2986,7 +2986,7 @@
     "caps": {
       "doc": "XEP-0115 capabilities and the server's disco#info, plus XEP-0092 software versions and XEP-0202 entity time. This client answers disco#info, disco#items, urn:xmpp:ping (XEP-0199), jabber:iq:version (XEP-0092: its name and version, never the OS; the installation setting `software_version_private`, 1 (private) unless set to 0, refuses the query with service-unavailable, and at 0 only roster contacts and the account's own resources are answered) and urn:xmpp:time (XEP-0202: the device's zone offset and UTC time, told to roster contacts and the account's own resources and refused service-unavailable to anyone else, strangers, room occupants and servers alike).",
       "scope": "account",
-      "tcl": ["lib/taco/modules/caps.tcl"],
+      "tcl": ["lib/xmpp/client/modules/caps.tcl"],
       "methods": {
         "server_features": {
           "kind": "request",
@@ -3042,7 +3042,7 @@
     "captcha": {
       "doc": "XEP-0158 CAPTCHA challenges that arrive in a message (a room on a join, a server holding a stanza): the host is told, draws the form and answers. A challenge is kept in memory for 15 minutes, at most 16 at once, and belongs to the stream it came on.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/captcha.tcl"],
+      "tcl": ["lib/xmpp/client/modules/captcha.tcl"],
       "methods": {
         "answer": {
           "kind": "request",
@@ -3085,7 +3085,7 @@
     "chatlist": {
       "doc": "The chat list: one row per chat with its last message, unread counts and pin order.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/chatlist.tcl"],
+      "tcl": ["lib/xmpp/client/modules/chatlist.tcl"],
       "methods": {
         "close": {
           "kind": "request",
@@ -3167,7 +3167,7 @@
     "chats": {
       "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:libtacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/chats.tcl"],
+      "tcl": ["lib/xmpp/client/modules/chats.tcl"],
       "methods": {
         "draft": {
           "kind": "request",
@@ -3285,7 +3285,7 @@
     "chatsync": {
       "doc": "The PEP store behind `chats`; `chats` is the face hosts call.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/chatsync.tcl"],
+      "tcl": ["lib/xmpp/client/modules/chatsync.tcl"],
       "methods": {
         "draft": {
           "kind": "request",
@@ -3373,7 +3373,7 @@
     "clients": {
       "doc": "XEP-0494 Client Access Management: the clients that signed in to the account or hold a grant to it, and revoking one. Asked in urn:xmpp:cam:0, and again in Prosody's xmpp:prosody.im/protocol/manage-clients when the server has no such service; neither advertises a disco feature.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/clients.tcl"],
+      "tcl": ["lib/xmpp/client/modules/clients.tcl"],
       "methods": {
         "list": {
           "kind": "request",
@@ -3402,7 +3402,7 @@
     "color": {
       "doc": "XEP-0392 consistent colours for names and JIDs; pure, needs no account.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/color.tcl"],
+      "tcl": ["lib/xmpp/client/modules/color.tcl"],
       "methods": {
         "batch": {
           "kind": "request",
@@ -3434,7 +3434,7 @@
     "conn": {
       "doc": "The connection: the host's lifecycle words (suspend, resume, network, activity) fanned out over the accounts, and one account's session state.",
       "scope": "mixed",
-      "tcl": ["lib/taco/modules/connection.tcl"],
+      "tcl": ["lib/xmpp/client/modules/connection.tcl"],
       "methods": {
         "csi_supported": {
           "kind": "notify",
@@ -3602,7 +3602,7 @@
     "debugtap": {
       "doc": "A debug tap on the XML stream, for the stanza console.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/debugtap.tcl"],
+      "tcl": ["lib/xmpp/client/modules/debugtap.tcl"],
       "methods": {
         "off": {
           "kind": "notify",
@@ -3647,7 +3647,7 @@
     "disco": {
       "doc": "XEP-0030 service discovery on any entity: info and items.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/disco.tcl"],
+      "tcl": ["lib/xmpp/client/modules/disco.tcl"],
       "methods": {
         "describe": {
           "kind": "request",
@@ -3714,7 +3714,7 @@
     "ephemeral": {
       "doc": "XEP-0466 Ephemeral Messages, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (XEP-0466; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. It will keep a disappearing-messages timer per chat, agreed with the peer or set by the room; a message sent while it runs carries its expiry (Message.expires_at), and an expired row is deleted and announced as `message <Expired>`.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/ephemeral.tcl"],
+      "tcl": ["lib/xmpp/client/modules/ephemeral.tcl"],
       "methods": {
         "get_timer": {
           "kind": "request",
@@ -3785,7 +3785,7 @@
     "extdisco": {
       "doc": "XEP-0215 external services (STUN/TURN) from our server.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/extdisco.tcl"],
+      "tcl": ["lib/xmpp/client/modules/extdisco.tcl"],
       "methods": {
         "fetch": {
           "kind": "request",
@@ -3802,7 +3802,7 @@
     "file": {
       "doc": "Attachments on disk: downloads, reads, exports, and the direct (Jingle) file offers of JINGLE-FT.md.",
       "scope": "mixed",
-      "tcl": ["lib/taco/modules/file.tcl", "lib/taco/modules/transfer.tcl"],
+      "tcl": ["lib/xmpp/client/modules/file.tcl", "lib/xmpp/client/modules/transfer.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
@@ -4089,7 +4089,7 @@
     "gateway": {
       "doc": "On an account, XEP-0100 gateways: `gateway resolve`, what an address means on this domain, and the gateway's own address translation (jabber:iq:gateway): `gateway prompt` and `gateway translate`.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/search.tcl"],
+      "tcl": ["lib/xmpp/client/modules/search.tcl"],
       "methods": {
         "prompt": {
           "kind": "request",
@@ -4131,7 +4131,7 @@
     "groupcall": {
       "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/groupcall.tcl"],
+      "tcl": ["lib/xmpp/client/modules/groupcall.tcl"],
       "methods": {
         "apply_preferred_camera": {
           "kind": "request",
@@ -4363,7 +4363,7 @@
     "http": {
       "doc": "The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- over lib/http and rustls, with the account's or the installation's certificate answers and Tacky's redirect rules (TRANSFER.md §8, §10). Every host but the browser tab: its worker has no sockets, and the page keeps its own fetch.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/http.tcl"],
+      "tcl": ["lib/xmpp/client/modules/http.tcl"],
       "methods": {
         "cancel": {
           "kind": "notify",
@@ -4442,7 +4442,7 @@
     "ibb": {
       "doc": "XEP-0047 in-band bytestreams, the fallback transport of a direct file.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/ibb.tcl"],
+      "tcl": ["lib/xmpp/client/modules/ibb.tcl"],
       "methods": {
         "accept": {
           "kind": "notify",
@@ -4530,7 +4530,7 @@
     "iq": {
       "doc": "The account's IQ tracker; the modules' plumbing, not an API.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/iq.tcl"],
+      "tcl": ["lib/xmpp/client/modules/iq.tcl"],
       "methods": {
         "request": {
           "kind": "request",
@@ -4568,7 +4568,7 @@
     "jinglefile": {
       "doc": "XEP-0234 file transfer sessions behind `file accept/decline/cancel`; with the reserved XEP-0065/XEP-0260 SOCKS5 proxy and transport-order methods (`proxies`, `set_proxy`, `proxy`, `set_transports`, `transports`), which answer \"not implemented: jinglefile <method> (XEP-0065 or XEP-0260; reserved in the API at 0.9.9-alpha6)\", send nothing and advertise no bytestreams or s5b feature.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/jinglefile.tcl"],
+      "tcl": ["lib/xmpp/client/modules/jinglefile.tcl"],
       "methods": {
         "accept": {
           "kind": "notify",
@@ -4675,7 +4675,7 @@
     "log": {
       "doc": "The log file and levels, so a host writes into the same log as the backend.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/jlog.tcl"],
+      "tcl": ["lib/xmpp/client/modules/jlog.tcl"],
       "methods": {
         "get_file": {
           "kind": "request",
@@ -4768,7 +4768,7 @@
     "mam": {
       "doc": "XEP-0313 message archive queries and the archive's capabilities.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/mam.tcl"],
+      "tcl": ["lib/xmpp/client/modules/mam.tcl"],
       "methods": {
         "discover_fields": {
           "kind": "request",
@@ -4843,7 +4843,7 @@
     "media": {
       "doc": "The media backend calls run on (webrtc, datachannel, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/media.tcl"],
+      "tcl": ["lib/xmpp/client/modules/media.tcl"],
       "methods": {
         "backend": {
           "kind": "request",
@@ -4908,7 +4908,7 @@
     "message": {
       "doc": "Messages: history and paging, sending, edits, reactions, retractions, receipts, read markers, search, threads and uploads.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/message.tcl"],
+      "tcl": ["lib/xmpp/client/modules/message.tcl"],
       "methods": {
         "call_history": {
           "kind": "notify",
@@ -5569,7 +5569,7 @@
     "microblog": {
       "doc": "XEP-0277 Microblogging over XMPP (Deferred, version 0.6.5): posts as Atom entries on the account's urn:xmpp:microblog:0 PEP node, read by contacts through urn:xmpp:microblog:0+notify and by others through a subscription, each with a comments node urn:xmpp:microblog:0:comments/<id> linked from the entry. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: microblog <method> (XEP-0277; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature (no urn:xmpp:microblog:0+notify) is advertised.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/microblog.tcl"],
+      "tcl": ["lib/xmpp/client/modules/microblog.tcl"],
       "methods": {
         "comment": {
           "kind": "request",
@@ -5704,7 +5704,7 @@
     "muc": {
       "doc": "XEP-0045 group chats: join, leave, moderation, configuration and occupants.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/muc.tcl"],
+      "tcl": ["lib/xmpp/client/modules/muc.tcl"],
       "methods": {
         "accept_invite": {
           "kind": "request",
@@ -6364,7 +6364,7 @@
     "mucsub": {
       "doc": "ejabberd's MUC/Sub (urn:xmpp:mucsub:0, https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/): a user subscribes to a room and is sent its messages without joining it (no presence), so the room's messages reach the user's own archive and push, which is what always-on groups need on ejabberd. The subscriptions are kept in the account's store and reconciled with the server's list after each connect's domain walk; a room's events are believed only from a room in that list, and its messages are filed as the room's as if joined.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/mucsub.tcl"],
+      "tcl": ["lib/xmpp/client/modules/mucsub.tcl"],
       "methods": {
         "nick": {
           "kind": "request",
@@ -6518,7 +6518,7 @@
     "nick": {
       "doc": "XEP-0172 nicknames: ours and the cache of everyone else's.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/nick.tcl"],
+      "tcl": ["lib/xmpp/client/modules/nick.tcl"],
       "methods": {
         "fetch": {
           "kind": "request",
@@ -6576,7 +6576,7 @@
     "notify": {
       "doc": "Per-chat notification policy as the notification layer reads it.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/notify.tcl"],
+      "tcl": ["lib/xmpp/client/modules/notify.tcl"],
       "notes": "Which message alerts, first that speaks wins: a policy set for the chat (notify set, chats mute/unmute, synced by chatsync); for a room, its bookmark's XEP-0492 setting for this client's identity (always, on-mention, never: never silences mentions too); the default of the chat's kind (a room muted with mentions on, a 1:1 chat unmuted).",
       "methods": {
         "get": {
@@ -6632,7 +6632,7 @@
     "omemo": {
       "doc": "OMEMO encryption: per-chat switch, devices, trust and fingerprints.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/omemo.tcl"],
+      "tcl": ["lib/xmpp/client/modules/omemo.tcl"],
       "methods": {
         "accept_identity": {
           "kind": "request",
@@ -7015,7 +7015,7 @@
     "otr": {
       "doc": "OTR v3 secret chats (XEP-0364, OTR version 3 with SMP): a secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`), bound to the peer's full JID, beside the ordinary 1:1; every stanza of it carries the XEP-0334 no-copy, no-store and no-permanent-store hints and the carbons <private/>, so neither the server's archive nor a carbon keeps it, and its history is kept on this device only (Message.encryption `otr`). Its lock has three states (OtrTrust): untrusted, verified by SMP (`smp`) and verified manually by fingerprint (`manual`), smp ranking over manual. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: otr <method> (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", nothing is sent or stored, no event is emitted and no disco feature is advertised; an OTR message that arrives is the foreign-encryption notice. The working implementation (otr.tcl over the tclotr extension), removed from develop by de90b3d, is on branch otr-v3-secret-chats.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/otr.tcl"],
+      "tcl": ["lib/xmpp/client/modules/otr.tcl"],
       "methods": {
         "end": {
           "kind": "request",
@@ -7207,7 +7207,7 @@
     "payment": {
       "doc": "XEP-0518 Payment Required (Experimental, urn:xmpp:payment:0): a service that charges for something -- a room's entry fee, a bot's per-message charge, a server's anti-spam deposit or registration cost -- refuses the stanza with an invoice; the user pays out of band through one of its options, and the stanza is retried carrying the proof. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: payment <method> (XEP-0518; reserved in the API at 0.9.9-alpha6)\", nothing is sent or held and no disco feature (urn:xmpp:payment:0, #invoice-request, #receipt) is advertised.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/payment.tcl"],
+      "tcl": ["lib/xmpp/client/modules/payment.tcl"],
       "methods": {
         "dismiss": {
           "kind": "request",
@@ -7303,7 +7303,7 @@
     "polls": {
       "doc": "Polls in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (urn:libtacky:poll:0; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. No XEP covers polls; Tacky will carry them in its own namespace, urn:libtacky:poll:0, a plain-text body being the fallback. A poll is a message with content type `poll` (MessageContent.poll); votes and the close are messages naming its id, folded into it like reactions, and each change is announced as <Updated>.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/polls.tcl"],
+      "tcl": ["lib/xmpp/client/modules/polls.tcl"],
       "methods": {
         "close": {
           "kind": "request",
@@ -7362,7 +7362,7 @@
     "presence": {
       "doc": "Presence: ours, and what we know of our contacts'.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/presencemod.tcl"],
+      "tcl": ["lib/xmpp/client/modules/presencemod.tcl"],
       "methods": {
         "get": {
           "kind": "request",
@@ -7466,7 +7466,7 @@
     "push": {
       "doc": "XEP-0357 push targets this device wants registered with the account's server.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/push.tcl"],
+      "tcl": ["lib/xmpp/client/modules/push.tcl"],
       "methods": {
         "decrypt_envelope": {
           "kind": "request",
@@ -7561,7 +7561,7 @@
     "register": {
       "doc": "XEP-0077 in-band registration of a new account, one session per token.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/register.tcl"],
+      "tcl": ["lib/xmpp/client/modules/register.tcl"],
       "methods": {
         "cancel": {
           "kind": "notify",
@@ -7637,7 +7637,7 @@
     "roster": {
       "doc": "The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/roster.tcl"],
+      "tcl": ["lib/xmpp/client/modules/roster.tcl"],
       "methods": {
         "accept_invite": {
           "kind": "request",
@@ -7830,7 +7830,7 @@
     "search": {
       "doc": "XEP-0055 directory search, and the services the domain's disco walk found.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/search.tcl"],
+      "tcl": ["lib/xmpp/client/modules/search.tcl"],
       "methods": {
         "form": {
           "kind": "request",
@@ -7913,7 +7913,7 @@
     "setting": {
       "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/setting.tcl", "lib/taco/modules/certtrust.tcl"],
+      "tcl": ["lib/xmpp/client/modules/setting.tcl", "lib/xmpp/client/modules/certtrust.tcl"],
       "methods": {
         "certificates": {
           "kind": "request",
@@ -8039,7 +8039,7 @@
     "spaces": {
       "doc": "XEP-0503 Server-side Spaces: named groups of rooms kept on the account's server, as communities; a room in one names it in its chat-list row (ChatEntry.space). Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: spaces <method> (XEP-0503; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature is advertised.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/spaces.tcl"],
+      "tcl": ["lib/xmpp/client/modules/spaces.tcl"],
       "methods": {
         "create": {
           "kind": "request",
@@ -8100,7 +8100,7 @@
     "stickers": {
       "doc": "XEP-0449 Stickers over XEP-0447 Stateless File Sharing (XEP-0448 for encrypted files): sticker packs imported into the account, kept in its store and published to its own PEP node so its other devices have them, and sent as a file-sharing message naming the pack and the sticker. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: stickers <method> (XEP-0449; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature is advertised.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/stickers.tcl"],
+      "tcl": ["lib/xmpp/client/modules/stickers.tcl"],
       "notes": "custom_emoji (reserved): XEP-0514 Emoji Markup will use these packs for custom emoji -- a shortcode in a body (Sticker.name) marked up with the sticker's hash, shown inline by a client that has the pack and as the shortcode by one that does not; the message content will carry the markup when it is written. No method or field exists for it yet.",
       "methods": {
         "import_pack": {
@@ -8164,7 +8164,7 @@
     "storage": {
       "doc": "The encrypted store: lock screen, unlock, encryption on and off, PIN and device keys, backups.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/storage.tcl"],
+      "tcl": ["lib/xmpp/client/modules/storage.tcl"],
       "methods": {
         "cancel_pending": {
           "kind": "request",
@@ -8397,7 +8397,7 @@
     "stories": {
       "doc": "XEP-0501 Pubsub Stories over XEP-0472 Pubsub Social Feed: short-lived media posts on the account's own PEP stories node, uploaded with XEP-0363, received from contacts with +notify, and retracted when they expire. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: stories <method> (XEP-0501; reserved in the API at 0.9.9-alpha6)\", nothing is sent and no disco feature (no +notify) is advertised.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/stories.tcl"],
+      "tcl": ["lib/xmpp/client/modules/stories.tcl"],
       "methods": {
         "delete": {
           "kind": "request",
@@ -8464,7 +8464,7 @@
     "tags": {
       "doc": "The chat list's tags (Telegram's folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:libtacky:tags:0, sealed to the account's own devices and signed as drafts are (tagsync.tcl, chatsync.tcl), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/tags.tcl"],
+      "tcl": ["lib/xmpp/client/modules/tags.tcl"],
       "methods": {
         "active": {
           "kind": "request",
@@ -8535,14 +8535,14 @@
     "tagsync": {
       "doc": "The PEP sync behind `tags` for one account (tagsync.tcl): reads the account's urn:libtacky:tags:0 node when the session is ready, applies a newer sealed list from it, and publishes the installation's list, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:libtacky:sealed:1), whenever it changes here. No methods: `tags` is the face hosts call.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/tagsync.tcl"],
+      "tcl": ["lib/xmpp/client/modules/tagsync.tcl"],
       "methods": {},
       "events": {}
     },
     "transfer": {
       "doc": "The taco's HTTP transfer object; hosts answer its `file <Transfer>` through `file transfer_progress/transfer_done`.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/transfer.tcl"],
+      "tcl": ["lib/xmpp/client/modules/transfer.tcl"],
       "methods": {
         "done": {
           "kind": "notify",
@@ -8592,7 +8592,7 @@
     "vcard": {
       "doc": "vCard-temp: our name and photo, and other people's cards.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/vcard.tcl"],
+      "tcl": ["lib/xmpp/client/modules/vcard.tcl"],
       "methods": {
         "clear_name": {
           "kind": "request",
@@ -8709,7 +8709,7 @@
     "video": {
       "doc": "Cameras for video calls, process-wide.",
       "scope": "process",
-      "tcl": ["lib/taco/modules/video.tcl"],
+      "tcl": ["lib/xmpp/client/modules/video.tcl"],
       "methods": {
         "enumerate_cameras": {
           "kind": "request",
@@ -8748,7 +8748,7 @@
     "webxdc": {
       "doc": "XEP-0491 WebXDC apps in a chat, reserved at 0.9.9-alpha6 and not implemented: every method fails with \"not implemented: ... (XEP-0491; reserved in the API at 0.9.9-alpha6)\", sends nothing and advertises no disco feature. Its storage is already there: the tables webxdc_update (an instance's state updates, numbered per instance in arrival order, with sender, payload, info, document and summary) and webxdc_instance (document, summary and max_serial, what a launcher shows), which `message clear_history` already clears with the chat. An app is a .xdc file share whose message id is the instance's app_id; its state updates are XEP-0491 messages naming it, handed to the host's sandbox in serial order.",
       "scope": "account",
-      "tcl": ["lib/taco/modules/webxdc.tcl"],
+      "tcl": ["lib/xmpp/client/modules/webxdc.tcl"],
       "methods": {
         "send_app": {
           "kind": "request",

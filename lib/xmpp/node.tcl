@@ -10,7 +10,7 @@ namespace eval ::jab {}
 # stream (ROBOTS.md 7.3; SASL and the state machine too, until 2026-10-07,
 # when the session came back to Tcl over the stream core), so a stanza
 # reaches Tcl as a node and leaves as a node -- the session's `send` takes the
-# dict (lib/taco/session over tacky::stream) and Rust does the writing.
+# dict (lib/xmpp/session over tacky::stream) and Rust does the writing.
 #
 # The last two callers that still held text were the XML a stanza *carries*
 # rather than the stanza itself: an OMEMO SCE envelope out of a decrypted

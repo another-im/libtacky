@@ -1,9 +1,9 @@
 # client.tcl - the client half of the `tacky::http` package: the HTTP
 # client of the builtin transfer backend, in Tcl (HTTP-TCL.md §3;
-# TRANSFER.md §8; the consumer is lib/taco/modules/transfer.tcl). A server
+# TRANSFER.md §8; the consumer is lib/xmpp/client/modules/transfer.tcl). A server
 # half may join it one day as lib/http/server.tcl.
 #
-# The package is `tacky::http`, named like tacky::session, tacky::storage
+# The package is `tacky::http`, named like tacky::xmpp::session, tacky::storage
 # and tacky::keyring; until 2026-10-07 it was `tackyhttp` (the file was
 # tackyhttp.tcl). The commands were already ::tacky::http::*, so nothing
 # else moved.

@@ -6,7 +6,7 @@ set root [file normalize [file join [file dirname [info script]] .. ..]]
 # taco needs the first three to load.
 lappend auto_path [file join $root lib] [file join $root lib stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build ext *]]
-package require taco
+package require tacky::xmpp::client
 
 # taco_type's `emit` hands events to the tackywire transport's global `tacky`
 # command. The transport is not under test here, so record instead of dispatch.
@@ -86,8 +86,8 @@ $child eval [list lappend auto_path [file join $root lib] \
     {*}[glob -nocomplain -type d [file join $root _build ext *]]]
 set rc [catch {$child eval {package require tacky::xmpp::component}} e]
 check "tacky::xmpp::component loads alone ($e)" {$rc == 0 && $e eq "0.1"}
-check "the session came with it" {![catch {$child eval {package present tacky::session}}]}
-check "taco did not" {[catch {$child eval {package present taco}}]}
+check "the session came with it" {![catch {$child eval {package present tacky::xmpp::session}}]}
+check "taco did not" {[catch {$child eval {package present tacky::xmpp::client}}]}
 check "nor snit" {[catch {$child eval {package present snit}}]}
 check "a component can be made there" {![catch {$child eval {
     tacky::xmpp::component destroy [tacky::xmpp::component new -domain c.example.test -secret s -host 127.0.0.1 -command list]

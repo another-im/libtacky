@@ -10,7 +10,7 @@ dist/
 tests/.run-one.tcl
 tests/.run-one-*.tcl
 # tests/run.tcl -j: per-suite tcltest tmpdirs, removed after a run
-tests/taco/.tmp/
+tests/client/.tmp/
 
 *.serena
 

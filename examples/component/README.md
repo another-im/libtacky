@@ -31,7 +31,7 @@ Once it is up, any XMPP account on the rig's domain can:
 
 - send `component.example.local` a disco#info to see `automation`/`bot`;
 - run its "greet" command (`tacky adhoc execute -jid component.example.local
-  -node greet ...`, lib/taco's ad-hoc client, or any ad-hoc-capable client)
+  -node greet ...`, lib/xmpp/client's ad-hoc client, or any ad-hoc-capable client)
   and get "Hello, NAME!" back;
 - send it a message and get the same body back, from the component.
 

@@ -1,0 +1,962 @@
+package require tcltest
+namespace import ::tcltest::*
+package require tackydriver
+package require tacky::xmpp::client
+
+# Sample registration query with XEP-0004 form, media element, and inline BOB data
+set ::sample_reg_query [::tacky::xml::parse {<query xmlns='jabber:iq:register'>
+ <x xmlns='jabber:x:data'
+    type='form'>
+  <instructions>Choose a username and password to register with this server
+  </instructions>
+  <field var='FORM_TYPE'
+         type='hidden'>
+   <value>jabber:iq:register</value>
+  </field>
+  <field var='username'
+         type='text-single'
+         label='User'>
+   <required/>
+  </field>
+  <field var='password'
+         type='text-private'
+         label='Password'>
+   <required/>
+  </field>
+  <field var='captcha-fallback-text'
+         type='fixed'>
+   <value>If you don't see the CAPTCHA image here, visit the web page.
+   </value>
+  </field>
+  <field var='captcha-fallback-url'
+         type='text-single'
+         label='CAPTCHA web page'>
+   <value>https://draugr.de:5281/captcha/11928599258038789393/image
+   </value>
+  </field>
+  <field var='from'
+         type='hidden'
+         label="Attribute 'to' of stanza that triggered challenge">
+   <value>draugr.de</value>
+  </field>
+  <field var='challenge'
+         type='hidden'
+         label='Challenge ID'>
+   <required/>
+   <value>11928599258038789393</value>
+  </field>
+  <field var='sid'
+         type='hidden'
+         label='Stanza ID'>
+   <value>reg-1</value>
+  </field>
+  <field var='ocr'
+         type='text-single'
+         label='Enter the text you see'>
+   <media xmlns='urn:xmpp:media-element'>
+    <uri type='image/png'>cid:sha1+8c465d10547b1cf1d916ef4d937890b1a636e105@bob.xmpp.org
+    </uri>
+   </media>
+   <required/>
+  </field>
+ </x>
+ <data xmlns='urn:xmpp:bob'
+       type='image/png'
+       max-age='0'
+       cid='sha1+8c465d10547b1cf1d916ef4d937890b1a636e105@bob.xmpp.org'>iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC
+ </data>
+ <instructions>You need a client that supports x:data and CAPTCHA to register
+ </instructions>
+</query>}]
+
+snit::type mock_bareconn {
+    variable written
+    variable writtenRaw
+
+    # The session's WebSocket endpoint, as the real bareconn takes it.
+    option -url -default ""
+    option -onready -default ""
+    option -ondisconnect -default ""
+    option -onstanza -default ""
+    option -header-command -default ""
+    option -footer-command -default ""
+    option -starttls -default true
+    option -ondebugstanza -default ""
+    # The connection options the real bareconn takes from taco connOptions.
+    option -tls-ca -default ""
+    option -connect-host -default ""
+    option -allow-plain -default 0
+    # The certificate answers held for the domain and the refusal callback
+    # (register.tcl's CERTPIN; driven in test_certificates.tcl).
+    option -tls-overrides -default {}
+    option -oncertificate -default ""
+
+    constructor {args} {
+        $self configurelist $args
+        set written {}
+        set writtenRaw {}
+        set ::_mock_conn $self
+    }
+
+    method connect {host port} {
+        if {$options(-onready) ne ""} {
+            {*}$options(-onready)
+        }
+    }
+
+    method writeStanza {stanza} {
+        lappend written $stanza
+    }
+
+    method write {data} {
+        lappend writtenRaw $data
+    }
+
+    method close {} {}
+
+    # -- test helpers --
+
+    method inject {stanza} {
+        if {$options(-onstanza) ne ""} {
+            {*}$options(-onstanza) $stanza
+        }
+    }
+
+    method fire_disconnect {msg} {
+        if {$options(-ondisconnect) ne ""} {
+            {*}$options(-ondisconnect) $msg
+        }
+    }
+
+    method get_written {} {
+        return $written
+    }
+
+    method get_written_raw {} {
+        return $writtenRaw
+    }
+
+    method clear {} {
+        set written {}
+        set writtenRaw {}
+    }
+}
+
+proc make_reg_features {} {
+    j features {
+        j register -ns http://jabber.org/features/iq-register
+    }
+}
+
+proc make_noreg_features {} {
+    j features {
+        j mechanisms -ns urn:ietf:params:xml:ns:xmpp-sasl {
+            j mechanism -body PLAIN
+        }
+    }
+}
+
+proc make_reg_result {} {
+    j iq -type result -id reg-1 {
+        j #as-is $::sample_reg_query
+    }
+}
+
+proc make_reg_success {} {
+    j iq -type result -id reg-2
+}
+
+proc make_reg_error {txt} {
+    j iq -type error -id reg-2 {
+        j error -type cancel {
+            j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $txt
+        }
+    }
+}
+
+proc make_reg_error_bare {} {
+    j iq -type error -id reg-1 {
+        j error -type cancel {
+            j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }
+}
+
+proc drive_to_form {} {
+    $::_mock_conn inject [make_reg_features]
+    $::_mock_conn inject [make_reg_result]
+}
+
+# A form with no FORM_TYPE takes the legacy branch, where a field's var
+# becomes an element name. The var here is the server's to choose.
+proc make_reg_result_legacy {var} {
+    j iq -type result -id reg-1 {
+        j query -ns jabber:iq:register {
+            j x -ns jabber:x:data -type form {
+                j field -var username -type text-single {j required}
+                j field -var $var -type text-single {j required}
+            }
+        }
+    }
+}
+
+proc drive_to_legacy_form {var} {
+    $::_mock_conn inject [make_reg_features]
+    $::_mock_conn inject [make_reg_result_legacy $var]
+}
+
+set common {
+    -setup {
+        rename bareconn _real_bareconn
+        rename mock_bareconn bareconn
+        tacky_type create ::tacky -media-backend remote
+        set ::_events {}
+        tacky listen register <Form>       {apply {{ev} {lappend ::_events [list <Form> {*}$ev]}}}
+        tacky listen register <MediaReady> {apply {{ev} {lappend ::_events [list <MediaReady> {*}$ev]}}}
+        tacky listen register <Success>    {apply {{ev} {lappend ::_events [list <Success> {*}$ev]}}}
+        tacky listen register <Error>      {apply {{ev} {lappend ::_events [list <Error> {*}$ev]}}}
+    }
+    -cleanup {
+        tacky destroy
+        rename bareconn mock_bareconn
+        rename _real_bareconn bareconn
+    }
+}
+
+# -- Connection & features -------------------------------------------------
+
+# The stream header is the connection layer's (Phase 2); what registration
+# does on ready is wait for the features, so nothing is written yet.
+test reg-connect-writes-nothing-before-features {connect writes nothing until the features arrive} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        list [llength [$::_mock_conn get_written_raw]] [llength [$::_mock_conn get_written]]
+    } -result {0 0}
+
+test reg-connect-uses-the-taco-connection-options {a registration dials with the user's CA, the dial override and allow-plain, as an account's connection does} \
+    -setup {
+        rename bareconn _real_bareconn
+        rename mock_bareconn bareconn
+        set ::reg_ca [makeFile "" reg-ca.pem]
+        tacky_type create ::tacky -media-backend remote \
+            -tls-ca $::reg_ca -connect-host 127.0.0.1 -allow-plain 1
+    } \
+    -cleanup {
+        tacky destroy
+        rename bareconn mock_bareconn
+        rename _real_bareconn bareconn
+        removeFile reg-ca.pem
+    } \
+    -body {
+        tacky register connect -host example.com
+        list [expr {[$::_mock_conn cget -tls-ca] eq [list $::reg_ca]}] \
+             [$::_mock_conn cget -connect-host] [$::_mock_conn cget -allow-plain]
+    } -result {1 127.0.0.1 1}
+
+test reg-features-sends-query {features stanza triggers registration query} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn clear
+        $::_mock_conn inject [make_reg_features]
+        set written [$::_mock_conn get_written]
+        set iq [lindex $written 0]
+        list [xsearch $iq -get @type] [xsearch $iq query -get ns]
+    } -result {get jabber:iq:register}
+
+test reg-no-register-fires-error {missing register feature fires <Error>} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_noreg_features]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message]
+    } -result {<Error> {Server does not support in-band registration}}
+
+# -- Form parsing ----------------------------------------------------------
+
+test reg-form-event {drive_to_form fires <Form> before <MediaReady>} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        set found 0
+        foreach ev $::_events {
+            if {[lindex $ev 0] eq "<Form>"} {
+                set found 1
+                break
+            }
+            if {[lindex $ev 0] eq "<MediaReady>"} {
+                break
+            }
+        }
+        set found
+    } -result 1
+
+test reg-form-fields {form returns expected field list} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        set form [tacky register form]
+        lmap field [dict get $form fields] {dict get $field var}
+    } -result {FORM_TYPE username password captcha-fallback-text captcha-fallback-url from challenge sid ocr}
+
+test reg-form-instructions {form contains instructions} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        set form [tacky register form]
+        expr {[dict exists $form instructions] && [dict get $form instructions] ne ""}
+    } -result 1
+
+# -- Media -----------------------------------------------------------------
+
+test reg-media-ready-event {drive_to_form fires <MediaReady> for ocr field} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        set found 0
+        foreach ev $::_events {
+            if {[lindex $ev 0] eq "<MediaReady>"} {
+                set found [dict get [lrange $ev 1 end] -var]
+                break
+            }
+        }
+        set found
+    } -result ocr
+
+test reg-media-returns-bytes {media returns decoded image bytes, not base64} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        set data [tacky register media -var ocr]
+        string range $data 1 3
+    } -result {PNG}
+
+test reg-media-refuses-bytes-that-are-not-their-cid {a <data/> whose bytes do not hash to its cid, or that is not strict base64, gives no media} \
+    {*}$common \
+    -body {
+        set orig $::sample_reg_query
+        try {
+            set out {}
+            foreach body {AAAAAAAA iVBORw0K*** } {
+                set q $orig
+                set kids {}
+                foreach k [dict get $q children] {
+                    if {[dict get $k tag] eq "data"} { dict set k body $body }
+                    lappend kids $k
+                }
+                dict set q children $kids
+                set ::sample_reg_query $q
+                set ::_events {}
+                tacky register connect -host example.com
+                drive_to_form
+                set ready 0
+                foreach ev $::_events {
+                    if {[lindex $ev 0] eq "<MediaReady>"} { incr ready }
+                }
+                lappend out $ready [string length [tacky register media -var ocr]]
+            }
+            set out
+        } finally {
+            set ::sample_reg_query $orig
+        }
+    } -result {0 0 0 0}
+
+# -- Submit ----------------------------------------------------------------
+
+test reg-submit-sends-iq {submit sends IQ set with registration query} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        $::_mock_conn clear
+        tacky register submit -values {username alice password secret}
+        set written [$::_mock_conn get_written]
+        set iq [lindex $written 0]
+        list [xsearch $iq -get @type] [xsearch $iq query -get ns]
+    } -result {set jabber:iq:register}
+
+test reg-submit-legacy-var-not-a-tag \
+    {a server-chosen field var cannot become an element in the submit} \
+    {*}$common \
+    -body {
+        set evil {q></query></iq><message to='victim@example.com' type='chat'><body>pwned</body></message><iq><x }
+        tacky register connect -host example.com
+        drive_to_legacy_form $evil
+        $::_mock_conn clear
+        tacky register submit -values [list username alice $evil x]
+        set raw [::tacky::xml::write [lindex [$::_mock_conn get_written] 0]]
+        list [string match "*<message*" $raw] [string match "*pwned*" $raw] \
+            [string match "*<username>alice</username>*" $raw]
+    } -result {0 0 1}
+
+test reg-submit-legacy-known-vars-kept \
+    {legacy submit still emits the XEP-0077 fields} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_legacy_form email
+        $::_mock_conn clear
+        tacky register submit -values {username alice email a@b.c}
+        set raw [::tacky::xml::write [lindex [$::_mock_conn get_written] 0]]
+        list [string match "*<username>alice</username>*" $raw] \
+            [string match "*<email>a@b.c</email>*" $raw]
+    } -result {1 1}
+
+test reg-submit-success {IQ result after submit fires <Success>} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [make_reg_success]
+        set ev [lindex $::_events 0]
+        lindex $ev 0
+    } -result {<Success>}
+
+test reg-submit-error-text {IQ error after submit fires <Error> with message} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [make_reg_error "Username taken"]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message]
+    } -result {<Error> {Username taken}}
+
+# -- Error paths -----------------------------------------------------------
+
+test reg-iq-error-bare {IQ error without text uses child tag name} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        set ::_events {}
+        $::_mock_conn inject [make_reg_error_bare]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message]
+    } -result {<Error> not-allowed}
+
+test reg-disconnect {disconnect fires <Error> with message} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn fire_disconnect "conn lost"
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message]
+    } -result {<Error> {conn lost}}
+
+test reg-form-not-ready {form before connect errors} \
+    {*}$common \
+    -body {
+        tacky register form
+    } -returnCodes error -match glob -result {No registration session*}
+
+# -- Cancel ----------------------------------------------------------------
+
+test reg-cancel {cancel destroys session so form errors} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        tacky register cancel
+        tacky register form
+    } -returnCodes error -match glob -result {No registration session*}
+
+# -- XEP-0158 SHA-256 hashcash (mod_register_pow) ---------------------------
+
+# The form a server behind mod_register_pow hands out: username and password,
+# the captcha form's hidden from/challenge/sid, and the SHA-256 field whose
+# label is the hex suffix to hit. One hex digit here, so the solve is instant.
+proc make_reg_result_pow {label} {
+    j iq -type result -id reg-1 {
+        j query -ns jabber:iq:register {
+            j x -ns jabber:x:data -type form {
+                j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:captcha }
+                j field -var username -type text-single -label User { j required }
+                j field -var password -type text-private -label Password { j required }
+                j field -var from -type hidden { j value -body example.com }
+                j field -var challenge -type hidden { j value -body 9876543210 }
+                j field -var sid -type hidden { j value -body reg-1 }
+                j field -var SHA-256 -type text-single -label $label { j required }
+            }
+        }
+    }
+}
+
+test reg-pow-field-is-hidden-from-the-form {the SHA-256 field is ours to answer: the form hands it out hidden} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow a]
+        set form [tacky register form]
+        set out {}
+        foreach f [dict get $form fields] {
+            if {[dict get $f var] eq "SHA-256"} { lappend out [dict get $f type] [dict get $f required] }
+        }
+        set out
+    } -result {hidden 0}
+
+test reg-pow-submit-solves-and-sends {submit finds sha256(<server-jid><counter>) ending with the label and sends it with the answers} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow a]
+        $::_mock_conn clear
+        tacky register submit -values {username alice password secret}
+        # Solved in event-loop slices: wait for the iq to go out.
+        set deadline [expr {[clock milliseconds] + 5000}]
+        while {[llength [$::_mock_conn get_written]] == 0 && [clock milliseconds] < $deadline} {
+            set ::_pow_tick 0; after 10 {set ::_pow_tick 1}; vwait ::_pow_tick
+        }
+        set iq [lindex [$::_mock_conn get_written] end]
+        set vals {}
+        xsearch $iq query x field -script f {
+            dict set vals [xsearch $f -get @var] [xsearch $f value -get body]
+        }
+        set solution [dict get $vals SHA-256]
+        list [xsearch $iq -get @type] [dict get $vals username] [dict get $vals challenge] \
+            [string match "example.com*" $solution] \
+            [string match "*a" [::sha2::sha256 -hex $solution]]
+    } -result {set alice 9876543210 1 1}
+
+test reg-pow-no-field-no-solving {a form without the field submits at once, as before} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        $::_mock_conn clear
+        tacky register submit -values {username alice password secret ocr abc}
+        llength [$::_mock_conn get_written]
+    } -result 1
+
+# With the tackycrypto extension the solve is native: a five-digit label, which
+# pure Tcl would take a minute over, goes through in a slice or two.
+::tcltest::testConstraint hasTackycrypto [expr {![catch {package require tackycrypto}]}]
+
+test reg-pow-native-solves-a-real-difficulty {a five-hex-digit label is solved natively within the submit} \
+    -constraints hasTackycrypto {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow 0abcd]
+        $::_mock_conn clear
+        set t0 [clock milliseconds]
+        tacky register submit -values {username alice password secret}
+        set deadline [expr {[clock milliseconds] + 20000}]
+        while {[llength [$::_mock_conn get_written]] == 0 && [clock milliseconds] < $deadline} {
+            set ::_pow_tick 0; after 10 {set ::_pow_tick 1}; vwait ::_pow_tick
+        }
+        set iq [lindex [$::_mock_conn get_written] end]
+        set solution ""
+        xsearch $iq query x field -script f {
+            if {[xsearch $f -get @var] eq "SHA-256"} { set solution [xsearch $f value -get body] }
+        }
+        list [expr {$iq ne ""}] [string match "example.com*" $solution] \
+            [string match "*0abcd" [::sha2::sha256 -hex $solution]] \
+            [expr {[clock milliseconds] - $t0 < 15000}]
+    } -result {1 1 1 1}
+
+# -- The challenge is the server's to pick; the caps are ours ---------------
+
+# A label no digest could end with, or one past the difficulty any client
+# would finish, is refused when the form arrives: <Error>, no <Form>, and
+# nothing to submit.
+test reg-pow-label-too-long-is-refused {a label over 256 characters is malformed: <Error> and no form} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow [string repeat a 300]]
+        list [lsearch -index 0 $::_events <Form>] \
+            [string match {*proof-of-work challenge is malformed: the label is 300 characters*} [lindex $::_events end]] \
+            [catch {tacky register form}]
+    } -result {-1 1 1}
+
+test reg-pow-label-must-be-hex {a label that is not hex can never match a digest: <Error> and no form} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow "*zz"]
+        list [lsearch -index 0 $::_events <Form>] \
+            [string match {*proof-of-work challenge is malformed: the label is not hexadecimal*} [lindex $::_events end]]
+    } -result {-1 1}
+
+test reg-pow-difficulty-is-capped {a 21-digit label is past the difficulty a client accepts: <Error> and no form} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow 0123456789abcdef01234]
+        list [lsearch -index 0 $::_events <Form>] \
+            [string match {*proof-of-work challenge is too hard: 21 hex digits, at most 20*} [lindex $::_events end]]
+    } -result {-1 1}
+
+test reg-pow-headroom-over-our-servers {a 20-digit label, well past the 6 our public server asks, is still taken as a form} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow 0123456789abcdef0123]
+        list [lsearch -index 0 $::_events <Form>] [lsearch -index 0 $::_events <Error>]
+    } -result {0 -1}
+
+# The solve is bounded in time as well: a label within the caps that is
+# not hit before the deadline fails the registration with a clear error,
+# and the form is never sent.
+test reg-pow-deadline-fails-the-registration {a solve that outlasts the deadline is abandoned with <Error>; nothing is sent} \
+    {*}$common \
+    -body {
+        set saved $::taco_register_session::PowDeadlineMs
+        set ::taco_register_session::PowDeadlineMs 30
+        try {
+            tacky register connect -host example.com
+            $::_mock_conn inject [make_reg_features]
+            $::_mock_conn inject [make_reg_result_pow 0123456789ab]
+            $::_mock_conn clear
+            tacky register submit -values {username alice password secret}
+            set deadline [expr {[clock milliseconds] + 5000}]
+            while {[lsearch -index 0 $::_events <Error>] < 0 && [clock milliseconds] < $deadline} {
+                set ::_pow_tick 0; after 10 {set ::_pow_tick 1}; vwait ::_pow_tick
+            }
+            list [llength [$::_mock_conn get_written]] \
+                [string match {*proof of work was not solved within*registration abandoned*} [lindex $::_events end]]
+        } finally {
+            set ::taco_register_session::PowDeadlineMs $saved
+        }
+    } -result {0 1}
+
+# -- answers are matched to what was asked (XEP-0077 over RFC 6120 8.2) -------
+
+test reg-stray-result-is-not-success {a result whose id is not the submit's does not count as <Success>; the submit's own does} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [j iq -type result -id something-else]
+        $::_mock_conn inject [j iq -type result -id reg-1]
+        set before [lmap e $::_events { lindex $e 0 }]
+        $::_mock_conn inject [make_reg_success]
+        list $before [lmap e $::_events { lindex $e 0 }]
+    } -result {{} <Success>}
+
+test reg-answer-from-another-entity-is-ignored {the submit's id from someone other than the server is not its answer} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [j iq -type result -id reg-2 -from evil.example]
+        set a [llength $::_events]
+        $::_mock_conn inject [j iq -type result -id reg-2 -from Example.com]
+        list $a [lmap e $::_events { lindex $e 0 }]
+    } -result {0 <Success>}
+
+test reg-answer-from-the-idn-server-in-its-other-spelling-is-its-answer {a server dialled by its A-label answers from its U-label, and that is the server} \
+    {*}$common \
+    -body {
+        tacky register connect -host xn--mnchen-3ya.de
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [j iq -type result -id reg-2 -from münchen.de]
+        lmap e $::_events { lindex $e 0 }
+    } -result <Success>
+
+test reg-register-feature-in-another-namespace-is-not-it {a <register/> stream feature outside http://jabber.org/features/iq-register is no in-band registration} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn clear
+        $::_mock_conn inject [j features { j register -ns urn:example:not-ibr }]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [llength [$::_mock_conn get_written]]
+    } -result {<Error> 0}
+
+# -- XEP-0077 3.3: a password change the server answers with a form -----------
+
+# -- XEP-0445 pre-authenticated registration -----------------------------------
+
+# The features of a server that takes invitations: the ibr-token feature,
+# with or without the iq-register one (a closed registration leaves it out).
+proc make_preauth_features {{open 1}} {
+    j features {
+        if {$open} { j register -ns http://jabber.org/features/iq-register }
+        j register -ns urn:xmpp:ibr-token:0
+    }
+}
+
+# The server's answer to the iq written last, by its id.
+proc answer_last {type {text ""}} {
+    set iq [lindex [$::_mock_conn get_written] end]
+    set id [xsearch $iq -get @id]
+    if {$type eq "result"} {
+        return [j iq -type result -from example.com -id $id]
+    }
+    j iq -type error -from example.com -id $id {
+        j error -type cancel {
+            j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+        }
+    }
+}
+
+proc the_form_result {} {
+    set iq [lindex [$::_mock_conn get_written] end]
+    j iq -type result -id [xsearch $iq -get @id] {
+        j #as-is $::sample_reg_query
+    }
+}
+
+test reg-preauth-sent-first-where-the-server-takes-it {with -preauth and urn:xmpp:ibr-token:0, the first IQ is a set to the domain carrying only <preauth xmlns='urn:xmpp:pars:0' token=.../>, and no form is asked for yet} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth T0k3n+/=
+        $::_mock_conn inject [make_preauth_features]
+        set written [$::_mock_conn get_written]
+        set iq [lindex $written 0]
+        list [llength $written] [xsearch $iq -get @type] [xsearch $iq -get @to] \
+            [llength [dict get $iq children]] \
+            [xsearch $iq preauth -ns urn:xmpp:pars:0 -get @token] \
+            [llength [xsearch $iq query]]
+    } -result {1 set example.com 1 T0k3n+/= 0}
+
+test reg-preauth-accepted-then-the-form {the token's result asks for the form, which arrives as <Form>} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_preauth_features]
+        $::_mock_conn inject [answer_last result]
+        set get [lindex [$::_mock_conn get_written] end]
+        $::_mock_conn inject [the_form_result]
+        list [xsearch $get -get @type] [xsearch $get query -get ns] \
+            [llength [xsearch $get preauth]] [lindex $::_events 0 0]
+    } -result {get jabber:iq:register 0 <Form>}
+
+test reg-preauth-closed-registration-opens-with-the-token {a server offering only the ibr-token feature (registration closed) is still asked, after the token} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_preauth_features 0]
+        set first [lindex [$::_mock_conn get_written] 0]
+        $::_mock_conn inject [answer_last result]
+        set get [lindex [$::_mock_conn get_written] end]
+        list [xsearch $first preauth -ns urn:xmpp:pars:0 -get @token] \
+            [xsearch $get query -get ns] $::_events
+    } -result {tok jabber:iq:register {}}
+
+test reg-preauth-refused-is-the-servers-error {a refused token is <Error> in the server's words, and no form is asked for} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth spent
+        $::_mock_conn inject [make_preauth_features]
+        $::_mock_conn inject [answer_last error "The provided token is invalid or expired"]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message] \
+            [llength [$::_mock_conn get_written]]
+    } -result {<Error> {The provided token is invalid or expired} 1}
+
+test reg-preauth-without-the-feature-goes-without {a server without urn:xmpp:ibr-token:0 is asked for the form at once and never sees the token} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_reg_features]
+        set written [$::_mock_conn get_written]
+        set raw [::tacky::xml::write [lindex $written 0]]
+        list [llength $written] [xsearch [lindex $written 0] query -get ns] \
+            [string match *preauth* $raw] [string match *tok* $raw]
+    } -result {1 jabber:iq:register 0 0}
+
+test reg-preauth-without-the-feature-the-error-is-the-servers {there, the server's refusal of the registration is the <Error>, as it said it} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [make_reg_error "Registration is closed"]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message]
+    } -result {<Error> {Registration is closed}}
+
+test reg-no-token-at-an-invite-only-server {a server offering only invitations, given none, is an <Error> saying so, and nothing is sent} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features 0]
+        set ev [lindex $::_events 0]
+        list [lindex $ev 0] [dict get [lrange $ev 1 end] -message] \
+            [llength [$::_mock_conn get_written]]
+    } -result {<Error> {This server registers new accounts only by invitation} 0}
+
+test reg-no-token-at-an-open-server-sends-no-preauth {without a token the ibr-token feature changes nothing: the form is asked for} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        set iq [lindex [$::_mock_conn get_written] 0]
+        list [llength [$::_mock_conn get_written]] [xsearch $iq query -get ns] [llength [xsearch $iq preauth]]
+    } -result {1 jabber:iq:register 0}
+
+test reg-preauth-answer-from-elsewhere-ignored {an answer to the token from anyone but the server is not taken} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -preauth tok
+        $::_mock_conn inject [make_preauth_features]
+        set id [xsearch [lindex [$::_mock_conn get_written] end] -get @id]
+        $::_mock_conn inject [j iq -type result -from evil.example -id $id]
+        list [llength [$::_mock_conn get_written]] $::_events
+    } -result {1 {}}
+
+test reg-add-from-uri-holds-the-invitation {add_from_uri of a register link makes no account, answers the JID, and the next connect to that domain presents the token and fills the user name in} \
+    {*}$common \
+    -body {
+        set answer [tacky account add_from_uri -uri "xmpp:juliet@Example.COM?register;preauth=abc%2Bd"]
+        set accounts [tacky account list]
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        set token [xsearch [lindex [$::_mock_conn get_written] 0] preauth -ns urn:xmpp:pars:0 -get @token]
+        $::_mock_conn inject [answer_last result]
+        $::_mock_conn inject [the_form_result]
+        set user {}
+        foreach f [dict get [tacky register form] fields] {
+            if {[dict get $f var] eq "username"} { set user [dict get $f value] }
+        }
+        list $answer $accounts $token $user
+    } -result {juliet@example.com {} abc+d juliet}
+
+test reg-add-from-uri-server-only-link-answers-the-domain {a link naming only its server answers the domain; the token is held there, and a connect elsewhere carries none} \
+    {*}$common \
+    -body {
+        set answer [tacky account add_from_uri -uri "xmpp:example.com?register;preauth=tok"]
+        tacky register connect -host other.example -token b
+        $::_mock_conn inject [make_preauth_features]
+        set elsewhere [llength [xsearch [lindex [$::_mock_conn get_written] 0] preauth]]
+        tacky register connect -host example.com -token a
+        $::_mock_conn inject [make_preauth_features]
+        list $answer $elsewhere \
+            [xsearch [lindex [$::_mock_conn get_written] 0] preauth -ns urn:xmpp:pars:0 -get @token]
+    } -result {example.com 0 tok}
+
+test reg-held-invitation-spent-on-success {once a registration with the held token succeeds, the next connect to the domain carries none} \
+    {*}$common \
+    -body {
+        tacky account add_from_uri -uri "xmpp:example.com?register;preauth=tok"
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        $::_mock_conn inject [answer_last result]
+        $::_mock_conn inject [the_form_result]
+        tacky register submit -values {username alice password secret ocr x}
+        $::_mock_conn inject [answer_last result]
+        set ok [lindex $::_events end 0]
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_preauth_features]
+        list $ok [llength [xsearch [lindex [$::_mock_conn get_written] 0] preauth]]
+    } -result {<Success> 0}
+
+test reg-explicit-preauth-wins-over-the-held-one {-preauth given to connect is the one sent} \
+    {*}$common \
+    -body {
+        tacky account add_from_uri -uri "xmpp:example.com?register;preauth=held"
+        tacky register connect -host example.com -preauth given
+        $::_mock_conn inject [make_preauth_features]
+        xsearch [lindex [$::_mock_conn get_written] 0] preauth -ns urn:xmpp:pars:0 -get @token
+    } -result given
+
+test reg-add-from-uri-register-link-needs-a-token {a register link without a token, or with a malformed one, is refused and nothing is held} \
+    {*}$common \
+    -body {
+        set out {}
+        foreach uri {xmpp:example.com?register xmpp:example.com?register;preauth=
+                     {xmpp:example.com?register;preauth=a%20b} xmpp:example.com?register;preauth=%zz} {
+            catch {tacky account add_from_uri -uri $uri} m
+            lappend out $m
+        }
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        lappend out [llength [xsearch [lindex [$::_mock_conn get_written] 0] preauth]]
+    } -result {{the registration link carries no invitation token (preauth)} {the link's invitation token is malformed} {the link's invitation token is malformed} {malformed percent-encoding in "%zz"} 0}
+
+package require tacky::testhelpers
+set pwform_common [tacky_env -mock conn -account user@test.example.com]
+
+proc pwform_reply {args} {
+    $::_client.conn feed [j iq -from test.example.com \
+        -id [xsearch [lindex [$::_client.conn get_written] end] -get @id] {*}$args]
+}
+
+# The 3.3 refusal: not-authorized, and the form the server wants instead.
+proc pwform_refusal {{extra ""}} {
+    pwform_reply -type error [string map [list %EXTRA% $extra] {
+        j query -ns jabber:iq:register {
+            j x -ns jabber:x:data -type form {
+                j title -body "Password Change"
+                j field -type hidden -var FORM_TYPE { j value -body jabber:iq:register:changepassword }
+                j field -type text-single -label Username -var username { j required }
+                j field -type text-private -label "Old Password" -var old_password { j required }
+                j field -type text-private -label "New Password" -var password { j required }
+                %EXTRA%
+            }
+        }
+        j error -type modify { j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+proc pwform_field {iq var} {
+    foreach f [xsearch $iq query x field] {
+        if {[xsearch $f -get @var] eq $var} { return [xsearch $f value -get body] }
+    }
+    return MISSING
+}
+
+test reg-password-change-form-is-filled-and-sent {a change refused with the changepassword form is sent again as that form, filled with the username, the old and the new password, and a result stores the new one} \
+    {*}$pwform_common \
+    -body {
+        set ::pw_reply pending
+        $::_client configure -password oldpass
+        $::_client change_password -password newpass -command {apply {{m} { set ::pw_reply ok }}}
+        pwform_refusal
+        set iq [lindex [$::_client.conn get_written] end]
+        set sent [list [xsearch $iq query x -get @type] [pwform_field $iq FORM_TYPE] \
+            [pwform_field $iq username] [pwform_field $iq old_password] [pwform_field $iq password]]
+        pwform_reply -type result
+        list $sent $::pw_reply [$::_client cget -password]
+    } -result {{submit jabber:iq:register:changepassword user oldpass newpass} ok newpass}
+
+test reg-password-change-form-asking-more-is-an-error {a form asking for a field we cannot fill reaches -onerror and is not sent} \
+    {*}$pwform_common \
+    -body {
+        set ::pw_err ""
+        $::_client configure -password oldpass
+        $::_client change_password -password newpass -onerror {apply {{m} { set ::pw_err $m }}}
+        set n [llength [$::_client.conn get_written]]
+        pwform_refusal { j field -type text-single -label "Mother's maiden name" -var secretq { j required } }
+        list $::pw_err [expr {[llength [$::_client.conn get_written]] - $n}]
+    } -result {{The server's password change form asks for more: Mother's maiden name is required} 0}
+
+test reg-password-change-form-is-sent-once {a second form in answer to the filled one is an error, not a loop} \
+    {*}$pwform_common \
+    -body {
+        set ::pw_err ""
+        $::_client configure -password oldpass
+        $::_client change_password -password newpass -onerror {apply {{m} { set ::pw_err $m }}}
+        pwform_refusal
+        set n [llength [$::_client.conn get_written]]
+        pwform_refusal
+        list $::pw_err [expr {[llength [$::_client.conn get_written]] - $n}]
+    } -result {not-authorized 0}

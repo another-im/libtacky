@@ -7,7 +7,7 @@
 # every skipped test with the constraint that skipped it (tcltest's
 # "++++ name SKIPPED: constraint" lines), so "52 skipped" has names.
 #
-# -integration runs tests/taco_integration/ instead: the suites that dial a
+# -integration runs tests/integration/ instead: the suites that dial a
 # real XMPP server. They are opt-in and need one running -- normally started
 # by tests/servers/with_prosody.sh or with_ejabberd.sh, which then run this
 # script with XMPP_SERVER (the server's name, for per-server constraints) and
@@ -19,14 +19,14 @@
 #
 # -j N runs N suites at a time (default: every core, `nproc`; until 2026-09-29
 # it was 1, one after another). Each child gets a tcltest tmpdir of its own under
-# tests/taco/.tmp/run-<pid>-<microseconds>/ (the pid alone repeats across
+# tests/client/.tmp/run-<pid>-<microseconds>/ (the pid alone repeats across
 # containers, whose process numbers start low), so two suites' makeFile/removeFile never meet,
 # and neither do two runners in one checkout: the run removes its own
 # directory at the end and nothing else (2026-09-29: a second runner's
 # end-of-run delete of the whole .tmp/ took a running suite's scratch
 # files from under it, and test_file.tcl failed with ENOENT from
 # makeFile); the working directory is
-# still tests/taco, where the helpers are found. The whole run is CPU-bound
+# still tests/client, where the helpers are found. The whole run is CPU-bound
 # in one interpreter per suite, so N cores make it about N times faster;
 # `make test-tacky` passes JOBS. A suite that opens a fixed port would fail
 # beside itself -- none does today; the loopback peers take port 0.
@@ -38,7 +38,7 @@
 
 set here [file normalize [file dirname [info script]]]
 set root [file dirname $here]
-set suiteDir [file join $here taco]
+set suiteDir [file join $here client]
 set verbose 0
 set skips 0
 set integration 0
@@ -63,7 +63,7 @@ set pattern [expr {[llength $args] ? [lindex $args 0] : "test_*.tcl"}]
 
 set server ""
 if {$integration} {
-    set suiteDir [file join $here taco_integration]
+    set suiteDir [file join $here integration]
     foreach v {XMPP_SERVER SPOOF_SSL_CERT} {
         if {$loadOnly} break
         if {![info exists env($v)] || $env($v) eq ""} {
@@ -159,7 +159,7 @@ if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TA
 # _build/ext/* holds the Tcl 9 extensions built by deps.mk (sqlite3,
 # tackyomemo, ...; taco cannot load without those two, and tackymedia in a
 # build with a native media backend), one directory per extension.
-# tests/taco stays on the path in integration mode: the helpers and wait
+# tests/client stays on the path in integration mode: the helpers and wait
 # primitives the integration suites share live there.
 #
 # TACO_EXT_DIR names another tree of the same shape to take them from first
@@ -185,7 +185,7 @@ foreach d [extPackageDirs $buildTree] {
 }
 set env(TACO_AUTOPATH) [join [list [file join $root lib] \
                                   {*}$extDirs \
-                                  [file join $here taco] \
+                                  [file join $here client] \
                                   [file join $here driver] \
                                   $suiteDir] "
 "]

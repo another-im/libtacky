@@ -2,7 +2,7 @@ package provide tackywire 0.1
 package require json
 package require json::write
 package require snit
-package require taco
+package require tacky::xmpp::client
 
 # The JSON wire protocol every host of the backend speaks: the schema
 # conversion (jsonify), the emit sink behind `tacky`, the request dispatcher,

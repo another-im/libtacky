@@ -1,0 +1,487 @@
+# Liveness in the Tcl session (lib/xmpp/session/liveness.tcl), over
+# mock_stream.tcl on its virtual clock: the constants (R17), the watchdog,
+# backoff, fast-failure cap, offline hold and hedges, probes under an
+# SRTT-grown grace, the keepalive with and without stream management, the
+# clock-jump detector and the redial at once (R18), and close and suspend
+# (R20). The Tcl ports of the Rust session's session.rs tests (until 2026-10-07)
+# (the_probe_grace_grows_with_the_round_trip_up_to_the_cap,
+# the_probe_grace_falls_back_to_the_ack_timeout,
+# a_wall_clock_far_ahead_of_the_monotonic_one_is_a_jump,
+# the_watchdog_gives_every_dial_the_connect_timeout_and_keeps_the_resume_id,
+# a_silent_probe_ends_the_link_after_the_grace_and_a_byte_answers_it,
+# network_changed_probes_a_live_link_and_leaves_a_young_dial_alone,
+# set_online_false_holds_offline_without_an_error_and_true_dials_at_once,
+# away_only_the_first_instant_failures_get_the_short_wait,
+# away_the_offline_hedge_is_long_and_coming_back_shortens_it,
+# an_instant_failure_waits_at_most_the_fast_failure_wait,
+# close_writes_the_footer_clears_the_queue_and_says_disconnected_once,
+# a_clock_jump_while_connected_is_a_network_change,
+# close_before_the_transport_opened_cuts_it_without_a_footer,
+# one_probe_at_a_time_and_the_network_word_on_a_settled_session_is_nothing,
+# without_stream_management_the_keepalive_pings_the_server,
+# close_keeps_the_credential_and_ack_events,
+# network_changed_redials_a_connected_stream_that_cannot_be_probed) and of
+# runner.rs's liveness cases.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::sessionrig
+
+proc ready {args} {
+    set S [rig::new {*}$args]
+    rig::connect
+    rig::events
+    rig::wire
+    return $S
+}
+proc drop {{why gone}} { mockstream::closed [rig::h] eof $why; rig::drain }
+# The soonest deadline the session is under, from now (the Rust session's
+# Sleep); "" for none.
+proc sleep {S} {
+    set at [::tacky::xmpp::session::liveness::Soonest $S]
+    if {$at eq ""} { return "" }
+    return [expr {$at - [tacky::stream now]}]
+}
+proc first {type} {
+    foreach e [rig::notable] { if {[dict get $e type] eq $type} { return $e } }
+    return ""
+}
+
+# -- R17: the constants ------------------------------------------------------------
+
+test live-r17-constants {the liveness numbers are the Rust session's} -body {
+    namespace eval ::tacky::xmpp::session::liveness {
+        list $PROBE_GRACE $PROBE_GRACE_MAX $CLOCK_JUMP $OFFLINE_RETRY $OFFLINE_RETRY_AWAY \
+            $FAST_FAILURE $FAST_FAILURE_WAIT $FAST_FAILURE_ATTEMPTS
+    }
+} -result {1000 10000 10000 60000 600000 2000 5000 3}
+
+test live-r17-defaults {the configure defaults: connect 20 s, ack 60 s, probe grace 1 s, resume 5 s, ping 90 s, the backoff schedule, five redirects, 5,000 unacked, <r/> after 100 ms or 50 sends} -body {
+    set S [rig::new]
+    set c [::tacky::xmpp::session::Get $S config]
+    set S2 [tacky::xmpp::session::open -command list]
+    tacky::xmpp::session::configure $S2 -domain d
+    set c [::tacky::xmpp::session::Get $S2 config]
+    tacky::xmpp::session::destroy $S2
+    list [dict get $c -connect-timeout] [dict get $c -ack-timeout] [dict get $c -probe-grace] \
+        [dict get $c -resume-timeout] [dict get $c -ping-interval] [dict get $c -backoff] \
+        $::tacky::xmpp::session::stream::MAX_REDIRECTS $::tacky::xmpp::session::sm::MAX_UNACKED \
+        $::tacky::xmpp::session::sm::R_DELAY $::tacky::xmpp::session::sm::R_BATCH
+} -result {20000 60000 1000 5000 90000 {1000 2000 3000 5000 10000 15000 30000} 5 5000 100 50}
+
+test live-r17-grace-grows-with-the-round-trip {a fast link keeps the floor; three round trips when longer; capped at 10 s; the EWMA takes 1/8 of each sample} -body {
+    set S [rig::new]
+    set g {}
+    ::tacky::xmpp::session::Dset $S liveness srtt 100
+    lappend g [::tacky::xmpp::session::liveness::Grace $S]
+    ::tacky::xmpp::session::Dset $S liveness srtt 2000
+    lappend g [::tacky::xmpp::session::liveness::Grace $S]
+    ::tacky::xmpp::session::Dset $S liveness srtt 5000
+    lappend g [::tacky::xmpp::session::liveness::Grace $S]
+    ::tacky::xmpp::session::Dset $S liveness srtt ""
+    ::tacky::xmpp::session::liveness::NoteRtt $S 800
+    lappend g [::tacky::xmpp::session::Dget $S liveness srtt]
+    ::tacky::xmpp::session::liveness::NoteRtt $S 0
+    lappend g [::tacky::xmpp::session::Dget $S liveness srtt]
+} -result {1000 6000 10000 800 700}
+
+test live-r17-grace-falls-back-to-the-ack-timeout {a probe grace of 0 is the ack timeout} -body {
+    set S [rig::new -probe-grace 0 -ack-timeout 60000]
+    ::tacky::xmpp::session::liveness::Grace $S
+} -result 60000
+
+test live-r17-fast-failure-cap {an instant failure waits at most 5 s; a dial that took its time waits the backoff entry out} -body {
+    set S [rig::new -autoreconnect 1 -backoff {30000}]
+    tacky::xmpp::session::connect $S
+    rig::events
+    drop refused
+    set e [first conn_error]
+    set out [list [dict get $e retry_in_ms] [rig::st attempt]]
+    rig::advance 5000
+    rig::advance 2000
+    rig::events
+    drop reset
+    lappend out [dict get [first conn_error] retry_in_ms]
+} -result {5000 1 30000}
+
+test live-r17-away-only-the-first-instant-failures-are-short {while the user is away, only the first three instant failures get the short wait} -body {
+    set S [rig::new -autoreconnect 1 -backoff {30000}]
+    tacky::xmpp::session::active $S 0
+    tacky::xmpp::session::connect $S
+    rig::events
+    set waits {}
+    for {set i 0} {$i < 5} {incr i} {
+        drop "no address"
+        set w [dict get [first conn_error] retry_in_ms]
+        lappend waits $w
+        rig::advance $w
+    }
+    set waits
+} -result {5000 5000 5000 30000 30000}
+
+test live-r17-backoff-walks-the-schedule {each failure takes the next entry, the last repeating; Ready starts it over} -body {
+    set S [ready -autoreconnect 1 -backoff {100 200 300}]
+    set waits {}
+    for {set i 0} {$i < 4} {incr i} {
+        rig::advance 3000
+        drop
+        set w [dict get [first conn_error] retry_in_ms]
+        lappend waits $w [rig::st attempt]
+        rig::advance $w
+    }
+    rig::open
+    rig::login
+    lappend waits [rig::st attempt]
+} -result {100 1 200 2 300 3 300 4 0}
+
+# -- R18: the watchdog, probes, the network ------------------------------------------
+
+test live-r18-the-watchdog-gives-every-dial-the-connect-timeout {a dial that goes nowhere ends at the connect timeout; with a resume id held the id is kept} -body {
+    set S [rig::new -connect-timeout 300]
+    tacky::xmpp::session::connect $S
+    set out [sleep $S]
+    rig::events
+    rig::advance 299
+    lappend out [rig::st state]
+    rig::events
+    rig::advance 1
+    set evs [rig::notable]
+    lappend out [dict get [lindex $evs 0] reason] [dict get [lindex $evs 1] state]
+    set S [ready -connect-timeout 300 -resume-timeout 50]
+    tacky::xmpp::session::suspend $S
+    lappend out [rig::st resumable]
+    tacky::xmpp::session::connect $S
+    lappend out [sleep $S]
+    rig::events
+    rig::advance 300
+    lappend out [dict get [first disconnected] reason] [rig::st resumable]
+} -result {300 connecting {connect timed out after 300ms} disconnected 1 300 {connect timed out after 300ms (the resume id is kept)} 1}
+
+test live-r18-a-silent-probe-redials-at-once {the keepalive probe answered by a stanza resets it; the next measured a round trip and waits three of them; unanswered, the link ends, `connecting` is said and the backoff is not waited} -body {
+    set S [ready -autoreconnect 1 -backoff {20000} -ping-interval 300 -probe-grace 200]
+    set out [sleep $S]
+    rig::advance 300
+    lappend out [rig::wire] [sleep $S]
+    rig::advance 100
+    rig::el "<message from='you@example.test/p' id='x'/>"
+    rig::events
+    lappend out [sleep $S]
+    rig::advance 300
+    lappend out [rig::wire] [sleep $S]
+    rig::events
+    rig::advance 300
+    set evs [rig::notable]
+    set e [lindex $evs 0]
+    lappend out [dict get $e type] [string match *probe* [dict get $e reason]] [dict get $e retry_in_ms] \
+        [dict get [lindex $evs 1] state] [rig::st resumable] [rig::st state] \
+        [expr {[mockstream::last] ne ""}]
+} -result {300 {<r xmlns='urn:xmpp:sm:3'/>} 200 300 {<r xmlns='urn:xmpp:sm:3'/>} 300 conn_error 1 0 connecting 1 connecting 1}
+
+test live-r18-network-changed-probes-and-spares-a-young-dial {a dial just made is left alone; an old one is restarted; a live link is probed and an answered probe keeps it} -body {
+    set S [rig::new -resume-timeout 600]
+    tacky::xmpp::session::connect $S
+    set h1 [rig::h]
+    set out [tacky::xmpp::session::network_changed $S]
+    rig::advance 600
+    lappend out [tacky::xmpp::session::network_changed $S] [expr {[rig::h] ne $h1}]
+    rig::open
+    rig::login
+    rig::events; rig::wire
+    lappend out [tacky::xmpp::session::network_changed $S] [rig::wire]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+    rig::advance 1100
+    lappend out [rig::st state]
+} -result {0 1 1 1 {<r xmlns='urn:xmpp:sm:3'/>} connected}
+
+test live-r18-network-changed-redials-a-stream-without-sm {a connected stream without stream management cannot be probed and is dialled again} -body {
+    set S [rig::new]
+    rig::connect "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    set out [list [rig::st state] [rig::st sm_enabled]]
+    rig::events; rig::wire
+    set h1 [rig::h]
+    lappend out [tacky::xmpp::session::network_changed $S] [rig::wire] [rig::states] [expr {[rig::h] ne $h1}]
+} -result {connected 0 1 {} connecting 1}
+
+test live-r18-one-probe-at-a-time {nothing to do while disconnected; online already; one probe out at a time; nothing while suspended or twice suspended} -body {
+    set S [rig::new]
+    set out [list [tacky::xmpp::session::network_changed $S] [tacky::xmpp::session::online $S 1]]
+    rig::connect
+    rig::wire
+    lappend out [tacky::xmpp::session::online $S 1] [tacky::xmpp::session::network_changed $S] [rig::wire] \
+        [tacky::xmpp::session::network_changed $S] [rig::wire]
+    tacky::xmpp::session::suspend $S
+    lappend out [tacky::xmpp::session::network_changed $S] [tacky::xmpp::session::suspend $S]
+} -result {0 0 0 1 {<r xmlns='urn:xmpp:sm:3'/>} 1 {} 0 0}
+
+test live-r18-any-byte-answers-a-probe {a probe answered by any inbound element, not only <a/>, keeps the link} -body {
+    set S [ready -probe-grace 200]
+    tacky::xmpp::session::network_changed $S
+    rig::advance 150
+    rig::el "<presence from='you@example.test/p'/>"
+    rig::advance 200
+    rig::st state
+} -result connected
+
+test live-r18-offline-holds-without-error {online 0 turns a waiting session into offline, no conn_error, no attempt, the hedge dial a minute on; its failure stays offline; online 1 dials at once} -body {
+    set S [ready -autoreconnect 1 -backoff {30000}]
+    drop
+    set out [list [rig::st state] [rig::st attempt]]
+    rig::events
+    lappend out [tacky::xmpp::session::online $S 0] [rig::types] [rig::st state] [rig::st attempt] \
+        [rig::st retry_in_ms] [rig::st resumable] [sleep $S]
+    rig::advance 60000
+    lappend out [rig::states]
+    drop "no route"
+    lappend out [rig::states] [rig::st attempt]
+    lappend out [tacky::xmpp::session::online $S 1] [rig::states]
+} -result {waiting 1 1 state offline 0 {} 1 60000 connecting offline 0 1 connecting}
+
+test live-r18-offline-on-a-live-link-probes {online 0 on a connected stream probes it; silent, it ends into offline} -body {
+    set S [ready -autoreconnect 1 -probe-grace 200]
+    set out [tacky::xmpp::session::online $S 0]
+    lappend out [rig::wire]
+    rig::events
+    rig::advance 200
+    lappend out [rig::states]
+} -result {1 {<r xmlns='urn:xmpp:sm:3'/>} offline}
+
+test live-r18-away-the-hedge-is-long {away, the offline hedge is ten minutes; back in front it comes down to one} -body {
+    set S [ready -autoreconnect 1]
+    tacky::xmpp::session::active $S 0
+    drop
+    rig::events
+    tacky::xmpp::session::online $S 0
+    set out [list [rig::st state] [sleep $S]]
+    tacky::xmpp::session::active $S 1
+    lappend out [sleep $S]
+} -result {offline 600000 60000}
+
+test live-r18-a-clock-jump-is-a-network-change {the wall clock an hour ahead of the monotonic one on a tick: the process slept, and the socket is probed} -body {
+    set S [ready]
+    mockstream::wall 3600000
+    rig::advance 1000
+    set logs [lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} }]
+    list [rig::wire] [llength [lsearch -all -glob $logs "the clock jumped*"]]
+} -result {{<r xmlns='urn:xmpp:sm:3'/>} 1}
+
+test live-r18-the-clock-jump-rule {no jump when both clocks move together, or when the wall moves just 10 s ahead; one millisecond more is one; a clock set back is none} -body {
+    set S [ready -ping-interval 0]
+    set out {}
+    foreach {wall mono} {0 1000 0 600000 10000 0 10001 0} {
+        mockstream::wall $wall
+        rig::advance $mono
+        lappend out [string match *<r* [rig::wire]]
+        rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+    }
+    mockstream::wall -3600000
+    rig::advance 1000
+    lappend out [string match *<r* [rig::wire]]
+} -result {0 0 0 1 0}
+
+test live-r18-keepalive-without-sm-pings {without stream management the keepalive is an XEP-0199 ping to the server under the same grace; another sender's answer is the host's; the server's is swallowed; silence ends the link} -body {
+    set S [rig::new -autoreconnect 1 -backoff {20000} -ping-interval 300 -probe-grace 200]
+    rig::connect "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    rig::events; rig::wire
+    set out [list [rig::st sm_enabled] [sleep $S]]
+    rig::advance 300
+    set ping [lindex [mockstream::take [rig::h]] 0]
+    set id [dict get $ping attrs id]
+    lappend out [dict get $ping attrs type] [dict get $ping attrs to] \
+        [dict get [lindex [dict get $ping children] 0] ns] [sleep $S]
+    rig::el "<iq type='result' id='$id' from='mallory@evil.test/x'/>"
+    lappend out [llength [lsearch -all -index 1 [rig::notable] stanza]]
+    rig::advance 300
+    set ping [lindex [mockstream::take [rig::h]] 0]
+    set id [dict get $ping attrs id]
+    rig::el "<iq type='result' id='$id' from='example.test'/>"
+    lappend out [llength [lsearch -all -index 1 [rig::notable] stanza]] [rig::st state]
+    rig::advance 300
+    rig::wire
+    rig::events
+    rig::advance 600
+    set e [first conn_error]
+    lappend out [string match *probe* [dict get $e reason]] [dict get $e retry_in_ms]
+} -result {0 300 get example.test urn:xmpp:ping 200 1 0 connected 1 0}
+
+test live-r18-keepalive-on-a-component-stream-pings-the-server-domain {a component stream with -ping-to idles past -ping-interval and pings from its domain to that server domain; an answer from anyone else, or with no from, is not the server's; the server's is swallowed; silence ends the link} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s -username {} \
+        -port 5347 -ping-to example.test -autoreconnect 1 -backoff {20000} \
+        -ping-interval 300 -probe-grace 200]
+    tacky::xmpp::session::connect $S
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc}
+    rig::el "<handshake/>"
+    rig::events; mockstream::take [rig::h]
+    set out [list [sleep $S]]
+    rig::advance 300
+    set ping [lindex [mockstream::take [rig::h]] 0]
+    set id [dict get $ping attrs id]
+    lappend out [dict get $ping attrs type] [dict get $ping attrs from] [dict get $ping attrs to] \
+        [dict get [lindex [dict get $ping children] 0] ns]
+    rig::el "<iq type='result' id='$id' from='mallory@evil.test/x'/>"
+    rig::el "<iq type='result' id='$id'/>"
+    lappend out [llength [lsearch -all -index 1 [rig::notable] stanza]]
+    rig::advance 300
+    set ping [lindex [mockstream::take [rig::h]] 0]
+    set id [dict get $ping attrs id]
+    rig::el "<iq type='result' id='$id' from='example.test' to='comp.example.test'/>"
+    lappend out [llength [lsearch -all -index 1 [rig::notable] stanza]] [rig::st state]
+    rig::advance 300
+    rig::events
+    rig::advance 600
+    set e [first conn_error]
+    lappend out [string match *probe* [dict get $e reason]]
+} -result {300 get comp.example.test example.test urn:xmpp:ping 2 0 connected 1}
+
+test live-r18-a-component-without-ping-to-sends-no-keepalive {a component stream with no -ping-to is never probed: there is no server domain to ping} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s -username {} \
+        -port 5347 -ping-interval 300 -probe-grace 200]
+    tacky::xmpp::session::connect $S
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc}
+    rig::el "<handshake/>"
+    rig::events; mockstream::take [rig::h]
+    rig::advance 1000
+    list [sleep $S] [llength [mockstream::take [rig::h]]] [rig::st state]
+} -result {{} 0 connected}
+
+test live-r18-a-redial-says-why-and-how-long {a retried failure is conn_error with the wait, then `waiting`, and the status counts the wait down} -body {
+    set S [ready -autoreconnect 1 -backoff {1000}]
+    drop
+    set evs [rig::notable]
+    set out [list [lmap e $evs {dict get $e type}] [dict get [lindex $evs 1] state] [rig::st retry_in_ms]]
+    rig::advance 400
+    lappend out [rig::st retry_in_ms]
+} -result {{conn_error state} waiting 1000 600}
+
+test live-r18-a-failure-without-autoreconnect-is-final {without -autoreconnect a transport failure is disconnected and nothing is scheduled} -body {
+    set S [ready]
+    drop
+    set evs [rig::notable]
+    list [lmap e $evs {dict get $e type}] [dict get [lindex $evs 0] reason] [rig::st state] [sleep $S]
+} -result {{disconnected state} gone disconnected {}}
+
+test live-r18-auth-errors-are-never-retried {an authentication failure is auth_error then disconnected, even under -autoreconnect} -body {
+    set S [rig::new -autoreconnect 1]
+    set ::rig::Server(auto) 0
+    rig::connect
+    rig::el "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>"
+    set evs [rig::notable]
+    set e [lsearch -inline -index 1 $evs auth_error]
+    set states [lmap x $evs { expr {[dict get $x type] eq "state" ? [dict get $x state] : [continue]} }]
+    list [dict get $e condition] [dict get $e relink] [lindex $states end] [rig::st state] [sleep $S]
+} -result {not-authorized 0 disconnected disconnected {}}
+
+# -- R20: close and suspend --------------------------------------------------------------
+
+test live-r20-close-says-disconnected-once {close writes the footer, drops what the host has not drained, says `disconnected` once, and nothing is left to wait for} -body {
+    set S [ready]
+    mockstream::element [rig::h] "<message from='you@example.test/p' id='late'/>"
+    tacky::xmpp::session::close $S
+    set evs [rig::events]
+    list [rig::wire] $evs [rig::st connected] [rig::st resumable] [rig::st state] [sleep $S]
+} -result {</stream:stream> {{type state state disconnected}} 0 0 disconnected {}}
+
+test live-r20-close-keeps-the-records {close keeps the token and ack events queued ahead of it and drops the rest} -body {
+    set S [ready]
+    foreach ev {
+        {type fast_token_used count 2 token a}
+        {type fast_token token b mechanism HT-SHA-256-NONE expiry {}}
+        {type stanza h 1 node {}}
+        {type fast_token_rejected condition not-authorized token a}
+        {type oauth_token_rejected condition not-authorized}
+        {type acked stanzas {} ops {}}
+        {type log level debug text x}
+    } { ::tacky::xmpp::session::session::Emit $S $ev }
+    tacky::xmpp::session::close $S
+    lmap e [rig::events] { dict get $e type }
+} -result {fast_token_used fast_token fast_token_rejected oauth_token_rejected acked state}
+
+test live-r20-close-before-the-transport-opened {close of a dial not yet open cuts it without a footer} -body {
+    set S [rig::new]
+    tacky::xmpp::session::connect $S
+    set h [rig::h]
+    rig::events
+    tacky::xmpp::session::close $S
+    list [rig::wire] [rig::states]
+} -result {{} disconnected}
+
+test live-r20-close-while-waiting-cancels-the-schedule {close while a reconnect is scheduled cancels it} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    drop
+    set n [llength [mockstream::handles]]
+    tacky::xmpp::session::close $S
+    rig::advance 500
+    list [rig::st state] [expr {[llength [mockstream::handles]] <= $n}] [sleep $S]
+} -result {disconnected 1 {}}
+
+test live-r20-suspend-and-resume {suspend cuts without a footer and keeps the session and the queue; nothing reconnects; connect resumes} -body {
+    set S [ready -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [rig::msg s1]
+    rig::wire
+    set out [tacky::xmpp::session::suspend $S]
+    lappend out [rig::wire] [rig::states] [rig::st resumable] [rig::st unacked] [rig::st connected]
+    rig::advance 1000
+    lappend out [rig::states] [tacky::xmpp::session::suspend $S]
+    set ::rig::Server(resume_h) 0
+    rig::open
+    rig::login
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    lappend out [dict get $e resumed] [string match *id='s1'* [rig::wire]]
+} -result {1 {} suspended 1 1 0 {} 0 1 1}
+
+test live-r20-no-credential-in-the-logs {the logs of a sign-in, a resume and an end name no password, no resume id} -body {
+    set S [ready -autoreconnect 1 -backoff {100} -password hunter2]
+    set ::rig::Server(sid) secret-resume-id
+    tacky::xmpp::session::close $S
+    rig::events
+    rig::connect
+    drop
+    rig::advance 100
+    rig::open
+    rig::login
+    set logs [lmap e [rig::events] { expr {[dict get $e type] eq "log" ? [dict get $e text] : [continue]} }]
+    list [expr {[llength $logs] > 5}] [string match *hunter2* $logs] [string match *secret-resume-id* $logs] \
+        [string match *[binary encode base64 "\0me\0hunter2"]* $logs]
+} -result {1 0 0 0}
+
+# -- the timer itself, on real time ------------------------------------------------------
+
+proc wait_until {script {ms 2000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 [list expr $script]] && [clock milliseconds] < $end} {
+        after 10 {set ::_w 1}
+        vwait ::_w
+    }
+    uplevel 1 [list expr $script]
+}
+
+test live-the-timer-fires-on-real-time {with the real clock the one timer wakes the session for the backoff's redial and for a probe's grace, with no tick from outside} -cleanup {
+    mockstream::clock virtual
+} -body {
+    set S [rig::new -autoreconnect 1 -backoff {50} -probe-grace 80]
+    mockstream::clock real
+    rig::connect
+    set h1 [rig::h]
+    mockstream::closed $h1 eof gone
+    set out [wait_until {[rig::h] ne "" && [rig::h] ne $h1}]
+    rig::open
+    rig::login
+    rig::events
+    tacky::xmpp::session::network_changed $S
+    set h2 [rig::h]
+    lappend out [wait_until {[rig::h] ne $h2}] [string match *probe* [lsearch -inline -index 1 [rig::notable] conn_error]]
+} -result {1 1 1}
+
+test live-review-b3-bytes-answer-a-probe {bytes the core has read and not yet delivered answer a probe as an element would} -body {
+    set S [ready -probe-grace 200]
+    tacky::xmpp::session::network_changed $S
+    rig::advance 100
+    mockstream::bytes [rig::h]
+    rig::advance 150
+    set out [rig::st state]
+    # A new probe, and bytes read before it answer nothing: the grace (three
+    # round trips of 100 ms by now) runs out.
+    tacky::xmpp::session::network_changed $S
+    rig::advance 400
+    lappend out [rig::st state]
+} -result {connected disconnected}

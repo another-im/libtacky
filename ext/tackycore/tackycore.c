@@ -478,7 +478,7 @@ ts_str(Tcl_Obj *o)
 }
 
 /* One entry of connect's `overrides`: a dict {host H ?sha256 HEX?
- * ?ignore_until SECONDS?} (the -tls-overrides entries lib/taco keeps;
+ * ?ignore_until SECONDS?} (the -tls-overrides entries lib/xmpp/client keeps;
  * sha256_hex is taken for sha256 too). The fingerprint and the host are the
  * core's to check. */
 static int

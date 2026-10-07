@@ -1,5 +1,5 @@
 # component.tcl - `tacky::xmpp::component`, an XEP-0114 component host over one
-# `tacky::session` (README.md beside this file is the contract).
+# `tacky::xmpp::session` (README.md beside this file is the contract).
 #
 # The session does the dial, the SHA-1 handshake, the namespace swap,
 # reconnects and the keepalive (-mode component, -ping-to the server). This
@@ -14,8 +14,8 @@
 # Events and request callbacks are queued and delivered from the event loop,
 # never from inside the call that caused them, as the session's are.
 
-package require tacky::session
-package require xmpp
+package require tacky::xmpp::session
+package require tacky::xmpp
 package require tackycrypto
 
 namespace eval ::tacky::xmpp::component {
@@ -147,13 +147,13 @@ proc ::tacky::xmpp::component::api::New {args} {
         if {![string is entier -strict $v]} { Arg "$k: expected integer but got \"$v\"" }
         if {$v < 1} { Arg "$k must be >= 1" }
     }
-    set S [tacky::session::open -command [list ::tacky::xmpp::component::component::OnSession tackycomponent[expr {$N + 1}]]]
+    set S [tacky::xmpp::session::open -command [list ::tacky::xmpp::component::component::OnSession tackycomponent[expr {$N + 1}]]]
     if {[catch {
-        tacky::session::configure $S -mode component -domain $domain \
+        tacky::xmpp::session::configure $S -mode component -domain $domain \
             -password [dict get $o -secret] -host [dict get $o -host] -port [dict get $o -port] \
             -username {} -resource {} -autoreconnect $reconnect -ping-to $server {*}$passed
     } err opts]} {
-        tacky::session::destroy $S
+        tacky::xmpp::session::destroy $S
         return -options [dict replace $opts -level 1] $err
     }
     set H tackycomponent[incr N]
@@ -179,14 +179,14 @@ proc ::tacky::xmpp::component::api::Connect {H} {
     if {[Get $H state] in {connecting connected}} return
     Set $H fatal 0
     Set $H ever_ready 0
-    tacky::session::connect [Get $H session]
+    tacky::xmpp::session::connect [Get $H session]
     return
 }
 
 proc ::tacky::xmpp::component::api::Close {H} {
     Check $H
     set was [Get $H state]
-    tacky::session::close [Get $H session]
+    tacky::xmpp::session::close [Get $H session]
     Set $H ready 0
     component::FailPending $H "closed by the host"
     if {$was ne "disconnected"} {
@@ -203,7 +203,7 @@ proc ::tacky::xmpp::component::api::Destroy {H} {
             catch {::tacky::xmpp::component::${f}::Destroy $H}
         }
     }
-    catch {tacky::session::destroy [Get $H session]}
+    catch {tacky::xmpp::session::destroy [Get $H session]}
     dict for {tid t} [Get $H timers] { after cancel [lindex $t 0] }
     set d [Get $H deliver]
     if {$d ne ""} { after cancel $d }
@@ -213,7 +213,7 @@ proc ::tacky::xmpp::component::api::Destroy {H} {
 
 proc ::tacky::xmpp::component::api::Status {H} {
     Check $H
-    set st [tacky::session::status [Get $H session]]
+    set st [tacky::xmpp::session::status [Get $H session]]
     set sessions 0
     if {[info commands ::tacky::xmpp::component::adhoc::Count] ne ""} {
         catch {set sessions [::tacky::xmpp::component::adhoc::Count $H]}
@@ -487,7 +487,7 @@ proc ::tacky::xmpp::component::component::Ended {H ev} {
     FailPending $H $reason
     if {$fatal} {
         Set $H fatal 1
-        catch {tacky::session::close [Get $H session]}
+        catch {tacky::xmpp::session::close [Get $H session]}
         Emit $H [dict create type error reason $reason condition $cond retry_in_ms "" fatal 1]
         Emit $H [dict create type disconnected reason $reason condition $cond]
         return
@@ -697,7 +697,7 @@ proc ::tacky::xmpp::component::component::Send {H node} {
     } elseif {![Ours $H $from]} {
         Arg "a component sends as [Get $H domain] or a JID at it, not as \"$from\""
     }
-    tacky::session::send [Get $H session] $node
+    tacky::xmpp::session::send [Get $H session] $node
 }
 
 proc ::tacky::xmpp::component::component::CheckRequest {request} {

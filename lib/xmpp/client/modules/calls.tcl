@@ -1,0 +1,3255 @@
+# Voice calls (XEP-0166/0167/0176). Signaling - Jingle, JMI, SDP conversion,
+# call state - lives here; the media itself is behind `tacky::media`, whose
+# active backend owns ICE/DTLS/RTP and the mic/speaker/camera path. XEP-0353
+# Jingle Message Initiation rings the right device without GUI-side resource
+# discovery.
+#
+# tacky calls start  -acc $jid -to <bare jid> ?-command $cb?   ;# returns sid
+# tacky calls accept -acc $jid -sid $sid
+# tacky calls reject -acc $jid -sid $sid ?-reason decline?
+# tacky calls hangup -acc $jid -sid $sid ?-reason success?
+#
+# tacky calls set_hold -acc $jid -sid $sid -on 0|1              ;# XEP-0167 hold/unhold
+# tacky calls set_mute -acc $jid -sid $sid -on 0|1 ?-media audio|video?  ;# mute/unmute
+#
+# tacky calls set_devices         -acc $jid -sid $sid ?-input $id? ?-output $id?
+#   ;# per-call device override; does not touch the persisted preference.
+#
+# tacky calls list   -acc $jid ?-command $cb?
+#   ;# -> one dict per live call: sid peer direction state peer_ringing
+#
+# Enumeration and the persisted preferred device + volume live on the
+# process-global `audio` module (see lib/xmpp/client/modules/audio.tcl). Volume
+# has no per-call override — `tacky audio set_volume` is the only knob.
+#
+# tacky listen calls <Outgoing>        $cmd  ;# -sid $sid -to $jid
+# tacky listen calls <Incoming>        $cmd  ;# -sid $sid -from $jid
+# tacky listen calls <Ringing>         $cmd  ;# -sid $sid          (caller side: peer device alerting)
+# tacky listen calls <Active>          $cmd  ;# -sid $sid          (RTP flowing)
+# tacky listen calls <Ended>           $cmd  ;# -sid $sid -outcome $o -direction in|out -duration_ms $n -video $b  (terminal — normal teardown)
+# tacky listen calls <Failed>          $cmd  ;# same fields, -outcome failed, -reason $text  (terminal — unrecoverable)
+#
+# -outcome names how it ended: ended (connected, then hung up; -duration_ms
+# is the connected time), missed (incoming, nobody here answered), unanswered
+# (outgoing, the peer never answered), declined (incoming: by us; outgoing: by
+# the peer), failed, other_device (a sibling device of ours took or ended
+# it). The same record goes into the peer's chat as a history row through
+# `message log_call`, whose content is {type call state direction duration_ms
+# video sid reason}: what a front end draws as "Outgoing call, 3 min" or
+# "Missed call" in the conversation, Dino-style. Local only: MAM never
+# returns a call, so each device logs the calls it saw. An unanswered call
+# rings for RING_TIMEOUT_MS and is then missed (incoming) or retracted and
+# unanswered (outgoing).
+# tacky listen calls <Warning>         $cmd  ;# -sid $sid -reason $text  (non-fatal; call continues)
+# tacky listen calls <PeerState>       $cmd  ;# -sid $sid -held B -audio_muted B -video_muted B
+#                                            ;#   (the peer's XEP-0167 hold and mute, whole state)
+# tacky listen calls <Encryption>      $cmd  ;# -sid $sid -encryption omemo -device D -fingerprint F -trust T
+#                                            ;#   (the peer's DTLS fingerprint was opened with OMEMO)
+# tacky listen calls <Security>        $cmd  ;# -sid $sid -encryption none|omemo -device D -fingerprint F -trust T
+#                                            ;#   -sas {i0 .. i6} -sas_emoji {..} -sas_names {..} -dtls_local L -dtls_remote R
+#                                            ;#   (both DTLS fingerprints are known: the short authentication
+#                                            ;#   string the two sides compare aloud, see "The SAS" below)
+#
+# Caller:
+#   start
+#     -> state=proposed, emit <Outgoing>
+#     -> send <message><propose sid/></message> to bare JID
+#   <- <message><ringing sid/></message> from full JID
+#     -> emit <Ringing> (informational; internal state stays proposed)
+#   <- <message><proceed sid/></message> from full JID
+#     -> state=proceeded, peer=full JID
+#     -> $client extdisco fetch (XEP-0215; async) returns ICE server list
+#     -> createPeer + sendrecv audio track, attachAudio,
+#        setLocalDescription
+#     -> localDescription(offer)       -> send <jingle action=session-initiate>
+#     -> iceCandidate * N              -> send <jingle action=transport-info>
+#   <- <jingle action=session-accept>  -> setRemoteDescription sdp answer
+#   <- <jingle action=transport-info>  -> addRemoteCandidate
+#     -> connectionState connected     -> emit <Active>
+#
+#   hangup while proposed: send <message><retract/></message>
+#   hangup after proceed:  pc + media teardown + <jingle action=session-terminate>
+#
+# Callee:
+#   <- <message><propose sid/></message>
+#     -> state=ringing, peer=msg @from
+#     -> send <message><ringing sid/></message> (XEP-0353 §4 alerting)
+#     -> emit <Incoming>
+#   accept
+#     -> state=proceeded, send <message><proceed sid/></message>
+#   <- <jingle action=session-initiate>
+#     -> $client extdisco fetch (XEP-0215; async) returns ICE server list
+#     -> createPeer, setRemoteDescription sdp offer, then
+#        setLocalDescription unless the backend declares `autoAnswer`
+#        (see StartIncomingMedia)
+#     -> track $tr                     -> attachAudio / attachVideo* on $tr
+#     -> localDescription(answer)      -> send <jingle action=session-accept>
+#     -> iceCandidate * N              -> send <jingle action=transport-info>
+#   <- <jingle action=transport-info>  -> addRemoteCandidate
+#
+#   reject while ringing:  send <message><reject/></message>
+#   hangup after proceed:  pc + media teardown + <jingle action=session-terminate>
+#
+# Both sides:
+#   <- <jingle action=session-terminate> -> destroy media + pc
+#                                        -> emit <Ended>
+#   <- fresh (non-resumed) stream        -> destroy media + pc
+#                                        -> emit <Ended>
+#
+# Some notes about order:
+#   - session-initiate / session-accept are shipped from
+#     OnLocalDescription, not from OnGatheringState. The SDP at that
+#     point has no candidates yet — those arrive asynchronously and
+#     are trickled via OnLocalCandidate → transport-info.
+#   - No end-of-candidates marker is sent or expected. XEP-0176 defines
+#     none (its trickle has no end, and the Jingle transport-info has no
+#     element for RFC 8840's a=end-of-candidates), so a backend keeps
+#     accepting addRemoteCandidate until the pc closes and ICE succeeds on
+#     what arrived or fails by its own timer; our gathering-complete is
+#     not signalled either (OnGatheringState).
+#   - Every trickled candidate carries our ufrag and pwd (XEP-0176 §5.3).
+#     New credentials from the peer are an ICE restart, followed where
+#     the backend declares iceRestart (HandleTransportInfo).
+#   - Inbound transport-info before a remote description is on the pc
+#     (pc == -1 in the JMI-ringing window or the extdisco fetch, and on
+#     the caller's side anything before the session-accept) is buffered
+#     into [dict get $Calls $sid pending_remote_candidates], not dropped.
+#     The buffer is drained right after set-remote-description on either
+#     side: the callee's offer (StartIncomingMedia), the caller's answer
+#     (HandleSessionAccept).
+#
+# Sender binding: every inbound stanza for a call must come from that
+# call's peer - bare match during the JMI window (any of the callee's
+# resources may answer), exact full JID once latched. The sid is no
+# secret: the propose goes to the bare JID, so all of the peer's
+# resources and every server on the path see it.
+#
+# Group-call legs: taco_groupcall (XEP-0272 Muji) runs one session per
+# pair of participants through this module. A leg skips JMI -- the room's
+# presence is the ring -- and goes to the participant's real full JID; it
+# carries `group`, the room's bare JID: its session-initiate gets a <muji
+# room/>, and its pc is created with -room and -participant (media_remote's
+# and media_host's events name them). An inbound session-initiate with a
+# <muji room/> for a sid we do not hold is not refused out of hand:
+# groupcall's AcceptSession admits it (a callee leg in `proceeded`, as a
+# JMI-accepted call would be), refuses it (item-not-found, as for any
+# unknown sid), or holds it (HeldInitiates) until the participant's presence
+# settles it, ResumeHeld or RefuseHeld; what the same sender sends for that
+# sid meanwhile waits with it. Legs emit no <Outgoing>/<Incoming>, send no
+# JMI <finish/> and leave no call row in any chat: the media events are the
+# same, and groupcall reports the call.
+#
+#   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1?  ;# -> sid
+#   $client calls LegState $sid   ;# {initiator accepted state jingle}, "" if gone
+#
+# Per-call state ([dict get $Calls $sid] dict):
+#   peer       : remote JID (bare until proceeded, then full)
+#   initiator  : 1 for caller, 0 for callee
+#   group      : the room of a group-call leg, "" for a one-to-one call
+#   state      : proposed|ringing|proceeded|new|connecting|active|ended|failed
+#   peer_ringing : 1 once a peer device answered <ringing> (caller side);
+#     a field, not a state, because the state machine does not move for it
+#   started_ts / answered_ts : when it was proposed, and when media first
+#     connected ("" until then); the logged duration runs from the latter
+#   ring_timer : the unanswered-call timeout's `after` token
+#   pc         : tacky::media pc handle (-1 = not created)
+#   jingle     : 1 once a session-initiate has gone out or come in, so a
+#     fatal media error afterwards owes the peer a session-terminate
+#   track      : media handle of the audio track (-1 = not added/received)
+#   pending_remote_candidates : list of [list mid candidate], present
+#     only while inbound trickle has outpaced the remote description;
+#     drained and unset by DrainRemoteCandidates once one is on the pc
+#     (StartIncomingMedia on the callee, HandleSessionAccept on the
+#     caller)
+#
+# The pc handle is this instance plus the sid, so two accounts in one
+# process that end up on either side of the same call do not collide.
+# Media events for a pc come back to OnMediaEvent with that sid bound, so
+# there is no id to map back.
+#
+# The `remote` backend (lib/media/media_remote.tcl) is the browser client's
+# seam: the page holds the RTCPeerConnection, this module keeps every line
+# of the signalling, and the two meet on four `calls` events and these four
+# reports, which reach the backend through this module because the page
+# knows a call by its sid and nothing else:
+#
+# tacky calls local_description -acc $jid -sid $sid -sdp $sdp -type offer|answer
+# tacky calls local_candidate  -acc $jid -sid $sid -candidate "candidate:..." -mid $mid
+# tacky calls media_state      -acc $jid -sid $sid -state $s  ;# RTCPeerConnectionState
+# tacky calls media_failed     -acc $jid -sid $sid -reason $text
+#
+# A report for a call with no open pc -- torn down already, never asked
+# for, or on a backend that is not `remote` -- is stale rather than wrong,
+# and is dropped quietly.
+#
+# OMEMO-verified DTLS (Daniel Gultsch's draft, the namespace in NS_OMEMO_DTLS;
+# what Conversations, Dino and Monal do). The media is DTLS-SRTP either way;
+# what a server on the path could do is swap the fingerprint in the Jingle
+# signalling and sit in the middle. So each side announces its OMEMO device
+# in its JMI message -- <device xmlns=... id=.../> in the <propose/> and the
+# <proceed/> -- and, once both have, the <fingerprint xmlns=dtls:0> in a
+# session-initiate or session-accept is replaced by one in the draft's
+# namespace, same hash and setup, holding an OMEMO <encrypted/> whose
+# payload is the fingerprint text (never both: a transport with a plaintext
+# one is taken as plaintext). The receiver opens it with the peer's session,
+# puts the plaintext back where jinglesdp reads it, and the media backend --
+# libdatachannel or the browser's RTCPeerConnection -- verifies the handshake
+# against a value the server never saw. The sealing device and its trust go
+# out as <Encryption>; a fingerprint that cannot be opened fails the call
+# closed (<Failed>, session-terminate security-error), as a message that
+# cannot be encrypted is never sent in the clear. Nothing is announced when
+# OMEMO is off for the chat or the build has no ratchet, and a peer that
+# announced nothing gets what it always got.
+#
+# The SAS. Every DTLS-SRTP call also gets a short authentication string:
+# once our own fingerprint and the peer's are both known, SHA-256 over the
+# two (colons stripped, upper-cased, the two sorted so both sides compute
+# the same) yields seven six-bit indices into the sixty-four SAS emoji Matrix
+# standardised, and <Security> carries them with the OMEMO verdict. Read
+# aloud and compared over the call itself, they catch a fingerprint swapped
+# in the signalling whether or not OMEMO sealed it -- ZRTP's idea, Jitsi's
+# emoji -- and give an OMEMO-verified call the words the badge stands on.
+
+package require tackymedia
+
+snit::type taco_calls {
+    option -client -readonly yes
+
+    # The handles we name our own tracks with. They double as the Jingle
+    # <content name=...> we expect back, since the m-line labels the rtc
+    # backend writes match; a peer using its own mids is dispatched by
+    # media kind instead. The codecs and payload types behind them belong
+    # to the media backend.
+    typevariable MID       audio
+    typevariable VIDEO_MID video
+
+    # Ceiling on candidates buffered during the JMI window; a peer trickles
+    # a handful, so anything past this is not worth keeping.
+    typevariable MAX_PENDING_CANDIDATES 64
+
+    # How long ICE may stay disconnected before we warn. A peer hanging up
+    # closes its side first, and its session-terminate lands inside this;
+    # ICE that recovers by itself does too.
+    typevariable DISCONNECT_GRACE_MS 2000
+
+    # Every action XEP-0166 §7.2 defines; anything else is bad-request.
+    typevariable JINGLE_ACTIONS {
+        content-accept content-add content-modify content-reject
+        content-remove description-info security-info session-accept
+        session-info session-initiate session-terminate transport-accept
+        transport-info transport-reject transport-replace
+    }
+
+    typevariable NS_ICE_UDP    urn:xmpp:jingle:transports:ice-udp:1
+    typevariable NS_DTLS       urn:xmpp:jingle:apps:dtls:0
+    # The draft's namespace, typo included: it is what is on the wire.
+    typevariable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
+    # How long a description waits for the peer's OMEMO keys before the call
+    # fails closed: this many steps of this many milliseconds. The keys were
+    # asked for when the device was announced, so the wait is for a fetch
+    # already in flight, not for one that starts here.
+    typevariable KEY_WAIT_STEP_MS 250
+    typevariable KEY_WAIT_STEPS   20
+
+    variable client
+    variable Calls           ;# sid -> dict (see file header)
+    variable SdpErrors       ;# sid -> reason, see TakeSdpError
+    # sid -> {from initiate {stanza jingle} rest {stanza ...}}: a group-call
+    # initiate groupcall holds (file header, "Group-call legs"), and what its
+    # sender sent for the same sid since.
+    variable HeldInitiates [dict create]
+    # How much of one held sid is kept beside its initiate.
+    typevariable MAX_HELD_STANZAS 64
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set Calls [dict create]
+        set SdpErrors [dict create]
+        $client iq handler set urn:xmpp:jingle:1 [mymethod OnJingleIq]
+        $client bus subscribe $self <Ready> [mymethod OnFreshStream]
+
+        foreach feature [calls_features [::tacky::media capabilities]] {
+            $client caps addFeature $feature
+        }
+        # Claimed only with a ratchet behind it, as omemo.tcl claims its own.
+        if {[::taco::omemo::extension_present]} {
+            $client caps addFeature $NS_OMEMO_DTLS
+        }
+    }
+
+    destructor {
+        catch {$client iq unhandler set urn:xmpp:jingle:1}
+        foreach sid [dict keys $Calls] {
+            $self TeardownMedia $sid
+        }
+        # Every timer of ours -- a ring or setup watch, a description
+        # waiting for its keys -- would otherwise fire into a command that
+        # no longer exists, a background error on a client being torn down.
+        cancel_instance_timers $selfns
+    }
+
+    # =========================================================================
+    # Public API
+    # =========================================================================
+
+    tackymethod start {args} {
+        array set opts {-to "" -video 0}
+        array set opts $args
+        if {$opts(-to) eq ""} { error "start: -to required" }
+
+        set bare [jid bare $opts(-to)]
+        set sid [$self NewSid]
+        set wantVideo [expr {$opts(-video) ? 1 : 0}]
+        dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
+        $self ArmRingTimer $sid
+        $client emit calls <Outgoing> -sid $sid -to $bare
+        $client write [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
+        return $sid
+    }
+
+    # Per-call state dict. peer is bare until proceeded, then full JID.
+    # video_local  : 1 if this side offered/wants to send video
+    # video_remote : 1 if the peer's propose advertised media=video
+    # vtrack       : media handle of the video track, -1 when absent
+    # vsend/vrecv  : 1 once we have asked the backend for that half and it
+    #                has not reported the attach failed
+    # omemo_device : the OMEMO device the peer announced in its JMI message,
+    #                "" for a peer that announced none; once a sealed
+    #                fingerprint has been opened, the device that sealed it
+    # encryption   : none, or omemo once the peer's fingerprint was opened
+    # omemo_fingerprint / omemo_trust : identity fingerprint and trust of
+    #                that device, for the badge
+    # started_ts   : when the call was proposed, either way (microseconds)
+    # answered_ts  : when media connected, "" until then; what the logged
+    #                duration is measured from
+    # ring_timer   : the `after` token of the unanswered-call timeout
+    method NewCallDict {peer initiator state wantVideo {group ""}} {
+        return [dict create \
+            peer $peer initiator $initiator state $state peer_ringing 0 \
+            group $group \
+            pc -1 track -1 jingle 0 accepted 0 contents {} \
+            local_ice {} remote_ice {} remote_jingle "" restarting 0 restart_answer "" \
+            pending_fingerprints "" \
+            held 0 audio_muted 0 video_muted 0 \
+            peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
+            video_local $wantVideo video_remote 0 \
+            vtrack -1 vsend 0 vrecv 0 \
+            omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
+            dtls_local "" dtls_remote "" sas {} \
+            started_ts [clock microseconds] answered_ts "" ring_timer ""]
+    }
+
+    # One leg of a group call, from us to a participant's real full JID. No
+    # JMI: the peer announced itself in the room, so this goes straight to
+    # the ICE servers, the media and the session-initiate. Returns the sid.
+    method StartGroupSession {args} {
+        array set opts {-room "" -peer "" -video 0}
+        array set opts $args
+        if {![jid valid $opts(-room)] || ![jid valid $opts(-peer)]
+                || [jid resource $opts(-peer)] eq ""} {
+            error "StartGroupSession: -room must be a room and -peer a full JID"
+        }
+        set sid [$self NewSid]
+        dict set Calls $sid [$self NewCallDict $opts(-peer) 1 proceeded \
+            [expr {$opts(-video) ? 1 : 0}] [jid norm [jid bare $opts(-room)]]]
+        $self ArmSetupTimer $sid
+        $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
+        return $sid
+    }
+
+    # What groupcall needs of a leg to settle crossing initiates.
+    method LegState {sid} {
+        if {![dict exists $Calls $sid]} { return "" }
+        set call [dict get $Calls $sid]
+        return [dict create initiator [dict get $call initiator] \
+            accepted [dict get $call accepted] state [dict get $call state] \
+            jingle [dict get $call jingle]]
+    }
+
+    # =====================================================================
+    # How a call ends, and what is left of it
+    # =====================================================================
+    # Every terminal path funnels through Finish, which names the outcome:
+    #   ended        connected, then hung up by either side; has a duration
+    #   missed       incoming, and nobody here answered (caller gave up, or
+    #                it rang out)
+    #   unanswered   outgoing, and the peer never answered
+    #   declined     incoming: we declined; outgoing: the peer declined
+    #   failed       media or negotiation failed, or the stream went away
+    #   other_device another device of ours took, or ended, the call
+    # <Ended> (or <Failed>) carries it, and the chat keeps a row of it
+    # through message log_call, so history reads "Outgoing call, 3 min" or
+    # "Missed call" the way Dino's does. A call that never rang here
+    # (a sid we only saw a sibling device act on) is still logged as
+    # other_device, since it was a call to this account.
+    typevariable RING_TIMEOUT_MS 60000
+    # Answered, a call has this long to reach a media path: a session
+    # that never comes after proceed, or an accept that never comes after
+    # the initiate, would otherwise leave it proceeded (or new) for good.
+    typevariable SETUP_TIMEOUT_MS 60000
+
+    method Finish {sid outcome {reason ""} {event Ended}} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        set now [clock microseconds]
+        set answered [dict get $call answered_ts]
+        set durationMs [expr {$answered eq "" ? 0 : ($now - $answered) / 1000}]
+        set direction [expr {[dict get $call initiator] ? "out" : "in"}]
+        set video [expr {[dict get $call video_local] || [dict get $call video_remote] ? 1 : 0}]
+        set record [dict create state $outcome direction $direction \
+            duration_ms $durationMs video $video sid $sid reason $reason]
+        set args [list -sid $sid -outcome $outcome -direction $direction \
+            -duration_ms $durationMs -video $video]
+        if {$event eq "Failed"} {
+            $client emit calls <Failed> {*}$args -reason $reason
+        } else {
+            $client emit calls <Ended> {*}$args
+        }
+        # XEP-0353 §3.5: once a Jingle session existed, both parties say
+        # it is over with <finish/>, so every device of both -- and the
+        # archive -- knows the call ended, whoever tore it down. A call
+        # another device of ours took is that device's to finish.
+        if {[dict get $call jingle] && $outcome ne "other_device"
+                && [dict get $call group] eq ""
+                && [jid resource [dict get $call peer]] ne ""} {
+            set why [expr {$outcome eq "failed" ? "connectivity-error" : "success"}]
+            $client write [$self BuildJmiMessage [dict get $call peer] finish $sid 0 0 $why]
+        }
+        $self Cleanup $sid
+        # A group call's leg is one of many, and the call is groupcall's to
+        # report: no row in the participant's chat.
+        if {[dict get $call group] ne ""} return
+        if {[catch {$client message log_call -chat [jid bare [dict get $call peer]] \
+                -call $record} err]} {
+            jlog warn "call $sid not logged: $err"
+        }
+    }
+
+    # An answered call ended: by us, by the peer, or by the media path. One
+    # that never connected is judged by who was waiting on whom.
+    method Outcome {sid ifUnanswered} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call answered_ts] ne ""} { return ended }
+        return $ifUnanswered
+    }
+
+    # Nobody answers forever. Incoming, the caller usually retracts; if it
+    # never does, the ring stops here and the call is missed. Outgoing, we
+    # retract ourselves, which is what the peer's devices need to stop
+    # ringing, and the call was unanswered.
+    method ArmRingTimer {sid} {
+        dict set Calls $sid ring_timer \
+            [after $RING_TIMEOUT_MS [mymethod OnRingTimeout $sid]]
+    }
+
+    # The same slot as the ring timer (Cleanup cancels it): once a call is
+    # answered, the ring is over and the setup is what is timed.
+    method ArmSetupTimer {sid} {
+        set t [dict get $Calls $sid ring_timer]
+        if {$t ne ""} { after cancel $t }
+        dict set Calls $sid ring_timer \
+            [after $SETUP_TIMEOUT_MS [mymethod OnSetupTimeout $sid]]
+    }
+
+    method OnSetupTimeout {sid} {
+        if {![dict exists $Calls $sid]} return
+        dict set Calls $sid ring_timer ""
+        if {[dict get $Calls $sid state] ni {proceeded new connecting}} return
+        $self FailCall $sid \
+            "no media path within [expr {$SETUP_TIMEOUT_MS / 1000}] s" timeout
+    }
+
+    method OnRingTimeout {sid} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        dict set Calls $sid ring_timer ""
+        switch -- [dict get $call state] {
+            ringing  { $self Finish $sid missed "rang out" }
+            proposed {
+                $client write [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
+                $self Finish $sid unanswered "rang out"
+            }
+        }
+    }
+
+    tackymethod accept {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        if {![dict exists $Calls $opts(-sid)]} {
+            error "accept: no such call $opts(-sid)"
+        }
+        set call [dict get $Calls $opts(-sid)]
+        set state [dict get $call state]
+        if {$state eq "ringing"} {
+            # JMI: tell the caller we're picking up; flip to proceeded.
+            # Media setup is deferred until session-initiate arrives.
+            set peer [dict get $call peer]
+            $client write [$self BuildJmiMessage $peer proceed $opts(-sid) 0]
+            dict set Calls $opts(-sid) state proceeded
+            $self ArmSetupTimer $opts(-sid)
+            return
+        }
+        # If session-initiate already landed, HandleSessionInitiate did
+        # all the work; nothing left to do here.
+        return
+    }
+
+    tackymethod reject {args} {
+        array set opts {-sid "" -reason decline}
+        array set opts $args
+        if {![dict exists $Calls $opts(-sid)]} return
+        set call [dict get $Calls $opts(-sid)]
+        set state [dict get $call state]
+        if {$state eq "ringing"} {
+            set peer [dict get $call peer]
+            set why [expr {$opts(-reason) in {busy decline} ? $opts(-reason) : "decline"}]
+            $client write [$self BuildJmiMessage $peer reject $opts(-sid) 0 0 $why]
+            $self Finish $opts(-sid) declined
+            return
+        }
+        if {$state eq "proposed"} {
+            $self RetractProposed $opts(-sid) [dict get $call peer]
+            return
+        }
+        $self EndSession $opts(-sid) [dict get $call peer] $opts(-reason)
+    }
+
+    tackymethod hangup {args} {
+        array set opts {-sid "" -reason success}
+        array set opts $args
+        if {![dict exists $Calls $opts(-sid)]} return
+        set call [dict get $Calls $opts(-sid)]
+        if {[dict get $call state] eq "proposed"} {
+            $self RetractProposed $opts(-sid) [dict get $call peer]
+            return
+        }
+        $self EndSession $opts(-sid) [dict get $call peer] $opts(-reason)
+    }
+
+    # End a session that reached Jingle: drop the media, tell the peer, and
+    # report it gone.
+    method EndSession {sid peer reason} {
+        $self TeardownMedia $sid
+        $self SendTerminate $sid $peer $reason
+        # Hung up before it connected: we gave up on a callee who had not
+        # picked up, or turned away a caller we had already told to proceed.
+        set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "unanswered" : "declined"}]
+        $self Finish $sid [$self Outcome $sid $ifUnanswered] $reason
+    }
+
+    # What calls run on: the media backend open, the one the embedder asked
+    # for, whether the open one is the fallback and why the primary would
+    # not initialise (`media status`), and every backend in the build
+    # (`media backends`). A frontend that shows "calls on the fallback"
+    # reads it here.
+    tackymethod status {args} {
+        return [dict create media [::tacky::media status] \
+            backends [::tacky::media backends]]
+    }
+
+    # Every call in flight, one dict each, unordered. The only way to
+    # learn a sid you did not see <Outgoing>/<Incoming> for, which is what
+    # a client that restarted needs. Cleanup drops a session in the same
+    # frame that ends it, so nothing terminal is ever in here. peer is
+    # bare, as the events report it, even once proceed has latched a full
+    # JID.
+    tackymethod list {args} {
+        set out {}
+        dict for {sid call} $Calls {
+            if {[dict get $call initiator]} {
+                set direction outgoing
+            } else {
+                set direction incoming
+            }
+            lappend out [dict create \
+                sid          $sid \
+                peer         [jid bare [dict get $call peer]] \
+                direction    $direction \
+                state        [dict get $call state] \
+                peer_ringing [dict get $call peer_ringing] \
+                group        [dict get $call group] \
+                video_local  [dict get $call video_local] \
+                video_remote [dict get $call video_remote] \
+                held         [dict get $call held] \
+                audio_muted  [dict get $call audio_muted] \
+                video_muted  [dict get $call video_muted] \
+                peer_held    [dict get $call peer_held] \
+                peer_audio_muted [dict get $call peer_audio_muted] \
+                peer_video_muted [dict get $call peer_video_muted] \
+                encryption   [dict get $call encryption] \
+                omemo_trust  [dict get $call omemo_trust] \
+                sas          [dict get $call sas] \
+                sas_emoji    [calls_sas_emoji [dict get $call sas]] \
+                sas_names    [calls_sas_names [dict get $call sas]]]
+        }
+        return $out
+    }
+
+    # Mute / unmute the local camera on a live video call. Video is
+    # negotiated at start/answer; this only toggles capture.
+    # history ?-limit N? ?-before TS?
+    # Ended calls, newest first, as the message rows that log them (content
+    # type `call`); -before pages back from a row's timestamp. What a call
+    # history screen lists; the live ones are `list`.
+    #
+    # Rows the user removed from the list (`hide`) are left out, and the page
+    # is topped up from further back so a hidden row does not shorten it.
+    tackymethod history {args} {
+        array set opts {-limit 50 -before ""}
+        array set opts $args
+        set hidden [$self HiddenCalls]
+        if {[dict size $hidden] == 0} {
+            return [$client message call_history -limit $opts(-limit) -before $opts(-before)]
+        }
+        set out {}
+        set before $opts(-before)
+        # Bounded: a long run of hidden rows ends the page short, not the loop never.
+        for {set round 0} {$round < 10} {incr round} {
+            set page [$client message call_history -limit $opts(-limit) -before $before]
+            foreach row $page {
+                if {![dict exists $hidden [HiddenKey $row]]} { lappend out $row }
+            }
+            if {[llength $out] >= $opts(-limit) || [llength $page] < $opts(-limit)} break
+            set before [dict get [lindex $page end] timestamp]
+        }
+        return [lrange $out 0 [expr {$opts(-limit) - 1}]]
+    }
+
+    # hide -chat J -timestamp TS
+    # Take one ended call off the history list (the FFI app's swipe to
+    # delete). The message row that logs it stays in the chat; the set lives
+    # in the account's settings (`calls_hidden`), newest HiddenMax kept.
+    typevariable HiddenMax 2000
+
+    tackymethod hide {args} {
+        set key "[jid norm [jid bare [dict get $args -chat]]]/[dict get $args -timestamp]"
+        set keys [dict keys [$self HiddenCalls]]
+        if {$key ni $keys} { lappend keys $key }
+        if {[llength $keys] > $HiddenMax} {
+            set keys [lrange $keys end-[expr {$HiddenMax - 1}] end]
+        }
+        $client setting set -key calls_hidden -value $keys
+        return
+    }
+
+    # The hidden set as a dict (key -> 1), from the account's settings.
+    method HiddenCalls {} {
+        set out {}
+        if {[catch {$client setting get -key calls_hidden} raw]} { return $out }
+        foreach key $raw { dict set out $key 1 }
+        return $out
+    }
+
+    proc HiddenKey {row} {
+        return "[jid norm [jid bare [dict get $row chat_jid]]]/[dict get $row timestamp]"
+    }
+
+    # The camera on or off on a live video call: set_mute's video half,
+    # so the peer hears of it too (a <mute/> for the video content, once
+    # the session exists). Video is negotiated at start/answer; this only
+    # stops and restarts capture.
+    tackymethod set_video {args} {
+        array set opts {-sid "" -on 1}
+        array set opts $args
+        if {![dict exists $Calls $opts(-sid)]} return
+        if {[dict get $Calls $opts(-sid) pc] eq -1} return
+        $self SetMuted $opts(-sid) video [expr {$opts(-on) ? 0 : 1}]
+        return
+    }
+
+    # =====================================================================
+    # Hold and mute (XEP-0167 §7, session-info)
+    # =====================================================================
+    # set_hold puts the call on hold: we stop sending and stop listening,
+    # and the peer is told <hold/> (<unhold/> after). set_mute stops
+    # sending one medium, or both when -media is left out, and the peer is
+    # told <mute/> naming the contents of that medium (no name: all of
+    # them), <unmute/> after. Locally the mic and the speaker go to zero
+    # gain and the camera stops, where the backend owns its devices; the
+    # host and remote backends' hosts mute their own tracks. The peer's
+    # own hold and mute arrive as <PeerState> and are in `list`.
+    typevariable NS_RTP_INFO urn:xmpp:jingle:apps:rtp:info:1
+
+    tackymethod set_hold {args} {
+        array set opts {-sid "" -on 1}
+        array set opts $args
+        set sid [$self SessionFor set_hold $opts(-sid)]
+        set on [expr {$opts(-on) ? 1 : 0}]
+        if {[dict get $Calls $sid held] == $on} return
+        dict set Calls $sid held $on
+        $self ApplyLocalMedia $sid
+        $self SendSessionInfo $sid [list [j [expr {$on ? "hold" : "unhold"}] -ns $NS_RTP_INFO]]
+        return
+    }
+
+    tackymethod set_mute {args} {
+        array set opts {-sid "" -on 1 -media ""}
+        array set opts $args
+        set sid [$self SessionFor set_mute $opts(-sid)]
+        if {$opts(-media) ni {"" audio video}} {
+            error "set_mute: -media must be audio or video"
+        }
+        if {$opts(-media) ne "" && [llength [$self ContentsOf $sid $opts(-media)]] == 0} {
+            error "set_mute: call $sid has no $opts(-media)"
+        }
+        set medias [expr {$opts(-media) eq "" ? {audio video} : [list $opts(-media)]}]
+        foreach media $medias {
+            $self SetMuted $sid $media [expr {$opts(-on) ? 1 : 0}] [expr {$opts(-media) eq ""}]
+        }
+        if {$opts(-media) eq ""} {
+            # One unnamed <mute/> covers every content (XEP-0167 §7).
+            $self SendSessionInfo $sid [list [j [expr {$opts(-on) ? "mute" : "unmute"}] \
+                -ns $NS_RTP_INFO -creator initiator]]
+        }
+        return
+    }
+
+    # The call a hold or mute is for: it must exist and have a session on
+    # the wire to send session-info in.
+    method SessionFor {verb sid} {
+        if {![dict exists $Calls $sid]} { error "$verb: no such call $sid" }
+        if {![dict get $Calls $sid jingle]} { error "$verb: call $sid has no session yet" }
+        return $sid
+    }
+
+    # Mute or unmute one medium: the flag, the backend, and -- unless the
+    # caller sends one unnamed element for both -- a <mute/> or <unmute/>
+    # per content of that medium.
+    method SetMuted {sid media on {quiet 0}} {
+        set key ${media}_muted
+        if {[dict get $Calls $sid $key] == $on} return
+        dict set Calls $sid $key $on
+        $self ApplyLocalMedia $sid
+        if {$quiet || ![dict get $Calls $sid jingle]} return
+        set tag [expr {$on ? "mute" : "unmute"}]
+        set payload {}
+        foreach {name creator} [$self ContentsOf $sid $media] {
+            lappend payload [j $tag -ns $NS_RTP_INFO -creator $creator -name $name]
+        }
+        if {[llength $payload]} { $self SendSessionInfo $sid $payload }
+    }
+
+    # name creator ... of the session's contents of $media, not removed.
+    method ContentsOf {sid media} {
+        set out {}
+        dict for {name content} [dict get $Calls $sid contents] {
+            if {[dict get $content media] ne $media || [dict get $content removed]} continue
+            lappend out $name [dict get $content creator]
+        }
+        return $out
+    }
+
+    method SendSessionInfo {sid payload} {
+        set jingle [j jingle -ns urn:xmpp:jingle:1 {
+            foreach p $payload { j #as-is $p }
+        }]
+        dict set jingle attrs action session-info
+        dict set jingle attrs sid $sid
+        $client iq request -type set -to [dict get $Calls $sid peer] -payload $jingle
+    }
+
+    # Hot-swap mic / speaker for a live call. Empty id = system default.
+    # A backend with nothing attached yet ignores it; one that refuses the
+    # device answers with an error event, which OnMediaError turns into a
+    # <Warning>.
+    tackymethod set_devices {args} {
+        array set opts {-sid "" -input __unset__ -output __unset__}
+        array set opts $args
+        if {![dict exists $Calls $opts(-sid)]} return
+        set pc [dict get $Calls $opts(-sid) pc]
+        if {$pc eq -1} return
+        if {![::tacky::media capability audioDevices]} return
+        if {$opts(-input) ne "__unset__"} {
+            ::tacky::media setAudioDevice $pc -kind capture -id $opts(-input)
+        }
+        if {$opts(-output) ne "__unset__"} {
+            ::tacky::media setAudioDevice $pc -kind playback -id $opts(-output)
+        }
+        return
+    }
+
+    # Hook called by the global `video` module after the preferred
+    # camera changes - hot-swap the camera on every live video call.
+    tackymethod apply_preferred_camera {args} {
+        array set opts {-id ""}
+        array set opts $args
+        if {![::tacky::media capability videoDevice]} return
+        foreach sid [dict keys $Calls] {
+            if {![dict get $Calls $sid vsend]} continue
+            ::tacky::media setVideoDevice [dict get $Calls $sid pc] -id $opts(-id)
+        }
+        return
+    }
+
+    # Hook called by the global `audio` module after the preferred
+    # device changes — hot-swap every live call on this client.
+    tackymethod apply_preferred_device {args} {
+        array set opts {-kind "" -id ""}
+        array set opts $args
+        set flag [expr {$opts(-kind) eq "capture" ? "-input" : "-output"}]
+        foreach sid [dict keys $Calls] {
+            $self set_devices -sid $sid $flag $opts(-id)
+        }
+        return
+    }
+
+    # Hook called by the global `audio` module after the volume changes —
+    # hot-swap every live call on this client. Values in [0.0, 1.0]. A call
+    # with no audio attached yet is a no-op in the backend; a value the
+    # backend rejects surfaces as <Warning> and the call keeps running.
+    tackymethod apply_volume {args} {
+        array set opts {-kind "" -volume ""}
+        array set opts $args
+        if {![::tacky::media capability audioVolume]} return
+        foreach sid [dict keys $Calls] {
+            set pc [dict get $Calls $sid pc]
+            if {$pc eq -1} continue
+            # A side held or muted stays silent; it gets the new gain when
+            # it comes back (ApplyLocalMedia reads the preference then).
+            if {$opts(-kind) eq "capture" ? ![$self MaySend $sid audio] : ![$self MayHear $sid audio]} continue
+            ::tacky::media setAudioVolume $pc \
+                -kind $opts(-kind) -volume $opts(-volume)
+        }
+        return
+    }
+
+    # =========================================================================
+    # The page's reports (remote backend)
+    # =========================================================================
+
+    tackymethod local_description {args} {
+        array set opts {-sid "" -sdp "" -type ""}
+        array set opts $args
+        if {$opts(-type) ni {offer answer}} {
+            error "local_description: -type must be offer or answer"
+        }
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc localDescription \
+            sdp $opts(-sdp) sdpType $opts(-type)
+        return
+    }
+
+    tackymethod local_candidate {args} {
+        array set opts {-sid "" -candidate "" -mid ""}
+        array set opts $args
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc iceCandidate \
+            candidate $opts(-candidate) mid $opts(-mid)
+        return
+    }
+
+    tackymethod media_state {args} {
+        array set opts {-sid "" -state ""}
+        array set opts $args
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc connectionState state $opts(-state)
+        return
+    }
+
+    tackymethod media_failed {args} {
+        array set opts {-sid "" -reason ""}
+        array set opts $args
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc error reason $opts(-reason)
+        return
+    }
+
+    # The data channel's three reports (JINGLE-FT.md §2.3): a file transfer's
+    # pc reports through here too, since the page knows a pc by its sid.
+    tackymethod data_state {args} {
+        array set opts {-sid "" -state ""}
+        array set opts $args
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc dataState state $opts(-state)
+        return
+    }
+
+    tackymethod data_message {args} {
+        array set opts {-sid "" -b64 ""}
+        array set opts $args
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc dataMessage b64 $opts(-b64)
+        return
+    }
+
+    tackymethod data_low {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        set pc [$self RemotePc $opts(-sid)]
+        if {$pc eq ""} return
+        ::tacky::media::remote::event $pc dataLow
+        return
+    }
+
+    # The pc a page's report is for, or "" when it does not count: no such
+    # call, no pc asked for yet, or a backend that is not the page's.
+    method RemotePc {sid} {
+        if {[::tacky::media backend] ne "remote"} { return "" }
+        if {![dict exists $Calls $sid]} {
+            # A file transfer's pc reports through these same four methods
+            # (the page knows a pc by its sid alone); jinglefile.tcl holds
+            # those sids.
+            return [$client jinglefile RemotePc $sid]
+        }
+        set pc [dict get $Calls $sid pc]
+        if {$pc eq -1} { return "" }
+        return $pc
+    }
+
+    # =========================================================================
+    # PC + media plumbing
+    # =========================================================================
+
+    # Create a fresh pc and bind its events to this sid. Caller side then
+    # adds tracks and attaches media; callee side drives
+    # setRemoteDescription and attaches from the `track` events.
+    method CreatePc {sid iceServers} {
+        set pc $self/$sid
+        dict set Calls $sid pc $pc
+        # -sid, -emit and -video are for the remote backend, whose events
+        # go out on this client's `calls` module under the call's sid; the
+        # others ignore them (media.tcl, createPeer).
+        # A group-call leg also names its room and participant, which the
+        # page and the app use to share one capture between a room's legs.
+        set group {}
+        if {[dict get $Calls $sid group] ne ""} {
+            set group [list -room [dict get $Calls $sid group] \
+                -participant [dict get $Calls $sid peer]]
+        }
+        ::tacky::media createPeer $pc \
+            -command [mymethod OnMediaEvent $sid] -ice-servers $iceServers \
+            -sid $sid -emit [list $client emit calls] \
+            -video [dict get $Calls $sid video_local] {*}$group
+        return $pc
+    }
+
+    # Attach the mic + speaker to a track. The persisted
+    # audio_input_device / audio_output_device settings pin specific
+    # endpoints; a backend that cannot open one falls back to its default
+    # and says so with deviceFallback, so a stale setting - a device that
+    # went away, or an id stored against another backend - can't brick
+    # every call.
+    method AttachMedia {sid track} {
+        set taco [$client cget -taco]
+        dict set Calls $sid track $track
+        # A call held or muted before its media came up starts silent.
+        set inVol [expr {[$self MaySend $sid audio] ? [$taco audio get_volume -kind capture] : 0.0}]
+        set outVol [expr {[$self MayHear $sid audio] ? [$taco audio get_volume -kind playback] : 0.0}]
+        ::tacky::media attachAudio [dict get $Calls $sid pc] $track \
+            -input         [$taco audio get_preferred_device -kind capture] \
+            -output        [$taco audio get_preferred_device -kind playback] \
+            -input-volume  $inVol \
+            -output-volume $outVol
+    }
+
+    # Camera -> the peer, plus a self-view: the backend answers with a
+    # preview videoChannel, which OnVideoChannel turns into <VideoPreview>.
+    method AttachVideoSender {sid track} {
+        if {[dict get $Calls $sid vsend]} return
+        set taco [$client cget -taco]
+        set camId ""
+        catch {set camId [$taco video get_preferred_camera]}
+        dict set Calls $sid vsend 1
+        ::tacky::media attachVideoSender [dict get $Calls $sid pc] $track \
+            -device-id $camId
+        # The camera muted (or the call held) before it came up stays off.
+        if {[dict exists $Calls $sid] && ![$self MaySend $sid video]} {
+            ::tacky::media setVideoEnabled [dict get $Calls $sid pc] -on 0
+        }
+    }
+
+    # The peer's camera -> a frame channel. The backend answers with an
+    # incoming videoChannel, which OnVideoChannel turns into <VideoTrack>.
+    method AttachVideoReceiver {sid track} {
+        if {[dict get $Calls $sid vrecv]} return
+        dict set Calls $sid vtrack $track
+        dict set Calls $sid vrecv 1
+        ::tacky::media attachVideoReceiver [dict get $Calls $sid pc] $track
+    }
+
+    # Turn a backend video channel descriptor into calls-event -flag args.
+    # A frame stream is named; a host-rendered channel just carries its id.
+    method VideoEventArgs {ch} {
+        set out {}
+        foreach key {name id} {
+            if {[dict exists $ch $key]} {
+                lappend out -$key [dict get $ch $key]
+            }
+        }
+        return $out
+    }
+
+    # Free media + pc for one call. The backend owns the ordering its own
+    # handles need; all this decides is whether the video half was ever up,
+    # since <VideoEnded> is owed only then.
+    method TeardownMedia {sid} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        set hadVideo [expr {[dict get $call vsend] || [dict get $call vrecv]}]
+        if {[dict get $call pc] ne -1} {
+            ::tacky::media closePeer [dict get $call pc]
+        }
+        if {$hadVideo} {
+            $client emit calls <VideoEnded> -sid $sid -mid $VIDEO_MID
+        }
+        dict set Calls $sid pc     -1
+        dict set Calls $sid track  -1
+        dict set Calls $sid vtrack -1
+        dict set Calls $sid vsend  0
+        dict set Calls $sid vrecv  0
+    }
+
+    # =========================================================================
+    # tacky::media events (async, delivered on the Tcl main thread)
+    # =========================================================================
+
+    # One sink per call; $sid was bound at createPeer. A call torn down
+    # while the backend still had events queued is gone from Calls, and the
+    # check here is what every handler below relies on to assume it is not.
+    method OnMediaEvent {sid ev} {
+        if {![dict exists $Calls $sid]} return
+        # SDP is logged where it is sent.
+        if {[dict get $ev type] ne "localDescription"} {
+            jlog debug "media event (sid=$sid): [dict remove $ev pc]"
+        }
+        switch -- [dict get $ev type] {
+            localDescription {
+                $self OnLocalDescription $sid \
+                    [dict get $ev sdp] [dict get $ev sdpType]
+            }
+            iceCandidate {
+                $self OnLocalCandidate $sid \
+                    [dict get $ev candidate] [dict get $ev mid]
+            }
+            connectionState { $self OnPcState $sid [dict get $ev state] }
+            gatheringState  { $self OnGatheringState $sid [dict get $ev state] }
+            track           { $self OnTrack $sid $ev }
+            videoChannel    { $self OnVideoChannel $sid $ev }
+            deviceFallback  { $self OnDeviceFallback $sid $ev }
+            deviceLost      { $self OnDeviceLost $sid $ev }
+            error           { $self OnMediaError $sid $ev }
+        }
+    }
+
+    # Fires once per setLocalDescription, and on the responder once more
+    # when an `autoAnswer` backend generates the answer inside
+    # setRemoteDescription. The SDP here has no candidates yet — those
+    # arrive asynchronously and are trickled separately.
+    method OnLocalDescription {sid sdp sdpType} {
+        set call [dict get $Calls $sid]
+        set me [$client cget -jid]
+        set isInitiator [dict get $call initiator]
+
+        # A backend declaring `sdpSanitize` advertises more on the wire
+        # than it honours. rtc-ma sends raw RTP (no media handler on the
+        # track) and honours neither negotiated RTP header extensions nor
+        # transport-cc feedback, while libdatachannel auto-echoes the
+        # remote offer's extmaps into our answer — notably sdes:mid, which
+        # libwebrtc peers then expect for transceiver routing in
+        # UNIFIED_PLAN and without which they drop every packet we send.
+        # See the SDP sanitization block in include/rtcma.h.
+        if {[::tacky::media capability sdpSanitize]} {
+            regsub -all -line {^a=extmap(-allow-mixed)?.*\n}      $sdp "" sdp
+            regsub -all -line {^a=rtcp-fb:[^ ]+ transport-cc.*\n} $sdp "" sdp
+        }
+
+        jlog debug "SDP $sdpType to [dict get $call peer] (sid=$sid)\n$sdp"
+
+        # SDP->Jingle (creator stays "initiator" on both sides — the
+        # responder echoes the initiator's content names verbatim).
+        set jingle [::jinglesdp::from_sdp $sdp \
+            -creator initiator -initiator $isInitiator]
+        # Our ICE credentials per content, for the transport-info that
+        # trickles each candidate (XEP-0176 §5.3: ufrag and pwd go with
+        # every candidate).
+        dict set Calls $sid local_ice [calls_ice_credentials $jingle]
+        # The answer to a peer's ICE restart: its new credentials go out
+        # in a transport-info; the session itself is not renegotiated.
+        if {[dict get $call restarting] && $sdpType eq "answer"} {
+            dict set Calls $sid restarting 0
+            $self SendIceCredentials $sid
+            return
+        }
+        # The caller's side of one: our new offer is set, and the peer's
+        # description is the answer to it (FollowIceRestart).
+        if {[dict get $call restarting] && $sdpType eq "offer" && $isInitiator} {
+            $self ApplyRestartAnswer $sid
+            return
+        }
+        # Our half of the SAS, read before the fingerprint is sealed.
+        set ownFp [calls_first_fingerprint $jingle]
+        if {$ownFp ne ""} {
+            dict set Calls $sid dtls_local $ownFp
+            $self UpdateSecurity $sid
+        }
+
+        if {$sdpType eq "offer"} {
+            dict set Calls $sid jingle 1
+            $self NoteContents $sid $jingle
+            dict set jingle attrs action session-initiate
+            dict set jingle attrs sid $sid
+            dict set jingle attrs initiator $me
+            if {[dict get $call group] ne ""} {
+                # XEP-0272: a session of a Muji conference says which.
+                dict set jingle children [linsert [dict get $jingle children] 0 \
+                    [j muji -ns urn:xmpp:jingle:muji:0 -room [dict get $call group]]]
+            }
+        } elseif {$sdpType eq "answer"} {
+            dict set jingle attrs action session-accept
+            dict set jingle attrs sid $sid
+            dict set jingle attrs responder $me
+        } else {
+            return
+        }
+        $self ShipDescription $sid $jingle $sdpType $KEY_WAIT_STEPS
+    }
+
+    # Send the session-initiate or session-accept, sealing its fingerprints
+    # first when this call is OMEMO-verified. The peer's keys are usually in
+    # hand -- WarmOmemo asked for them when the device was announced -- but
+    # an encrypt can still say not ready, in which case the description
+    # waits a step and tries again. A call whose keys never come fails
+    # closed rather than go out with a fingerprint the server could swap.
+    method ShipDescription {sid jingle sdpType tries} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        if {[$self WantsOmemo $sid]} {
+            set peer [jid bare [dict get $call peer]]
+            if {[catch {$self SealFingerprints $jingle $peer} sealed err]} {
+                if {[dict get $err -errorcode] eq "TACO_OMEMO_NOT_READY" && $tries > 0} {
+                    after $KEY_WAIT_STEP_MS \
+                        [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}]]
+                    return
+                }
+                $self FailCall $sid "OMEMO keys for $peer unavailable: $sealed" security-error
+                return
+            }
+            set jingle $sealed
+        }
+        if {$sdpType eq "offer"} {
+            set cb [mymethod OnInitiateAck $sid]
+        } else {
+            set cb [mymethod OnAcceptAck $sid]
+        }
+        $client iq request -type set -to [dict get $call peer] \
+            -payload $jingle -command $cb
+    }
+
+    # =========================================================================
+    # OMEMO-verified DTLS (see the file header)
+    # =========================================================================
+
+    # Our device id for a JMI message to $peer, or "" when there is nothing
+    # to announce: no ratchet, no identity yet, an identity not on our
+    # published device list yet, or OMEMO switched off for this chat. An
+    # announced device obliges the peer to seal for it (WantsOmemo), and
+    # one the peer's fetch of our list does not name fails its call closed.
+    method OwnOmemoDevice {peer} {
+        if {![$client omemo usable [jid bare $peer]]} { return "" }
+        set dev [$client omemo listed_device_id]
+        return [expr {$dev == 0 ? "" : $dev}]
+    }
+
+    # Whether this call's descriptions are sealed: the peer announced a
+    # device, and OMEMO is not switched off for the chat on our side. The
+    # announcement outranks the chat's default (omemo usableAnnounced): a
+    # peer whose device list the server withholds would otherwise make the
+    # chat's default plaintext, and the call with it.
+    method WantsOmemo {sid} {
+        set call [dict get $Calls $sid]
+        return [expr {[dict get $call omemo_device] ne ""
+                      && [$client omemo usableAnnounced [jid bare [dict get $call peer]]]}]
+    }
+
+    # The <device/> a peer's JMI child carries, or "".
+    method AnnouncedDevice {child} {
+        set dev [xsearch $child device -ns $NS_OMEMO_DTLS -get @id]
+        if {![string is integer -strict $dev] || $dev <= 0} { return "" }
+        return $dev
+    }
+
+    # The peer announced a device: remember it and start fetching its keys
+    # now, during the ringing, so the description finds them in the cache.
+    method NoteAnnouncedDevice {sid child} {
+        set dev [$self AnnouncedDevice $child]
+        if {$dev eq ""} return
+        dict set Calls $sid omemo_device $dev
+        set peer [jid bare [dict get $Calls $sid peer]]
+        if {[$client omemo usableAnnounced $peer]} {
+            $client omemo prepare_chat -jid $peer
+        }
+    }
+
+    # Every DTLS fingerprint in a jingle node, sealed for $peer: the
+    # plaintext <fingerprint xmlns=dtls:0> becomes one in the draft's
+    # namespace with the same hash and setup, holding an OMEMO <encrypted/>
+    # whose payload is the fingerprint text. Raises TACO_OMEMO_NOT_READY or
+    # TACO_OMEMO_TERMINAL exactly as `omemo encrypt` does.
+    method SealFingerprints {jingle peer} {
+        return [jingle_seal_fingerprints $client $jingle $peer]
+    }
+
+    # The inverse, on a session-initiate or session-accept from the peer. A
+    # transport carrying the draft's <fingerprint/> and no plaintext one is
+    # opened with the peer's OMEMO session and the plaintext is put back
+    # where jinglesdp reads it, so the media backend verifies the DTLS
+    # handshake against a value the server never saw. One carrying both is
+    # taken as plaintext, as Conversations takes it. Returns {ok $jingle} or
+    # {failed $reason}; a verification lands on the call dict and goes out
+    # as <Encryption>.
+    method OpenFingerprints {sid jingle from} {
+        set opened [jingle_open_fingerprints $client $jingle [jid bare $from]]
+        if {[lindex $opened 0] eq "failed"} { return $opened }
+        lassign $opened - jingle verified
+        if {$verified ne ""} {
+            lassign $verified dev fp trust
+            dict set Calls $sid encryption omemo
+            dict set Calls $sid omemo_device $dev
+            dict set Calls $sid omemo_fingerprint $fp
+            dict set Calls $sid omemo_trust $trust
+            $client emit calls <Encryption> -sid $sid -encryption omemo \
+                -device $dev -fingerprint $fp -trust $trust
+        }
+        # The peer's half of the SAS, plaintext or just opened. One a
+        # transport-info gave first (XEP-0320) is already on the dict and
+        # may already stand in a <Security>: a description naming another
+        # fails the call closed, as a transport-info naming another after
+        # the description does (TakeTransportFingerprint), so no order of
+        # the two gets the backend verifying DTLS against a value the SAS
+        # the host shows was not computed from. The same one again is
+        # nothing new.
+        set peerFp [calls_first_fingerprint $jingle]
+        if {$peerFp ne "" && [dict exists $Calls $sid]} {
+            set known [dict get $Calls $sid dtls_remote]
+            if {$known ne "" && [string toupper $peerFp] ne [string toupper $known]} {
+                return [list failed "the peer's DTLS fingerprint in the description differs from the one its transport-info gave"]
+            }
+            dict set Calls $sid dtls_remote $peerFp
+            $self UpdateSecurity $sid
+        }
+        return [list ok $jingle]
+    }
+
+    # Once both fingerprints are known the SAS is fixed for the call, and
+    # <Security> tells the hosts everything the badge and the emoji need in
+    # one event. Emitted once: the second fingerprint arrives with the
+    # OMEMO verdict already on the dict (OpenFingerprints sets it first),
+    # a description is not renegotiated mid-call, and a later description
+    # or transport-info naming a fingerprint other than the one on the
+    # dict fails the call rather than moving the SAS.
+    method UpdateSecurity {sid} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        if {[dict get $call dtls_local] eq "" || [dict get $call dtls_remote] eq ""
+                || [llength [dict get $call sas]] > 0} return
+        set sas [calls_sas [dict get $call dtls_local] [dict get $call dtls_remote]]
+        dict set Calls $sid sas $sas
+        $client emit calls <Security> -sid $sid \
+            -encryption [dict get $call encryption] \
+            -device [dict get $call omemo_device] \
+            -fingerprint [dict get $call omemo_fingerprint] \
+            -trust [dict get $call omemo_trust] \
+            -sas $sas -sas_emoji [calls_sas_emoji $sas] -sas_names [calls_sas_names $sas] \
+            -dtls_local [dict get $call dtls_local] -dtls_remote [dict get $call dtls_remote]
+    }
+
+    # A call this side cannot continue: say so, drop the media, and tell the
+    # peer with the reason that names the fault.
+    method FailCall {sid reason {jingleReason general-error}} {
+        set call [dict get $Calls $sid]
+        $self TeardownMedia $sid
+        $self SendTerminate $sid [dict get $call peer] $jingleReason
+        $self Finish $sid failed $reason Failed
+    }
+
+    # Trickle a single ICE candidate to the peer. The API carries the SDP
+    # attribute form ("candidate:foo bar baz..."); we strip the
+    # "candidate:" prefix so jinglesdp::BuildCandidate sees the same
+    # shape it parses out of SDP. An empty mid falls back to the bundle
+    # group's audio MID.
+    method OnLocalCandidate {sid cand mid} {
+        set call [dict get $Calls $sid]
+        set me [$client cget -jid]
+        set isInitiator [dict get $call initiator]
+
+        set value $cand
+        if {[string match "candidate:*" $value]} {
+            set value [string range $value 10 end]
+        }
+        if {$mid eq ""} { set mid $MID }
+
+        set candNode [::jinglesdp::BuildCandidate $value]
+        if {$candNode eq ""} return
+
+        # The content's credentials, or the first content's under BUNDLE
+        # (one transport for all); none before our description exists.
+        set ice [dict get $call local_ice]
+        set cred {}
+        if {[dict exists $ice $mid]} {
+            set cred [dict get $ice $mid]
+        } elseif {[dict size $ice]} {
+            set cred [lindex [dict values $ice] 0]
+        }
+        set tOpts {}
+        if {[llength $cred] == 2} {
+            set tOpts [list -ufrag [lindex $cred 0] -pwd [lindex $cred 1]]
+        }
+        set jingle [j jingle -ns urn:xmpp:jingle:1 {
+            j content -creator initiator -name $mid {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 {*}$tOpts {
+                    j #as-is $candNode
+                }
+            }
+        }]
+        dict set jingle attrs action transport-info
+        dict set jingle attrs sid $sid
+        if {$isInitiator} {
+            dict set jingle attrs initiator $me
+        } else {
+            dict set jingle attrs responder $me
+        }
+        $client iq request -type set -to [dict get $call peer] -payload $jingle
+    }
+
+    # Informational only — kept for visibility / future logging hooks. No
+    # wire effect; the SDP ships from OnLocalDescription and candidates
+    # trickle via OnLocalCandidate.
+    method OnGatheringState {sid state} {
+        return
+    }
+
+    method OnInitiateAck {sid stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            $self TeardownMedia $sid
+            $self Finish $sid failed "session-initiate rejected" Failed
+        }
+    }
+
+    method OnAcceptAck {sid stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            $client emit calls <Warning> -sid $sid -reason "session-accept rejected"
+        }
+    }
+
+    # Backend state strings: new, connecting, connected, disconnected,
+    # failed, closed. The internal `state` dict field tracks the full
+    # lifecycle; only the connected/closed/failed transitions are surfaced
+    # as <Active>/<Ended>/<Failed>. new/connecting are backend internals,
+    # too short-lived to be useful to a GUI, and intentionally not emitted.
+    # The pre-media transitions (<Outgoing>, <Incoming>, <Ringing>) are
+    # emitted from the JMI handlers, not from here.
+    method OnPcState {sid state} {
+        # ICE lost consent. The backend recovers or moves on to failed by
+        # itself, so warn if it lasts (DISCONNECT_GRACE_MS) and leave the
+        # call running. Any other state, or the call ending, takes the
+        # warning back before it is said.
+        if {$state eq "disconnected"} {
+            if {![dict exists $Calls $sid disconnect_timer]} {
+                dict set Calls $sid disconnect_timer \
+                    [after $DISCONNECT_GRACE_MS [mymethod WarnInterrupted $sid]]
+            }
+            return
+        }
+        $self CancelInterrupted $sid
+        set mapped [$self MapPcState $state]
+        if {$mapped eq ""} return
+        dict set Calls $sid state $mapped
+        switch -- $mapped {
+            new        -
+            connecting { return }
+            active     {
+                if {[dict get $Calls $sid answered_ts] eq ""} {
+                    dict set Calls $sid answered_ts [clock microseconds]
+                }
+                $client emit calls <Active> -sid $sid
+            }
+            ended      {
+                $self TeardownMedia $sid
+                # The media path closed under us before it ever connected:
+                # that is a failure, whatever the backend calls it.
+                $self Finish $sid [$self Outcome $sid failed] "media path closed"
+            }
+            failed     {
+                $self TeardownMedia $sid
+                $self Finish $sid failed "media path failed (ICE/DTLS)" Failed
+            }
+        }
+    }
+
+    method WarnInterrupted {sid} {
+        if {![dict exists $Calls $sid disconnect_timer]} return
+        dict unset Calls $sid disconnect_timer
+        $client emit calls <Warning> -sid $sid -reason "media path interrupted"
+    }
+
+    method CancelInterrupted {sid} {
+        if {![dict exists $Calls $sid disconnect_timer]} return
+        after cancel [dict get $Calls $sid disconnect_timer]
+        dict unset Calls $sid disconnect_timer
+    }
+
+    method MapPcState {state} {
+        switch -- $state {
+            new          { return new }
+            connecting   { return connecting }
+            connected    { return active }
+            failed       { return failed }
+            closed       { return ended }
+            disconnected { return "" }
+            default      { return "" }
+        }
+    }
+
+    # The backend reports the media kind: a real peer's offer carries its
+    # own BUNDLE mids, not our "audio"/"video" labels, so the mid is only
+    # good for reporting.
+    method OnTrack {sid ev} {
+        set call [dict get $Calls $sid]
+        set tr [dict get $ev track]
+        if {[dict get $ev kind] eq "video"} {
+            if {[dict get $call vtrack] ne -1} return
+            $self AttachVideoReceiver $sid $tr
+            if {[dict get $call video_local]} {
+                $self AttachVideoSender $sid $tr
+            }
+            return
+        }
+        if {[dict get $call track] ne -1} return
+        $self AttachMedia $sid $tr
+    }
+
+    # A frame channel came up: <VideoTrack> for the peer's camera,
+    # <VideoPreview> for our own self-view.
+    method OnVideoChannel {sid ev} {
+        set args [$self VideoEventArgs [dict get $ev channel]]
+        if {[dict get $ev direction] eq "preview"} {
+            jlog debug "<VideoPreview> (sid=$sid) $args"
+            $client emit calls <VideoPreview> -sid $sid \
+                -direction preview {*}$args
+            return
+        }
+        jlog debug "<VideoTrack> (sid=$sid) $args"
+        $client emit calls <VideoTrack> -sid $sid -mid [dict get $ev mid] \
+            -direction incoming {*}$args
+    }
+
+    # The backend could not open the device we asked for and used its
+    # default. The call is fine; the user just isn't on the endpoint they
+    # picked, so say so.
+    method OnDeviceFallback {sid ev} {
+        set what [expr {[dict get $ev kind] eq "playback" ? "output" : "input"}]
+        if {[dict get $ev kind] eq "camera"} { set what camera }
+        $client emit calls <Warning> -sid $sid \
+            -reason "$what device unavailable, using default"
+    }
+
+    # The device a side had open stopped mid-call (a headset unplugged):
+    # the side sends or plays nothing until a device is picked again
+    # (set_devices), so the user is told, as for a side that never opened.
+    method OnDeviceLost {sid ev} {
+        $client emit calls <Warning> -sid $sid \
+            -reason "[$self AudioSide $ev] device lost: [dict get $ev reason]"
+    }
+
+    # Backend errors. Each op the module drives has its own report, since
+    # the text and the consequence differ; anything else falls through to
+    # the generic rule - fatal ends the call, advisory warns and it runs on.
+    method OnMediaError {sid ev} {
+        set op [dict get $ev op]
+        set reason [dict get $ev reason]
+        switch -- $op {
+            setRemoteDescription {
+                # Advisory: the description was applied, but something
+                # beside it was not (webrtc: an offered line it has no
+                # track to send on). The call goes on, receiving there.
+                if {[dict exists $ev fatal] && ![dict get $ev fatal]} {
+                    $client emit calls <Warning> -sid $sid -reason $reason
+                    return
+                }
+                # Recorded for the handler that issued it: with a backend
+                # that reports synchronously it is still on the stack and
+                # can answer the IQ accordingly.
+                dict set SdpErrors $sid $reason
+                if {[dict exists $ev sdpType]
+                        && [dict get $ev sdpType] eq "answer"} {
+                    $client emit calls <Warning> -sid $sid \
+                        -reason "session-accept rejected: $reason"
+                    return
+                }
+                # An offer we cannot apply is fatal, and the
+                # session-initiate is already acked — the peer thinks the
+                # call is live, so terminate rather than leave it to
+                # time out.
+                set peer [dict get $Calls $sid peer]
+                $self TeardownMedia $sid
+                $self SendTerminate $sid $peer general-error
+                $self Finish $sid failed "remote offer rejected: $reason" Failed
+                return
+            }
+            addRemoteCandidate {
+                # Stale, duplicate, wrong ufrag: skipped like an
+                # unparsable one, since the others may still connect.
+                jlog debug "transport-info: candidate rejected: $reason"
+                return
+            }
+            attachAudio {
+                # Advisory: one side found no device at all. The call
+                # runs on with the other, and picking a device
+                # (set_devices) opens it. A fatal one falls through.
+                if {![dict get $ev fatal]} {
+                    $client emit calls <Warning> -sid $sid -reason \
+                        "[$self AudioSide $ev] device could not be opened: $reason"
+                    return
+                }
+            }
+            setAudioDevice {
+                $client emit calls <Warning> -sid $sid \
+                    -reason "[$self AudioSide $ev] device unavailable: $reason"
+                return
+            }
+            setAudioVolume {
+                $client emit calls <Warning> -sid $sid \
+                    -reason "[$self AudioSide $ev] volume rejected: $reason"
+                return
+            }
+            attachVideoSender {
+                dict set Calls $sid vsend 0
+                $client emit calls <Warning> -sid $sid \
+                    -reason "video sender: $reason"
+                return
+            }
+            attachVideoReceiver {
+                dict set Calls $sid vrecv 0
+                dict set Calls $sid vtrack -1
+                $client emit calls <Warning> -sid $sid \
+                    -reason "video receiver: $reason"
+                return
+            }
+        }
+        if {[dict exists $ev fatal] && [dict get $ev fatal]} {
+            # Once Jingle has started the peer thinks the call is live, so
+            # it is told; before that there is no session to terminate.
+            set call [dict get $Calls $sid]
+            $self TeardownMedia $sid
+            if {[dict get $call jingle]} {
+                $self SendTerminate $sid [dict get $call peer] general-error
+            }
+            $self Finish $sid failed $reason Failed
+            return
+        }
+        $client emit calls <Warning> -sid $sid -reason $reason
+    }
+
+    method AudioSide {ev} {
+        switch -- [dict get $ev kind] {
+            capture { return input }
+            camera  { return camera }
+            default { return output }
+        }
+    }
+
+    # Did the setRemoteDescription just issued for $sid fail? Only a
+    # backend reporting synchronously can answer in time; with an async one
+    # the IQ is already acked and OnMediaError's report is the whole story.
+    method TakeSdpError {sid} {
+        if {![dict exists $SdpErrors $sid]} { return "" }
+        set err [dict get $SdpErrors $sid]
+        dict unset SdpErrors $sid
+        return $err
+    }
+
+    # =========================================================================
+    # Incoming JMI <message> dispatch (XEP-0353)
+    # =========================================================================
+
+    # Returns 1 if the stanza was claimed (had a JMI child), 0 otherwise.
+    #
+    # Carbons (XEP-0280) arrive unwrapped (client UnwrapCarbon, which
+    # refuses one not from our own account): a sent carbon is a sibling
+    # device's own JMI message, from our bare JID; a received carbon is the
+    # peer's message to a sibling, addressed to that sibling's full JID,
+    # and is not ours to act on -- the peer's retract to the device that
+    # proceeded late (HandleJmiProceed) must not end the call on the one
+    # that took it.
+    method OnMessage {stanza} {
+        set ns urn:xmpp:jingle-message:0
+        foreach action {propose proceed accept ringing reject retract finish} {
+            set child [xsearch $stanza $action -ns $ns -get node]
+            if {$child eq ""} continue
+            set sid [xsearch $child -get @id]
+            set from [xsearch $stanza -get @from]
+            set to [xsearch $stanza -get @to]
+            set myJid [$client cget -jid]
+            if {$from ne "" && $to ne "" && [jid valid $from] && [jid valid $to]
+                    && ![jid matches-bare $from $myJid] && [jid resource $to] ne ""
+                    && [jid norm $to] ne [jid norm $myJid]} {
+                return 1
+            }
+            switch -- $action {
+                propose { $self HandleJmiPropose $stanza $sid $from }
+                proceed { $self HandleJmiProceed $stanza $sid $from }
+                accept  { $self HandleJmiAccept  $stanza $sid $from }
+                ringing { $self HandleJmiRinging $stanza $sid $from }
+                reject  { $self HandleJmiReject  $stanza $sid $from }
+                retract { $self HandleJmiRetract $stanza $sid $from }
+                finish  { $self HandleJmiFinish  $stanza $sid $from }
+            }
+            return 1
+        }
+        return 0
+    }
+
+    method HandleJmiPropose {stanza sid from} {
+        # Carbon of our own outbound propose: drop.
+        set myBare [jid bare [$client cget -jid]]
+        if {[jid bare $from] eq $myBare} return
+        # Duplicate or sid collision: ignore -- unless it is our own
+        # propose's sid coming from the account we are calling, which is
+        # the tie-break below with the sids equal.
+        if {[dict exists $Calls $sid]} {
+            set ours [dict get $Calls $sid]
+            if {![dict get $ours initiator] || [dict get $ours state] ne "proposed"
+                    || ![jid matches-bare $from [dict get $ours peer]]} return
+        }
+        # The stranger rule (message.tcl StrangerBlocked, MEDIA.md §5.4)
+        # holds for a call as for a message: JMI reaches this module before
+        # the message module, and a propose from anyone would ring, answer
+        # <ringing/> -- telling the sender this device is online -- and
+        # leave a missed-call row, as often as anyone cares to send one.
+        set bare [jid bare $from]
+        if {![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
+            jlog debug "call propose from $bare dropped: no subscription and messages_from_strangers is off"
+            $client emit message <Blocked> -from $bare -reason stranger
+            return
+        }
+
+        set ns urn:xmpp:jingle-message:0
+        set child [xsearch $stanza propose -ns $ns -get node]
+        set hasVideo [$self ProposeHasVideo $child]
+
+        # A propose that waited in offline storage longer than a call
+        # rings is over: it is logged as missed and does not ring, nor
+        # tell the caller we are here. Only our server's stamp (or our
+        # account's) is taken; a sender's own <delay/> says nothing.
+        set age [$self TrustedAge $stanza]
+        if {$age ne "" && $age > $RING_TIMEOUT_MS * 1000} {
+            jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+            dict set Calls $sid video_remote $hasVideo
+            dict set Calls $sid started_ts [expr {[clock microseconds] - $age}]
+            $self Finish $sid missed stale
+            return
+        }
+
+        # Crossing proposes (XEP-0353 §3.6): we are calling this account
+        # too. The lower sid (i;octet) wins, and on equal sids the lower
+        # JID; the loser's propose is rejected with <tie-break/> by the
+        # side that receives it. Ours winning, theirs is rejected here and
+        # never rings; theirs winning, ours is given up and theirs rings.
+        dict for {ours call} $Calls {
+            if {![dict get $call initiator] || [dict get $call state] ne "proposed"} continue
+            if {![jid matches-bare $from [dict get $call peer]]} continue
+            set cmp [string compare $ours $sid]
+            if {$cmp == 0} {
+                set cmp [string compare [jid norm [$client cget -jid]] [jid norm $from]]
+            }
+            if {$cmp < 0} {
+                $client write [$self BuildJmiMessage $from reject $sid 0 0 expired 1]
+                return
+            }
+            $self Finish $ours unanswered tie-break
+        }
+
+        dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+        dict set Calls $sid video_remote $hasVideo
+        $self NoteAnnouncedDevice $sid $child
+        # We answer video symmetrically: if they offered it, we intend to
+        # send it too (the GUI can still mute the camera).
+        dict set Calls $sid video_local $hasVideo
+
+        $self ArmRingTimer $sid
+
+        # XEP-0353 §4: tell the initiator this device is alerting the user.
+        $client write [$self BuildJmiMessage $from ringing $sid 0]
+        $client emit calls <Incoming> -sid $sid -from [jid bare $from] \
+            -video $hasVideo
+    }
+
+    method HandleJmiRinging {stanza sid from} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        if {[dict get $call state] ne "proposed"
+                || ![dict get $call initiator]} return
+        if {![$self PeerMatches $sid $from]} return
+        # The state stays proposed, so this is the only trace `list` has.
+        dict set Calls $sid peer_ringing 1
+        $client emit calls <Ringing> -sid $sid
+    }
+
+    method HandleJmiProceed {stanza sid from} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        set state [dict get $call state]
+        set myJid [$client cget -jid]
+        set myBare [jid bare $myJid]
+
+        # Carbon of someone else's proceed on a call we're ringing on
+        # (another device of ours answered): drop our ringing state.
+        if {$state eq "ringing" && [jid bare $from] eq $myBare \
+                && $from ne $myJid} {
+            $self Finish $sid other_device
+            return
+        }
+        # We're the original caller: latch full JID, then fetch the
+        # server's STUN/TURN list (XEP-0215). StartOutgoingMedia runs in
+        # the extdisco callback once the iceServers list is in hand.
+        # A second resource of the peer's proceeding after another did (a
+        # race the carbons of the first proceed did not win): that device
+        # is told the call went elsewhere, so it does not wait for a
+        # session-initiate that will not come.
+        if {[dict get $call initiator] && $state ne "proposed"
+                && [jid matches-bare $from [dict get $call peer]]
+                && [jid resource $from] ne "" && $from ne [dict get $call peer]} {
+            $client write [$self BuildJmiMessage $from retract $sid 0 0 cancel]
+            return
+        }
+        if {$state eq "proposed" && [dict get $call initiator]} {
+            if {![$self PeerMatches $sid $from]} return
+            dict set Calls $sid peer $from
+            dict set Calls $sid state proceeded
+            $self ArmSetupTimer $sid
+            $self NoteAnnouncedDevice $sid \
+                [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
+            $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
+        }
+    }
+
+    # Caller side: extdisco callback. Builds the pc with whatever ICE
+    # servers the server advertised (empty list = host candidates only),
+    # adds the sendrecv audio track, attaches media, and kicks off
+    # offer generation. A hangup arriving during the fetch can have
+    # removed this sid from Calls — bail in that case.
+    method StartOutgoingMedia {sid iceServers} {
+        if {![dict exists $Calls $sid]} return
+        set pc [$self CreatePc $sid $iceServers]
+        ::tacky::media addTrack $pc $MID -kind audio -direction sendrecv
+        $self AttachMedia $sid $MID
+        if {![dict exists $Calls $sid]} return
+        if {[dict get $Calls $sid video_local]} {
+            ::tacky::media addTrack $pc $VIDEO_MID -kind video -direction sendrecv
+            $self AttachVideoSender $sid $VIDEO_MID
+            $self AttachVideoReceiver $sid $VIDEO_MID
+        }
+        # No type: with no remote description set, this is the offer.
+        ::tacky::media setLocalDescription $pc
+    }
+
+    method HandleJmiReject {stanza sid from} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        set state [dict get $call state]
+        set myJid [$client cget -jid]
+        set myBare [jid bare $myJid]
+
+        # Another of our devices took the call from underneath us while
+        # we were ringing — drop locally.
+        if {$state eq "ringing" && [jid bare $from] eq $myBare \
+                && $from ne $myJid} {
+            $self Finish $sid other_device
+            return
+        }
+        # Caller side: callee declined our propose, or lost it to the
+        # tie-break of proposes that crossed (their own rings instead).
+        if {$state eq "proposed" && [dict get $call initiator]} {
+            if {![$self PeerMatches $sid $from]} return
+            set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
+            if {[xsearch $child tie-break -get node] ne ""} {
+                $self Finish $sid unanswered tie-break
+                return
+            }
+            $self Finish $sid declined
+        }
+    }
+
+    # <accept/> is the old namespace's word (urn:xmpp:jingle:jingle-message:0
+    # and the schema XEP-0353 still carries) for a device telling its own
+    # account it took the call: from a sibling while we ring, the call
+    # went to another device. From anyone else it means nothing here; the
+    # <proceed/> that follows it is what counts.
+    method HandleJmiAccept {stanza sid from} {
+        if {![dict exists $Calls $sid]} return
+        set myJid [$client cget -jid]
+        if {[dict get $Calls $sid state] eq "ringing"
+                && [jid matches-bare $from $myJid] && $from ne $myJid} {
+            $self Finish $sid other_device
+        }
+    }
+
+    # <finish/> (§3.5): the peer says the session is over. Normally its
+    # session-terminate said so first and the call is gone; if we still
+    # hold it -- the terminate lost, or never sent -- it ends here. A
+    # finish from a sibling of ours is about a call that device had.
+    method HandleJmiFinish {stanza sid from} {
+        if {![$self PeerMatches $sid $from]} return
+        set call [dict get $Calls $sid]
+        if {[dict get $call state] in {proposed ringing}} return
+        $self TeardownMedia $sid
+        set ifUnanswered [expr {[dict get $call initiator] ? "unanswered" : "missed"}]
+        $self Finish $sid [$self Outcome $sid $ifUnanswered] finished
+    }
+
+    # How long ago our server (or our own account) says the stanza was
+    # sent, in microseconds, from its XEP-0203 <delay/>; "" when no party
+    # we trust stamped it, or the stamp is unreadable or in the future.
+    # How long a propose waited before it reached us, read from the one
+    # <delay/> the message module trusts (TrustedStamp: our server's stamp
+    # inside the offline or resume window, or our own account's), so a
+    # caller cannot write our domain on its own propose to log a missed call
+    # without ringing; "" when no trusted stamp names an age.
+    method TrustedAge {stanza} {
+        set from [xsearch $stanza -get @from]
+        if {![jid valid $from]} { return "" }
+        set ts [$client message TrustedStamp [jid norm [jid bare $from]] $stanza]
+        if {$ts eq ""} { return "" }
+        return [expr {max(0, [clock microseconds] - $ts)}]
+    }
+
+    method HandleJmiRetract {stanza sid from} {
+        if {![$self PeerMatches $sid $from]} return
+        set call [dict get $Calls $sid]
+        # Caller cancelled before we proceeded: we missed it. After we
+        # proceeded and before its session-initiate came, the caller gave
+        # up all the same (or another of our devices took it, and this one
+        # proceeded late): the call ends now rather than when the setup
+        # watch runs out.
+        if {[dict get $call initiator]} return
+        switch -- [dict get $call state] {
+            ringing   { $self Finish $sid missed }
+            proceeded {
+                if {![dict get $call jingle]} { $self Finish $sid missed retracted }
+            }
+        }
+    }
+
+    # One JMI message. $reason is a XEP-0166 condition for the <reason/>
+    # a retract (cancel), reject (busy, decline, expired) or finish
+    # (success, connectivity-error) carries; $tieBreak adds <tie-break/>
+    # to a reject (§3.6). Every one carries the <store/> hint (§5), so the
+    # archive and offline storage keep what each device needs to see.
+    method BuildJmiMessage {to action sid wantDescription {wantVideo 0} {reason ""} {tieBreak 0}} {
+        set ns urn:xmpp:jingle-message:0
+        # The two messages that open a call announce our OMEMO device, so
+        # the other side knows whom to seal its fingerprint for.
+        set device ""
+        if {$action in {propose proceed}} { set device [$self OwnOmemoDevice $to] }
+        if {$reason eq "" && $action eq "retract"} { set reason cancel }
+        return [j message -to $to -type chat {
+            j $action -ns $ns -id $sid {
+                if {$wantDescription} {
+                    j description \
+                        -ns urn:xmpp:jingle:apps:rtp:1 \
+                        -media audio
+                    if {$wantVideo} {
+                        j description \
+                            -ns urn:xmpp:jingle:apps:rtp:1 \
+                            -media video
+                    }
+                }
+                if {$device ne ""} {
+                    j device -ns $NS_OMEMO_DTLS -id $device
+                }
+                if {$reason ne ""} {
+                    j reason -ns urn:xmpp:jingle:1 { j $reason }
+                }
+                if {$tieBreak} {
+                    j tie-break
+                }
+            }
+            j store -ns urn:xmpp:hints
+        }]
+    }
+
+    # Does an inbound JMI <propose> advertise a video <description>?
+    method ProposeHasVideo {child} {
+        foreach d [xsearch $child description \
+                       -ns urn:xmpp:jingle:apps:rtp:1 -gather node] {
+            if {[xsearch $d -get @media] eq "video"} { return 1 }
+        }
+        return 0
+    }
+
+    # =========================================================================
+    # Incoming Jingle IQ dispatch
+    # =========================================================================
+
+    method OnJingleIq {stanza} {
+        set jingle [xsearch $stanza jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jingle eq ""} {
+            $self IqError $stanza bad-request
+            return
+        }
+        set action [xsearch $jingle -get @action]
+        set sid [xsearch $jingle -get @sid]
+        set from [xsearch $stanza -get @from]
+
+        # A file transfer (XEP-0234: a file-transfer description in the
+        # session-initiate, or a sid jinglefile.tcl holds) is that module's,
+        # never a call.
+        if {![dict exists $Calls $sid]
+                && [$client jinglefile ClaimsJingle $jingle $sid $from]} {
+            $client jinglefile OnJingleIq $stanza $jingle $action $sid $from
+            return
+        }
+
+        # A held group-call initiate's sender says more about that sid: it
+        # waits with the initiate (ResumeHeld), so no candidate is lost.
+        if {[dict exists $HeldInitiates $sid]
+                && [jid valid $from] && [jid norm $from] eq [dict get $HeldInitiates $sid from]
+                && $action ne "session-initiate"} {
+            if {[llength [dict get $HeldInitiates $sid rest]] >= $MAX_HELD_STANZAS} {
+                $self IqError $stanza resource-constraint
+                return
+            }
+            dict with HeldInitiates $sid { lappend rest $stanza }
+            return
+        }
+        if {$action eq "session-initiate"} {
+            $self HandleSessionInitiate $stanza $jingle $sid $from
+            return
+        }
+        if {$action ni $JINGLE_ACTIONS} {
+            $self IqError $stanza bad-request
+            return
+        }
+        # Every other action is about a session: an unknown sid and a
+        # sender that is not the session's peer get the same answer
+        # (XEP-0166 §7.2.x, unknown-session), so a guessed sid is never
+        # confirmed and nothing is acked before its sender is checked.
+        if {![$self PeerMatches $sid $from]} {
+            $self IqError $stanza unknown-session
+            return
+        }
+        switch -- $action {
+            session-accept    { $self HandleSessionAccept   $stanza $jingle $sid $from }
+            session-terminate { $self HandleSessionTerminate $stanza $jingle $sid $from }
+            transport-info    { $self HandleTransportInfo   $stanza $jingle $sid $from }
+            default           { $self HandleMidSession $stanza $jingle $action $sid $from }
+        }
+    }
+
+    # The actions of a session under way that a call does not drive
+    # itself. Each needs the session to exist on the wire (our
+    # session-initiate sent, or the peer's taken); before that it is out of
+    # order.
+    method HandleMidSession {stanza jingle action sid from} {
+        if {![dict get $Calls $sid jingle]} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        switch -- $action {
+            session-info {
+                $self HandleSessionInfo $stanza $jingle $sid
+            }
+            content-add {
+                # XEP-0166 §7.2.1: acknowledge, then accept or reject. A
+                # call cannot renegotiate its peer connection, so the
+                # content goes back rejected.
+                $self AckIq $stanza
+                $self SendContentAction $sid content-reject \
+                    [$self ContentRefs $jingle] failed-application
+            }
+            content-modify {
+                $self HandleContentModify $stanza $jingle $sid
+            }
+            content-remove {
+                $self HandleContentRemove $stanza $jingle $sid
+            }
+            transport-replace {
+                # §7.2.14: acknowledge, then accept or reject. ice-udp is
+                # the one transport a call runs on.
+                $self AckIq $stanza
+                $self SendContentAction $sid transport-reject \
+                    [$self ContentRefs $jingle 1] failed-transport
+            }
+            description-info -
+            security-info {
+                # Nothing a call does is carried in either, so the payload
+                # is not understood (§7.2.5, §7.2.13).
+                $self IqError $stanza unsupported-info
+            }
+            content-accept - content-reject -
+            transport-accept - transport-reject {
+                # Answers to a content-add or transport-replace, neither
+                # of which a call ever sends.
+                $self IqError $stanza out-of-order
+            }
+        }
+    }
+
+    # An empty session-info is a ping (XEP-0166 §7.2.9) and is answered.
+    # XEP-0167's informational payloads (§7) are applied and answered: the
+    # peer's hold and mute land on the call and go out as <PeerState>,
+    # <active/> clears both, and <ringing/> is the peer's device alerting,
+    # as XEP-0353's <ringing/> is. A mute naming a content the session
+    # lacks is bad-request; any other payload is unsupported-info, and
+    # nothing of a stanza carrying one is applied.
+    method HandleSessionInfo {stanza jingle sid} {
+        set changes {}
+        foreach p [dict get $jingle children] {
+            set tag [dict get $p tag]
+            if {[dict get $p ns] ne $NS_RTP_INFO
+                    || $tag ni {active hold unhold mute unmute ringing}} {
+                $self IqError $stanza unsupported-info
+                return
+            }
+            switch -- $tag {
+                active  { lappend changes peer_held 0 peer_audio_muted 0 peer_video_muted 0 }
+                hold    { lappend changes peer_held 1 }
+                unhold  { lappend changes peer_held 0 }
+                ringing { lappend changes ringing 1 }
+                mute - unmute {
+                    set on [expr {$tag eq "mute"}]
+                    if {[xsearch $p -get @name] eq ""} {
+                        lappend changes peer_audio_muted $on peer_video_muted $on
+                        continue
+                    }
+                    set name [$self KnownContent $sid $p]
+                    if {$name eq ""} {
+                        $self IqError $stanza bad-request
+                        return
+                    }
+                    set media [dict get $Calls $sid contents $name media]
+                    if {$media in {audio video}} {
+                        lappend changes peer_${media}_muted $on
+                    }
+                }
+            }
+        }
+        $self AckIq $stanza
+        set before [$self PeerStateOf $sid]
+        foreach {key value} $changes {
+            if {$key eq "ringing"} {
+                if {[dict get $Calls $sid initiator] && ![dict get $Calls $sid peer_ringing]} {
+                    dict set Calls $sid peer_ringing 1
+                    $client emit calls <Ringing> -sid $sid
+                }
+                continue
+            }
+            dict set Calls $sid $key $value
+        }
+        set after [$self PeerStateOf $sid]
+        if {$after ne $before} {
+            $client emit calls <PeerState> -sid $sid {*}$after
+        }
+    }
+
+    method PeerStateOf {sid} {
+        set call [dict get $Calls $sid]
+        return [list -held [dict get $call peer_held] \
+            -audio_muted [dict get $call peer_audio_muted] \
+            -video_muted [dict get $call peer_video_muted]]
+    }
+
+    # content-modify (§7.2.4) changes who sends on a content. A direction
+    # inside the one negotiated is taken -- we stop sending where we are no
+    # longer a sender -- and one that would need media nobody negotiated
+    # (a peer connection cannot grow a direction without an offer) is
+    # answered with a contrary content-modify restoring the current one,
+    # which the XEP allows. A content we do not have is bad-request.
+    method HandleContentModify {stanza jingle sid} {
+        set changes {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set name [$self KnownContent $sid $c]
+            set senders [xsearch $c -get @senders]
+            if {$name eq "" || $senders ni {both initiator responder none}} {
+                $self IqError $stanza bad-request
+                return
+            }
+            lappend changes $name $senders
+        }
+        $self AckIq $stanza
+        set refused {}
+        foreach {name senders} $changes {
+            set content [dict get $Calls $sid contents $name]
+            if {[calls_senders_within $senders [dict get $content negotiated]]} {
+                dict set Calls $sid contents $name senders $senders
+            } else {
+                lappend refused [list [dict get $content creator] $name ""] \
+                    [dict get $content senders]
+            }
+        }
+        foreach {ref senders} $refused {
+            $self SendContentAction $sid content-modify [list $ref] "" $senders
+        }
+        $self ApplyLocalMedia $sid
+    }
+
+    # content-remove (§7.2.6): the content's media stops both ways. A
+    # session left with no content is void and is terminated.
+    method HandleContentRemove {stanza jingle sid} {
+        set names {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set name [$self KnownContent $sid $c]
+            if {$name eq ""} {
+                $self IqError $stanza bad-request
+                return
+            }
+            lappend names $name
+        }
+        $self AckIq $stanza
+        foreach name $names {
+            dict set Calls $sid contents $name removed 1
+        }
+        set left 0
+        dict for {name content} [dict get $Calls $sid contents] {
+            if {![dict get $content removed]} { incr left }
+        }
+        if {$left == 0} {
+            $self EndSession $sid [dict get $Calls $sid peer] success
+            return
+        }
+        $self ApplyLocalMedia $sid
+    }
+
+    # The name of the session's content a <content/> element refers to
+    # (name, and creator when given), or "".
+    method KnownContent {sid c} {
+        set name [xsearch $c -get @name]
+        if {![dict exists $Calls $sid contents $name]} { return "" }
+        set creator [xsearch $c -get @creator]
+        if {$creator ne "" && $creator ne [dict get $Calls $sid contents $name creator]} {
+            return ""
+        }
+        return $name
+    }
+
+    # Record the contents of a session description (an initiate either
+    # way, or the accept that may narrow its directions): name -> creator,
+    # media, senders, the senders negotiated, and whether it was removed.
+    method NoteContents {sid jingle} {
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set name [xsearch $c -get @name]
+            if {$name eq ""} continue
+            set senders [xsearch $c -get @senders]
+            if {$senders ni {both initiator responder none}} { set senders both }
+            set media [xsearch $c description -ns urn:xmpp:jingle:apps:rtp:1 -get @media]
+            if {[dict exists $Calls $sid contents $name]} {
+                # The accept: its directions are the ones negotiated, so
+                # far as they stay inside the offer's.
+                set offered [dict get $Calls $sid contents $name negotiated]
+                if {![calls_senders_within $senders $offered]} { set senders $offered }
+                dict set Calls $sid contents $name senders $senders
+                dict set Calls $sid contents $name negotiated $senders
+                continue
+            }
+            set creator [xsearch $c -get @creator]
+            if {$creator ni {initiator responder}} { set creator initiator }
+            dict set Calls $sid contents $name [dict create creator $creator \
+                media $media senders $senders negotiated $senders removed 0]
+        }
+    }
+
+    # Whether we (send) or the peer (recv) may send $media on this call
+    # by its contents' senders: some content of that media names that
+    # party and was not removed. A call with no content of the media yet
+    # (before the descriptions) is not held back by this.
+    method ContentAllows {sid media direction} {
+        set contents [dict get $Calls $sid contents]
+        set mine [expr {[dict get $Calls $sid initiator] ? "initiator" : "responder"}]
+        set theirs [expr {$mine eq "initiator" ? "responder" : "initiator"}]
+        set party [expr {$direction eq "send" ? $mine : $theirs}]
+        set seen 0
+        dict for {name content} $contents {
+            if {[dict get $content media] ne $media} continue
+            set seen 1
+            if {[dict get $content removed]} continue
+            if {[dict get $content senders] in [list both $party]} { return 1 }
+        }
+        return [expr {!$seen}]
+    }
+
+    # Bring the backend in line with what this call may send and hear
+    # now: hold, mute and the contents' directions (content-modify,
+    # content-remove). The
+    # mic and the speaker go through their gain, since a pc cannot drop a
+    # direction without renegotiating, and the camera through
+    # setVideoEnabled; a backend whose host owns its devices (no
+    # audioVolume) is left to the host.
+    method ApplyLocalMedia {sid} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        set pc [dict get $call pc]
+        if {$pc eq -1} return
+        set audioSend [$self MaySend $sid audio]
+        set audioHear [$self MayHear $sid audio]
+        if {[dict get $call track] ne -1 && [::tacky::media capability audioVolume]} {
+            set taco [$client cget -taco]
+            ::tacky::media setAudioVolume $pc -kind capture \
+                -volume [expr {$audioSend ? [$taco audio get_volume -kind capture] : 0.0}]
+            ::tacky::media setAudioVolume $pc -kind playback \
+                -volume [expr {$audioHear ? [$taco audio get_volume -kind playback] : 0.0}]
+        }
+        if {[dict get $call vsend]} {
+            ::tacky::media setVideoEnabled $pc -on [$self MaySend $sid video]
+        }
+    }
+
+    # And our own hold and mute (set_hold, set_mute): held, we neither
+    # send nor listen; muted, that medium is not sent.
+    method MaySend {sid media} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call held] || [dict get $call ${media}_muted]} { return 0 }
+        return [$self ContentAllows $sid $media send]
+    }
+
+    method MayHear {sid media} {
+        if {[dict get $Calls $sid held]} { return 0 }
+        return [$self ContentAllows $sid $media recv]
+    }
+
+    # {creator name ?transport?} of each <content/> in a jingle node, for
+    # an answer that names them back. With $withTransport the content's
+    # transport element rides along, as a transport-reject quotes it.
+    method ContentRefs {jingle {withTransport 0}} {
+        set out {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            set creator [xsearch $c -get @creator]
+            set name [xsearch $c -get @name]
+            if {$name eq ""} continue
+            if {$creator ni {initiator responder}} { set creator initiator }
+            set t ""
+            if {$withTransport} { set t [xsearch $c transport -get node] }
+            lappend out [list $creator $name $t]
+        }
+        return $out
+    }
+
+    # A content-level action of ours (content-reject, transport-reject,
+    # content-modify) naming $refs, with an optional <reason/>.
+    method SendContentAction {sid action refs {reason ""} {senders ""}} {
+        set jingle [j jingle -ns urn:xmpp:jingle:1 {
+            foreach ref $refs {
+                lassign $ref creator name transport
+                set sOpts {}
+                if {$senders ne ""} { set sOpts [list -senders $senders] }
+                j content -creator $creator -name $name {*}$sOpts {
+                    if {$transport ne ""} { j #as-is $transport }
+                }
+            }
+            if {$reason ne ""} {
+                j reason { j $reason }
+            }
+        }]
+        dict set jingle attrs action $action
+        dict set jingle attrs sid $sid
+        $client iq request -type set -to [dict get $Calls $sid peer] -payload $jingle
+    }
+
+    method HandleSessionInitiate {stanza jingle sid from} {
+        # JMI is mandatory: a session-initiate must be preceded by our
+        # own <proceed>. Otherwise the user never agreed to ring and
+        # we reject the IQ — the call never existed locally.
+        # A sender that isn't our peer gets the same answer as an unknown
+        # sid, so a guessed sid can't be confirmed.
+        if {![$self PeerMatches $sid $from]} {
+            # Crossing initiates (XEP-0166 §7.2.16, no session yet): an
+            # initiate of ours in flight to the same resource and this one
+            # with the higher sid, i;octet, loses to ours. The lower one
+            # would win by the XEP, but a session nobody here agreed to
+            # ring is still not one (JMI above), so it is unknown-session
+            # like any other -- unless it is a group call's leg, which
+            # groupcall admits, refuses or holds (OpenGroupLeg).
+            if {[$self CrossesOurInitiate $sid $from]} {
+                $self IqError $stanza tie-break
+                return
+            }
+            switch -- [$self OpenGroupLeg $stanza $jingle $sid $from] {
+                held   { return }
+                opened {}
+                default {
+                    $self IqError $stanza unknown-session
+                    return
+                }
+            }
+        }
+        set call [dict get $Calls $sid]
+        # Our own call's sid coming back as an initiate: in a session the
+        # initiator's action overrules the responder's (§7.2.16).
+        if {[dict get $call initiator]} {
+            $self IqError $stanza [expr {[dict get $call state] eq "proposed"
+                ? "out-of-order" : "tie-break"}]
+            return
+        }
+        if {[dict get $call state] ne "proceeded"} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        # The initiator attribute names who opened the session (§7.1);
+        # a call is opened by the peer that proceeded to it, so any other
+        # value is a third party we do not take.
+        set named [xsearch $jingle -get @initiator]
+        if {$named ne "" && (![jid valid $named] || [jid norm $named] ne [jid norm $from])} {
+            jlog warn "session-initiate from $from (sid=$sid) names initiator $named"
+            $self IqError $stanza bad-request
+            $self TeardownMedia $sid
+            $self Finish $sid failed "session-initiate names another initiator" Failed
+            return
+        }
+        # A sealed fingerprint is opened first; one that will not open ends
+        # the call here, with the peer told why, before any media exists.
+        set opened [$self OpenFingerprints $sid $jingle $from]
+        if {[lindex $opened 0] eq "failed"} {
+            dict set Calls $sid peer $from
+            dict set Calls $sid jingle 1
+            $self AckIq $stanza
+            $self FailCall $sid [lindex $opened 1] security-error
+            return
+        }
+        set jingle [lindex $opened 1]
+        # An offer with no codec we can decode in one of its descriptions
+        # is a well-formed session we cannot take: it is acknowledged and
+        # terminated with failed-application (XEP-0167 §5), not refused
+        # as a malformed stanza.
+        set filtered [$self FilterCodecs $jingle]
+        set none [calls_codecless $jingle $filtered]
+        if {$none ne ""} {
+            dict set Calls $sid peer $from
+            dict set Calls $sid jingle 1
+            $self AckIq $stanza
+            $self FailCall $sid "no $none codec in common" failed-application
+            return
+        }
+        # Strip payload-types the backend cannot decode before to_sdp, so
+        # the answer only offers what we can actually play back. A
+        # description or transport that will not convert is the peer's
+        # doing: the IQ is refused (XEP-0166 §7.2.2, bad-request), which is
+        # the session never having existed on its side, and the call fails
+        # here instead of staying proceeded with nothing to apply.
+        # The offer is the initiator's: -initiator 1 reads its senders
+        # from the initiator's side (jinglesdp's flag is the author's).
+        if {[catch {::jinglesdp::to_sdp $filtered -initiator 1} sdp]} {
+            jlog warn "session-initiate from $from (sid=$sid) is malformed: $sdp"
+            $self IqError $stanza bad-request
+            $self TeardownMedia $sid
+            $self Finish $sid failed "malformed session-initiate: $sdp" Failed
+            return
+        }
+        jlog debug "SDP offer from $from (sid=$sid)\n$sdp"
+        dict set Calls $sid peer $from
+        dict set Calls $sid state new
+        dict set Calls $sid jingle 1
+        dict set Calls $sid remote_jingle $filtered
+        $self NoteContents $sid $jingle
+        $self NoteRemoteIce $sid $filtered
+        $self AckIq $stanza
+        # Fetch ICE servers (XEP-0215) before standing up the pc.
+        # StartIncomingMedia drives the rest in the extdisco callback.
+        $client extdisco fetch \
+            -command [mymethod StartIncomingMedia $sid $sdp]
+    }
+
+    # Callee side: extdisco callback. Stands up the pc, applies the
+    # remote offer, and drains any transport-info that arrived while
+    # the fetch was outstanding. A hangup during the fetch can have
+    # removed this sid — bail then.
+    method StartIncomingMedia {sid sdp iceServers} {
+        if {![dict exists $Calls $sid]} return
+        # A fingerprint the offer lacked and a transport-info brought
+        # while the fetch ran (XEP-0320 allows either) goes into the offer
+        # before it is applied.
+        if {[dict get $Calls $sid pending_fingerprints] ne ""} {
+            set merged [calls_merge_fingerprints [dict get $Calls $sid remote_jingle] \
+                [dict get $Calls $sid pending_fingerprints]]
+            if {![catch {::jinglesdp::to_sdp $merged -initiator 1} again]} {
+                set sdp $again
+                dict set Calls $sid remote_jingle $merged
+            }
+        }
+        set pc [$self CreatePc $sid $iceServers]
+        # Apply the offer; `track` events fire async to drive AttachMedia.
+        # A backend that rejects it reports an error, and OnMediaError has
+        # already emitted <Failed>, terminated and cleaned up by the time
+        # this returns — hence the re-check below.
+        ::tacky::media setRemoteDescription $pc -sdp $sdp -type offer
+        if {![dict exists $Calls $sid]} return
+        $self TakeSdpError $sid
+        # An `autoAnswer` backend has applied its own answer as part of
+        # setRemoteDescription(offer) and calling setLocalDescription now
+        # would run in signaling state Stable, where an unspecified type
+        # means Offer — generating a fresh offer that silently overwrites
+        # that answer. libdatachannel does this
+        # (config.disableAutoNegotiation is false by default); libwebrtc
+        # does not, and needs the explicit answer.
+        if {![::tacky::media capability autoAnswer]} {
+            ::tacky::media setLocalDescription $pc -type answer
+            if {![dict exists $Calls $sid]} return
+        }
+        $self DrainRemoteCandidates $sid
+    }
+
+    # The candidates that arrived (and were buffered) before a remote
+    # description was on this side's pc go to it in the order they came:
+    # the callee's right after the offer is applied (StartIncomingMedia),
+    # the caller's after the answer (HandleSessionAccept), since a callee
+    # that trickles before our session-initiate reaches it, or before its
+    # own accept, has nothing to wait for. A rejected one isn't fatal to a
+    # description that just applied cleanly; OnMediaError logs and skips
+    # it.
+    method DrainRemoteCandidates {sid} {
+        if {![dict exists $Calls $sid pending_remote_candidates]} return
+        set pc [dict get $Calls $sid pc]
+        foreach entry [dict get $Calls $sid pending_remote_candidates] {
+            lassign $entry name full
+            ::tacky::media addRemoteCandidate $pc \
+                -candidate $full -mid $name
+        }
+        dict unset Calls $sid pending_remote_candidates
+    }
+
+    method HandleSessionAccept {stanza jingle sid from} {
+        set call [dict get $Calls $sid]
+        set pc [dict get $call pc]
+        # Only the initiator is accepted (§7.2.10), and only once. An
+        # accept before we've stood up the pc (still fetching ICE servers,
+        # or never offered at all) has nothing to apply to either.
+        if {![dict get $call initiator] || $pc eq -1 || [dict get $call accepted]} {
+            $self IqError $stanza out-of-order
+            return
+        }
+        # The responder attribute names who answered (§7.1): the
+        # resource we sent the initiate to, or nobody.
+        set named [xsearch $jingle -get @responder]
+        if {$named ne "" && (![jid valid $named] || [jid norm $named] ne [jid norm $from])} {
+            jlog warn "session-accept from $from (sid=$sid) names responder $named"
+            $self IqError $stanza bad-request
+            $self FailCall $sid "session-accept names another responder" failed-application
+            return
+        }
+        set opened [$self OpenFingerprints $sid $jingle $from]
+        if {[lindex $opened 0] eq "failed"} {
+            $self AckIq $stanza
+            $self FailCall $sid [lindex $opened 1] security-error
+            return
+        }
+        set jingle [lindex $opened 1]
+        if {[dict get $Calls $sid pending_fingerprints] ne ""} {
+            set jingle [calls_merge_fingerprints $jingle [dict get $Calls $sid pending_fingerprints]]
+        }
+        # An accept that will not convert is refused as bad-request, and
+        # since the session exists on both sides by now it is terminated
+        # too, with the reason that names the fault (XEP-0166 §7.4).
+        # The answer is the responder's, so -initiator 0.
+        if {[catch {::jinglesdp::to_sdp $jingle -initiator 0} sdp]} {
+            jlog warn "session-accept from $from (sid=$sid) is malformed: $sdp"
+            $self IqError $stanza bad-request
+            $self FailCall $sid "malformed session-accept: $sdp" failed-application
+            return
+        }
+        # A duplicate/retransmitted accept applies fine once but is
+        # rejected the second time — not fatal to the call already
+        # running, so OnMediaError warns rather than failing it, and we
+        # answer with an IQ error instead of AckIq so a retrying peer
+        # stops.
+        ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+        if {![dict exists $Calls $sid]} return
+        if {[$self TakeSdpError $sid] ne ""} {
+            $self IqError $stanza not-acceptable
+            return
+        }
+        dict set Calls $sid accepted 1
+        dict set Calls $sid remote_jingle $jingle
+        $self NoteContents $sid $jingle
+        $self NoteRemoteIce $sid $jingle
+        $self AckIq $stanza
+        $self DrainRemoteCandidates $sid
+    }
+
+    # Trickled candidates (XEP-0176), and what else a transport-info may
+    # carry: new credentials, which are an ICE restart (§5.4 -- the peer
+    # generated a new ufrag and pwd), and a DTLS fingerprint (XEP-0320
+    # lets one travel here rather than in the description).
+    #
+    # A restart is followed where the backend can renegotiate (the
+    # iceRestart capability): the peer's last description with the new
+    # credentials and candidates is applied, as the offer it is on the
+    # callee's side and as the answer to a new offer of ours on the
+    # caller's (FollowIceRestart), and our credentials go back in a
+    # transport-info (OnLocalDescription).
+    # A backend that cannot is told nothing, and the new generation's
+    # candidates are not handed to an agent still on the old credentials;
+    # the call is warned and lives or dies on the old path. We never start
+    # a restart ourselves: no backend verb asks for one.
+    method HandleTransportInfo {stanza jingle sid from} {
+        if {[calls_first_fingerprint $jingle] ne ""
+                || [xsearch $jingle content transport fingerprint \
+                        -ns $NS_OMEMO_DTLS -get node] ne ""} {
+            if {![$self TakeTransportFingerprint $stanza $jingle $sid $from]} return
+            if {![dict exists $Calls $sid]} return
+        }
+        set pc [dict get $Calls $sid pc]
+        # A candidate has nowhere to go until a remote description is on
+        # the pc: none at all while it is -1 (the JMI window, the extdisco
+        # fetch), and on the caller's side none until the session-accept
+        # is applied -- a pc holding only our offer rejects it. Both are
+        # buffered in arrival order; DrainRemoteCandidates empties the
+        # buffer once the description is applied.
+        set hold [expr {$pc eq -1 || ([dict get $Calls $sid initiator]
+                                      && ![dict get $Calls $sid accepted])}]
+        set restart {}
+        set remoteIce [dict get $Calls $sid remote_ice]
+        xsearch $jingle content -script content {
+            set name [xsearch $content -get @name]
+            set transport [xsearch $content transport \
+                -ns urn:xmpp:jingle:transports:ice-udp:1 -get node]
+            if {$transport eq ""} continue
+            lassign [xsearch $transport -get {@ufrag @pwd}] ufrag pwd
+            # A restart is new credentials, both of them. A transport that
+            # repeats the peer's ufrag without its pwd is no restart: its
+            # candidates go to the agent as ever. One naming another ufrag
+            # without a pwd cannot be followed, and its candidates belong
+            # to credentials the agent does not have.
+            if {$ufrag ne "" && [dict exists $remoteIce $name]} {
+                set known [dict get $remoteIce $name]
+                if {$pwd ne "" && [list $ufrag $pwd] ne $known} {
+                    dict set restart $name $transport
+                    continue
+                }
+                if {$pwd eq "" && $ufrag ne [lindex $known 0]} {
+                    jlog debug "transport-info: candidates under an unknown ufrag without a pwd skipped"
+                    continue
+                }
+            }
+            xsearch $transport candidate -script cand {
+                if {[catch {::jinglesdp::CandidateToSdp $cand} value]} {
+                    jlog debug "transport-info: skipping unusable candidate"
+                    continue
+                }
+                set full "candidate:$value"
+                if {$hold} {
+                    set buffered {}
+                    if {[dict exists $Calls $sid pending_remote_candidates]} {
+                        set buffered [dict get $Calls $sid pending_remote_candidates]
+                    }
+                    if {[llength $buffered] >= $MAX_PENDING_CANDIDATES} {
+                        jlog debug "transport-info: candidate buffer full"
+                        continue
+                    }
+                    dict update Calls $sid call {
+                        dict lappend call pending_remote_candidates \
+                            [list $name $full]
+                    }
+                } else {
+                    ::tacky::media addRemoteCandidate $pc \
+                        -candidate $full -mid $name
+                }
+            }
+        }
+        $self AckIq $stanza
+        if {[dict size $restart]} {
+            $self FollowIceRestart $sid $restart
+        }
+    }
+
+    # The peer restarted ICE on the contents in $restart (name ->
+    # transport with the new credentials and candidates). The callee
+    # applies the initiator's description with them as the offer it is,
+    # and answers it. The caller holds the responder's answer, which a pc
+    # takes only against an offer of its own: it sets a new offer first,
+    # and the description is applied as the answer to that once it is set
+    # (OnLocalDescription, ApplyRestartAnswer). It used to be applied as an
+    # offer, which made the caller answer its own callee.
+    method FollowIceRestart {sid restart} {
+        set call [dict get $Calls $sid]
+        set pc [dict get $call pc]
+        if {$pc eq -1 || [dict get $call remote_jingle] eq ""
+                || ![::tacky::media capability iceRestart]} {
+            jlog inform "call $sid: the peer restarted ICE, which this backend cannot follow"
+            $client emit calls <Warning> -sid $sid \
+                -reason "the peer restarted ICE; this media backend cannot follow"
+            return
+        }
+        set remote [calls_replace_transports [dict get $call remote_jingle] $restart]
+        # The description keeps its author: the initiator's offer on the
+        # callee's side, the responder's answer on the caller's.
+        set author [expr {[dict get $call initiator] ? 0 : 1}]
+        if {[catch {::jinglesdp::to_sdp $remote -initiator $author} sdp]} {
+            $client emit calls <Warning> -sid $sid -reason "ICE restart not applied: $sdp"
+            return
+        }
+        dict set Calls $sid remote_jingle $remote
+        $self NoteRemoteIce $sid $remote
+        dict set Calls $sid restarting 1
+        if {[dict get $call initiator]} {
+            dict set Calls $sid restart_answer $sdp
+            ::tacky::media setLocalDescription $pc -type offer
+            return
+        }
+        ::tacky::media setRemoteDescription $pc -sdp $sdp -type offer
+        if {![dict exists $Calls $sid]} return
+        if {[$self TakeSdpError $sid] ne ""} {
+            dict set Calls $sid restarting 0
+            return
+        }
+        if {![::tacky::media capability autoAnswer]} {
+            ::tacky::media setLocalDescription $pc -type answer
+        }
+    }
+
+    # The caller's restart, its new offer set: the peer's description with
+    # the new credentials goes on as the answer, and our credentials go
+    # back to the peer.
+    method ApplyRestartAnswer {sid} {
+        set pc [dict get $Calls $sid pc]
+        set sdp [dict get $Calls $sid restart_answer]
+        dict set Calls $sid restart_answer ""
+        dict set Calls $sid restarting 0
+        if {$sdp eq ""} return
+        ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
+        if {![dict exists $Calls $sid]} return
+        if {[$self TakeSdpError $sid] ne ""} return
+        $self SendIceCredentials $sid
+    }
+
+    # Our current credentials, one transport-info with a content per
+    # content we hold credentials for and no candidate: the answer to the
+    # peer's ICE restart. Our new candidates trickle after it.
+    method SendIceCredentials {sid} {
+        set call [dict get $Calls $sid]
+        set jingle [j jingle -ns urn:xmpp:jingle:1 {
+            dict for {name cred} [dict get $call local_ice] {
+                lassign $cred ufrag pwd
+                set creator initiator
+                if {[dict exists $call contents $name creator]} {
+                    set creator [dict get $call contents $name creator]
+                }
+                j content -creator $creator -name $name {
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                        -ufrag $ufrag -pwd $pwd
+                }
+            }
+        }]
+        dict set jingle attrs action transport-info
+        dict set jingle attrs sid $sid
+        $client iq request -type set -to [dict get $call peer] -payload $jingle
+    }
+
+    method NoteRemoteIce {sid jingle} {
+        dict set Calls $sid remote_ice [calls_ice_credentials $jingle]
+    }
+
+    # A DTLS fingerprint in a transport-info (XEP-0320), sealed or not.
+    # The first one known for the call is the peer's: it is opened as a
+    # description's would be, counts for the SAS, and waits to go into the
+    # description it was missing from. The same one again is nothing new;
+    # a different one mid-call is a key swapped under the session and
+    # fails it closed. Returns 0 when the stanza has been answered.
+    method TakeTransportFingerprint {stanza jingle sid from} {
+        # Only the contents that carry one: a content with no fingerprint
+        # beside a sealed one is not a seal being stripped here.
+        set kids {}
+        foreach c [dict get $jingle children] {
+            if {[dict get $c tag] ne "content"} continue
+            if {[xsearch $c transport fingerprint -get node] ne ""} { lappend kids $c }
+        }
+        set only $jingle
+        dict set only children $kids
+        set known [dict get $Calls $sid dtls_remote]
+        if {$known eq ""} {
+            set opened [$self OpenFingerprints $sid $only $from]
+        } else {
+            set opened [jingle_open_fingerprints $client $only [jid bare $from]]
+        }
+        if {[lindex $opened 0] eq "failed"} {
+            $self AckIq $stanza
+            $self FailCall $sid [lindex $opened 1] security-error
+            return 0
+        }
+        set plain [lindex $opened 1]
+        set fp [calls_first_fingerprint $plain]
+        if {$known ne "" && [string toupper $fp] ne [string toupper $known]} {
+            $self AckIq $stanza
+            $self FailCall $sid "the peer's DTLS fingerprint changed in a transport-info" security-error
+            return 0
+        }
+        if {$known eq ""} {
+            set byName {}
+            foreach c [dict get $plain children] {
+                set node [xsearch $c transport fingerprint -ns $NS_DTLS -get node]
+                if {$node ne ""} { dict set byName [xsearch $c -get @name] $node }
+            }
+            dict set Calls $sid pending_fingerprints $byName
+        }
+        return 1
+    }
+
+    method HandleSessionTerminate {stanza jingle sid from} {
+        # The sender was checked before anything was acked (OnJingleIq).
+        $self AckIq $stanza
+        $self TeardownMedia $sid
+        # The peer's <reason/> child names why (XEP-0166 §7.4); a peer that
+        # ends a call it never let connect declined it if we called, and
+        # took its call back if we were the one ringing.
+        set reason [lindex [xsearch $jingle reason * -get tag] 0]
+        set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "declined" : "missed"}]
+        if {$reason in {decline busy}} { set ifUnanswered declined }
+        $self Finish $sid [$self Outcome $sid $ifUnanswered] $reason
+    }
+
+    # =========================================================================
+    # Helpers
+    # =========================================================================
+
+    # A session-initiate carrying <muji room/>, for a sid we do not hold:
+    # groupcall says whether its sender is a participant of that room's
+    # call with no leg to us yet. `opened`: a callee leg in `proceeded` now
+    # exists, and the normal path takes it from there; `held`: the IQ waits
+    # (ResumeHeld / RefuseHeld); anything else refuses it.
+    method OpenGroupLeg {stanza jingle sid from} {
+        set room [xsearch $jingle muji -ns urn:xmpp:jingle:muji:0 -get @room]
+        if {$room eq "" || ![jid valid $room] || $sid eq ""
+                || [dict exists $Calls $sid] || [dict exists $HeldInitiates $sid]
+                || ![jid valid $from] || [jid resource $from] eq ""} { return "" }
+        set hasVideo 0
+        xsearch $jingle content -script content {
+            set d [xsearch $content description \
+                -ns urn:xmpp:jingle:apps:rtp:1 -get node]
+            if {$d ne "" && [xsearch $d -get @media] eq "video"} { set hasVideo 1 }
+        }
+        if {[catch {$client groupcall AcceptSession \
+                -room $room -peer $from -sid $sid -video $hasVideo} answer]} {
+            jlog warn "group-call initiate from $from (sid=$sid): $answer"
+            return ""
+        }
+        if {$answer eq "hold"} {
+            dict set HeldInitiates $sid [dict create from [jid norm $from] \
+                initiate [list $stanza $jingle] rest {}]
+            return held
+        }
+        if {$answer eq ""} { return "" }
+        dict set Calls $sid [$self NewCallDict $from 0 proceeded \
+            [expr {$answer ? 1 : 0}] [jid norm [jid bare $room]]]
+        dict set Calls $sid video_remote $hasVideo
+        $self ArmSetupTimer $sid
+        return opened
+    }
+
+    # groupcall settled a held initiate: taken up again, as if it had just
+    # arrived, then whatever its sender sent meanwhile.
+    method ResumeHeld {sid} {
+        if {![dict exists $HeldInitiates $sid]} return
+        set held [dict get $HeldInitiates $sid]
+        dict unset HeldInitiates $sid
+        lassign [dict get $held initiate] stanza jingle
+        $self HandleSessionInitiate $stanza $jingle $sid [xsearch $stanza -get @from]
+        foreach later [dict get $held rest] { $self OnJingleIq $later }
+    }
+
+    # ... or refused: the initiate as an unknown sid, and the rest with it.
+    method RefuseHeld {sid} {
+        if {![dict exists $HeldInitiates $sid]} return
+        set held [dict get $HeldInitiates $sid]
+        dict unset HeldInitiates $sid
+        $self IqError [lindex [dict get $held initiate] 0] unknown-session
+        foreach later [dict get $held rest] { $self IqError $later unknown-session }
+    }
+
+    # The shared codec filter (jingle_filter_codecs), kept as a method
+    # because the suites call it by this name.
+    method FilterCodecs {jingle} {
+        return [jingle_filter_codecs $jingle]
+    }
+
+    # Bare <iq type='result'/> ack. Built by hand because $client iq respond
+    # currently requires a -payload.
+    method AckIq {stanza} {
+        lassign [xsearch $stanza -get {@from @id}] from id
+        set ackArgs [list -type result -id $id]
+        if {$from ne ""} { lappend ackArgs -to $from }
+        $client write [j iq {*}$ackArgs]
+    }
+
+    # An IQ error, $condition either a stanza condition (RFC 6120 §8.3.3)
+    # or one of XEP-0166's Jingle conditions (§10), which travels beside
+    # the stanza condition its table pairs it with, in its own namespace.
+    typevariable JINGLE_ERRORS {
+        out-of-order     {unexpected-request wait}
+        tie-break        {conflict cancel}
+        unknown-session  {item-not-found cancel}
+        unsupported-info {feature-not-implemented modify}
+    }
+
+    method IqError {stanza condition} {
+        set jcond ""
+        set type cancel
+        if {[dict exists $JINGLE_ERRORS $condition]} {
+            set jcond $condition
+            lassign [dict get $JINGLE_ERRORS $condition] condition type
+        }
+        set payload [j error -type $type {
+            j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            if {$jcond ne ""} {
+                j $jcond -ns urn:xmpp:jingle:errors:1
+            }
+        }]
+        $client iq respond -type error -for $stanza -payload $payload
+    }
+
+    # Cancel a call that never got past our own <propose>. There is no
+    # session to terminate yet, so XEP-0353 wants a retract.
+    # Is an unknown session-initiate from $from crossing one of ours to the
+    # same resource, and the one that loses (the higher sid, i;octet)?
+    method CrossesOurInitiate {sid from} {
+        dict for {ours call} $Calls {
+            if {![dict get $call initiator] || ![dict get $call jingle]} continue
+            if {[dict get $call peer] ne $from} continue
+            if {[string compare $sid $ours] > 0} { return 1 }
+        }
+        return 0
+    }
+
+    method RetractProposed {sid peer} {
+        $client write [$self BuildJmiMessage $peer retract $sid 0]
+        $self Finish $sid unanswered
+    }
+
+    # A fresh (non-resumed) stream invalidates every sid we hold: nothing can
+    # route back to a session that died with the old stream. Resumption never
+    # lands here, and a plain disconnect is deliberately left alone - the
+    # media path is peer to peer and can outlive the outage.
+    method OnFreshStream {args} {
+        foreach sid [dict keys $Calls] {
+            $self TeardownMedia $sid
+            $self Finish $sid [$self Outcome $sid failed] "stream lost"
+        }
+    }
+
+    method SendTerminate {sid peer reason} {
+        $client iq request -type set -to $peer \
+            -payload [jingle_terminate_payload $sid $reason]
+    }
+
+    # Bare match while peer is still a bare JID (the JMI window: we
+    # proposed to the account, any of its resources may answer), exact
+    # full JID once the session is latched to one resource.
+    method PeerMatches {sid from} {
+        if {![dict exists $Calls $sid] || ![jid valid $from]} { return 0 }
+        set peer [dict get $Calls $sid peer]
+        if {![jid matches-bare $from $peer]} { return 0 }
+        set res [jid resource $peer]
+        if {$res eq ""} { return 1 }
+        return [expr {[jid resource $from] eq $res}]
+    }
+
+    method Cleanup {sid} {
+        dict unset SdpErrors $sid
+        if {![dict exists $Calls $sid]} return
+        set timer [dict get $Calls $sid ring_timer]
+        if {$timer ne ""} { after cancel $timer }
+        $self CancelInterrupted $sid
+        dict unset Calls $sid
+    }
+
+    method NewSid {} {
+        binary scan [tacky::omemo::random 16] H* hex
+        return "tk-$hex"
+    }
+
+    # -- reserved: XEP-0507 Jingle Content Category (0.9.9-alpha6) --------
+    #
+    # Reserved in the wire API, not implemented (reserved.tcl): answers
+    # "not implemented: calls set_screen_share (XEP-0507; ...)", sends
+    # nothing and advertises nothing. What it will do: switch the call's
+    # video between the camera and a shared screen, marking the Jingle
+    # content with its XEP-0507 category (camera|screen) so the peer lays
+    # it out as a screen, and emit <ScreenShare> for either side; the
+    # peer's category will be CallRow.category.
+    tackymethod set_screen_share {args} {
+        taco_not_implemented "calls set_screen_share" XEP-0507
+    }
+}
+
+# =========================================================================
+# The short authentication string (the file header, "The SAS") lives in
+# modules/sas.tcl since 2026-09-28: calls_sas, calls_sas_emoji and
+# calls_sas_names. Only what reads the Jingle stays here.
+# =========================================================================
+
+# The disco features calls may claim on a backend with capabilities $caps
+# (tacky::media capabilities), the way jinglefile claims its data channel
+# only when the backend has one: Jingle itself always (a file goes over
+# IBB with no media at all); RTP, audio, JMI, DTLS-SRTP and ICE-UDP only
+# when the backend carries an audio call;
+# video only when it carries a video one too. DTLS and ICE-UDP are also
+# what a data channel runs on.
+proc calls_features {caps} {
+    set has [list apply {{caps flag} {
+        expr {[dict exists $caps $flag] && [dict get $caps $flag]}
+    }} $caps]
+    set out [list urn:xmpp:jingle:1]
+    if {[{*}$has audioCalls]} {
+        lappend out urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio \
+            urn:xmpp:jingle-message:0
+        if {[{*}$has videoCalls]} { lappend out urn:xmpp:jingle:apps:rtp:video }
+    }
+    if {[{*}$has audioCalls] || [{*}$has dataChannel]} {
+        lappend out urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1
+    }
+    return $out
+}
+
+# Whether a content's senders $new asks for no direction beyond $negotiated
+# (XEP-0166 senders: both, initiator, responder, none).
+proc calls_senders_within {new negotiated} {
+    set roles {both {initiator responder} initiator initiator responder responder none {}}
+    foreach r [dict get $roles $new] {
+        if {$r ni [dict get $roles $negotiated]} { return 0 }
+    }
+    return 1
+}
+
+# content name -> {ufrag pwd} of every ice-udp transport in a jingle node
+# (inside a data-channel wrapper too) that has both.
+proc calls_ice_credentials {jingle} {
+    set out {}
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] ne "content"} continue
+        set t [xsearch $c transport -ns $::taco_jingle::NS_ICE_UDP -get node]
+        if {$t eq ""} continue
+        lassign [xsearch $t -get {@ufrag @pwd}] ufrag pwd
+        if {$ufrag eq "" || $pwd eq ""} continue
+        dict set out [xsearch $c -get @name] [list $ufrag $pwd]
+    }
+    return $out
+}
+
+# $jingle with the ice-udp transport of each content named in $byName
+# replaced: the new ufrag, pwd and candidates, the old fingerprint and
+# options kept (an ICE restart does not touch DTLS).
+proc calls_replace_transports {jingle byName} {
+    set out {}
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] eq "content" && [dict exists $byName [xsearch $c -get @name]]} {
+            set fresh [dict get $byName [xsearch $c -get @name]]
+            set kids {}
+            foreach k [dict get $c children] {
+                if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP} {
+                    foreach a {ufrag pwd} {
+                        dict set k attrs $a [xsearch $fresh -get @$a]
+                    }
+                    set tk {}
+                    foreach t [dict get $k children] {
+                        if {[dict get $t tag] ne "candidate"} { lappend tk $t }
+                    }
+                    foreach t [dict get $fresh children] {
+                        if {[dict get $t tag] eq "candidate"} { lappend tk $t }
+                    }
+                    dict set k children $tk
+                }
+                lappend kids $k
+            }
+            dict set c children $kids
+        }
+        lappend out $c
+    }
+    dict set jingle children $out
+    return $jingle
+}
+
+# $jingle with a DTLS fingerprint put in each ice-udp transport that has
+# none: the one $byName (content name -> fingerprint node) has for that
+# content, or the first it has (BUNDLE: one DTLS association for all).
+proc calls_merge_fingerprints {jingle byName} {
+    if {[dict size $byName] == 0} { return $jingle }
+    set first [lindex [dict values $byName] 0]
+    set out {}
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] eq "content"} {
+            set name [xsearch $c -get @name]
+            set fp [expr {[dict exists $byName $name] ? [dict get $byName $name] : $first}]
+            set kids {}
+            foreach k [dict get $c children] {
+                if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP
+                        && [xsearch $k fingerprint -ns $::taco_jingle::NS_DTLS -get node] eq ""} {
+                    dict lappend k children $fp
+                }
+                lappend kids $k
+            }
+            dict set c children $kids
+        }
+        lappend out $c
+    }
+    dict set jingle children $out
+    return $jingle
+}
+
+# The first DTLS fingerprint of a (plaintext) jingle node, as "HASH DIGITS"
+# is read by jinglesdp: the digits alone, or "" when there is none.
+proc calls_first_fingerprint {jingle} {
+    foreach content [dict get $jingle children] {
+        if {[dict get $content tag] ne "content"} continue
+        foreach t [dict get $content children] {
+            if {[dict get $t tag] ne "transport"} continue
+            set fp [xsearch $t fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -get body]
+            if {$fp ne ""} { return [string trim $fp] }
+        }
+    }
+    return ""
+}
+
+# =========================================================================
+# What a 1:1 call shares with the other Jingle users (jinglefile.tcl): the
+# OMEMO sealing of DTLS fingerprints both ways, the codec filter and the two
+# IQ replies. Procs, not methods, so another snit type can call them; the
+# namespaces are the module's typevariables spelled out.
+# =========================================================================
+
+namespace eval ::taco_jingle {
+    variable NS_ICE_UDP    urn:xmpp:jingle:transports:ice-udp:1
+    variable NS_DTLS       urn:xmpp:jingle:apps:dtls:0
+    variable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
+    variable NS_RTP        urn:xmpp:jingle:apps:rtp:1
+}
+
+# Every DTLS fingerprint in a jingle node, sealed for $peer (a bare JID):
+# the plaintext <fingerprint xmlns=dtls:0> becomes one in the draft's
+# namespace with the same hash and setup, holding an OMEMO <encrypted/>
+# whose payload is the fingerprint text. Raises TACO_OMEMO_NOT_READY or
+# TACO_OMEMO_TERMINAL exactly as `omemo encrypt` does.
+proc jingle_seal_fingerprints {client jingle peer} {
+    set out {}
+    foreach content [dict get $jingle children] {
+        if {[dict get $content tag] eq "content"} {
+            set kids {}
+            foreach k [dict get $content children] {
+                if {[dict get $k tag] eq "transport"
+                        && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP} {
+                    set k [jingle_seal_transport $client $k $peer]
+                }
+                lappend kids $k
+            }
+            dict set content children $kids
+        }
+        lappend out $content
+    }
+    dict set jingle children $out
+    return $jingle
+}
+
+proc jingle_seal_transport {client transport peer} {
+    set kids {}
+    foreach k [dict get $transport children] {
+        if {[dict get $k tag] eq "fingerprint"
+                && [dict get $k ns] eq $::taco_jingle::NS_DTLS} {
+            set enc [$client omemo encrypt $peer [dict get $k body]]
+            set attrs {}
+            foreach a {hash setup} {
+                if {[dict exists $k attrs $a]} {
+                    lappend attrs -$a [dict get $k attrs $a]
+                }
+            }
+            set k [j fingerprint -ns $::taco_jingle::NS_OMEMO_DTLS {*}$attrs {
+                j #as-is $enc
+            }]
+        }
+        lappend kids $k
+    }
+    dict set transport children $kids
+    return $transport
+}
+
+# The inverse, on a description from $peer (bare): a transport carrying the
+# draft's <fingerprint/> and no plaintext one is opened with the peer's
+# OMEMO session and the plaintext put back where jinglesdp reads it. One
+# carrying both is taken as plaintext, as Conversations takes it. Returns
+# {ok $jingle {device fingerprint trust}} with the verification when one
+# was opened, {ok $jingle ""} when nothing was sealed, or {failed $reason}.
+#
+# A description is verified only when every transport in it was sealed and
+# opened: DTLS runs against one fingerprint (libdatachannel takes the first
+# m-section's), so a sealed one on one content beside a plaintext one -- or
+# none -- on another is a server keeping the badge while it replaces the key
+# the handshake checks, and fails closed.
+# Cancel every `after` whose script is a mymethod of the snit instance whose
+# namespace is $selfns: for a destructor, which leaves the instance command
+# gone and any timer still pointing at it a background error in waiting.
+proc cancel_instance_timers {selfns} {
+    foreach id [after info] {
+        if {[catch {lindex [after info $id] 0} script]} continue
+        if {[catch {lindex $script 1} ns] || $ns ne $selfns} continue
+        after cancel $id
+    }
+}
+
+proc jingle_open_fingerprints {client jingle peer} {
+    set verified ""
+    set unsealed 0
+    set out {}
+    foreach content [dict get $jingle children] {
+        if {[dict get $content tag] eq "content"} {
+            set kids {}
+            foreach k [dict get $content children] {
+                if {[dict get $k tag] eq "transport"
+                        && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP} {
+                    set r [jingle_open_transport $client $k $peer]
+                    if {[lindex $r 0] eq "failed"} { return $r }
+                    lassign $r - k v
+                    if {$v ne ""} { set verified $v } else { incr unsealed }
+                }
+                lappend kids $k
+            }
+            dict set content children $kids
+        }
+        lappend out $content
+    }
+    if {$verified ne "" && $unsealed} {
+        return [list failed "a sealed fingerprint beside a transport not sealed"]
+    }
+    dict set jingle children $out
+    return [list ok $jingle $verified]
+}
+
+# {ok $transport {device fingerprint trust}} with the plaintext restored,
+# {ok $transport ""} for one that was never sealed, or {failed $reason}.
+proc jingle_open_transport {client transport peer} {
+    set NS_DTLS $::taco_jingle::NS_DTLS
+    set NS_OMEMO_DTLS $::taco_jingle::NS_OMEMO_DTLS
+    set sealed [xsearch $transport fingerprint -ns $NS_OMEMO_DTLS -get node]
+    if {$sealed eq ""
+            || [xsearch $transport fingerprint -ns $NS_DTLS -get node] ne ""} {
+        return [list ok $transport ""]
+    }
+    set enc ""
+    foreach k [dict get $sealed children] {
+        if {[dict get $k tag] eq "encrypted"} { set enc $k }
+    }
+    if {$enc eq ""} {
+        return [list failed "sealed fingerprint carries no <encrypted/>"]
+    }
+    set d [$client omemo decryptElement $enc $peer]
+    if {[dict get $d status] ne "ok"} {
+        set who [expr {[dict get $d device] ne "" ? " (device [dict get $d device])" : ""}]
+        return [list failed \
+            "sealed fingerprint could not be opened$who: [dict get $d reason]"]
+    }
+    set body [string trim [dict get $d plaintext]]
+    if {![regexp {^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+$} $body]} {
+        return [list failed "sealed fingerprint is not a fingerprint"]
+    }
+    set attrs {}
+    foreach a {hash setup} {
+        if {[dict exists $sealed attrs $a]} {
+            lappend attrs -$a [dict get $sealed attrs $a]
+        }
+    }
+    set plain [j fingerprint -ns $NS_DTLS {*}$attrs -body $body]
+    set kids {}
+    foreach k [dict get $transport children] {
+        if {[dict get $k tag] eq "fingerprint" && [dict get $k ns] eq $NS_OMEMO_DTLS} {
+            lappend kids $plain
+        } else {
+            lappend kids $k
+        }
+    }
+    dict set transport children $kids
+    return [list ok $transport \
+        [list [dict get $d device] [dict get $d fingerprint] [dict get $d trust]]]
+}
+
+# Walk a session-initiate's Jingle tree and drop, from each rtp
+# <description>, every <payload-type> the backend cannot decode. Mirrors
+# gajim's codec filter: keep the negotiation honest about what we can
+# actually play. Otherwise a backend that auto-answers accepts everything
+# the peer offered and is then free to be sent RTP in any of it -- rtc-ma's
+# opus_decode -4 on every packet. A backend with no opinion for a kind (an
+# empty list) has everything left in.
+proc jingle_filter_codecs {jingle} {
+    set codecs [::tacky::media codecs]
+    set jc {}
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] eq "content"} {
+            set cc {}
+            foreach d [dict get $c children] {
+                if {[dict get $d tag] eq "description"
+                        && [dict get $d ns] eq $::taco_jingle::NS_RTP} {
+                    set media ""
+                    if {[dict exists $d attrs media]} {
+                        set media [dict get $d attrs media]
+                    }
+                    set keep {}
+                    if {[dict exists $codecs $media]} {
+                        set keep [dict get $codecs $media]
+                    }
+                    if {[llength $keep]} {
+                        dict set d children \
+                            [jingle_keep_payload_types [dict get $d children] $keep]
+                    }
+                }
+                lappend cc $d
+            }
+            dict set c children $cc
+        }
+        lappend jc $c
+    }
+    dict set jingle children $jc
+    return $jingle
+}
+
+# The media of the first RTP description that offered payload-types and
+# has none left once filtered, or "" when every one kept a codec.
+proc calls_codecless {jingle filtered} {
+    foreach c [dict get $jingle children] fc [dict get $filtered children] {
+        if {[dict get $c tag] ne "content"} continue
+        foreach d [dict get $c children] fd [dict get $fc children] {
+            if {[dict get $d tag] ne "description"
+                    || [dict get $d ns] ne $::taco_jingle::NS_RTP} continue
+            set before [llength [lsearch -all -index 1 \
+                [lmap e [dict get $d children] { list x [dict get $e tag] }] payload-type]]
+            set after [llength [lsearch -all -index 1 \
+                [lmap e [dict get $fd children] { list x [dict get $e tag] }] payload-type]]
+            if {$before > 0 && $after == 0} {
+                set media [expr {[dict exists $d attrs media] ? [dict get $d attrs media] : "rtp"}]
+                return $media
+            }
+        }
+    }
+    return ""
+}
+
+proc jingle_keep_payload_types {children keep} {
+    set out {}
+    foreach e $children {
+        if {[dict get $e tag] eq "payload-type"} {
+            set name ""
+            if {[dict exists $e attrs name]} {
+                set name [dict get $e attrs name]
+            }
+            if {[lsearch -exact -nocase $keep $name] < 0} continue
+        }
+        lappend out $e
+    }
+    return $out
+}
+
+# The <jingle action='session-terminate'> for $sid with $reason (XEP-0166
+# 7.4), ready for `iq request -type set`.
+proc jingle_terminate_payload {sid reason} {
+    set jingle [j jingle -ns urn:xmpp:jingle:1 {
+        j reason {
+            j $reason
+        }
+    }]
+    dict set jingle attrs action session-terminate
+    dict set jingle attrs sid $sid
+    return $jingle
+}

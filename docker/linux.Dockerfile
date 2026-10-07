@@ -10,7 +10,7 @@
 #                        extensions) and the bundled interpreter
 #   rustc, cargo         Debian's own 1.85, the floor the crates claim
 #   tcl9.0, tcl9.0-dev   the interpreter the suites and _build/ext/ run on
-#   tdom, tcllib         tests/taco/xmlpeer.tcl plays the server with tdom
+#   tdom, tcllib         tests/client/xmlpeer.tcl plays the server with tdom
 #   tk9.0, xvfb, xauth   the Tk half of rtc-mv's viewer and the Tk client's
 #                        smoke test, headless
 #   nasm, patch, zip     libvpx's assembly, the interpreter build's patches,

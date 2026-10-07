@@ -286,7 +286,7 @@ proc ::tacky::media::backends {} {
 # when that was not $backend itself (`auto`), for `status`. Returns the name
 # opened; throws with the reason it will not open. There is no fallback: one
 # native backend per build, and a backend that will not open is the
-# embedder's error to see (lib/taco/modules/media.tcl). What happened is
+# embedder's error to see (lib/xmpp/client/modules/media.tcl). What happened is
 # `status`: the backend open, the one asked for, `fallback` (always 0, kept
 # in the API since webrtc and datachannel were each other's fallback until
 # 2026-10-05) and why it would not open.

@@ -227,14 +227,14 @@ def file_counts(root):
 # tacky-omemo/tests/, a Rust #[cfg(test)] module. The component cell
 # is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
-    # Before `lib/taco`: the first matching prefix wins.
-    ('`lib/taco/session`', 'Tcl 9',
+    # Before `lib/xmpp/client`: the first matching prefix wins.
+    ('`lib/xmpp/session`', 'Tcl 9',
      'the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
      'liveness and reconnects, the XML console',
-     ('lib/taco/session/',)),
-    ('`lib/taco`', 'Tcl 9',
+     ('lib/xmpp/session/',)),
+    ('`lib/xmpp/client`', 'Tcl 9',
      'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area',
-     ('lib/taco/',)),
+     ('lib/xmpp/client/',)),
     ('`lib/wire`', 'Tcl',
      "the wire: dispatch through the schema's allow-list, replies, events",
      ('lib/wire/',)),
@@ -245,7 +245,7 @@ COMPONENTS = [
      "HTTP/1.1 over libtacky's TLS channel",
      ('lib/http/',)),
     ('`lib/xmpp/component`', 'Tcl',
-     'the XEP-0114 component host: a handle over one `tacky::session`, the iq router and addressing '
+     'the XEP-0114 component host: a handle over one `tacky::xmpp::session`, the iq router and addressing '
      'rule, and the XEP-0030 and XEP-0050 responders, with no client loaded',
      ('lib/xmpp/component/',)),
     ('`lib/xmpp`, `tests/driver`', 'Tcl',
@@ -310,24 +310,24 @@ REST = ('everything else', 'Tcl, Python, sh, make, CMake',
         'examples/, tools/, the test runner and server scripts, the build files (tacky-media\'s '
         'among them); not in the total')
 
-# The shared tests/ tree, before the prefixes: first match wins. tests/taco/
+# The shared tests/ tree, before the prefixes: first match wins. tests/client/
 # and tests/tcl/ are the client's suites, peers and helpers unless a suite's
-# name says it is about another component; tests/taco_integration/ drives
+# name says it is about another component; tests/integration/ drives
 # the client against a real server.
 TEST_RULES = [
-    (r'^tests/taco/test_tackywire', '`lib/wire`'),
-    (r'^tests/taco/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/taco/session`'),
-    (r'^tests/(taco|tcl)/test_tackystorage', '`lib/storage`, `ext/sqlite3`'),
-    (r'^tests/taco/test_http_client', '`lib/http`'),
-    (r'^tests/taco/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
-    (r'^tests/taco/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
+    (r'^tests/client/test_tackywire', '`lib/wire`'),
+    (r'^tests/client/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/xmpp/session`'),
+    (r'^tests/(client|tcl)/test_tackystorage', '`lib/storage`, `ext/sqlite3`'),
+    (r'^tests/client/test_http_client', '`lib/http`'),
+    (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
+    (r'^tests/client/test_(jid|xmppnode|tackydriver_init)\.tcl$|^tests/tcl/test_tackydriver\.tcl$',
      '`lib/xmpp`, `tests/driver`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/c/fault_shim\.c$', '`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/emnotify/', '`embed/`'),
-    (r'^tests/(taco|taco_integration)/test_component', '`lib/xmpp/component`'),
-    (r'^tests/(taco|taco_integration|tcl)/', '`lib/taco`'),
+    (r'^tests/(client|integration)/test_component', '`lib/xmpp/component`'),
+    (r'^tests/(client|integration|tcl)/', '`lib/xmpp/client`'),
 ]
 
 
@@ -344,9 +344,9 @@ def component_of(path):
 
 
 # The lines of test code that drive the client against a real server
-# (tests/taco_integration/): counted in `lib/taco`'s tests like the rest,
+# (tests/integration/): counted in `lib/xmpp/client`'s tests like the rest,
 # and named apart in the summary.
-INTEGRATION = re.compile(r'^tests/taco_integration/')
+INTEGRATION = re.compile(r'^tests/integration/')
 
 
 def count_components(root):
@@ -504,9 +504,9 @@ RUST_CASE = re.compile(r'^\s*#\[(tokio::)?test\]', re.M)
 C_CASE = re.compile(r'^int\s+main\s*\(', re.M)
 
 FAMILIES = [
-    ('Tacky unit suites (tests/taco, tests/tcl)', re.compile(r'^tests/(taco|tcl)/test_[^/]+\.tcl$'), TCL_CASE),
-    ('Tacky integration suites (tests/taco_integration, need a server)',
-     re.compile(r'^tests/taco_integration/test_[^/]+\.tcl$'), TCL_CASE),
+    ('Tacky unit suites (tests/client, tests/tcl)', re.compile(r'^tests/(client|tcl)/test_[^/]+\.tcl$'), TCL_CASE),
+    ('Tacky integration suites (tests/integration, need a server)',
+     re.compile(r'^tests/integration/test_[^/]+\.tcl$'), TCL_CASE),
     ('Rust: tacky-core', re.compile(r'^tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^tacky-keyring/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-crypto', re.compile(r'^tacky-crypto/.*\.rs$'), RUST_CASE),
