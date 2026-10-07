@@ -1,4 +1,4 @@
-//! Net: the C ABI over [`crate::net`], a connected TCP socket for a host's
+//! The connect: the C ABI over [`crate::net::connect`], a connected TCP socket for a host's
 //! own protocol by the stream core's resolve and dial. The `net` build
 //! only: the browser build has no sockets.
 //!
@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use crate::ffi::set_error;
 use crate::ffi::stream::tacky_stream_wake_fn;
-use crate::net::{self as engine, Control, Kind};
+use crate::net::connect::{self as engine, Control, Kind};
 use crate::view::tacky_str_t;
 
 /// Success.
@@ -382,7 +382,7 @@ pub unsafe extern "C" fn tacky_net_connect_destroy(h: *mut tacky_net_connect_t) 
 
 /// The message of the last failure on the calling thread, NUL-terminated;
 /// "" when there has been none. The library's one slot (the same as
-/// `tacky_stream_last_error`'s).
+/// `tacky_stream_last_error`'s and `tacky_net_tls_last_error`'s).
 #[unsafe(no_mangle)]
 pub extern "C" fn tacky_net_last_error() -> *const c_char {
     crate::ffi::last_error()

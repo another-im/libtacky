@@ -2,7 +2,8 @@
 
 The native half under every host: the stream core (`src/stream/`: resolve,
 connect, TLS, WebSocket, the bounded XML stream), the element view it hands
-elements through (`src/view.rs`), the keyring's ABI and a sans-io TLS client;
+elements through (`src/view.rs`), the net subsystem (`src/net/`: a connect
+for a host's own sockets and a sans-io TLS client) and the keyring's ABI;
 and, in its `ffi` module (`src/ffi/`, the crate another-xmpp-ffi until
 2026-09-29), the one C ABI every host links. The host runs the XMPP session
 over a stream: authentication, binding, stream management and every stanza
@@ -52,30 +53,44 @@ and none of rustls, tungstenite or hickory.
   `open`, `random`) and the `secret` object are the module's table. The
   store itself is the host's; this is the `.keys` file beside it
   (LOCALSTORE.md §3). JSON text, its bytes base64 inside it.
-- **TLS** (`src/ffi/tls.rs`, the `net` feature; refuses otherwise):
-  `tacky_tls_new` / `_new_trusting` / `_feed` / `_take` / `_write` /
-  `_read` / `_state` / `_info` / `_close` / `_eof` / `_free` / `_destroy`,
-  one `rustls::ClientConnection` per handle over the stream's own
-  `tls_config`, its trust overrides and its info the structs of
-  tacky_core.h, no socket: the host moves the bytes, and runs its own
-  HTTP over it for https.
+- **Net** (`src/ffi/net/`, over `src/net/`): what a host needs for a
+  protocol of its own, over the stream core's resolver, dial and trust.
+  - **Connect** (`connect.rs`; the `net` feature, not in the browser
+    build): `tacky_net_connect_new(host, port, timeout_ms, wake, ud)` /
+    `_poll` / `_cancel` / `_release` / `_destroy` and
+    `tacky_net_last_error`, one TCP connect per handle by the stream
+    core's resolve and RFC 8305 dial within one timeout (30 s by default),
+    on a thread of its own behind the stream's wake; its one event, DONE
+    (`tacky_net_event_t`: `ok`, the socket `fd`, `peer`, `port`, or a
+    `TACKY_NET_K_*` kind and the reason), hands the socket over
+    non-blocking, the host's from then on.
+  - **TLS** (`tls.rs`; the `net` feature, refuses otherwise):
+    `tacky_net_tls_new` / `_new_trusting` / `_feed` / `_take` / `_write` /
+    `_read` / `_state` / `_info` / `_close` / `_eof` / `_free` /
+    `_destroy`, one `rustls::ClientConnection` per handle over the
+    stream's own `tls_config`, its trust overrides and its info
+    (`tacky_net_tls_info_t`) the structs of tacky_core.h, no socket: the
+    host moves the bytes (over the connect's socket or its own). It was
+    `tacky_tls_*` until 2026-10-07.
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
   (`axcrypto_*`: the push envelope, the X25519 keypair, the hashcash) went
   when tacky-core took the ABI in (the user's ruling: no crypto module under
   the core); they are the host's, over tacky-crypto in libtacky.
 - **Errors** are integer codes; `tacky_stream_last_error()` (the same slot
-  as `tacky_tls_last_error()` and `tacky_keyring_last_error()`) holds the
+  as `tacky_net_last_error()`, `tacky_net_tls_last_error()` and
+  `tacky_keyring_last_error()`) holds the
   message for the calling thread. A Rust panic below the ABI is caught at
   the boundary and comes back as `TACKY_STREAM_E_PANIC`,
-  `TACKY_KEYRING_E_PANIC` or `TACKY_TLS_E_PANIC` with its message in the
+  `TACKY_KEYRING_E_PANIC`, `TACKY_NET_E_PANIC` or `TACKY_NET_TLS_E_PANIC` with
+  its message in the
   slot; nothing unwinds into the host and the handle stays valid (the crate
   docs, "Panics").
 
 ## Features
 
-- `net` (default): the stream core over its I/O thread, and the TLS client.
-  Off, the crate is the keyring and the fragment ABI alone (the TLS calls
-  answer `TACKY_TLS_E_UNAVAILABLE`).
+- `net` (default): the stream core over its I/O thread, the connect and the
+  TLS client. Off, the crate is the keyring and the fragment ABI alone (the
+  TLS calls answer `TACKY_NET_TLS_E_UNAVAILABLE`; there is no connect).
 - `browser`: the stream core over the page's WebSocket, for
   `wasm32-unknown-emscripten`; built with `--no-default-features
   --features browser`.
@@ -102,8 +117,11 @@ make check-headers    # fail if either header no longer matches
 `cargo test`: the modules' own tests, and under `tests/` the
 stream ABI end to end (`stream_*.rs`) against the TLS and WebSocket relay
 of `examples/stream_relay.rs`, the view both ways, the transport's dial and
-the host-meta reads. `examples/tls_test_server.rs` is the HTTPS peer of the
-host's tests of the TLS client.
+the host-meta reads; the connect against loopback listeners (a closed port,
+a black hole, a slow lookup cancelled, literal IPv4 and IPv6, `localhost`)
+in `src/net/connect/tests.rs` and through its ABI in
+`src/ffi/net/connect/tests.rs`. `examples/tls_test_server.rs` is the HTTPS
+peer of the host's tests of the TLS client.
 
 ## Documentation
 

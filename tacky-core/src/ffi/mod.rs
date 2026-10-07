@@ -1,5 +1,5 @@
-//! The C ABI of this crate: the stream core, the fragment parser, the
-//! connect, the keyring and a sans-io TLS client (the crate another-xmpp-ffi
+//! The C ABI of this crate: the stream core, the fragment parser, the net
+//! subsystem (a connect and a sans-io TLS client) and the keyring (the crate another-xmpp-ffi
 //! until 2026-09-29, folded into tacky-core as this module).
 //!
 //! One crate, one static library, one set of conventions — deliberately not one
@@ -14,9 +14,8 @@
 //! |---|---|---|---|
 //! | stream | `stream` (`net`, or `browser` on Emscripten) | `tacky_stream_` | one connection per handle: connect, open, send, poll, close, the link and the channel bindings, over the element view (include/tacky_core.h) |
 //! | xml | `xml` | `tacky_xml_` | XML a stanza carries, text to the element view and back, under the stream reader's bounds (include/tacky_core.h) |
-//! | net | `net` (`net`; not in the browser build) | `tacky_net_` | a connected TCP socket for a host's own protocol by the stream's resolve and dial: one handle per connect on a thread of its own, its one event (DONE) polled as a stream's are, behind the same wake; the socket the host's once polled |
+//! | net | [`net`]: `net::connect` (`net`; not in the browser build) and [`net::tls`] (the `net` feature; refuses otherwise) | `tacky_net_connect_`, `tacky_net_tls_` | what a host needs for a protocol of its own: a connected TCP socket by the stream's resolve and dial (one handle per connect on a thread of its own, its one event, DONE, polled as a stream's are, behind the same wake; the socket the host's once polled), and rustls, sans-io, over the stream's `tls_config` for the records over it (`tacky_tls_*` until 2026-10-07) |
 //! | keyring | [`keyring`] | `tacky_keyring_` | `tacky-keyring`: the `.keys` file and the sealing primitives, one stateless JSON call, no handle |
-//! | tls | [`tls`] (the `net` feature; refuses otherwise) | `tacky_tls_` | rustls, sans-io, over the stream's `tls_config`: TLS for a host that owns its socket and runs its own HTTP over it |
 //!
 //! The stream and the fragments cross as plain C structs (the element view,
 //! [`crate::view`]); the keyring's arguments are JSON text, its bytes base64
@@ -33,7 +32,7 @@
 //! # Errors
 //!
 //! Every function returns an integer code. `tacky_stream_last_error`,
-//! `tacky_net_last_error`, [`tls::tacky_tls_last_error`] and
+//! `tacky_net_last_error`, [`net::tls::tacky_net_tls_last_error`] and
 //! [`keyring::tacky_keyring_last_error`]
 //! give the message of the last failure **on the calling thread**; the slot
 //! is shared by all subsystems, so read it before making another call.
@@ -74,14 +73,12 @@ pub mod err;
 /// cbindgen:ignore
 pub mod json;
 pub mod keyring;
-#[cfg(all(feature = "net", not(target_os = "emscripten")))]
 pub mod net;
 /// The stream ABI of tacky_core.h (`tacky_stream_*`), declared there.
 ///
 /// cbindgen:ignore
 #[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]
 pub mod stream;
-pub mod tls;
 /// The fragment API of tacky_core.h (`tacky_xml_*`), declared there.
 ///
 /// cbindgen:ignore

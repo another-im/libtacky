@@ -247,7 +247,7 @@ const ANDROID_CA_DIRS: &[&str] = &[
 /// `bundled-roots`) plus `trust`'s extra anchors, no client certificate,
 /// verified by the normal WebPKI verifier behind `trust`'s overrides
 /// ([`super::certtrust::TrustingVerifier`]).
-/// Public for tacky-core's sans-io TLS object (`ffi::tls`, under the host's
+/// Public for tacky-core's sans-io TLS object (`ffi::net::tls`, under the host's
 /// HTTP for the transfers), which clones it to set ALPN: one set of roots
 /// for the XMPP connection and the transfers alike.
 pub fn tls_config(trust: &TlsTrust) -> Result<Arc<rustls::ClientConfig>, Error> {
@@ -305,7 +305,7 @@ static PLATFORM_LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 
 /// The platform's roots, read and parsed on first use and kept for the
 /// process. They were reloaded for every XMPP dial and STARTTLS and, since
-/// the transfers' HTTP moved to the host over `ffi::tls`, for every HTTPS request:
+/// the transfers' HTTP moved to the host over `ffi::net::tls`, for every HTTPS request:
 /// a gallery of thumbnails re-parsed the whole system bundle per picture. A
 /// bundle changed while running is seen at the next start.
 fn platform_roots() -> &'static rustls::RootCertStore {
@@ -1279,7 +1279,7 @@ fn read_into<R: Read>(r: &mut R, buf: &mut Vec<u8>) -> Result<usize, Error> {
         // the connection either way; whether it is a clean one is the
         // stream's to say: after the server's XMPP footer, the stream's own
         // close, servers and middleboxes skip close_notify all the time,
-        // and before it the stream was cut (ffi::tls reports the same case
+        // and before it the stream was cut (ffi::net::tls reports the same case
         // as truncation).
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Err(Error::Io(Kind::Io, TRUNCATED.into())),
         Err(e) => return Err(e.into()),
@@ -1559,7 +1559,7 @@ mod cov_tests {
     }
 
     /// The platform's roots are read once per process, not per connection:
-    /// every dial and every HTTPS request through `ffi::tls` builds its
+    /// every dial and every HTTPS request through `ffi::net::tls` builds its
     /// config from the one parsed store, extra anchors added to a copy.
     /// RFC 9266 §4.2: the TLS 1.2 exporter binds the channel only under
     /// the extended master secret, which rustls offers but by default does

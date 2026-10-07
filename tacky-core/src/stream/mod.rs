@@ -23,7 +23,7 @@
 //! | [`xml`](crate::stream::xml) | the bounded incremental reader and the writer, both framings, and the fragment parser of `ffi::xml` |
 //! | [`hostmeta`](crate::stream::hostmeta) | XEP-0156: the host-meta request, the response and the XRD read, without I/O |
 //! | [`error`](crate::stream::error) | the errors of the reader and the dial, each failure of the dial with its [`Kind`](crate::stream::error::Kind) |
-//! | `transport` (`net`) | TCP, STARTTLS and direct TLS over rustls, WebSocket over tungstenite; the rustls configuration `ffi::tls` shares; the host-meta fetch |
+//! | `transport` (`net`) | TCP, STARTTLS and direct TLS over rustls, WebSocket over tungstenite; the rustls configuration `ffi::net::tls` shares; the host-meta fetch |
 //! | `certtrust` (`net`) | the verifier behind the pins and exceptions, the certificate's report, the fingerprints and `tls-server-end-point` |
 //! | `srv` (`net`) | RFC 6120 §3.2.1 and XEP-0368 SRV lookups, merged and weighted |
 //! | `wakeup` (`net`) | the I/O thread's wakeup and its wait, per platform |

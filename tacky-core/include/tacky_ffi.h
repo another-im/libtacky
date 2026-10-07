@@ -6,55 +6,58 @@
  * for any call is `cargo doc -p tacky-core` and this file agree by
  * construction.
  *
- * Three subsystems here, beside the two of tacky_core.h:
+ * Two subsystems here, beside the two of tacky_core.h:
  *
  *   tacky_keyring_*   keyring  (tacky-keyring): the <store>.keys file beside
  *            the host's SQLite store and the sealing primitives, as one
  *            stateless tacky_keyring_call(method, json) -> json; no handle.
  *            Methods and argument shapes: the module docs of src/ffi/keyring.rs.
- *   tacky_tls_*  tls (rustls, sans-io): one client connection per
- *            handle; feed it ciphertext, take ciphertext out, write and
- *            read plaintext. No socket: the host moves the bytes. Life
- *            and codes: the module docs of src/ffi/tls.rs. Its trust
- *            overrides and info are structs of tacky_core.h.
- *
- *   tacky_net_*  net: one TCP connect per handle by the stream core's
- *            resolve and RFC 8305 dial, on a thread of its own, within
- *            one timeout; its one event (DONE) polled as a stream's are,
- *            behind the same wake (tacky_stream_wake_fn); the connected
- *            socket, non-blocking, the host's once polled. Not in the
- *            browser build. Life and codes: the module docs of
- *            src/ffi/net.rs.
+ *   tacky_net_*  net: what a host needs for a protocol of its own, over
+ *            the stream core's resolver, dial and trust. Two parts:
+ *            tacky_net_connect_* is one TCP connect per handle by the
+ *            stream core's resolve and RFC 8305 dial, on a thread of its
+ *            own, within one timeout; its one event (DONE) is polled as a
+ *            stream's are, behind the same wake (tacky_stream_wake_fn),
+ *            and the connected socket, non-blocking, is the host's once
+ *            polled; not in the browser build. tacky_net_tls_* is rustls,
+ *            sans-io, one client connection per handle: feed it
+ *            ciphertext, take ciphertext out, write and read plaintext,
+ *            the host moving the bytes (over the connect's socket or any
+ *            other); its trust overrides and info are structs of
+ *            tacky_core.h; tacky_tls_* until 2026-10-07. Life and codes:
+ *            the module docs of src/ffi/net/connect.rs and
+ *            src/ffi/net/tls.rs.
  *
  * The stream core (tacky_stream_*) and the fragment API (tacky_xml_*) are
  * declared in tacky_core.h, written by hand and included below.
  *
- * Conventions, for the three subsystems here (tacky_core.h states its own,
+ * Conventions, for the two subsystems here (tacky_core.h states its own,
  * which agree):
- *   - A call that can fail returns an int code, 0 on success: TACKY_TLS_*,
- *     TACKY_NET_* and TACKY_KEYRING_* are positive, tacky_core.h's
- *     negative. On a
- *     failure tacky_keyring_last_error() (or tacky_tls_last_error(),
- *     tacky_net_last_error(), tacky_stream_last_error(): one slot) holds a NUL-terminated message
+ *   - A call that can fail returns an int code, 0 on success: TACKY_NET_*,
+ *     TACKY_NET_TLS_* and TACKY_KEYRING_* are positive, tacky_core.h's
+ *     negative. On a failure tacky_keyring_last_error() (or
+ *     tacky_net_last_error(), tacky_net_tls_last_error(),
+ *     tacky_stream_last_error(): one slot) holds a NUL-terminated message
  *     for the calling thread, valid until the next failing call on it.
- *     The destroys and frees return nothing; tacky_tls_state answers bits.
+ *     The destroys and frees return nothing; tacky_net_tls_state answers
+ *     bits; tacky_net_connect_new answers a handle or NULL.
  *   - What the library hands out is freed exactly once by its own call:
- *     tacky_tls_take's bytes with tacky_tls_free(p, len), and the keyring's
- *     JSON, a NUL-terminated string, with tacky_keyring_free(p), which takes
- *     no length.
+ *     tacky_net_tls_take's bytes with tacky_net_tls_free(p, len), and the
+ *     keyring's JSON, a NUL-terminated string, with tacky_keyring_free(p),
+ *     which takes no length. A connect's socket is the host's to close.
  *   - Strings are UTF-8. The keyring's method and JSON, both ways, are
- *     NUL-terminated; tacky_tls_* names its server with a NUL-terminated
- *     string and moves bytes with a length; tacky_net_* takes its host as
- *     a tacky_str_t.
+ *     NUL-terminated; tacky_net_tls_* names its server with a
+ *     NUL-terminated string and moves bytes with a length;
+ *     tacky_net_connect_* takes its host as a tacky_str_t.
  *   - Threads. The keyring has no handle and no state between calls: any
  *     thread may call it, and calls naming one keyring file serialise
- *     inside it. A TackyTls (tacky_tls_*) is not synchronised: one thread
- *     at a time, the caller serialising, and its destroy overlapping no
- *     other call on it. A tacky_stream_t and a tacky_net_connect_t are not
- *     synchronised either, and
- *     stricter: one host thread for the handle's whole life (its wake alone
- *     runs elsewhere), as tacky_core.h says; the tacky_xml_* calls may be
- *     made from any thread. Handles are opaque and destroyed exactly once.
+ *     inside it. A tacky_net_tls_t is not synchronised: one thread at a
+ *     time, the caller serialising, and its destroy overlapping no other
+ *     call on it. A tacky_stream_t and a tacky_net_connect_t are not
+ *     synchronised either, and stricter: one host thread for the handle's
+ *     whole life (its wake alone runs elsewhere), as tacky_core.h says;
+ *     the tacky_xml_* calls may be made from any thread. Handles are
+ *     opaque and destroyed exactly once.
  *   - A Rust panic inside any call is caught at the boundary and reported as
  *     the subsystem's *_E_PANIC code with the message in *_last_error();
  *     nothing unwinds into C and the handle stays valid.
@@ -162,15 +165,15 @@
 /*
  Success.
  */
-#define TACKY_TLS_OK 0
+#define TACKY_NET_TLS_OK 0
 
 /*
  Bad argument: a null pointer, a server name that is not UTF-8 or not a
  DNS name or IP address, a `ca_file` that cannot be read or holds no
- certificate, a write after [`tacky_tls_close`], a feed after
- [`tacky_tls_eof`].
+ certificate, a write after [`tacky_net_tls_close`], a feed after
+ [`tacky_net_tls_eof`].
  */
-#define TACKY_TLS_E_ARG 1
+#define TACKY_NET_TLS_E_ARG 1
 
 /*
  TLS failed: the handshake, a certificate's verification (untrusted root,
@@ -178,64 +181,64 @@
  without close_notify, or no trusted roots at all. The reason is in the
  error slot, and every later call on the handle answers the same.
  */
-#define TACKY_TLS_E_TLS 2
+#define TACKY_NET_TLS_E_TLS 2
 
 /*
  A Rust panic below the ABI, caught at the boundary (see the crate docs).
  */
-#define TACKY_TLS_E_PANIC 3
+#define TACKY_NET_TLS_E_PANIC 3
 
 /*
  This build has no TLS (no `net` feature: the browser build).
  */
-#define TACKY_TLS_E_UNAVAILABLE 4
+#define TACKY_NET_TLS_E_UNAVAILABLE 4
 
 /*
- [`tacky_tls_read`]: no plaintext yet; feed more ciphertext.
+ [`tacky_net_tls_read`]: no plaintext yet; feed more ciphertext.
  */
-#define TACKY_TLS_WOULDBLOCK 5
+#define TACKY_NET_TLS_WOULDBLOCK 5
 
 /*
- [`tacky_tls_read`]: the peer's close_notify arrived and every byte before
+ [`tacky_net_tls_read`]: the peer's close_notify arrived and every byte before
  it has been read.
  */
-#define TACKY_TLS_EOF 6
+#define TACKY_NET_TLS_EOF 6
 
 /*
- [`tacky_tls_state`] bit: the handshake has not completed.
+ [`tacky_net_tls_state`] bit: the handshake has not completed.
  */
-#define TACKY_TLS_HANDSHAKING 1
+#define TACKY_NET_TLS_HANDSHAKING 1
 
 /*
- [`tacky_tls_state`] bit: ciphertext is waiting for [`tacky_tls_take`].
+ [`tacky_net_tls_state`] bit: ciphertext is waiting for [`tacky_net_tls_take`].
  */
-#define TACKY_TLS_WANTS_WRITE 2
+#define TACKY_NET_TLS_WANTS_WRITE 2
 
 /*
- [`tacky_tls_state`] bit: plaintext is waiting for [`tacky_tls_read`].
+ [`tacky_net_tls_state`] bit: plaintext is waiting for [`tacky_net_tls_read`].
  */
-#define TACKY_TLS_HAS_PLAINTEXT 4
+#define TACKY_NET_TLS_HAS_PLAINTEXT 4
 
 /*
- [`tacky_tls_state`] bit: the peer's close_notify has been received.
+ [`tacky_net_tls_state`] bit: the peer's close_notify has been received.
  */
-#define TACKY_TLS_PEER_CLOSED 8
+#define TACKY_NET_TLS_PEER_CLOSED 8
 
 /*
- [`tacky_tls_state`] bit: the connection failed ([`TACKY_TLS_E_TLS`]).
+ [`tacky_net_tls_state`] bit: the connection failed ([`TACKY_NET_TLS_E_TLS`]).
  */
-#define TACKY_TLS_FAILED 16
-
-/*
- One TLS client connection. Opaque to C; not synchronised, so one thread
- at a time, the caller serialising.
- */
-typedef struct TackyTls TackyTls;
+#define TACKY_NET_TLS_FAILED 16
 
 /*
  `tacky_net_connect_t`: one connect, opaque to the host.
  */
 typedef struct tacky_net_connect_t tacky_net_connect_t;
+
+/*
+ One TLS client connection. Opaque to C; not synchronised, so one thread
+ at a time, the caller serialising.
+ */
+typedef struct tacky_net_tls_t tacky_net_tls_t;
 
 /*
  A connect's one event, filled by [`tacky_net_connect_poll`].
@@ -307,7 +310,7 @@ void tacky_keyring_free(char *p);
 
 /*
  The message of the last error on this thread, NUL-terminated; the same
- slot as `tacky_stream_last_error` and `tacky_tls_last_error`.
+ slot as `tacky_stream_last_error` and `tacky_net_tls_last_error`.
  */
 const char *tacky_keyring_last_error(void);
 
@@ -374,14 +377,14 @@ void tacky_net_connect_destroy(tacky_net_connect_t *h);
 /*
  The message of the last failure on the calling thread, NUL-terminated;
  "" when there has been none. The library's one slot (the same as
- `tacky_stream_last_error`'s).
+ `tacky_stream_last_error`'s and `tacky_net_tls_last_error`'s).
  */
 const char *tacky_net_last_error(void);
 
 /*
  A new client connection for `server_name` (a DNS name, verified against
  the certificate, and sent as SNI; or an IP address), its ClientHello
- queued for [`tacky_tls_take`].
+ queued for [`tacky_net_tls_take`].
 
  `ca_file` NULL or "" trusts the platform's roots only; otherwise the PEM
  bundle at that path is trusted beside them (every CERTIFICATE block in
@@ -393,10 +396,12 @@ const char *tacky_net_last_error(void);
  `server_name` a valid NUL-terminated string; `ca_file` null or one;
  `out` valid.
  */
-int tacky_tls_new(const char *server_name, const char *ca_file, TackyTls **out);
+int tacky_net_tls_new(const char *server_name,
+                      const char *ca_file,
+                      tacky_net_tls_t **out);
 
 /*
- [`tacky_tls_new`] with the certificates the user accepted although they
+ [`tacky_net_tls_new`] with the certificates the user accepted although they
  do not verify (CERTPIN): `overrides`, `n_overrides` entries (NULL and 0
  for none), each the pin of one exact leaf (`sha256_hex`), an exception
  until a moment (`ignore_until`, seconds since the epoch, 0 or less for
@@ -404,57 +409,57 @@ int tacky_tls_new(const char *server_name, const char *ca_file, TackyTls **out);
  tacky_core.h; `crate::stream::certtrust`). Consulted only after the normal
  verification refused; the handshake signature is checked as always. A
  refusal they do not answer fails the handshake as before, and
- [`tacky_tls_info`]'s `certificate` then holds the report. An entry with
+ [`tacky_net_tls_info`]'s `certificate` then holds the report. An entry with
  no host, or a `sha256_hex` that is not 32 bytes of hex, is
- [`TACKY_TLS_E_ARG`]; the array is read during the call only.
+ [`TACKY_NET_TLS_E_ARG`]; the array is read during the call only.
 
  # Safety
 
- As [`tacky_tls_new`]; `overrides` readable for `n_overrides` entries.
+ As [`tacky_net_tls_new`]; `overrides` readable for `n_overrides` entries.
  */
-int tacky_tls_new_trusting(const char *server_name,
-                           const char *ca_file,
-                           const tacky_trust_override_t *overrides,
-                           size_t n_overrides,
-                           TackyTls **out);
+int tacky_net_tls_new_trusting(const char *server_name,
+                               const char *ca_file,
+                               const tacky_trust_override_t *overrides,
+                               size_t n_overrides,
+                               tacky_net_tls_t **out);
 
 /*
  Ciphertext read from the socket, `len` bytes (`in` may be null when
  `len` is 0). All of it is accepted; records complete in it are processed
- at once, and a failure among them is [`TACKY_TLS_E_TLS`]. Take after
+ at once, and a failure among them is [`TACKY_NET_TLS_E_TLS`]. Take after
  every feed: the answer to the handshake is produced here.
 
  # Safety
 
  `t` a live handle; `in` readable for `len` bytes.
  */
-int tacky_tls_feed(TackyTls *t, const uint8_t *in, size_t len);
+int tacky_net_tls_feed(tacky_net_tls_t *t, const uint8_t *in, size_t len);
 
 /*
  All ciphertext waiting to be written to the socket: `*out`/`*len`, freed
- with [`tacky_tls_free`]; null and 0 when there is none.
+ with [`tacky_net_tls_free`]; null and 0 when there is none.
 
  # Safety
 
  `t` a live handle; `out` and `len` valid.
  */
-int tacky_tls_take(TackyTls *t, uint8_t **out, size_t *len);
+int tacky_net_tls_take(tacky_net_tls_t *t, uint8_t **out, size_t *len);
 
 /*
  Plaintext to send, `len` bytes. Accepted whole: held until the handshake
- completes, then encrypted into records for [`tacky_tls_take`].
+ completes, then encrypted into records for [`tacky_net_tls_take`].
 
  # Safety
 
  `t` a live handle; `plain` readable for `len` bytes (null when 0).
  */
-int tacky_tls_write(TackyTls *t, const uint8_t *plain, size_t len);
+int tacky_net_tls_write(tacky_net_tls_t *t, const uint8_t *plain, size_t len);
 
 /*
  Plaintext received, up to `cap` bytes into `buf`; `*got` says how many.
- [`TACKY_TLS_OK`] with `*got` > 0; [`TACKY_TLS_WOULDBLOCK`] (`*got` 0)
- when there is none yet; [`TACKY_TLS_EOF`] after the peer's close_notify
- once everything before it is read; [`TACKY_TLS_E_TLS`] on a failure,
+ [`TACKY_NET_TLS_OK`] with `*got` > 0; [`TACKY_NET_TLS_WOULDBLOCK`] (`*got` 0)
+ when there is none yet; [`TACKY_NET_TLS_EOF`] after the peer's close_notify
+ once everything before it is read; [`TACKY_NET_TLS_E_TLS`] on a failure,
  including a socket that ended without close_notify (truncation) or
  during the handshake.
 
@@ -462,22 +467,25 @@ int tacky_tls_write(TackyTls *t, const uint8_t *plain, size_t len);
 
  `t` a live handle; `buf` writable for `cap` bytes; `got` valid.
  */
-int tacky_tls_read(TackyTls *t, uint8_t *buf, size_t cap, size_t *got);
+int tacky_net_tls_read(tacky_net_tls_t *t,
+                       uint8_t *buf,
+                       size_t cap,
+                       size_t *got);
 
 /*
- The connection's state as bits: [`TACKY_TLS_HANDSHAKING`],
- [`TACKY_TLS_WANTS_WRITE`], [`TACKY_TLS_HAS_PLAINTEXT`],
- [`TACKY_TLS_PEER_CLOSED`], [`TACKY_TLS_FAILED`]. -1 for a null handle, a
+ The connection's state as bits: [`TACKY_NET_TLS_HANDSHAKING`],
+ [`TACKY_NET_TLS_WANTS_WRITE`], [`TACKY_NET_TLS_HAS_PLAINTEXT`],
+ [`TACKY_NET_TLS_PEER_CLOSED`], [`TACKY_NET_TLS_FAILED`]. -1 for a null handle, a
  caught panic, or a build without TLS.
 
  # Safety
 
  `t` null or a live handle.
  */
-int tacky_tls_state(const TackyTls *t);
+int tacky_net_tls_state(const tacky_net_tls_t *t);
 
 /*
- What was negotiated, into `*info` (`tacky_tls_info_t` in
+ What was negotiated, into `*info` (`tacky_net_tls_info_t` in
  tacky_core.h): `protocol` ("TLSv1_3", ...), `cipher`, `alpn`
  ("http/1.1" or ""), `server_name`, `error` (the failure, "" when none),
  `handshaking` and `peer_closed` (0 or 1), and `certificate`: NULL, or
@@ -489,56 +497,56 @@ int tacky_tls_state(const TackyTls *t);
 
  `t` a live handle; `info` valid.
  */
-int tacky_tls_info(const TackyTls *t, tacky_tls_info_t *info);
+int tacky_net_tls_info(const tacky_net_tls_t *t, tacky_net_tls_info_t *info);
 
 /*
- Queue close_notify for [`tacky_tls_take`]; later writes are refused.
+ Queue close_notify for [`tacky_net_tls_take`]; later writes are refused.
  Closing twice is nothing to do.
 
  # Safety
 
  `t` a live handle.
  */
-int tacky_tls_close(TackyTls *t);
+int tacky_net_tls_close(tacky_net_tls_t *t);
 
 /*
  The socket ended (a read of zero bytes). Plaintext already received can
- still be read; after it [`tacky_tls_read`] answers [`TACKY_TLS_EOF`] if
- the peer's close_notify came, and [`TACKY_TLS_E_TLS`] ("truncated", or
- "closed during the handshake") if it did not. [`TACKY_TLS_E_TLS`] here
+ still be read; after it [`tacky_net_tls_read`] answers [`TACKY_NET_TLS_EOF`] if
+ the peer's close_notify came, and [`TACKY_NET_TLS_E_TLS`] ("truncated", or
+ "closed during the handshake") if it did not. [`TACKY_NET_TLS_E_TLS`] here
  only for a failure already standing or found in ciphertext still held.
 
  # Safety
 
  `t` a live handle.
  */
-int tacky_tls_eof(TackyTls *t);
+int tacky_net_tls_eof(tacky_net_tls_t *t);
 
 /*
- Free a buffer from [`tacky_tls_take`]. A null pointer is a no-op.
+ Free a buffer from [`tacky_net_tls_take`]. A null pointer is a no-op.
 
  # Safety
 
  `p`/`len` exactly what a call handed out, freed once.
  */
-void tacky_tls_free(uint8_t *p, size_t len);
+void tacky_net_tls_free(uint8_t *p, size_t len);
 
 /*
  Destroy a handle. Null is a no-op. Nothing is sent: queue
- [`tacky_tls_close`] and write out [`tacky_tls_take`] first for a polite
+ [`tacky_net_tls_close`] and write out [`tacky_net_tls_take`] first for a polite
  end.
 
  # Safety
 
  `t` null or a live handle, destroyed once and not used after.
  */
-void tacky_tls_destroy(TackyTls *t);
+void tacky_net_tls_destroy(tacky_net_tls_t *t);
 
 /*
  The message of the last error on this thread, NUL-terminated; the same
  slot as `tacky_stream_last_error` and `tacky_keyring_last_error`.
  */
-const char *tacky_tls_last_error(void);
+const char *tacky_net_tls_last_error(void);
 
 #ifdef __cplusplus
 }  // extern "C"
