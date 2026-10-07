@@ -1,6 +1,3 @@
-namespace eval ::tacky {}
-namespace eval ::tacky::forms {}
-
 # Until 2026-10-07 this was lib/taco/modules/form.tcl, among taco's client
 # modules, although it is a pure protocol helper with no client and no taco
 # in it; moved here as forms.tcl, sourced by xmpp.tcl after node.tcl and
@@ -28,6 +25,19 @@ namespace eval ::tacky::forms {}
 # other field without one is kept for display with var "" and is never
 # written by either (nothing could answer to it). Boolean values read and
 # go up as 1 or 0, whatever spelling (true/false) came.
+#
+#   ::tacky::forms::parse NODE          -> form dict, from an <x jabber:x:data> node
+#   ::tacky::forms::serialize FORM      -> a bare submit <x> node (the answer a
+#                                          client sends; fixed fields dropped)
+#   ::tacky::forms::offer FORM          -> an <x> node as the form's owner offers
+#                                          it (a component's ad-hoc stage), media too
+#   ::tacky::forms::apply FORM VALUES   -> FORM filled from {var value ..}, type submit
+#   ::tacky::forms::validate FORM       -> one line per problem, "" when none
+#   ::tacky::forms::restore OLD NEW     -> NEW with OLD's values in its empty fields
+#   ::tacky::forms::mediaMap FORM       -> {cid var ..} of the fields with media
+
+namespace eval ::tacky {}
+namespace eval ::tacky::forms {}
 
 # XML <x jabber:x:data> node -> form dict.
 proc ::tacky::forms::parse {formNode} {

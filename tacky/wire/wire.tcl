@@ -1,12 +1,7 @@
-package provide tacky::wire 0.1
-package require json
-package require json::write
-package require snit
-package require tacky::xmpp::client
-
-# The JSON wire protocol every host of the backend speaks: the schema
-# conversion (jsonify), the emit sink behind `tacky`, the request dispatcher,
-# the argv and secret handling, and a bgerror that reaches jlog. One proc,
+# wire.tcl - the package `tacky::wire`: the JSON wire protocol every host
+# of the backend speaks: the schema conversion (jsonify), the emit sink
+# behind `tacky`, the request dispatcher, the argv and secret handling, and
+# a bgerror that reaches jlog. One proc,
 # ::tacky::wire::boot, brings the backend up behind a host's sink; the hosts
 # are libtacky.a (embed/tacky.c, and the daemon dist/tackyd-json built on it)
 # and the browser worker (the entry platforms/wasm.mk stages), and only the
@@ -14,6 +9,41 @@ package require tacky::xmpp::client
 #
 # Named tackyd / tackyd-json (two packages, after the daemon) until
 # 2026-09-29.
+#
+#   ::tacky::wire::boot SINK ?ARG ..?     bring the backend up behind SINK, a
+#                                         command prefix taking one JSON message;
+#                                         ARGs the host's argv (taco_type's
+#                                         options, -debug-*, the secret files)
+#   ::tacky::wire::dispatch JSON          one request frame
+#                                         ["module","method",{args},token]; the
+#                                         answer goes to SINK
+#   ::tacky::wire::install_emit SINK      the `tacky` command (an ensemble over
+#                                         ::tacky::wire::out) that client events
+#                                         and replies leave by
+#   tacky emit MODULE EVENT ?-key value ..?   one event or callback result to SINK
+#
+# The pieces of the frame handling, public for the suites and the hosts'
+# entries:
+#
+#   ::tacky::wire::split_argv ARGV        -> {debugFlags tacoArgs}, -x and --x alike
+#   ::tacky::wire::fill_secrets ARGS      -> ARGS without the *-file options, whose
+#                                         secrets (and the environment's) are read in
+#   ::tacky::wire::refusal MODULE METHOD ARGS   -> why the frame is refused, or ""
+#   ::tacky::wire::callback_key KEY       -> 1 when KEY names a command prefix
+#   ::tacky::wire::token_json TOKEN       -> TOKEN as JSON (a number stays one)
+#   ::tacky::wire::strip_dashes DICT      -> DICT with its keys' leading dashes off
+#   ::tacky::wire::add_dashes DICT        -> DICT with -keys, an `event` as <Name>
+#   ::tacky::wire::wire_event NAME        -> NAME without <>
+#   ::tacky::wire::tcl_event NAME         -> <NAME>
+#   ::tacky::wire::scrub_surrogates TEXT  -> TEXT with lone surrogates as U+FFFD
+#   ::tacky::wire::finite VALUE           -> VALUE as a finite double, or ""
+#   ::tacky::wire::jsonify to_json|convert|decode_args ..   the converter (below)
+
+package provide tacky::wire 0.1
+package require json
+package require json::write
+package require snit
+package require tacky::xmpp::client
 
 namespace eval ::tacky::wire {}
 json::write indented false

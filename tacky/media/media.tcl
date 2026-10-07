@@ -113,6 +113,8 @@
 #     ;# the room agrees on one map, the intersection of everyone's). A kind
 #     ;# the backend cannot send has an empty list. Every backend answers.
 #   tacky::media close                         ;# drop everything
+#   tacky::media redact <text>                 -> text with ICE passwords and ufrags
+#                                              ;# and TURN/STUN credentials as ***
 #
 #   tacky::media createPeer <pc> -command <cb> ?-ice-servers <list>? ?-opt v ...?
 #     ;# further options reach the backend as they are, for what its

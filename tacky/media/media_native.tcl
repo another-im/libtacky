@@ -22,6 +22,12 @@
 # bindings of the engines and of libdatachannel (media_another_rtc.tcl over
 # another_rtc::{rtc,audio,video}), and webrtc was a Tcl extension of its own;
 # both are C now, behind the one header.
+#
+#   ::tacky::media::native::set-log-level SOURCE LEVEL ?COMMAND?
+#       jlog's native log sources: SOURCE's lines at LEVEL (none fatal error
+#       warning info debug verbose) or worse go to {*}COMMAND LINE; none, or
+#       no COMMAND, stops them. The one sink runs at the most verbose level
+#       any source asks for.
 
 package provide tacky::media::native 0.1
 package require tacky::media

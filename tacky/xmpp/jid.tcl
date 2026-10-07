@@ -1,5 +1,5 @@
 # Part of the xmpp package (xmpp.tcl): the `jid` command.
-
+#
 # JIDs (RFC 7622), as far as Tcl allows without a Unicode normalisation
 # table:
 #
@@ -33,6 +33,20 @@
 # user@xn--mnchen-3ya.de and user@münchen.de are one JID to them (RFC 7622
 # 3.2). norm itself does not decode: it names the stored rows, and decoding
 # there re-keyed every IDN contact an older build had stored.
+#
+#   jid explode JID VAR           fill array VAR: username domain resource query
+#   jid assemble VAR              -> the JID array VAR spells
+#   jid bare JID                  -> local@domain (no resource, no query)
+#   jid username|domain|resource|query JID   -> that part, "" when absent
+#   jid noquery JID               -> JID without its ?query
+#   jid norm JID                  -> the prepared form rows are keyed by
+#   jid compared JID              -> the form comparisons use (A-labels decoded)
+#   jid matches-bare A B          -> 1 when the bare JIDs are one
+#   jid forMe TO MYJID            -> 1 when a stanza to TO is ours ("" counts)
+#   jid fromMe FROM MYJID         -> 1 when FROM is "" or our own bare JID
+#   jid valid JID                 -> 1 when it parses and every part is allowed
+#   jid why JID                   -> why it is not a JID, "" when it is one
+#   jid valid-account JID         -> 1 when it is a bare local@host a user may sign in as
 
 namespace eval ::jid {
     # RFC 7622 3.2-3.4: every part at most 1023 octets.

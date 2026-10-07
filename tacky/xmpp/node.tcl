@@ -1,6 +1,5 @@
 # Part of the xmpp package (xmpp.tcl): the node dict and `j`.
-namespace eval ::jab {}
-
+#
 # The node dict and the builder that makes one. Nothing here reads or writes
 # XML.
 #
@@ -45,6 +44,8 @@ namespace eval ::jab {}
 #
 # Querying a node is `xsearch` (tacky/xmpp/xsearch.tcl), which is a
 # search over these dicts and stays in Tcl.
+
+namespace eval ::jab {}
 
 proc j {tag args} {
     upvar ___jStore store

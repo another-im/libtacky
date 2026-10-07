@@ -16,6 +16,26 @@
 #                  op; no JSON, no base64
 #   taco modules   business logic, no storage vocabulary
 #
+# The ops, each -> one op dict for `$store submit`:
+#
+#   ::tacky::storage::op_app_put MODULE KEY VALUE        app-wide state, VALUE bytes
+#   ::tacky::storage::op_app_delete MODULE KEY
+#   ::tacky::storage::op_module_put ACCOUNT MODULE KEY VALUE    an account's, bytes
+#   ::tacky::storage::op_module_put_text ACCOUNT MODULE KEY TEXT  the same, as UTF-8
+#   ::tacky::storage::op_module_delete ACCOUNT MODULE KEY
+#   ::tacky::storage::op_account_settings ACCOUNT ?-resource R? ?-password P?
+#       ?-host H? ?-port N? ?-tls T? ?-enabled B? ?-fast_token T? ?-oauth_token T? ..
+#                                                  only the fields given change
+#   ::tacky::storage::op_account_remove ACCOUNT
+#   ::tacky::storage::op_roster_put ACCOUNT BARE ?-name N? ?-subscription S?
+#       ?-ask A? ?-groups LIST? ?-approved B?
+#   ::tacky::storage::op_roster_remove ACCOUNT BARE
+#   ::tacky::storage::op_roster_clear ACCOUNT
+#   ::tacky::storage::op_roster_version ACCOUNT VERSION
+#   ::tacky::storage::op_pep_put ACCOUNT PUBLISHER NODE ITEM PAYLOAD ?AT_MS?
+#   ::tacky::storage::op_pep_remove ACCOUNT PUBLISHER NODE ITEM
+#   ::tacky::storage::op_pep_clear ACCOUNT PUBLISHER NODE
+#
 # Bytes cross as Tcl byte arrays and are bound as BLOBs by name (`@value`), so
 # a value that has grown a string representation on the way still lands as
 # the bytes it is; the tables are STRICT and would refuse text in a BLOB
@@ -25,6 +45,10 @@
 # tackystorage ...} until 2026-10-07), the shape the C
 # extension this replaces used, so `[lindex $::errorCode 3] eq "WRONG_KEY"`
 # in the callers keeps working.
+#
+#   ::tacky::storage::fail NAME MESSAGE   raise with that errorcode, NAME one of
+#                                         ARG OPEN WRONG_KEY CORRUPT SCHEMA BACKEND
+#                                         NOT_FOUND DUPLICATE_ACCOUNT CLOSED
 
 package require sqlite3
 package require snit

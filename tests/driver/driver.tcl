@@ -1,8 +1,7 @@
-package provide tacky::driver 0.1
-
-# tacky::driver -- taco driven in-process from a Tcl program: the global `tacky`
-# object every taco module emits through, and the event routing and callback
-# tokens a caller's -command and listen go through. The test suites and the
+# driver.tcl - the package `tacky::driver`: taco driven in-process from a
+# Tcl program: the global `tacky` object every taco module emits through,
+# and the event routing and callback tokens a caller's -command and listen
+# go through. The test suites and the
 # reference Tk client (examples/tacky-tk) use it; a real host speaks the JSON
 # contract (tacky/wire) instead.
 #
@@ -33,6 +32,22 @@ package provide tacky::driver 0.1
 # Cancellation:
 #   tacky unlisten $tag  →  removes _listeners entries,
 #                            then purges Callbacks entries tagged $tag.
+#
+#   tacky_init ?OPTION VALUE ..?        ::tacky, a tacky_type over a new taco
+#                                       (taco_type's options), and taco's
+#                                       background-error reporter
+#   tacky MODULE METHOD ?-opt v ..? ?-command CMD? ?-tag TAG?
+#                                       a taco call; CMD gets the result once
+#   tacky listen ?-tag TAG? MODULE <Event> ?-field VALUE ..? CMD   -> TAG
+#   tacky observe ?-tag TAG? MODULE <Event> ?-field VALUE ..? CMD  -> TAG
+#                                       listen, then the module's current value
+#                                       as a first event (its `pull`)
+#   tacky unlisten TAG                  drop TAG's listeners and pending callbacks
+#   tacky listening TAG                 -> 1 while TAG has either
+#   tacky emit MODULE <Event> ?-key value ..?   what taco's modules emit through
+#   tacky log LEVEL ARGS | tacky log METHOD ?-opt v?   jlog, by level or method
+
+package provide tacky::driver 0.1
 
 oo::class create tacky_base {
     variable _listeners ;# dict: {module event} → list of {tag filters command}

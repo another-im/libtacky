@@ -38,6 +38,11 @@
 #        preview or sender holds it). A name not open is ignored.
 #
 # `close` ends every preview along with every pc.
+#
+#   ::tacky::media::host::event EV
+#       one answer from the app, a dict with `pc`, `type` and that type's
+#       keys, delivered to the pc's caller as it stands; no pc or type throws,
+#       an unknown type or a missing key is a non-fatal `error` on the pc
 
 package provide tacky::media::host 0.1
 

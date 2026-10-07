@@ -66,6 +66,16 @@
 # page files the pc under the room's call view and knows whose tile it is;
 # a 1:1 call's events carry neither. The reports come back by sid alone,
 # which is unique across calls and pairs.
+#
+#   ::tacky::media::remote::event H TYPE ?KEY VALUE ..?
+#       one report from the page for the pc H: localDescription sdp S sdpType
+#       T, iceCandidate candidate C mid M, connectionState state S, track
+#       track T kind K mid M, or error reason R (fatal); a pc not held is
+#       dropped
+#   ::tacky::media::remote::ice_server_dict URL
+#       -> {urls URL username U credential C}, an RTCIceServer from a
+#          stun:/turn: URL with its userinfo moved out; {} for another scheme
+#   ::tacky::media::remote::url_decode TEXT   -> TEXT with each %XX as a UTF-8 byte
 
 package provide tacky::media::remote 0.1
 

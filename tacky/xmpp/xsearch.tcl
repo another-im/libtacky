@@ -14,6 +14,23 @@
 #
 # Work with nodes as dicts:
 # {tag name body text tail text children {list} ns {} attrs {key val ...}}
+#
+# The commands, global as the tree has always called them:
+#
+#   xsearch NODE ?FILTER ..? ?-gather FIELDS? ?-get FIELDS? ?-script VAR BODY?
+#       -> the nodes the filters keep, in order; with -gather the FIELDS of
+#          each, with -get those of the first ({} when none), with -script
+#          BODY run once per node with VAR set to it and nothing returned
+#       FILTER: a child tag, * (every child), N (the Nth child), @attr (has
+#       the attribute), @attr VALUE (has it with that value), or -body, -ns,
+#       -tag or -tail VALUE; FIELDS: one of body tag ns tail @attr node, or
+#       a list of them
+#   applyFilter NODES FILTER            -> the nodes one tag, *, N or @attr step keeps
+#   filterByAttr NODES ATTR             -> the NODES that carry ATTR
+#   filterByAttrValue NODES ATTR VALUE  -> the NODES whose ATTR is VALUE
+#   filterByField NODES FIELD VALUE     -> the NODES whose FIELD (body ns tag tail) is VALUE
+#   extractFields NODE FIELDS           -> FIELDS' values, a list (one field: its value)
+#   extractSingleField NODE FIELD       -> one field's value, {} when absent
 
 # Tcl 9 only (ROBOTS.md 2.1).
 
