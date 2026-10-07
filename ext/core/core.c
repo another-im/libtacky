@@ -19,6 +19,7 @@
  *   tacky::core::stream connect HANDLE CONFIG
  *   tacky::core::stream open HANDLE ATTRS                   header; restart
  *   tacky::core::stream send HANDLE NODE                    -> wire bytes
+ *   tacky::core::stream limit HANDLE BYTES                  XEP-0478 max-bytes; 0 none
  *   tacky::core::stream close HANDLE ?polite?
  *   tacky::core::stream binding HANDLE exporter|tls12-exporter|end-point -> bytes
  *   tacky::core::stream info HANDLE                         -> link dict
@@ -638,6 +639,26 @@ StreamSendCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     return TCL_OK;
 }
 
+/* tacky::core::stream limit H BYTES -- the most one element may take on the
+ * wire from now on (the server's XEP-0478 max-bytes); 0 none beyond the
+ * writer's own 1 MiB. A longer send is then ARG, nothing written. */
+static int
+StreamLimitCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    Tcl_WideInt n;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle bytes");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (Tcl_GetWideIntFromObj(NULL, objv[2], &n) != TCL_OK || n < 0) {
+        return ts_arg(interp, "limit: bytes must be a count, 0 for none");
+    }
+    if ((Tcl_WideUInt) n > (Tcl_WideUInt) SIZE_MAX) n = (Tcl_WideInt) SIZE_MAX;
+    rc = tacky_stream_set_max_bytes(h->s, (size_t) n);
+    return rc == TACKY_STREAM_OK ? TCL_OK : ts_fail(interp, rc);
+}
+
 /* tacky::core::stream close H ?polite? -- polite (the default) writes the footer
  * and waits for the server's; 0 cuts at once */
 static int
@@ -753,6 +774,7 @@ Tackycore_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::connect", StreamConnectCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::open",    StreamOpenCmd,    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::send",    StreamSendCmd,    NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::limit",   StreamLimitCmd,   NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::close",   StreamCloseCmd,   NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::binding", StreamBindingCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::info",    StreamInfoCmd,    NULL, NULL);
@@ -761,7 +783,7 @@ Tackycore_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::now",     StreamNowCmd,     NULL, NULL);
     if (Tcl_EvalEx(interp,
             "namespace eval ::tacky::core::stream {"
-            " namespace export new connect open send close binding info stats destroy now;"
+            " namespace export new connect open send limit close binding info stats destroy now;"
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }

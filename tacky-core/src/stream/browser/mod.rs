@@ -360,6 +360,8 @@ pub struct Stream {
     opened: bool,
     /// `jabber:component:accept` maps to and from `jabber:client`.
     component: bool,
+    /// The most one element may take on the wire ([`Stream::set_max_bytes`]).
+    max_bytes: Option<usize>,
     link: Option<Link>,
     /// Input after our `<close/>`, searched for the server's.
     seen: Vec<u8>,
@@ -422,6 +424,7 @@ impl Stream {
             dirty: false,
             opened: false,
             component: false,
+            max_bytes: None,
             link: None,
             seen: Vec::new(),
             bytes_in: 0,
@@ -837,7 +840,7 @@ impl Stream {
         }
         let mut out = Vec::new();
         el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
-        crate::stream::xml::check_written(out.len()).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
+        crate::stream::xml::check_sent(out.len(), self.max_bytes).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
         self.frame(&out);
         Ok(len)
@@ -927,6 +930,18 @@ impl Stream {
     /// Whether the host's last header declared `jabber:component:accept`.
     pub fn component(&self) -> bool {
         self.component
+    }
+
+    /// The most bytes one element may take on the wire from now on (the
+    /// server's XEP-0478 `max-bytes`); 0 none beyond the writer's own. As
+    /// the native stream's `set_max_bytes`.
+    pub fn set_max_bytes(&mut self, max: usize) {
+        self.max_bytes = (max != 0).then_some(max);
+    }
+
+    /// The limit [`Stream::set_max_bytes`] set, `None` for none.
+    pub fn max_bytes(&self) -> Option<usize> {
+        self.max_bytes
     }
 
     /// The link, once OPEN has been polled.

@@ -325,6 +325,9 @@ pub struct Stream {
     opened: bool,
     /// `jabber:component:accept` maps to and from `jabber:client`.
     component: bool,
+    /// The most one element may take on the wire, as the host set it from
+    /// the server's XEP-0478 `max-bytes` ([`Stream::set_max_bytes`]).
+    max_bytes: Option<usize>,
     link: Option<Link>,
 }
 
@@ -360,6 +363,7 @@ impl Stream {
             framing: Framing::Open,
             opened: false,
             component: false,
+            max_bytes: None,
             link: None,
         }
     }
@@ -563,7 +567,7 @@ impl Stream {
         }
         let mut out = Vec::new();
         el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
-        super::xml::check_written(out.len()).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
+        super::xml::check_sent(out.len(), self.max_bytes).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
         self.queue(Op::Frame(out));
         Ok(len)
@@ -678,6 +682,22 @@ impl Stream {
     /// (XEP-0114), which the view does while converting.
     pub fn component(&self) -> bool {
         self.component
+    }
+
+    /// The most bytes one element may take on the wire from now on: the
+    /// server's XEP-0478 `max-bytes`, which the host reads from the stream
+    /// features (and sets again from each new set of them). [`Stream::send`]
+    /// refuses a longer element with [`StreamError::Arg`] and writes
+    /// nothing. 0 sets no limit beyond the writer's own
+    /// ([`super::xml::MAX_STANZA_BYTES`], which a larger limit does not
+    /// lift). Any state, closed included; it holds for this handle only.
+    pub fn set_max_bytes(&mut self, max: usize) {
+        self.max_bytes = (max != 0).then_some(max);
+    }
+
+    /// The limit [`Stream::set_max_bytes`] set, `None` for none.
+    pub fn max_bytes(&self) -> Option<usize> {
+        self.max_bytes
     }
 
     /// The link, once OPEN has been polled.

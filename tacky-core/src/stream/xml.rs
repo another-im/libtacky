@@ -132,6 +132,22 @@ pub fn check_written(len: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `len` bytes of serialised XML may go out on a stream whose
+/// server takes at most `limit` bytes of one element (XEP-0478's
+/// `max-bytes`, as the host set it with `Stream::set_max_bytes`; `None`
+/// when it set none): [`check_written`] first, then the server's limit, so
+/// an element over it is refused here, with nothing written, rather than
+/// sent and answered with the stream's end (`policy-violation`).
+pub fn check_sent(len: usize, limit: Option<usize>) -> Result<(), String> {
+    check_written(len)?;
+    match limit {
+        Some(max) if len > max => {
+            Err(format!("the element is {len} bytes written, over the {max} this stream's server accepts in one element"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Parses a stream incrementally.
 pub struct Reader {
     parser: RawParser,
