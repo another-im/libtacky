@@ -1,25 +1,17 @@
 # connection.tcl - the Tcl face of the connection layer.
 #
-# Since Phase 2 (ROBOTS.md §7.3) the connection is tacky-xmpp's:
-# Rust owns the socket, TLS, the XML stream, SASL, binding, XEP-0198
+# The session behind it is lib/taco/session/ (since 2026-10-07; tacky-xmpp's
+# Rust session from Phase 2, ROBOTS.md §7.3, until then): `tacky::session`,
+# in Tcl over the stream core's tacky::stream, owns SASL, binding, XEP-0198
 # (counters, acks gated on storage durability, resumption and replay), the
-# connect watchdog, the reconnect schedule and the unified state machine.
-# Since 2026-09-29 (ARCHITECTURE.md §8.5 step 2) it is reached through the
-# core: a session is an XMPP account on a tacky::core handle (the
-# `tackycore` extension over tacky-core), driven with the frames of
-# ARCHITECTURE.md §2.1 for the module `core` -- account.add, .configure,
-# .connect, .close, .suspend, network.*, send, handled, status -- and its
-# events come back as ["event","core",Name,{acc ...}]. Nothing here opens a
-# socket, parses XML, keeps SM state or schedules a retry. What is left is
-# the outward surface the other modules were written against -- the options
-# and callbacks below -- mapped onto the session's events, plus the log
-# lines and `emit`s the UI listens for.
-#
-# The mapping itself is the `tacky::session` namespace below: one handle
-# per session (an account on a core), the commands the conn types call on
-# it, and each core event turned into the event dict they read ({type state
-# state S}, {type stanza h N node NODE}, ...). A taco keeps one core for
-# its accounts (-core); a session given none shares the interpreter's.
+# connect watchdog, the reconnect schedule and the unified state machine,
+# and the stream core owns the socket, TLS and the XML stream. Nothing here
+# opens a socket, parses XML, keeps SM state or schedules a retry. What is
+# left is the outward surface the other modules were written against -- the
+# options and callbacks below -- mapped onto the session's events, plus the
+# log lines and `emit`s the UI listens for. One session handle per conn;
+# the commands it calls and the event dicts it reads ({type state state S},
+# {type stanza h N node NODE}, ...) are lib/taco/session/README.md's.
 #
 #   bareconn   A pre-authentication stream: TLS if the server offers it, then
 #              the server's <features/> and everything after it are handed
@@ -148,16 +140,15 @@
 #                          session refused the server's certificate, just
 #                          before the failure it caused: host reason sha256
 #                          subject issuer not_before not_after detail
-#   -core handle           The tacky::core handle (tacky::session::core_open) the
-#                          session is an account on; "" shares the
-#                          interpreter's. Read at the first connect.
+#   -core handle           Accepted and ignored since the session left the
+#                          core (2026-10-07); gone after one release.
 #
 #   $conn durable          The ack contract (docs/LOCALSTORE.md §4): the
 #                          session defers the <a/> for every inbound stanza
 #                          reported handled until the host says everything
-#                          handed to it so far is on disk. This says it, for
-#                          every account of the conn's core at once
-#                          (tacky::core durable). The client calls it after
+#                          handed to it so far is on disk. This says it for
+#                          this conn's session (tacky::session::durable_all
+#                          says it for every one). The client calls it after
 #                          each batch of inbound stanzas its modules have
 #                          handled (client.tcl); nothing is acked without it.
 #                          Nothing before the first connect.
@@ -292,286 +283,21 @@
 #   c connect
 
 package require tackycore
-package require json::write
 
-# -- sessions on a core --------------------------------------------------------
+# -- the session ---------------------------------------------------------------
 #
-#   tacky::session::core_open                -> core handle (tacky::core open)
-#   tacky::session::core_close CORE          destroy it and every session on it
-#   tacky::session::open -command CB ?-core CORE?   -> session handle
-#   tacky::session::configure H ?-domain D ...?   the settings (tacky::core settings)
-#   tacky::session::connect H | close H | destroy H
-#   tacky::session::send H NODE | handled H N | durable H
-#   tacky::session::suspend H | network_changed H      -> 0|1
-#   tacky::session::active H 0|1 | online H 0|1         (online -> 0|1)
-#   tacky::session::status H                 -> the session's status dict
-#   tacky::session::fast_token_stored H T    the host has stored FAST token T
-#                                            (a fast_token event's): the
-#                                            session's redials may present it
-#
-# CB is called as {*}CB H EVENT, EVENT one of
-#   {type state state S}  {type ready jid J resumed 0|1 features {..} inline {..}}
-#   {type stanza h N node NODE}  {type acked stanzas {NODE ..} ops {..}}
-#   {type conn_error reason R condition C retry_in_ms N}
-#   {type disconnected reason R condition C}
-#   {type auth_error reason R condition C relink 0|1}
-#   {type log level L text T}
-#   {type fast_token token T mechanism M expiry E}
-#   {type fast_token_rejected condition C token T}  {type fast_token_used count N token T}
-#   {type oauth_discovery url U scope S}  {type oauth_token_rejected condition C}
-#   {type certificate_untrusted host H reason R sha256 S subject S issuer I
-#         not_before N not_after N detail D}
-# -- the core's State, Ready, Stanza, Acked, ConnError, Disconnected,
-# AuthError, Log and the xmpp Event FastToken / FastTokenRejected / FastTokenUsed /
-# OAuthDiscovery / OAuthTokenRejected / CertificateUntrusted, field for
-# field. A core error reply raises with -errorcode {ATCL tackycore 1 ERROR};
-# an unknown session handle with {ATCL tackycore -1 BAD_HANDLE}.
-namespace eval ::tacky::session {
-    variable N 0
-    variable Seq 0
-    # The interpreter's own core, for a session opened without one.
-    variable Default ""
-    # Per session handle: its core, its callback, its name as JSON.
-    variable Core
-    variable Cmd
-    variable Accj
-    array set Core {}
-    array set Cmd {}
-    array set Accj {}
-}
-
+# The `tacky::session` commands these types call (open, configure, connect,
+# send, handled, durable, close, suspend, network_changed, active, online,
+# console, console_ring, console_backlog, status, fast_token_stored,
+# destroy) and the event dicts they read ({type state state S}, {type
+# stanza h N node NODE}, ...) are lib/taco/session/'s, sourced by taco.tcl
+# before this file; its README is the contract. Until 2026-10-07 they were
+# mapped here onto an account of a tacky::core. `-core` is still taken by
+# `open` and ignored, for one release, and so are these two:
 proc ::tacky::session::core_open {} {
-    return [tacky::core open -command ::tacky::session::OnFrame]
+    return tackycore[incr ::tacky::session::CoreN]
 }
-
-proc ::tacky::session::core_close {core} {
-    variable Core
-    variable Cmd
-    variable Accj
-    variable Default
-    foreach h [array names Core] {
-        if {$Core($h) eq $core} {
-            unset Core($h) Cmd($h) Accj($h)
-        }
-    }
-    if {$Default eq $core} { set Default "" }
-    tacky::core destroy $core
-}
-
-proc ::tacky::session::Get {h} {
-    variable Core
-    if {![info exists Core($h)]} {
-        return -code error -errorcode {ATCL tackycore -1 BAD_HANDLE} "no such session: $h"
-    }
-    return $Core($h)
-}
-
-# One request with a token; the result, or the core's error raised.
-proc ::tacky::session::Call {core method argsJson} {
-    variable Seq
-    set tok [incr Seq]
-    set reply [tacky::core call $core "\[\"core\",\"$method\",$argsJson,$tok\]"]
-    if {$reply eq ""} {
-        return -code error -errorcode {ATCL tackycore 1 ERROR} "core.$method: no reply"
-    }
-    set f [tacky::core decode $reply]
-    if {[lindex $f 0] eq "result"} { return [lindex $f 2] }
-    return -code error -errorcode {ATCL tackycore 1 ERROR} [lindex $f 2]
-}
-
-# A method whose args are the session's acc and `extra` (JSON members).
-proc ::tacky::session::On {h method {extra ""}} {
-    variable Accj
-    set core [Get $h]
-    set a "\{\"acc\":$Accj($h)"
-    if {$extra ne ""} { append a ,$extra }
-    append a "\}"
-    return [Call $core $method $a]
-}
-
-proc ::tacky::session::open {args} {
-    variable N
-    variable Default
-    variable Core
-    variable Cmd
-    variable Accj
-    if {[llength $args] % 2} {
-        return -code error -errorcode {ATCL tackycore 1 ARG} \
-            "wrong # args: should be \"tacky::session::open -command prefix ?-core handle?\""
-    }
-    set command ""
-    set core ""
-    foreach {k v} $args {
-        switch -- $k {
-            -command { set command $v }
-            -core    { set core $v }
-            default {
-                return -code error -errorcode {ATCL tackycore 1 ARG} "expected -command or -core"
-            }
-        }
-    }
-    if {$command eq ""} {
-        return -code error -errorcode {ATCL tackycore 1 ARG} "-command is required"
-    }
-    if {$core eq ""} {
-        if {$Default eq ""} { set Default [core_open] }
-        set core $Default
-    }
-    set h tackysession[incr N]
-    set accj [::json::write string $h]
-    Call $core account.add "\{\"acc\":$accj,\"kind\":\"xmpp\"\}"
-    set Core($h) $core
-    set Cmd($h) $command
-    set Accj($h) $accj
-    return $h
-}
-
-proc ::tacky::session::configure {h args} {
-    set cfg [tacky::core settings {*}$args]
-    On $h account.configure "\"config\":$cfg"
-    return
-}
-
-proc ::tacky::session::connect {h} { On $h account.connect; return }
-proc ::tacky::session::close {h} { On $h account.close; return }
-
-proc ::tacky::session::send {h node} {
-    On $h send "\"node\":[tacky::core tree $node]"
-    return
-}
-
-proc ::tacky::session::handled {h n} {
-    if {![string is entier -strict $n] || $n < 0} {
-        return -code error -errorcode {ATCL tackycore 1 ARG} "handled: expected a count, got \"$n\""
-    }
-    On $h handled "\"h\":$n"
-    return
-}
-
-# Everything handed to the host so far is on disk: the core releases the
-# deferred acks of every account on the session's core (LOCALSTORE.md §4).
-proc ::tacky::session::durable {h} {
-    tacky::core durable [Get $h]
-    return
-}
-
-# The same for every core any open session sits on, once per core: the call
-# a host that owns the receipt makes (the browser worker after a successful
-# IndexedDB sync, LOCALSTORE.md §4) without reaching into this file's arrays.
-proc ::tacky::session::durable_all {} {
-    variable Core
-    foreach core [lsort -unique [dict values [array get Core]]] {
-        tacky::core durable $core
-    }
-    return
-}
-
-proc ::tacky::session::suspend {h} {
-    return [expr {[dict get [On $h account.suspend] did] ? 1 : 0}]
-}
-
-proc ::tacky::session::network_changed {h} {
-    return [expr {[dict get [On $h network.changed] did] ? 1 : 0}]
-}
-
-proc ::tacky::session::active {h on} {
-    On $h network.active "\"active\":[expr {$on ? "true" : "false"}]"
-    return
-}
-
-proc ::tacky::session::online {h on} {
-    return [expr {[dict get [On $h network.online "\"online\":[expr {$on ? "true" : "false"}]"] did] ? 1 : 0}]
-}
-
-# The XML console on or off. Turned on, it answers what the session's
-# backlog (console_ring) held before, oldest first, as a list of {dir xml
-# bytes ts} dicts, taken in the same step as the console went on; off, {}.
-proc ::tacky::session::console {h on} {
-    return [dict get [On $h account.console "\"on\":[expr {$on ? "true" : "false"}]"] backlog]
-}
-
-# The console's backlog: the session keeps the last `count` elements it
-# wrote or read, `bytes` bytes of their text at most (the core's 2 MiB when
-# ""), redacted as the console's, in memory, whether the console is on or
-# not. 0 keeps nothing and drops what was kept.
-proc ::tacky::session::console_ring {h count {bytes ""}} {
-    if {![string is entier -strict $count] || $count < 0} {
-        return -code error -errorcode {ATCL tackycore 1 ARG} "console_ring: expected a count, got \"$count\""
-    }
-    set a "\"count\":$count"
-    if {$bytes ne ""} {
-        if {![string is entier -strict $bytes] || $bytes < 0} {
-            return -code error -errorcode {ATCL tackycore 1 ARG} "console_ring: expected a byte count, got \"$bytes\""
-        }
-        append a ",\"bytes\":$bytes"
-    }
-    On $h account.console_ring $a
-    return
-}
-
-# What the backlog holds, as `console` answers it; it keeps holding it.
-proc ::tacky::session::console_backlog {h} {
-    return [dict get [On $h account.console_backlog] backlog]
-}
-
-proc ::tacky::session::status {h} {
-    return [dict get [On $h status] detail]
-}
-
-# The FAST token a `fast_token` event named is on disk (the core's
-# account.credential_stored; tacky-xmpp's session docs, FAST tokens).
-proc ::tacky::session::fast_token_stored {h token} {
-    On $h account.credential_stored "\"token\":[::json::write string $token]"
-    return
-}
-
-proc ::tacky::session::destroy {h} {
-    variable Core
-    variable Cmd
-    variable Accj
-    set core [Get $h]
-    set accj $Accj($h)
-    unset Core($h) Cmd($h) Accj($h)
-    Call $core account.remove "\{\"acc\":$accj\}"
-    return
-}
-
-# The core's frames, on the interpreter's thread (tackycore's delivery).
-proc ::tacky::session::OnFrame {core frame} {
-    variable Cmd
-    set f [tacky::core decode $frame]
-    if {[lindex $f 0] ne "event" || [lindex $f 1] ne "core"} return
-    set a [lindex $f 3]
-    if {![dict exists $a acc]} return
-    set h [dict get $a acc]
-    if {![info exists Cmd($h)]} return
-    set a [dict remove $a acc]
-    switch -- [lindex $f 2] {
-        State        { set ev [dict create type state {*}$a] }
-        Ready        { set ev [dict create type ready {*}$a] }
-        Stanza       { set ev [dict create type stanza {*}$a] }
-        Acked        { set ev [dict create type acked {*}$a] }
-        ConnError    { set ev [dict create type conn_error {*}$a] }
-        Disconnected { set ev [dict create type disconnected {*}$a] }
-        AuthError    { set ev [dict create type auth_error {*}$a] }
-        Log          { set ev [dict create type log {*}$a] }
-        Event {
-            switch -- [dict get $a module]/[dict get $a name] {
-                xmpp/FastToken         { set ev [dict create type fast_token {*}[dict get $a args]] }
-                xmpp/FastTokenRejected { set ev [dict create type fast_token_rejected {*}[dict get $a args]] }
-                xmpp/FastTokenUsed     { set ev [dict create type fast_token_used {*}[dict get $a args]] }
-                xmpp/OAuthDiscovery    { set ev [dict create type oauth_discovery {*}[dict get $a args]] }
-                xmpp/OAuthTokenRejected { set ev [dict create type oauth_token_rejected {*}[dict get $a args]] }
-                xmpp/CertificateUntrusted { set ev [dict create type certificate_untrusted {*}[dict get $a args]] }
-                xmpp/Console           { set ev [dict create type console {*}[dict get $a args]] }
-                default return
-            }
-        }
-        default return
-    }
-    {*}$Cmd($h) $h $ev
-}
-
+proc ::tacky::session::core_close {core} {}
 
 # The host a session dials: the -connect-host override when set, else the
 # domain itself. Used once a TCP endpoint is being named at all; when nothing

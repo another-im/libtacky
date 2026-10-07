@@ -237,6 +237,11 @@ proc taco_call {taco module method args} {
     return -options $opts $result
 }
 
+# The XMPP session (lib/taco/session/: the seam tacky::session, over the
+# stream core's tacky::stream) before the modules, whose conn talks to it.
+foreach script [lsort [glob [file join [file dirname [info script]] session *.tcl]]] {
+    source $script
+}
 set _taco_dir [file join [file dirname [info script]] modules]
 foreach script [lsort [glob [file join $_taco_dir *.tcl]]] {
     source $script
@@ -545,10 +550,6 @@ snit::type taco_type {
                 }
             }
         }
-        # After the clients, whose sessions are accounts on it.
-        if {$SessionCore ne ""} {
-            catch {tacky::session::core_close $SessionCore}
-        }
         # After the clients: their calls hold peer connections on it.
         catch {::tacky::media close}
         # The store is owned by taco_storage and closed with it.
@@ -708,13 +709,6 @@ snit::type taco_type {
             # The row's endpoint comes after connOptions: an account that
             # names its host outranks the process-wide -connect-host.
             lappend extra {*}[$account endpointOptions $row]
-            # Every account's session is an account on this taco's one core
-            # (connection.tcl, ARCHITECTURE.md §8.5 step 2), opened with
-            # the first client and closed after the last.
-            if {$SessionCore eq ""} {
-                set SessionCore [tacky::session::core_open]
-            }
-            lappend extra -core $SessionCore
             taco_client $client \
                 -username $username \
                 -password $password \
@@ -858,9 +852,6 @@ snit::type taco_type {
     # Each replies with the number of accounts it did something to.
     variable Active 1
     variable Online 1
-    # The tacky::core every account's session is an account on; "" until
-    # the first client is built (see `client`).
-    variable SessionCore ""
 
     method conn {method args} {
         if {$method ni {suspend resume network_changed set_active set_online}

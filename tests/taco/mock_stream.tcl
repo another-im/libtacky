@@ -319,7 +319,7 @@ proc mockstream::opened {h {link {}}} {
     variable H
     set l [dict create transport tcp host 127.0.0.1 port 5222 endpoint_source manual \
         tls_version TLSv1.3 cipher TLS13_AES_128_GCM_SHA256 direct_tls 0 encrypted 1 \
-        exception 0 pinned 0 \
+        exception 0 pinned 0 opened 0 \
         certificate [dict create host example.test reason "" detail "" subject CN=example.test \
             issuer CN=test sha256 "" not_before 0 not_after 0]]
     set l [dict merge $l $link]
