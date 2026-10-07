@@ -119,10 +119,19 @@ extern "C" {
  * tacky_stream_send, and is written with no namespace by tacky_xml_write,
  * where there is no parent to inherit from.
  *
- * Bounds, both ways: 100 levels, the root counting as 1, and 65,536 elements
- * in one tree. Inbound, the core builds nothing past them (a stream breaching
- * them is CLOSED io, a fragment TACKY_STREAM_E_ARG); outbound, a view past
- * them is TACKY_STREAM_E_ARG before a byte is written. So is, outbound, a
+ * Bounds, both ways: 100 levels, the root counting as 1, 65,536 elements in
+ * one tree, 256 attributes in one start tag (namespace declarations
+ * included), and 1 MiB of XML for one stanza or fragment, its start tag
+ * included. Any one token (a name, an attribute value) may be as long as
+ * the stanza bound leaves room for: a stanza whose attribute is longer is
+ * refused as over 1 MiB, nothing narrower (an attribute over 8 KiB ended
+ * the stream until 2026-10-07). Inbound, the core builds nothing past them
+ * (a stream breaching them is CLOSED io, a fragment TACKY_STREAM_E_ARG);
+ * outbound, a view past them is TACKY_STREAM_E_ARG before a byte is
+ * written: the attributes are counted with the declarations the writer
+ * adds (one default xmlns, one prefix per attribute namespace other than
+ * xml), and the element's written length against 1 MiB, so the core never
+ * writes what it would refuse to read. So is, outbound, a
  * tag or attribute name that is not an XML NCName, text (a body, a tail, an
  * attribute value, a namespace) holding a character outside XML's Char
  * production, an attribute given twice (one ns, one name), an attribute

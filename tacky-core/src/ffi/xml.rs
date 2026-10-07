@@ -111,7 +111,9 @@ pub unsafe extern "C" fn tacky_xml_free(d: *mut tacky_xml_doc) {
 /// The root inherits no namespace (a carried element declares its own; one
 /// that does not is written without). A view the writer could not serialise
 /// is `TACKY_STREAM_E_ARG` before anything is built: see
-/// [`crate::view::element_from_view`].
+/// [`crate::view::element_from_view`]. So is one longer written than
+/// [`tacky_xml_parse`] reads back (the stanza bound, 1 MiB): nothing is
+/// handed out that this library would refuse.
 ///
 /// # Safety
 ///
@@ -136,6 +138,10 @@ pub unsafe extern "C" fn tacky_xml_write(el: *const tacky_xml_node_t, out: *mut 
         if let Err(e) = element.write_to(&mut buf) {
             crate::view::wipe(&mut buf);
             return fail(TACKY_STREAM_E_ARG, format!("xml: {e}"));
+        }
+        if let Err(m) = crate::stream::xml::check_written(buf.len()) {
+            crate::view::wipe(&mut buf);
+            return fail(TACKY_STREAM_E_ARG, m);
         }
         let b = buf.into_boxed_slice();
         // SAFETY: valid per contract.

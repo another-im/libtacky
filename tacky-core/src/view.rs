@@ -427,7 +427,12 @@ unsafe fn items<'a, T>(p: *const T, n: usize, what: &str) -> Result<&'a [T], Str
 /// character outside XML's `Char`; an attribute given twice (one namespace,
 /// one name), of which the writer would keep one; an attribute named
 /// `xmlns` or in [`NS_XMLNS`], or an element in that namespace, which the
-/// writer would serialise as XML no parser reads.
+/// writer would serialise as XML no parser reads; an element with more
+/// attributes than one start tag may carry once the writer has added its
+/// namespace declarations (at most one default and one prefix per
+/// attribute namespace beside them, within `MAX_ATTRIBUTES`, the reader's
+/// cap). The written length is the caller's to check, against the reader's
+/// stanza bound (`crate::stream::xml::check_written`).
 ///
 /// # Safety
 ///
@@ -476,6 +481,26 @@ unsafe fn build(
     let wire_ns = wire_ns.into_owned();
     let mut b = Element::builder(name.as_str(), wire_ns);
     let attrs = unsafe { items(n.attrs, n.n_attrs, "attrs") }?;
+    // The reader counts a start tag's namespace declarations among its
+    // MAX_ATTRIBUTES, and the writer adds them: a default `xmlns` where
+    // the namespace changes, and a prefix for each namespace an attribute
+    // is in (the xml one is bound already). Counted at their most, so a
+    // tag the writer could emit past the reader's cap is refused here.
+    let mut attr_nss = std::collections::HashSet::new();
+    for a in attrs {
+        let ans = unsafe { a.ns.as_str("attribute ns") }?;
+        if !ans.is_empty() && ans != NS_XML {
+            attr_nss.insert(ans);
+        }
+    }
+    let declared = attrs.len() + 1 + attr_nss.len();
+    if declared > crate::stream::xml::MAX_ATTRIBUTES {
+        return Err(format!(
+            "element {tag} has {} attributes, which with the declarations the writer adds may be {declared} in its start tag, over the {} the reader takes",
+            attrs.len(),
+            crate::stream::xml::MAX_ATTRIBUTES
+        ));
+    }
     let mut names = std::collections::HashSet::with_capacity(attrs.len());
     for a in attrs {
         let aname = unsafe { a.name.as_str("attribute name") }?;

@@ -554,7 +554,8 @@ impl Stream {
     ///
     /// [`StreamError::State`] before the first open, [`StreamError::Closed`]
     /// after the end, [`StreamError::Arg`] for an element the writer
-    /// refuses (nothing is written then).
+    /// refuses or one longer written than the reader's stanza bound
+    /// (nothing is written then).
     pub fn send(&mut self, el: &Element) -> Result<usize, StreamError> {
         self.writable("send")?;
         if !self.opened {
@@ -562,6 +563,7 @@ impl Stream {
         }
         let mut out = Vec::new();
         el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
+        super::xml::check_written(out.len()).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
         self.queue(Op::Frame(out));
         Ok(len)

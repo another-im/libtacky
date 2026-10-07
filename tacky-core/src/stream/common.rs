@@ -263,5 +263,19 @@ pub(crate) fn header_text(header: &Header, framing: Framing) -> Result<(String, 
         }
         Framing::Framed => format!("<open xmlns='{NS_FRAMING}'{attrs}/>"),
     };
+    // The reader's bounds, which a header written here must pass on the
+    // other side too: its attributes with the declarations above among
+    // them, and its length.
+    let declared = names.len() - usize::from(names.contains(&("", "xmlns"))) + match framing {
+        Framing::Open => 2,
+        Framing::Framed => 1,
+    };
+    if declared > super::xml::MAX_ATTRIBUTES {
+        return Err(StreamError::Arg(format!(
+            "open: {declared} attributes with the declarations, over the {} a start tag may carry",
+            super::xml::MAX_ATTRIBUTES
+        )));
+    }
+    super::xml::check_written(text.len()).map_err(|m| StreamError::Arg(format!("open: {m}")))?;
     Ok((text, content == NS_COMPONENT))
 }

@@ -61,8 +61,41 @@ pub enum Incoming {
 /// `ffi::xml` (`tacky_xml_parse`), and the element view's conversions both
 /// ways (`crate::view`).
 ///
-/// Bytes one top-level entity may span on the wire.
+/// Bytes one top-level entity may span on the wire. The writer holds
+/// itself to the same bound ([`check_written`]): nothing this crate writes
+/// is longer than what it reads.
 pub const MAX_STANZA_BYTES: usize = 1_048_576;
+/// The longest token (an element or attribute name, an attribute value, a
+/// run of text) the parser buffers: [`MAX_STANZA_BYTES`], so that any
+/// attribute a stanza inside the stanza bound can carry is read, and a
+/// stanza with a longer one is refused by the stanza bound, never by the
+/// token's. rxml's default is 8 KiB, which ended the stream on any stanza
+/// with a longer attribute value (an `id`, a XEP-0231 `cid`, a payload's
+/// base64 in an attribute), and since a stanza that was not acked comes
+/// back (XEP-0198 resumption, offline storage, MAM and MUC history), one
+/// such message from anyone was a reconnect loop.
+///
+/// The cost, from rxml 0.14's lexer: the scratchpad is reserved at this
+/// size up front (`reserve_exact(max_token_length)` at the first token a
+/// parser reads), and once more for each entity or character reference,
+/// which swaps in a second buffer and frees it after. A reservation is
+/// address space, not memory: the pages a token never reaches are never
+/// touched, and the bytes that are touched are the token's own, which
+/// the stanza bound already charges (the bytes rxml takes in while it
+/// waits for more are counted as the stanza's). So the resident cost of a
+/// parser is what it reads, as with 8 KiB, and what the larger bound
+/// adds is one allocation of a mebibyte per parser and per reference,
+/// which the allocator serves from mapped address space (glibc's mmap
+/// threshold, dlmalloc in the browser) at a cost that does not depend on
+/// the size. `Framed` makes a parser per frame (RFC 7395: each frame is a
+/// document), so each WebSocket frame pays that one allocation; the
+/// parser cannot be reused across documents (rxml has no reset), and a
+/// smaller bound for frames would refuse over WebSocket what TCP reads.
+/// Measured on 2026-10-07 (release, glibc): a small stanza as a frame of
+/// its own parses in the same time at 8 KiB, 64 KiB and 1 MiB (under a
+/// microsecond each, 100,000 of them), and so does text or an attribute
+/// value full of entity references.
+pub const MAX_TOKEN_BYTES: usize = MAX_STANZA_BYTES;
 /// Nesting depth, the root counting as 1. An `Element` is dropped and
 /// serialised recursively, so this is also what keeps a hostile document off
 /// the stack: an overflow there is an abort, not a panic.
@@ -73,6 +106,31 @@ pub const MAX_ELEMENTS: usize = 65_536;
 /// XEP comes near it; without it the byte cap alone admits some 80,000
 /// attributes in one tag, which minidom then stores and every consumer walks.
 pub const MAX_ATTRIBUTES: usize = 256;
+
+/// A parser with the token bound of [`MAX_TOKEN_BYTES`], for every
+/// document this module reads: the stream's, each WebSocket frame, and
+/// [`parse_element`]'s (`tacky_xml_parse`, the browser build's frames).
+fn new_parser() -> RawParser {
+    <RawParser as rxml::WithOptions>::with_options(rxml::Options {
+        max_token_length: MAX_TOKEN_BYTES,
+        ..rxml::Options::default()
+    })
+}
+
+/// Whether `len` bytes of serialised XML are something the reader takes:
+/// the writer's side of [`MAX_STANZA_BYTES`]. The stream's `send` (native
+/// and browser) and `tacky_xml_write` refuse an element over it, so this
+/// crate never writes a stanza it would refuse to read. The other bounds
+/// are checked on the way in from the view (`crate::view`): the depth, the
+/// element count, and the attributes of one start tag counting the
+/// declarations the writer adds; a token cannot be longer than the
+/// stanza it is in.
+pub fn check_written(len: usize) -> Result<(), String> {
+    if len > MAX_STANZA_BYTES {
+        return Err(format!("the element is {len} bytes written, over the {MAX_STANZA_BYTES} a stanza may be"));
+    }
+    Ok(())
+}
 
 /// Parses a stream incrementally.
 pub struct Reader {
@@ -132,7 +190,7 @@ impl Reader {
     /// A reader for the given framing.
     pub fn new(framing: Framing) -> Self {
         Self {
-            parser: RawParser::new(),
+            parser: new_parser(),
             builder: TreeBuilder::new(),
             pending: Vec::new(),
             framing,
@@ -191,7 +249,7 @@ impl Reader {
     /// own document and the parser reaches end-of-document after every one.
     /// Without this it would refuse everything after the first frame.
     fn next_document(&mut self) {
-        self.parser = RawParser::new();
+        self.parser = new_parser();
         self.builder = TreeBuilder::new();
         self.head_attrs.clear();
         self.head_prefixed.clear();
@@ -292,6 +350,18 @@ impl Reader {
                         )));
                     }
                     return Ok(None);
+                }
+                // A token past MAX_TOKEN_BYTES has spent at least that many
+                // bytes of the stanza it is in, start tag and all: it is the
+                // stanza bound that refuses it, and says so, so that a long
+                // attribute is never a different failure from a long
+                // stanza.
+                Err(rxml::error::EndOrError::Error(rxml::Error::RestrictedXml(_)))
+                    if self.stanza_bytes.saturating_add(consumed) > MAX_STANZA_BYTES =>
+                {
+                    return Err(Error::Xml(format!(
+                        "stanza exceeds the {MAX_STANZA_BYTES}-byte parser limit"
+                    )));
                 }
                 Err(rxml::error::EndOrError::Error(e)) => return Err(Error::Xml(e.to_string())),
             };

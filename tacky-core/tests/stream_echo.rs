@@ -342,6 +342,58 @@ fn views_the_writer_refuses_are_refused_with_nothing_written() {
     echoed(&c, "fine");
 }
 
+/// B1 of the alpha7 audit, end to end: a stanza whose attribute is far
+/// past rxml's default token bound (8 KiB) goes out and comes back whole,
+/// over TCP and over a WebSocket, and the stream goes on after it.
+#[test]
+fn a_512_kib_attribute_goes_out_and_comes_back_in_both_framings() {
+    for mode in [Mode::Plain, Mode::Wss] {
+        let tls = if mode == Mode::Plain { TLS_NONE } else { TLS_REQUIRED };
+        let (_r, c, _) = echo(mode, tls);
+        c.open_and_read();
+        let value = "A".repeat(512 * 1024);
+        c.send_ok(&message("long", "x").attr("data", &value));
+        let back = c.expect_element();
+        assert_eq!(attr(&back, "data").map(str::len), Some(value.len()), "{mode:?}");
+        echoed(&c, "after");
+    }
+}
+
+/// The writer's bounds are the reader's: an element longer written than
+/// the stanza bound, or one whose start tag would carry more than 256
+/// attributes with its declarations, is refused with nothing written, and
+/// so is a header past either.
+#[test]
+fn what_the_reader_would_refuse_is_never_written() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    let before = c.stats().bytes_out;
+    let big = OwnedNode::new("message", "jabber:client").attr("data", &"A".repeat(1 << 20));
+    assert_eq!(c.send(&big).0, E_ARG);
+    assert!(last_error().contains("bytes written, over the 1048576"), "{}", last_error());
+    let mut many = OwnedNode::new("message", "jabber:client");
+    for i in 0..256 {
+        many = many.attr(&format!("a{i}"), "v");
+    }
+    assert_eq!(c.send(&many).0, E_ARG);
+    assert!(last_error().contains("over the 256"), "{}", last_error());
+    let mut header = OwnedNode::new("stream", STREAMS);
+    for i in 0..255 {
+        header = header.attr(&format!("a{i}"), "v");
+    }
+    let v = header.view();
+    // SAFETY: a live handle, a readable view.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_open(c.s, v.root()) }, E_ARG);
+    assert!(last_error().contains("over the 256"), "{}", last_error());
+    let long = OwnedNode::new("stream", STREAMS).attr("to", &"a".repeat(1 << 20));
+    let v = long.view();
+    // SAFETY: as above.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_open(c.s, v.root()) }, E_ARG);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(c.stats().bytes_out, before);
+    echoed(&c, "fine");
+}
+
 #[test]
 fn stats_count_both_ways_and_the_last_read() {
     let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
