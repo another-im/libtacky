@@ -46,11 +46,11 @@ proc backuptest_populate {t data} {
     try {
         set acc [$s account_id foo@example.com]
         $s commit [list \
-            [::tacky::storage::op_module_put_text $acc setting x hello] \
-            [::tacky::storage::op_module_put_text $acc omemo ratchet me] \
-            [::tacky::storage::op_module_put_text $acc omemo own {device 1}] \
-            [::tacky::storage::op_module_put_text $acc omemo session/legacy/x@y/1 sess] \
-            [::tacky::storage::op_module_put_text $acc omemo device/x@y/1 trust]]
+            [::tacky::core::storage::op_module_put_text $acc setting x hello] \
+            [::tacky::core::storage::op_module_put_text $acc omemo ratchet me] \
+            [::tacky::core::storage::op_module_put_text $acc omemo own {device 1}] \
+            [::tacky::core::storage::op_module_put_text $acc omemo session/legacy/x@y/1 sess] \
+            [::tacky::core::storage::op_module_put_text $acc omemo device/x@y/1 trust]]
     } finally {
         $s destroy
     }

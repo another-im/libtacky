@@ -3,7 +3,7 @@
 # and the event routing and callback tokens a caller's -command and listen
 # go through. The test suites and the
 # reference Tk client (examples/tacky-tk) use it; a real host speaks the JSON
-# contract (tacky/wire) instead.
+# contract (tacky/core/wire.tcl) instead.
 #
 #   tacky_base   Pub/sub event bus + callback token plumbing. A subclass
 #                provides _send and a constructor.

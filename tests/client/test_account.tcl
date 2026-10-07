@@ -215,7 +215,7 @@ tacky_test account-resource-replaces-old-kind {a stored tacky.<hex> resource is 
         # left in the row.
         set acct [set [tacky info vars account]]
         [$acct cget -store] commit [list \
-            [::tacky::storage::op_account_settings [$acct Id user@example.com] -resource tacky.0badf00d]]
+            [::tacky::core::storage::op_account_settings [$acct Id user@example.com] -resource tacky.0badf00d]]
         wait_call tacky account resource -acc user@example.com
     } -result {Example (Qt)}
 

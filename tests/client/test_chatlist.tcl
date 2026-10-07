@@ -21,7 +21,7 @@ proc roster_insert {jid args} {
 
 # Helper: drop a roster item behind the module's back, as a stale row would be
 proc roster_delete {jid} {
-    [c store] commit [list [::tacky::storage::op_roster_remove [c account_id] $jid]]
+    [c store] commit [list [::tacky::core::storage::op_roster_remove [c account_id] $jid]]
 }
 
 # Helper: insert a bookmark
@@ -649,34 +649,34 @@ test chatlist-draft-or-mute-keeps-closed {a draft or a mute from another device 
     } -result {alice@example.com 1}
 
 test chatlist-json-closed-typed {closed goes over the wire as a boolean} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+        ::tacky::core::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b closed 1]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","closed":true}}}
 
 test chatlist-json-pinned-typed {pinned goes over the wire as a number} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+        ::tacky::core::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 pinned 2]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"pinned":2}}}
 
 # --- On the JSON wire, the tail is a typed message, nested --------------------
 
 test chatlist-json-last-message-typed {a chat entry's last_message is typed as a message, nested} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+        ::tacky::core::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 2 last_activity 1700 \
             last_message [dict create timestamp 1700 is_outgoing 1 retracted 0 \
                 content {type text body hi}]]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":2,"last_activity":1700,"last_message":{"timestamp":1700,"is_outgoing":true,"retracted":false,"content":{"type":"text","body":"hi"}}}}}
 
 test chatlist-json-no-last-message {a chat with no history has no last_message key, not a null} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert chatlist/get [list [dict create jid a@b last_activity 0 unread 0]]
+        ::tacky::core::wire::jsonify convert chatlist/get [list [dict create jid a@b last_activity 0 unread 0]]
     } -result {[{"jid":"a@b","last_activity":0,"unread":0}]}
 
 # --- callable: the peer advertised the audio call the calls module places ---
@@ -848,9 +848,9 @@ test chatlist-callable-item-path {the event path carries the same callable as ge
     } -result {1}
 
 test chatlist-json-callable-typed {callable goes over the wire as a boolean} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+        ::tacky::core::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 callable 1]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"callable":true}}}
 
@@ -883,9 +883,9 @@ test chatlist-item-path-carries-kind {the event path carries kind like get} \
     } -result {muc 1}
 
 test chatlist-json-kind-and-encrypted-typed {kind is a string and encrypted_possible a boolean on the wire} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+        ::tacky::core::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 kind muc encrypted_possible 0]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"kind":"muc","encrypted_possible":false}}}
 
@@ -1021,9 +1021,9 @@ test chatlist-notify-follows-the-mute {a mute change re-emits the row with notif
     } -result {all mentions}
 
 test chatlist-json-presence-notify-strings {presence and notify go over the wire as strings} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
+        ::tacky::core::wire::jsonify convert chatlist/<Item> [dict create jid a@b item [dict create \
             jid a@b unread 0 last_activity 0 presence away notify all]]
     } -result {{"jid":"a@b","item":{"jid":"a@b","unread":0,"last_activity":0,"presence":"away","notify":"all"}}}
 

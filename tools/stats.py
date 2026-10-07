@@ -27,7 +27,7 @@ sources, lockfiles, and prose and data
 (Markdown, text, JSON, YAML, images). A line is blank, comment or code;
 a file under a tests/ directory is test code, and so is a Rust
 `#[cfg(test)]` module inside a source file. Generated files (the C ABI
-header cbindgen writes, tacky::wire's method table) are not counted. The
+header cbindgen writes, tacky::core::wire's method table) are not counted. The
 counting is this file's own, not cloc's: the build images carry no cloc, and
 a count must not depend on which machine made it.
 
@@ -70,7 +70,7 @@ SKIP = re.compile(
 
 GENERATED = {
     'tacky-core/include/tacky_ffi.h',
-    'tacky/wire/methods.tcl',
+    'tacky/core/methods.tcl',
 }
 
 TESTS = re.compile(r'(^|/)tests?/')
@@ -239,28 +239,26 @@ def file_counts(root):
 COMPONENTS = [
     # (component, {language: what it is}, path prefixes), listed alphabetically.
     ('core', {
-        'Tcl': "`tacky/wire`: the wire, a host's calls dispatched through the schema's allow-list, replies, events",
+        'Tcl': "`tacky/core`: `tacky::core::wire`, the wire, a host's calls dispatched through the schema's "
+               'allow-list, replies, events; `tacky::core::storage`, the store, `taco_store` over the '
+               '`sqlite3` package, keyed with the key the keyring wraps; `tacky::core::keyring`, the typed '
+               'layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out',
         'C': '`ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML '
-             'fragments crossing as node dicts, and `json` over serde_json; `ext/common.h`, shared by the bindings',
+             'fragments crossing as node dicts, `json` over serde_json, and the keyring\'s native calls '
+             'and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the '
+             'SQLCipher provider on tacky-crypto (the `sqlite3` package itself is the SQLCipher '
+             'amalgamation, built and not counted)',
         'Rust': '`tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket '
                 'over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, '
-                'which also carries tacky-keyring\'s',
-    }, ('tacky/wire/', 'ext/core/', 'ext/', 'tacky-core/')),
+                'which also carries the keyring\'s; `tacky-keyring`: the key vault: Argon2id, '
+                'XChaCha20-Poly1305',
+    }, ('tacky/core/', 'ext/core/', 'ext/', 'tacky-core/', 'tacky-keyring/', 'tacky-crypto/sqlcipher/')),
     ('crypto', {
         'Rust': '`tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over '
                 'the RustCrypto crates, with a C ABI',
         'C': '`ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, '
              'digests, HMAC, PBKDF2',
     }, ('tacky-crypto/', 'ext/crypto/')),
-    ('https', {
-        'Tcl': "`tacky/https`: `tacky::https` get, post and put, HTTP/1.1 over libtacky's TLS channel",
-    }, ('tacky/https/',)),
-    ('keyring', {
-        'Tcl': '`tacky/keyring`: `tacky::keyring`, the typed layer over the native binding: the `.keys` '
-               'file, its slots and autolock, with dicts in and out',
-        'C': '`ext/keyring`: `tacky::keyring::native`, one stateless call into the vault, and the profile lock',
-        'Rust': '`tacky-keyring`: the key vault: Argon2id, XChaCha20-Poly1305',
-    }, ('tacky/keyring/', 'ext/keyring/', 'tacky-keyring/')),
     ('media', {
         'Tcl': '`tacky/media`: the `tacky::media` contract calls run on, and its backends: the native '
                'adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
@@ -271,16 +269,15 @@ COMPONENTS = [
         'C++': '`tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame '
                'stream writer',
     }, ('tacky/media/', 'ext/media/', 'tacky-media/')),
+    ('net', {
+        'Tcl': "`tacky/net`: `tacky::net`, the protocols over the core's sockets; so far `https` (get, post "
+               "and put), HTTP/1.1 over libtacky's TLS channel",
+    }, ('tacky/net/',)),
     ('omemo', {
         'C': "`ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's",
         'Rust': '`tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and '
                 'payload cipher of OMEMO 0.3, with a C ABI',
     }, ('ext/omemo/', 'tacky-omemo/')),
-    ('storage', {
-        'Tcl': '`tacky/storage`: the store, `tacky_store` over the `sqlite3` package',
-        'C': '`tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto; the `sqlite3` package '
-             'itself is the SQLCipher amalgamation, built and not counted (`ext/sqlite3` holds its tests)',
-    }, ('tacky/storage/', 'ext/sqlite3/', 'tacky-crypto/sqlcipher/')),
     ('xmpp', {
         'Tcl': '`tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch` and data forms; `session`, the '
                'XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
@@ -306,11 +303,11 @@ REST = ('everything else', 'C, Tcl, Python, sh, make, CMake',
 # client against a real server; an extension's Tcl suites test its C.
 TEST_RULES = [
     (r'^tests/client/test_wire', 'core', None),
-    (r'^tests/(client|tcl)/test_storage_package', 'storage', None),
-    (r'^tests/client/test_https', 'https', None),
+    (r'^tests/(client|tcl)/test_storage_package', 'core', None),
+    (r'^tests/client/test_keyring_layer', 'core', None),
+    (r'^tests/tcl/test_profile_lock\.tcl$', 'core', 'C'),
+    (r'^tests/client/test_https', 'net', None),
     (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', 'media', None),
-    (r'^tests/client/test_keyring_layer', 'keyring', None),
-    (r'^tests/tcl/test_profile_lock\.tcl$', 'keyring', 'C'),
     (r'^tests/c/fault_shim\.c$', 'core', 'C'),
     (r'^tests/(client|integration|tcl)/', 'xmpp', None),
     (r'^ext/[^/]+/tests/', None, 'C'),

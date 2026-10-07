@@ -664,7 +664,7 @@ tacky_test log-read-over-the-wire {a host reads back a line it wrote} \
     } -match glob -result {1 */jlog-wire/wire.log}
 
 test log-read-json-shape {log read's reply goes over the wire typed} \
-    -setup {package require tacky::wire} \
+    -setup {package require tacky::core::wire} \
     -body {
-        ::tacky::wire::jsonify convert log/read [dict create text "a\nb" truncated 1 path /x/tacky.log]
+        ::tacky::core::wire::jsonify convert log/read [dict create text "a\nb" truncated 1 path /x/tacky.log]
     } -result {{"text":"a\nb","truncated":true,"path":"/x/tacky.log"}}

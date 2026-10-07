@@ -1,4 +1,4 @@
-# Tests the tacky::storage layer against a real store -- no mocks, because the point
+# Tests the tacky::core::storage layer against a real store -- no mocks, because the point
 # of this layer is the SQL, the binding of bytes and integers into STRICT
 # tables and the exact Tcl shapes it hands back, and a mock would agree with
 # it by construction. Run from anywhere:
@@ -11,7 +11,7 @@ if {[info exists env(TACKY_EXT_DIR)] && $env(TACKY_EXT_DIR) ne ""} {
     lappend auto_path {*}[glob -nocomplain -type d [file join $env(TACKY_EXT_DIR) *]]
 }
 lappend auto_path [file join $root tacky] {*}[glob -nocomplain -type d [file join $root _build/ext *]]
-package require tacky::storage
+package require tacky::core::storage
 set fails 0
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
@@ -57,7 +57,7 @@ check "account_find on a stranger is empty" {[S account_find nobody@example.com]
 check "account_find finds" {[S account_find alice@example.com] == 1}
 check "account_get on a stranger is empty" {[S account_get 99] eq ""}
 
-check "submit returns nothing" {[S commit [list [::tacky::storage::op_account_settings $a -resource laptop -enabled 1 -password hunter2]]] eq ""}
+check "submit returns nothing" {[S commit [list [::tacky::core::storage::op_account_settings $a -resource laptop -enabled 1 -password hunter2]]] eq ""}
 set acc [S account_get $a]
 check "settings round-trip" {[dict get $acc resource] eq "laptop" && [dict get $acc password] eq "hunter2"}
 check "enabled decodes as a boolean" {[dict get $acc enabled] == 1}
@@ -67,15 +67,15 @@ check "the account dict has exactly the keys it had, in order" \
 check "unset columns read as empty" {[dict get $acc websocket_url] eq "" && [dict get $acc port] eq "" && [dict get $acc fast_token] eq ""}
 
 # The trap this guards: toggling enabled must not wipe the password.
-S commit [list [::tacky::storage::op_account_settings $a -enabled 0]]
+S commit [list [::tacky::core::storage::op_account_settings $a -enabled 0]]
 set acc [S account_get $a]
 check "partial update keeps password" {[dict get $acc password] eq "hunter2"}
 check "partial update applied enabled" {[dict get $acc enabled] == 0}
-S commit [list [::tacky::storage::op_account_settings $a -password ""]]
+S commit [list [::tacky::core::storage::op_account_settings $a -password ""]]
 check "empty string clears password" {[dict get [S account_get $a] password] eq ""}
 check "and it is NULL in the file, not ''" {[$db onecolumn {SELECT password IS NULL FROM accounts WHERE id = $a}] == 1}
 
-S commit [list [::tacky::storage::op_account_settings $a -websocket_url wss://example.com/ws \
+S commit [list [::tacky::core::storage::op_account_settings $a -websocket_url wss://example.com/ws \
     -host xmpp.example.com -port 5223 -tls direct \
     -user_agent_id 0f3c2a4e-7b1d-4c6e-9a2f-1b2c3d4e5f60 -fast_token tok \
     -fast_token_mechanism HT-SHA-256-NONE -fast_token_expiry 2027-01-01T00:00:00Z]]
@@ -86,27 +86,27 @@ check "the endpoint and device columns round-trip" \
      && [dict get $acc user_agent_id] eq "0f3c2a4e-7b1d-4c6e-9a2f-1b2c3d4e5f60" && [dict get $acc fast_token] eq "tok"
      && [dict get $acc fast_token_mechanism] eq "HT-SHA-256-NONE" && [dict get $acc fast_token_expiry] eq "2027-01-01T00:00:00Z"}
 check "port is stored as an integer" {[$db onecolumn {SELECT typeof(port) FROM accounts WHERE id = $a}] eq "integer"}
-S commit [list [::tacky::storage::op_account_settings $a -fast_token_count 7]]
+S commit [list [::tacky::core::storage::op_account_settings $a -fast_token_count 7]]
 check "the token's count round-trips as an integer" \
     {[dict get [S account_get $a] fast_token_count] == 7
      && [$db onecolumn {SELECT typeof(fast_token_count) FROM accounts WHERE id = $a}] eq "integer"}
 check "a negative count is refused by the schema" \
-    {[catch {S commit [list [::tacky::storage::op_account_settings $a -fast_token_count -1]]}] == 1}
-S commit [list [::tacky::storage::op_account_settings $a -fast_token_count ""]]
+    {[catch {S commit [list [::tacky::core::storage::op_account_settings $a -fast_token_count -1]]}] == 1}
+S commit [list [::tacky::core::storage::op_account_settings $a -fast_token_count ""]]
 check "an empty count clears it" {[dict get [S account_get $a] fast_token_count] eq ""}
-S commit [list [::tacky::storage::op_account_settings $a -port "" -fast_token "" -fast_token_mechanism "" -fast_token_expiry ""]]
+S commit [list [::tacky::core::storage::op_account_settings $a -port "" -fast_token "" -fast_token_mechanism "" -fast_token_expiry ""]]
 set acc [S account_get $a]
 check "empty port and token clear them, the rest stays" \
     {[dict get $acc port] eq "" && [dict get $acc fast_token] eq "" && [dict get $acc host] eq "xmpp.example.com"}
 check "an out-of-range port is refused by the schema" \
-    {[catch {S commit [list [::tacky::storage::op_account_settings $a -port 70000]]}] == 1}
+    {[catch {S commit [list [::tacky::core::storage::op_account_settings $a -port 70000]]}] == 1}
 check "a bad tls value is refused by the schema" \
-    {[catch {S commit [list [::tacky::storage::op_account_settings $a -tls tcp]]}] == 1}
+    {[catch {S commit [list [::tacky::core::storage::op_account_settings $a -tls tcp]]}] == 1}
 check "a settings op on a missing account is NOT_FOUND" \
-    {[failname {S commit [list [::tacky::storage::op_account_settings 99 -enabled 1]]}] eq "NOT_FOUND"}
+    {[failname {S commit [list [::tacky::core::storage::op_account_settings 99 -enabled 1]]}] eq "NOT_FOUND"}
 check "a settings op with no fields still checks the account" \
-    {[failname {S commit [list [::tacky::storage::op_account_settings 99]]}] eq "NOT_FOUND"
-     && [catch {S commit [list [::tacky::storage::op_account_settings $a]]}] == 0}
+    {[failname {S commit [list [::tacky::core::storage::op_account_settings 99]]}] eq "NOT_FOUND"
+     && [catch {S commit [list [::tacky::core::storage::op_account_settings $a]]}] == 0}
 
 set b [S account_id bob@example.com]
 check "account_list has both, in order" {[llength [S account_list]] == 2 && [dict get [lindex [S account_list] 1] jid] eq "bob@example.com"}
@@ -114,53 +114,53 @@ check "account_list rows equal account_get rows" {[lindex [S account_list] 0] eq
 
 # ---- app state: arbitrary preferences, text and binary ------------------------
 
-S commit [list [::tacky::storage::op_app_put tacky_setting theme dark] \
-               [::tacky::storage::op_app_put tacky_setting lang en]]
+S commit [list [::tacky::core::storage::op_app_put tacky_setting theme dark] \
+               [::tacky::core::storage::op_app_put tacky_setting lang en]]
 check "app_get returns the value" {[S app_get tacky_setting theme] eq "dark"}
 check "app_get_bytes is the same" {[S app_get_bytes tacky_setting theme] eq "dark"}
 check "app_keys lists in order" {[S app_keys tacky_setting] eq {lang theme}}
 check "app_keys filters by literal prefix" {[S app_keys tacky_setting th] eq {theme} && [S app_keys tacky_setting %] eq {}}
 check "missing app key is empty" {[S app_get tacky_setting nope] eq ""}
-S commit [list [::tacky::storage::op_app_delete tacky_setting lang]]
+S commit [list [::tacky::core::storage::op_app_delete tacky_setting lang]]
 check "delete removes the key" {[S app_keys tacky_setting] eq {theme}}
-S commit [list [::tacky::storage::op_app_put tacky_setting theme light]]
+S commit [list [::tacky::core::storage::op_app_put tacky_setting theme light]]
 check "put replaces" {[S app_get tacky_setting theme] eq "light"}
 check "app values are BLOBs in the file" {[$db onecolumn {SELECT typeof(value) FROM app_state WHERE key = 'theme'}] eq "blob"}
 
 # ---- module state: binary must survive; this is the byte path OMEMO depends on
 
 set blob [binary format c* {0 1 2 255 254 128 10 13 39 34 0}]
-S commit [list [::tacky::storage::op_module_put $a omemo session/x@y/1 $blob]]
+S commit [list [::tacky::core::storage::op_module_put $a omemo session/x@y/1 $blob]]
 check "module bytes round-trip exactly" {[S module_get $a omemo session/x@y/1] eq $blob}
 check "and are a BLOB in the file" {[$db onecolumn {SELECT typeof(value) FROM module_state WHERE key = 'session/x@y/1'}] eq "blob"}
 # A byte array that has grown a string representation (here: it was
 # compared) is still bound as a BLOB, not as text.
 set shown $blob; string length $shown
-S commit [list [::tacky::storage::op_module_put $a omemo session/x@y/shown $shown]]
+S commit [list [::tacky::core::storage::op_module_put $a omemo session/x@y/shown $shown]]
 check "a byte array with a string rep is still stored as a BLOB" \
     {[$db onecolumn {SELECT typeof(value) FROM module_state WHERE key = 'session/x@y/shown'}] eq "blob"
      && [S module_get $a omemo session/x@y/shown] eq $blob}
-S commit [list [::tacky::storage::op_module_put $a omemo session/x@y/2 ab] \
-               [::tacky::storage::op_module_put $a omemo prekey/7 cd] \
-               [::tacky::storage::op_module_put $a omemo session/x_y/3 under]]
+S commit [list [::tacky::core::storage::op_module_put $a omemo session/x@y/2 ab] \
+               [::tacky::core::storage::op_module_put $a omemo prekey/7 cd] \
+               [::tacky::core::storage::op_module_put $a omemo session/x_y/3 under]]
 check "module_prefix filters and orders" {[dict keys [S module_prefix $a omemo session/x@y/]] eq {session/x@y/1 session/x@y/2 session/x@y/shown}}
 check "module_prefix treats _ literally" {[dict keys [S module_prefix $a omemo session/x_]] eq {session/x_y/3}}
 check "module_prefix with no prefix lists all, values as bytes" \
     {[llength [S module_prefix $a omemo]] == 10 && [dict get [S module_prefix $a omemo] session/x@y/1] eq $blob}
 check "module state is per-account" {[S module_get $b omemo session/x@y/1] eq ""}
-S commit [list [::tacky::storage::op_module_put_text $a attachment_key h1 "iv käy"]]
+S commit [list [::tacky::core::storage::op_module_put_text $a attachment_key h1 "iv käy"]]
 check "text module state round-trips through utf-8" {[S module_get_text $a attachment_key h1] eq "iv käy"}
 check "missing text is empty" {[S module_get_text $a attachment_key nope] eq ""}
-S commit [list [::tacky::storage::op_module_delete $a omemo prekey/7]]
+S commit [list [::tacky::core::storage::op_module_delete $a omemo prekey/7]]
 check "module delete removes the key" {[S module_get $a omemo prekey/7] eq ""}
 
 # ---- roster ----------------------------------------------------------------------
 
 check "roster_version is empty before a push" {[S roster_version $a] eq ""}
-S commit [list [::tacky::storage::op_roster_put $a romeo@example.com -name Romeo -subscription both \
+S commit [list [::tacky::core::storage::op_roster_put $a romeo@example.com -name Romeo -subscription both \
                     -ask subscribe -groups {Friends Family} -approved 1] \
-               [::tacky::storage::op_roster_put $a tybalt@example.com] \
-               [::tacky::storage::op_roster_version $a ver-17]]
+               [::tacky::core::storage::op_roster_put $a tybalt@example.com] \
+               [::tacky::core::storage::op_roster_version $a ver-17]]
 set romeo [S roster_item $a romeo@example.com]
 check "a roster item round-trips with its exact shape" \
     {$romeo eq {jid romeo@example.com name Romeo subscription both ask subscribe groups {Friends Family} approved 1}}
@@ -169,63 +169,63 @@ check "a bare roster item takes the defaults" \
 check "roster_items lists in JID order" {[lmap r [S roster_items $a] {dict get $r jid}] eq {romeo@example.com tybalt@example.com}}
 check "roster_item on a stranger is empty" {[S roster_item $a nobody@example.com] eq ""}
 check "roster_version round-trips" {[S roster_version $a] eq "ver-17"}
-S commit [list [::tacky::storage::op_roster_put $a romeo@example.com -subscription to -groups {Friends}]]
+S commit [list [::tacky::core::storage::op_roster_put $a romeo@example.com -subscription to -groups {Friends}]]
 check "roster put replaces the whole item" \
     {[S roster_item $a romeo@example.com] eq {jid romeo@example.com name {} subscription to ask {} groups Friends approved 0}}
-S commit [list [::tacky::storage::op_roster_remove $a tybalt@example.com]]
+S commit [list [::tacky::core::storage::op_roster_remove $a tybalt@example.com]]
 check "roster remove" {[llength [S roster_items $a]] == 1}
-S commit [list [::tacky::storage::op_roster_version $a ""]]
+S commit [list [::tacky::core::storage::op_roster_version $a ""]]
 check "an empty roster version clears it" {[S roster_version $a] eq ""}
-S commit [list [::tacky::storage::op_roster_clear $a]]
+S commit [list [::tacky::core::storage::op_roster_clear $a]]
 check "roster clear" {[S roster_items $a] eq {}}
 
 # ---- PEP items --------------------------------------------------------------------
 
-S commit [list [::tacky::storage::op_pep_put $a bob@example.com urn:node item2 $blob 1700000000001] \
-               [::tacky::storage::op_pep_put $a bob@example.com urn:node item1 "<metadata/>"]]
+S commit [list [::tacky::core::storage::op_pep_put $a bob@example.com urn:node item2 $blob 1700000000001] \
+               [::tacky::core::storage::op_pep_put $a bob@example.com urn:node item1 "<metadata/>"]]
 check "pep_items lists in id order with the payload bytes" \
     {[S pep_items $a bob@example.com urn:node] eq [list item1 "<metadata/>" item2 $blob]}
 check "pep_item is the bytes" {[S pep_item $a bob@example.com urn:node item2] eq $blob}
 check "pep_item_text decodes" {[S pep_item_text $a bob@example.com urn:node item1] eq "<metadata/>"}
 check "a missing item is empty" {[S pep_item $a bob@example.com urn:node nope] eq "" && [S pep_item_text $a bob@example.com urn:node nope] eq ""}
 check "at is stored as an integer" {[$db onecolumn {SELECT typeof(at) FROM pep_items WHERE item_id = 'item2'}] eq "integer"}
-S commit [list [::tacky::storage::op_pep_put $a bob@example.com urn:node item1 replaced 5]]
+S commit [list [::tacky::core::storage::op_pep_put $a bob@example.com urn:node item1 replaced 5]]
 check "pep put replaces payload and at" \
     {[S pep_item_text $a bob@example.com urn:node item1] eq "replaced"
      && [$db onecolumn {SELECT at FROM pep_items WHERE item_id = 'item1'}] == 5}
-S commit [list [::tacky::storage::op_pep_remove $a bob@example.com urn:node item1]]
+S commit [list [::tacky::core::storage::op_pep_remove $a bob@example.com urn:node item1]]
 check "pep remove" {[dict keys [S pep_items $a bob@example.com urn:node]] eq {item2}}
-S commit [list [::tacky::storage::op_pep_put $a bob@example.com urn:other x y]]
-S commit [list [::tacky::storage::op_pep_clear $a bob@example.com urn:node]]
+S commit [list [::tacky::core::storage::op_pep_put $a bob@example.com urn:other x y]]
+S commit [list [::tacky::core::storage::op_pep_clear $a bob@example.com urn:node]]
 check "pep clear empties one node only" \
     {[S pep_items $a bob@example.com urn:node] eq {} && [S pep_items $a bob@example.com urn:other] eq {x y}}
 
 # ---- groups are atomic ----------------------------------------------------------
 
-S commit [list [::tacky::storage::op_app_put atomic k v]]
-check "an unknown op is ARG" {[failname {S submit [list [::tacky::storage::op_app_put atomic k2 v2] {op no_such_op}]}] eq "ARG"}
+S commit [list [::tacky::core::storage::op_app_put atomic k v]]
+check "an unknown op is ARG" {[failname {S submit [list [::tacky::core::storage::op_app_put atomic k2 v2] {op no_such_op}]}] eq "ARG"}
 check "and the op before it did not land" {[S app_get atomic k2] eq ""}
 check "a NOT_FOUND in a group rolls the whole group back" \
-    {[failname {S submit [list [::tacky::storage::op_app_put atomic k3 v3] [::tacky::storage::op_account_remove 99]]}] eq "NOT_FOUND"
+    {[failname {S submit [list [::tacky::core::storage::op_app_put atomic k3 v3] [::tacky::core::storage::op_account_remove 99]]}] eq "NOT_FOUND"
      && [S app_get atomic k3] eq ""}
 check "a constraint failure is BACKEND with the sqlite message" \
-    {[catch {S submit [list [::tacky::storage::op_module_put 99 m k v]]} msg opts] == 1
+    {[catch {S submit [list [::tacky::core::storage::op_module_put 99 m k v]]} msg opts] == 1
      && [lindex [dict get $opts -errorcode] 3] eq "BACKEND" && [string match "*FOREIGN KEY*" $msg]}
 check "an empty submit is fine" {[S submit {}] eq ""}
 check "submit nests inside a caller's transaction" \
-    {[catch {$db transaction { S submit [list [::tacky::storage::op_app_put atomic k4 v4]] }}] == 0 && [S app_get atomic k4] eq "v4"}
+    {[catch {$db transaction { S submit [list [::tacky::core::storage::op_app_put atomic k4 v4]] }}] == 0 && [S app_get atomic k4] eq "v4"}
 
 # ---- removing an account cascades ---------------------------------------------------
 
-S commit [list [::tacky::storage::op_roster_put $b nurse@x] [::tacky::storage::op_pep_put $b p n i x] \
-               [::tacky::storage::op_module_put $b m k v] \
-               [::tacky::storage::op_roster_version $b v1]]
+S commit [list [::tacky::core::storage::op_roster_put $b nurse@x] [::tacky::core::storage::op_pep_put $b p n i x] \
+               [::tacky::core::storage::op_module_put $b m k v] \
+               [::tacky::core::storage::op_roster_version $b v1]]
 $db eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($b, 'x@y', 1, 'hi')}
 # A store from before OTR's removal still has its rows in the two tables kept.
 $db eval {INSERT INTO otr_key (account_id, dsa_private, created_ts) VALUES ($b, X'6b', 1)}
 $db eval {INSERT INTO otr_fingerprint (account_id, peer_bare, fingerprint, trust, first_seen_ts, last_seen_ts)
           VALUES ($b, 'peer@x', 'CCCC', 'untrusted', 1, 1)}
-S commit [list [::tacky::storage::op_account_remove $b]]
+S commit [list [::tacky::core::storage::op_account_remove $b]]
 check "the account is gone" {[S account_find bob@example.com] eq "" && [llength [S account_list]] == 1}
 check "and every row of it with it" \
     {[$db onecolumn {SELECT count(*) FROM roster WHERE account_id = $b}] == 0
@@ -236,7 +236,7 @@ check "and every row of it with it" \
      && [$db onecolumn {SELECT count(*) FROM otr_fingerprint WHERE account_id = $b}] == 0
      && [$db onecolumn {SELECT count(*) FROM chat_message WHERE account_id = $b}] == 0}
 check "the other account's rows stay" {[llength [S module_prefix $a omemo]] > 0}
-check "removing it again is NOT_FOUND" {[failname {S commit [list [::tacky::storage::op_account_remove $b]]}] eq "NOT_FOUND"}
+check "removing it again is NOT_FOUND" {[failname {S commit [list [::tacky::core::storage::op_account_remove $b]]}] eq "NOT_FOUND"}
 
 # ---- export_to -------------------------------------------------------------------
 
@@ -257,7 +257,7 @@ set path [file join $dir a.db]
 tacky_store create F -path $path
 check "a new store file is 0600" {[format %o [expr {[file attributes $path -permissions] & 0o777}]] eq "600"}
 set fa [F account_id alice@example.com]
-F commit [list [::tacky::storage::op_app_put setting theme dark] [::tacky::storage::op_module_put $fa m k $blob]]
+F commit [list [::tacky::core::storage::op_app_put setting theme dark] [::tacky::core::storage::op_module_put $fa m k $blob]]
 F destroy
 tacky_store create F -path $path
 check "rows survive a reopen" {[F app_get setting theme] eq "dark" && [F module_get $fa m k] eq $blob}
@@ -271,7 +271,7 @@ tacky_store create F -path $path
 check "a store without fast_token_count gains it, its rows intact" \
     {[dict get [F account_get $fa] fast_token_count] eq "" && [dict get [F account_get $fa] jid] eq "alice@example.com"
      && [[F db] onecolumn {PRAGMA user_version}] == 2}
-F commit [list [::tacky::storage::op_account_settings $fa -fast_token_count 2]]
+F commit [list [::tacky::core::storage::op_account_settings $fa -fast_token_count 2]]
 check "  and takes a count" {[dict get [F account_get $fa] fast_token_count] == 2}
 F destroy
 # And one made before the XEP-0493 columns gets them the same way.
@@ -280,12 +280,12 @@ mk eval {ALTER TABLE accounts DROP COLUMN oauth_token; ALTER TABLE accounts DROP
          ALTER TABLE accounts DROP COLUMN oauth_client_secret}
 mk close
 tacky_store create F -path $path
-F commit [list [::tacky::storage::op_account_settings $fa -oauth_token at -oauth_client_id cid -oauth_client_secret cs]]
+F commit [list [::tacky::core::storage::op_account_settings $fa -oauth_token at -oauth_client_id cid -oauth_client_secret cs]]
 check "a store without the OAuth columns gains them, and they take a token and a client id" \
     {[dict get [F account_get $fa] oauth_token] eq "at" && [dict get [F account_get $fa] oauth_client_id] eq "cid"
      && [dict get [F account_get $fa] oauth_client_secret] eq "cs"
      && [dict get [F account_get $fa] fast_token_count] == 2}
-F commit [list [::tacky::storage::op_account_settings $fa -oauth_token ""]]
+F commit [list [::tacky::core::storage::op_account_settings $fa -oauth_token ""]]
 check "  and an empty token clears it" {[dict get [F account_get $fa] oauth_token] eq ""}
 F destroy
 check "a keyed transient store is refused" {[catch {tacky_store create T -transient 1 -rawkey [string repeat k 32]}] == 1}
@@ -374,7 +374,7 @@ if {$hasCodec} {
     set other [binary format H* [string repeat deadbeef 8]]
     tacky_store create E -path $enc -rawkey $dek
     set ea [E account_id alice@example.com]
-    E commit [list [::tacky::storage::op_module_put $ea m k $blob] [::tacky::storage::op_app_put s k v]]
+    E commit [list [::tacky::core::storage::op_module_put $ea m k $blob] [::tacky::core::storage::op_app_put s k v]]
     E destroy
     check "an encrypted file is not readable as plain SQLite" \
         {[catch {sqlite3 rd $enc; rd eval {SELECT count(*) FROM sqlite_master}} m] == 1 && [string match "*not a database*" $m]}
@@ -402,7 +402,7 @@ if {$hasCodec} {
     # a passphrase-keyed legacy file
     set pw [file join $dir pw.db]
     tacky_store create W -path $pw -passphrase "right"
-    W commit [list [::tacky::storage::op_app_put setting k v]]
+    W commit [list [::tacky::core::storage::op_app_put setting k v]]
     W destroy
     check "wrong passphrase is refused as WRONG_KEY" {[failname {tacky_store create W2 -path $pw -passphrase "wrong"}] eq "WRONG_KEY"}
     check "an unkeyed open of a passphrase file is WRONG_KEY" {[failname {tacky_store create W2 -path $pw}] eq "WRONG_KEY"}

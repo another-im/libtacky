@@ -10,7 +10,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tacky::wire
+package require tacky::core::wire
 
 set acc user@test.example.com
 set common [tacky_env -mock conn -account $acc]
@@ -69,7 +69,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
     } -result {31 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
-    {with -command and -onerror, as tacky::wire calls a request, the error reaches -onerror and -command never runs} \
+    {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
     {*}$common -body {
         set ::sm_got {}
         foreach {call opts want} $::sm_calls {
@@ -128,10 +128,10 @@ test stubs-send-with-explicit-mention-fields-sends-the-plain-message \
     } -result {{hi Bob} {mention 3 6 xmpp:bob@example.com} 1 {{begin 3 end 6 uri xmpp:bob@example.com}} 0}
 
 test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
-    {a request frame for a reserved method, through tacky::wire's dispatch, is answered with an error frame carrying the reserved error} \
+    {a request frame for a reserved method, through tacky::core::wire's dispatch, is answered with an error frame carrying the reserved error} \
     -setup {
         set ::smFrames {}
-        ::tacky::wire::install_emit {apply {{json} {lappend ::smFrames $json}}}
+        ::tacky::core::wire::install_emit {apply {{json} {lappend ::smFrames $json}}}
         set ::smdir [file join [temporaryDirectory] sm-[pid]]
         file mkdir $::smdir
         tacky_type create ::tacky::backend -media-backend remote -transient 1 \
@@ -142,15 +142,15 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         catch {rename ::tacky {}}
         file delete -force $::smdir
     } -body {
-        ::tacky::wire::dispatch {["polls","send",{"acc":"u@example.com","jid":"a@example.com","question":"q","options":["x","y"],"multiple":false},"t1"]}
-        ::tacky::wire::dispatch {["webxdc","updates",{"acc":"u@example.com","jid":"a@example.com","app_id":"m1"},"t2"]}
-        ::tacky::wire::dispatch {["blocking","report",{"acc":"u@example.com","jid":"s@example.com","reason":"abuse"},"t3"]}
-        ::tacky::wire::dispatch {["otr","smp_start",{"acc":"u@example.com","jid":"a@example.com/phone","secret":"s","question":"q"},"t4"]}
-        ::tacky::wire::dispatch {["otr","state",{"acc":"u@example.com","jid":"a@example.com/phone"},"t5"]}
-        ::tacky::wire::dispatch {["jinglefile","set_transports",{"acc":"u@example.com","transports":["socks5","ibb"]},"t6"]}
-        ::tacky::wire::dispatch {["jinglefile","proxies",{"acc":"u@example.com"},"t7"]}
-        ::tacky::wire::dispatch {["payment","pay",{"acc":"u@example.com","session":"inv1","proof_type":"lightning-preimage","proof":"abc"},"t8"]}
-        ::tacky::wire::dispatch {["payment","invoices",{"acc":"u@example.com"},"t9"]}
+        ::tacky::core::wire::dispatch {["polls","send",{"acc":"u@example.com","jid":"a@example.com","question":"q","options":["x","y"],"multiple":false},"t1"]}
+        ::tacky::core::wire::dispatch {["webxdc","updates",{"acc":"u@example.com","jid":"a@example.com","app_id":"m1"},"t2"]}
+        ::tacky::core::wire::dispatch {["blocking","report",{"acc":"u@example.com","jid":"s@example.com","reason":"abuse"},"t3"]}
+        ::tacky::core::wire::dispatch {["otr","smp_start",{"acc":"u@example.com","jid":"a@example.com/phone","secret":"s","question":"q"},"t4"]}
+        ::tacky::core::wire::dispatch {["otr","state",{"acc":"u@example.com","jid":"a@example.com/phone"},"t5"]}
+        ::tacky::core::wire::dispatch {["jinglefile","set_transports",{"acc":"u@example.com","transports":["socks5","ibb"]},"t6"]}
+        ::tacky::core::wire::dispatch {["jinglefile","proxies",{"acc":"u@example.com"},"t7"]}
+        ::tacky::core::wire::dispatch {["payment","pay",{"acc":"u@example.com","session":"inv1","proof_type":"lightning-preimage","proof":"abc"},"t8"]}
+        ::tacky::core::wire::dispatch {["payment","invoices",{"acc":"u@example.com"},"t9"]}
         update
         lmap f $::smFrames {
             set d [::tacky::core::json::parse $f]

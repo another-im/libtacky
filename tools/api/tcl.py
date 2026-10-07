@@ -3,7 +3,7 @@
 What a frame ["module","method",{args},token?] reaches is decided in three
 places, and this module reads all three the way they route:
 
-  tacky/wire/wire.tcl                `::tacky::wire::dispatch`: every frame becomes
+  tacky/core/wire.tcl                `::tacky::core::wire::dispatch`: every frame becomes
                                    `tacky_call ::tacky::backend <module> <method> -k v ...`
   tacky/xmpp/client/client.tcl       tacky_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
@@ -30,8 +30,8 @@ A `-command [mymethod ...]` the body hands an iq of its own is not an answer:
 the caller's token is never heard of. Everything else is a notify: a token
 sent to it is never answered.
 
-generate(schema) writes tacky/wire/methods.tcl, the method table the
-dispatcher admits: `::tacky::wire::dispatch` refuses a frame whose (module,
+generate(schema) writes tacky/core/methods.tcl, the method table the
+dispatcher admits: `::tacky::core::wire::dispatch` refuses a frame whose (module,
 method) is not in it, so a frame reaches exactly what the schema names: the
 internal verbs (hooks, getters that return instead of answering, verbs that
 take a command prefix such as `transfer request -progress`) and snit's own
@@ -341,8 +341,8 @@ class TclTree:
 
 
 def reply_table(tacky_dir):
-    """tacky::wire's -types and -schemas tables, parsed as Tcl lists."""
-    path = os.path.join(tacky_dir, 'tacky', 'wire', 'wire.tcl')
+    """tacky::core::wire's -types and -schemas tables, parsed as Tcl lists."""
+    path = os.path.join(tacky_dir, 'tacky', 'core', 'wire.tcl')
     src = open(path, encoding='utf-8').read()
     out = {}
     for opt in ('-types', '-schemas', '-argschemas'):
@@ -380,9 +380,9 @@ def tcl_list(text):
     return out
 
 
-# -- tacky/wire/methods.tcl -----------------------------------------------------
+# -- tacky/core/methods.tcl -----------------------------------------------------
 
-OUT = 'tacky/wire/methods.tcl'
+OUT = 'tacky/core/methods.tcl'
 
 WIDTH = 78
 
@@ -436,13 +436,13 @@ def generate(schema):
     w('# change the schema and run `make gen-api` (check-api fails on a stale copy).')
     w('#')
     w('# methods: the (module, method) pairs a frame may name, every method of')
-    w('# the schema that is not `internal`. ::tacky::wire::dispatch refuses any')
+    w('# the schema that is not `internal`. ::tacky::core::wire::dispatch refuses any')
     w('# other pair, so a host cannot reach a Tcl hook, a verb that takes a')
     w("# command prefix, or snit's configure/cget/destroy/info on a module")
     w("# (`storage destroy` and `storage info` are the schema's own verbs).")
     w('# required: the arguments a frame must carry. argtypes: the arguments')
     w('# whose value dispatch checks (int, double, bool, list, list_int, list_dict, dict).')
-    w('namespace eval ::tacky::wire {')
+    w('namespace eval ::tacky::core::wire {')
     w('    variable methods {')
     for mname in sorted(schema['modules']):
         names = [n for mod, n, _ in methods if mod == mname]

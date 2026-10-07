@@ -7,7 +7,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tacky::wire
+package require tacky::core::wire
 
 set acc user@example.com
 set mbSchemaFile [file join [file dirname [file dirname \
@@ -83,7 +83,7 @@ foreach {method wargs} $mbCalls {
         "a frame calling microblog $method gets the reserved error on its token, and nothing is sent or emitted" \
         {*}$mbCaptured -body {
             set before [mb_traces]
-            ::tacky::wire::dispatch [mb_frame $method $acc $wargs 77]
+            ::tacky::core::wire::dispatch [mb_frame $method $acc $wargs 77]
             mb_deliver 77
             set reply [lsearch -inline -exact -index 3 $::_emitted 77]
             list [lrange $reply 1 end] [expr {[mb_traces] eq $before}]
@@ -101,7 +101,7 @@ test microblog-the-schema-the-dispatch-and-the-module-name-the-same-methods \
     {the schema's methods are the pairs the wire admits and the module's own verbs, and the suite calls every one} \
     {*}$mbEnv -body {
         set schema [lsort [dict keys [dict get [mb_schema] methods]]]
-        set wire [lsort [dict get $::tacky::wire::methods microblog]]
+        set wire [lsort [dict get $::tacky::core::wire::methods microblog]]
         set own [lsort [lmap m [$::_client.microblog info methods] {
             if {$m in {cget configure configurelist destroy info}} continue
             set m
@@ -121,10 +121,10 @@ test microblog-the-schemas-events-are-reserved \
     } -result {{Comment true} {Post true} {Retracted true}}
 
 test microblog-list-replies-and-post-events-are-typed-on-the-wire \
-    {posts and comments answer list<MicroblogPost> and <Post>/<Comment> carry one, so tacky::wire types them rather than sending a Tcl dict as text} \
+    {posts and comments answer list<MicroblogPost> and <Post>/<Comment> carry one, so tacky::core::wire types them rather than sending a Tcl dict as text} \
     -body {
         lmap key {microblog/posts microblog/comments microblog/<Post> microblog/<Comment>} {
-            ::tacky::wire::jsonify has_schema $key
+            ::tacky::core::wire::jsonify has_schema $key
         }
     } -result {1 1 1 1}
 

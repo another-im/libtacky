@@ -1083,7 +1083,7 @@ test omemo-own-device-retired-is-not-put-back-by-the-held-list {a device retired
 # connect back (audit finding 4).
 proc ::test::omdev::awayFor {days} {
     c disconnect
-    [c store] commit [list [::tacky::storage::op_module_put_text [c account_id] \
+    [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] \
         $::xmpp::client::omemo::OWN_MODULE watched [::test::omdev::daysAgo $days]]]
     up
     pause 80
@@ -1116,7 +1116,7 @@ test omemo-own-device-not-pruned-without-a-watch-record {with no record of when 
         ::test::omdev::reconnectAndWait
         c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         c disconnect
-        [c store] commit [list [::tacky::storage::op_module_delete [c account_id] \
+        [c store] commit [list [::tacky::core::storage::op_module_delete [c account_id] \
             $::xmpp::client::omemo::OWN_MODULE watched]]
         ::test::omdev::up
         ::test::omdev::pause 80

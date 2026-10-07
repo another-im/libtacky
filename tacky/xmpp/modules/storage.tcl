@@ -11,7 +11,7 @@
 # adding one rewrites a few hundred bytes, not the database. The per-account
 # stores are keyed by the same DEK, handed out by `rawkey` as each client is
 # built. The wrapping, the Argon2id work factor and the file format are the
-# keyring crate's (tacky-keyring, reached as the `tacky::keyring` package,
+# keyring crate's (tacky-keyring, reached as the `tacky::core::keyring` package,
 # LOCALSTORE.md §3); the databases are opened and rekeyed through the sqlite3
 # package (SQLCipher); this module only decides *when*. Since 2026-09-29 it
 # holds the DEK itself while the store is unlocked -- the sqlite3 connection
@@ -89,7 +89,7 @@
 # process - DisconnectAllAccounts below should therefore be a no-op there,
 # and is load-bearing only for `lock`.
 
-package require tacky::keyring
+package require tacky::core::keyring
 package require sqlite3
 
 snit::type tacky_storage {
@@ -259,7 +259,7 @@ snit::type tacky_storage {
     }
 
     method HasKeyring {} {
-        expr {$options(-store-path) ne "" && [::tacky::keyring::exists [$self KeyringPath]]}
+        expr {$options(-store-path) ne "" && [::tacky::core::keyring::exists [$self KeyringPath]]}
     }
 
     # The keyring's metadata: {slots {..} hardware {..} autolock N
@@ -268,10 +268,10 @@ snit::type tacky_storage {
         if {![$self HasKeyring]} {
             return [dict create slots {} hardware {} autolock 0 pending_rekey 0]
         }
-        ::tacky::keyring::info [$self KeyringPath]
+        ::tacky::core::keyring::info [$self KeyringPath]
     }
 
-    # A secret as tacky::keyring spells it: `kind` is passphrase, pin or key
+    # A secret as tacky::core::keyring spells it: `kind` is passphrase, pin or key
     # (the client's names), `device` the 32 bytes that bind a pin.
     proc SecretDict {kind secret {device ""}} {
         switch -- $kind {
@@ -331,7 +331,7 @@ snit::type tacky_storage {
         if {[$self HasKeyring]} {
             if {![HasContent $path]} { return locked }
             switch -- [$self Probe $path] {
-                opens { ::tacky::keyring::delete [$self KeyringPath] }
+                opens { ::tacky::core::keyring::delete [$self KeyringPath] }
                 wrong { return locked }
             }
         } elseif {[HasContent $path] && [$self Probe $path] eq "wrong"} {
@@ -400,7 +400,7 @@ snit::type tacky_storage {
             }
         }
         if {![llength $failed] && [dict get [$self KeyringInfo] pending_rekey]} {
-            catch {::tacky::keyring::set_pending_rekey [$self KeyringPath] 0}
+            catch {::tacky::core::keyring::set_pending_rekey [$self KeyringPath] 0}
         }
         return $failed
     }
@@ -419,7 +419,7 @@ snit::type tacky_storage {
         set name ${selfns}::store
         if {[info commands $name] ne ""} return
         proc $name {args} {
-            return -code error -errorcode {TACKY tacky::storage 11 LOCKED} "storage is locked"
+            return -code error -errorcode {TACKY tacky::core::storage 11 LOCKED} "storage is locked"
         }
     }
 
@@ -583,7 +583,7 @@ snit::type tacky_storage {
             error "storage has no $kind slot"
         }
         $self Unwrapping $kind {
-            set dek [::tacky::keyring::unwrap [$self KeyringPath] [SecretDict $kind $secret $device]]
+            set dek [::tacky::core::keyring::unwrap [$self KeyringPath] [SecretDict $kind $secret $device]]
         }
         return $dek
     }
@@ -660,12 +660,12 @@ snit::type tacky_storage {
         set keys [$self KeyringPath]
         set tmp $keys.adopt
         file delete -force -- $tmp
-        set dek [::tacky::keyring::new $tmp [SecretDict passphrase $passphrase]]
-        ::tacky::keyring::set_pending_rekey $tmp 1
+        set dek [::tacky::core::keyring::new $tmp [SecretDict passphrase $passphrase]]
+        ::tacky::core::keyring::set_pending_rekey $tmp 1
         file rename -force -- $tmp $keys
         if {[catch {$self Rekey $path [PassphrasePragma $passphrase] $dek} err opts]} {
             if {![catch {$self Probe $path [PassphrasePragma $passphrase]} r] && $r eq "opens"} {
-                catch {::tacky::keyring::delete $keys}
+                catch {::tacky::core::keyring::delete $keys}
             }
             return -options $opts $err
         }
@@ -793,7 +793,7 @@ snit::type tacky_storage {
                 error "deviceKey must be exactly 32 bytes"
             }
         }
-        ::tacky::keyring::set_slot [$self KeyringPath] [SecretDict pin $pin $device] $Dek
+        ::tacky::core::keyring::set_slot [$self KeyringPath] [SecretDict pin $pin $device] $Dek
         $self RefreshAutolock
         $self ArmTimer
         return
@@ -810,7 +810,7 @@ snit::type tacky_storage {
     tackymethod set_device_key {args} {
         $self RequireUnlocked
         lassign [$self SecretArg $args {key}] kind key _device
-        ::tacky::keyring::set_slot [$self KeyringPath] [SecretDict key $key] $Dek
+        ::tacky::core::keyring::set_slot [$self KeyringPath] [SecretDict key $key] $Dek
         return
     }
 
@@ -825,7 +825,7 @@ snit::type tacky_storage {
         if {$slot ni [dict get [$self KeyringInfo] slots]} {
             error "storage has no $slot slot"
         }
-        ::tacky::keyring::clear_slot [$self KeyringPath] $slot
+        ::tacky::core::keyring::clear_slot [$self KeyringPath] $slot
         $self RefreshAutolock
         $self ArmTimer
     }
@@ -845,14 +845,14 @@ snit::type tacky_storage {
         if {![$self HasKeyring]} {
             error "storage has no keyring yet; unlock it first"
         }
-        ::tacky::keyring::set_autolock [$self KeyringPath] $seconds
+        ::tacky::core::keyring::set_autolock [$self KeyringPath] $seconds
         $self RefreshAutolock
         $self ArmTimer
         return
     }
 
     # The UI reports user activity that caused no request. Every request
-    # counts too: tacky::wire's dispatcher calls this before routing one.
+    # counts too: tacky::core::wire's dispatcher calls this before routing one.
     tackymethod touch {args} {
         $self ArmTimer
         return
@@ -1248,7 +1248,7 @@ snit::type tacky_storage {
             set ops {}
             dict for {hash ivkey} $keys {
                 lassign $ivkey iv key
-                lappend ops [::tacky::storage::op_module_put_text $acc attachment_key $hash \
+                lappend ops [::tacky::core::storage::op_module_put_text $acc attachment_key $hash \
                     [list [binary encode base64 $iv] [binary encode base64 $key]]]
             }
             $s commit $ops
@@ -1294,7 +1294,7 @@ snit::type tacky_storage {
 
         if {$direction eq "encrypt"} {
             set stagedKeys [file join $stageDir accounts.db.keys]
-            set dek [::tacky::keyring::new $stagedKeys [SecretDict $secretKind $secret]]
+            set dek [::tacky::core::keyring::new $stagedKeys [SecretDict $secretKind $secret]]
             lappend manifest $stagedKeys [$self KeyringPath]
         } else {
             set dek [$self rawkey]

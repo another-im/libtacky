@@ -9,7 +9,7 @@
 # and the event on the wire. The session is the mock conn.
 package require tcltest
 namespace import ::tcltest::*
-package require tacky::wire
+package require tacky::core::wire
 package require tacky::testhelpers
 
 set ACC me@example.test
@@ -308,9 +308,9 @@ test outage-once-per-burst-and-rate-limited {failures of one burst fetch once; a
 
 test outage-event-and-reply-on-the-wire {<ServiceOutage> crosses with its flags as booleans and its stamps as numbers; outage_status's reply likewise, its messages an object} \
     {*}$env_outage -body {
-        list [::tacky::wire::jsonify convert account/<ServiceOutage> \
+        list [::tacky::core::wire::jsonify convert account/<ServiceOutage> \
                 {acc me@example.test active 1 planned 0 beginning 1610413261 expected_end 0 message {Down for 1 hour} url https://s.example/s.json}] \
-            [::tacky::wire::jsonify convert account/outage_status \
+            [::tacky::core::wire::jsonify convert account/outage_status \
                 {addresses {https://s.example/s.json} url https://s.example/s.json fetched_at 5 active 0 planned 1 beginning 2 expected_end 3 message M messages {default M en E} error {}}]
     } -result {{{"acc":"me@example.test","active":true,"planned":false,"beginning":1610413261,"expected_end":0,"message":"Down for 1 hour","url":"https://s.example/s.json"}} {{"addresses":["https://s.example/s.json"],"url":"https://s.example/s.json","fetched_at":5,"active":false,"planned":true,"beginning":2,"expected_end":3,"message":"M","messages":{"default":"M","en":"E"},"error":""}}}
 

@@ -204,7 +204,7 @@ snit::type tacky_bookmarks {
                     keeping them in private XML storage (XEP-0048)"
             }
             set Storage $chosen
-            [$self S] commit [list [::tacky::storage::op_module_put_text [$self A] \
+            [$self S] commit [list [::tacky::core::storage::op_module_put_text [$self A] \
                 bookmarks storage $chosen]]
         }
         if {!$AwaitInfo} return
@@ -265,12 +265,12 @@ snit::type tacky_bookmarks {
     }
 
     method PutOp {bm} {
-        ::tacky::storage::op_pep_put [$self A] [$self Own] $NODE [dict get $bm jid] \
+        ::tacky::core::storage::op_pep_put [$self A] [$self Own] $NODE [dict get $bm jid] \
             [encoding convertto utf-8 $bm]
     }
     method Put {bm} { [$self S] commit [list [$self PutOp $bm]] }
     method Delete {jid} {
-        [$self S] commit [list [::tacky::storage::op_pep_remove [$self A] [$self Own] $NODE $jid]]
+        [$self S] commit [list [::tacky::core::storage::op_pep_remove [$self A] [$self Own] $NODE $jid]]
     }
 
     # Request all bookmarks from server
@@ -434,7 +434,7 @@ snit::type tacky_bookmarks {
     tackymethod default_nick {args} {
         if {[dict exists $args -nick]} {
             set newNick [dict get $args -nick]
-            [$self S] commit [list [::tacky::storage::op_module_put_text [$self A] \
+            [$self S] commit [list [::tacky::core::storage::op_module_put_text [$self A] \
                 bookmarks default_nick $newNick]]
             return $newNick
         }
@@ -618,7 +618,7 @@ snit::type tacky_bookmarks {
         }
 
         # One group: the old list goes and the new one lands together.
-        set ops [list [::tacky::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
         xsearch $stanza pubsub items item -script itemNode {
             set jid [ItemJid $itemNode]
             if {$jid eq ""} continue
@@ -697,7 +697,7 @@ snit::type tacky_bookmarks {
     # Every bookmark gone at once: the rows, then the rooms they kept us in.
     method DropAll {} {
         set rows [$self Rows]
-        [$self S] commit [list [::tacky::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        [$self S] commit [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
         $client emit bookmarks <Changed> -action clear
         foreach row $rows { $self LeaveIfJoined [dict get $row jid] }
     }
@@ -1003,7 +1003,7 @@ snit::type tacky_bookmarks {
                 dict set rows $jid $local
             }
         }
-        set ops [list [::tacky::storage::op_pep_clear [$self A] [$self Own] $NODE]]
+        set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$self Own] $NODE]]
         foreach row [dict values $rows] { lappend ops [$self PutOp $row] }
         [$self S] commit $ops
         set LegacyKept $kept

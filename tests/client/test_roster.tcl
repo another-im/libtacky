@@ -341,7 +341,7 @@ test roster-idn-contact-stored-by-alpha1-is-still-found \
     {a contact stored under its xn-- domain, as 0.9.9-alpha1 kept it, is still found by that JID} \
     {*}$roster_common \
     -body {
-        [$_client roster S] commit [list [::tacky::storage::op_roster_put \
+        [$_client roster S] commit [list [::tacky::core::storage::op_roster_put \
             [$_client roster A] user@xn--mnchen-3ya.de -name "" \
             -subscription both -ask "" -groups {} -approved 0]]
         list [tacky roster subscription -acc user@example.com -jid user@xn--mnchen-3ya.de] \

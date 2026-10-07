@@ -27,7 +27,7 @@ source [file join [file dirname [info script]] redact.tcl]
 # The keyring (docs/LOCALSTORE.md §3): the <store>.keys file the vault
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
 # layer, which requires the extension.
-package require tacky::keyring
+package require tacky::core::keyring
 # The XML a stanza carries (tacky::core::xml::parse/write): message, omemo, push and
 # jlog use it, so it is loaded once here.
 package require tacky::core
@@ -55,7 +55,7 @@ proc stanza_error {stanza} {
         text [xsearch $stanza error text -get body]]
 }
 
-# `PRAGMA key` is issued by tacky/storage/storage.tcl (tacky::storage over the sqlite3
+# `PRAGMA key` is issued by tacky/core/storage.tcl (tacky::core::storage over the sqlite3
 # package, LOCALSTORE.md §5) as the connection's first statement, before
 # anything else touches the file -- which is the only order that works against
 # an encrypted database. The key reaches it as `-rawkey` (a DEK, bound as a raw
@@ -251,7 +251,7 @@ unset _tacky_dir
 # The storage layer every module writes through. Required after the modules are
 # sourced: sourcing a module only defines a snit type, and nothing
 # runs until tacky_type is constructed.
-package require tacky::storage
+package require tacky::core::storage
 
 snit::type tacky_type {
     component db
@@ -371,7 +371,7 @@ snit::type tacky_type {
     option -directory -readonly yes -default ""
 
     variable TransientRoot ""
-    # The profile lock (::tacky::keyring::native::lock_profile), held for this instance's life.
+    # The profile lock (::tacky::core::keyring::native::lock_profile), held for this instance's life.
     # Empty for a transient session, which has no profile to guard.
     variable ProfileLock ""
     # Guards CompleteUnlock against running twice: the constructor already
@@ -440,7 +440,7 @@ snit::type tacky_type {
         if {$options(-config-dir) ne ""} {
             set label [file tail [info nameofexecutable]]
             if {$label eq ""} { set label "libtacky" }
-            if {[catch {::tacky::keyring::native::lock_profile $options(-config-dir) $label} \
+            if {[catch {::tacky::core::keyring::native::lock_profile $options(-config-dir) $label} \
                      lock lockOpts]} {
                 if {[lindex [dict get $lockOpts -errorcode] 3] eq "LOCK_HELD"} {
                     return -code error -errorcode [dict get $lockOpts -errorcode] \
@@ -564,7 +564,7 @@ snit::type tacky_type {
         # finished checkpointing.
         catch {$storage destroy}
         if {$ProfileLock ne ""} {
-            catch {::tacky::keyring::native::unlock_profile $ProfileLock}
+            catch {::tacky::core::keyring::native::unlock_profile $ProfileLock}
             set ProfileLock ""
         }
     }
@@ -647,7 +647,7 @@ snit::type tacky_type {
         try {
             set acc [$s account_id $jid]
             if {$op eq "drop"} {
-                $s commit [list [::tacky::storage::op_module_delete $acc attachment_key $hash]]
+                $s commit [list [::tacky::core::storage::op_module_delete $acc attachment_key $hash]]
                 return ""
             }
             return [$s module_get_text $acc attachment_key $hash]
@@ -697,7 +697,7 @@ snit::type tacky_type {
             set extra [list -data-dir $options(-data-dir) \
                             -cache-dir $options(-cache-dir)]
             if {!$options(-transient)} {
-                # One store file (tacky::storage over the sqlite3 package)
+                # One store file (tacky::core::storage over the sqlite3 package)
                 # per account, keyed with the same DEK as accounts.db -- handed
                 # out by the storage module while the store is unlocked and
                 # dropped at `storage lock`. (Upstream Tacky's $jid.db, a

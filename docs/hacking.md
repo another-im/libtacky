@@ -33,7 +33,7 @@ A host can generate typed bindings from the schema:
 
 Never edit these by hand; `make docs` rewrites them all.
 
-- `tacky/wire/methods.tcl`
+- `tacky/core/methods.tcl`
 - `tacky-core/include/tacky_ffi.h`
 - the README's tables
 - `schema/tacky.doap`

@@ -107,7 +107,7 @@ snit::type tacky_mucsub {
     method Put {room nick events} {
         $self Load
         set Subs($room) [dict create nick $nick events $events]
-        [$client store] commit [list [::tacky::storage::op_module_put_text \
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] mucsub $room $Subs($room)]]
         $client emit mucsub <Changed> -jid $room
     }
@@ -116,7 +116,7 @@ snit::type tacky_mucsub {
         $self Load
         if {![info exists Subs($room)]} { return 0 }
         unset Subs($room)
-        [$client store] commit [list [::tacky::storage::op_module_delete \
+        [$client store] commit [list [::tacky::core::storage::op_module_delete \
             [$client account_id] mucsub $room]]
         $client emit mucsub <Changed> -jid $room
         return 1

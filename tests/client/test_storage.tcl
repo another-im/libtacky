@@ -412,7 +412,7 @@ test storage-encrypt-checkpoints-live-wal-connection \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t account add -acc foo@example.com
         set client [t client foo@example.com]
-        [$client store] commit [list [::tacky::storage::op_module_put_text \
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] scratch x hello]]
     } -cleanup {
         catch {t destroy}
@@ -433,7 +433,7 @@ test storage-encrypt-checkpoints-live-wal-connection \
         lappend results openAfterEncrypt=$openErr
         if {!$openErr} {
             lappend results rowsAfterEncrypt=[[$client2 store] module_get_text [$client2 account_id] scratch x]
-            [$client2 store] commit [list [::tacky::storage::op_module_put_text \
+            [$client2 store] commit [list [::tacky::core::storage::op_module_put_text \
                 [$client2 account_id] scratch y world]]
         }
 
@@ -582,7 +582,7 @@ test storage-omemo-attach-keys \
 proc storagetest_put_key_row {data jid hash iv key} {
     tacky_store ::_kr -path [file join $data $jid.aps]
     try {
-        ::_kr commit [list [::tacky::storage::op_module_put_text \
+        ::_kr commit [list [::tacky::core::storage::op_module_put_text \
             [::_kr account_id $jid] attachment_key $hash \
             [list [binary encode base64 $iv] [binary encode base64 $key]]]]
     } finally {
@@ -860,7 +860,7 @@ test storage-full-migration-cycle-sealed-files \
         set fh [open $sealedFull wb]; puts -nonewline $fh [dict get $enc ct]; close $fh
         storagetest_plant_chat_message [file join $data foo@example.com.aps] $aesUrl2
         tacky_store ::_otfstore -path [file join $data foo@example.com.aps]
-        ::_otfstore commit [list [::tacky::storage::op_module_put_text \
+        ::_otfstore commit [list [::tacky::core::storage::op_module_put_text \
             [::_otfstore account_id foo@example.com] attachment_key $sealedHash \
             [list [binary encode base64 [dict get $enc iv]] [binary encode base64 [dict get $enc key]]]]]
         ::_otfstore destroy
@@ -1408,7 +1408,7 @@ test storage-legacy-passphrase-store-adopts-a-keyring \
         ::_legacy account_id foo@example.com
         ::_legacy destroy
         set acct [tacky_store ::_legacyacct -path [file join $data foo@example.com.aps] -passphrase legacypw]
-        ::_legacyacct commit [list [::tacky::storage::op_module_put_text \
+        ::_legacyacct commit [list [::tacky::core::storage::op_module_put_text \
             [::_legacyacct account_id foo@example.com] scratch x hello]]
         ::_legacyacct destroy
     } -cleanup {
@@ -1461,13 +1461,13 @@ test storage-interrupted-adoption-rekeys-the-account-stores-on-the-next-unlock \
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
         set keys [file join $cfg accounts.db.keys]
-        set dek [::tacky::keyring::new $keys [dict create kind passphrase secret legacypw]]
-        ::tacky::keyring::set_pending_rekey $keys 1
+        set dek [::tacky::core::keyring::new $keys [dict create kind passphrase secret legacypw]]
+        ::tacky::core::keyring::set_pending_rekey $keys 1
         tacky_store ::_adopted -path [file join $cfg accounts.db] -rawkey $dek
         ::_adopted account_id foo@example.com
         ::_adopted destroy
         tacky_store ::_legacyacct -path [file join $data foo@example.com.aps] -passphrase legacypw
-        ::_legacyacct commit [list [::tacky::storage::op_module_put_text \
+        ::_legacyacct commit [list [::tacky::core::storage::op_module_put_text \
             [::_legacyacct account_id foo@example.com] scratch x hello]]
         ::_legacyacct destroy
     } -cleanup {
@@ -1478,7 +1478,7 @@ test storage-interrupted-adoption-rekeys-the-account-stores-on-the-next-unlock \
         tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage unlock -passphrase legacypw
-        list [t storage status] [dict get [::tacky::keyring::info $keys] pending_rekey] \
+        list [t storage status] [dict get [::tacky::core::keyring::info $keys] pending_rekey] \
             [[[t client foo@example.com] store] module_get_text \
                 [[t client foo@example.com] account_id] scratch x]
     } -result {unlocked 0 hello}
@@ -1496,7 +1496,7 @@ test storage-a-stale-keyring-beside-a-plaintext-store-goes \
         tacky_store ::_plain -path [file join $cfg accounts.db]
         ::_plain account_id foo@example.com
         ::_plain destroy
-        ::tacky::keyring::new $keys [dict create kind passphrase secret stalepw]
+        ::tacky::core::keyring::new $keys [dict create kind passphrase secret stalepw]
     } -cleanup {
         catch {t destroy}
         storagetest_unstub_tacky
@@ -1505,7 +1505,7 @@ test storage-a-stale-keyring-beside-a-plaintext-store-goes \
         set before [file exists $keys]
         tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
-        list $before [t storage status] [file exists $keys] [::tacky::keyring::exists $keys] \
+        list $before [t storage status] [file exists $keys] [::tacky::core::keyring::exists $keys] \
             [expr {[t client foo@example.com] ne ""}]
     } -result {1 plaintext 0 0 1}
 
@@ -1515,12 +1515,12 @@ test storage-passphrase-unlock-rekeys-an-account-store-left-without-a-mark \
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
         set keys [file join $cfg accounts.db.keys]
-        set dek [::tacky::keyring::new $keys [dict create kind passphrase secret legacypw]]
+        set dek [::tacky::core::keyring::new $keys [dict create kind passphrase secret legacypw]]
         tacky_store ::_adopted -path [file join $cfg accounts.db] -rawkey $dek
         ::_adopted account_id foo@example.com
         ::_adopted destroy
         tacky_store ::_legacyacct -path [file join $data foo@example.com.aps] -passphrase legacypw
-        ::_legacyacct commit [list [::tacky::storage::op_module_put_text \
+        ::_legacyacct commit [list [::tacky::core::storage::op_module_put_text \
             [::_legacyacct account_id foo@example.com] scratch x hello]]
         ::_legacyacct destroy
     } -cleanup {
@@ -1554,7 +1554,7 @@ test storage-adoption-keeps-its-mark-while-an-account-store-is-not-rekeyed \
         set failed [catch {t storage unlock -passphrase legacypw} err]
         list $failed [string match "storage is unlocked, but re-keying failed for:*" $err] \
             [t storage status] \
-            [dict get [::tacky::keyring::info [file join $cfg accounts.db.keys]] pending_rekey]
+            [dict get [::tacky::core::keyring::info [file join $cfg accounts.db.keys]] pending_rekey]
     } -result {1 1 unlocked 1}
 
 test storage-decrypt-removes-the-keyring {turning encryption off deletes accounts.db.keys and lock is refused again} \

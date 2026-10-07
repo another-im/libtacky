@@ -1,61 +1,65 @@
-# storage.tcl - Tacky's local store: `tacky_store` over the sqlite3 Tcl package
-# (the file tackystorage.tcl until 2026-10-07).
+# storage.tcl - the package `tacky::core::storage`, Tacky's local store:
+# `tacky_store` over the sqlite3 Tcl package. It was `tacky::storage`
+# (tacky/storage/) until 2026-10-07, and the file tackystorage.tcl before
+# that.
 #
 # One SQLite (SQLCipher) file per store, opened, keyed and checked here; the
 # modules hold a `tacky_store` and call typed methods, or run their own SQL
 # through `$store db` (messagestore, backup). A write is a list of ops -- Tcl
-# dicts built by the `::tacky::storage::op_*` procs -- applied in one transaction by
-# `submit`; the sqlite3 package commits before returning, so durability is
-# the connection's business (`$conn durable`, LOCALSTORE.md §4), not this
-# file's.
+# dicts built by the `::tacky::core::storage::op_*` procs -- applied in one
+# transaction by `submit`; the sqlite3 package commits before returning, so
+# durability is the connection's business (`$conn durable`, LOCALSTORE.md
+# §4), not this file's.
 #
 # Layering:
 #
-#   sqlite3        the Tcl package over the SQLCipher amalgamation (ext/sqlite3)
-#   tacky::storage this file: the schema, one method per read, one arm per
-#                  op; no JSON, no base64
-#   backend modules   business logic, no storage vocabulary
+#   sqlite3               the Tcl package over the SQLCipher amalgamation
+#                         (ext/sqlite3)
+#   tacky::core::storage  this file: the schema, one method per read, one arm
+#                         per op; no JSON, no base64
+#   backend modules       business logic, no storage vocabulary
 #
 # The ops, each -> one op dict for `$store submit`:
 #
-#   ::tacky::storage::op_app_put MODULE KEY VALUE        app-wide state, VALUE bytes
-#   ::tacky::storage::op_app_delete MODULE KEY
-#   ::tacky::storage::op_module_put ACCOUNT MODULE KEY VALUE    an account's, bytes
-#   ::tacky::storage::op_module_put_text ACCOUNT MODULE KEY TEXT  the same, as UTF-8
-#   ::tacky::storage::op_module_delete ACCOUNT MODULE KEY
-#   ::tacky::storage::op_account_settings ACCOUNT ?-resource R? ?-password P?
+#   ::tacky::core::storage::op_app_put MODULE KEY VALUE        app-wide state, VALUE bytes
+#   ::tacky::core::storage::op_app_delete MODULE KEY
+#   ::tacky::core::storage::op_module_put ACCOUNT MODULE KEY VALUE    an account's, bytes
+#   ::tacky::core::storage::op_module_put_text ACCOUNT MODULE KEY TEXT  the same, as UTF-8
+#   ::tacky::core::storage::op_module_delete ACCOUNT MODULE KEY
+#   ::tacky::core::storage::op_account_settings ACCOUNT ?-resource R? ?-password P?
 #       ?-host H? ?-port N? ?-tls T? ?-enabled B? ?-fast_token T? ?-oauth_token T? ..
 #                                                  only the fields given change
-#   ::tacky::storage::op_account_remove ACCOUNT
-#   ::tacky::storage::op_roster_put ACCOUNT BARE ?-name N? ?-subscription S?
+#   ::tacky::core::storage::op_account_remove ACCOUNT
+#   ::tacky::core::storage::op_roster_put ACCOUNT BARE ?-name N? ?-subscription S?
 #       ?-ask A? ?-groups LIST? ?-approved B?
-#   ::tacky::storage::op_roster_remove ACCOUNT BARE
-#   ::tacky::storage::op_roster_clear ACCOUNT
-#   ::tacky::storage::op_roster_version ACCOUNT VERSION
-#   ::tacky::storage::op_pep_put ACCOUNT PUBLISHER NODE ITEM PAYLOAD ?AT_MS?
-#   ::tacky::storage::op_pep_remove ACCOUNT PUBLISHER NODE ITEM
-#   ::tacky::storage::op_pep_clear ACCOUNT PUBLISHER NODE
+#   ::tacky::core::storage::op_roster_remove ACCOUNT BARE
+#   ::tacky::core::storage::op_roster_clear ACCOUNT
+#   ::tacky::core::storage::op_roster_version ACCOUNT VERSION
+#   ::tacky::core::storage::op_pep_put ACCOUNT PUBLISHER NODE ITEM PAYLOAD ?AT_MS?
+#   ::tacky::core::storage::op_pep_remove ACCOUNT PUBLISHER NODE ITEM
+#   ::tacky::core::storage::op_pep_clear ACCOUNT PUBLISHER NODE
 #
 # Bytes cross as Tcl byte arrays and are bound as BLOBs by name (`@value`), so
 # a value that has grown a string representation on the way still lands as
 # the bytes it is; the tables are STRICT and would refuse text in a BLOB
 # column otherwise.
 #
-# Errors carry -errorcode {TACKY tacky::storage <code> <NAME>} ({ATCL
-# tackystorage ...} until 2026-10-07), the shape the C
-# extension this replaces used, so `[lindex $::errorCode 3] eq "WRONG_KEY"`
-# in the callers keeps working.
+# Errors carry -errorcode {TACKY tacky::core::storage <code> <NAME>} ({TACKY
+# tacky::storage ...} and before that {ATCL tackystorage ...} until
+# 2026-10-07), the shape the C extension this replaces used, so
+# `[lindex $::errorCode 3] eq "WRONG_KEY"` in the callers keeps working.
 #
-#   ::tacky::storage::fail NAME MESSAGE   raise with that errorcode, NAME one of
-#                                         ARG OPEN WRONG_KEY CORRUPT SCHEMA BACKEND
-#                                         NOT_FOUND DUPLICATE_ACCOUNT CLOSED
+#   ::tacky::core::storage::fail NAME MESSAGE   raise with that errorcode, NAME
+#                                               one of ARG OPEN WRONG_KEY CORRUPT
+#                                               SCHEMA BACKEND NOT_FOUND
+#                                               DUPLICATE_ACCOUNT CLOSED
 
 package require sqlite3
 package require snit
 
-package provide tacky::storage 0.1
+package provide tacky::core::storage 0.1
 
-namespace eval ::tacky::storage {
+namespace eval ::tacky::core::storage {
     # PRAGMA user_version of a file this code writes. The schema was reset
     # with the move to the sqlite3 package (LOCALSTORE.md §6, the user's
     # ruling of 2026-09-29) at v1: a fresh file gets the whole schema, a file
@@ -72,9 +76,9 @@ namespace eval ::tacky::storage {
     }
 }
 
-proc ::tacky::storage::fail {name msg} {
+proc ::tacky::core::storage::fail {name msg} {
     variable Codes
-    return -code error -errorcode [list TACKY tacky::storage [dict get $Codes $name] $name] $msg
+    return -code error -errorcode [list TACKY tacky::core::storage [dict get $Codes $name] $name] $msg
 }
 
 # ---- the schema --------------------------------------------------------------
@@ -84,7 +88,7 @@ proc ::tacky::storage::fail {name msg} {
 # (foreign_keys, synchronous, busy_timeout) are set at open, not here: set in
 # DDL they would apply once, at creation.
 
-set ::tacky::storage::SCHEMA_SQL {
+set ::tacky::core::storage::SCHEMA_SQL {
     -- accounts: the storage owns the bare JID -> id mapping; callers never
     -- invent an id. The connection settings are real columns because they
     -- are read to decide what to dial and `enabled` is queried on its own.
@@ -205,7 +209,7 @@ set ::tacky::storage::SCHEMA_SQL {
 # hole-marked cache of each conversation's archive, the tables
 # messagestore.tcl runs its SQL against. Every text column is NOT NULL
 # DEFAULT '': the client treats absent and empty alike.
-set ::tacky::storage::HISTORY_SQL {
+set ::tacky::core::storage::HISTORY_SQL {
     CREATE TABLE IF NOT EXISTS chat_message (
         account_id    INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
         -- The conversation, verbatim: a bare JID, or room@muc?join for a room.
@@ -382,7 +386,7 @@ set ::tacky::storage::HISTORY_SQL {
 
 # Schema v2's message tables, in HISTORY_SQL for a fresh file and in the
 # v1 -> v2 step for an old one.
-set ::tacky::storage::MESSAGE_PATCH_SQL {
+set ::tacky::core::storage::MESSAGE_PATCH_SQL {
     -- XEP-0308 corrections and XEP-0424 retractions whose target is not
     -- stored yet (a page of the archive walked backwards brings the patch
     -- before the message it patches): kept, keyed by the wire id they
@@ -416,26 +420,26 @@ set ::tacky::storage::MESSAGE_PATCH_SQL {
 # files: a fresh file gets them in HISTORY_SQL, an older v2 one in place at
 # open (Migrate), each NOT NULL with a default, so nothing needs filling in
 # and the version does not move.
-set ::tacky::storage::INVITE_COLUMNS {
+set ::tacky::core::storage::INVITE_COLUMNS {
     invite       {TEXT NOT NULL DEFAULT ''}
     invite_room  {TEXT NOT NULL DEFAULT ''}
     invite_id    {TEXT NOT NULL DEFAULT ''}
     invite_state {TEXT NOT NULL DEFAULT ''}
 }
-set ::tacky::storage::INVITE_INDEX {
+set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
 }
-set ::tacky::storage::HISTORY_SQL [string map [list \
-    @MESSAGE_PATCH_SQL@ $::tacky::storage::MESSAGE_PATCH_SQL \
-    @INVITE_INDEX@ $::tacky::storage::INVITE_INDEX] $::tacky::storage::HISTORY_SQL]
+set ::tacky::core::storage::HISTORY_SQL [string map [list \
+    @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
+    @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
 # transaction that writes the version it reaches.
-set ::tacky::storage::MIGRATIONS [dict create \
+set ::tacky::core::storage::MIGRATIONS [dict create \
     1 [string cat {
         ALTER TABLE chat_message ADD COLUMN mentions TEXT NOT NULL DEFAULT '';
-    } $::tacky::storage::MESSAGE_PATCH_SQL]]
+    } $::tacky::core::storage::MESSAGE_PATCH_SQL]]
 
 # ---- opening --------------------------------------------------------------
 
@@ -444,7 +448,7 @@ set ::tacky::storage::MIGRATIONS [dict create \
 # sidecars inherit the main file's mode. An empty file is a valid empty
 # database. A file that exists keeps the mode it has; `file:` URIs are
 # SQLite's to interpret.
-proc ::tacky::storage::CreatePrivate {path} {
+proc ::tacky::core::storage::CreatePrivate {path} {
     if {[string match file:* $path] || [file exists $path]} return
     if {[catch {close [open $path {WRONLY CREAT EXCL} 0600]} err]} {
         if {[file exists $path]} return
@@ -455,7 +459,7 @@ proc ::tacky::storage::CreatePrivate {path} {
 # A fresh, private, empty temp file for a transient store. A file rather
 # than `:memory:` on purpose: an in-memory database has table-level locks
 # instead of WAL's, and a transient store should behave like the real thing.
-proc ::tacky::storage::TempPath {} {
+proc ::tacky::core::storage::TempPath {} {
     set ch [file tempfile path tackystorage-.db]
     close $ch
     return $path
@@ -465,7 +469,7 @@ proc ::tacky::storage::TempPath {} {
 # plain SQLite is an unknown pragma, ignored silently -- a key would appear
 # accepted and the file be written in the clear -- so a key is refused up
 # front when the codec is absent.
-proc ::tacky::storage::HasCodec {db} {
+proc ::tacky::core::storage::HasCodec {db} {
     expr {[$db eval {PRAGMA cipher_version}] ne ""}
 }
 
@@ -473,7 +477,7 @@ proc ::tacky::storage::HasCodec {db} {
 # A raw key must be exactly 32 bytes: SQLCipher derives from any other
 # length as if it were a passphrase. An empty passphrase is no key at all
 # to SQLCipher, so it is refused rather than written in the clear.
-proc ::tacky::storage::KeyPragma {pragma rawkey passphrase} {
+proc ::tacky::core::storage::KeyPragma {pragma rawkey passphrase} {
     if {$rawkey ne ""} {
         set hex [binary encode hex $rawkey]
         if {[string length $hex] != 64} {
@@ -492,7 +496,7 @@ proc ::tacky::storage::KeyPragma {pragma rawkey passphrase} {
 # against any file; only the first read fails, with SQLITE_NOTADB (26),
 # which is also what an encrypted file opened with no key answers. Anything
 # else (busy, I/O, corrupt) passes through with its message.
-proc ::tacky::storage::ProbeKey {db} {
+proc ::tacky::core::storage::ProbeKey {db} {
     if {[catch {$db eval {SELECT count(*) FROM sqlite_master}} msg]} {
         if {[$db errorcode] == 26 || [string match "*file is not a database*" $msg]} {
             fail WRONG_KEY "storage key is incorrect"
@@ -506,7 +510,7 @@ proc ::tacky::storage::ProbeKey {db} {
 # schema it describes. A file at any other version is a store from before
 # the schema reset (or from something newer); it is named in the error and
 # left untouched, for the user to delete by hand.
-proc ::tacky::storage::Migrate {db path} {
+proc ::tacky::core::storage::Migrate {db path} {
     variable SCHEMA_VERSION
     variable SCHEMA_SQL; variable HISTORY_SQL
     set version [$db onecolumn {PRAGMA user_version}]
@@ -597,24 +601,24 @@ snit::type tacky_store {
         set path $options(-path)
         if {$options(-transient) || $path eq ""} {
             if {$keyed} { error "tacky_store: a transient store takes no key" }
-            set Temp [::tacky::storage::TempPath]
+            set Temp [::tacky::core::storage::TempPath]
             set path $Temp
         } else {
-            ::tacky::storage::CreatePrivate $path
+            ::tacky::core::storage::CreatePrivate $path
         }
         set db ${selfns}::db
         try {
             sqlite3 $db $path
             if {$keyed} {
-                if {![::tacky::storage::HasCodec $db]} {
-                    ::tacky::storage::fail OPEN "this build has no SQLCipher; only an unkeyed store can be opened"
+                if {![::tacky::core::storage::HasCodec $db]} {
+                    ::tacky::core::storage::fail OPEN "this build has no SQLCipher; only an unkeyed store can be opened"
                 }
                 # The first statement on the connection, before anything
                 # reads a page: a wrong key surfaces at the probe below,
                 # not as corruption.
-                $db eval [::tacky::storage::KeyPragma key $options(-rawkey) $options(-passphrase)]
+                $db eval [::tacky::core::storage::KeyPragma key $options(-rawkey) $options(-passphrase)]
             }
-            ::tacky::storage::ProbeKey $db
+            ::tacky::core::storage::ProbeKey $db
             # Per-connection state, so set here on every open. FULL: in WAL
             # mode NORMAL does not fsync on commit, and a power cut could lose
             # a write the connection has already acked to the server.
@@ -622,7 +626,7 @@ snit::type tacky_store {
             $db eval {PRAGMA journal_mode = WAL}
             $db eval {PRAGMA synchronous = FULL}
             $db eval {PRAGMA busy_timeout = 5000}
-            ::tacky::storage::Migrate $db $path
+            ::tacky::core::storage::Migrate $db $path
         } on error {msg opts} {
             $self Close
             return -options $opts $msg
@@ -648,13 +652,13 @@ snit::type tacky_store {
     # (messagestore, backup). `$store db` is the handle; `[$store db] eval`
     # runs in the caller's frame like any sqlite3 command.
     method db {} {
-        if {$db eq ""} { ::tacky::storage::fail CLOSED "store is closed" }
+        if {$db eq ""} { ::tacky::core::storage::fail CLOSED "store is closed" }
         return $db
     }
 
     # Whether this store's package carries the codec. What the vault asks
     # before promising an encrypted file.
-    method has_codec {} { ::tacky::storage::HasCodec [$self db] }
+    method has_codec {} { ::tacky::core::storage::HasCodec [$self db] }
 
     # Stage a copy of this store at `path`: encrypted with a raw key
     # (-rawkey BYTES), with a passphrase (-passphrase TEXT), or plaintext when
@@ -668,33 +672,33 @@ snit::type tacky_store {
     # (the browser build) a plaintext copy is VACUUM INTO.
     method export_to {path args} {
         $self db
-        if {[file exists $path]} { ::tacky::storage::fail OPEN "$path already exists" }
+        if {[file exists $path]} { ::tacky::core::storage::fail OPEN "$path already exists" }
         set rawkey [expr {[dict exists $args -rawkey] ? [dict get $args -rawkey] : ""}]
         set passphrase [expr {[dict exists $args -passphrase] ? [dict get $args -passphrase] : ""}]
         set keyed [expr {$rawkey ne "" || $passphrase ne ""}]
         # Born private, like the store itself; ATTACH would create it 0644.
-        ::tacky::storage::CreatePrivate $path
+        ::tacky::core::storage::CreatePrivate $path
         set target [string map {' ''} $path]
         try {
-            if {[::tacky::storage::HasCodec $db]} {
+            if {[::tacky::core::storage::HasCodec $db]} {
                 # ATTACH with an empty key, then key the attached schema
                 # separately: two steps keep the key out of a statement that
                 # already has a path interpolated into it.
                 $db eval "ATTACH DATABASE '$target' AS export_target KEY ''"
                 try {
                     if {$keyed} {
-                        $db eval [::tacky::storage::KeyPragma export_target.key $rawkey $passphrase]
+                        $db eval [::tacky::core::storage::KeyPragma export_target.key $rawkey $passphrase]
                     }
                     $db eval {SELECT sqlcipher_export('export_target')}
                     # The export copies the schema and the rows, not the
                     # header: the copy must open as this schema, not as v0.
-                    $db eval "PRAGMA export_target.user_version = $::tacky::storage::SCHEMA_VERSION"
+                    $db eval "PRAGMA export_target.user_version = $::tacky::core::storage::SCHEMA_VERSION"
                 } finally {
                     catch {$db eval {DETACH DATABASE export_target}}
                 }
             } else {
                 if {$keyed} {
-                    ::tacky::storage::fail OPEN "this build has no SQLCipher; only a plaintext copy can be staged"
+                    ::tacky::core::storage::fail OPEN "this build has no SQLCipher; only a plaintext copy can be staged"
                 }
                 $db eval "VACUUM INTO '$target'"
             }
@@ -721,7 +725,7 @@ snit::type tacky_store {
             if {[lindex [dict get $opts -errorcode] 0] eq "TACKY"} {
                 return -options $opts $msg
             }
-            ::tacky::storage::fail BACKEND "storage backend error: $msg"
+            ::tacky::core::storage::fail BACKEND "storage backend error: $msg"
         }
         return
     }
@@ -798,14 +802,14 @@ snit::type tacky_store {
                 if {![llength $sets]} { lappend sets "id = id" }
                 $db eval "UPDATE accounts SET [join $sets {, }] WHERE id = \$account"
                 if {[$db changes] == 0} {
-                    ::tacky::storage::fail NOT_FOUND "no such row: account $account"
+                    ::tacky::core::storage::fail NOT_FOUND "no such row: account $account"
                 }
             }
             remove_account {
                 # The cascade takes every row of the account with it.
                 $db eval {DELETE FROM accounts WHERE id = $account}
                 if {[$db changes] == 0} {
-                    ::tacky::storage::fail NOT_FOUND "no such row: account $account"
+                    ::tacky::core::storage::fail NOT_FOUND "no such row: account $account"
                 }
             }
             upsert_roster_item {
@@ -862,7 +866,7 @@ snit::type tacky_store {
                 }
             }
             default {
-                ::tacky::storage::fail ARG "unknown store op \"$op\""
+                ::tacky::core::storage::fail ARG "unknown store op \"$op\""
             }
         }
     }
@@ -1072,24 +1076,24 @@ snit::type tacky_store {
 # submits it. Bytes are passed as they are; "" in a nullable text field means
 # NULL.
 
-proc ::tacky::storage::op_app_put {module key value} {
+proc ::tacky::core::storage::op_app_put {module key value} {
     dict create op put_app_state module $module key $key value $value
 }
 
-proc ::tacky::storage::op_app_delete {module key} {
+proc ::tacky::core::storage::op_app_delete {module key} {
     dict create op delete_app_state module $module key $key
 }
 
-proc ::tacky::storage::op_module_put {account module key value} {
+proc ::tacky::core::storage::op_module_put {account module key value} {
     dict create op put_module_state account $account module $module key $key value $value
 }
 
 # Text as module state: stored as UTF-8 bytes, read back with module_get_text.
-proc ::tacky::storage::op_module_put_text {account module key text} {
+proc ::tacky::core::storage::op_module_put_text {account module key text} {
     op_module_put $account $module $key [encoding convertto utf-8 $text]
 }
 
-proc ::tacky::storage::op_module_delete {account module key} {
+proc ::tacky::core::storage::op_module_delete {account module key} {
     dict create op delete_module_state account $account module $module key $key
 }
 
@@ -1098,7 +1102,7 @@ proc ::tacky::storage::op_module_delete {account module key} {
 # op carries only the fields given: toggling `enabled` at startup must not
 # wipe a saved password. `-port` is the one numeric column: a number goes
 # through as one, "" as NULL.
-proc ::tacky::storage::op_account_settings {account args} {
+proc ::tacky::core::storage::op_account_settings {account args} {
     set op [dict create op set_account_settings account $account]
     foreach {opt name} {-resource resource -password password -websocket_url websocket_url
                         -host host -port port -tls tls
@@ -1121,37 +1125,37 @@ proc ::tacky::storage::op_account_settings {account args} {
 }
 
 # A roster entry. `groups` is a Tcl list; `approved` a boolean.
-proc ::tacky::storage::op_roster_put {account bare args} {
+proc ::tacky::core::storage::op_roster_put {account bare args} {
     array set o {-name "" -subscription none -ask "" -groups {} -approved 0}
     array set o $args
     dict create op upsert_roster_item account $account bare $bare \
         name $o(-name) subscription $o(-subscription) ask $o(-ask) \
         groups $o(-groups) approved [expr {$o(-approved) ? 1 : 0}]
 }
-proc ::tacky::storage::op_roster_remove {account bare} {
+proc ::tacky::core::storage::op_roster_remove {account bare} {
     dict create op remove_roster_item account $account bare $bare
 }
-proc ::tacky::storage::op_roster_clear {account} {
+proc ::tacky::core::storage::op_roster_clear {account} {
     dict create op clear_roster account $account
 }
-proc ::tacky::storage::op_roster_version {account version} {
+proc ::tacky::core::storage::op_roster_version {account version} {
     dict create op set_roster_version account $account version $version
 }
 
 # A PEP/pubsub item. `payload` is bytes; `at` milliseconds.
-proc ::tacky::storage::op_pep_put {account publisher node itemId payload {at ""}} {
+proc ::tacky::core::storage::op_pep_put {account publisher node itemId payload {at ""}} {
     if {$at eq ""} { set at [clock milliseconds] }
     dict create op upsert_pep_item account $account \
         publisher $publisher node $node item_id $itemId payload $payload at [expr {int($at)}]
 }
-proc ::tacky::storage::op_pep_remove {account publisher node itemId} {
+proc ::tacky::core::storage::op_pep_remove {account publisher node itemId} {
     dict create op remove_pep_item account $account \
         publisher $publisher node $node item_id $itemId
 }
-proc ::tacky::storage::op_pep_clear {account publisher node} {
+proc ::tacky::core::storage::op_pep_clear {account publisher node} {
     dict create op clear_pep_node account $account publisher $publisher node $node
 }
 
-proc ::tacky::storage::op_account_remove {account} {
+proc ::tacky::core::storage::op_account_remove {account} {
     dict create op remove_account account $account
 }

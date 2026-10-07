@@ -1,6 +1,6 @@
 # The plain methods the schema calls requests answer their caller: each one
 # here once took only an iq's own -command, so a tokened call over the wire
-# (tacky::wire hands it -command and -onerror) waited for a reply that never
+# (tacky::core::wire hands it -command and -onerror) waited for a reply that never
 # came. check-api's heuristic took that iq's -command for an answer; it now
 # looks for a read of the caller's own (tools/api/tcl.py reads_command).
 package require tcltest

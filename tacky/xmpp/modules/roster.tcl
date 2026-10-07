@@ -356,8 +356,8 @@ snit::type tacky_roster {
         }
 
         # One group: the old roster goes and the new one lands together.
-        set ops [list [::tacky::storage::op_roster_clear [$self A]] \
-                      [::tacky::storage::op_roster_version [$self A] [xsearch $stanza query -get @ver]]]
+        set ops [list [::tacky::core::storage::op_roster_clear [$self A]] \
+                      [::tacky::core::storage::op_roster_version [$self A] [xsearch $stanza query -get @ver]]]
 
         xsearch $stanza query item -script itemNode {
             set raw [xsearch $itemNode -get @jid]
@@ -417,7 +417,7 @@ snit::type tacky_roster {
             }
 
             if {$subscription eq "remove"} {
-                [$self S] commit [list [::tacky::storage::op_roster_remove [$self A] $jid]]
+                [$self S] commit [list [::tacky::core::storage::op_roster_remove [$self A] $jid]]
                 $client emit roster <Changed> -action remove -jid $jid
             } else {
                 set existed [expr {[[$self S] roster_item [$self A] $jid] ne ""}]
@@ -431,7 +431,7 @@ snit::type tacky_roster {
         }
 
         # The version last: it claims the items above are applied.
-        [$self S] commit [list [::tacky::storage::op_roster_version [$self A] \
+        [$self S] commit [list [::tacky::core::storage::op_roster_version [$self A] \
             [xsearch $stanza query -get @ver]]]
     }
 
@@ -567,7 +567,7 @@ snit::type tacky_roster {
     }
 
     method SaveInvites {invites} {
-        [$self S] commit [list [::tacky::storage::op_module_put_text [$self A] roster preauth $invites]]
+        [$self S] commit [list [::tacky::core::storage::op_module_put_text [$self A] roster preauth $invites]]
     }
 
     # True, and the token spent (unless reusable), when it is one of ours
@@ -649,7 +649,7 @@ snit::type tacky_roster {
     }
 
     method SaveExpected {expected} {
-        [$self S] commit [list [::tacky::storage::op_module_put_text [$self A] roster expect $expected]]
+        [$self S] commit [list [::tacky::core::storage::op_module_put_text [$self A] roster expect $expected]]
     }
 
     # True, and forgotten, when $bare's subscribe is one we expect.
@@ -700,7 +700,7 @@ snit::type tacky_roster {
         }
         set approved [xsearch $itemNode -get @approved]
         set groups [lsort -unique [xsearch $itemNode group -gather body]]
-        ::tacky::storage::op_roster_put [$self A] $jid \
+        ::tacky::core::storage::op_roster_put [$self A] $jid \
             -name [xsearch $itemNode -get @name] -subscription $subscription \
             -ask [xsearch $itemNode -get @ask] -groups $groups \
             -approved [expr {$approved in {true 1}}]

@@ -14,17 +14,17 @@ check (`make check-api`) fails, with one line per finding, when:
   tcl        a Tcl module exposes a wire verb the schema does not name, the
              schema names one no module has, or the two disagree on whether
              it answers (a `request` the Tcl never answers hangs its caller)
-  replies    tacky::wire's reply or event table types a field differently
+  replies    tacky::core::wire's reply or event table types a field differently
              from the schema, or names a method or event the schema lacks
   events     a Tcl `emit` of a literal event the schema lacks, or a schema
              event no Tcl emits that is not marked `dynamic` or `dead`
-  generated  tacky/wire/methods.tcl is not what the schema generates now
+  generated  tacky/core/methods.tcl is not what the schema generates now
   tclref     a public command of a tacky::* package is missing from its
              file header, or a header names a command no file defines
              (tclref.py: the handbook's Tcl reference is those headers)
 
 gen (`make gen-api`) writes this repository's one tracked generated file,
-tacky/wire/methods.tcl (tcl.py), and with --ts or --swift the bindings in that
+tacky/core/methods.tcl (tcl.py), and with --ts or --swift the bindings in that
 language (bindings.py) at the path given, for a program embedding libtacky
 to keep its own copy.
 
@@ -322,7 +322,7 @@ def counts(schema):
 # -- the checks -------------------------------------------------------------------
 
 def norm_type(expr, types, stack=()):
-    """A schema type as tacky::wire's table would spell its shape, for the
+    """A schema type as tacky::core::wire's table would spell its shape, for the
     comparison: jid is a string, stamps are ints, named objects expand (a
     type that contains itself stops at ('rec',))."""
     return _norm(parse_type(expr), types, stack)
@@ -371,37 +371,37 @@ def norm_hint(hint, table_types, stack=()):
 
 
 def compare_shape(where, schema_shape, table_shape, out):
-    """tacky::wire lists only the fields it types; an unlisted one crosses as a
+    """tacky::core::wire lists only the fields it types; an unlisted one crosses as a
     string. So every field the table lists must match, and every field the
     schema types as something other than a string must be listed."""
     if ('rec',) in (schema_shape, table_shape):
         return
     if isinstance(table_shape, tuple) and table_shape[0] == 'dict':
         if not (isinstance(schema_shape, tuple) and schema_shape[0] == 'dict'):
-            out.append('%s: tacky::wire has an object, the schema %s' % (where, _show(schema_shape)))
+            out.append('%s: tacky::core::wire has an object, the schema %s' % (where, _show(schema_shape)))
             return
         sfields = dict(schema_shape[1])
         tfields = dict(table_shape[1])
         for f, th in sorted(tfields.items()):
             if f not in sfields:
                 if th != 'string':
-                    out.append('%s.%s: typed %s in tacky::wire, missing from the schema'
+                    out.append('%s.%s: typed %s in tacky::core::wire, missing from the schema'
                                % (where, f, _show(th)))
                 continue
             compare_shape('%s.%s' % (where, f), sfields[f], th, out)
         for f, sh in sorted(sfields.items()):
             if f not in tfields and sh != 'string':
-                out.append('%s.%s: the schema says %s, but tacky::wire leaves it untyped, so it '
+                out.append('%s.%s: the schema says %s, but tacky::core::wire leaves it untyped, so it '
                            'crosses as a string' % (where, f, _show(sh)))
         return
     if isinstance(table_shape, tuple):
         if not (isinstance(schema_shape, tuple) and schema_shape[0] == table_shape[0]):
-            out.append('%s: tacky::wire says %s, the schema %s' % (where, _show(table_shape), _show(schema_shape)))
+            out.append('%s: tacky::core::wire says %s, the schema %s' % (where, _show(table_shape), _show(schema_shape)))
             return
         compare_shape(where + '[]', schema_shape[1], table_shape[1], out)
         return
     if schema_shape != table_shape:
-        out.append('%s: tacky::wire says %s, the schema %s' % (where, _show(table_shape), _show(schema_shape)))
+        out.append('%s: tacky::core::wire says %s, the schema %s' % (where, _show(table_shape), _show(schema_shape)))
 
 
 def _show(shape):
@@ -451,14 +451,14 @@ def check(schema):
         if name.startswith('<'):
             ev = events.get((mod, name.strip('<>')))
             if ev is None:
-                findings['replies'].append('%s: tacky::wire types an event the schema lacks' % key)
+                findings['replies'].append('%s: tacky::core::wire types an event the schema lacks' % key)
                 continue
             fields = tuple(sorted((f, norm_type(v['type'], types)) for f, v in ev.get('args', {}).items()))
             compare_shape(key, ('dict', fields), norm_hint(hint, table['types']), findings['replies'])
             continue
         m = methods.get((mod, name))
         if m is None:
-            findings['replies'].append('%s: tacky::wire types a reply of a method the schema lacks' % key)
+            findings['replies'].append('%s: tacky::core::wire types a reply of a method the schema lacks' % key)
             continue
         if m['kind'] != 'request':
             continue
@@ -469,19 +469,19 @@ def check(schema):
             shape = norm_type(m['reply'], types)
             if shape not in ('string',):
                 findings['replies'].append(
-                    '%s.%s: the schema types the reply %s, but tacky::wire has no entry, so it '
+                    '%s.%s: the schema types the reply %s, but tacky::core::wire has no entry, so it '
                     'crosses as a string' % (key[0], key[1], m['reply']))
     for key, hint in sorted(table['argschemas'].items()):
         mod, name = key.split('/', 1)
         m = methods.get((mod, name))
         if m is None:
-            findings['replies'].append('%s: tacky::wire decodes arguments of a method the schema lacks' % key)
+            findings['replies'].append('%s: tacky::core::wire decodes arguments of a method the schema lacks' % key)
             continue
         words = tcl.tcl_list(hint)
         for i in range(0, len(words) - 1, 2):
             a = m.get('args', {}).get(words[i])
             if a is None or a['type'] != 'base64':
-                findings['replies'].append('%s.%s: tacky::wire decodes it as base64; the schema %s'
+                findings['replies'].append('%s.%s: tacky::core::wire decodes it as base64; the schema %s'
                                            % (key, words[i], 'lacks it' if a is None else 'says ' + a['type']))
 
     # -- events -------------------------------------------------------------------
@@ -583,7 +583,7 @@ def main(argv):
         if total:
             print('check-api: %d finding%s' % (total, '' if total == 1 else 's'), file=sys.stderr)
             return 1
-        print('check-api: %d modules, %d methods, %d events, %d types; Tcl, tacky::wire '
+        print('check-api: %d modules, %d methods, %d events, %d types; Tcl, tacky::core::wire '
               'and generated files agree, and every tacky::* package header names its '
               'public commands' % counts(schema))
         return 0

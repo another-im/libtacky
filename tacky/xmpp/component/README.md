@@ -13,8 +13,8 @@ rule, and the entity on which the XEP modules shared with the client
 Nothing here is in the wire schema; this file is its contract. It needs
 `tacky::xmpp::session`, `tacky::xmpp`, `tackycrypto` (through the session)
 and snit (the entity and the modules are snit types), and nothing of the
-client package (`tacky::xmpp::client`), tacky/storage or tacky/keyring: the
-module files it loads are sourced one by one.
+client package (`tacky::xmpp::client`), tacky/core/storage.tcl or
+tacky/core/keyring.tcl: the module files it loads are sourced one by one.
 
 ## Files
 

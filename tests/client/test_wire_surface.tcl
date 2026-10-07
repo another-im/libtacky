@@ -9,12 +9,12 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::client
-package require tacky::wire
+package require tacky::core::wire
 
 # ---------------------------------------------------------------------------
 # The environment. Not tacky_env: that installs libtacky's `tacky` front end,
 # and what is under test here is the JSON dispatcher a host's transport
-# drives, which needs tacky::wire's `tacky` instead.
+# drives, which needs tacky::core::wire's `tacky` instead.
 # ---------------------------------------------------------------------------
 
 set ::isAcc  alice@example.com
@@ -61,7 +61,7 @@ proc isSetup {} {
     file mkdir $::isDir
     # Install the emit sink before backend exists: the constructor emits for
     # accounts it already knows about.
-    ::tacky::wire::install_emit isSink
+    ::tacky::core::wire::install_emit isSink
     tacky_type create ::tacky::backend -media-backend remote -transient 1 \
         -config-dir $::isDir -data-dir $::isDir -cache-dir $::isDir
     # Added but deliberately not enabled. The modules a request routes to are
@@ -85,7 +85,7 @@ proc isCleanup {} {
     catch {set ::tacky_muc::JoinTimeoutMs $::isJoinTimeout}
     catch {::tacky::backend destroy}
     catch {rename ::tacky {}}
-    catch {namespace delete ::tacky::wire::out}
+    catch {namespace delete ::tacky::core::wire::out}
     catch {file delete -force $::isDir}
     set ::isFrames {}
 }
@@ -401,7 +401,7 @@ proc isRequest {module method token {ms 3000}} {
     # A throw out of dispatch is a reply as far as the host is concerned only
     # if something answered the token first, so record it and look anyway.
     set threw ""
-    if {[catch {::tacky::wire::dispatch $frame} err]} { set threw $err }
+    if {[catch {::tacky::core::wire::dispatch $frame} err]} { set threw $err }
 
     set deadline [expr {[clock milliseconds] + $ms}]
     while {[clock milliseconds] < $deadline} {
@@ -515,7 +515,7 @@ test wire-surface-notifies-all-exist \
                 [::tacky::core::json::string $module] \
                 [::tacky::core::json::string $method] \
                 [isJsonArgs $args]]
-            if {![catch {::tacky::wire::dispatch $frame} err]} { continue }
+            if {![catch {::tacky::core::wire::dispatch $frame} err]} { continue }
             foreach pat $shapes {
                 if {[string match $pat $err]} {
                     lappend broken "$module/$method: $err"
@@ -533,7 +533,7 @@ test wire-surface-omemo-pull {omemo pull with each event a host names reaches th
             set frame [::tacky::core::json::array \
                 [::tacky::core::json::string omemo] [::tacky::core::json::string pull] \
                 [isJsonArgs [list acc $::isAcc jid $::isPeer event $ev]]]
-            if {[catch {::tacky::wire::dispatch $frame} err]} { lappend errs "$ev: $err" }
+            if {[catch {::tacky::core::wire::dispatch $frame} err]} { lappend errs "$ev: $err" }
         }
         join $errs "\n"
     } -result {}

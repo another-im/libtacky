@@ -59,9 +59,9 @@ snit::type tacky_setting {
     method PutOp {key value} {
         set raw [encoding convertto utf-8 $value]
         if {$options(-account) eq ""} {
-            return [::tacky::storage::op_app_put setting $key $raw]
+            return [::tacky::core::storage::op_app_put setting $key $raw]
         }
-        return [::tacky::storage::op_module_put $options(-account) setting $key $raw]
+        return [::tacky::core::storage::op_module_put $options(-account) setting $key $raw]
     }
 
     # The installation's instance hands `-acc A` to that account's own
@@ -136,7 +136,7 @@ snit::type tacky_setting {
     }
 
     method PutCert {host rec} {
-        $options(-store) commit [list [::tacky::storage::op_app_put certificate $host \
+        $options(-store) commit [list [::tacky::core::storage::op_app_put certificate $host \
             [encoding convertto utf-8 $rec]]]
         array unset CertAsked
     }
@@ -173,7 +173,7 @@ snit::type tacky_setting {
     tackymethod untrust_certificate {args} {
         $self RequireInstallation untrust_certificate
         set host [::tacky_cert::host {*}$args]
-        $options(-store) commit [list [::tacky::storage::op_app_delete certificate $host]]
+        $options(-store) commit [list [::tacky::core::storage::op_app_delete certificate $host]]
         array unset CertAsked
         return ""
     }

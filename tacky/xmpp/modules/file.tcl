@@ -915,9 +915,9 @@ snit::type tacky_file {
         if {$merged eq $have} return
         dict set recs $from $merged
         [$client store] commit [list \
-            [::tacky::storage::op_module_put_text [$client account_id] \
+            [::tacky::core::storage::op_module_put_text [$client account_id] \
                 attachment_hashes [$self UrlHash $url] $recs] \
-            [::tacky::storage::op_module_delete [$client account_id] \
+            [::tacky::core::storage::op_module_delete [$client account_id] \
                 attachment_hash [$self UrlHash $url]]]
     }
 
@@ -1183,7 +1183,7 @@ snit::type tacky_file {
         set done [expr {![catch {$store module_get_text $acc file sealed} v] && $v eq "1"}]
         if {![$self OnTheFly]} {
             if {$done} {
-                $store commit [list [::tacky::storage::op_module_delete $acc file sealed]]
+                $store commit [list [::tacky::core::storage::op_module_delete $acc file sealed]]
             }
             return
         }
@@ -1203,7 +1203,7 @@ snit::type tacky_file {
         $self SweepCancel
         set acc [$client account_id]
         set store [$client store]
-        $store commit [list [::tacky::storage::op_module_delete $acc file sealed]]
+        $store commit [list [::tacky::core::storage::op_module_delete $acc file sealed]]
         set urls [$self OmemoUrls]
         set queue {}
         if {$mode eq "seal"} {
@@ -1276,7 +1276,7 @@ snit::type tacky_file {
         set n $SweepCount
         $self SweepCancel
         if {$mode eq "seal"} {
-            [$client store] commit [list [::tacky::storage::op_module_put_text \
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
                 [$client account_id] file sealed 1]]
             if {$n} { jlog inform "sealed $n plaintext OMEMO attachment(s) at rest" }
         } elseif {$n} {
@@ -1446,13 +1446,13 @@ snit::type tacky_file {
     }
 
     method StoreAttachKey {hash iv key} {
-        [$client store] commit [list [::tacky::storage::op_module_put_text [$client account_id] \
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text [$client account_id] \
             attachment_key $hash \
             [list [binary encode base64 $iv] [binary encode base64 $key]]]]
     }
 
     method DropAttachKey {hash} {
-        [$client store] commit [list [::tacky::storage::op_module_delete [$client account_id] \
+        [$client store] commit [list [::tacky::core::storage::op_module_delete [$client account_id] \
             attachment_key $hash]]
     }
 
@@ -1476,14 +1476,14 @@ snit::type tacky_file {
     # Unchecked, and recorded so: a later Seal does not take the file for
     # one from before the record existed.
     method RecordUnchecked {hash} {
-        [$client store] commit [list [::tacky::storage::op_module_put_text \
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] attachment_verified $hash 0]]
     }
 
     method RecordVerified {hash verified} {
         [$client store] commit [list [expr {$verified
-            ? [::tacky::storage::op_module_put_text [$client account_id] attachment_verified $hash 1]
-            : [::tacky::storage::op_module_delete [$client account_id] attachment_verified $hash]}]]
+            ? [::tacky::core::storage::op_module_put_text [$client account_id] attachment_verified $hash 1]
+            : [::tacky::core::storage::op_module_delete [$client account_id] attachment_verified $hash]}]]
     }
 
     # RAM-backed scratch location when available: /dev/shm is guaranteed
@@ -2007,8 +2007,8 @@ snit::type tacky_file {
         # with them: a stranger's bogus one would otherwise judge every
         # later download of the url.
         [$client store] commit [list \
-            [::tacky::storage::op_module_delete [$client account_id] attachment_hashes $hash] \
-            [::tacky::storage::op_module_delete [$client account_id] attachment_hash $hash]]
+            [::tacky::core::storage::op_module_delete [$client account_id] attachment_hashes $hash] \
+            [::tacky::core::storage::op_module_delete [$client account_id] attachment_hash $hash]]
     }
 
     # --- Thumbnails a host drew, kept -------------------------------------
@@ -2058,8 +2058,8 @@ snit::type tacky_file {
             unset ThumbMeta($hash)
         }
         set acc [$client account_id]
-        return [list [::tacky::storage::op_module_delete $acc thumbnail $hash] \
-                     [::tacky::storage::op_module_delete $acc thumbnail_meta $hash]]
+        return [list [::tacky::core::storage::op_module_delete $acc thumbnail $hash] \
+                     [::tacky::core::storage::op_module_delete $acc thumbnail_meta $hash]]
     }
 
     method ThumbDrop {hash} {
@@ -2099,8 +2099,8 @@ snit::type tacky_file {
         set stamp [clock seconds]
         set acc [$client account_id]
         set head [encoding convertto utf-8 "$mime [dict get $opts -width] [dict get $opts -height]"]
-        lappend ops [::tacky::storage::op_module_put $acc thumbnail $hash $head\n$data] \
-                    [::tacky::storage::op_module_put_text $acc thumbnail_meta $hash "$n $stamp"]
+        lappend ops [::tacky::core::storage::op_module_put $acc thumbnail $hash $head\n$data] \
+                    [::tacky::core::storage::op_module_put_text $acc thumbnail_meta $hash "$n $stamp"]
         [$client store] commit $ops
         set ThumbMeta($hash) [list $n $stamp]
         incr ThumbBytes $n
@@ -2120,7 +2120,7 @@ snit::type tacky_file {
             lassign $ThumbMeta($hash) size stamp
             set now [clock seconds]
             if {$now - $stamp > $FILE_THUMB_REFRESH} {
-                [$client store] commit [list [::tacky::storage::op_module_put_text \
+                [$client store] commit [list [::tacky::core::storage::op_module_put_text \
                     [$client account_id] thumbnail_meta $hash "$size $now"]]
                 set ThumbMeta($hash) [list $size $now]
             }

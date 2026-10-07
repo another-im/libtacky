@@ -71,7 +71,7 @@ which is how the client changes account or chat cleanly.
 
 In this interpreter a method without `-command` answers in place (the read
 watermark uses that); with `-command` the answer comes through the same
-callback tokens a host over the JSON contract gets (`tacky/wire`), so
+callback tokens a host over the JSON contract gets (`tacky/core/wire.tcl`), so
 the code reads the same either way.
 
 ## The test

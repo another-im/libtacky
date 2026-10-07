@@ -398,11 +398,11 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	rm -f $(@D)/tcl/tacky/media/media_native.tcl
 	# The entry the worker sources before it calls tacky_embed_init: the
 	# name and path it has always had, so anotherim-js needs no change; the
-	# boot is the one libtacky.a runs (tacky/wire, ::tacky::wire::boot).
+	# boot is the one libtacky.a runs (tacky/core/wire.tcl, ::tacky::core::wire::boot).
 	printf '%s\n' \
 	    '# Written by platforms/wasm.mk: the worker boots the backend as libtacky.a does.' \
-	    'package require tacky::wire' \
-	    'proc tacky_embed_init {args} { ::tacky::wire::boot tacky_native_emit {*}$$args }' \
+	    'package require tacky::core::wire' \
+	    'proc tacky_embed_init {args} { ::tacky::core::wire::boot tacky_native_emit {*}$$args }' \
 	    > $(@D)/tcl/bin/tacky-embed.tcl
 	touch $@
 

@@ -220,9 +220,9 @@ snit::type tacky_serverinfo {
     method OutagePut {key value} {
         set id [$client account_id]
         if {$value eq ""} {
-            set op [::tacky::storage::op_module_delete $id outage $key]
+            set op [::tacky::core::storage::op_module_delete $id outage $key]
         } else {
-            set op [::tacky::storage::op_module_put_text $id outage $key $value]
+            set op [::tacky::core::storage::op_module_put_text $id outage $key $value]
         }
         [$client store] commit [list $op]
     }

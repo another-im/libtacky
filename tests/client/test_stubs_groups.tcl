@@ -8,7 +8,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
-package require tacky::wire
+package require tacky::core::wire
 
 set acc user@example.com
 
@@ -90,7 +90,7 @@ foreach {module method wargs ref} $stubs {
         "a frame calling $module $method gets the reserved error on its token, and nothing is sent or emitted" \
         {*}$stubs_captured -body {
             set before [stub_traces]
-            ::tacky::wire::dispatch [stub_frame $module $method $acc $wargs 41]
+            ::tacky::core::wire::dispatch [stub_frame $module $method $acc $wargs 41]
             stub_deliver 41
             set reply [lsearch -inline -exact -index 3 $::_emitted 41]
             list [lrange $reply 1 end] [expr {[stub_traces] eq $before}]
@@ -139,7 +139,7 @@ test stubs-the-reserved-modules-are-installed-on-every-account \
 test stubs-a-contacts-last-seen-is-left-unset \
     {a stored contact's roster row carries no last_seen: the field is reserved, not filled} \
     {*}$stubs_env -body {
-        [$::_client store] commit [list [::tacky::storage::op_roster_put \
+        [$::_client store] commit [list [::tacky::core::storage::op_roster_put \
             [$::_client account_id] bob@example.com -name Bob -subscription both \
             -ask "" -groups {} -approved 0]]
         lmap row [tacky roster get -acc $acc] { dict exists $row last_seen }

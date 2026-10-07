@@ -736,14 +736,14 @@ test caps-time-spoofed-answer-is-ignored {an answer from another JID than the on
     set ::ct
 } -result NONE
 
-# The method as a host calls it: a request frame through tacky::wire's
+# The method as a host calls it: a request frame through tacky::core::wire's
 # dispatch, answered on its token with a typed reply or an error frame.
 test caps-time-through-the-wire {a caps/time frame reaches the account's caps, the answer comes back on its token with offset_ms a JSON number, and a refusal as an error frame} \
     -setup {
-        package require tacky::wire
+        package require tacky::core::wire
         set ::ctFrames {}
         set ::ctSent {}
-        ::tacky::wire::install_emit {apply {{json} {lappend ::ctFrames $json}}}
+        ::tacky::core::wire::install_emit {apply {{json} {lappend ::ctFrames $json}}}
         set ::ctdir [file join [temporaryDirectory] ct-[pid]]
         file mkdir $::ctdir
         tacky_type create ::tacky::backend -media-backend remote -transient 1 \
@@ -754,12 +754,12 @@ test caps-time-through-the-wire {a caps/time frame reaches the account's caps, t
     } -cleanup {
         catch {::tacky::backend destroy}
         catch {rename ::tacky {}}
-        catch {namespace delete ::tacky::wire::out}
+        catch {namespace delete ::tacky::core::wire::out}
         file delete -force $::ctdir
     } -body {
         set cl [::tacky::backend client u@example.com]
-        ::tacky::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/x"},"t1"]}
-        ::tacky::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/y"},"t2"]}
+        ::tacky::core::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/x"},"t1"]}
+        ::tacky::core::wire::dispatch {["caps","time",{"acc":"u@example.com","to":"peer@example.com/y"},"t2"]}
         lassign $::ctSent q1 q2
         $cl iq feed [j iq -type result -from peer@example.com/x -id [xsearch $q1 -get @id] {
             j time -ns urn:xmpp:time { j tzo -body +05:30; j utc -body 2006-12-19T17:58:35Z }
@@ -968,7 +968,7 @@ test caps-cache-order-survives-a-restart {rows stored before the module started 
         set a [c account_id]
         set ops {}
         foreach {i stamp} {1 300 2 100 3 200} {
-            lappend ops [::tacky::storage::op_module_put_text $a caps [caps_flood_ver $i] \
+            lappend ops [::tacky::core::storage::op_module_put_text $a caps [caps_flood_ver $i] \
                 [dict create node "" identities {} features "" stored $stamp]]
         }
         [c store] commit $ops

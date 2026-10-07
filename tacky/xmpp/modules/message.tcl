@@ -1601,7 +1601,7 @@ snit::type tacky_message {
         set now [clock microseconds]
         if {!$force && $now - $ActivityStoredUs < $ActivityNoteUs} return
         set ActivityStoredUs $now
-        catch {[$client store] commit [list [::tacky::storage::op_module_put_text \
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] message activity $now]]}
     }
 

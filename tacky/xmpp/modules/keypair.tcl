@@ -20,7 +20,7 @@ proc ::xmpp::client::keypair::ensure {client module privKey pubKey} {
     if {$priv ne "" && $pub ne ""} { return [list $priv $pub] }
     lassign [tacky::crypto::generate_keypair] priv pub
     $store commit [list \
-        [::tacky::storage::op_module_put $acc $module $privKey $priv] \
-        [::tacky::storage::op_module_put $acc $module $pubKey $pub]]
+        [::tacky::core::storage::op_module_put $acc $module $privKey $priv] \
+        [::tacky::core::storage::op_module_put $acc $module $pubKey $pub]]
     return [list $priv $pub]
 }

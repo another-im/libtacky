@@ -18,9 +18,9 @@ Dates are when a decision was made; check `git log` for what landed since.
    ▼
  embed/tacky.c ── one backend thread with its own Tcl interpreter: every
    │              extension's *_Init (embed/extensions.h), then
-   │              ::tacky::wire::boot with the host's sink
+   │              ::tacky::core::wire::boot with the host's sink
    ▼
- tacky/wire        dispatch: only methods in the schema (tacky/wire/methods.tcl,
+ tacky/core/wire   dispatch: only methods in the schema (tacky/core/methods.tcl,
    │             generated); arguments typed; replies and events jsonified
    ▼
  tacky/xmpp/client the client object, over tacky/xmpp/modules: one module
@@ -30,8 +30,8 @@ Dates are when a decision was made; check `git log` for what landed since.
    ├── tacky/xmpp/session: the XMPP session, Tcl
    │     └── tacky::core ─ tacky-core (Rust): the stream core, one connection
    │                      per handle (resolve, connect, TLS, XML)
-   ├── tacky::keyring ─ tacky-keyring (Rust): the key vault
-   ├── sqlite3 (SQLCipher) ─ tacky/storage: one encrypted store per account
+   ├── tacky::core::keyring ─ tacky-keyring (Rust): the key vault
+   ├── sqlite3 (SQLCipher) ─ tacky/core/storage.tcl: one encrypted store per account
    ├── tacky::core::tls ─ tacky/https: HTTP uploads and downloads
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
@@ -110,6 +110,10 @@ failures for the host for 7 days.
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
+- `tacky/core/`: core's Tcl beside the `tacky::core` extension: the wire
+  (`wire.tcl`, `tacky::core::wire`, with the generated `methods.tcl`), the
+  store (`storage.tcl`, `tacky::core::storage`, `tacky_store`) and the
+  keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`).
 - `tacky-core/src`: the stream core (`stream/`: resolve, connect,
   TLS, the XML reader), the element view, the C ABI (`ffi/`, headers
   `include/tacky_core.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
@@ -142,7 +146,7 @@ failures for the host for 7 days.
    commit the regenerated files.
    `make check-api` must pass. Every method is `snake_case` (the older camelCase
    ones were renamed before the API froze, and check-api refuses a new one),
-   events `<PascalCase>`, types `PascalCase`. Generated files (`tacky/wire/methods.tcl`,
+   events `<PascalCase>`, types `PascalCase`. Generated files (`tacky/core/methods.tcl`,
    `tacky_ffi.h`, the handbook at `dist/HANDBOOK.md`) are never edited by hand.
    The handbook's Tcl reference is generated from the `tacky::*` package
    file headers (`tools/api/tclref.py`), and check-api fails when a public
@@ -166,7 +170,7 @@ failures for the host for 7 days.
 2. Handle stanzas through the client bus (`OnMessage` / IQ handlers). Check
    who sent each one.
 3. Expose methods and events in the schema, run `make gen-api`, and give
-   tacky::wire the reply types.
+   tacky::core::wire the reply types.
 4. Test with `mock_conn` in `tests/client/test_<name>.tcl`: the happy path, a
    spoofed sender, and errors.
 5. Run `make test` and `make check-api` in the container.
@@ -234,7 +238,7 @@ builds node dicts from the ABI's C element view (`ext/core/view.c`).
 tacky-xmpp, the `Backend` trait, the JSON tree commands and
 `ext/common/atcl_json.h` are deleted; the gate was the integration suite at
 develop's counts (Prosody 134/0/10, ejabberd 130/0/14), twice. Still to
-come: the keyring's JSON boundary (`tacky::keyring::native::call METHOD JSON`)
+come: the keyring's JSON boundary (`tacky::core::keyring::native::call METHOD JSON`)
 becomes a typed C ABI on its own branch. tcllib's json has left the
 archive: JSON is read by tacky-core's serde_json through a C view
 (`tacky_json_*`, the same shape as the element view) and written by quoting
@@ -331,7 +335,11 @@ and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
 `tacky::media::native`, `::host` and `::remote` (the files keep their
 names); lib/storage/tackystorage.tcl and lib/keyring/tackykeyring.tcl are
 storage.tcl and keyring.tcl (the packages `tacky::storage` and
-`tacky::keyring` as before). The in-process driver
+`tacky::keyring` as before). After alpha6 the wire, the store and the
+keyring's layer moved into tacky/core/ (wire.tcl with the generated
+methods.tcl, storage.tcl, keyring.tcl; one pkgIndex.tcl), as the packages
+`tacky::core::wire`, `tacky::core::storage` and `tacky::core::keyring`
+(namespaces likewise; the snit type `tacky_store` kept its name). The in-process driver
 tests/driver/tackydriver.tcl (`tackydriver`) is tests/driver/driver.tcl
 (`tacky::driver`). The suites named after those packages follow them:
 test_tackywire*.tcl are test_wire*.tcl, test_tackydriver*.tcl
@@ -464,7 +472,7 @@ missing required argument (`null` and `""` count as missing), and a value
 that is not of its type where the schema's type can be checked (int,
 double, bool, list, a list of ints or of objects, dict; for an optional
 argument `null` and `""` mean "not given" and skip the check). The required and typed
-arguments are generated into `tacky/wire/methods.tcl`. Other unknown
+arguments are generated into `tacky/core/methods.tcl`. Other unknown
 arguments pass through. `base64` arguments are
 decoded to bytes before dispatch; `bool` takes `true`/`false`, `1`/`0` and
 their string forms; otherwise the backend is untyped on the way in (`5` and
@@ -541,7 +549,7 @@ two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`
 (say 6222 and 6280 for the second). `make coverage` counts each language
 from its own tests; `coverage-all` instruments the extensions and merges.
 
-**Hacking, in detail.** Give `tacky/wire`'s reply table the reply's type
+**Hacking, in detail.** Give `tacky/core/wire.tcl`'s reply table the reply's type
 when it is not a string. A getter is a bare noun or `get_x`, a setter
 `set_x`, a predicate `is_x` or `has_x`. The handbook's prose: `docs/using.md`,
 `docs/building.md`, `docs/debugging.md`, `docs/hacking.md`;

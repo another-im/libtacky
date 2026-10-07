@@ -1,14 +1,14 @@
-# ::tacky::wire::jsonify_type (wire.tcl) beyond the shared
-# ::tacky::wire::jsonify instance: a private converter built from its own
+# ::tacky::core::wire::jsonify_type (wire.tcl) beyond the shared
+# ::tacky::core::wire::jsonify instance: a private converter built from its own
 # tables serialises by them, and going
 # away takes only itself -- the daemon's shared converter keeps working.
 package require tcltest
 namespace import ::tcltest::*
-package require tacky::wire
+package require tacky::core::wire
 
 set private {
     -setup {
-        ::tacky::wire::jsonify_type create ::jx \
+        ::tacky::core::wire::jsonify_type create ::jx \
             -types {pt {x int y int visible bool}} \
             -schemas {geo/point pt geo/points {list pt}} \
             -argschemas {geo/put {blob base64}}
@@ -22,7 +22,7 @@ test jsonify-private-converter-uses-its-own-tables {a private converter types fi
     {*}$private -body {
         list [::jx convert geo/point {x 3 y 4 visible 1}] \
             [::jx convert geo/points {{x 1 y 2 visible 0}}] \
-            [::jx has_schema geo/point] [::tacky::wire::jsonify has_schema geo/point]
+            [::jx has_schema geo/point] [::tacky::core::wire::jsonify has_schema geo/point]
     } -result [list {{"x":3,"y":4,"visible":true}} {[{"x":1,"y":2,"visible":false}]} 1 0]
 
 test jsonify-private-converter-decodes-its-own-args {decode_args follows the private argument schemas} \
@@ -35,13 +35,13 @@ test jsonify-destroy-removes-only-that-converter {destroying a private converter
     {*}$private -body {
         ::jx destroy
         list [info commands ::jx] [catch {::jx convert geo/point {}}] \
-            [::tacky::wire::jsonify convert color/batch {Romeo #dd00af}]
+            [::tacky::core::wire::jsonify convert color/batch {Romeo #dd00af}]
     } -result {{} 1 {{"Romeo":"#dd00af"}}}
 
 test jsonify-destroyed-name-can-be-reused {a converter's name is free again once it is destroyed} \
     {*}$private -body {
         ::jx destroy
-        ::tacky::wire::jsonify_type create ::jx -schemas {n/one {dict {n int}}}
+        ::tacky::core::wire::jsonify_type create ::jx -schemas {n/one {dict {n int}}}
         ::jx convert n/one {n 7}
     } -result {{"n":7}}
 
@@ -51,7 +51,7 @@ test jsonify-destroyed-name-can-be-reused {a converter's name is free again once
 test jsonify-scalars-that-are-not-finite-numbers-become-null \
     {int and double write null for Inf, NaN and text, and bool writes false for text} \
     -body {
-        set j ::tacky::wire::jsonify
+        set j ::tacky::core::wire::jsonify
         list [lmap v {1e999 -1e999 NaN abc 7 1.9 ""} { $j to_json $v int }] \
              [lmap v {1e999 NaN abc 0.25 3 ""} { $j to_json $v double }] \
              [lmap v {maybe 1 no ""} { $j to_json $v bool }]
@@ -65,17 +65,17 @@ test jsonify-message-thread-id-is-an-object {thread_id's reply crosses as {threa
     -body {
         # `string` is the default a callback result is converted with when
         # its method has no entry (install_emit's <Result>).
-        list [::tacky::wire::jsonify convert message/thread_id {thread o1 parent {}} string] \
-             [::tacky::wire::jsonify convert message/thread_id {thread {} parent {}} string]
+        list [::tacky::core::wire::jsonify convert message/thread_id {thread o1 parent {}} string] \
+             [::tacky::core::wire::jsonify convert message/thread_id {thread {} parent {}} string]
     } -result {{{"thread":"o1","parent":""}} {{"thread":"","parent":""}}}
 
 test jsonify-file-thumbnail-get {a kept thumbnail crosses as an object, its bytes base64} \
     -body {
-        list [::tacky::wire::jsonify convert file/get_thumbnail {data "\x00\n" mime image/webp width 4 height 3} string] \
-             [::tacky::wire::jsonify convert file/get_thumbnail {data {} mime {} width 0 height 0} string]
+        list [::tacky::core::wire::jsonify convert file/get_thumbnail {data "\x00\n" mime image/webp width 4 height 3} string] \
+             [::tacky::core::wire::jsonify convert file/get_thumbnail {data {} mime {} width 0 height 0} string]
     } -result {{{"data":"AAo=","mime":"image/webp","width":4,"height":3}} {{"data":"","mime":"","width":0,"height":0}}}
 
 test jsonify-storage-lock-info-is-an-object {lock_info, which storage info delegates to, crosses as the same object} \
     -body {
-        ::tacky::wire::jsonify convert storage/lock_info {status unlocked slots {} autolock 0 hardware {}} string
+        ::tacky::core::wire::jsonify convert storage/lock_info {status unlocked slots {} autolock 0 hardware {}} string
     } -result {{"status":"unlocked","slots":[],"autolock":0,"hardware":[]}}

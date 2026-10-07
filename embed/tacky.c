@@ -6,9 +6,10 @@
  * touches it. tacky_send and tacky_destroy reach it as Tcl events queued to
  * that thread (Tcl_ThreadQueueEvent); the Tcl side emits through the command
  * tacky_native_emit, which calls the host's callback on the backend thread.
- * Requests go to ::tacky::wire::dispatch and the backend comes up through
- * ::tacky::wire::boot: the JSON contract is tacky/wire's, this file only
- * carries it across the thread boundary.
+ * Requests go to ::tacky::core::wire::dispatch and the backend comes up
+ * through ::tacky::core::wire::boot: the JSON contract is
+ * tacky/core/wire.tcl's, this file only carries it across the thread
+ * boundary.
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -40,7 +41,7 @@ extern const unsigned char _binary_scripts_zip_end[];
 
 struct tacky {
     Tcl_ThreadId  tid;
-    Tcl_DString   boot;       /* ::tacky::wire::boot tacky_native_emit {*}backend_args */
+    Tcl_DString   boot;       /* ::tacky::core::wire::boot tacky_native_emit {*}backend_args */
 #ifdef TACKY_TEST_HOOKS
     Tcl_DString   testStop;   /* Tcl the stop event runs before `tacky::backend destroy` */
     Tcl_DString   testInit;   /* Tcl run after the boot */
@@ -92,7 +93,8 @@ static void Emit(tacky *t, const char *s, Tcl_Size len) {
     Tcl_DStringFree(&ds);
 }
 
-/* tacky_native_emit json: what tacky/wire's sink calls with one message. */
+/* tacky_native_emit json: what tacky/core/wire.tcl's sink calls with one
+ * message. */
 static int EmitCmd(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
     Tcl_Size len;
     const char *s;
@@ -163,7 +165,7 @@ static int DispatchEventProc(Tcl_Event *evPtr, int flags) {
     /* The host's bytes are UTF-8; invalid sequences become U+FFFD. */
     Tcl_ExternalToUtfDStringEx(NULL, t->utf8, ev->json, (Tcl_Size)ev->len,
                                TCL_ENCODING_PROFILE_REPLACE, &ds, NULL);
-    cmd[0] = Tcl_NewStringObj("::tacky::wire::dispatch", -1);
+    cmd[0] = Tcl_NewStringObj("::tacky::core::wire::dispatch", -1);
     cmd[1] = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
     Tcl_DStringFree(&ds);
     Tcl_IncrRefCount(cmd[0]);
@@ -185,7 +187,7 @@ static int StopEventProc(Tcl_Event *evPtr, int flags) {
 
     (void)flags;
     /* A request on the stack runs a nested event loop (a vwait in
-     * tacky::wire or backend): `tacky::backend destroy` is not run underneath it. The
+     * tacky::core::wire or backend): `tacky::backend destroy` is not run underneath it. The
      * event stays queued (0: not handled) and runs once that request has
      * returned to the loop. */
     if (t->depth > 0) return 0;
@@ -239,12 +241,12 @@ static const char *BackendInit(tacky *t) {
 #undef INIT
     /* Before the boot: backend's constructor emits for the accounts it knows. */
     Tcl_CreateObjCommand(interp, "tacky_native_emit", EmitCmd, t, NULL);
-    if (Tcl_EvalEx(interp, "package require tacky::wire", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
-        return "package require tacky::wire";
+    if (Tcl_EvalEx(interp, "package require tacky::core::wire", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        return "package require tacky::core::wire";
     }
     /* A list, so each argument is one word whatever it holds. */
     if (Tcl_EvalEx(interp, Tcl_DStringValue(&t->boot), -1, TCL_EVAL_GLOBAL) != TCL_OK) {
-        return "::tacky::wire::boot";
+        return "::tacky::core::wire::boot";
     }
 #ifdef TACKY_TEST_HOOKS
     /* tests/embed_host.c: a request that runs a nested event loop. */
@@ -359,7 +361,7 @@ tacky *tacky_create(const char *const *backend_args, tacky_emit_fn emit, void *u
     t->emit = emit;
     t->ud = ud;
     Tcl_DStringInit(&t->boot);
-    Tcl_DStringAppendElement(&t->boot, "::tacky::wire::boot");
+    Tcl_DStringAppendElement(&t->boot, "::tacky::core::wire::boot");
     Tcl_DStringAppendElement(&t->boot, "tacky_native_emit");
 #ifdef TACKY_TEST_HOOKS
     Tcl_DStringInit(&t->testStop);
