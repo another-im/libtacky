@@ -1,6 +1,7 @@
-// libwebrtc's log for jlog: set-log-level level ?callback?. The frame
-// stream writer (framestream/) logs into it too. Lines are queued to the
-// Tcl thread.
+// libwebrtc's log to the host's on_log (tacky_media_config). The frame stream
+// writer (framestream/) logs into it too. Process-wide, as libwebrtc's log
+// is: the last tacky_media_open with an on_log owns the sink, and closing that
+// backend silences it.
 #include "backend.h"
 
 #include <mutex>
@@ -16,56 +17,44 @@ namespace tackywebrtc {
 namespace {
 using namespace webrtc;
 
-struct LogEvent {
-    Tcl_Event header;
-    std::string* callback;
-    std::string* level;
-    std::string* message;
-};
-
-int LogEventProc(Tcl_Event* ev, int flags) {
-    (void)flags;
-    auto* e = reinterpret_cast<LogEvent*>(ev);
-    Tcl_Interp* ip = B()->interp;
-    if (ip != nullptr && !e->callback->empty()) {
-        Tcl_Obj* cmd = Tcl_NewStringObj(e->callback->c_str(), -1);
-        Tcl_IncrRefCount(cmd);
-        Tcl_Obj* full = Tcl_DuplicateObj(cmd);
-        Tcl_ListObjAppendElement(ip, full, Tcl_NewIntObj(0));
-        Tcl_ListObjAppendElement(ip, full, Tcl_NewStringObj(e->level->c_str(), -1));
-        Tcl_ListObjAppendElement(ip, full, Tcl_NewStringObj(e->message->c_str(), -1));
-        Tcl_IncrRefCount(full);
-        if (Tcl_GlobalEvalObj(ip, full) != TCL_OK) Tcl_BackgroundException(ip, TCL_ERROR);
-        Tcl_DecrRefCount(full);
-        Tcl_DecrRefCount(cmd);
-    }
-    delete e->callback;
-    delete e->level;
-    delete e->message;
-    return 1;
-}
-
-const char* LevelName(LoggingSeverity severity) {
+tacky_media_log_level LevelOf(LoggingSeverity severity) {
     switch (severity) {
-        case LS_VERBOSE: return "verbose";
-        case LS_INFO: return "info";
-        case LS_WARNING: return "warning";
-        case LS_ERROR: return "error";
-        case LS_NONE: return "none";
+        case LS_VERBOSE: return TACKY_MEDIA_LOG_VERBOSE;
+        case LS_INFO: return TACKY_MEDIA_LOG_INFO;
+        case LS_WARNING: return TACKY_MEDIA_LOG_WARNING;
+        case LS_ERROR: return TACKY_MEDIA_LOG_ERROR;
+        case LS_NONE: return TACKY_MEDIA_LOG_NONE;
     }
-    return "info";
+    return TACKY_MEDIA_LOG_INFO;
 }
 
-class TclLogSink : public LogSink {
+// libwebrtc has no debug or fatal: debug is its info, fatal its error.
+LoggingSeverity SeverityOf(tacky_media_log_level level) {
+    switch (level) {
+        case TACKY_MEDIA_LOG_NONE: return LS_NONE;
+        case TACKY_MEDIA_LOG_FATAL:
+        case TACKY_MEDIA_LOG_ERROR: return LS_ERROR;
+        case TACKY_MEDIA_LOG_WARNING: return LS_WARNING;
+        case TACKY_MEDIA_LOG_INFO:
+        case TACKY_MEDIA_LOG_DEBUG: return LS_INFO;
+        case TACKY_MEDIA_LOG_VERBOSE: return LS_VERBOSE;
+    }
+    return LS_NONE;
+}
+
+// libwebrtc calls OnLogMessage with its logging lock held, so mu_ is never
+// held across a call into libwebrtc's logging (AddLogToStream takes that
+// lock): only the host's function and its argument are under it, which is
+// also what makes LogClose wait for a line in progress.
+class HostLogSink : public LogSink {
  public:
-    void SetCallback(const std::string& callback) {
+    void Set(tacky_media_log_fn fn, void* user) {
         std::lock_guard<std::mutex> guard(mu_);
-        callback_ = callback;
+        fn_ = fn;
+        user_ = user;
     }
 
-    void OnLogMessage(const std::string& message) override {
-        Relay(message, LS_INFO);
-    }
+    void OnLogMessage(const std::string& message) override { Relay(message, LS_INFO); }
 
     void OnLogMessage(const std::string& message, LoggingSeverity severity) override {
         Relay(message, severity);
@@ -78,112 +67,71 @@ class TclLogSink : public LogSink {
 
  private:
     void Relay(const std::string& message, LoggingSeverity severity) {
-        Backend* b = B();
-        if (b->tcl_thread == nullptr) return;
-        std::string callback;
-        {
-            std::lock_guard<std::mutex> guard(mu_);
-            if (callback_.empty()) return;
-            callback = callback_;
-        }
-        auto* ev = reinterpret_cast<LogEvent*>(Tcl_Alloc(sizeof(LogEvent)));
-        ev->header.proc = LogEventProc;
-        ev->header.nextPtr = nullptr;
-        ev->callback = new std::string(callback);
-        ev->level = new std::string(LevelName(severity));
-        // jlog adds its own newline.
-        std::string text = message;
+        // One line, no newline (tacky_media.h).
+        std::string text = "webrtc: " + message;
         while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-        ev->message = new std::string(text);
-        Tcl_ThreadQueueEvent(b->tcl_thread, &ev->header, TCL_QUEUE_TAIL);
-        Tcl_ThreadAlert(b->tcl_thread);
+        std::lock_guard<std::mutex> guard(mu_);
+        if (fn_ != nullptr) fn_(user_, LevelOf(severity), text.c_str());
     }
 
     std::mutex mu_;
-    std::string callback_;
+    tacky_media_log_fn fn_ = nullptr;
+    void* user_ = nullptr;
 };
 
-TclLogSink* Sink() {
-    static TclLogSink sink;
+HostLogSink* Sink() {
+    static HostLogSink sink;
     return &sink;
 }
 
+// Under g_ops, as are all three entry points below.
+const tacky_media_backend* g_owner = nullptr;
+tacky_media_log_level g_level = TACKY_MEDIA_LOG_NONE;
 bool g_attached = false;
 
-// The frame stream writer logs through its own hook.
+// The frame stream writer logs through its own hook; its levels are ours.
 void TfsToWebrtcLog(tfsLogLevel level, const char* message) {
-    LoggingSeverity sev = level <= TFS_LOG_ERROR ? LS_ERROR
-                        : level == TFS_LOG_WARNING ? LS_WARNING
-                        : level == TFS_LOG_INFO ? LS_INFO : LS_VERBOSE;
+    LoggingSeverity sev = SeverityOf(static_cast<tacky_media_log_level>(level));
     RTC_LOG_V(sev) << "framestream: " << (message ? message : "");
 }
 
-// jlog level names; debug maps to LS_INFO, fatal to LS_ERROR.
-bool ParseLevel(const std::string& name, LoggingSeverity* out) {
-    if (name == "verbose") { *out = LS_VERBOSE; return true; }
-    if (name == "debug" || name == "info") { *out = LS_INFO; return true; }
-    if (name == "warning") { *out = LS_WARNING; return true; }
-    if (name == "error" || name == "fatal") { *out = LS_ERROR; return true; }
-    if (name == "none") { *out = LS_NONE; return true; }
-    return false;
+// Never stderr, which a library has no business writing to: libwebrtc's
+// default debug output goes, and only the sink is left.
+void Apply() {
+    LoggingSeverity severity = g_owner != nullptr ? SeverityOf(g_level) : LS_NONE;
+    LogMessage::LogToDebug(LS_NONE);
+    LogMessage::SetLogToStderr(false);
+    if (g_attached) LogMessage::RemoveLogToStream(Sink());
+    g_attached = severity != LS_NONE;
+    if (g_attached) LogMessage::AddLogToStream(Sink(), severity);
+    tfsInitLogger(g_attached ? static_cast<tfsLogLevel>(g_level) : TFS_LOG_NONE,
+                  TfsToWebrtcLog);
 }
 
 }  // namespace
 
-int LogSetLevelCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
-    if (objc != 2 && objc != 3) {
-        Tcl_WrongNumArgs(ip, 1, objv, "level ?callback?");
-        return TCL_ERROR;
+void LogOpen(const tacky_media_backend* owner, tacky_media_log_fn fn, void* user,
+             tacky_media_log_level level) {
+    if (fn != nullptr) {
+        g_owner = owner;
+        g_level = level;
+        Sink()->Set(fn, user);
     }
-    std::string name = Tcl_GetString(objv[1]);
-    LoggingSeverity severity;
-    if (!ParseLevel(name, &severity)) {
-        Tcl_SetObjResult(ip, Tcl_ObjPrintf(
-            "unknown log level \"%s\": must be verbose, debug, info, warning,"
-            " error, fatal or none", name.c_str()));
-        return TCL_ERROR;
-    }
-    std::string callback = objc == 3 ? Tcl_GetString(objv[2]) : "";
-    Sink()->SetCallback(callback);
-    tfsInitLogger(name == "none" ? TFS_LOG_NONE
-                    : severity == LS_VERBOSE ? TFS_LOG_DEBUG
-                    : severity == LS_INFO ? TFS_LOG_INFO
-                    : severity == LS_WARNING ? TFS_LOG_WARNING : TFS_LOG_ERROR,
-                    TfsToWebrtcLog);
-
-    if (name == "none") {
-        if (g_attached) {
-            LogMessage::RemoveLogToStream(Sink());
-            g_attached = false;
-        }
-        LogMessage::LogToDebug(LS_NONE);
-        LogMessage::SetLogToStderr(false);
-        return TCL_OK;
-    }
-    if (callback.empty()) {
-        if (g_attached) {
-            LogMessage::RemoveLogToStream(Sink());
-            g_attached = false;
-        }
-        LogMessage::SetLogToStderr(true);
-        LogMessage::LogToDebug(severity);
-        return TCL_OK;
-    }
-    // LS_NONE alone does not stop libwebrtc's stderr writer.
-    LogMessage::LogToDebug(LS_NONE);
-    LogMessage::SetLogToStderr(false);
-    if (g_attached) LogMessage::RemoveLogToStream(Sink());
-    LogMessage::AddLogToStream(Sink(), severity);
-    g_attached = true;
-    return TCL_OK;
+    Apply();
 }
 
-void LogDetach() {
-    Sink()->SetCallback("");
-    if (g_attached) {
-        LogMessage::RemoveLogToStream(Sink());
-        g_attached = false;
-    }
+void LogSetLevel(const tacky_media_backend* owner, tacky_media_log_level level) {
+    if (owner != g_owner) return;
+    g_level = level;
+    Apply();
+}
+
+void LogClose(const tacky_media_backend* owner) {
+    if (owner != g_owner) return;
+    g_owner = nullptr;
+    g_level = TACKY_MEDIA_LOG_NONE;
+    Apply();
+    Sink()->Set(nullptr, nullptr);
 }
 
 }  // namespace tackywebrtc

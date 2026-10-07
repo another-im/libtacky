@@ -1033,6 +1033,7 @@ snit::type taco_calls {
             track           { $self OnTrack $sid $ev }
             videoChannel    { $self OnVideoChannel $sid $ev }
             deviceFallback  { $self OnDeviceFallback $sid $ev }
+            deviceLost      { $self OnDeviceLost $sid $ev }
             error           { $self OnMediaError $sid $ev }
         }
     }
@@ -1439,6 +1440,14 @@ snit::type taco_calls {
         if {[dict get $ev kind] eq "camera"} { set what camera }
         $client emit calls <Warning> -sid $sid \
             -reason "$what device unavailable, using default"
+    }
+
+    # The device a side had open stopped mid-call (a headset unplugged):
+    # the side sends or plays nothing until a device is picked again
+    # (set_devices), so the user is told, as for a side that never opened.
+    method OnDeviceLost {sid ev} {
+        $client emit calls <Warning> -sid $sid \
+            -reason "[$self AudioSide $ev] device lost: [dict get $ev reason]"
     }
 
     # Backend errors. Each op the module drives has its own report, since
@@ -2840,7 +2849,7 @@ snit::type taco_calls {
 # (tacky::media capabilities), the way jinglefile claims its data channel
 # only when the backend has one: Jingle itself always (a file goes over
 # IBB with no media at all); RTP, audio, JMI, DTLS-SRTP and ICE-UDP only
-# when the backend carries an audio call (not the lib/stubs stand-ins);
+# when the backend carries an audio call;
 # video only when it carries a video one too. DTLS and ICE-UDP are also
 # what a data channel runs on.
 proc calls_features {caps} {

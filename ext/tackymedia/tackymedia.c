@@ -1,0 +1,1340 @@
+/*
+ * tackymedia.c - Tcl 9 extension: libtacky's one native media binding, over
+ * the media library's C ABI (native/tacky-media/include/tacky_media.h).
+ *
+ * The header is the C form of the tacky::media contract
+ * (lib/tackymedia/media.tcl), so this file only converts: Tcl values to C
+ * strings, enums and byte buffers on the way in, and every tacky_media_event
+ * to one Tcl callback in the contract's event shape on the way out. What the
+ * peers, tracks, devices and data channels do is the implementation's;
+ * lib/tackymedia/media_native.tcl registers the backend over these commands.
+ *
+ * Any implementation of the header can sit behind it: the libtackymedia
+ * this extension is linked against (libdatachannel + rtc-ma + rtc-mv), or a
+ * library named with `open -lib PATH`, loaded with dlopen and reached
+ * through the same table of function pointers (Api below) --
+ * libtackymedia_webrtc.so, the implementation over libwebrtc. Built with
+ * -DTACKYMEDIA_NO_LINKED (a MEDIA_BACKEND=webrtc build, which has no
+ * libtackymedia) it links none, and every open names its library;
+ * ::tacky::media::rtc::linked says which build this is (1 or 0).
+ *
+ *   tacky::media::rtc::open -command CMD ?-lib PATH? ?-frame-dir DIR?
+ *                           ?-sanitize-sdp BOOL?                    -> handle
+ *   tacky::media::rtc::close H
+ *   tacky::media::rtc::status H          -> {abi name peers frameDir}
+ *   tacky::media::rtc::capabilities H    -> {flag 0|1 ...}, every flag
+ *   tacky::media::rtc::codecs H          -> {audio {opus} video {vp8}}
+ *   tacky::media::rtc::payload-types H   -> {audio {{id name clockrate channels}}
+ *                                            video {{id name clockrate}}}
+ *   tacky::media::rtc::enumerate-audio-devices H
+ *                                        -> {capture {{name id default}} playback {...}}
+ *   tacky::media::rtc::enumerate-cameras H -> {{name id facing} ...}
+ *   tacky::media::rtc::log-level LEVEL ?CMD?
+ *
+ *   tacky::media::rtc::create-peer H PC ?-ice-servers L? ?-data B? ?-role R?
+ *                                  ?-disable-video B? ?-bind-address A?
+ *   tacky::media::rtc::close-peer H PC
+ *   tacky::media::rtc::add-track H PC TRACK ?-kind K? ?-direction D?
+ *   tacky::media::rtc::set-local-description H PC ?-sdp S? ?-type T?
+ *   tacky::media::rtc::set-remote-description H PC -sdp S -type T
+ *   tacky::media::rtc::add-remote-candidate H PC -candidate C ?-mid M?
+ *   tacky::media::rtc::open-data-channel H PC ?-label L?
+ *   tacky::media::rtc::send-data H PC BYTES
+ *   tacky::media::rtc::buffered-amount H PC -> bytes
+ *   tacky::media::rtc::close-data H PC
+ *   tacky::media::rtc::attach-audio H PC TRACK ?-input ID? ?-output ID?
+ *                                   ?-input-volume V? ?-output-volume V?
+ *   tacky::media::rtc::set-audio-device H PC -kind capture|playback -id ID
+ *   tacky::media::rtc::set-audio-volume H PC -kind capture|playback -volume V
+ *   tacky::media::rtc::attach-video-sender H PC TRACK ?-device-id ID?
+ *   tacky::media::rtc::attach-video-receiver H PC TRACK
+ *   tacky::media::rtc::set-video-enabled H PC -on B
+ *   tacky::media::rtc::set-video-device H PC -id ID
+ *   tacky::media::rtc::open-preview H NAME ?-device-id ID?
+ *   tacky::media::rtc::close-preview H NAME
+ *   tacky::media::rtc::stats H PC        -> dict of tacky_media_stats
+ *
+ * The options are the contract's own, so the adapter passes what it is given.
+ *
+ * Events go to `{*}CMD PC TYPE ?KEY VALUE ...?`, the keys media.tcl documents
+ * (sdp sdpType, candidate mid, state, track kind mid, track direction mid
+ * channel, kind id reason, op reason fatal ?kind? ?sdpType?, state label,
+ * bytes, nothing, kind id reason), so the adapter hands them to
+ * ::tacky::media::emit as they are. They are delivered on the thread that
+ * opened the backend, from its event loop: tacky_media_poll_fd is watched
+ * with Tcl_CreateFileHandler and each readable drains the queue with
+ * tacky_media_poll(b, 0), which never blocks -- so tacky_media_wakeup, for a
+ * poll that waits, has nothing to wake. An implementation without a
+ * descriptor is polled from a timer instead.
+ *
+ * A refusal (a negative TACKY_MEDIA_E_*) is a Tcl error with -errorcode
+ * {ATCL tackymedia::rtc <code> <NAME>}, NAME the code without its prefix
+ * (INVALID, CLOSED, UNSUPPORTED, NOMEM, EXISTS, STATE, VERSION, FAILURE), or
+ * LOAD for a library that would not load. What goes wrong after a call was
+ * accepted is an `error` event, as the header says.
+ *
+ * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ROBOTS.md §7.1).
+ */
+#if !defined(_WIN32) && !defined(__APPLE__)
+#  define _DEFAULT_SOURCE 1
+#endif
+
+#include "another_tcl.h"
+#include "tacky_media.h"
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PKG "tackymedia::rtc"
+#define PKG_VERSION "0.1"
+#define NS "::tacky::media::rtc::"
+
+/* Not an TACKY_MEDIA_E_*: the library named by -lib would not load. */
+#define TACKYMEDIA_E_LOAD (-100)
+
+/* How often an implementation with no poll descriptor is polled. */
+#define POLL_MS 10
+
+/* -- the implementation ------------------------------------------------- */
+
+/* Every function of the header this file calls, once: the table below is
+ * filled with the linked library's addresses, or with dlsym's for a library
+ * named by path, and nothing calls tacky_media_* but through it. */
+#define ABI_FUNCTIONS(X)                                                                  \
+    X(uint32_t, tacky_media_abi_version, (void))                                          \
+    X(const char *, tacky_media_strerror, (int))                                          \
+    X(const char *, tacky_media_media_kind_name, (tacky_media_media_kind))                \
+    X(const char *, tacky_media_device_kind_name, (tacky_media_device_kind))              \
+    X(const char *, tacky_media_connection_state_name, (tacky_media_connection_state))    \
+    X(const char *, tacky_media_gathering_state_name, (tacky_media_gathering_state))      \
+    X(const char *, tacky_media_signaling_state_name, (tacky_media_signaling_state))      \
+    X(const char *, tacky_media_video_direction_name, (tacky_media_video_direction))      \
+    X(const char *, tacky_media_channel_kind_name, (tacky_media_channel_kind))            \
+    X(const char *, tacky_media_data_state_name, (tacky_media_data_state))                \
+    X(const char *, tacky_media_capability_name, (tacky_media_cap))                       \
+    X(int, tacky_media_open, (const tacky_media_config *, tacky_media_backend **))        \
+    X(int, tacky_media_close, (tacky_media_backend *))                                    \
+    X(int, tacky_media_poll, (tacky_media_backend *, int))                                \
+    X(int, tacky_media_poll_fd, (tacky_media_backend *))                                  \
+    X(int, tacky_media_set_log_level, (tacky_media_backend *, tacky_media_log_level))     \
+    X(int, tacky_media_capabilities, (tacky_media_backend *, uint32_t *))                 \
+    X(int, tacky_media_codecs, (tacky_media_backend *, tacky_media_media_kind,            \
+                                const char *const **, size_t *))                          \
+    X(int, tacky_media_payload_types, (tacky_media_backend *, tacky_media_media_kind,     \
+                                       tacky_media_payload_type **, size_t *))            \
+    X(int, tacky_media_status_get, (tacky_media_backend *, tacky_media_status *, size_t)) \
+    X(void, tacky_media_free, (void *))                                                   \
+    X(int, tacky_media_create_peer, (tacky_media_backend *, const char *,                 \
+                                     const tacky_media_peer_config *, tacky_media_pc **)) \
+    X(tacky_media_pc *, tacky_media_peer, (tacky_media_backend *, const char *))          \
+    X(int, tacky_media_close_peer, (tacky_media_pc *))                                    \
+    X(int, tacky_media_add_track, (tacky_media_pc *, const char *, tacky_media_media_kind, \
+                                   tacky_media_direction))                                \
+    X(int, tacky_media_set_local_description, (tacky_media_pc *, const char *, const char *)) \
+    X(int, tacky_media_set_remote_description, (tacky_media_pc *, const char *, const char *)) \
+    X(int, tacky_media_add_remote_candidate, (tacky_media_pc *, const char *, const char *)) \
+    X(int, tacky_media_open_data_channel, (tacky_media_pc *, const char *))               \
+    X(int, tacky_media_send_data, (tacky_media_pc *, const void *, size_t))               \
+    X(int, tacky_media_buffered_amount, (tacky_media_pc *, size_t *))                     \
+    X(int, tacky_media_close_data, (tacky_media_pc *))                                    \
+    X(int, tacky_media_attach_audio, (tacky_media_pc *, const char *,                     \
+                                      const tacky_media_audio_options *))                 \
+    X(int, tacky_media_set_audio_device, (tacky_media_pc *, tacky_media_device_kind, const char *)) \
+    X(int, tacky_media_set_audio_volume, (tacky_media_pc *, tacky_media_device_kind, float)) \
+    X(int, tacky_media_attach_video_sender, (tacky_media_pc *, const char *, const char *)) \
+    X(int, tacky_media_attach_video_receiver, (tacky_media_pc *, const char *))           \
+    X(int, tacky_media_set_video_enabled, (tacky_media_pc *, int))                        \
+    X(int, tacky_media_set_video_device, (tacky_media_pc *, const char *))                \
+    X(int, tacky_media_open_preview, (tacky_media_backend *, const char *, const char *, void *)) \
+    X(int, tacky_media_close_preview, (tacky_media_backend *, const char *))              \
+    X(int, tacky_media_enumerate_audio_devices, (tacky_media_backend *, tacky_media_device **, size_t *)) \
+    X(int, tacky_media_enumerate_cameras, (tacky_media_backend *, tacky_media_device **, size_t *)) \
+    X(int, tacky_media_pc_stats, (tacky_media_pc *, tacky_media_stats *, size_t))
+
+typedef struct {
+#define X(ret, name, params) ret (*name) params;
+    ABI_FUNCTIONS(X)
+#undef X
+} Api;
+
+#ifndef TACKYMEDIA_NO_LINKED
+static const Api linkedApi = {
+#define X(ret, name, params) name,
+    ABI_FUNCTIONS(X)
+#undef X
+};
+#endif
+
+/* One open backend. */
+typedef struct {
+    Tcl_Interp *interp;
+    const Api *api;           /* &linkedApi, or &loaded */
+    Api loaded;
+    void *dl;                 /* the -lib library, NULL for the linked one */
+    tacky_media_backend *b;
+    Tcl_Obj *command;         /* the event callback prefix */
+    int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
+    Tcl_TimerToken timer;
+    int dispatching;          /* inside tacky_media_poll */
+    int closing;              /* closed while dispatching: finished after it */
+} Backend;
+
+/* -- the log sink -------------------------------------------------------- */
+
+/* The header's log sink is process-wide and called at once from any thread,
+ * so a line is copied into a Tcl event for the thread that set the sink and
+ * runs its command there. One sink for the process, as the library has. */
+typedef struct {
+    Tcl_Event header;
+    tacky_media_log_level level;
+    char line[];
+} LogEvent;
+
+static Tcl_Mutex logMutex;
+static Tcl_ThreadId logThread;
+static Tcl_Interp *logInterp;     /* NULL: no sink */
+static Tcl_Obj *logCommand;       /* owned by logThread */
+static tacky_media_log_level logLevel = TACKY_MEDIA_LOG_NONE;
+
+/* The levels, in the header's order (tacky_media_log_level). */
+static const char *const LOG_LEVELS[] = {
+    "none", "fatal", "error", "warning", "info", "debug", "verbose", NULL
+};
+
+static int
+LogEventProc(Tcl_Event *evPtr, int flags)
+{
+    LogEvent *e = (LogEvent *) evPtr;
+    Tcl_Obj *cmd;
+    (void) flags;
+    if (logInterp == NULL || logCommand == NULL) return 1;
+    cmd = Tcl_DuplicateObj(logCommand);
+    Tcl_IncrRefCount(cmd);
+    Tcl_ListObjAppendElement(NULL, cmd, Tcl_NewStringObj(LOG_LEVELS[e->level], -1));
+    Tcl_ListObjAppendElement(NULL, cmd, Tcl_NewStringObj(e->line, -1));
+    if (Tcl_EvalObjEx(logInterp, cmd, TCL_EVAL_GLOBAL) != TCL_OK) {
+        Tcl_BackgroundException(logInterp, TCL_ERROR);
+    }
+    Tcl_DecrRefCount(cmd);
+    return 1;
+}
+
+static void
+OnLog(void *user, tacky_media_log_level level, const char *line)
+{
+    size_t n = strlen(line);
+    LogEvent *e;
+    (void) user;
+    if ((int) level < TACKY_MEDIA_LOG_FATAL || level > TACKY_MEDIA_LOG_VERBOSE) return;
+    Tcl_MutexLock(&logMutex);
+    if (logInterp != NULL) {
+        e = (LogEvent *) Tcl_Alloc(sizeof *e + n + 1);
+        e->header.proc = LogEventProc;
+        e->level = level;
+        memcpy(e->line, line, n + 1);
+        Tcl_ThreadQueueEvent(logThread, &e->header, TCL_QUEUE_TAIL | TCL_QUEUE_ALERT_IF_EMPTY);
+    }
+    Tcl_MutexUnlock(&logMutex);
+}
+
+static int
+IsLogEvent(Tcl_Event *evPtr, void *cd)
+{
+    (void) cd;
+    return evPtr->proc == LogEventProc;
+}
+
+/* The interp that holds the sink goes away: no line runs against it. */
+static void
+LogInterpDeleted(void *cd, Tcl_Interp *interp)
+{
+    (void) cd;
+    if (logInterp != interp) return;
+    Tcl_MutexLock(&logMutex);
+    logInterp = NULL;
+    Tcl_MutexUnlock(&logMutex);
+    Tcl_DeleteEvents(IsLogEvent, NULL);
+    if (logCommand) Tcl_DecrRefCount(logCommand);
+    logCommand = NULL;
+}
+
+/* -- errors -------------------------------------------------------------- */
+
+static const char *
+code_name(int rc)
+{
+    switch (rc) {
+    case TACKY_MEDIA_E_INVALID:     return "INVALID";
+    case TACKY_MEDIA_E_CLOSED:      return "CLOSED";
+    case TACKY_MEDIA_E_UNSUPPORTED: return "UNSUPPORTED";
+    case TACKY_MEDIA_E_NOMEM:       return "NOMEM";
+    case TACKY_MEDIA_E_EXISTS:      return "EXISTS";
+    case TACKY_MEDIA_E_STATE:       return "STATE";
+    case TACKY_MEDIA_E_VERSION:     return "VERSION";
+    case TACKY_MEDIA_E_FAILURE:     return "FAILURE";
+    case TACKYMEDIA_E_LOAD:         return "LOAD";
+    default:                        return "OTHER";
+    }
+}
+
+/* A refusal of `what`: "<what>: <the library's text>". */
+static int
+Refused(Tcl_Interp *interp, const Backend *be, int rc, const char *what)
+{
+    char msg[256];
+    snprintf(msg, sizeof msg, "%s: %s", what, be->api->tacky_media_strerror(rc));
+    return atcl_error(interp, PKG, rc, code_name(rc), msg);
+}
+
+/* -- arguments ----------------------------------------------------------- */
+
+static atcl_handles *Handles(Tcl_Interp *interp);
+
+/* objv[first..objc) as -option value pairs, each one of names[]: vals[i] is
+ * what was given for names[i], or NULL. */
+static int
+GetOptions(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size first,
+           const char *const names[], Tcl_Obj *vals[])
+{
+    Tcl_Size i;
+    int idx;
+    for (i = 0; names[i]; i++) vals[i] = NULL;
+    if ((objc - first) % 2) {
+        return atcl_error(interp, PKG, TACKY_MEDIA_E_INVALID, "INVALID",
+                          "options come in -name value pairs");
+    }
+    for (i = first; i < objc; i += 2) {
+        if (Tcl_GetIndexFromObj(interp, objv[i], names, "option", 0, &idx) != TCL_OK) {
+            return TCL_ERROR;
+        }
+        vals[idx] = objv[i + 1];
+    }
+    return TCL_OK;
+}
+
+/* An option's text, or NULL when it was not given. */
+static const char *
+Str(Tcl_Obj *val)
+{
+    return val ? Tcl_GetString(val) : NULL;
+}
+
+static int
+Bool(Tcl_Interp *interp, Tcl_Obj *val, int *out)
+{
+    *out = 0;
+    return val ? Tcl_GetBooleanFromObj(interp, val, out) : TCL_OK;
+}
+
+/* An enum value from its name: table[i] is the value `base + i`. */
+static int
+Enum(Tcl_Interp *interp, Tcl_Obj *val, const char *const table[], const char *what,
+     int base, int dflt, int *out)
+{
+    int idx;
+    *out = dflt;
+    if (val == NULL) return TCL_OK;
+    if (Tcl_GetIndexFromObj(interp, val, table, what, 0, &idx) != TCL_OK) return TCL_ERROR;
+    *out = base + idx;
+    return TCL_OK;
+}
+
+static const char *const MEDIA_KINDS[] = { "audio", "video", NULL };            /* from 1 */
+static const char *const AUDIO_KINDS[] = { "capture", "playback", NULL };       /* from 1 */
+static const char *const DIRECTIONS[] = { "sendrecv", "sendonly", "recvonly", "inactive", NULL };
+static const char *const ROLES[] = { "auto", "offerer", "answerer", NULL };
+
+static Backend *
+GetBackend(Tcl_Interp *interp, Tcl_Obj *name)
+{
+    return (Backend *) atcl_handle_get(interp, Handles(interp), name, PKG);
+}
+
+/* objv[1] the backend, objv[2] a live pc's id. */
+static int
+GetPc(Tcl_Interp *interp, Tcl_Obj *const objv[], Backend **be, tacky_media_pc **pc)
+{
+    char msg[200];
+    *be = GetBackend(interp, objv[1]);
+    if (*be == NULL) return TCL_ERROR;
+    *pc = (*be)->api->tacky_media_peer((*be)->b, Tcl_GetString(objv[2]));
+    if (*pc != NULL) return TCL_OK;
+    snprintf(msg, sizeof msg, "no such peer connection: %.150s", Tcl_GetString(objv[2]));
+    return atcl_error(interp, PKG, TACKY_MEDIA_E_CLOSED, "CLOSED", msg);
+}
+
+/* -- values out ---------------------------------------------------------- */
+
+static Tcl_Obj *
+Text(const char *s)
+{
+    return Tcl_NewStringObj(s ? s : "", -1);
+}
+
+static void
+Put(Tcl_Obj *dict, const char *key, Tcl_Obj *val)
+{
+    Tcl_ListObjAppendElement(NULL, dict, Tcl_NewStringObj(key, -1));
+    Tcl_ListObjAppendElement(NULL, dict, val);
+}
+
+/* -- events -------------------------------------------------------------- */
+
+/* One event, as the contract's `pc type ?key value ...?` after the command. */
+static void
+OnEvent(void *user, const tacky_media_event *ev)
+{
+    Backend *be = (Backend *) user;
+    const Api *a = be->api;
+    Tcl_Interp *interp = be->interp;
+    Tcl_Obj *cmd, *ch;
+    const char *type = NULL;
+
+    if (be->closing) return;
+    cmd = Tcl_DuplicateObj(be->command);
+    Tcl_IncrRefCount(cmd);
+    Tcl_ListObjAppendElement(NULL, cmd, Text(ev->pc));
+#define TYPE(t) Tcl_ListObjAppendElement(NULL, cmd, Tcl_NewStringObj(type = (t), -1))
+    switch (ev->type) {
+    case TACKY_MEDIA_EV_LOCAL_DESCRIPTION:
+        TYPE("localDescription");
+        Put(cmd, "sdp", Text(ev->u.local_description.sdp));
+        Put(cmd, "sdpType", Text(ev->u.local_description.sdp_type));
+        break;
+    case TACKY_MEDIA_EV_ICE_CANDIDATE:
+        TYPE("iceCandidate");
+        Put(cmd, "candidate", Text(ev->u.ice_candidate.candidate));
+        Put(cmd, "mid", Text(ev->u.ice_candidate.mid));
+        break;
+    case TACKY_MEDIA_EV_GATHERING_STATE:
+        TYPE("gatheringState");
+        Put(cmd, "state", Text(a->tacky_media_gathering_state_name(ev->u.gathering_state.state)));
+        break;
+    case TACKY_MEDIA_EV_CONNECTION_STATE:
+        TYPE("connectionState");
+        Put(cmd, "state", Text(a->tacky_media_connection_state_name(ev->u.connection_state.state)));
+        break;
+    case TACKY_MEDIA_EV_TRACK:
+        TYPE("track");
+        Put(cmd, "track", Text(ev->u.track.track));
+        Put(cmd, "kind", Text(a->tacky_media_media_kind_name(ev->u.track.kind)));
+        Put(cmd, "mid", Text(ev->u.track.mid));
+        break;
+    case TACKY_MEDIA_EV_VIDEO_CHANNEL:
+        TYPE("videoChannel");
+        Put(cmd, "track", Text(ev->u.video_channel.track));
+        Put(cmd, "direction", Text(a->tacky_media_video_direction_name(ev->u.video_channel.direction)));
+        Put(cmd, "mid", Text(ev->u.video_channel.mid));
+        ch = Tcl_NewListObj(0, NULL);
+        Put(ch, "kind", Text(a->tacky_media_channel_kind_name(ev->u.video_channel.channel.kind)));
+        if (ev->u.video_channel.channel.kind == TACKY_MEDIA_CHANNEL_HOST) {
+            Put(ch, "id", Text(ev->u.video_channel.channel.id));
+        } else {
+            Put(ch, "name", Text(ev->u.video_channel.channel.name));
+        }
+        Put(cmd, "channel", ch);
+        break;
+    case TACKY_MEDIA_EV_DEVICE_FALLBACK:
+        TYPE("deviceFallback");
+        Put(cmd, "kind", Text(a->tacky_media_device_kind_name(ev->u.device_fallback.kind)));
+        Put(cmd, "id", Text(ev->u.device_fallback.id));
+        Put(cmd, "reason", Text(ev->u.device_fallback.reason));
+        break;
+    case TACKY_MEDIA_EV_ERROR:
+        TYPE("error");
+        Put(cmd, "op", Text(ev->u.error.op));
+        Put(cmd, "reason", Text(ev->u.error.reason));
+        Put(cmd, "fatal", Tcl_NewBooleanObj(ev->u.error.fatal));
+        if (ev->u.error.kind != TACKY_MEDIA_DEVICE_NONE) {
+            Put(cmd, "kind", Text(a->tacky_media_device_kind_name(ev->u.error.kind)));
+        }
+        if (ev->u.error.sdp_type) Put(cmd, "sdpType", Text(ev->u.error.sdp_type));
+        break;
+    case TACKY_MEDIA_EV_DATA_CHANNEL:
+        TYPE("dataChannel");
+        Put(cmd, "state", Text(a->tacky_media_data_state_name(ev->u.data_channel.state)));
+        Put(cmd, "label", Text(ev->u.data_channel.label));
+        break;
+    case TACKY_MEDIA_EV_DATA_MESSAGE:
+        TYPE("dataMessage");
+        Put(cmd, "bytes", atcl_new_bytes(ev->u.data_message.bytes, ev->u.data_message.size));
+        break;
+    case TACKY_MEDIA_EV_DATA_LOW:
+        TYPE("dataLow");
+        break;
+    case TACKY_MEDIA_EV_DEVICE_LOST:
+        TYPE("deviceLost");
+        Put(cmd, "kind", Text(a->tacky_media_device_kind_name(ev->u.device_lost.kind)));
+        Put(cmd, "id", Text(ev->u.device_lost.id));
+        Put(cmd, "reason", Text(ev->u.device_lost.reason));
+        break;
+    }
+#undef TYPE
+    /* A type this file does not know cannot come: open names the ABI minor
+     * this file was built against, and the header delivers no later one. */
+    if (type != NULL) {
+        Tcl_Preserve(interp);
+        if (Tcl_EvalObjEx(interp, cmd, TCL_EVAL_GLOBAL) != TCL_OK) {
+            Tcl_BackgroundException(interp, TCL_ERROR);
+        }
+        Tcl_Release(interp);
+    }
+    Tcl_DecrRefCount(cmd);
+}
+
+static void Dispatch(Backend *be);
+static void FinishClose(Backend *be);
+
+static void
+OnReadable(void *cd, int mask)
+{
+    (void) mask;
+    Dispatch((Backend *) cd);
+}
+
+static void
+OnTimer(void *cd)
+{
+    Backend *be = (Backend *) cd;
+    be->timer = NULL;
+    Dispatch(be);
+    if (!be->closing) be->timer = Tcl_CreateTimerHandler(POLL_MS, OnTimer, be);
+}
+
+/* Deliver what is queued. A close asked for from inside a callback, which
+ * tacky_media_close refuses there, is finished once the round is over. */
+static void
+Dispatch(Backend *be)
+{
+    be->dispatching = 1;
+    be->api->tacky_media_poll(be->b, 0);
+    be->dispatching = 0;
+    if (be->closing) FinishClose(be);
+}
+
+/* -- the backend --------------------------------------------------------- */
+
+static void
+FinishClose(Backend *be)
+{
+    if (be->fd >= 0) Tcl_DeleteFileHandler(be->fd);
+    if (be->timer) Tcl_DeleteTimerHandler(be->timer);
+    be->api->tacky_media_close(be->b);
+    Tcl_DecrRefCount(be->command);
+    /* RTLD_NODELETE keeps it mapped: libdatachannel's threads, shared by
+     * every implementation in the process, outlive tacky_media_close. */
+    if (be->dl) dlclose(be->dl);
+    Tcl_Free((char *) be);
+}
+
+/* The handle table's closer (`close`, and the interp going away). */
+static void
+CloseBackend(void *ptr)
+{
+    Backend *be = (Backend *) ptr;
+    if (be->dispatching) {
+        be->closing = 1;
+        return;
+    }
+    FinishClose(be);
+}
+
+static atcl_handles *
+Handles(Tcl_Interp *interp)
+{
+    return atcl_handles_get(interp, PKG, "rtc", CloseBackend);
+}
+
+/* The library at `path`, every function of the table resolved in it. */
+static int
+LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
+{
+    char msg[512];
+    void *sym;
+    be->dl = dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+    if (be->dl == NULL) {
+        snprintf(msg, sizeof msg, "%s", dlerror());
+        return atcl_error(interp, PKG, TACKYMEDIA_E_LOAD, "LOAD", msg);
+    }
+#define X(ret, name, params)                                                          \
+    sym = dlsym(be->dl, #name);                                                       \
+    memcpy(&be->loaded.name, &sym, sizeof sym);                                       \
+    if (sym == NULL) {                                                                \
+        snprintf(msg, sizeof msg, "%.400s has no %s: not an tacky_media.h library", path, #name); \
+        dlclose(be->dl);                                                              \
+        be->dl = NULL;                                                                \
+        return atcl_error(interp, PKG, TACKYMEDIA_E_LOAD, "LOAD", msg);               \
+    }
+    ABI_FUNCTIONS(X)
+#undef X
+    be->api = &be->loaded;
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::open -command CMD ?-lib PATH? ?-frame-dir DIR?
+ *                         ?-sanitize-sdp BOOL? -> handle */
+static int
+OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-command", "-lib", "-frame-dir", "-sanitize-sdp", NULL };
+    Tcl_Obj *v[4];
+    tacky_media_config cfg;
+    Backend *be;
+    uint32_t abi;
+    int sanitize, rc;
+    char msg[200];
+    (void) cd;
+    if (GetOptions(interp, objc, objv, 1, opts, v) != TCL_OK) return TCL_ERROR;
+    if (v[0] == NULL) return atcl_wrong_args(interp, 1, objv, "-command cmd ?-option value ...?");
+    if (Bool(interp, v[3], &sanitize) != TCL_OK) return TCL_ERROR;
+
+    be = (Backend *) Tcl_Alloc(sizeof *be);
+    memset(be, 0, sizeof *be);
+    be->interp = interp;
+#ifdef TACKYMEDIA_NO_LINKED
+    if (v[1] == NULL) {
+        Tcl_Free((char *) be);
+        return atcl_error(interp, PKG, TACKYMEDIA_E_LOAD, "LOAD",
+                          "no implementation is linked into this build: name its library with -lib");
+    }
+#else
+    be->api = &linkedApi;
+#endif
+    if (v[1] != NULL && LoadApi(interp, Tcl_GetString(v[1]), be) != TCL_OK) {
+        Tcl_Free((char *) be);
+        return TCL_ERROR;
+    }
+    /* The ABI this file speaks, or the implementation's older minor: the
+     * header says what an older caller is told instead of a newer event. */
+    abi = be->api->tacky_media_abi_version();
+    if ((abi >> 16) != TACKY_MEDIA_ABI_MAJOR) {
+        if (be->dl) dlclose(be->dl);
+        Tcl_Free((char *) be);
+        snprintf(msg, sizeof msg, "the library implements ABI %u.%u, this binding speaks %d.x",
+                 (unsigned) (abi >> 16), (unsigned) (abi & 0xffffu), TACKY_MEDIA_ABI_MAJOR);
+        return atcl_error(interp, PKG, TACKY_MEDIA_E_VERSION, "VERSION", msg);
+    }
+    memset(&cfg, 0, sizeof cfg);
+    cfg.abi = abi < TACKY_MEDIA_ABI_VERSION ? abi : TACKY_MEDIA_ABI_VERSION;
+    cfg.frame_dir = Str(v[2]);
+    cfg.on_event = OnEvent;
+    cfg.user = be;
+    cfg.on_log = OnLog;
+    cfg.log_level = logLevel;
+    cfg.flags = sanitize ? TACKY_MEDIA_FLAG_SANITIZE_SDP : 0;
+    rc = be->api->tacky_media_open(&cfg, &be->b);
+    if (rc != TACKY_MEDIA_OK) {
+        Refused(interp, be, rc, "open");
+        if (be->dl) dlclose(be->dl);
+        Tcl_Free((char *) be);
+        return TCL_ERROR;
+    }
+    be->command = v[0];
+    Tcl_IncrRefCount(be->command);
+    be->fd = be->api->tacky_media_poll_fd(be->b);
+    if (be->fd >= 0) {
+        Tcl_CreateFileHandler(be->fd, TCL_READABLE, OnReadable, be);
+    } else {
+        be->timer = Tcl_CreateTimerHandler(POLL_MS, OnTimer, be);
+    }
+    Tcl_SetObjResult(interp, atcl_handle_new(Handles(interp), be));
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::close H. Twice is harmless; inside the backend's own
+ * event callback the close is finished when the callback returns. */
+static int
+CloseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    be = (Backend *) atcl_handle_take(Handles(interp), objv[1]);
+    if (be != NULL) CloseBackend(be);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::status H -> {abi M.m name N peers n frameDir D} */
+static int
+StatusCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_status s;
+    Tcl_Obj *d;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    memset(&s, 0, sizeof s);
+    rc = be->api->tacky_media_status_get(be->b, &s, sizeof s);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "status");
+    d = Tcl_NewListObj(0, NULL);
+    Put(d, "abi", Tcl_ObjPrintf("%u.%u", (unsigned) (s.abi >> 16), (unsigned) (s.abi & 0xffffu)));
+    Put(d, "name", Text(s.name));
+    Put(d, "peers", Tcl_NewWideIntObj((Tcl_WideInt) s.peers));
+    Put(d, "frameDir", Text(s.frame_dir));
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::capabilities H -> every flag, 0 or 1 */
+static int
+CapabilitiesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    uint32_t flags = 0;
+    Tcl_Obj *d;
+    int i, rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = be->api->tacky_media_capabilities(be->b, &flags);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "capabilities");
+    d = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < TACKY_MEDIA_CAP_COUNT; i++) {
+        Put(d, be->api->tacky_media_capability_name((tacky_media_cap) (1u << i)),
+            Tcl_NewBooleanObj((flags >> i) & 1u));
+    }
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::codecs H -> {audio {...} video {...}} */
+static int
+CodecsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    Tcl_Obj *d, *l;
+    const char *const *names;
+    size_t n, i;
+    int k, rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    d = Tcl_NewListObj(0, NULL);
+    for (k = TACKY_MEDIA_AUDIO; k <= TACKY_MEDIA_VIDEO; k++) {
+        rc = be->api->tacky_media_codecs(be->b, (tacky_media_media_kind) k, &names, &n);
+        if (rc != TACKY_MEDIA_OK) {
+            Tcl_DecrRefCount(d);
+            return Refused(interp, be, rc, "codecs");
+        }
+        l = Tcl_NewListObj(0, NULL);
+        for (i = 0; i < n; i++) Tcl_ListObjAppendElement(NULL, l, Text(names[i]));
+        Put(d, MEDIA_KINDS[k - 1], l);
+    }
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::payload-types H -> {audio {{id name clockrate channels}}
+ * video {{id name clockrate}}}, channels for audio only (media.tcl) */
+static int
+PayloadTypesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    Tcl_Obj *d, *l, *e;
+    tacky_media_payload_type *pt;
+    size_t n, i;
+    int k, rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    d = Tcl_NewListObj(0, NULL);
+    for (k = TACKY_MEDIA_AUDIO; k <= TACKY_MEDIA_VIDEO; k++) {
+        rc = be->api->tacky_media_payload_types(be->b, (tacky_media_media_kind) k, &pt, &n);
+        if (rc != TACKY_MEDIA_OK) {
+            Tcl_DecrRefCount(d);
+            return Refused(interp, be, rc, "payload-types");
+        }
+        l = Tcl_NewListObj(0, NULL);
+        for (i = 0; i < n; i++) {
+            e = Tcl_NewListObj(0, NULL);
+            Put(e, "id", Tcl_NewWideIntObj(pt[i].id));
+            Put(e, "name", Text(pt[i].name));
+            Put(e, "clockrate", Tcl_NewWideIntObj(pt[i].clockrate));
+            if (k == TACKY_MEDIA_AUDIO) Put(e, "channels", Tcl_NewWideIntObj(pt[i].channels));
+            Tcl_ListObjAppendElement(NULL, l, e);
+        }
+        be->api->tacky_media_free(pt);
+        Put(d, MEDIA_KINDS[k - 1], l);
+    }
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::enumerate-audio-devices H
+ *   -> {capture {{name N id I default 0|1} ...} playback {...}} */
+static int
+EnumerateAudioCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_device *dev;
+    Tcl_Obj *side[2], *e, *d;
+    size_t n, i;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = be->api->tacky_media_enumerate_audio_devices(be->b, &dev, &n);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "enumerate-audio-devices");
+    side[0] = Tcl_NewListObj(0, NULL);
+    side[1] = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < n; i++) {
+        e = Tcl_NewListObj(0, NULL);
+        Put(e, "name", Text(dev[i].name));
+        Put(e, "id", Text(dev[i].id));
+        Put(e, "default", Tcl_NewBooleanObj(dev[i].is_default));
+        Tcl_ListObjAppendElement(NULL, side[dev[i].kind == TACKY_MEDIA_DEVICE_PLAYBACK], e);
+    }
+    be->api->tacky_media_free(dev);
+    d = Tcl_NewListObj(0, NULL);
+    Put(d, "capture", side[0]);
+    Put(d, "playback", side[1]);
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::enumerate-cameras H -> {{name N id I facing F} ...} */
+static int
+EnumerateCamerasCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_device *dev;
+    Tcl_Obj *l, *e;
+    size_t n, i;
+    int rc;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "handle");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = be->api->tacky_media_enumerate_cameras(be->b, &dev, &n);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "enumerate-cameras");
+    l = Tcl_NewListObj(0, NULL);
+    for (i = 0; i < n; i++) {
+        e = Tcl_NewListObj(0, NULL);
+        Put(e, "name", Text(dev[i].name));
+        Put(e, "id", Text(dev[i].id));
+        Put(e, "facing", Tcl_NewWideIntObj(dev[i].facing));
+        Tcl_ListObjAppendElement(NULL, l, e);
+    }
+    be->api->tacky_media_free(dev);
+    Tcl_SetObjResult(interp, l);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::log-level LEVEL ?CMD?: the native log at LEVEL and
+ * more severe, each line to `{*}CMD level line` on this thread; none, or no
+ * CMD, silences it. Process-wide, as the header's sink is: every open
+ * backend's library is told, and the next one opened. */
+static int
+LogLevelCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    atcl_handles *hs = Handles(interp);
+    Tcl_HashSearch s;
+    Tcl_HashEntry *e;
+    int level;
+    (void) cd;
+    if (objc != 2 && objc != 3) return atcl_wrong_args(interp, 1, objv, "level ?command?");
+    if (Tcl_GetIndexFromObj(interp, objv[1], LOG_LEVELS, "level", 0, &level) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    if (objc == 2) level = TACKY_MEDIA_LOG_NONE;
+    if (logCommand) Tcl_DecrRefCount(logCommand);
+    logCommand = NULL;
+    if (level != TACKY_MEDIA_LOG_NONE) {
+        logCommand = objv[2];
+        Tcl_IncrRefCount(logCommand);
+    }
+    Tcl_MutexLock(&logMutex);
+    logThread = Tcl_GetCurrentThread();
+    logInterp = level == TACKY_MEDIA_LOG_NONE ? NULL : interp;
+    logLevel = (tacky_media_log_level) level;
+    Tcl_MutexUnlock(&logMutex);
+    for (e = Tcl_FirstHashEntry(&hs->table, &s); e; e = Tcl_NextHashEntry(&s)) {
+        Backend *be = (Backend *) Tcl_GetHashValue(e);
+        be->api->tacky_media_set_log_level(be->b, logLevel);
+    }
+    return TCL_OK;
+}
+
+/* -- peer connections ---------------------------------------------------- */
+
+/* tacky::media::rtc::create-peer H PC ?-ice-servers L? ?-data B? ?-role R?
+ *                                ?-disable-video B? ?-bind-address A? */
+static int
+CreatePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = {
+        "-ice-servers", "-data", "-role", "-disable-video", "-bind-address", NULL
+    };
+    Tcl_Obj *v[5], **servers = NULL;
+    const char *urls[64];
+    tacky_media_peer_config pcfg;
+    tacky_media_pc *pc;
+    Backend *be;
+    Tcl_Size n = 0, i;
+    int role, rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle pc ?-option value ...?");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK) return TCL_ERROR;
+    memset(&pcfg, 0, sizeof pcfg);
+    if (v[0] && Tcl_ListObjGetElements(interp, v[0], &n, &servers) != TCL_OK) return TCL_ERROR;
+    if (n > 64) return Refused(interp, be, TACKY_MEDIA_E_INVALID, "create-peer: more than 64 ICE servers");
+    for (i = 0; i < n; i++) urls[i] = Tcl_GetString(servers[i]);
+    pcfg.ice_servers = urls;
+    pcfg.ice_server_count = (size_t) n;
+    if (Bool(interp, v[1], &pcfg.data) != TCL_OK
+        || Enum(interp, v[2], ROLES, "role", 0, TACKY_MEDIA_ROLE_AUTO, &role) != TCL_OK
+        || Bool(interp, v[3], &pcfg.disable_video) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    pcfg.role = (tacky_media_role) role;
+    pcfg.bind_address = Str(v[4]);
+    rc = be->api->tacky_media_create_peer(be->b, Tcl_GetString(objv[2]), &pcfg, &pc);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "create-peer");
+}
+
+/* tacky::media::rtc::close-peer H PC: no event of it after this returns */
+static int
+ClosePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    be->api->tacky_media_close_peer(pc);
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::add-track H PC TRACK ?-kind audio|video? ?-direction D? */
+static int
+AddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-kind", "-direction", NULL };
+    Tcl_Obj *v[2];
+    Backend *be;
+    tacky_media_pc *pc;
+    int kind, dir, rc;
+    (void) cd;
+    if (objc < 4) return atcl_wrong_args(interp, 1, objv, "handle pc track ?-kind k? ?-direction d?");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 4, opts, v) != TCL_OK
+        || Enum(interp, v[0], MEDIA_KINDS, "kind", 1, TACKY_MEDIA_AUDIO, &kind) != TCL_OK
+        || Enum(interp, v[1], DIRECTIONS, "direction", 0, TACKY_MEDIA_SENDRECV, &dir) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_add_track(pc, Tcl_GetString(objv[3]), (tacky_media_media_kind) kind,
+                                        (tacky_media_direction) dir);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "add-track");
+}
+
+/* The three that hand SDP or a candidate in: a pc and two strings. */
+enum { LOCAL, REMOTE, CANDIDATE };
+
+static int
+Description(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], int which,
+            const char *const opts[], const char *what, const char *usage)
+{
+    Tcl_Obj *v[2];
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, usage);
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    switch (which) {
+    case LOCAL:  rc = be->api->tacky_media_set_local_description(pc, Str(v[0]), Str(v[1])); break;
+    case REMOTE: rc = be->api->tacky_media_set_remote_description(pc, Str(v[0]), Str(v[1])); break;
+    default:     rc = be->api->tacky_media_add_remote_candidate(pc, Str(v[0]), Str(v[1])); break;
+    }
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, what);
+}
+
+static const char *const SDP_OPTS[] = { "-sdp", "-type", NULL };
+
+/* tacky::media::rtc::set-local-description H PC ?-sdp S? ?-type T? */
+static int
+SetLocalCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    (void) cd;
+    return Description(interp, objc, objv, LOCAL, SDP_OPTS, "set-local-description",
+                       "handle pc ?-sdp s? ?-type t?");
+}
+
+/* tacky::media::rtc::set-remote-description H PC -sdp S -type T */
+static int
+SetRemoteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    (void) cd;
+    return Description(interp, objc, objv, REMOTE, SDP_OPTS, "set-remote-description",
+                       "handle pc -sdp s -type t");
+}
+
+/* tacky::media::rtc::add-remote-candidate H PC -candidate C ?-mid M? */
+static int
+AddCandidateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-candidate", "-mid", NULL };
+    (void) cd;
+    return Description(interp, objc, objv, CANDIDATE, opts, "add-remote-candidate",
+                       "handle pc -candidate c ?-mid m?");
+}
+
+/* -- the data channel ---------------------------------------------------- */
+
+/* tacky::media::rtc::open-data-channel H PC ?-label L? */
+static int
+OpenDataCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-label", NULL };
+    Tcl_Obj *v[1];
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle pc ?-label l?");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_open_data_channel(pc, Str(v[0]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "open-data-channel");
+}
+
+/* tacky::media::rtc::send-data H PC BYTES: one message, as bytes */
+static int
+SendDataCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    const unsigned char *bytes;
+    Tcl_Size n;
+    int rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "handle pc bytes");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    if ((bytes = atcl_bytes(interp, objv[3], &n)) == NULL) return TCL_ERROR;
+    rc = be->api->tacky_media_send_data(pc, bytes, (size_t) n);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "send-data");
+}
+
+/* tacky::media::rtc::buffered-amount H PC -> bytes not yet sent */
+static int
+BufferedCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    size_t n = 0;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    rc = be->api->tacky_media_buffered_amount(pc, &n);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "buffered-amount");
+    Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) n));
+    return TCL_OK;
+}
+
+/* tacky::media::rtc::close-data H PC */
+static int
+CloseDataCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    rc = be->api->tacky_media_close_data(pc);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "close-data");
+}
+
+/* -- audio --------------------------------------------------------------- */
+
+/* tacky::media::rtc::attach-audio H PC TRACK ?-input ID? ?-output ID?
+ *                                 ?-input-volume V? ?-output-volume V? */
+static int
+AttachAudioCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = {
+        "-input", "-output", "-input-volume", "-output-volume", NULL
+    };
+    tacky_media_audio_options o = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
+    Tcl_Obj *v[4];
+    Backend *be;
+    tacky_media_pc *pc;
+    double vol;
+    int rc;
+    (void) cd;
+    if (objc < 4) return atcl_wrong_args(interp, 1, objv, "handle pc track ?-option value ...?");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 4, opts, v) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    o.input = Str(v[0]);
+    o.output = Str(v[1]);
+    if (v[2]) {
+        if (Tcl_GetDoubleFromObj(interp, v[2], &vol) != TCL_OK) return TCL_ERROR;
+        o.input_volume = (float) vol;
+    }
+    if (v[3]) {
+        if (Tcl_GetDoubleFromObj(interp, v[3], &vol) != TCL_OK) return TCL_ERROR;
+        o.output_volume = (float) vol;
+    }
+    rc = be->api->tacky_media_attach_audio(pc, Tcl_GetString(objv[3]), &o);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "attach-audio");
+}
+
+/* tacky::media::rtc::set-audio-device H PC -kind capture|playback -id ID */
+static int
+SetAudioDeviceCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-kind", "-id", NULL };
+    Tcl_Obj *v[2];
+    Backend *be;
+    tacky_media_pc *pc;
+    int kind, rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle pc -kind k -id id");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK
+        || Enum(interp, v[0], AUDIO_KINDS, "kind", 1, TACKY_MEDIA_DEVICE_NONE, &kind) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_set_audio_device(pc, (tacky_media_device_kind) kind, Str(v[1]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-audio-device");
+}
+
+/* tacky::media::rtc::set-audio-volume H PC -kind capture|playback -volume V */
+static int
+SetAudioVolumeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-kind", "-volume", NULL };
+    Tcl_Obj *v[2];
+    Backend *be;
+    tacky_media_pc *pc;
+    double vol = 1.0;
+    int kind, rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle pc -kind k -volume v");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK
+        || Enum(interp, v[0], AUDIO_KINDS, "kind", 1, TACKY_MEDIA_DEVICE_NONE, &kind) != TCL_OK
+        || (v[1] && Tcl_GetDoubleFromObj(interp, v[1], &vol) != TCL_OK)) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_set_audio_volume(pc, (tacky_media_device_kind) kind, (float) vol);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-audio-volume");
+}
+
+/* -- video --------------------------------------------------------------- */
+
+/* tacky::media::rtc::attach-video-sender H PC TRACK ?-device-id ID? */
+static int
+AttachSenderCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-device-id", NULL };
+    Tcl_Obj *v[1];
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc < 4) return atcl_wrong_args(interp, 1, objv, "handle pc track ?-device-id id?");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 4, opts, v) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_attach_video_sender(pc, Tcl_GetString(objv[3]), Str(v[0]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "attach-video-sender");
+}
+
+/* tacky::media::rtc::attach-video-receiver H PC TRACK */
+static int
+AttachReceiverCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "handle pc track");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    rc = be->api->tacky_media_attach_video_receiver(pc, Tcl_GetString(objv[3]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "attach-video-receiver");
+}
+
+/* tacky::media::rtc::set-video-enabled H PC -on B */
+static int
+SetVideoEnabledCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-on", NULL };
+    Tcl_Obj *v[1];
+    Backend *be;
+    tacky_media_pc *pc;
+    int on = 1, rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle pc -on b");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK
+        || (v[0] && Tcl_GetBooleanFromObj(interp, v[0], &on) != TCL_OK)) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_set_video_enabled(pc, on);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-video-enabled");
+}
+
+/* tacky::media::rtc::set-video-device H PC -id ID */
+static int
+SetVideoDeviceCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-id", NULL };
+    Tcl_Obj *v[1];
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle pc -id id");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_set_video_device(pc, Str(v[0]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-video-device");
+}
+
+/* tacky::media::rtc::open-preview H NAME ?-device-id ID? */
+static int
+OpenPreviewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const opts[] = { "-device-id", NULL };
+    Tcl_Obj *v[1];
+    Backend *be;
+    int rc;
+    (void) cd;
+    if (objc < 3) return atcl_wrong_args(interp, 1, objv, "handle name ?-device-id id?");
+    if ((be = GetBackend(interp, objv[1])) == NULL
+        || GetOptions(interp, objc, objv, 3, opts, v) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    rc = be->api->tacky_media_open_preview(be->b, Tcl_GetString(objv[2]), Str(v[0]), NULL);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "open-preview");
+}
+
+/* tacky::media::rtc::close-preview H NAME */
+static int
+ClosePreviewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle name");
+    if ((be = GetBackend(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = be->api->tacky_media_close_preview(be->b, Tcl_GetString(objv[2]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "close-preview");
+}
+
+/* -- stats --------------------------------------------------------------- */
+
+/* tacky::media::rtc::stats H PC -> the pc's tacky_media_stats as a dict */
+static int
+StatsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    tacky_media_stats s;
+    Tcl_Obj *d;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle pc");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    rc = be->api->tacky_media_pc_stats(pc, &s, sizeof s);
+    if (rc != TACKY_MEDIA_OK) return Refused(interp, be, rc, "stats");
+    d = Tcl_NewListObj(0, NULL);
+    Put(d, "connectionState", Text(be->api->tacky_media_connection_state_name(s.connection_state)));
+    Put(d, "gatheringState", Text(be->api->tacky_media_gathering_state_name(s.gathering_state)));
+    Put(d, "signalingState", Text(be->api->tacky_media_signaling_state_name(s.signaling_state)));
+    Put(d, "localCandidate", Text(s.local_candidate));
+    Put(d, "remoteCandidate", Text(s.remote_candidate));
+    Put(d, "localAddress", Text(s.local_address));
+    Put(d, "remoteAddress", Text(s.remote_address));
+    Put(d, "tracks", Tcl_NewWideIntObj((Tcl_WideInt) s.tracks));
+    Put(d, "audioCapture", Tcl_NewBooleanObj(s.audio_capture));
+    Put(d, "audioPlayback", Tcl_NewBooleanObj(s.audio_playback));
+    Put(d, "videoSender", Tcl_NewBooleanObj(s.video_sender));
+    Put(d, "videoReceiver", Tcl_NewBooleanObj(s.video_receiver));
+    Put(d, "dataOpen", Tcl_NewBooleanObj(s.data_open));
+    Put(d, "bufferedAmount", Tcl_NewWideIntObj((Tcl_WideInt) s.buffered_amount));
+    Put(d, "dataMessagesSent", Tcl_NewWideIntObj(s.data_messages_sent));
+    Put(d, "dataBytesSent", Tcl_NewWideIntObj(s.data_bytes_sent));
+    Put(d, "dataMessagesReceived", Tcl_NewWideIntObj(s.data_messages_received));
+    Put(d, "dataBytesReceived", Tcl_NewWideIntObj(s.data_bytes_received));
+    Put(d, "rtpPacketsSent", Tcl_NewWideIntObj(s.rtp_packets_sent));
+    Put(d, "rtpBytesSent", Tcl_NewWideIntObj(s.rtp_bytes_sent));
+    Put(d, "rtpPacketsReceived", Tcl_NewWideIntObj(s.rtp_packets_received));
+    Put(d, "rtpBytesReceived", Tcl_NewWideIntObj(s.rtp_bytes_received));
+    Tcl_SetObjResult(interp, d);
+    return TCL_OK;
+}
+
+/* -- init ---------------------------------------------------------------- */
+
+#ifdef _WIN32
+#define TACKYMEDIA_EXPORT __declspec(dllexport)
+#else
+#define TACKYMEDIA_EXPORT __attribute__((visibility("default")))
+#endif
+
+TACKYMEDIA_EXPORT int
+Tackymedia_Init(Tcl_Interp *interp)
+{
+    static const struct { const char *name; Tcl_ObjCmdProc2 *proc; } cmds[] = {
+        { "open", OpenCmd },
+        { "close", CloseCmd },
+        { "status", StatusCmd },
+        { "capabilities", CapabilitiesCmd },
+        { "codecs", CodecsCmd },
+        { "payload-types", PayloadTypesCmd },
+        { "enumerate-audio-devices", EnumerateAudioCmd },
+        { "enumerate-cameras", EnumerateCamerasCmd },
+        { "log-level", LogLevelCmd },
+        { "create-peer", CreatePeerCmd },
+        { "close-peer", ClosePeerCmd },
+        { "add-track", AddTrackCmd },
+        { "set-local-description", SetLocalCmd },
+        { "set-remote-description", SetRemoteCmd },
+        { "add-remote-candidate", AddCandidateCmd },
+        { "open-data-channel", OpenDataCmd },
+        { "send-data", SendDataCmd },
+        { "buffered-amount", BufferedCmd },
+        { "close-data", CloseDataCmd },
+        { "attach-audio", AttachAudioCmd },
+        { "set-audio-device", SetAudioDeviceCmd },
+        { "set-audio-volume", SetAudioVolumeCmd },
+        { "attach-video-sender", AttachSenderCmd },
+        { "attach-video-receiver", AttachReceiverCmd },
+        { "set-video-enabled", SetVideoEnabledCmd },
+        { "set-video-device", SetVideoDeviceCmd },
+        { "open-preview", OpenPreviewCmd },
+        { "close-preview", ClosePreviewCmd },
+        { "stats", StatsCmd },
+    };
+    char name[64];
+    size_t i;
+    ATCL_INIT_STUBS(interp, "9.0");
+    Tcl_CreateNamespace(interp, NS "", NULL, NULL);
+    for (i = 0; i < sizeof cmds / sizeof cmds[0]; i++) {
+        snprintf(name, sizeof name, NS "%s", cmds[i].name);
+        Tcl_CreateObjCommand2(interp, name, cmds[i].proc, NULL, NULL);
+    }
+#ifdef TACKYMEDIA_NO_LINKED
+    Tcl_SetVar2Ex(interp, NS "linked", NULL, Tcl_NewBooleanObj(0), TCL_GLOBAL_ONLY);
+#else
+    Tcl_SetVar2Ex(interp, NS "linked", NULL, Tcl_NewBooleanObj(1), TCL_GLOBAL_ONLY);
+#endif
+    Tcl_CallWhenDeleted(interp, LogInterpDeleted, NULL);
+    return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
+}

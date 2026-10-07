@@ -21,8 +21,7 @@ set ACKS_SDP "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS
 mockrtc::install
 
 proc acks_pc {sid} {
-    return [::tacky::media::another_rtc::pc-id \
-        [dict get [dict get [calls_state] $sid] pc]]
+    return [dict get [dict get [calls_state] $sid] pc]
 }
 
 proc acks_answer_extdisco {} {
@@ -109,7 +108,7 @@ test calls-initiate-refused-fails-the-call \
     {a session-initiate the peer answers with an error ends the call as <Failed>} \
     {*}$acks_env -body {
         set sid [acks_caller]
-        mockrtc::fire [acks_pc $sid] local-description $::ACKS_SDP offer
+        mockrtc::fire [acks_pc $sid] localDescription sdp $::ACKS_SDP sdpType offer
         set iq [acks_sent session-initiate]
         set ::_emitted {}
         acks_refuse $iq service-unavailable
@@ -120,21 +119,20 @@ test calls-initiate-refused-fails-the-call \
     } -result {{<Failed> -sid SID} {session-initiate rejected} 0}
 
 test calls-initiate-refused-frees-the-media \
-    {the refused caller's peer connection is closed and deleted} \
+    {the refused caller's peer connection is closed} \
     {*}$acks_env -body {
         set sid [acks_caller]
         set pc [acks_pc $sid]
-        mockrtc::fire $pc local-description $::ACKS_SDP offer
+        mockrtc::fire $pc localDescription sdp $::ACKS_SDP sdpType offer
         acks_refuse [acks_sent session-initiate] item-not-found
-        list [expr {[list $pc] in [mockrtc::calls ::another_rtc::rtc::pc::close]}] \
-             [expr {[list $pc] in [mockrtc::calls ::another_rtc::rtc::pc::delete]}]
-    } -result {1 1}
+        expr {[list $pc] in [mockrtc::calls close-peer]}
+    } -result 1
 
 test calls-initiate-acked-keeps-the-call \
     {a result for the session-initiate changes nothing} \
     {*}$acks_env -body {
         set sid [acks_caller]
-        mockrtc::fire [acks_pc $sid] local-description $::ACKS_SDP offer
+        mockrtc::fire [acks_pc $sid] localDescription sdp $::ACKS_SDP sdpType offer
         set iq [acks_sent session-initiate]
         set ::_emitted {}
         c.conn feed [j iq -type result -from $::ACKS_PEER \
@@ -148,18 +146,18 @@ test calls-accept-refused-only-warns \
     {a session-accept the peer refuses warns and leaves the call to the media} \
     {*}$acks_env -body {
         acks_callee tk-a1
-        mockrtc::fire [acks_pc tk-a1] local-description $::ACKS_SDP answer
+        mockrtc::fire [acks_pc tk-a1] localDescription sdp $::ACKS_SDP sdpType answer
         set iq [acks_sent session-accept]
         set ::_emitted {}
         acks_refuse $iq bad-request
         list [calls_events] [dict exists [calls_state] tk-a1] \
-            [llength [mockrtc::calls ::another_rtc::rtc::pc::close]]
+            [llength [mockrtc::calls close-peer]]
     } -result {{{<Warning> -sid tk-a1 -reason {session-accept rejected}}} 1 0}
 
 test calls-accept-acked-is-silent {a result for the session-accept emits nothing} \
     {*}$acks_env -body {
         acks_callee tk-a2
-        mockrtc::fire [acks_pc tk-a2] local-description $::ACKS_SDP answer
+        mockrtc::fire [acks_pc tk-a2] localDescription sdp $::ACKS_SDP sdpType answer
         set iq [acks_sent session-accept]
         set ::_emitted {}
         c.conn feed [j iq -type result -from $::ACKS_PEER \
@@ -176,7 +174,7 @@ test calls-gathering-state-has-no-wire-effect \
         set before [dict get [calls_state] $sid]
         set ::_emitted {}
         foreach st {inprogress complete} {
-            mockrtc::fire [acks_pc $sid] gathering-state-change $st
+            mockrtc::fire [acks_pc $sid] gatheringState state $st
         }
         list [c.conn get_written] [calls_events] \
             [expr {[dict get [calls_state] $sid] eq $before}]

@@ -218,14 +218,14 @@ proc ::test::callsomemo::transportOf {jingle} {
 }
 
 proc ::test::callsomemo::pc {sid} {
-    return [::tacky::media::another_rtc::pc-id [dict get [dict get [calls_state] $sid] pc]]
+    return [dict get [dict get [calls_state] $sid] pc]
 }
 
 # The remote description the backend was handed for a pc.
 proc ::test::callsomemo::remoteSdp {} {
     set out ""
-    foreach args [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description] {
-        set out [lindex $args 1]
+    foreach args [mockrtc::calls set-remote-description] {
+        set out [dict get [lrange $args 1 end] -sdp]
     }
     return $out
 }
@@ -245,7 +245,7 @@ proc ::test::callsomemo::juliet_calls {{announce 1}} {
     set sid [c.calls start -to $ROMEO]
     c conn feed [jmi proceed $sid [expr {$announce ? $RDEV : ""}]]
     answerExtdisco
-    mockrtc::fire [pc $sid] local-description $OFFER offer
+    mockrtc::fire [pc $sid] localDescription sdp $OFFER sdpType offer
     settle
     return $sid
 }
@@ -331,8 +331,8 @@ test calls-omemo-initiate-waits-for-keys {an offer ready before the keys are is 
         ::test::callsomemo::answerExtdisco
         # Nothing has been answered yet: the fetches prepare_chat started are
         # still in the written pile when the offer arrives.
-        mockrtc::fire [::test::callsomemo::pc $sid] local-description \
-            $::test::callsomemo::OFFER offer
+        mockrtc::fire [::test::callsomemo::pc $sid] localDescription \
+            sdp $::test::callsomemo::OFFER sdpType offer
         set before [::test::callsomemo::jingleSent session-initiate]
         ::test::callsomemo::settle
         set after [::test::callsomemo::jingleSent session-initiate]
@@ -518,8 +518,8 @@ test calls-omemo-initiate-is-opened-and-accept-sealed {romeo's sealed offer is o
         ::test::callsomemo::romeo_calls tk-c1 \
             [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals AA:BB:CC]]]
         set ev [lindex [::test::callsomemo::eventsNamed <Encryption>] 0]
-        mockrtc::fire [::test::callsomemo::pc tk-c1] local-description \
-            $::test::callsomemo::ANSWER answer
+        mockrtc::fire [::test::callsomemo::pc tk-c1] localDescription \
+            sdp $::test::callsomemo::ANSWER sdpType answer
         ::test::callsomemo::settle
         set t [::test::callsomemo::transportOf [::test::callsomemo::jingleSent session-accept]]
         set sealed [xsearch $t fingerprint -ns $::test::callsomemo::NS -get node]
@@ -544,7 +544,7 @@ test calls-omemo-initiate-that-will-not-open-fails-closed {an offer that will no
         }
         list [expr {$ack ne ""}] [xsearch $term reason * -get tag] \
              [llength [::test::callsomemo::eventsNamed <Failed>]] \
-             [llength [mockrtc::calls ::another_rtc::rtc::pc::new]] \
+             [llength [mockrtc::calls create-peer]] \
              [dict exists [calls_state] tk-c2]
     } -result {1 security-error 1 0 0}
 
@@ -566,8 +566,8 @@ test calls-omemo-callee-plain-offer-stays-plain {a peer that seals nothing gets 
         ::test::callsomemo::up
         ::test::callsomemo::romeoOffers
         ::test::callsomemo::romeo_calls tk-c4 [list [::test::callsomemo::plainFp AA:BB:CC]] 0
-        mockrtc::fire [::test::callsomemo::pc tk-c4] local-description \
-            $::test::callsomemo::ANSWER answer
+        mockrtc::fire [::test::callsomemo::pc tk-c4] localDescription \
+            sdp $::test::callsomemo::ANSWER sdpType answer
         ::test::callsomemo::settle
         set t [::test::callsomemo::transportOf [::test::callsomemo::jingleSent session-accept]]
         list [xsearch $t fingerprint -ns $::test::callsomemo::NS_DTLS -get body] \
@@ -629,8 +629,8 @@ test calls-omemo-security-event-callee {the callee's <Security> follows its own 
         ::test::callsomemo::romeo_calls tk-s1 \
             [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals AA:BB:CC]]]
         set before [llength [::test::callsomemo::eventsNamed <Security>]]
-        mockrtc::fire [::test::callsomemo::pc tk-s1] local-description \
-            $::test::callsomemo::ANSWER answer
+        mockrtc::fire [::test::callsomemo::pc tk-s1] localDescription \
+            sdp $::test::callsomemo::ANSWER sdpType answer
         ::test::callsomemo::settle
         set ev [lindex [::test::callsomemo::eventsNamed <Security>] 0]
         list $before [llength [::test::callsomemo::eventsNamed <Security>]] \

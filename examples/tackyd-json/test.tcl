@@ -123,9 +123,9 @@ check "the account it was told to add comes back" \
     {[lindex [reply 2] 1] eq {["alice@example.com"]}}
 check "adding an account emitted <Added>" \
     {[lsearch -glob $::frames {*"event","account","Added"*}] >= 0}
-# rtcma is a C extension with no Tcl fallback in the image: an answer here
-# means the static registration worked, which is the whole point.
-check "audio devices come from the bundled another_rtc::audio" \
+# The daemon runs on `remote`, whose devices are the page's: the answer has
+# both sides, empty, in the shape every backend gives.
+check "audio devices answer with both sides" \
     {[lindex [reply 3] 0] eq "result" && [string match {*"playback"*} [lindex [reply 3] 1]]}
 
 check "message media answers an empty typed page" {[lindex [reply 4] 1] eq {[]}}

@@ -15,38 +15,38 @@
 # The backend is the embedder's decision, made when the client was built, and
 # taco_type's -media-backend is how it is passed, exactly one, required:
 #
-#   webrtc   libwebrtc in process: libtacky_webrtc beside the executable, or
-#            where -webrtc-lib says (platforms/webrtc.mk builds it). The
-#            backend wherever libwebrtc is bundled (Android, iOS, Windows,
-#            the desktop packages).
-#   another-rtc    the another-rtc repository's stack in process (libdatachannel with
-#            rtc-ma and rtc-mv: the packages another_rtc::{rtc,
-#            audio,video}), for a build that bundles no libwebrtc.
+#   webrtc   libwebrtc in process: libtackymedia_webrtc beside the
+#            executable, or where -webrtc-lib says (native/tacky-media
+#            builds it), opened by path under the binding tackymedia::rtc.
+#            The backend wherever libwebrtc is bundled (Android, iOS,
+#            Windows, the desktop packages).
+#   datachannel    native/tacky-media's other stack in process (libtackymedia:
+#            libdatachannel with rtc-ma and rtc-mv, linked into the binding
+#            tackymedia::rtc), for a build that bundles no libwebrtc.
 #   host     the embedding app's own stack (lib/tackymedia/media_host.tcl).
 #   remote   the browser page's (lib/tackymedia/media_remote.tcl).
 #   auto     webrtc when -webrtc-lib names a library or the one beside the
-#            executable loads, else another-rtc when its natives load (`package
-#            require another_rtc::rtc` finds the real extension,
-#            not the lib/stubs stand-in), else an error naming both.
+#            executable loads, else datachannel when its binding loads with
+#            libtackymedia linked in, else an error naming both.
 #
-# The another-rtc backend's earlier names -- its first name until the
-# repository was renamed (OLD_NAMES), `datachannel` before 2026-10-05 and
-# `rtc` before 2026-09-29 -- are still read as another-rtc, with a warning
+# The datachannel backend's earlier names -- its first name until the
+# repository was renamed (OLD_NAMES), `another-rtc` from 2026-10-05 to
+# 2026-10-07 and `rtc` before 2026-09-29 -- are still read as datachannel, with a warning
 # once per process, for one release. There is no stored preference (an old `media_backend` setting
 # is ignored).
 #
 # One native backend per build (the user, 2026-10-05: "make selectable
-# webrtc/nanortc mode, not both", the stack since named another-rtc): a build
-# carries webrtc or another-rtc, never both, and the one named is the one that
+# webrtc/nanortc mode, not both", the stack since named datachannel again): a build
+# carries webrtc or datachannel, never both, and the one named is the one that
 # runs. A backend that will not open -- the library missing, its init
 # failing, the natives absent -- is an error and taco_type does not
 # construct; nothing switches to the other
 # in-process backend (until 2026-10-05 webrtc and datachannel were each
 # other's fallback). `media status` keeps its `fallback` field, always 0.
 #
-# -webrtc-lib says where to load libtacky_webrtc.so from; empty means beside
-# the executable, which is where every package puts it. -frame-dir is where
-# backends open their video frame streams.
+# -webrtc-lib says where to load libtackymedia_webrtc.so from; empty means
+# beside the executable, which is where every package puts it. -frame-dir is
+# where backends open their video frame streams.
 #
 # On the `host` backend the media half is the frontend's: every command
 # leaves as a <HostCommand> event and every answer comes back through
@@ -62,8 +62,8 @@ package require tackymedia::remote
 snit::type taco_media {
     # The backend names -media-backend takes, and the old names read as one
     # of them (warned about once per process: OldNameWarned).
-    typevariable NAMES {webrtc another-rtc host remote auto}
-    typevariable OLD_NAMES {fartc another-rtc datachannel another-rtc rtc another-rtc}
+    typevariable NAMES {webrtc datachannel host remote auto}
+    typevariable OLD_NAMES {fartc datachannel another-rtc datachannel rtc datachannel}
     typevariable OldNameWarned 0
 
     option -taco       -default ""
@@ -79,8 +79,8 @@ snit::type taco_media {
 
     # The directory the backend opens its video frame streams in. Clearing
     # the streams a crashed run left there is the backend's own, when it
-    # opens (webrtc's OpOpen, the another-rtc adapter's Open): taco knows
-    # neither backend's streams.
+    # opens (tacky_media_open, either implementation): taco knows neither
+    # backend's streams.
     method PrepareFrameDir {} {
         set dir $options(-frame-dir)
         if {$dir eq ""} return
@@ -124,22 +124,19 @@ snit::type taco_media {
     # The backend that was asked for, opened, or an error. Opening runs
     # inside taco_type's constructor, so the error is taco_type's: the
     # embedder sees its backend fail to start, and the log says which backend
-    # and why. `auto` is resolved to webrtc or another-rtc first (Pick).
+    # and why. `auto` is resolved to webrtc or datachannel first (Pick).
     method Open {} {
         set name [$self Canonical $options(-backend)]
         ::tacky::media loader webrtc [mymethod ProbeWebrtc] [mymethod LoadWebrtc]
-        ::tacky::media loader another-rtc [mymethod ProbeAnotherRtc] [mymethod LoadAnotherRtc]
+        ::tacky::media loader datachannel [mymethod ProbeDatachannel] [mymethod LoadDatachannel]
         set requested $name
         if {$name eq "auto"} { set name [$self Pick] }
         set common {}
         if {$options(-frame-dir) ne ""} {
             lappend common -frame-dir $options(-frame-dir)
         }
-        set perBackend [dict create another-rtc $common webrtc $common \
-            remote $common]
-        if {$options(-webrtc-lib) ne ""} {
-            dict lappend perBackend webrtc -lib $options(-webrtc-lib)
-        }
+        set perBackend [dict create datachannel $common \
+            webrtc [concat $common [list -lib [$self WebrtcPath]]] remote $common]
         # host is a conversation with the frontend: with no taco to emit
         # through there is nobody on the other end.
         if {$name eq "host"} {
@@ -168,8 +165,7 @@ snit::type taco_media {
             set new [dict get $OLD_NAMES $name]
             if {!$OldNameWarned} {
                 set OldNameWarned 1
-                jlog warn "-media-backend $name is the old name of $new\
-                    (the in-process stack is the another-rtc repository);\
+                jlog warn "-media-backend $name is the old name of $new;\
                     read as $new for this release"
             }
             return $new
@@ -182,7 +178,7 @@ snit::type taco_media {
 
     # auto: webrtc when -webrtc-lib names a library (that one, loaded by
     # init; failing to load it is the error) or the library beside the
-    # executable loads; else another-rtc when its natives are the real extension;
+    # executable loads; else datachannel when its natives are the real extension;
     # else an error naming both and why each is not there.
     method Pick {} {
         if {$options(-webrtc-lib) ne ""} { return webrtc }
@@ -194,9 +190,9 @@ snit::type taco_media {
                 return webrtc
             }
         }
-        set nanoWhy [::tacky::media::Missing another-rtc]
-        if {$nanoWhy eq ""} { return another-rtc }
-        $self Fail auto "neither webrtc ($webrtcWhy) nor another-rtc ($nanoWhy)\
+        set nanoWhy [::tacky::media::Missing datachannel]
+        if {$nanoWhy eq ""} { return datachannel }
+        $self Fail auto "neither webrtc ($webrtcWhy) nor datachannel ($nanoWhy)\
             is in this build"
     }
 
@@ -207,7 +203,8 @@ snit::type taco_media {
 
     # The webrtc backend is compiled in when its library is where it is
     # looked for (a bare name is the dynamic linker's to find, as on
-    # Android, and counts as there); it registers itself on load.
+    # Android, and counts as there) and the binding that opens it is here;
+    # loading it registers it over that binding (tackymedia::native).
     method WebrtcPath {} {
         set path $options(-webrtc-lib)
         if {$path eq ""} { set path [$self DefaultWebrtcLib] }
@@ -219,40 +216,48 @@ snit::type taco_media {
         if {[file tail $path] ne $path && ![file exists $path]} {
             return "no library at $path"
         }
-        return ""
+        set why [$self ProbeNative]
+        if {$why eq "" && !$::tacky::media::native::Binding} {
+            return "its native binding is not in this build"
+        }
+        return $why
     }
 
     method LoadWebrtc {} {
-        set path [$self WebrtcPath]
-        load $path Tackymediawebrtc
+        package require tackymedia::native
+        ::tacky::media::native::RegisterWebrtc
         # -webrtc-debug-level was applied before the library existed.
         catch {jlog applynative -source webrtc}
         return
     }
 
-    # The another-rtc backend is its adapter (tackymedia::another_rtc) over
-    # another-rtc's natives, required only when that backend is asked for
-    # (or `auto` gets that far): a build of the other backend never loads
-    # it, and a package built for webrtc does not carry it. In the build
-    # when the adapter is there and its natives are the real extensions
-    # rather than lib/stubs' stand-ins.
-    method ProbeAnotherRtc {} {
-        if {[package versions tackymedia::another_rtc] eq ""
-                && [catch {package present tackymedia::another_rtc}]} {
+    # Both native backends are the adapter tackymedia::native over the
+    # binding tackymedia::rtc, required only when one of them is asked for
+    # (or `auto` gets that far): a build with neither does not carry it.
+    method ProbeNative {} {
+        if {[package versions tackymedia::native] eq ""
+                && [catch {package present tackymedia::native}]} {
             return "not in this build"
         }
-        if {[catch {package require tackymedia::another_rtc} err]} {
+        if {[catch {package require tackymedia::native} err]} {
             return "would not load: $err"
-        }
-        if {![::tacky::media::another_rtc::Compiled]} {
-            return "its native extensions are not in this build"
         }
         return ""
     }
 
-    method LoadAnotherRtc {} {
-        package require tackymedia::another_rtc
-        # The native log levels set before the extensions were there.
+    # datachannel: in the build when its implementation is linked into the
+    # binding (a webrtc build's binding links none).
+    method ProbeDatachannel {} {
+        set why [$self ProbeNative]
+        if {$why eq "" && ![::tacky::media::native::Compiled]} {
+            return "its native binding is not in this build"
+        }
+        return $why
+    }
+
+    method LoadDatachannel {} {
+        package require tackymedia::native
+        # The native log levels set before the binding was there.
         catch {jlog applynative -source libdatachannel}
         catch {jlog applynative -source rtcma}
         catch {jlog applynative -source rtcmv}
@@ -262,6 +267,6 @@ snit::type taco_media {
     # Next to the running executable, which is where the packages put it.
     method DefaultWebrtcLib {} {
         return [file join [file dirname [info nameofexecutable]] \
-            libtacky_webrtc[info sharedlibextension]]
+            libtackymedia_webrtc[info sharedlibextension]]
     }
 }

@@ -1,13 +1,13 @@
 # The tacky::media conformance script (tests/taco/media_conformance.tcl) run
-# against every backend this build has: the mock, and another-rtc driven through
-# mock_rtc.tcl. A new backend earns its place here by passing the same run.
+# against every backend this build has: the mock, and datachannel's adapter
+# driven through mock_rtc.tcl in place of its binding. A new backend earns its place here by passing the same run.
 #
 # These take the backend over for the duration, so they do not use tacky_env -
 # there is no taco here to have opened one.
 package require tcltest
 namespace import ::tcltest::*
 package require tackymedia
-package require tackymedia::another_rtc
+package require tackymedia::native
 package require tackymedia::host
 package require tackymedia::remote
 package require tacky::mockmedia
@@ -20,33 +20,49 @@ proc conform_drive_mock {what pc args} {
     return [mockmedia::drive $what $pc {*}$args]
 }
 
-# rtc has no events of its own without a peer, so mock_rtc.tcl plays one.
-# The libdatachannel pc is looked up from the handle the backend was given.
+# datachannel has no events of its own without a peer, so mock_rtc.tcl plays
+# the binding delivering them, under the handle the backend was given.
 proc conform_drive_rtc {what pc args} {
-    set id [::tacky::media::another_rtc::pc-id $pc]
     switch -- $what {
         localDescription {
             lassign $args sdp type
-            mockrtc::fire $id local-description $sdp $type
+            mockrtc::fire $pc localDescription sdp $sdp sdpType $type
         }
         iceCandidate {
             lassign $args cand mid
-            mockrtc::fire $id local-candidate $cand $mid
+            # libtackymedia reports libdatachannel's mid, which names the
+            # bundle's first line when the candidate came without one.
+            if {$mid eq ""} { set mid audio }
+            mockrtc::fire $pc iceCandidate candidate $cand mid $mid
         }
-        connectionState { mockrtc::fire $id state-change [lindex $args 0] }
-        gatheringState  { mockrtc::fire $id gathering-state-change [lindex $args 0] }
+        connectionState { mockrtc::fire $pc connectionState state [lindex $args 0] }
+        gatheringState  { mockrtc::fire $pc gatheringState state [lindex $args 0] }
         remoteTrack {
-            set kind [lindex $args 0]
-            # A peer's own numbered mid, not the "audio"/"video" labels the
-            # backend writes on tracks we add.
-            set tr [mockrtc::remoteTrack 7 \
-                "m=$kind 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\n"]
-            mockrtc::fire $id track $tr
+            # The implementation names a peer's track, and the peer's own
+            # numbered mid comes with it, not the labels of tracks we add.
+            set tr rtc-track[incr ::conform_rtc_seq]
+            mockrtc::fire $pc track track $tr kind [lindex $args 0] mid 7
             return $tr
         }
         default { error "conform_drive_rtc: cannot drive $what" }
     }
     return
+}
+set ::conform_rtc_seq 0
+
+# The script wants an attach's videoChannel by the time it next looks, with no
+# event loop in between; the binding delivers it from the loop. So for the
+# run the mock's two attach calls deliver it at once, the descriptor
+# libtackymedia gives (a frame stream by name).
+proc conform_rtc_video_events {} {
+    foreach {cmd dir} {attach-video-sender preview attach-video-receiver incoming} {
+        rename ::tacky::media::rtc::$cmd ::tacky::media::rtc::${cmd}__mock
+        proc ::tacky::media::rtc::$cmd {h pc track args} [format {
+            ::tacky::media::rtc::%s__mock $h $pc $track {*}$args
+            mockrtc::fire $pc videoChannel track $track direction %s mid video \
+                channel [list kind stream name /tmp/tv-conform-%s.sock]
+        } $cmd $dir $dir]
+    }
 }
 
 # The host backend's driver is the embedding app: every event it produces is
@@ -128,12 +144,16 @@ test media-conformance-mock {the mock backend conforms to tacky::media} -setup {
     mediaconform::run mock -drive conform_drive_mock
 } -result {}
 
-test media-conformance-another-rtc {the another-rtc backend conforms to tacky::media} -setup {
+test media-conformance-datachannel {the datachannel backend conforms to tacky::media} -setup {
     mockrtc::install
+    conform_rtc_video_events
 } -cleanup {
     mockrtc::uninstall
+    foreach c {attach-video-sender attach-video-receiver} {
+        rename ::tacky::media::rtc::${c}__mock ""
+    }
 } -body {
-    mediaconform::run another-rtc -drive conform_drive_rtc
+    mediaconform::run datachannel -drive conform_drive_rtc
 } -result {}
 
 test media-conformance-host {the host backend conforms to tacky::media} -body {
@@ -205,33 +225,15 @@ test media-conformance-catches-missed-event {a dropped event is caught} -setup {
 
 # -- payloadTypes: what each backend sends, for a Muji room's intersection --
 
-test media-payload-types-another-rtc {the another-rtc backend announces the opus and VP8 ids its m-lines carry} -setup {
+test media-payload-types-datachannel {the datachannel backend announces the opus and VP8 ids its m-lines carry} -setup {
     mockrtc::install
-    ::tacky::media open another-rtc
+    ::tacky::media open datachannel
 } -cleanup {
     ::tacky::media close
     mockrtc::uninstall
 } -body {
-    ::tacky::media payloadTypes
+    list {*}[::tacky::media payloadTypes]
 } -result {audio {{id 111 name opus clockrate 48000 channels 2}} video {{id 96 name VP8 clockrate 90000}}}
-
-test media-payload-types-another-rtc-stub-sends-nothing {a stubbed rtc-mv leaves video empty, as the backend cannot send it} -setup {
-    mockrtc::install
-    set ::pt_had [info exists ::another_rtc::video::stub]
-    if {$::pt_had} { set ::pt_was $::another_rtc::video::stub }
-    set ::another_rtc::video::stub 1
-    ::tacky::media open another-rtc
-} -cleanup {
-    ::tacky::media close
-    if {$::pt_had} {
-        set ::another_rtc::video::stub $::pt_was
-    } else {
-        unset ::another_rtc::video::stub
-    }
-    mockrtc::uninstall
-} -body {
-    ::tacky::media payloadTypes
-} -result {audio {{id 111 name opus clockrate 48000 channels 2}} video {}}
 
 test media-payload-types-host-and-remote {the host and remote backends announce the map every WebRTC stack sends} -cleanup {
     ::tacky::media close
@@ -259,9 +261,9 @@ test media-conformance-catches-bad-payload-type {a payload type without a clock 
 
 # -- openPreview / closePreview: the self-view with no pc --
 
-test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (another-rtc opens the camera per pc)} -setup {
+test media-preview-refused-without-the-capability {openPreview throws on a backend without preview (datachannel opens the camera per pc)} -setup {
     mockrtc::install
-    ::tacky::media open another-rtc
+    ::tacky::media open datachannel
 } -cleanup {
     ::tacky::media close
     mockrtc::uninstall
@@ -269,7 +271,7 @@ test media-preview-refused-without-the-capability {openPreview throws on a backe
     list [::tacky::media capability preview] \
         [catch {::tacky::media openPreview pv -command {apply {ev {}}}} err] $err \
         [catch {::tacky::media closePreview pv}]
-} -result {0 1 {openPreview: the another-rtc media backend has no preview} 0}
+} -result {0 1 {openPreview: the datachannel media backend has no preview} 0}
 
 test media-preview-events-reach-its-command {a preview's events go to its -command under its name, until closePreview} -setup {
     mockmedia::reset

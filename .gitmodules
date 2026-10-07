@@ -1,4 +1,3 @@
-[submodule "another-rtc"]
-	path = native/tacky-media/another-rtc
-	url = https://dev.another.im/another-im/another-rtc.git
-	update = none
+[submodule "libdatachannel"]
+	path = native/tacky-media/third_party/libdatachannel
+	url = https://github.com/paullouisageneau/libdatachannel.git

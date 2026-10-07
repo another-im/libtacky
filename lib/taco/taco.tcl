@@ -299,14 +299,14 @@ snit::type taco_type {
     option -config-dir -readonly yes -default ""
     option -data-dir -readonly yes -default ""
     option -cache-dir -readonly yes -default ""
-    # Which media backend calls run on: webrtc, another-rtc, host, remote or auto,
+    # Which media backend calls run on: webrtc, datachannel, host, remote or auto,
     # exactly one, and required -- the embedder was built for one of them and
-    # names it (auto: whichever of webrtc and another-rtc this build carries);
+    # names it (auto: whichever of webrtc and datachannel this build carries);
     # nothing here remembers or falls back (ROBOTS.md §10.80,
     # lib/taco/modules/media.tcl). Constructing without it, or naming a
-    # backend that will not open, is an error. The another-rtc backend's old
-    # names (taco_media's OLD_NAMES: its first name, datachannel and rtc) are
-    # read as another-rtc for one release.
+    # backend that will not open, is an error. The datachannel backend's old
+    # names (taco_media's OLD_NAMES: its first name, another-rtc and rtc) are
+    # read as datachannel for one release.
     option -media-backend -readonly yes -default ""
     option -webrtc-lib -readonly yes -default ""
     # The browser client's older spelling of the same thing: `-media remote`
@@ -391,7 +391,7 @@ snit::type taco_type {
     method MediaBackendChoice {} {
         if {$options(-media-backend) ne ""} { return $options(-media-backend) }
         if {$options(-media) eq "remote"} { return remote }
-        error "-media-backend is required: webrtc, another-rtc, host, remote, auto"
+        error "-media-backend is required: webrtc, datachannel, host, remote, auto"
     }
 
     constructor args {
@@ -529,10 +529,9 @@ snit::type taco_type {
     destructor {
         # Detach native log callbacks before teardown so no queued line
         # dispatches onto a dead thread.
-        catch {::another_rtc::rtc::set-log-level none}
-        catch {::another_rtc::audio::set-log-level none}
-        catch {::another_rtc::video::set-log-level none}
-        catch {::tacky::media::webrtc::set-log-level none}
+        foreach src {libdatachannel rtcma rtcmv webrtc} {
+            catch {::tacky::media::native::set-log-level $src none}
+        }
         catch {
             foreach jid [$self account list] {
                 set client $self.client($jid)

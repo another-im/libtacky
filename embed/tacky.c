@@ -32,17 +32,14 @@ extern int Tackykeyring_Init(Tcl_Interp *);
 extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
-/* The another-rtc backend's extensions, static. Every archive libtacky builds
- * defines TACKY_WITHOUT_AV since 2026-10-05, when that stack left for the
- * another-rtc repository (the Makefile says why): `package require
- * another_rtc::rtc` then finds another-rtc's shared extension when
- * the host puts it on auto_path, or the stub in lib/stubs, and only the call
- * paths notice. The registrations stay for an embedder that links another-rtc's
- * static archives into its own build. */
+/* The native media binding (ext/tackymedia), static: in the desktop archive
+ * of a webrtc build, with no implementation linked in (it opens
+ * libtackymedia_webrtc by path). Every other archive defines
+ * TACKY_WITHOUT_AV (the Makefile says why): `package require tackymedia::rtc`
+ * then finds the shared extension when the host puts it on auto_path, or
+ * nothing, and the backend says it is not in the build. */
 #ifndef TACKY_WITHOUT_AV
-extern int Anotherrtc_Init(Tcl_Interp *);
-extern int Anotherrtcaudio_Init(Tcl_Interp *);
-extern int Anotherrtcvideo_Init(Tcl_Interp *);
+extern int Tackymedia_Init(Tcl_Interp *);
 #endif
 
 /* The bundled script tree, parked in .rodata by the `lib` build target
@@ -268,11 +265,9 @@ static int BackendInit(tacky *c) {
     /* tclcrypto, ext/tackycrypto over tacky-crypto. */
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
 #ifndef TACKY_WITHOUT_AV
-    /* The another-rtc extensions, static archives from the same sources the
-     * shared _build/ext/ build uses (see the externs above). */
-    Tcl_StaticLibrary(NULL, "Anotherrtc",    Anotherrtc_Init,    NULL);
-    Tcl_StaticLibrary(NULL, "Anotherrtcaudio",  Anotherrtcaudio_Init,  NULL);
-    Tcl_StaticLibrary(NULL, "Anotherrtcvideo",  Anotherrtcvideo_Init,  NULL);
+    /* The media binding, from the same source the shared _build/ext/ build
+     * uses (see the extern above). */
+    Tcl_StaticLibrary(NULL, "Tackymedia", Tackymedia_Init, NULL);
 #endif
 
     /* Mount the script tree before Tcl_Init so init.tcl loads from the zip.

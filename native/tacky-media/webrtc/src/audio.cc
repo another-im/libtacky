@@ -8,31 +8,23 @@
 #include "api/audio/create_audio_device_module.h"
 
 namespace tackywebrtc {
-namespace {
 using namespace webrtc;
 
-struct Device {
-    std::string name;
-    std::string id;
-    bool is_default;
-};
-
-std::vector<Device> List(bool capture) {
-    std::vector<Device> out;
-    Backend* b = B();
-    if (b->adm == nullptr) return out;
+std::vector<AudioDevice> AudioDevices(scoped_refptr<AudioDeviceModule> adm, bool capture) {
+    std::vector<AudioDevice> out;
+    if (adm == nullptr) return out;
 #if defined(WEBRTC_ANDROID)
     // Android routes audio itself; its device module has no device names.
     out.push_back({"Default", "default", true});
     return out;
 #endif
-    b->worker->BlockingCall([&] {
-        int16_t count = capture ? b->adm->RecordingDevices() : b->adm->PlayoutDevices();
+    E()->worker->BlockingCall([&] {
+        int16_t count = capture ? adm->RecordingDevices() : adm->PlayoutDevices();
         for (int16_t i = 0; i < count; i++) {
             char name[kAdmMaxDeviceNameSize] = {0};
             char guid[kAdmMaxGuidSize] = {0};
-            int32_t rc = capture ? b->adm->RecordingDeviceName(i, name, guid)
-                                 : b->adm->PlayoutDeviceName(i, name, guid);
+            int32_t rc = capture ? adm->RecordingDeviceName(i, name, guid)
+                                 : adm->PlayoutDeviceName(i, name, guid);
             if (rc != 0) continue;
             std::string id = guid[0] != '\0' ? std::string(guid) : std::to_string(i);
             out.push_back({name, id, i == 0});
@@ -40,6 +32,15 @@ std::vector<Device> List(bool capture) {
     });
     return out;
 }
+
+bool AudioRunning(bool capture) {
+    Engine* e = E();
+    if (e->adm == nullptr) return false;
+    return e->worker->BlockingCall(
+        [&] { return capture ? e->adm->Recording() : e->adm->Playing(); });
+}
+
+namespace {
 
 // libwebrtc addresses devices by index; -1 when the id is unknown.
 //
@@ -53,7 +54,7 @@ std::vector<Device> List(bool capture) {
 // after switching backends, for a device that is right there.
 int IndexOf(bool capture, const std::string& id) {
     if (id.empty()) return -1;
-    std::vector<Device> devices = List(capture);
+    std::vector<AudioDevice> devices = AudioDevices(E()->adm, capture);
     for (size_t i = 0; i < devices.size(); i++) {
         if (devices[i].id == id) return static_cast<int>(i);
     }
@@ -74,7 +75,7 @@ int IndexOf(bool capture, const std::string& id) {
 // that will not open gives way to the default (index 0) so the stream comes
 // back either way; false says the fallback happened.
 bool UseDevice(bool capture, int index) {
-    Backend* b = B();
+    Engine* b = E();
     if (b->adm == nullptr || index < 0) return false;
     return b->worker->BlockingCall([&] {
         if (capture) {
@@ -100,31 +101,28 @@ bool UseDevice(bool capture, int index) {
     });
 }
 
-// An unknown id, or one that will not open, keeps the default device.
-void SelectDevice(const std::string& handle, bool capture, const std::string& id) {
+// An unknown id, or one that will not open, keeps the default device. The
+// device module is the process's, so this moves every call's audio.
+void SelectDevice(uint64_t tag, bool capture, const std::string& id) {
     if (id.empty()) return;
-    const char* kind = capture ? "capture" : "playback";
+    auto kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
     int index = IndexOf(capture, id);
     if (index < 0) {
-        Emit(handle, "deviceFallback",
-             {{"kind", kind}, {"id", id}, {"reason", "no such device in this backend"}});
+        EmitFallback(tag, kind, id, "no such device in this backend");
         return;
     }
-    if (!UseDevice(capture, index)) {
-        Emit(handle, "deviceFallback",
-             {{"kind", kind}, {"id", id}, {"reason", "device could not be opened"}});
-    }
+    if (!UseDevice(capture, index)) EmitFallback(tag, kind, id, "device could not be opened");
 }
 
-// Called from the Tcl thread only (AudioAttach, AudioSetVolume), so the
-// policy needs no lock. Process-wide like the device and its level: a new call
+// Called under g_ops only (AudioAttach, AudioSetVolume), so the policy needs
+// no lock of its own. Process-wide like the device and its level: a new call
 // at the level already written does not write it again.
 MicGainPolicy mic_gain_policy;
 
 // Mute and hold reach here as volume 0 and stop at the policy; see mic_gain.h
 // for why the OS level is written only for a new positive level.
 void SetMicrophoneGain(double volume) {
-    Backend* b = B();
+    Engine* b = E();
     if (b->adm == nullptr) return;
     std::optional<double> decided = mic_gain_policy.Decide(volume);
     if (!decided) return;
@@ -158,102 +156,69 @@ void MuteLocalAudio(Peer* peer, bool muted) {
     }
 }
 
-Tcl_Obj* DeviceList(const std::vector<Device>& devices) {
-    Tcl_Obj* list = Tcl_NewListObj(0, nullptr);
-    for (const Device& d : devices) {
-        Tcl_Obj* item = Tcl_NewDictObj();
-        Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("name", -1),
-                       Tcl_NewStringObj(d.name.c_str(), -1));
-        Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("id", -1),
-                       Tcl_NewStringObj(d.id.c_str(), -1));
-        Tcl_DictObjPut(nullptr, item, Tcl_NewStringObj("default", -1),
-                       Tcl_NewBooleanObj(d.is_default));
-        Tcl_ListObjAppendElement(nullptr, list, item);
-    }
-    return list;
-}
-
 }  // namespace
 
-// The dummy module stands in when no audio backend opens.
+// libwebrtc's dummy module stands in when no platform module opens, so a
+// call still connects; it moves no audio, and AudioAttach says so.
 scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env) {
-    if (getenv("TACKY_WEBRTC_DUMMY_AUDIO") != nullptr) {
-        auto dummy = CreateAudioDeviceModule(env, AudioDeviceModule::kDummyAudio);
-        if (dummy != nullptr) dummy->Init();
-        return dummy;
+    E()->no_audio_device = false;
+    if (getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO") != nullptr) {
+        auto null = CreateNullAdm();
+        null->Init();
+        return null;
     }
 #if defined(WEBRTC_ANDROID)
     scoped_refptr<AudioDeviceModule> adm = CreateJavaAdm(env);
 #else
     auto adm = CreateAudioDeviceModule(env, AudioDeviceModule::kPlatformDefaultAudio);
 #endif
-    if (adm == nullptr || adm->Init() != 0) {
-        adm = CreateAudioDeviceModule(env, AudioDeviceModule::kDummyAudio);
-        if (adm != nullptr) adm->Init();
-    }
+    if (adm != nullptr && adm->Init() == 0) return adm;
+    E()->no_audio_device = true;
+    adm = CreateAudioDeviceModule(env, AudioDeviceModule::kDummyAudio);
+    if (adm != nullptr) adm->Init();
     return adm;
 }
 
-void AudioAttach(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    SelectDevice(handle, true, Opt(objc, objv, 4, "-input"));
-    SelectDevice(handle, false, Opt(objc, objv, 4, "-output"));
-    double in = OptDouble(objc, objv, 4, "-input-volume", 1.0);
-    double out = OptDouble(objc, objv, 4, "-output-volume", 1.0);
-    MuteLocalAudio(peer, in <= 0.0);
-    SetMicrophoneGain(in);
-    SetPlaybackGain(peer, out);
+void AudioAttach(Peer* peer, const tacky_media_audio_options& o) {
+    // A side no device serves is advisory (tacky_media.h, Devices): the call
+    // goes on, and the stats say the side does not run.
+    if (E()->no_audio_device) {
+        for (auto kind : {TACKY_MEDIA_DEVICE_CAPTURE, TACKY_MEDIA_DEVICE_PLAYBACK}) {
+            EmitError(peer->tag(), "attachAudio",
+                      std::string("no ") + tacky_media_device_kind_name(kind) + " device opens",
+                      false, kind);
+        }
+    }
+    SelectDevice(peer->tag(), true, o.input ? o.input : "");
+    SelectDevice(peer->tag(), false, o.output ? o.output : "");
+    MuteLocalAudio(peer, o.input_volume <= 0.0f);
+    SetMicrophoneGain(o.input_volume);
+    SetPlaybackGain(peer, o.output_volume);
 }
 
-void AudioSetDevice(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    if (Find(handle) == nullptr) return;
-    SelectDevice(handle, Opt(objc, objv, 3, "-kind") == "capture", Opt(objc, objv, 3, "-id"));
+// "" is the default device (index 0): the caller moving back to it, where
+// attach's "" keeps whatever another call chose for the process's module.
+void AudioSetDevice(Peer* peer, bool capture, const std::string& id) {
+    if (!id.empty()) {
+        SelectDevice(peer->tag(), capture, id);
+        return;
+    }
+    UseDevice(capture, 0);
 }
 
-void AudioSetVolume(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    double volume = OptDouble(objc, objv, 3, "-volume", 1.0);
-    if (Opt(objc, objv, 3, "-kind") == "capture") {
-        MuteLocalAudio(peer, volume <= 0.0);
+void AudioSetVolume(Peer* peer, bool capture, float volume) {
+    if (!(volume >= 0.0f && volume <= 1.0f)) {
+        EmitError(peer->tag(), "setAudioVolume", "volume " + std::to_string(volume) +
+                  " is not in 0..1", false,
+                  capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK);
+        return;
+    }
+    if (capture) {
+        MuteLocalAudio(peer, volume <= 0.0f);
         SetMicrophoneGain(volume);
     } else {
         SetPlaybackGain(peer, volume);
     }
 }
-
-// The devices are listed on the worker thread, which owns the device module,
-// and answered on the Tcl thread when they are in: PulseAudio's round trips
-// took seconds on some systems, and the Tcl thread -- every request of every
-// account -- waited for them (the user, 2026-10-05: the first chat after a
-// cold start "hangs on a/v devices enumerate"). Elsewhere, as before.
-void AudioEnumerate(int objc, Tcl_Obj* const objv[]) {
-    std::string command = Opt(objc, objv, 2, "-command");
-#if defined(WEBRTC_LINUX)
-    Backend* b = B();
-    if (b->adm != nullptr && b->worker != nullptr) {
-        b->worker->PostTask([command] {
-            std::vector<Device> capture = List(true);
-            std::vector<Device> playback = List(false);
-            OnTclThread([command, capture, playback] {
-                Tcl_Obj* answer = Tcl_NewDictObj();
-                Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("capture", -1), DeviceList(capture));
-                Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("playback", -1), DeviceList(playback));
-                CallWithResult(command, answer);
-            });
-        });
-        return;
-    }
-#endif
-    Tcl_Obj* answer = Tcl_NewDictObj();
-    Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("capture", -1), DeviceList(List(true)));
-    Tcl_DictObjPut(nullptr, answer, Tcl_NewStringObj("playback", -1), DeviceList(List(false)));
-    CallWithResult(command, answer);
-}
-
 
 }  // namespace tackywebrtc

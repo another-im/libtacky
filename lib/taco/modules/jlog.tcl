@@ -74,11 +74,15 @@ snit::type jlog_type {
     # to most severe, with "none" last as a silence-everything threshold.
     typevariable LEVELS {verbose debug info warning error fatal none}
 
+    # Each a command prefix taking `level ?callback?`: an implementation's
+    # engines share one sink, which the native backends' adapter splits by
+    # source (lib/tackymedia/media_native.tcl): libdatachannel, rtcma and
+    # rtcmv are datachannel's, webrtc is libtackymedia_webrtc's.
     typevariable NATIVE {
-        libdatachannel ::another_rtc::rtc::set-log-level
-        rtcma          ::another_rtc::audio::set-log-level
-        rtcmv          ::another_rtc::video::set-log-level
-        webrtc         ::tacky::media::webrtc::set-log-level
+        libdatachannel {::tacky::media::native::set-log-level libdatachannel}
+        rtcma          {::tacky::media::native::set-log-level rtcma}
+        rtcmv          {::tacky::media::native::set-log-level rtcmv}
+        webrtc         {::tacky::media::native::set-log-level webrtc}
     }
 
     constructor args {
@@ -348,15 +352,13 @@ snit::type jlog_type {
             set cmd [dict get $NATIVE $src]
             # Kept for a library loaded later; see applynative.
             set nativelevel($src) $opts(-level)
-            if {[info commands $cmd] eq ""} continue
-            # The command existing is not the same as the library being here.
-            # lib/stubs defines every call site as a proc that refuses loudly
-            # rather than returning a plausible value (ROBOTS.md 2.4), and a
-            # build may hold some of these libraries and not others -- rtcmv
-            # has no source at all, so it is the stub everywhere. A refusal
-            # means this source is absent: skip it, leave its recorded level
-            # alone, and carry on with the rest. Anything else is a real
-            # failure and is raised.
+            if {[info commands [lindex $cmd 0]] eq ""} continue
+            # The command existing is not the same as the library being here:
+            # the datachannel adapter is there in a build whose binding is
+            # not, and refuses loudly rather than pretending (ROBOTS.md 2.4).
+            # A refusal means this source is absent: skip it, leave its
+            # recorded level alone, and carry on with the rest. Anything else
+            # is a real failure and is raised.
             if {[catch {
                 if {$opts(-level) eq "none"} {
                     # Dropping only the callback leaves the library on its own

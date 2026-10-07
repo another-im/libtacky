@@ -24,39 +24,35 @@ namespace eval ::test::server {
     variable DOMAIN example.local
 }
 
-# The another-rtc backend's natives are the real extensions, not the lib/stubs
-# stand-ins (version 0.0).
-proc server_another_rtc {} {
-    foreach pkg {another_rtc::rtc another_rtc::audio
-                 another_rtc::video} {
-        if {[catch {package require $pkg} v] || $v eq "0.0"} { return 0 }
-    }
-    return 1
+# The binding (tackymedia::rtc) is built with libtackymedia linked in.
+proc server_datachannel {} {
+    return [expr {![catch {package require tackymedia::rtc}] && $::tacky::media::rtc::linked}]
 }
-::tcltest::testConstraint anotherRtc [server_another_rtc]
+::tcltest::testConstraint datachannel [server_datachannel]
 
-# This build's libtacky_webrtc.so: $TACKY_WEBRTC_LIB, else dist/, where
-# platforms/webrtc.mk puts it. "" when there is none.
+# This build's libtackymedia_webrtc.so: $TACKY_WEBRTC_LIB, else dist/,
+# where `make webrtc` puts it; "" when there is none or no binding to open
+# it.
 namespace eval ::test::server {
     variable WEBRTC_LIB [expr {[info exists ::env(TACKY_WEBRTC_LIB)]
         ? $::env(TACKY_WEBRTC_LIB)
         : [file join [file dirname [file dirname [file dirname \
-            [file normalize [info script]]]]] dist libtacky_webrtc.so]}]
+            [file normalize [info script]]]]] dist libtackymedia_webrtc.so]}]
 }
 proc server_webrtc_lib {} {
     set lib $::test::server::WEBRTC_LIB
-    expr {[file exists $lib] ? $lib : ""}
+    expr {[file exists $lib] && ![catch {package require tackymedia::rtc}] ? $lib : ""}
 }
 
-# The real media stack this build runs calls on: webrtc when its library is
-# built (MEDIA_BACKEND=webrtc, the default), another-rtc when its natives are real
-# (MEDIA_BACKEND=another-rtc), else remote, which needs nothing native and carries
-# no call's media. The call suites need a real one (`realMedia`) and test
-# the backend-agnostic tacky::media contract over it, so they run on
-# whichever of the two this build has.
+# The real media stack this build runs calls on: datachannel when it is
+# linked into the binding (MEDIA_BACKEND=datachannel), webrtc when its
+# library is built (MEDIA_BACKEND=webrtc, the default), else remote, which
+# needs nothing native and carries no call's media. The call suites need a
+# real one (`realMedia`) and test the backend-agnostic tacky::media contract
+# over it, so they run on whichever of the two this build has.
 proc server_media_backend {} {
+    if {[server_datachannel]} { return datachannel }
     if {[server_webrtc_lib] ne ""} { return webrtc }
-    if {[server_another_rtc]} { return another-rtc }
     return remote
 }
 ::tcltest::testConstraint realMedia [expr {[server_media_backend] ne "remote"}]
@@ -67,19 +63,19 @@ proc server_media_backend {} {
 # instead of vanishing. Any further taco_type options are passed through.
 proc server_tacky {args} {
     # The media backend is the embedder's to name: `auto`, handed this
-    # build's libtacky_webrtc.so when it has one, so a webrtc build runs on
-    # webrtc and an another-rtc build on another-rtc; remote on a build with neither,
-    # unless a suite says otherwise. webrtc runs on its fake camera and
-    # dummy audio device: the container has neither a camera nor a sound
-    # card, and the media still flows end to end.
+    # build's libtackymedia_webrtc.so when it has one, so a webrtc build
+    # runs on webrtc and a datachannel build on datachannel; remote on a
+    # build with neither, unless a suite says otherwise. webrtc runs on its
+    # fake camera and dummy audio device: the container has neither a camera
+    # nor a sound card, and the media still flows end to end.
     if {"-media-backend" ni $args && "-media" ni $args} {
         switch -- [server_media_backend] {
             webrtc {
-                set ::env(TACKY_WEBRTC_FAKE_CAMERA) 1
-                set ::env(TACKY_WEBRTC_DUMMY_AUDIO) 1
+                set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+                set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
                 lappend args -media-backend auto -webrtc-lib [server_webrtc_lib]
             }
-            another-rtc  { lappend args -media-backend auto }
+            datachannel  { lappend args -media-backend auto }
             default { lappend args -media-backend remote }
         }
     }

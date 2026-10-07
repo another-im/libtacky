@@ -4,23 +4,28 @@
 # other (and answering the XEP-0215 fetch and PEP, as test_calls_video_rtc
 # does). Nothing below the jinglefile module is mocked: XEP-0234 goes
 # through jinglefile.tcl and jinglesdp.tcl on both ends, the media is the
-# real `another-rtc` backend, so libdatachannel negotiates ICE, DTLS and SCTP over
-# the loopback and the bytes cross a real data channel. The JET case runs
-# both accounts' OMEMO against the harness's fake PEP service.
+# build's real native backend, so libdatachannel (datachannel) or libwebrtc
+# (webrtc) negotiates ICE, DTLS and SCTP over the loopback and the bytes
+# cross a real data channel. The JET case runs both accounts' OMEMO against
+# the harness's fake PEP service.
 #
-# Skipped, not failed, under the `anotherRtc` constraint (tests/taco/helpers.tcl)
-# on a build without the another-rtc extensions: a MEDIA_BACKEND=webrtc build.
+# Skipped, not failed, under the `nativeMedia` constraint (tests/taco/helpers.tcl)
+# on a build with no native backend.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::another_rtc
+package require tackymedia::native
 package require tacky::omemoharness
 
 # Loopback candidates only (media_rtc.tcl, BindAddress): this host's IPv6
 # host candidates make libjuice fail a session now and then, which is the
 # HTTP fallback's job in life but not this suite's.
-set ::tacky::media::another_rtc::BindAddress 127.0.0.1
+set ::tacky::media::native::BindAddress 127.0.0.1
+# The transport's own log, for frt_check: libdatachannel's at debug, or
+# libwebrtc's at info (its debug is every packet).
+lassign [expr {[tacky_native_backend] eq "webrtc" ? {webrtc info} : {libdatachannel debug}}] \
+    ::frt_logsrc ::frt_loglevel
 
 namespace eval ::frt {
     variable JBARE juliet@capulet.lit
@@ -53,10 +58,10 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     frt_settle
     set ::frt_log {}
     set ::frt_wire {}
-    # libdatachannel's own log, kept in memory and written out by frt_check
+    # The transport's own log, kept in memory and written out by frt_check
     # under FRT_RTC_DUMP: the why of a transport failure.
     set ::frt_rtclog {}
-    ::another_rtc::rtc::set-log-level debug {apply {{rc level msg} {
+    ::tacky::media::native::set-log-level $::frt_logsrc $::frt_loglevel {apply {{rc level msg} {
         lappend ::frt_rtclog "[clock format [clock seconds] -format %T] $level $msg"
     }}}
     catch {tacky setting set -key file_transfer_p2p -value ""}
@@ -75,7 +80,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     set ::frt_log {}
     set ::frt_wire {}
 } -extra-cleanup {
-    ::another_rtc::rtc::set-log-level warning
+    ::tacky::media::native::set-log-level $::frt_logsrc none
     c2 destroy
     ::frt_pep destroy
     file delete -force -- $::frt::root
@@ -98,7 +103,7 @@ proc frt_check {test who} {
     foreach u [frt_updates c] { puts $f $u }
     puts $f "== updates c2"
     foreach u [frt_updates c2] { puts $f $u }
-    puts $f "== libdatachannel"
+    puts $f "== $::frt_logsrc"
     foreach l $::frt_rtclog { puts $f $l }
     close $f
 }
@@ -263,7 +268,7 @@ proc frt_transfer {path} {
 # -- Tests -----------------------------------------------------------------
 
 test jinglefile-rtc-plain-3mib {3 MiB crosses a real data channel in a plaintext chat, byte for byte} \
-    -constraints anotherRtc {*}$frt_env -body {
+    -constraints nativeMedia {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
         set path [frt_write_file big.bin 3145728]
         set ok [frt_transfer $path]
@@ -291,7 +296,7 @@ test jinglefile-rtc-plain-3mib {3 MiB crosses a real data channel in a plaintext
     } -result {{waited 1} {url p2p: big.bin} {same 1} {c done p2p p2p:} {c2 done p2p 3145728} {initiate 1 security 0} {received 1 terminated success} {sender-row pending p2p:}}
 
 test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and stays ciphertext at rest with its key row} \
-    -constraints anotherRtc {*}$frt_env -body {
+    -constraints nativeMedia {*}$frt_env -body {
         set warm [frt_warm_jet]
         set path [frt_write_file secret.png 100000]
         set ok [frt_transfer $path]
@@ -318,7 +323,7 @@ test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and sta
     } -result {{waited 1 warm 1 security 1} {cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 1} {at-rest 1 {}} {on-disk-differs 1} {key-row 1} {read-same 1} {c2 done 1}}
 
 test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates and fails the sender's row} \
-    -constraints anotherRtc {*}$frt_env -body {
+    -constraints nativeMedia {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
         # Over the autofetch cap, so the cap is lifted: a contact's offer of
         # this size is then taken at once and the cancel lands mid-way.
@@ -345,7 +350,7 @@ test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates a
     } -result {{started 1} {ended 1} {sender-row failed cancelled} {receiver-row cancelled} {c failed cancelled} {c2 idle} {terminate cancel} {part-gone 0}}
 
 test jinglefile-rtc-decline {a stranger's offer waits and a decline ends both sides with the word} \
-    -constraints anotherRtc {*}$frt_env -body {
+    -constraints nativeMedia {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
         # juliet is no contact of romeo's: the offer waits.
         c2 roster StoreItem [j item -jid $::frt::JBARE -subscription none]

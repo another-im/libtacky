@@ -19,7 +19,7 @@ MAKE=${MAKE:-make}
 # command line into the environment (the gate's REQUIRE=1, its target trees):
 # each case names what it depends on.
 unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
-    MEDIA_BACKEND MEDIA_BACKENDS ANOTHER_RTC_DIR ANOTHER_RTC_BUILD ANOTHER_RTC_DL
+    MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL
 
 # make's database, for a rule's prerequisites, without building anything.
 database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
@@ -57,76 +57,98 @@ test_an_offline_build_names_a_tarball_the_staging_missed() {
 }
 
 # MEDIA_BACKEND (deps.mk): one native media backend per build, never both.
-test_the_media_backend_is_webrtc_by_default_and_builds_nothing_of_another_rtc() {
+test_the_media_backend_is_webrtc_by_default_and_builds_nothing_of_datachannel() {
     db=$(database)
     printf '%s\n' "$db" | grep -Eq '^media: webrtc *$' || {
         echo "media is not webrtc alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
     printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media-webrtc\b' || {
         echo "floor-test lacks test-media-webrtc"; return 1; }
     if printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media( |$)'; then
-        echo "a webrtc build runs another-rtc's test-media"; return 1; fi
+        echo "a webrtc build runs datachannel's test-media"; return 1; fi
 }
 
-test_an_another_rtc_build_builds_another_rtc_alone() {
-    db=$(database MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$tmp/another-rtc")
-    printf '%s\n' "$db" | grep -Eq '^media: another-rtc *$' || {
-        echo "media is not another-rtc alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
+test_a_datachannel_build_builds_datachannel_alone() {
+    db=$(database MEDIA_BACKEND=datachannel TACKY_MEDIA_DIR="$tmp/tacky-media")
+    printf '%s\n' "$db" | grep -Eq '^media: tacky-media *$' || {
+        echo "media is not tacky-media alone: $(printf '%s\n' "$db" | grep '^media:')"; return 1; }
     printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media( |$)' || {
         echo "floor-test lacks test-media"; return 1; }
     if printf '%s\n' "$db" | grep -Eq '^floor-test:.*\btest-media-webrtc\b'; then
-        echo "an another-rtc build runs the webrtc suite"; return 1; fi
+        echo "a datachannel build runs the webrtc suite"; return 1; fi
 }
 
-test_the_another_rtc_build_makes_its_engines_with_the_tree_s_libressl_then_the_bindings_with_the_tree_s_tcl() {
-    # The sub-make for the engines takes the tree's LibreSSL prefix and no
-    # Tcl (another-rtc is C alone since its v0.2), and the bindings' cmake
-    # configure (ext/another_rtc) is handed the machine's Tcl stub library,
-    # the engines' tree and the install prefix _build/ext. A dry run (make -n)
+test_the_datachannel_build_installs_libtackymedia_with_the_tree_s_libressl_then_links_the_binding() {
+    # The sub-make installs libtackymedia with the tree's LibreSSL prefix and
+    # no Tcl (native/tacky-media is C alone), into its stage; the one
+    # binding, ext/tackymedia, is compiled against the staged tacky_media.h
+    # with the machine's Tcl stub library and linked against the staged
+    # library, into _build/ext/tackymedia beside it. A dry run (make -n)
     # prints the recipe; the checkout check needs a Makefile to find.
-    n=$tmp/another-rtc-fake; mkdir -p "$n"; printf 'engines libdatachannel:\n' > "$n/Makefile"
-    out=$($MAKE -n -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$n" \
-        LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 another-rtc 2>&1) || {
-        echo "another-rtc failed: $out"; return 1; }
+    n=$tmp/tacky-media-fake; mkdir -p "$n"; printf 'install:\n' > "$n/Makefile"
+    out=$($MAKE -n -s -f deps.mk MEDIA_BACKEND=datachannel TACKY_MEDIA_DIR="$n" \
+        LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 tacky-media 2>&1) || {
+        echo "tacky-media failed: $out"; return 1; }
     sub=$(printf '%s\n' "$out" | grep -E "^make -C $n ")
     case $sub in
-        *"LIBRESSL_PREFIX=$tmp/ssl/prefix"*"JOBS=3"*"engines libdatachannel"*) ;;
-        *) echo "the engines were not asked for as the interface says: $out"; return 1 ;;
+        *"LIBRESSL_PREFIX=$tmp/ssl/prefix"*"JOBS=3"*"install PREFIX=$root/_build/tacky-media/stage"*) ;;
+        *) echo "libtackymedia was not installed as the interface says: $out"; return 1 ;;
     esac
     case $sub in
-        *TCL*) echo "the sub-make still names Tcl: $sub"; return 1 ;;
+        *TCL*) echo "the sub-make names Tcl: $sub"; return 1 ;;
     esac
-    cfg=$(printf '%s\n' "$out" | grep -E "^cmake -S ./ext/another_rtc ")
-    for want in "-DTCL_STUB_LIBRARY=/x/libtclstub.a" "-DCMAKE_INSTALL_PREFIX=$root/_build/ext" \
-                "-DANOTHER_RTC_RTCMA_TREE=$root/_build/another-rtc/rtcma" "-DANOTHER_RTC_DIR=$n"; do
-        case $cfg in *"$want"*) ;; *) echo "the bindings' configure lacks $want: $cfg"; return 1 ;; esac
+    # The compile is one recipe line continued over three.
+    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "tackymedia\.c")
+    for want in "-I$root/_build/tacky-media/stage/include" "-o ./_build/ext/tackymedia/tackymedia.so" \
+                "-L$root/_build/tacky-media/stage/lib -ltackymedia" "/x/libtclstub.a" '$ORIGIN'; do
+        case $cc in *"$want"*) ;; *) echo "the binding's compile lacks $want: $cc"; return 1 ;; esac
     done
 }
 
-test_an_another_rtc_build_without_the_checkout_names_the_command() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$tmp/no-another-rtc" another-rtc-checkout 2>&1) && {
-        echo "a missing another-rtc checkout passed"; return 1; }
-    case $out in *"git submodule update --init --checkout --recursive native/tacky-media/another-rtc"*) ;;
+test_a_webrtc_build_builds_the_webrtc_lane_and_a_binding_that_links_none() {
+    # native/tacky-media's webrtc and webrtc-verify through its own make,
+    # the prebuilt under the tree's _build/webrtc/<its release>; the library
+    # copied to WEBRTC_SO; the binding compiled with no implementation
+    # linked in. A dry run, over a stand-in for the media Makefile (make -n
+    # runs a recipe that calls $(MAKE)).
+    n=$tmp/tacky-media-fake; mkdir -p "$n"; printf 'webrtc:\nwebrtc-verify:\n' > "$n/Makefile"
+    out=$($MAKE -n -s -f deps.mk TACKY_MEDIA_DIR="$n" TCL9_STUB=/x/libtclstub.a webrtc 2>&1) || {
+        echo "webrtc failed: $out"; return 1; }
+    case $(printf '%s\n' "$out" | grep -E "^make -C $n .* webrtc$") in
+        *"WEBRTC_PREBUILT=$root/_build/webrtc/\$(WEBRTC_RELEASE)"*) ;;
+        *) echo "the webrtc lane is not called with the tree's prebuilt: $out"; return 1 ;;
+    esac
+    printf '%s\n' "$out" | grep -q "cp -f $root/_build/tacky-media/webrtc/libtackymedia_webrtc.so ./dist/libtackymedia_webrtc.so" || {
+        echo "the library is not copied to dist/: $out"; return 1; }
+    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "tackymedia\.c")
+    case $cc in *-DTACKYMEDIA_NO_LINKED*"-I$n/include"*) ;; *) echo "the binding links an implementation: $cc"; return 1 ;; esac
+    case $cc in *-ltackymedia*) echo "the binding links libtackymedia: $cc"; return 1 ;; esac
+}
+
+test_a_datachannel_build_without_the_checkout_names_the_command() {
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND=datachannel TACKY_DIR="$tmp/no-checkout" tacky-media-checkout 2>&1) && {
+        echo "a missing libdatachannel checkout passed"; return 1; }
+    case $out in *"git submodule update --init --recursive native/tacky-media/third_party/libdatachannel"*) ;;
         *) echo "no command named: $out"; return 1 ;; esac
 }
 
 test_naming_two_media_backends_is_an_error_that_names_the_three() {
-    out=$($MAKE -s -f deps.mk MEDIA_BACKEND="webrtc another-rtc" help 2>&1) && {
+    out=$($MAKE -s -f deps.mk MEDIA_BACKEND="webrtc datachannel" help 2>&1) && {
         echo "two backends were taken"; return 1; }
-    case $out in *"webrtc, another-rtc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
+    case $out in *"webrtc, datachannel or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
     out=$($MAKE -s -f deps.mk MEDIA_BACKEND=nanortc help 2>&1) && {
         echo "MEDIA_BACKEND=nanortc was taken"; return 1; }
-    case $out in *"webrtc, another-rtc or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
+    case $out in *"webrtc, datachannel or none"*) ;; *) echo "no list of the three: $out"; return 1 ;; esac
 }
 
-# The another-rtc backend's earlier values (deps.mk's MEDIA_BACKEND_OLD) are
-# read as another-rtc, with a warning, for one release.
-test_the_old_media_backend_values_are_read_as_another_rtc() {
-    for old in fartc datachannel; do
-        out=$($MAKE -f Makefile -pq __no_such_goal__ MEDIA_BACKEND=$old ANOTHER_RTC_DIR="$tmp/another-rtc" 2>&1)
-        case $out in *"MEDIA_BACKEND=$old is MEDIA_BACKEND=another-rtc"*) ;;
+# The datachannel backend's earlier values (deps.mk's MEDIA_BACKEND_OLD) are
+# read as datachannel, with a warning, for one release.
+test_the_old_media_backend_values_are_read_as_datachannel() {
+    for old in fartc another-rtc; do
+        out=$($MAKE -f Makefile -pq __no_such_goal__ MEDIA_BACKEND=$old TACKY_MEDIA_DIR="$tmp/tacky-media" 2>&1)
+        case $out in *"MEDIA_BACKEND=$old is MEDIA_BACKEND=datachannel"*) ;;
             *) echo "no warning for $old"; return 1 ;; esac
-        printf '%s\n' "$out" | grep -Eq '^media: another-rtc *$' || {
-            echo "MEDIA_BACKEND=$old is not another-rtc"; return 1; }
+        printf '%s\n' "$out" | grep -Eq '^media: tacky-media *$' || {
+            echo "MEDIA_BACKEND=$old is not datachannel"; return 1; }
     done
 }
 
@@ -135,9 +157,9 @@ test_the_old_media_backends_list_is_refused_with_two_and_read_with_one() {
         echo "MEDIA_BACKENDS with both was taken"; return 1; }
     case $out in *"never both"*) ;; *) echo "the error does not explain: $out"; return 1 ;; esac
     out=$($MAKE -f Makefile -pq __no_such_goal__ MEDIA_BACKENDS=datachannel 2>&1)
-    case $out in *"MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=another-rtc"*) ;; *) echo "no warning"; return 1 ;; esac
-    printf '%s\n' "$out" | grep -Eq '^media: another-rtc *$' || {
-        echo "MEDIA_BACKENDS=datachannel is not another-rtc"; return 1; }
+    case $out in *"MEDIA_BACKENDS=datachannel is MEDIA_BACKEND=datachannel"*) ;; *) echo "no warning"; return 1 ;; esac
+    printf '%s\n' "$out" | grep -Eq '^media: tacky-media *$' || {
+        echo "MEDIA_BACKENDS=datachannel is not datachannel"; return 1; }
 }
 
 test_the_amalgamation_is_generated_by_the_bundled_tclsh_when_the_machine_has_none() {
@@ -157,10 +179,10 @@ test_the_daemon_suite_builds_the_daemon_first() {
 }
 
 test_a_skipped_suite_passes_and_fails_under_require() {
-    out=$($MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libtacky_webrtc.so 2>&1) || {
+    out=$($MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libtackymedia_webrtc.so 2>&1) || {
         echo "the skip failed without REQUIRE: $out"; return 1; }
     case $out in skip:*) ;; *) echo "no skip line: $out"; return 1 ;; esac
-    if $MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libtacky_webrtc.so REQUIRE=1 >/dev/null 2>&1; then
+    if $MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libtackymedia_webrtc.so REQUIRE=1 >/dev/null 2>&1; then
         echo "REQUIRE=1 let the skip pass"; return 1; fi
 }
 

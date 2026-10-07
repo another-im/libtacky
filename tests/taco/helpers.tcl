@@ -13,53 +13,88 @@ package require tacky::testwait
     && !([info exists ::env(NO_THREADED)] && $::env(NO_THREADED))
 }]
 
-# The another-rtc media backend's natives (the another-rtc repository's rtc, rtcma
-# and rtcmv, packages another_rtc::{rtc,audio,video}) are the
-# real extensions rather than the lib/stubs stand-ins (version 0.0): a
-# MEDIA_BACKEND=another-rtc build. A suite that needs them for real -- a peer
-# connection, a device, a data channel over loopback -- runs under the
-# `anotherRtc` constraint and is skipped on a webrtc build, where none of them
-# is built (deps.mk, MEDIA_BACKEND).
-proc tacky_another_rtc_real {} {
-    # taco loads the adapter, and with it the natives, only when another-rtc
-    # is asked for; asked here before any taco is made, so loaded to answer.
-    catch {package require tackymedia::another_rtc}
-    foreach pkg {another_rtc::rtc another_rtc::audio
-                 another_rtc::video} {
-        if {[catch {package present $pkg} v] || $v eq "0.0"} { return 0 }
-    }
-    return 1
+# The libwebrtc implementation of the media header a webrtc build made:
+# $TACKY_WEBRTC_LIB (deps.mk's test-tacky sets it to WEBRTC_SO), else
+# dist/'s, where `make webrtc` puts it.
+proc tacky_webrtc_lib {} {
+    if {[info exists ::env(TACKY_WEBRTC_LIB)]} { return $::env(TACKY_WEBRTC_LIB) }
+    return [file join [file dirname [file dirname [file dirname [file normalize [info script]]]]] \
+        dist libtackymedia_webrtc[info sharedlibextension]]
 }
-::tcltest::testConstraint anotherRtc [tacky_another_rtc_real]
+set ::tacky_webrtc_lib [tacky_webrtc_lib]
+
+# The native media backend this build carries for real, through the binding
+# tackymedia::rtc (ext/tackymedia): datachannel when libtackymedia is linked
+# into it (MEDIA_BACKEND=datachannel), webrtc when none is and the libwebrtc
+# implementation is there to open (MEDIA_BACKEND=webrtc), else "". On
+# webrtc the library runs on libwebrtc's dummy audio module and its
+# synthetic camera, as tacky-media's suites run on rtc-ma's null backend and
+# rtc-mv's test camera: no suite here wants a real device. A suite that
+# needs a backend for real -- a peer connection, a device, a data channel
+# over loopback -- runs under the `nativeMedia` constraint, over whichever
+# this is.
+proc tacky_native_backend {} {
+    if {[catch {package require tackymedia::rtc}]} { return "" }
+    if {$::tacky::media::rtc::linked} { return datachannel }
+    if {[file exists $::tacky_webrtc_lib]} { return webrtc }
+    return ""
+}
+if {[tacky_native_backend] eq "webrtc"} {
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+}
+::tcltest::testConstraint nativeMedia [expr {[tacky_native_backend] ne ""}]
 
 # The media backend a fixture runs on when the suite names none (taco_type
-# takes none for granted, ROBOTS.md §10.80): another-rtc where it opens -- its
-# natives real, or tests/taco/mock_rtc.tcl installed in their place, which
-# the call suites drive -- and otherwise remote, which opens on every build
+# takes none for granted, ROBOTS.md §10.80): datachannel where it opens --
+# libtackymedia linked into the binding, or tests/taco/mock_rtc.tcl
+# installed in its place, which the call suites drive -- else webrtc where
+# the build carries that, and otherwise remote, which opens on every build
 # and needs nothing native (the page's backend: its commands leave as
 # events). Asked when the taco is made, so a suite that installs the mock
-# after building its tacky_env still gets another-rtc. -real 1 asks for the
-# real natives only: a taco in another thread (the threaded front end) sees
+# after building its tacky_env still gets datachannel. -real 1 asks for the
+# real binding only: a taco in another thread (the threaded front end) sees
 # none of this interpreter's mock.
 proc tacky_test_backend {{real 0}} {
-    # taco requires the another-rtc adapter only when that backend is asked
-    # for (its loader, lib/taco/modules/media.tcl); the question here is
+    # taco requires the native backends' adapter only when one is asked for
+    # (its loaders, lib/taco/modules/media.tcl); the question here is
     # whether to ask, so the adapter is loaded to answer it -- over the
-    # real natives, mock_rtc.tcl's, or lib/stubs' stand-ins.
-    catch {package require tackymedia::another_rtc}
-    if {$real} {
-        return [expr {[tacky_another_rtc_real] ? "another-rtc" : "remote"}]
-    }
-    if {![catch {::tacky::media::another_rtc::Compiled} c] && $c} { return another-rtc }
+    # real binding or mock_rtc.tcl's.
+    catch {package require tackymedia::native}
+    if {!$real && ![catch {::tacky::media::native::Compiled} c] && $c} { return datachannel }
+    set native [tacky_native_backend]
+    if {$native ne ""} { return $native }
     return remote
+}
+
+# taco_type's options for $backend: webrtc's library is named, as a package
+# names the one beside its executable.
+proc tacky_backend_args {backend} {
+    if {$backend eq "webrtc"} {
+        return [list -media-backend webrtc -webrtc-lib $::tacky_webrtc_lib]
+    }
+    return [list -media-backend $backend]
+}
+
+# Open the fixture's backend again on ::tacky::media itself, after a test
+# that put another in its place; webrtc's library by path, as taco's loader
+# opens it.
+proc tacky_media_reopen {} {
+    set backend [tacky_test_backend]
+    if {$backend eq "webrtc"} {
+        ::tacky::media::native::RegisterWebrtc
+        ::tacky::media open webrtc -lib $::tacky_webrtc_lib
+    } else {
+        ::tacky::media open $backend
+    }
 }
 
 # Create the fixture's taco as $type, on tacky_test_backend's backend unless
 # the arguments name one.
 proc tacky_fixture_create {type args} {
     if {"-media-backend" ni $args && "-media" ni $args} {
-        set args [list -media-backend \
-            [tacky_test_backend [expr {$type ne "tacky_type"}]] {*}$args]
+        set args [concat [tacky_backend_args \
+            [tacky_test_backend [expr {$type ne "tacky_type"}]]] $args]
     }
     return [$type create ::tacky {*}$args]
 }

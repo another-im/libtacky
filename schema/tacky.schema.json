@@ -668,7 +668,7 @@
         "backend": {"type": "string", "required": true, "doc": "The backend open, \"\" when none opened."},
         "fallback": {"type": "bool", "required": true, "doc": "Always 0: one native backend per build, and a backend that will not open is an error, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it."},
         "reason": {"type": "string", "required": true, "doc": "Why the backend would not initialise, \"\" when it did."},
-        "requested": {"type": "string", "required": true, "doc": "The backend -media-backend named: webrtc, another-rtc, host, remote or auto (whichever of webrtc and another-rtc this build carries; `backend` says which opened). The old names (another-rtc's first name, datachannel and rtc) are reported as another-rtc, which they are read as."}
+        "requested": {"type": "string", "required": true, "doc": "The backend -media-backend named: webrtc, datachannel, host, remote or auto (whichever of webrtc and datachannel this build carries; `backend` says which opened). The old names (its first name, another-rtc and rtc) are reported as datachannel, which they are read as."}
       }
     },
     "Mention": {
@@ -4876,7 +4876,7 @@
           "since": "0.18.0-alpha1",
           "hosts": ["swift", "web"],
           "args": {
-            "source": {"type": "string", "required": true, "doc": "The native source: libdatachannel or rtcma on an another-rtc build, webrtc on a webrtc one."}
+            "source": {"type": "string", "required": true, "doc": "The native source: libdatachannel or rtcma on a datachannel build, webrtc on a webrtc one."}
           },
           "reply": "string"
         },
@@ -5030,7 +5030,7 @@
       }
     },
     "media": {
-      "doc": "The media backend calls run on (webrtc, another-rtc, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.",
+      "doc": "The media backend calls run on (webrtc, datachannel, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.",
       "scope": "process",
       "tcl": ["lib/taco/modules/media.tcl"],
       "methods": {

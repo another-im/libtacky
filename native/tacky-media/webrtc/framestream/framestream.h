@@ -2,7 +2,7 @@
  *
  * A frame libwebrtc decodes (and the local camera's preview) is published
  * into a frame stream that a frontend connects to and renders. The wire
- * format below is the one every client's reader takes; another-rtc's rtc-mv
+ * format below is the one every client's reader takes; tacky-media's rtc-mv
  * writes the same format with its own code, and the two are kept to it by
  * the format, not by sharing a source: a change to the format bumps
  * TFS_FRAME_VERSION here and is made there too.

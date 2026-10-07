@@ -1,9 +1,12 @@
 # The backend-neutral media API: the one boundary taco_calls, taco_audio and
-# taco_video talk to. Two in-process backends, one per build: `webrtc`
-# (libtacky_webrtc.so over libwebrtc, wherever libwebrtc is bundled) or
-# `another-rtc` (the another-rtc repository's libdatachannel + rtc-ma + rtc-mv, for a
-# build without it; lib/tackymedia/media_another_rtc.tcl). `host` (media owned by
-# the embedding app) and `remote` (the browser page's) plug in the same way.
+# taco_video talk to. Two in-process backends, one per build, both
+# native/tacky-media's under the one binding ext/tackymedia
+# (lib/tackymedia/media_native.tcl): `webrtc` (libtackymedia_webrtc.so over
+# libwebrtc, wherever libwebrtc is bundled) or `datachannel` (libtackymedia,
+# libdatachannel + rtc-ma + rtc-mv, for a build without it). `host` (media
+# owned by the embedding app) and `remote` (the browser page's) plug in the
+# same way. The media library's C ABI, native/tacky-media/include/
+# tacky_media.h, is this file's contract in C.
 #
 # Shape is RTCPeerConnection's: peer connections, tracks, local/remote
 # descriptions, candidates, state. Every command is asynchronous - none
@@ -22,6 +25,7 @@
 #   track             track <handle> kind audio|video mid <m>
 #   videoChannel      track <h> direction incoming|preview mid <m> channel <desc>
 #   deviceFallback    kind capture|playback|camera id <requested> reason <t>
+#   deviceLost        kind capture|playback id <open> reason <t>
 #   error             op <command> reason <text> fatal 0|1
 #
 # An event may be delivered before the command that caused it returns, so
@@ -38,7 +42,10 @@
 # not know opens its default instead and reports `deviceFallback`; it never
 # fails a call over a stale preference. An audio side no device can serve is
 # an advisory `error op attachAudio kind capture|playback fatal 0`; the pc
-# stays usable and setAudioDevice for that kind opens it.
+# stays usable and setAudioDevice for that kind opens it. A device that stops
+# by itself mid-call (a headset unplugged) is `deviceLost`, its id "" for the
+# default; the side stays attached and silent until setAudioDevice for that
+# kind brings it back.
 #
 # Capabilities (`tacky::media capabilities` -> flag -> 0|1) let callers skip
 # what a backend cannot do:
@@ -57,19 +64,25 @@
 #                 connections at once (a mesh group call). webrtc opens one
 #                 camera for the process, held while any sender or preview
 #                 uses it, and declares 1, as do the page and the app, which
-#                 own their devices; another-rtc opens the camera once per
+#                 own their devices; datachannel opens the camera once per
 #                 pc, so it leaves it 0 and a group call sends it no video
 #   preview       openPreview works: the camera shows as a self-view with
 #                 no pc (a group call's, which outlives every leg), on the
 #                 one camera every pc's sender shares (so it comes with
 #                 sharedCapture)
 #   audioCalls    the backend can carry an audio call: a sendrecv audio
-#                 track to and from the peer (the lib/stubs stand-ins, the
-#                 browser build's another-rtc natives, cannot)
+#                 track to and from the peer
 #   videoCalls    and a video one
 #   iceRestart    a pc that is up takes a second setRemoteDescription(offer)
 #                 carrying new ICE credentials and answers it (the peer's
 #                 ICE restart); without it the caller does not try
+#   dataBackpressure  incoming data-channel messages wait in the backend
+#                 and the peer is held back by flow control, so nothing is
+#                 lost however slowly the caller takes them (datachannel);
+#                 without it (webrtc) the backend queues up to 16 MiB not
+#                 yet delivered and closes the channel past that, so the
+#                 caller takes them at the pace of the wire, as the event
+#                 loop does
 #
 # Commands:
 #
@@ -179,7 +192,7 @@ namespace eval ::tacky::media {
     variable CAPABILITIES {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
-        audioCalls videoCalls iceRestart preview
+        audioCalls videoCalls iceRestart preview dataBackpressure
     }
 
     # The data channel's pacing constants, shared by every sender over it.
@@ -212,7 +225,7 @@ proc ::tacky::media::available {} {
 }
 
 # A backend this build carries but that registers itself only once loaded
-# (webrtc: libtacky_webrtc beside the executable). $probe returns "" when it
+# (webrtc: libtackymedia_webrtc beside the executable). $probe returns "" when it
 # can be loaded and the reason when it cannot; $load loads it, after which it
 # is registered like any other.
 proc ::tacky::media::loader {name probe load} {
@@ -221,23 +234,25 @@ proc ::tacky::media::loader {name probe load} {
     return
 }
 
-# Is $name in this build? A registered backend is unless it says otherwise
-# (the another-rtc adapter answers `Compiled` 0 over the lib/stubs stand-ins
-# of its natives); a loader's backend is when its probe finds nothing wrong.
-# Returns "" or the reason it is not.
+# Is $name in this build? A loader's backend is when its probe finds
+# nothing wrong, asked again even once it is registered, since what the
+# probe looks for may have moved (webrtc's library, named per taco); a
+# registered backend with no loader, or whose loader went with its taco, is
+# unless it says otherwise (the native adapter answers `Compiled` 0 in a
+# build without the implementation). Returns "" or the reason it is not.
 proc ::tacky::media::Missing {name} {
     variable Backends
     variable Loaders
+    set probed [expr {[dict exists $Loaders $name]
+        && [catch {{*}[lindex [dict get $Loaders $name] 0]} why] == 0}]
+    if {$probed} { return $why }
     if {[dict exists $Backends $name]} {
         set cmd [dict get $Backends $name]
         if {[catch {{*}$cmd Compiled} compiled]} { return "" }
         if {$compiled} { return "" }
-        return "its native extensions are not in this build"
+        return "its native binding is not in this build"
     }
-    if {[dict exists $Loaders $name]} {
-        if {[catch {{*}[lindex [dict get $Loaders $name] 0]} why]} { return $why }
-        return $why
-    }
+    if {[dict exists $Loaders $name]} { return $why }
     return "not in this build"
 }
 

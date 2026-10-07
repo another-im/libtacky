@@ -1,7 +1,7 @@
 # Ported from upstream tacky's tests/taco_integration/test_groupcall_video.tcl (e7b5109) on
 # 2026-10-02: libtacky's snake_case verbs (muc is_joined, get_config,
-# set_config, groupcall set_video/in_call), its audio stand-ins under
-# ::another_rtc::audio, server_tacky for tacky_init, the
+# set_config, groupcall set_video/in_call), its audio stand-ins (now over
+# the binding's audio calls, tackymedia::rtc), server_tacky for tacky_init, the
 # hidden room read with IsHidden, a call invite's content type call_invite,
 # and a hosted call's members admitted as members, not owners. Without a
 # server every test skips on withServer.
@@ -13,8 +13,8 @@ package require taco
 package require tacky::testwait
 
 # Video group calls end to end: three accounts in hosted calls on Prosody,
-# over libtacky_webrtc.so ($TACKY_WEBRTC_LIB, default dist/) with its fake
-# camera and dummy audio. Frames are counted: each leg's incoming video, and
+# over libtackymedia_webrtc.so ($TACKY_WEBRTC_LIB, default dist/) with its
+# fake camera and dummy audio. Frames are counted: each leg's incoming video, and
 # the self-view, which must keep running as peers leave. The accounts share
 # the process, and so one camera.
 namespace eval ::test::groupcall_video {
@@ -38,7 +38,7 @@ namespace eval ::test::groupcall_video {
 
     variable LIB [expr {[info exists ::env(TACKY_WEBRTC_LIB)] ? $::env(TACKY_WEBRTC_LIB)
         : [file join [file dirname [file dirname [file dirname [file normalize [info script]]]]] \
-            dist libtacky_webrtc.so]}]
+            dist libtackymedia_webrtc.so]}]
     ::tcltest::testConstraint webrtcLib [file exists $LIB]
 
     proc waitUntil {body {timeout 0}} {
@@ -218,8 +218,8 @@ namespace eval ::test::groupcall_video {
         variable Legs
         array unset Events
         array unset Legs
-        set ::env(TACKY_WEBRTC_FAKE_CAMERA) 1
-        set ::env(TACKY_WEBRTC_DUMMY_AUDIO) 1
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+        set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
         server_tacky -media-backend webrtc -webrtc-lib $LIB
         foreach {acc pass} $PASS {
             tacky account add -acc $acc -password $pass \

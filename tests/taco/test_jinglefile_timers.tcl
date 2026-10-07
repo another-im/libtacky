@@ -183,10 +183,16 @@ proc ::fjt::sids {who} { return [dict keys [$who jinglefile sessions]] }
 proc ::fjt::session {who sid} { return [dict get [$who jinglefile sessions] $sid] }
 
 proc ::fjt::pc {who sid} {
-    return [::tacky::media::another_rtc::pc-id [dict get [::fjt::session $who $sid] pc]]
+    return [dict get [::fjt::session $who $sid] pc]
 }
-proc ::fjt::dc {who sid} {
-    return [set ::tacky::media::another_rtc::Dc([dict get [::fjt::session $who $sid] pc])]
+# The binding addresses a data pc's one channel by the pc.
+proc ::fjt::dc {who sid} { return [::fjt::pc $who $sid] }
+
+# The channel of pc $pc opens, as libtackymedia reports it: dataChannel
+# open, then the one dataLow that releases a sender that waited for it.
+proc ::fjt::opened {pc} {
+    mockrtc::fire $pc dataChannel state open label file
+    mockrtc::fire $pc dataLow
 }
 
 proc ::fjt::sdp {type} {
@@ -353,19 +359,19 @@ test jinglefile-sender-unconfirmed-without-a-receipt \
     c message send_file -chat $::fjt::RBARE -path $path
     ::fjt::pump
     set sid [lindex [::fjt::sids c] 0]
-    mockrtc::fire [::fjt::pc c $sid] local-description [::fjt::sdp offer] offer
+    mockrtc::fire [::fjt::pc c $sid] localDescription sdp [::fjt::sdp offer] sdpType offer
     ::fjt::pump
-    mockrtc::fire [::fjt::pc d $sid] local-description [::fjt::sdp answer] answer
+    mockrtc::fire [::fjt::pc d $sid] localDescription sdp [::fjt::sdp answer] sdpType answer
     ::fjt::pump
     # From here romeo's word never reaches juliet: no receipt, no terminate.
     set ::fjt::Drop {apply {{src s} { expr {$src eq "d"} }}}
-    set ddc [mockrtc::peerChannel [::fjt::pc d $sid]]
-    mockrtc::fireDc $ddc open
+    set ddc [::fjt::pc d $sid]
+    ::fjt::opened $ddc
     set cdc [::fjt::dc c $sid]
-    mockrtc::fireDc $cdc open
+    ::fjt::opened $cdc
     update
     foreach chunk [mockrtc::sent $cdc] {
-        mockrtc::fireDc $ddc message $chunk
+        mockrtc::fire $ddc dataMessage bytes $chunk
         update
     }
     ::fjt::pump
@@ -390,17 +396,17 @@ test jinglefile-stalled-receive-fails \
     c message send_file -chat $::fjt::RBARE -path $path
     ::fjt::pump
     set sid [lindex [::fjt::sids c] 0]
-    mockrtc::fire [::fjt::pc c $sid] local-description [::fjt::sdp offer] offer
+    mockrtc::fire [::fjt::pc c $sid] localDescription sdp [::fjt::sdp offer] sdpType offer
     ::fjt::pump
-    mockrtc::fire [::fjt::pc d $sid] local-description [::fjt::sdp answer] answer
+    mockrtc::fire [::fjt::pc d $sid] localDescription sdp [::fjt::sdp answer] sdpType answer
     ::fjt::pump
     # Both channels open, one chunk crosses, and then nothing more does.
-    set ddc [mockrtc::peerChannel [::fjt::pc d $sid]]
-    mockrtc::fireDc $ddc open
+    set ddc [::fjt::pc d $sid]
+    ::fjt::opened $ddc
     set cdc [::fjt::dc c $sid]
-    mockrtc::fireDc $cdc open
+    ::fjt::opened $cdc
     update
-    mockrtc::fireDc $ddc message [lindex [mockrtc::sent $cdc] 0]
+    mockrtc::fire $ddc dataMessage bytes [lindex [mockrtc::sent $cdc] 0]
     update
     set active [dict get [::fjt::session d $sid] state]
     set gone [::fjt::until {$sid ni [::fjt::sids d]}]

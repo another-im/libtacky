@@ -1,0 +1,535 @@
+# tackymedia::rtc, the binding of tacky_media.h: every command, the shape of
+# every event it delivers, the refusals, and the two ways to an
+# implementation -- the libtackymedia it is linked against, and a library
+# named by path.
+#
+#   tclsh9.0 test_tackymedia.tcl <dir with tackymedia.so>
+#
+# deps.mk's test-media runs it with RTCMV_CAMERA=test (rtc-mv's synthetic
+# camera: a container has none) and TACKYMEDIA_TESTNULL naming
+# libtackymedia_testnull.so, libtackymedia's source linked with rtc-ma's
+# null audio backend, which the suites that move audio load with -lib: the
+# shipped library opens no device in a container. Without it those are
+# skipped. What the implementation does with the calls (the m-lines, the
+# fallback, the pacing, the teardown) is proven by tacky-media's own suite;
+# this one proves the binding hands it the calls and hands back its events.
+package require tcltest 2
+namespace import ::tcltest::*
+configure -verbose {body error}
+
+lappend auto_path [file normalize [lindex $argv 0]]
+package require tackymedia::rtc
+# The commands through an ensemble, `rtc open ...`: a plain namespace path
+# would lose `open` and `close` to Tcl's own.
+namespace eval ::tacky::media::rtc { namespace export *; namespace ensemble create }
+interp alias {} rtc {} ::tacky::media::rtc
+
+set TESTNULL [expr {[info exists env(TACKYMEDIA_TESTNULL)] ? $env(TACKYMEDIA_TESTNULL) : ""}]
+testConstraint testnull [expr {$TESTNULL ne "" && [file exists $TESTNULL]}]
+testConstraint testCamera [expr {[info exists env(RTCMV_CAMERA)] && $env(RTCMV_CAMERA) eq "test"}]
+
+# -- the events -------------------------------------------------------------
+
+# Every event of every backend, in order: {pc type {key value ...}}.
+set Events {}
+proc ev {pc type args} {
+    lappend ::Events [list $pc $type $args]
+}
+
+# The events of $pc of $type, each its key/value list.
+proc events {pc type} {
+    set out {}
+    foreach e $::Events {
+        if {[lindex $e 0] eq $pc && [lindex $e 1] eq $type} { lappend out [lindex $e 2] }
+    }
+    return $out
+}
+
+# Run the event loop until $script is true, or $ms passed. Returns the last
+# value.
+proc waitFor {script {ms 10000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {![set ok [uplevel 1 [list expr $script]]] && [clock milliseconds] < $end} {
+        after 20 {set ::tick 1}
+        vwait ::tick
+    }
+    return $ok
+}
+
+# Two pcs of backend $h that hand each other their descriptions and
+# candidates, as two clients' signalling would.
+proc wire {h a b} {
+    set ::Peer($a) [list $h $b]
+    set ::Peer($b) [list $h $a]
+}
+proc relay {pc type args} {
+    ev $pc $type {*}$args
+    if {![info exists ::Peer($pc)]} return
+    lassign $::Peer($pc) h other
+    switch -- $type {
+        localDescription {
+            rtc set-remote-description $h $other -sdp [dict get $args sdp] -type [dict get $args sdpType]
+        }
+        iceCandidate {
+            rtc add-remote-candidate $h $other -candidate [dict get $args candidate] -mid [dict get $args mid]
+        }
+    }
+}
+
+proc connected {pc} {
+    expr {{state connected} in [events $pc connectionState]}
+}
+
+proc reset {} {
+    set ::Events {}
+    array unset ::Peer
+}
+
+# -- the package ------------------------------------------------------------
+
+test tackymedia-commands {the binding's commands, one per call of the header} -body {
+    lsort [lmap c [info commands ::tacky::media::rtc::*] {namespace tail $c}]
+} -result [lsort {
+    open close status capabilities codecs payload-types enumerate-audio-devices
+    enumerate-cameras log-level create-peer close-peer add-track
+    set-local-description set-remote-description add-remote-candidate
+    open-data-channel send-data buffered-amount close-data attach-audio
+    set-audio-device set-audio-volume attach-video-sender attach-video-receiver
+    set-video-enabled set-video-device open-preview close-preview stats
+}]
+
+# -- the backend ------------------------------------------------------------
+
+test tackymedia-open-needs-a-command {open without -command is refused} -body {
+    rtc open -frame-dir /tmp
+} -returnCodes error -match glob -result {wrong # args: should be "*open -command cmd ?-option value ...?"}
+
+test tackymedia-open-unknown-option {an option open does not have is an error} -body {
+    rtc open -command ev -event-thread 1
+} -returnCodes error -match glob -result {bad option "-event-thread": must be *}
+
+test tackymedia-open-odd-options {options come in pairs} -body {
+    rtc open -command
+} -returnCodes error -result {options come in -name value pairs}
+
+test tackymedia-status {status names the implementation, its ABI, its pcs and the frame directory} -setup {
+    set h [rtc open -command ev -frame-dir /tmp/tm-frames]
+} -body {
+    rtc status $h
+} -cleanup { rtc close $h } -result {abi 1.2 name datachannel peers 0 frameDir /tmp/tm-frames}
+
+test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
+    set h [rtc open -command ev]
+} -body {
+    rtc capabilities $h
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1}
+
+test tackymedia-sanitize-sdp {-sanitize-sdp 1: the implementation strips, so the caller need not} -setup {
+    set h [rtc open -command ev -sanitize-sdp 1]
+} -body {
+    dict get [rtc capabilities $h] sdpSanitize
+} -cleanup { rtc close $h } -result 0
+
+test tackymedia-codecs {the codecs, per kind} -setup {
+    set h [rtc open -command ev]
+} -body {
+    rtc codecs $h
+} -cleanup { rtc close $h } -result {audio opus video vp8}
+
+test tackymedia-payload-types {the payload types, channels for audio only} -setup {
+    set h [rtc open -command ev]
+} -body {
+    rtc payload-types $h
+} -cleanup { rtc close $h } -result {audio {{id 111 name opus clockrate 48000 channels 2}} video {{id 96 name VP8 clockrate 90000}}}
+
+test tackymedia-enumerate-audio-sides {audio devices: capture and playback, whatever the machine has} -setup {
+    set h [rtc open -command ev]
+} -body {
+    dict keys [rtc enumerate-audio-devices $h]
+} -cleanup { rtc close $h } -result {capture playback}
+
+test tackymedia-enumerate-audio-shape {audio devices: each {name id default}} -constraints testnull -setup {
+    set h [rtc open -command ev -lib $::TESTNULL]
+} -body {
+    set d [rtc enumerate-audio-devices $h]
+    set keys {}
+    foreach side {capture playback} {
+        foreach dev [dict get $d $side] { lappend keys [dict keys $dev] }
+    }
+    list [dict keys $d] [lsort -unique $keys]
+} -cleanup { rtc close $h } -result {{capture playback} {{name id default}}}
+
+test tackymedia-enumerate-cameras {the cameras, each {name id facing}: the test camera here} -constraints testCamera -setup {
+    set h [rtc open -command ev]
+} -body {
+    rtc enumerate-cameras $h
+} -cleanup { rtc close $h } -result {{name {Test pattern} id test facing 0}}
+
+test tackymedia-close-twice {closing a closed handle is harmless} -body {
+    set h [rtc open -command ev]
+    rtc close $h
+    rtc close $h
+} -result {}
+
+test tackymedia-closed-handle {a closed backend's handle is no handle} -body {
+    set h [rtc open -command ev]
+    rtc close $h
+    list [catch {rtc status $h} err] $err $::errorCode
+} -match glob -result {1 {no such tackymedia::rtc handle: rtc*} {ATCL tackymedia::rtc -1 BAD_HANDLE}}
+
+test tackymedia-handles-are-separate {two backends at once, each its own} -body {
+    set a [rtc open -command ev]
+    set b [rtc open -command ev]
+    rtc create-peer $a p
+    list [expr {$a ne $b}] [dict get [rtc status $a] peers] [dict get [rtc status $b] peers]
+} -cleanup { rtc close $a; rtc close $b } -result {1 1 0}
+
+# -- the implementation by path ----------------------------------------------
+
+test tackymedia-lib-no-such-file {-lib naming nothing is refused with the loader's reason} -body {
+    list [catch {rtc open -command ev -lib /nonexistent/libtackymedia_none.so} err] $err $::errorCode
+} -result {1 {/nonexistent/libtackymedia_none.so: cannot open shared object file: No such file or directory} {ATCL tackymedia::rtc -100 LOAD}}
+
+test tackymedia-lib-not-an-implementation {-lib naming a library without the header's functions is refused by name} -body {
+    set lib [lindex [glob [file join [lindex $::argv 0] libdatachannel.so.*]] 0]
+    list [catch {rtc open -command ev -lib $lib} err] [string match "*has no tacky_media_abi_version: not an tacky_media.h library" $err] $::errorCode
+} -result {1 1 {ATCL tackymedia::rtc -100 LOAD}}
+
+test tackymedia-lib-loads {-lib naming an implementation: it is the one that answers} -constraints testnull -body {
+    set h [rtc open -command ev -lib $::TESTNULL]
+    set d [rtc enumerate-audio-devices $h]
+    list [dict get [rtc status $h] name] [dict get [lindex [dict get $d capture] 0] name] \
+        [dict get [lindex [dict get $d playback] 0] name]
+} -cleanup { rtc close $h } -result {datachannel {NULL Capture Device} {NULL Playback Device}}
+
+test tackymedia-lib-and-linked-side-by-side {a loaded implementation and the linked one, open at once, each keep their own devices} -constraints testnull -body {
+    set t [rtc open -command ev -lib $::TESTNULL]
+    set l [rtc open -command ev]
+    list [llength [dict get [rtc enumerate-audio-devices $t] capture]] \
+        [expr {[dict get [rtc enumerate-audio-devices $l] capture] ne [dict get [rtc enumerate-audio-devices $t] capture]}]
+} -cleanup { rtc close $t; rtc close $l } -result {1 1}
+
+# -- peer connections ----------------------------------------------------------
+
+test tackymedia-create-peer-twice {a live pc's id is taken} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    list [catch {rtc create-peer $h p} err] $err $::errorCode
+} -cleanup { rtc close $h } -result {1 {create-peer: already exists} {ATCL tackymedia::rtc -5 EXISTS}}
+
+test tackymedia-create-peer-bad-options {options are checked before the implementation sees them} -setup {
+    set h [rtc open -command ev]
+} -body {
+    list [catch {rtc create-peer $h p -role leader} e1] $e1 \
+        [catch {rtc create-peer $h p -data maybe} e2] $e2 \
+        [catch {rtc create-peer $h p -ice-servers [lrepeat 65 stun:127.0.0.1:3478]} e3] $e3 $::errorCode \
+        [dict get [rtc status $h] peers]
+} -cleanup { rtc close $h } -result {1 {bad role "leader": must be auto, offerer, or answerer} 1 {expected boolean value but got "maybe"} 1 {create-peer: more than 64 ICE servers: invalid argument} {ATCL tackymedia::rtc -1 INVALID} 0}
+
+test tackymedia-create-peer-every-option {create-peer takes every field of the peer config} -setup {
+    set h [rtc open -command ev]
+} -body {
+    rtc create-peer $h p -ice-servers {stun:127.0.0.1:3478 turn:u:p@127.0.0.1:3478} -data 0 \
+        -role offerer -disable-video 1 -bind-address 127.0.0.1
+    list [catch {rtc add-track $h p v -kind video} err] $err [dict get [rtc status $h] peers]
+} -cleanup { rtc close $h } -result {1 {add-track: not now} 1}
+
+test tackymedia-no-such-pc {every pc command refuses an id that is no live pc} -setup {
+    set h [rtc open -command ev]
+} -body {
+    set out {}
+    foreach call {
+        {rtc close-peer $h nope} {rtc add-track $h nope t} {rtc set-local-description $h nope}
+        {rtc set-remote-description $h nope -sdp x -type offer}
+        {rtc add-remote-candidate $h nope -candidate x} {rtc open-data-channel $h nope}
+        {rtc send-data $h nope x} {rtc buffered-amount $h nope} {rtc close-data $h nope}
+        {rtc attach-audio $h nope t} {rtc set-audio-device $h nope -kind capture -id x}
+        {rtc set-audio-volume $h nope -kind capture -volume 1} {rtc attach-video-sender $h nope t}
+        {rtc attach-video-receiver $h nope t} {rtc set-video-enabled $h nope -on 0}
+        {rtc set-video-device $h nope -id x} {rtc stats $h nope}
+    } {
+        catch [subst $call] err
+        lappend out [list $err [lindex $::errorCode 3]]
+    }
+    lsort -unique $out
+} -cleanup { rtc close $h } -result {{{no such peer connection: nope} CLOSED}}
+
+test tackymedia-close-peer-frees-the-id {a closed pc's id is free at once, and the pc answers nothing} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    rtc close-peer $h p
+    list [catch {rtc stats $h p}] [dict get [rtc status $h] peers] [catch {rtc create-peer $h p}]
+} -cleanup { rtc close $h } -result {1 0 0}
+
+test tackymedia-add-track {add-track: the kinds and directions by name, a name twice taken} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    rtc add-track $h p a -kind audio -direction sendrecv
+    rtc add-track $h p v -kind video -direction recvonly
+    list [dict get [rtc stats $h p] tracks] \
+        [catch {rtc add-track $h p a} e1] $e1 \
+        [catch {rtc add-track $h p x -kind data} e2] $e2 \
+        [catch {rtc add-track $h p y -direction sideways} e3] $e3
+} -cleanup { rtc close $h } -result {2 1 {add-track: already exists} 1 {bad kind "data": must be audio or video} 1 {bad direction "sideways": must be sendrecv, sendonly, recvonly, or inactive}}
+
+test tackymedia-offer-events {an offer: localDescription {sdp sdpType}, then gathering and candidates {candidate mid}} -setup {
+    reset
+    set h [rtc open -command ev]
+    rtc create-peer $h p -bind-address 127.0.0.1
+    rtc add-track $h p a -kind audio
+} -body {
+    rtc set-local-description $h p -type offer
+    waitFor {{state complete} in [events p gatheringState]}
+    set ld [lindex [events p localDescription] 0]
+    set cand [lindex [events p iceCandidate] 0]
+    list [dict keys $ld] [dict get $ld sdpType] [string match "v=0*m=audio*" [dict get $ld sdp]] \
+        [dict keys $cand] [string match "candidate:*" [dict get $cand candidate]] \
+        [lsort -unique [events p gatheringState]] [dict get [rtc stats $h p] signalingState]
+} -cleanup { rtc close $h } -result {{sdp sdpType} offer 1 {candidate mid} 1 {{state complete} {state inprogress}} have-local-offer}
+
+test tackymedia-delivered-from-the-loop {events wait for the event loop: none during the call that caused them} -setup {
+    reset
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+    rtc add-track $h p a
+} -body {
+    rtc set-local-description $h p
+    set during [llength $::Events]
+    waitFor {[llength [events p localDescription]]}
+    list $during [llength [events p localDescription]]
+} -cleanup { rtc close $h } -result {0 1}
+
+test tackymedia-error-event {an SDP the implementation rejects: error {op reason fatal sdpType}} -setup {
+    reset
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    rtc set-remote-description $h p -sdp "this is no sdp" -type offer
+    waitFor {[llength [events p error]]}
+    set e [lindex [events p error] 0]
+    list [dict keys $e] [dict get $e op] [dict get $e fatal] [dict get $e sdpType] [expr {[dict get $e reason] ne ""}]
+} -cleanup { rtc close $h } -result {{op reason fatal sdpType} setRemoteDescription 1 offer 1}
+
+test tackymedia-error-candidate-advisory {a candidate the implementation refuses: error op addRemoteCandidate fatal 0} -setup {
+    reset
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    rtc add-remote-candidate $h p -candidate "candidate:garbage" -mid audio
+    waitFor {[llength [events p error]]}
+    set e [lindex [events p error] 0]
+    list [dict get $e op] [dict get $e fatal] [dict exists $e kind] [dict exists $e sdpType]
+} -cleanup { rtc close $h } -result {addRemoteCandidate 0 0 0}
+
+test tackymedia-error-attach-audio-kind {attach-audio on a track that is not there: error op attachAudio fatal 1} -setup {
+    reset
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    rtc attach-audio $h p nosuchtrack
+    waitFor {[llength [events p error]]}
+    set e [lindex [events p error] 0]
+    list [dict get $e op] [dict get $e fatal]
+} -cleanup { rtc close $h } -result {attachAudio 1}
+
+test tackymedia-preview-unsupported {open-preview and close-preview: datachannel has no shared camera} -setup {
+    set h [rtc open -command ev]
+} -body {
+    list [catch {rtc open-preview $h self -device-id test} e1] $e1 [lindex $::errorCode 3] \
+        [catch {rtc close-preview $h self} e2] $e2
+} -cleanup { rtc close $h } -result {1 {open-preview: not supported by this backend} UNSUPPORTED 1 {close-preview: not supported by this backend}}
+
+test tackymedia-audio-before-attach {the audio calls before attach-audio are no-ops} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+} -body {
+    rtc set-audio-device $h p -kind capture -id x
+    rtc set-audio-volume $h p -kind playback -volume 0.5
+    rtc set-video-enabled $h p -on 0
+    rtc set-video-device $h p -id x
+    list [catch {rtc set-audio-device $h p -kind camera -id x} err] $err \
+        [catch {rtc set-audio-volume $h p -volume 0.5} err] $err
+} -cleanup { rtc close $h } -result {1 {bad kind "camera": must be capture or playback} 1 {set-audio-volume: invalid argument}}
+
+# -- a call over the loopback ----------------------------------------------------
+
+# Audio both ways on the null backend, video one way from the test camera; a
+# speaker that is not there at attach falls back to the default
+# (deviceFallback), a microphone that is not there later keeps the one open
+# (an advisory error).
+test tackymedia-loopback-call {a call between two pcs: every media event's shape, the attach and device calls, the stats} -constraints {testnull testCamera} -setup {
+    reset
+    set h [rtc open -command relay -lib $::TESTNULL -frame-dir [makeDirectory tm-frames]]
+    wire $h a b
+    rtc create-peer $h a -bind-address 127.0.0.1 -role offerer
+    rtc create-peer $h b -bind-address 127.0.0.1 -role answerer
+} -body {
+    rtc add-track $h a mic -kind audio
+    rtc add-track $h a cam -kind video -direction sendonly
+    rtc attach-audio $h a mic -input-volume 0.8 -output-volume 0.9
+    rtc attach-video-sender $h a cam -device-id test
+    rtc set-local-description $h a
+    waitFor {[connected a] && [connected b] && [llength [events b track]] >= 2} 20000
+    set tracks [events b track]
+    foreach t $tracks {
+        set tr([dict get $t kind]) [dict get $t track]
+    }
+    rtc attach-audio $h b $tr(audio) -input "" -output no-such-speaker
+    rtc attach-video-receiver $h b $tr(video)
+    waitFor {[llength [events b videoChannel]] && [llength [events a videoChannel]]}
+    rtc set-audio-volume $h a -kind capture -volume 0.5
+    rtc set-audio-device $h b -kind capture -id no-such-mic
+    rtc set-video-device $h a -id test
+    rtc set-video-enabled $h a -on 0
+    rtc set-video-enabled $h a -on 1
+    waitFor {[llength [events b deviceFallback]] && [llength [events b error]]}
+    set va [lindex [events a videoChannel] 0]
+    set vb [lindex [events b videoChannel] 0]
+    set sa [rtc stats $h a]
+    set sb [rtc stats $h b]
+    list [lsort [lmap t $tracks {dict keys $t}]] [lsort [lmap t $tracks {dict get $t kind}]] \
+        [dict keys $va] [dict get $va direction] [dict get $va track] [dict get $va channel kind] \
+        [file exists [dict get $va channel name]] \
+        [dict get $vb direction] [dict get $vb track] [dict keys [dict get $vb channel]] \
+        [lindex [events b deviceFallback] 0] \
+        [dict get $sa connectionState] [dict get $sa audioCapture] [dict get $sa videoSender] \
+        [dict get $sb audioPlayback] [dict get $sb videoReceiver] [dict get $sb tracks] \
+        [expr {[dict get $sa localAddress] ne ""}] [dict get $sa rtpPacketsSent] \
+        [llength [events a error]] [lindex [events b error] 0]
+} -cleanup { rtc close $h; removeDirectory tm-frames } -match glob -result [list \
+    {{track kind mid} {track kind mid}} {audio video} \
+    {track direction mid channel} preview cam stream 1 \
+    incoming * {kind name} \
+    {kind playback id no-such-speaker reason *} \
+    connected 1 1 1 1 2 1 -1 0 {op setAudioDevice reason * fatal 0 kind capture}]
+
+# -- the data channel ----------------------------------------------------------
+
+test tackymedia-data-channel {a data pc: dataChannel {state label}, dataLow, dataMessage {bytes} as sent, close} -setup {
+    reset
+    set h [rtc open -command relay]
+    wire $h a b
+    rtc create-peer $h a -data 1 -bind-address 127.0.0.1
+    rtc create-peer $h b -data 1 -bind-address 127.0.0.1
+} -body {
+    rtc open-data-channel $h a -label file
+    waitFor {{state open label file} in [events a dataChannel] && {state open label file} in [events b dataChannel]} 20000
+    set bytes [binary format c* {0 1 2 255 0 128 10 13}]
+    rtc send-data $h a $bytes
+    rtc send-data $h b "reply"
+    waitFor {[llength [events b dataMessage]] && [llength [events a dataMessage]]}
+    set amount [rtc buffered-amount $h a]
+    rtc close-data $h a
+    waitFor {{state closed label file} in [events b dataChannel]}
+    list [llength [events a dataLow]] [lindex [events a dataLow] 0] \
+        [expr {[dict get [lindex [events b dataMessage] 0] bytes] eq $bytes}] \
+        [dict keys [lindex [events b dataMessage] 0]] \
+        [dict get [lindex [events a dataMessage] 0] bytes] \
+        [string is integer -strict $amount] \
+        [expr {{state closed label file} in [events b dataChannel]}] \
+        [dict get [rtc stats $h b] dataBytesReceived]
+} -cleanup { rtc close $h } -match glob -result {[1-9]* {} 1 bytes reply 1 1 8}
+
+test tackymedia-send-data-refusals {send-data: a pc with no channel refuses, and bytes must be bytes} -setup {
+    set h [rtc open -command ev]
+    rtc create-peer $h p
+    rtc create-peer $h d -data 1
+    rtc open-data-channel $h d
+} -body {
+    list [catch {rtc send-data $h p x} e1] $e1 [catch {rtc buffered-amount $h p} e2] $e2 \
+        [catch {rtc send-data $h d "€"} e3] [string match "*byte*" $e3]
+} -cleanup { rtc close $h } -result {1 {send-data: not now} 1 {buffered-amount: not now} 1 1}
+
+# -- closing from inside an event ------------------------------------------------
+
+test tackymedia-close-from-the-callback {a backend closed from its own event: the round stops there, the handle is gone} -setup {
+    set ::seen {}
+    set h [rtc open -command {apply {{pc type args} {
+        lappend ::seen $type
+        ::tacky::media::rtc::close $::h
+    }}}]
+    rtc create-peer $h p -bind-address 127.0.0.1
+    rtc add-track $h p a
+} -body {
+    rtc set-local-description $h p
+    waitFor {[llength $::seen]} 5000
+    after 300 {set ::tick 1}; vwait ::tick
+    list $::seen [catch {rtc status $h}]
+} -result {localDescription 1}
+
+test tackymedia-close-peer-from-the-callback {a pc closed from its own event hears no more of itself} -setup {
+    set ::seen {}
+    set h [rtc open -command {apply {{pc type args} {
+        lappend ::seen $type
+        ::tacky::media::rtc::close-peer $::h $pc
+    }}}]
+    rtc create-peer $h p -bind-address 127.0.0.1
+    rtc add-track $h p a
+} -body {
+    rtc set-local-description $h p
+    waitFor {[llength $::seen]} 5000
+    after 300 {set ::tick 1}; vwait ::tick
+    list $::seen [dict get [rtc status $h] peers]
+} -cleanup { rtc close $h } -result {localDescription 0}
+
+test tackymedia-callback-error {an event command that fails is a background error, and delivery goes on} -setup {
+    set ::bg {}
+    set ::wasBg [interp bgerror {}]
+    interp bgerror {} {apply {{msg opts} { lappend ::bg $msg }}}
+    set ::seen {}
+    set h [rtc open -command {apply {{pc type args} {
+        lappend ::seen $type
+        if {$type eq "localDescription"} { error "the handler broke" }
+    }}}]
+    rtc create-peer $h p -bind-address 127.0.0.1
+    rtc add-track $h p a
+} -body {
+    rtc set-local-description $h p
+    waitFor {"gatheringState" in $::seen} 5000
+    list [lindex $::bg 0] [lindex $::seen 0] [expr {"gatheringState" in $::seen}]
+} -cleanup { rtc close $h; interp bgerror {} $::wasBg } -result {{the handler broke} localDescription 1}
+
+test tackymedia-interp-deleted {an interpreter deleted with a backend open closes it: nothing runs against it afterwards} -body {
+    interp create child
+    child eval [list set auto_path $::auto_path]
+    child eval {
+        package require tackymedia::rtc
+        set h [::tacky::media::rtc::open -command {apply {{args} {}}}]
+        ::tacky::media::rtc::create-peer $h p -bind-address 127.0.0.1
+        ::tacky::media::rtc::add-track $h p a
+        ::tacky::media::rtc::set-local-description $h p
+    }
+    interp delete child
+    after 500 {set ::tick 1}; vwait ::tick
+    set ok 1
+} -result 1
+
+# -- the log -----------------------------------------------------------------
+
+test tackymedia-log {log-level: the implementation's lines, each `level line` on this thread; none silences} -body {
+    set ::lines {}
+    rtc log-level debug {apply {{level line} { lappend ::lines [list $level $line] }}}
+    set h [rtc open -command ev]
+    rtc create-peer $h p -bind-address 127.0.0.1
+    rtc add-track $h p a
+    rtc set-local-description $h p
+    waitFor {[llength $::lines]} 5000
+    rtc log-level none
+    set n [llength $::lines]
+    rtc create-peer $h q -bind-address 127.0.0.1
+    after 300 {set ::tick 1}; vwait ::tick
+    list [expr {$n > 0}] [lsort -unique [lmap l $::lines {expr {[lindex $l 0] in {fatal error warning info debug}}}]] \
+        [expr {[llength $::lines] == $n}]
+} -cleanup { rtc close $h } -result {1 1 1}
+
+test tackymedia-log-bad-level {log-level takes the header's levels} -body {
+    rtc log-level loud {apply {{l m} {}}}
+} -returnCodes error -result {bad level "loud": must be none, fatal, error, warning, info, debug, or verbose}
+
+# A failure fails the make that ran this (tcltest alone exits 0).
+set failed $::tcltest::numTests(Failed)
+cleanupTests
+exit [expr {$failed > 0}]

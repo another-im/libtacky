@@ -5,9 +5,11 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-# The webrtc logger belongs to a library loaded later, if at all; in this
-# build it is not there, so a test can stand in for it arriving.
-testConstraint noWebrtcLogger [expr {[info commands ::tacky::media::webrtc::set-log-level] eq ""}]
+# Every native source's level goes through the native backends' adapter
+# (tackymedia::native), which taco requires only once a native backend is
+# asked for; until then it is not here, so a test can stand in for it
+# arriving with the webrtc library.
+testConstraint noNativeAdapter [expr {[info commands ::tacky::media::native::set-log-level] eq ""}]
 
 set late {
     -setup {
@@ -15,21 +17,24 @@ set late {
         set ::webrtc_calls {}
     }
     -cleanup {
-        catch {rename ::tacky::media::webrtc::set-log-level {}}
+        catch {rename ::tacky::media::native::set-log-level {}}
         catch {jprobe set_native_level -level none}
         jprobe destroy
         unset -nocomplain ::webrtc_calls
     }
 }
 
-# The library registering its log command after the level was asked for.
+# The adapter arriving after the level was asked for; what it is asked
+# for webrtc is recorded.
 proc webrtc_arrives {} {
-    namespace eval ::tacky::media::webrtc {}
-    proc ::tacky::media::webrtc::set-log-level {args} { lappend ::webrtc_calls $args }
+    namespace eval ::tacky::media::native {}
+    proc ::tacky::media::native::set-log-level {source args} {
+        if {$source eq "webrtc"} { lappend ::webrtc_calls $args }
+    }
 }
 
 test jlog-applynative-hands-a-late-library-its-level {a level asked for before the library loaded reaches it once applynative runs} \
-    -constraints noWebrtcLogger {*}$late -body {
+    -constraints noNativeAdapter {*}$late -body {
         jprobe set_native_level -source webrtc -level debug
         set before $::webrtc_calls
         webrtc_arrives
@@ -38,7 +43,7 @@ test jlog-applynative-hands-a-late-library-its-level {a level asked for before t
     } -result {{} {{debug {::jprobe nativeLog webrtc}}} verbose}
 
 test jlog-applynative-skips-sources-left-at-none {applynative with no -source touches only the sources that were given a level} \
-    -constraints noWebrtcLogger {*}$late -body {
+    -constraints noNativeAdapter {*}$late -body {
         webrtc_arrives
         jprobe applynative
         set untouched $::webrtc_calls

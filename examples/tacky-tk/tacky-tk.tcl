@@ -53,7 +53,7 @@ foreach arg $argv {
 # of its own under ~/.config/tacky/tacky-tk (and the data and cache roots
 # beside it), so it never shares an account list with another product.
 # A media backend must be named: `auto` takes whichever native one the build
-# carries (webrtc beside the executable, or another-rtc's extensions). This
+# carries (webrtc beside the executable, or datachannel's extensions). This
 # client draws no calls, so a build with neither runs on `remote`, which
 # needs nothing native, rather than not starting.
 set tk_boot [list -transient $transient -app-name tacky-tk \

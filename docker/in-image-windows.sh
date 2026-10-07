@@ -6,15 +6,15 @@
 #      tacky-ratchet staticlibs cross-built with MinGW-w64, then the
 #      Makefile's win-lib -> dist/libtacky-win.a (no a/v: Windows is
 #      webrtc-only since 2026-10-05)
-#   2. platforms/webrtc.mk win-dll: the libwebrtc media backend, clang-cl
-#      over the MSVC CRT that xwin lays down -> dist/libtacky_webrtc-win.dll
+#   2. native/tacky-media's win-webrtc: libtackymedia_webrtc, the libwebrtc
+#      implementation of the media header, clang-cl over the MSVC CRT that
+#      xwin lays down -> dist/libtackymedia_webrtc-win.dll
 #
 # Every build tree, download and cache goes under _build/windows/ (WIN=...
 # moves it): nothing is shared with a native build in the same checkout or
 # read from outside it, so a fresh recursive clone is all it needs. The
 # arguments are extra goals: `deps` stops after windows-deps, `lib` after
-# the archive, `webrtc` builds only the DLL (the archive's Tcl sources must
-# be unpacked already); none runs both steps.
+# the archive, `webrtc` builds only the DLL; none runs both steps.
 set -euo pipefail
 cd /src
 
@@ -51,16 +51,22 @@ if [ "$goal" != webrtc ]; then
     [ "$goal" = lib ] && { ls -l dist/libtacky-win.a; exit 0; }
 fi
 
-echo "==> the webrtc media backend (platforms/webrtc.mk win-dll)"
-tcl_src=$(ls -d "$W"/deps-src/tcl9.*/ 2>/dev/null | head -1)
-[ -n "$tcl_src" ] || { echo "in-image-windows.sh: no Tcl source tree under $W/deps-src (run the archive first)" >&2; exit 1; }
-webrtcmk=(make -f platforms/webrtc.mk TACKY_DIR=/src JOBS="$J"
+echo "==> the webrtc media library (native/tacky-media win-webrtc)"
+make -C native/tacky-media win-webrtc JOBS="$J" BUILD_DIR="$W/tacky-media" DL_DIR="$W/dl" \
     'WEBRTC_PREBUILT='"$W"'/webrtc/$(WEBRTC_RELEASE)'
-    WEBRTC_WINDOWS_BUILD="$W/webrtc-build"
-    WEBRTC_TCL_SRC="${tcl_src%/}")
-"${webrtcmk[@]}" win-dll
-"${webrtcmk[@]}" verify-windows
+dll=dist/libtackymedia_webrtc-win.dll
+mkdir -p dist
+cp -f "$W/tacky-media/windows/webrtc/libtackymedia_webrtc.dll" "$dll"
+# What the DLL is: a PE32+ for x86-64 exporting the header's functions,
+# importing no C or C++ runtime DLL (the MSVC runtime is linked statically,
+# /MT, as in webrtc.lib itself; the ucrt, api-ms-win-*, is Windows' own).
+x86_64-w64-mingw32-objdump -f "$dll" | grep -q 'file format pei-x86-64' \
+    || { echo "in-image-windows.sh: $dll is not a PE32+ x86-64 DLL" >&2; exit 1; }
+x86_64-w64-mingw32-objdump -p "$dll" | grep -q '\] tacky_media_open$' \
+    || { echo "in-image-windows.sh: $dll does not export tacky_media_open" >&2; exit 1; }
+! x86_64-w64-mingw32-objdump -p "$dll" | grep -iq 'DLL Name: \(msvcp\|vcruntime\|libstdc++\|libgcc\|libwinpthread\)' \
+    || { echo "in-image-windows.sh: $dll imports a C or C++ runtime DLL; it is meant to carry its own" >&2; exit 1; }
 
 echo "==> done"
-ls -l dist/libtacky-win.a dist/libtacky_webrtc-win.dll
-sha256sum dist/libtacky-win.a dist/libtacky_webrtc-win.dll
+ls -l dist/libtacky-win.a "$dll"
+sha256sum dist/libtacky-win.a "$dll"

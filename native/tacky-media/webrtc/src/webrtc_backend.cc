@@ -1,7 +1,14 @@
-// tacky::media backend over libwebrtc, as a Tcl stubs extension.
+// tacky_media.h over libwebrtc. Every event libwebrtc's threads produce is
+// an Item on the backend's queue (src/common.c), delivered by
+// tacky_media_poll or the event thread, and every call runs under g_ops.
 #include "backend.h"
 #include "recv_budget.h"
+#include "test_hooks.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -22,153 +29,164 @@ extern "C" {
 #include "framestream.h"
 }
 
-#include <functional>
-
 namespace tackywebrtc {
+
+std::mutex g_ops;
+
+Engine* E() {
+    static Engine engine;
+    return &engine;
+}
+
 namespace {
 using namespace webrtc;
 
-struct EmitEvent {
-    Tcl_Event header;
-    std::string* pc;
-    std::string* type;
-    Kv* kv;
-    std::string* bin_key;  // null for a plain event
-    std::string* bin;
-    // A data channel message's budget and what this event was charged to it,
-    // released once the host has handled it; null for every other event.
-    std::shared_ptr<RecvBudget>* budget;
-    uint64_t charge;
-};
+// The registry: the tag every event of a pc or preview is addressed by, to
+// the pc. libwebrtc calls back on its own threads, and some callbacks come
+// after the pc closed (a SetLocalDescription that completes with an error,
+// a send's completion), even after its backend was closed while another
+// keeps the engine going; a tag leaves the registry before its pc is torn
+// down, so what comes later finds nothing and is dropped.
+std::mutex g_reg_mu;
+std::map<uint64_t, tacky_media_pc*> g_reg;
+uint64_t g_reg_next = 1;
 
-// A piece of work handed to the Tcl thread from another one (OnTclThread).
-struct CallEvent {
-    Tcl_Event header;
-    std::function<void()>* fn;
-};
-
-int CallEventProc(Tcl_Event* ev, int flags) {
-    (void)flags;
-    auto* e = reinterpret_cast<CallEvent*>(ev);
-    (*e->fn)();
-    delete e->fn;
-    return 1;
+uint64_t RegAdd(tacky_media_pc* pc) {
+    std::lock_guard<std::mutex> guard(g_reg_mu);
+    pc->tag = g_reg_next++;
+    g_reg[pc->tag] = pc;
+    return pc->tag;
 }
 
-int EmitEventProc(Tcl_Event* ev, int flags) {
-    (void)flags;
-    auto* e = reinterpret_cast<EmitEvent*>(ev);
-    if (e->bin_key == nullptr) {
-        EmitNow(*e->pc, *e->type, *e->kv);
-    } else {
-        EmitNowBytes(*e->pc, *e->type, *e->kv, *e->bin_key, *e->bin);
-    }
-    delete e->pc;
-    delete e->type;
-    delete e->kv;
-    delete e->bin_key;
-    delete e->bin;
-    if (e->budget != nullptr) {
-        (*e->budget)->Release(e->charge);
-        delete e->budget;
-    }
-    return 1;
+void RegDel(uint64_t tag) {
+    std::lock_guard<std::mutex> guard(g_reg_mu);
+    g_reg.erase(tag);
 }
 
 // The receive cap every new channel's budget takes (RecvBudget::kDefaultCap);
-// the test-recv-cap hook lowers it so a test can reach it on loopback.
+// tacky_media_test_recv_cap lowers it so a test can reach it on loopback.
 std::atomic<uint64_t> g_recv_cap{RecvBudget::kDefaultCap};
 
-// A data channel message to the Tcl thread, charged to the channel's budget
-// (defined with Queue below).
-void QueueData(const std::string& pc, std::string bytes,
-               std::shared_ptr<RecvBudget> budget, uint64_t charge);
-
-const char* StateName(PeerConnectionInterface::PeerConnectionState s) {
-    using S = PeerConnectionInterface::PeerConnectionState;
-    switch (s) {
-        case S::kNew: return "new";
-        case S::kConnecting: return "connecting";
-        case S::kConnected: return "connected";
-        case S::kDisconnected: return "disconnected";
-        case S::kFailed: return "failed";
-        case S::kClosed: return "closed";
-    }
-    return "new";
+std::unique_ptr<Item> NewItem(tacky_media_event_type type) {
+    return std::make_unique<Item>(type);
 }
 
-const char* GatheringName(PeerConnectionInterface::IceGatheringState s) {
-    using S = PeerConnectionInterface::IceGatheringState;
-    switch (s) {
-        case S::kIceGatheringNew: return "new";
-        case S::kIceGatheringGathering: return "inprogress";
-        case S::kIceGatheringComplete: return "complete";
-    }
-    return "new";
+void EmitData(uint64_t tag, const uint8_t* data, size_t size,
+              std::shared_ptr<RecvBudget> budget, uint64_t charge) {
+    auto it = NewItem(TACKY_MEDIA_EV_DATA_MESSAGE);
+    const char* bytes = it->Keep(std::string(reinterpret_cast<const char*>(data), size));
+    it->ev.u.data_message.bytes = reinterpret_cast<const uint8_t*>(bytes);
+    it->ev.u.data_message.size = size;
+    it->budget = std::move(budget);
+    it->charge = charge;
+    Emit(tag, std::move(it));
 }
 
-// Keeps the peer connection alive until the callback: ClosePeer may drop the
-// Tcl side's reference while this is pending.
+void EmitDataChannel(uint64_t tag, tacky_media_data_state state, const std::string& label) {
+    auto it = NewItem(TACKY_MEDIA_EV_DATA_CHANNEL);
+    it->ev.u.data_channel.state = state;
+    it->ev.u.data_channel.label = it->Keep(label);
+    Emit(tag, std::move(it));
+}
+
+// Keeps the peer connection alive until the callback: tacky_media_close_peer
+// may drop its reference while this is pending.
 class LocalObs : public SetLocalDescriptionObserverInterface {
  public:
-    LocalObs(std::string pc, scoped_refptr<PeerConnectionInterface> conn)
-        : pc_(std::move(pc)), conn_(std::move(conn)) {}
+    LocalObs(uint64_t tag, scoped_refptr<PeerConnectionInterface> conn)
+        : tag_(tag), conn_(std::move(conn)) {}
     void OnSetLocalDescriptionComplete(RTCError error) override {
         if (!error.ok()) {
-            EmitError(pc_, "setLocalDescription", error.message(), true);
+            EmitError(tag_, "setLocalDescription", error.message(), true);
             return;
         }
         const SessionDescriptionInterface* desc = conn_->local_description();
         if (desc == nullptr) return;
         std::string sdp;
         desc->ToString(&sdp);
-        Emit(pc_, "localDescription",
-             {{"sdp", sdp}, {"sdpType", SdpTypeToString(desc->GetType())}});
+        auto it = NewItem(TACKY_MEDIA_EV_LOCAL_DESCRIPTION);
+        it->ev.u.local_description.sdp = it->Keep(std::move(sdp));
+        it->ev.u.local_description.sdp_type = SdpTypeToString(desc->GetType());
+        Emit(tag_, std::move(it));
     }
  private:
-    std::string pc_;
+    uint64_t tag_;
     scoped_refptr<PeerConnectionInterface> conn_;
 };
 
 class RemoteObs : public SetRemoteDescriptionObserverInterface {
  public:
-    RemoteObs(std::string pc, std::string type)
-        : pc_(std::move(pc)), type_(std::move(type)) {}
+    RemoteObs(uint64_t tag, SdpType type) : tag_(tag), type_(type) {}
     void OnSetRemoteDescriptionComplete(RTCError error) override {
         ok = error.ok();
-        if (!ok) {
-            EmitError(pc_, "setRemoteDescription", error.message(), true,
-                      {{"sdpType", type_}});
-        }
+        if (!ok) EmitError(tag_, "setRemoteDescription", error.message(), true,
+                           TACKY_MEDIA_DEVICE_NONE, SdpTypeToString(type_));
         done.Set();
     }
     bool ok = false;
     Event done;
  private:
-    std::string pc_;
-    std::string type_;
+    uint64_t tag_;
+    SdpType type_;
 };
 
 }  // namespace
 
-// Backend state and events
+// Events
 
-Backend* B() {
-    static Backend backend;
-    return &backend;
+void Emit(uint64_t tag, std::unique_ptr<Item> it) {
+    std::lock_guard<std::mutex> guard(g_reg_mu);
+    auto found = g_reg.find(tag);
+    if (found == g_reg.end()) return;
+    tacky_media_pc* pc = found->second;
+    // One dataLow waiting is as good as several (tacky_media.h: coalesced).
+    if (it->ev.type == TACKY_MEDIA_EV_DATA_LOW && pc->low_queued.exchange(true)) return;
+    it->pc = pc;
+    it->ev.pc = pc->id.c_str();
+    it->ev.peer = pc->preview ? nullptr : pc;
+    it->ev.pc_user = pc->user;
+    arq_push(&pc->b->q, it.release());
 }
 
-Peer* Find(const std::string& handle) {
-    auto it = B()->peers.find(handle);
-    return it == B()->peers.end() ? nullptr : it->second.get();
+void EmitError(uint64_t tag, const char* op, const std::string& reason, bool fatal,
+               tacky_media_device_kind kind, const char* sdp_type) {
+    auto it = NewItem(TACKY_MEDIA_EV_ERROR);
+    it->ev.u.error.op = op;
+    it->ev.u.error.reason = it->Keep(reason);
+    it->ev.u.error.fatal = fatal ? 1 : 0;
+    it->ev.u.error.kind = kind;
+    it->ev.u.error.sdp_type = sdp_type;
+    Emit(tag, std::move(it));
 }
+
+void EmitFallback(uint64_t tag, tacky_media_device_kind kind, const std::string& id,
+                  const std::string& reason) {
+    auto it = NewItem(TACKY_MEDIA_EV_DEVICE_FALLBACK);
+    it->ev.u.device_fallback.kind = kind;
+    it->ev.u.device_fallback.id = it->Keep(id);
+    it->ev.u.device_fallback.reason = it->Keep(reason);
+    Emit(tag, std::move(it));
+}
+
+void EmitVideoChannel(uint64_t tag, const std::string& track, tacky_media_video_direction dir,
+                      const std::string& mid, const char* stream) {
+    auto it = NewItem(TACKY_MEDIA_EV_VIDEO_CHANNEL);
+    it->ev.u.video_channel.track = it->Keep(track);
+    it->ev.u.video_channel.direction = dir;
+    it->ev.u.video_channel.mid = it->Keep(mid);
+    it->ev.u.video_channel.channel.kind = TACKY_MEDIA_CHANNEL_STREAM;
+    it->ev.u.video_channel.channel.name = it->Keep(stream);
+    Emit(tag, std::move(it));
+}
+
+void EmitDataLow(uint64_t tag) { Emit(tag, NewItem(TACKY_MEDIA_EV_DATA_LOW)); }
 
 // One observer per channel. libwebrtc calls it on the signaling thread
 // (OnMessage stays there too: IsOkToCallOnTheNetworkThread is left false);
-// everything here queues to the Tcl thread through Emit. Each callback first
-// asks whether it is still the peer's current observer: a channel that lost
-// a glare (see SetChannel) can still deliver its close, and one whose
-// registration crossed a replacement must say nothing for it.
+// everything here queues through Emit. Each callback first asks whether it
+// is still the peer's current observer: a channel that lost a glare (see
+// SetChannel) can still deliver its close, and one whose registration
+// crossed a replacement must say nothing for it.
 class ChannelObs : public DataChannelObserver {
  public:
     ChannelObs(Peer* peer, scoped_refptr<DataChannelInterface> channel)
@@ -179,39 +197,35 @@ class ChannelObs : public DataChannelObserver {
         if (!peer_->IsCurrentObserver(this)) return;
         DataChannelInterface::DataState s = channel_->state();
         if (s == DataChannelInterface::kOpen) {
-            Emit(peer_->handle(), "dataChannel",
-                 {{"state", "open"}, {"label", channel_->label()}});
+            EmitDataChannel(peer_->tag(), TACKY_MEDIA_DATA_OPEN, channel_->label());
             // Once right after open, so a sender waiting for room is released.
             peer_->data_above = false;
-            Emit(peer_->handle(), "dataLow", {});
+            EmitDataLow(peer_->tag());
         } else if (s == DataChannelInterface::kClosed) {
-            Emit(peer_->handle(), "dataChannel",
-                 {{"state", "closed"}, {"label", channel_->label()}});
+            EmitDataChannel(peer_->tag(), TACKY_MEDIA_DATA_CLOSED, channel_->label());
         }
     }
 
-    // Every message is copied to the Tcl thread's queue and counted against
-    // the channel's budget until the host has handled it (recv_budget.h says
-    // why the cap closes the channel rather than pausing or dropping). The
-    // message that goes over is not queued: the fatal error follows the ones
-    // already queued, so the host sees an unbroken prefix of the stream and
-    // then the failure, never a hole. The close is posted rather than called
-    // from inside libwebrtc's delivery; what still arrives before it is refused.
+    // Every message is copied to the backend's queue and counted against the
+    // channel's budget until the host has had it (recv_budget.h says why the
+    // cap closes the channel rather than pausing or dropping). The message
+    // that goes over is not queued: the fatal error follows the ones already
+    // queued, so the host sees an unbroken prefix of the stream and then the
+    // failure, never a hole. The close is posted rather than called from
+    // inside libwebrtc's delivery; what still arrives before it is refused.
     void OnMessage(const DataBuffer& buffer) override {
         if (!peer_->IsCurrentObserver(this)) return;
         const size_t size = buffer.data.size();
         switch (budget_->Add(size)) {
             case RecvBudget::Verdict::kQueue:
-                QueueData(peer_->handle(),
-                          std::string(reinterpret_cast<const char*>(buffer.data.data()), size),
-                          budget_, RecvBudget::Charge(size));
+                EmitData(peer_->tag(), buffer.data.data(), size, budget_, RecvBudget::Charge(size));
                 return;
             case RecvBudget::Verdict::kTrip:
-                EmitError(peer_->handle(), "dataChannel",
+                EmitError(peer_->tag(), "dataChannel",
                           "receive queue over " + std::to_string(budget_->cap()) +
                               " bytes: the host is not reading the data channel",
                           true);
-                B()->signaling->PostTask([c = channel_] { c->Close(); });
+                E()->signaling->PostTask([c = channel_] { c->Close(); });
                 return;
             case RecvBudget::Verdict::kRefuse:
                 return;
@@ -224,7 +238,7 @@ class ChannelObs : public DataChannelObserver {
         if (!peer_->IsCurrentObserver(this)) return;
         if (peer_->data_above.load() && channel_->buffered_amount() < DATA_LOW_MARK &&
             peer_->data_above.exchange(false)) {
-            Emit(peer_->handle(), "dataLow", {});
+            EmitDataLow(peer_->tag());
         }
     }
 
@@ -256,14 +270,14 @@ bool IncomingWins(int incoming_id, int current_id,
 
 }  // namespace
 
-Peer::Peer(std::string handle) : handle_(std::move(handle)) {}
+Peer::Peer(uint64_t tag, std::string handle) : tag_(tag), handle_(std::move(handle)) {}
 
 Peer::~Peer() {
     DropChannel();
     VideoClosePeer(this);
 }
 
-// Called on the Tcl thread (OpenDataChannel) and on the signaling thread
+// Called by the op (OpenDataChannel) and on the signaling thread
 // (OnDataChannel). Every DataChannelInterface call here -- id(), state(),
 // RegisterObserver, UnregisterObserver, Close -- is a proxy that blocks until
 // the signaling thread runs it, and the signaling thread takes channel_mu_ on
@@ -379,145 +393,29 @@ std::vector<scoped_refptr<MediaStreamTrackInterface>> Peer::RemoteTracks() const
     return out;
 }
 
-namespace {
-
-// The event as a command; `bin_key` names a field carried as a byte array.
-void EmitNowWith(const std::string& pc, const std::string& type, const Kv& kv,
-                 const std::string* bin_key, const std::string* bin) {
-    Tcl_Interp* ip = B()->interp;
-    if (ip == nullptr) return;
-    Tcl_Obj* cmd = Tcl_NewListObj(0, nullptr);
-    Tcl_ListObjAppendElement(ip, cmd, Tcl_NewStringObj("::tacky::media::emit", -1));
-    Tcl_ListObjAppendElement(ip, cmd, Tcl_NewStringObj(pc.c_str(), -1));
-    Tcl_ListObjAppendElement(ip, cmd, Tcl_NewStringObj(type.c_str(), -1));
-    for (const auto& [k, v] : kv) {
-        Tcl_ListObjAppendElement(ip, cmd, Tcl_NewStringObj(k.c_str(), -1));
-        Tcl_ListObjAppendElement(ip, cmd, Tcl_NewStringObj(v.c_str(), -1));
-    }
-    if (bin_key != nullptr) {
-        Tcl_ListObjAppendElement(ip, cmd, Tcl_NewStringObj(bin_key->c_str(), -1));
-        Tcl_ListObjAppendElement(ip, cmd, Tcl_NewByteArrayObj(
-            reinterpret_cast<const unsigned char*>(bin->data()),
-            static_cast<Tcl_Size>(bin->size())));
-    }
-    Tcl_IncrRefCount(cmd);
-    if (Tcl_GlobalEvalObj(ip, cmd) != TCL_OK) Tcl_BackgroundException(ip, TCL_ERROR);
-    Tcl_DecrRefCount(cmd);
-}
-
-void Queue(const std::string& pc, const std::string& type, Kv kv,
-           std::string* bin_key, std::string* bin,
-           std::shared_ptr<RecvBudget>* budget = nullptr, uint64_t charge = 0) {
-    Backend* b = B();
-    if (b->tcl_thread == nullptr) {
-        delete bin_key;
-        delete bin;
-        if (budget != nullptr) {
-            (*budget)->Release(charge);
-            delete budget;
-        }
-        return;
-    }
-    auto* ev = reinterpret_cast<EmitEvent*>(Tcl_Alloc(sizeof(EmitEvent)));
-    ev->header.proc = EmitEventProc;
-    ev->header.nextPtr = nullptr;
-    ev->pc = new std::string(pc);
-    ev->type = new std::string(type);
-    ev->kv = new Kv(std::move(kv));
-    ev->bin_key = bin_key;
-    ev->bin = bin;
-    ev->budget = budget;
-    ev->charge = charge;
-    Tcl_ThreadQueueEvent(b->tcl_thread, &ev->header, TCL_QUEUE_TAIL);
-    Tcl_ThreadAlert(b->tcl_thread);
-}
-
-void QueueData(const std::string& pc, std::string bytes,
-               std::shared_ptr<RecvBudget> budget, uint64_t charge) {
-    Queue(pc, "dataMessage", {}, new std::string("bytes"), new std::string(std::move(bytes)),
-          new std::shared_ptr<RecvBudget>(std::move(budget)), charge);
-}
-
-}  // namespace
-
-void EmitNow(const std::string& pc, const std::string& type, const Kv& kv) {
-    EmitNowWith(pc, type, kv, nullptr, nullptr);
-}
-
-void EmitNowBytes(const std::string& pc, const std::string& type, const Kv& kv,
-                  const std::string& key, const std::string& bytes) {
-    EmitNowWith(pc, type, kv, &key, &bytes);
-}
-
-void Emit(const std::string& pc, const std::string& type, Kv kv) {
-    Queue(pc, type, std::move(kv), nullptr, nullptr);
-}
-
-void OnTclThread(std::function<void()> fn) {
-    Backend* b = B();
-    if (b->tcl_thread == nullptr) return;
-    auto* ev = reinterpret_cast<CallEvent*>(Tcl_Alloc(sizeof(CallEvent)));
-    ev->header.proc = CallEventProc;
-    ev->header.nextPtr = nullptr;
-    ev->fn = new std::function<void()>(std::move(fn));
-    Tcl_ThreadQueueEvent(b->tcl_thread, &ev->header, TCL_QUEUE_TAIL);
-    Tcl_ThreadAlert(b->tcl_thread);
-}
-
-void EmitBytes(const std::string& pc, const std::string& type, Kv kv,
-               const std::string& key, std::string bytes) {
-    Queue(pc, type, std::move(kv), new std::string(key), new std::string(std::move(bytes)));
-}
-
-void EmitError(const std::string& pc, const std::string& op, const std::string& reason,
-               bool fatal, Kv extra) {
-    Kv kv{{"op", op}, {"reason", reason}, {"fatal", fatal ? "1" : "0"}};
-    for (auto& e : extra) kv.push_back(std::move(e));
-    Emit(pc, "error", std::move(kv));
-}
-
-void CallWithResult(const std::string& cmd_prefix, Tcl_Obj* arg) {
-    Tcl_Interp* ip = B()->interp;
-    if (ip == nullptr || cmd_prefix.empty()) return;
-    Tcl_Obj* cmd = Tcl_NewStringObj(cmd_prefix.c_str(), -1);
-    Tcl_IncrRefCount(cmd);
-    Tcl_Obj* full = Tcl_DuplicateObj(cmd);
-    Tcl_ListObjAppendElement(ip, full, arg);
-    Tcl_IncrRefCount(full);
-    if (Tcl_GlobalEvalObj(ip, full) != TCL_OK) Tcl_BackgroundException(ip, TCL_ERROR);
-    Tcl_DecrRefCount(full);
-    Tcl_DecrRefCount(cmd);
-}
-
-std::string Opt(int objc, Tcl_Obj* const objv[], int from, const char* name,
-                const std::string& dflt) {
-    for (int i = from; i + 1 < objc; i += 2) {
-        if (std::string(Tcl_GetString(objv[i])) == name) return Tcl_GetString(objv[i + 1]);
-    }
-    return dflt;
-}
-
-double OptDouble(int objc, Tcl_Obj* const objv[], int from, const char* name, double dflt) {
-    std::string s = Opt(objc, objv, from, name);
-    char* end = nullptr;
-    double v = strtod(s.c_str(), &end);
-    return end == s.c_str() ? dflt : v;
-}
-
-// Peer connection observer
+// Peer connection observer. libwebrtc's states are tacky_media.h's value for
+// value (new connecting connected disconnected failed closed; new gathering
+// complete).
 
 void Peer::OnIceGatheringChange(PeerConnectionInterface::IceGatheringState s) {
-    Emit(handle_, "gatheringState", {{"state", GatheringName(s)}});
+    auto it = NewItem(TACKY_MEDIA_EV_GATHERING_STATE);
+    it->ev.u.gathering_state.state = static_cast<tacky_media_gathering_state>(s);
+    Emit(tag_, std::move(it));
 }
 
 void Peer::OnConnectionChange(PeerConnectionInterface::PeerConnectionState s) {
-    Emit(handle_, "connectionState", {{"state", StateName(s)}});
+    auto it = NewItem(TACKY_MEDIA_EV_CONNECTION_STATE);
+    it->ev.u.connection_state.state = static_cast<tacky_media_connection_state>(s);
+    Emit(tag_, std::move(it));
 }
 
 void Peer::OnIceCandidate(const IceCandidate* c) {
     std::string mid = c->sdp_mid();
     if (mid.empty()) mid = "0";
-    Emit(handle_, "iceCandidate", {{"candidate", c->ToString()}, {"mid", mid}});
+    auto it = NewItem(TACKY_MEDIA_EV_ICE_CANDIDATE);
+    it->ev.u.ice_candidate.candidate = it->Keep(c->ToString());
+    it->ev.u.ice_candidate.mid = it->Keep(mid);
+    Emit(tag_, std::move(it));
 }
 
 // Peer tracks are named by libwebrtc's track id.
@@ -526,14 +424,17 @@ void Peer::OnTrack(scoped_refptr<RtpTransceiverInterface> transceiver) {
     if (receiver == nullptr || receiver->track() == nullptr) return;
     auto track = receiver->track();
     AddRemoteTrack(track);
-    Emit(handle_, "track", {{"track", track->id()},
-                            {"kind", track->kind()},
-                            {"mid", transceiver->mid().value_or("")}});
+    auto it = NewItem(TACKY_MEDIA_EV_TRACK);
+    it->ev.u.track.track = it->Keep(track->id());
+    it->ev.u.track.kind = track->kind() == MediaStreamTrackInterface::kVideoKind
+                              ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
+    it->ev.u.track.mid = it->Keep(transceiver->mid().value_or(""));
+    Emit(tag_, std::move(it));
 }
 
 namespace {
 
-// Verbs
+// ICE servers
 
 int HexValue(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -586,7 +487,7 @@ struct AudioTotals {
 
 class AudioStatsCb : public RTCStatsCollectorCallback {
  public:
-    explicit AudioStatsCb(std::string handle) : handle_(std::move(handle)) {}
+    AudioStatsCb(uint64_t tag, std::string handle) : tag_(tag), handle_(std::move(handle)) {}
 
     // Signaling thread, as is every GetStats callback, so Prev needs no lock.
     void OnStatsDelivered(const scoped_refptr<const RTCStatsReport>& report) override {
@@ -601,10 +502,10 @@ class AudioStatsCb : public RTCStatsCollectorCallback {
             now.inserted = s->inserted_samples_for_deceleration.value_or(0);
             now.removed = s->removed_samples_for_acceleration.value_or(0);
             now.lost = s->packets_lost.value_or(0);
-            AudioTotals& was = Prev()[handle_ + "/" + std::to_string(s->ssrc.value_or(0))];
+            AudioTotals& was = Prev()[{tag_, s->ssrc.value_or(0)}];
             double emitted = double(now.emitted - was.emitted);
             double samples = double(now.samples - was.samples);
-            RTC_LOG(LS_INFO) << "tacky: audio in " << handle_ << " ssrc " << s->ssrc.value_or(0)
+            RTC_LOG(LS_INFO) << "audio in " << handle_ << " ssrc " << s->ssrc.value_or(0)
                              << ": jitter buffer " << Ms(now.jb_delay - was.jb_delay, emitted)
                              << " ms (target " << Ms(now.jb_target - was.jb_target, emitted)
                              << " ms), jitter " << int(s->jitter.value_or(0) * 1000)
@@ -616,16 +517,14 @@ class AudioStatsCb : public RTCStatsCollectorCallback {
         }
     }
 
-    static void Forget(const std::string& handle) {
+    static void Forget(uint64_t tag) {
         auto& prev = Prev();
-        for (auto it = prev.begin(); it != prev.end();) {
-            it = it->first.rfind(handle + "/", 0) == 0 ? prev.erase(it) : std::next(it);
-        }
+        prev.erase(prev.lower_bound({tag, 0}), prev.lower_bound({tag + 1, 0}));
     }
 
  private:
-    static std::map<std::string, AudioTotals>& Prev() {
-        static std::map<std::string, AudioTotals> prev;
+    static std::map<std::pair<uint64_t, uint32_t>, AudioTotals>& Prev() {
+        static std::map<std::pair<uint64_t, uint32_t>, AudioTotals> prev;
         return prev;
     }
     static int Ms(double seconds, double n) { return n > 0 ? int(seconds / n * 1000) : 0; }
@@ -633,164 +532,86 @@ class AudioStatsCb : public RTCStatsCollectorCallback {
         return whole > 0 ? int(part / whole * 1000) / 10.0 : 0;
     }
 
+    uint64_t tag_;
     std::string handle_;
 };
 
-Tcl_TimerToken g_audio_stats = nullptr;
-
-void AudioStatsTick(void*) {
-    Backend* b = B();
-    g_audio_stats = nullptr;
-    if (!b->open) return;
-    for (auto& [handle, peer] : b->peers) {
-        if (peer->pc() != nullptr) peer->pc()->GetStats(make_ref_counted<AudioStatsCb>(handle).get());
-    }
-    // Posted, not blocking: a device that stalls the worker must not stall Tcl.
-    if (!b->peers.empty() && b->adm != nullptr) {
-        b->worker->PostTask([adm = b->adm] {
-            uint16_t ms = 0;
-            if (adm->Playing() && adm->PlayoutDelay(&ms) == 0) {
-                RTC_LOG(LS_INFO) << "tacky: audio playout: device delay " << ms << " ms";
+// On the signaling thread. g_ops is only tried: an op holding it may be
+// waiting on this very thread (BlockingCall), and a tick skipped is no loss.
+void AudioStatsTick() {
+    Engine* e = E();
+    std::unique_lock<std::mutex> ops(g_ops, std::try_to_lock);
+    if (ops.owns_lock()) {
+        for (tacky_media_backend* b : e->backends) {
+            for (auto& pc : b->pcs) {
+                if (pc->closed || pc->preview) continue;
+                pc->peer->pc()->GetStats(make_ref_counted<AudioStatsCb>(pc->tag, pc->id).get());
             }
-        });
+        }
+        // Posted, not blocking: a device that stalls the worker must not stall us.
+        if (e->live != 0 && e->adm != nullptr) {
+            e->worker->PostTask([adm = e->adm] {
+                uint16_t ms = 0;
+                if (adm->Playing() && adm->PlayoutDelay(&ms) == 0) {
+                    RTC_LOG(LS_INFO) << "audio playout: device delay " << ms << " ms";
+                }
+            });
+        }
     }
-    g_audio_stats = Tcl_CreateTimerHandler(kAudioStatsMs, AudioStatsTick, nullptr);
+    e->signaling->PostDelayedTask(AudioStatsTick, TimeDelta::Millis(kAudioStatsMs));
 }
 
 // libwebrtc terminates the device module when its last peer connection goes,
 // and the PulseAudio one cannot be initialised again: its threads quit at once
 // and every start waits out a 10 s timeout. A factory keeps one module for
-// life, so OpCreatePeer builds a new pair when the old module is spent.
+// life, so tacky_media_create_peer builds a new pair when the old module is spent.
 bool MakeFactory() {
-    Backend* b = B();
+    Engine* e = E();
     PeerConnectionFactoryDependencies deps;
-    deps.network_thread = b->network.get();
-    deps.worker_thread = b->worker.get();
-    deps.signaling_thread = b->signaling.get();
+    deps.network_thread = e->network.get();
+    deps.worker_thread = e->worker.get();
+    deps.signaling_thread = e->signaling.get();
     deps.env = CreateEnvironment();
     Environment env = *deps.env;
-    b->adm = b->worker->BlockingCall([&] { return CreateAdm(env); });
-    deps.adm = b->adm;
+    e->adm = e->worker->BlockingCall([&] { return CreateAdm(env); });
+    deps.adm = e->adm;
     EnableMediaWithDefaults(deps);
-    b->factory = CreateModularPeerConnectionFactory(std::move(deps));
-    return b->factory != nullptr;
+    e->factory = CreateModularPeerConnectionFactory(std::move(deps));
+    return e->factory != nullptr;
 }
 
-int OpOpen(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
-    Backend* b = B();
-    b->frame_dir = Opt(objc, objv, 2, "-frame-dir");
-    if (b->open) return TCL_OK;
-    // Streams a crashed run left in the frame directory refuse connections:
-    // gone before this run opens its own (the backend's, as the directory's
-    // streams are; taco only makes the directory).
-    if (!b->frame_dir.empty()) tfs_stream_sweep(b->frame_dir.c_str());
-    b->network = Thread::CreateWithSocketServer();
-    b->worker = Thread::Create();
-    b->signaling = Thread::Create();
-    if (!b->network->Start() || !b->worker->Start() || !b->signaling->Start()) {
-        Tcl_SetResult(ip, const_cast<char*>("webrtc threads failed to start"), TCL_STATIC);
-        return TCL_ERROR;
-    }
-    if (!MakeFactory()) {
-        Tcl_SetResult(ip, const_cast<char*>("peer connection factory failed"), TCL_STATIC);
-        return TCL_ERROR;
-    }
-    b->open = true;
-    g_audio_stats = Tcl_CreateTimerHandler(kAudioStatsMs, AudioStatsTick, nullptr);
-    return TCL_OK;
-}
-
-void OpClose() {
-    Backend* b = B();
-    if (!b->open) return;
-    if (g_audio_stats != nullptr) Tcl_DeleteTimerHandler(g_audio_stats);
-    g_audio_stats = nullptr;
-    for (auto& [handle, peer] : b->peers) {
-        if (peer->pc() != nullptr) peer->pc()->Close();
-    }
-    b->peers.clear();
+// Once every pc is closed.
+void StopEngine() {
+    Engine* e = E();
     VideoCloseAll();
-    b->factory = nullptr;
-    b->adm = nullptr;
-    b->signaling.reset();
-    b->worker.reset();
-    b->network.reset();
-    b->open = false;
+    e->factory = nullptr;
+    e->adm = nullptr;
+    e->signaling.reset();
+    e->worker.reset();
+    e->network.reset();
 }
 
-int OpCreatePeer(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
-    Backend* b = B();
-    if (!b->open) {
-        Tcl_SetResult(ip, const_cast<char*>("webrtc backend is not open"), TCL_STATIC);
-        return TCL_ERROR;
+bool StartEngine() {
+    Engine* e = E();
+    e->network = Thread::CreateWithSocketServer();
+    e->worker = Thread::Create();
+    e->signaling = Thread::Create();
+    if (!e->network->Start() || !e->worker->Start() || !e->signaling->Start() || !MakeFactory()) {
+        RTC_LOG(LS_ERROR) << "the webrtc engine did not start";
+        StopEngine();
+        return false;
     }
-    // A failed rebuild leaves no factory: made again, whatever the ADM says.
-    if (b->factory == nullptr ||
-        (b->peers.empty() && b->adm != nullptr &&
-         !b->worker->BlockingCall([&] { return b->adm->Initialized(); }))) {
-        b->factory = nullptr;
-        b->adm = nullptr;
-        if (!MakeFactory()) {
-            Tcl_SetResult(ip, const_cast<char*>("peer connection factory failed"), TCL_STATIC);
-            return TCL_ERROR;
-        }
-    }
-    std::string handle = Tcl_GetString(objv[2]);
-    // A second peer under a live handle used to replace the first in the
-    // map, destroying a Peer whose connection was never closed while
-    // libwebrtc could still call it back: refused instead.
-    if (b->peers.count(handle) != 0) {
-        Tcl_SetObjResult(ip, Tcl_ObjPrintf("peer %s already exists; close it first",
-                                           handle.c_str()));
-        return TCL_ERROR;
-    }
-    auto peer = std::make_unique<Peer>(handle);
-
-    // A data-only pc (JINGLE-FT.md §2.5): no transceivers are added; the
-    // SCTP transport comes with the channel, and libwebrtc writes the
-    // m=application line by itself.
-    peer->data_only = Opt(objc, objv, 3, "-data", "0") == "1";
-
-    PeerConnectionInterface::RTCConfiguration cfg;
-    cfg.sdp_semantics = SdpSemantics::kUnifiedPlan;
-    for (int i = 3; i + 1 < objc; i += 2) {
-        if (std::string(Tcl_GetString(objv[i])) != "-ice-servers") continue;
-        Tcl_Size n = 0;
-        Tcl_Obj** items = nullptr;
-        if (Tcl_ListObjGetElements(ip, objv[i + 1], &n, &items) != TCL_OK) continue;
-        for (Tcl_Size j = 0; j < n; j++) {
-            cfg.servers.push_back(ParseIceServer(Tcl_GetString(items[j])));
-        }
-    }
-
-    Peer* raw = peer.get();
-    auto result = b->factory->CreatePeerConnectionOrError(
-        cfg, PeerConnectionDependencies(raw));
-    if (!result.ok()) {
-        Tcl_SetResult(ip, const_cast<char*>(result.error().message()), TCL_VOLATILE);
-        return TCL_ERROR;
-    }
-    peer->set_pc(result.MoveValue());
-    b->peers[handle] = std::move(peer);
-    return TCL_OK;
-}
-
-void OpClosePeer(const std::string& handle) {
-    Backend* b = B();
-    auto it = b->peers.find(handle);
-    if (it == b->peers.end()) return;
-    if (it->second->pc() != nullptr) it->second->pc()->Close();
-    b->peers.erase(it);
-    b->signaling->PostTask([handle] { AudioStatsCb::Forget(handle); });
+    e->signaling->PostDelayedTask(AudioStatsTick, TimeDelta::Millis(kAudioStatsMs));
+    return true;
 }
 
 // A transceiver from the peer's offer is sent on instead of adding one.
 bool AudioAddTrack(Peer* peer, const std::string& track,
                    scoped_refptr<RtpTransceiverInterface> transceiver, std::string* err) {
-    Backend* b = B();
-    auto source = b->factory->CreateAudioSource(AudioOptions());
+    Engine* e = E();
+    auto source = e->factory->CreateAudioSource(AudioOptions());
     // The peer's track already has that id.
-    auto audio = b->factory->CreateAudioTrack(
+    auto audio = e->factory->CreateAudioTrack(
         transceiver != nullptr ? "tacky-audio" : track, source.get());
     if (transceiver != nullptr) {
         if (!transceiver->sender()->SetTrack(audio.get())) {
@@ -798,9 +619,9 @@ bool AudioAddTrack(Peer* peer, const std::string& track,
             return false;
         }
         transceiver->sender()->SetStreams({"tacky"});
-        RTCError e = transceiver->SetDirectionWithError(RtpTransceiverDirection::kSendRecv);
-        if (!e.ok()) {
-            *err = e.message();
+        RTCError rc = transceiver->SetDirectionWithError(RtpTransceiverDirection::kSendRecv);
+        if (!rc.ok()) {
+            *err = rc.message();
             return false;
         }
     } else {
@@ -814,28 +635,27 @@ bool AudioAddTrack(Peer* peer, const std::string& track,
     return true;
 }
 
-void OpAddTrack(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    std::string track = Tcl_GetString(objv[3]);
-    std::string kind = Opt(objc, objv, 4, "-kind", "audio");
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    if (kind == "video") {
-        if (!VideoAddTrack(peer, track)) {
-            EmitError(handle, "addTrack", "video track could not be created", true);
-        }
-        return;
+// AddTrack makes a sendrecv transceiver; another direction is set on it after.
+bool SetDirection(Peer* peer, const std::string& track, tacky_media_direction direction,
+                  std::string* err) {
+    if (direction == TACKY_MEDIA_SENDRECV) return true;
+    static const RtpTransceiverDirection dirs[] = {
+        RtpTransceiverDirection::kSendRecv, RtpTransceiverDirection::kSendOnly,
+        RtpTransceiverDirection::kRecvOnly, RtpTransceiverDirection::kInactive};
+    for (auto& transceiver : peer->pc()->GetTransceivers()) {
+        if (transceiver->sender()->track() != peer->local_tracks[track]) continue;
+        RTCError e = transceiver->SetDirectionWithError(dirs[direction]);
+        if (!e.ok()) *err = e.message();
+        return e.ok();
     }
-    std::string err;
-    if (!AudioAddTrack(peer, track, nullptr, &err)) {
-        EmitError(handle, "addTrack", err, true);
-    }
+    return true;
 }
 
-// Transceivers from a peer's offer only receive, and taco's callee adds no
-// tracks. Send on each, as libdatachannel does, keyed by the peer's track id
-// that the track event carries and attach is called with.
-void SendOnOfferedLines(Peer* peer) {
+// Transceivers from a peer's offer only receive, and a callee adds no tracks.
+// Send on each, as libdatachannel does, keyed by the peer's track id that the
+// track event carries and attach is called with; no video on a pc that has
+// none of ours.
+void SendOnOfferedLines(Peer* peer, bool no_video) {
     for (auto& transceiver : peer->pc()->GetTransceivers()) {
         if (transceiver->stopped() || transceiver->sender()->track() != nullptr) continue;
         auto remote = transceiver->receiver()->track();
@@ -843,6 +663,7 @@ void SendOnOfferedLines(Peer* peer) {
         bool ok = false;
         std::string err;
         if (remote->kind() == MediaStreamTrackInterface::kVideoKind) {
+            if (no_video) continue;
             ok = VideoAddTrack(peer, remote->id(), transceiver);
             if (!ok) err = "video track could not be created";
         } else if (remote->kind() == MediaStreamTrackInterface::kAudioKind) {
@@ -851,7 +672,7 @@ void SendOnOfferedLines(Peer* peer) {
             continue;
         }
         if (!ok) {
-            EmitError(peer->handle(), "setRemoteDescription",
+            EmitError(peer->tag(), "setRemoteDescription",
                       "no " + remote->kind() + " sent on " +
                           transceiver->mid().value_or("?") + ": " + err,
                       false);
@@ -859,178 +680,19 @@ void SendOnOfferedLines(Peer* peer) {
     }
 }
 
-// Without -type libwebrtc picks offer or answer.
-void OpSetLocalDescription(const std::string& handle) {
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    peer->pc()->SetLocalDescription(
-        make_ref_counted<LocalObs>(handle, scoped_refptr<PeerConnectionInterface>(peer->pc())));
+void MakeLocalDescription(Peer* peer) {
+    peer->pc()->SetLocalDescription(make_ref_counted<LocalObs>(
+        peer->tag(), scoped_refptr<PeerConnectionInterface>(peer->pc())));
 }
 
-void OpSetRemoteDescription(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    std::string sdp = Opt(objc, objv, 3, "-sdp");
-    std::string type = Opt(objc, objv, 3, "-type");
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    std::optional<SdpType> parsed = SdpTypeFromString(type);
-    if (!parsed.has_value()) {
-        EmitError(handle, "setRemoteDescription", "unknown sdp type: " + type, true,
-                  {{"sdpType", type}});
-        return;
-    }
-    SdpParseError err;
-    std::unique_ptr<SessionDescriptionInterface> desc =
-        CreateSessionDescription(*parsed, sdp, &err);
-    if (desc == nullptr) {
-        EmitError(handle, "setRemoteDescription", err.description, true, {{"sdpType", type}});
-        return;
-    }
-    auto obs = make_ref_counted<RemoteObs>(handle, type);
-    peer->pc()->SetRemoteDescription(std::move(desc), obs);
-    // Before the caller asks for the answer.
-    if (*parsed != SdpType::kOffer) return;
-    if (!obs->done.Wait(TimeDelta::Seconds(5))) {
-        EmitError(handle, "setRemoteDescription", "timed out; nothing sent on the offered lines",
-                  false);
-        return;
-    }
-    if (!obs->ok) return;
-    SendOnOfferedLines(peer);
-}
-
-// A rejected candidate is not fatal.
-void OpAddRemoteCandidate(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    std::string cand = Opt(objc, objv, 3, "-candidate");
-    std::string mid = Opt(objc, objv, 3, "-mid");
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    SdpParseError err;
-    std::unique_ptr<IceCandidate> parsed(IceCandidate::Create(mid, 0, cand, &err));
-    if (parsed == nullptr) {
-        EmitError(handle, "addRemoteCandidate", err.description, false);
-        return;
-    }
-    peer->pc()->AddIceCandidate(std::move(parsed), [handle](RTCError e) {
-        if (!e.ok()) EmitError(handle, "addRemoteCandidate", e.message(), false);
-    });
-}
-
-// Data channel (JINGLE-FT.md §2.5). The initiator opens one before its offer;
-// the responder gets the peer's through OnDataChannel. Label `file`, protocol
-// `xmpp-jingle`, ordered and reliable, which is DataChannelInit's default.
-void OpOpenDataChannel(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    std::string label = Opt(objc, objv, 3, "-label", "file");
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    DataChannelInit init;
-    init.ordered = true;
-    init.protocol = "xmpp-jingle";
-    auto result = peer->pc()->CreateDataChannelOrError(label, &init);
-    if (!result.ok()) {
-        EmitError(handle, "openDataChannel", result.error().message(), true);
-        return;
-    }
-    peer->SetChannel(result.MoveValue());
-}
-
-// One message. Bytes go as they are (a Tcl byte array, binary on the wire).
-// The send is queued to the network thread; a failure comes back as a
-// non-fatal error since the channel itself may still be fine. After the
-// send, the buffer is checked against the low mark: a buffer that has
-// already drained would otherwise never report the drop.
-void OpSendData(int objc, Tcl_Obj* const objv[]) {
-    std::string handle = Tcl_GetString(objv[2]);
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    if (objc < 4) {
-        EmitError(handle, "sendData", "no bytes", false);
-        return;
-    }
-    scoped_refptr<DataChannelInterface> c = peer->Channel();
-    if (c == nullptr || c->state() != DataChannelInterface::kOpen) {
-        EmitError(handle, "sendData", "data channel is not open", false);
-        return;
-    }
-    Tcl_Size len = 0;
-    // Tcl 9's Tcl_GetByteArrayFromObj answers NULL and no length for a value
-    // with a character outside a byte; that used to go out as an empty
-    // message with nothing said (review 2026-09-28 L7).
-    const unsigned char* bytes = Tcl_GetBytesFromObj(nullptr, objv[3], &len);
-    if (bytes == nullptr) {
-        EmitError(handle, "sendData", "not a byte array", false);
-        return;
-    }
-    DataBuffer buffer(CopyOnWriteBuffer(bytes, static_cast<size_t>(len)), true);
-    c->SendAsync(std::move(buffer), [handle](RTCError e) {
-        if (!e.ok()) EmitError(handle, "sendData", e.message(), false);
-    });
-    peer->data_above = true;
-    if (c->buffered_amount() < DATA_LOW_MARK && peer->data_above.exchange(false)) {
-        Emit(handle, "dataLow", {});
-    }
-}
-
-void OpCloseData(const std::string& handle) {
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return;
-    scoped_refptr<DataChannelInterface> c = peer->Channel();
-    if (c == nullptr) return;
-    // The observer stays: the close reaches Tcl as `dataChannel closed`.
-    c->Close();
-}
-
-// Test hook: emit one synthetic event, as mock_rtc.tcl does for rtc.
-int OpTestDrive(Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
-    if (objc < 4) {
-        Tcl_WrongNumArgs(ip, 2, objv, "pc what ?arg ...?");
-        return TCL_ERROR;
-    }
-    std::string pc = Tcl_GetString(objv[2]);
-    std::string what = Tcl_GetString(objv[3]);
-    auto arg = [&](int i) -> std::string { return objc > i ? Tcl_GetString(objv[i]) : ""; };
-    if (what == "localDescription") {
-        EmitNow(pc, "localDescription", {{"sdp", arg(4)}, {"sdpType", arg(5)}});
-    } else if (what == "iceCandidate") {
-        std::string mid = arg(5);
-        if (mid.empty()) mid = "0";
-        EmitNow(pc, "iceCandidate", {{"candidate", arg(4)}, {"mid", mid}});
-    } else if (what == "connectionState") {
-        EmitNow(pc, "connectionState", {{"state", arg(4)}});
-    } else if (what == "gatheringState") {
-        EmitNow(pc, "gatheringState", {{"state", arg(4)}});
-    } else if (what == "remoteTrack") {
-        static int seq = 0;
-        std::string id = "wt" + std::to_string(++seq);
-        EmitNow(pc, "track",
-                {{"track", id}, {"kind", arg(4)}, {"mid", std::to_string(seq)}});
-        Tcl_SetObjResult(ip, Tcl_NewStringObj(id.c_str(), -1));
-    } else if (what == "dataChannel") {
-        EmitNow(pc, "dataChannel", {{"state", arg(4)}, {"label", "file"}});
-    } else if (what == "dataMessage") {
-        std::string bytes;
-        if (objc > 4) {
-            Tcl_Size len = 0;
-            const unsigned char* raw = Tcl_GetByteArrayFromObj(objv[4], &len);
-            if (raw != nullptr) bytes.assign(reinterpret_cast<const char*>(raw), static_cast<size_t>(len));
-        }
-        EmitNowBytes(pc, "dataMessage", {}, "bytes", bytes);
-    } else if (what == "dataLow") {
-        EmitNow(pc, "dataLow", {});
-    } else {
-        Tcl_SetResult(ip, const_cast<char*>("cannot drive that"), TCL_STATIC);
-        return TCL_ERROR;
-    }
-    return TCL_OK;
-}
-
-// Test hooks: RTP counters and frame stream counts.
+// What tacky_media_pc_stats takes from one GetStats: the RTP counters and
+// the selected candidate pair.
 class StatsCb : public RTCStatsCollectorCallback {
  public:
     uint64_t sent = 0, received = 0, bytes_sent = 0, bytes_received = 0;
+    std::string local, remote, local_address, remote_address;
     Event done;
+
     void OnStatsDelivered(const scoped_refptr<const RTCStatsReport>& report) override {
         for (auto* s : report->GetStatsOfType<RTCOutboundRtpStreamStats>()) {
             sent += s->packets_sent.value_or(0);
@@ -1040,153 +702,780 @@ class StatsCb : public RTCStatsCollectorCallback {
             received += s->packets_received.value_or(0);
             bytes_received += s->bytes_received.value_or(0);
         }
+        for (auto* t : report->GetStatsOfType<RTCTransportStats>()) {
+            auto* pair = report->GetAs<RTCIceCandidatePairStats>(
+                t->selected_candidate_pair_id.value_or(""));
+            if (pair == nullptr) continue;
+            Describe(report->GetAs<RTCLocalIceCandidateStats>(pair->local_candidate_id.value_or("")),
+                     &local, &local_address);
+            Describe(report->GetAs<RTCRemoteIceCandidateStats>(pair->remote_candidate_id.value_or("")),
+                     &remote, &remote_address);
+            break;
+        }
         done.Set();
+    }
+
+ private:
+    // The candidate in its SDP attribute form, as iceCandidate carries one,
+    // and host:port.
+    static void Describe(const RTCIceCandidateStats* c, std::string* cand, std::string* addr) {
+        if (c == nullptr) return;
+        std::string ip = c->address.value_or(c->ip.value_or(""));
+        std::string port = std::to_string(c->port.value_or(0));
+        *cand = "candidate:" + c->foundation.value_or("0") + " 1 " + c->protocol.value_or("udp") +
+                " " + std::to_string(c->priority.value_or(0)) + " " + ip + " " + port + " typ " +
+                c->candidate_type.value_or("host");
+        *addr = ip + ":" + port;
     }
 };
 
-int OpTestStats(Tcl_Interp* ip, const std::string& handle) {
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return TCL_OK;
-    auto cb = make_ref_counted<StatsCb>();
-    peer->pc()->GetStats(cb.get());
-    cb->done.Wait(TimeDelta::Seconds(5));
-    Tcl_SetObjResult(ip, Tcl_ObjPrintf(
-        "packets_sent %llu packets_received %llu bytes_sent %llu bytes_received %llu",
-        (unsigned long long)cb->sent, (unsigned long long)cb->received,
-        (unsigned long long)cb->bytes_sent, (unsigned long long)cb->bytes_received));
-    return TCL_OK;
+tacky_media_signaling_state SignalingOf(PeerConnectionInterface::SignalingState s) {
+    using S = PeerConnectionInterface::SignalingState;
+    switch (s) {
+        case S::kHaveLocalOffer: return TACKY_MEDIA_SIGNALING_HAVE_LOCAL_OFFER;
+        case S::kHaveLocalPrAnswer: return TACKY_MEDIA_SIGNALING_HAVE_LOCAL_PRANSWER;
+        case S::kHaveRemoteOffer: return TACKY_MEDIA_SIGNALING_HAVE_REMOTE_OFFER;
+        case S::kHaveRemotePrAnswer: return TACKY_MEDIA_SIGNALING_HAVE_REMOTE_PRANSWER;
+        case S::kStable:
+        case S::kClosed: break;
+    }
+    return TACKY_MEDIA_SIGNALING_STABLE;
 }
 
-int OpTestStreams(Tcl_Interp* ip, const std::string& handle) {
-    Peer* peer = Find(handle);
-    if (peer == nullptr) return TCL_OK;
-    uint64_t preview = 0, incoming = 0;
-    VideoStreamCounts(peer, &preview, &incoming);
-    Tcl_SetObjResult(ip, Tcl_ObjPrintf("preview %llu incoming %llu",
-                                       (unsigned long long)preview,
-                                       (unsigned long long)incoming));
-    return TCL_OK;
-}
-
-int OpCmd(void*, Tcl_Interp* ip, int objc, Tcl_Obj* const objv[]) {
-    if (objc < 2) {
-        Tcl_WrongNumArgs(ip, 1, objv, "op ?arg ...?");
-        return TCL_ERROR;
-    }
-    std::string op = Tcl_GetString(objv[1]);
-
-    if (op == "Open") return OpOpen(ip, objc, objv);
-    if (op == "Close") { OpClose(); return TCL_OK; }
-    if (op == "Capabilities") {
-        Tcl_SetObjResult(ip, Tcl_NewStringObj(
-            "audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 "
-            "sharedCapture 1 preview 1 autoAnswer 0 sdpSanitize 0 trickleIce 1 dataChannel 1 "
-            "iceRestart 1 audioCalls 1 videoCalls 1", -1));
-        return TCL_OK;
-    }
-    if (op == "Codecs") {
-        // H.264 is off in the prebuilt.
-        Tcl_SetObjResult(ip, Tcl_NewStringObj("audio opus video {vp8 vp9 av1}", -1));
-        return TCL_OK;
-    }
-    if (op == "PayloadTypes") {
-        // libwebrtc's own defaults; what a Muji conference is announced with.
-        // Each session still negotiates its ids on its own.
-        Tcl_SetObjResult(ip, Tcl_NewStringObj(
-            "audio {{id 111 name opus clockrate 48000 channels 2}} "
-            "video {{id 96 name VP8 clockrate 90000} {id 98 name VP9 clockrate 90000} "
-            "{id 35 name AV1 clockrate 90000}}", -1));
-        return TCL_OK;
-    }
-    if (op == "test-drive") return OpTestDrive(ip, objc, objv);
-    if (op == "EnumerateAudioDevices") { AudioEnumerate(objc, objv); return TCL_OK; }
-    if (op == "EnumerateCameras") { VideoEnumerate(objc, objv); return TCL_OK; }
-    if (op == "test-recv-cap") {
-        // Test hook: the receive cap of channels made from now on (default
-        // RecvBudget::kDefaultCap); answers the cap in force.
-        if (objc > 2) {
-            Tcl_WideInt cap = 0;
-            if (Tcl_GetWideIntFromObj(ip, objv[2], &cap) != TCL_OK) return TCL_ERROR;
-            g_recv_cap = cap > 0 ? static_cast<uint64_t>(cap) : RecvBudget::kDefaultCap;
+// The queue's dispatch (common.h): deliver each item, none of a closed pc.
+int Dispatch(void* owner, arq_node* list) {
+    auto* b = static_cast<tacky_media_backend*>(owner);
+    int n = 0;
+    while (list != nullptr) {
+        std::unique_ptr<Item> it(static_cast<Item*>(list));
+        list = list->next;
+        tacky_media_pc* pc = it->pc;
+        if (it->ev.type == TACKY_MEDIA_EV_DATA_LOW) pc->low_queued = false;
+        arq_deliver_begin(&b->q);
+        if (!pc->closed) {
+            if (it->ev.type == TACKY_MEDIA_EV_DATA_MESSAGE) {
+                pc->msgs_received++;
+                pc->bytes_received += static_cast<int64_t>(it->ev.u.data_message.size);
+            }
+            b->cfg.on_event(b->cfg.user, &it->ev);
+            n++;
         }
-        Tcl_SetObjResult(ip, Tcl_NewWideIntObj(static_cast<Tcl_WideInt>(g_recv_cap.load())));
-        return TCL_OK;
+        arq_deliver_end(&b->q);
     }
-    if (op == "test-camera") {
-        int open = 0, opens = 0, users = 0;
-        uint64_t preview = 0;
-        VideoCameraState(&open, &opens, &users, &preview);
-        Tcl_SetObjResult(ip, Tcl_ObjPrintf("open %d opens %d users %d preview %llu", open,
-                                           opens, users, (unsigned long long)preview));
-        return TCL_OK;
-    }
-
-    if (objc < 3) {
-        Tcl_WrongNumArgs(ip, 1, objv, "op handle ?arg ...?");
-        return TCL_ERROR;
-    }
-    std::string handle = Tcl_GetString(objv[2]);
-    // These three read the track from objv[3] unchecked; without it they read
-    // past the arguments (review 2026-10-05 L3).
-    if ((op == "AddTrack" || op == "AttachVideoSender" || op == "AttachVideoReceiver") &&
-        objc < 4) {
-        Tcl_WrongNumArgs(ip, 1, objv, "op handle track ?-option value ...?");
-        return TCL_ERROR;
-    }
-
-    if (op == "test-stats") return OpTestStats(ip, handle);
-    if (op == "test-streams") return OpTestStreams(ip, handle);
-    if (op == "CreatePeer") return OpCreatePeer(ip, objc, objv);
-    if (op == "ClosePeer") { OpClosePeer(handle); return TCL_OK; }
-    if (op == "AddTrack") { OpAddTrack(objc, objv); return TCL_OK; }
-    if (op == "SetLocalDescription") { OpSetLocalDescription(handle); return TCL_OK; }
-    if (op == "SetRemoteDescription") { OpSetRemoteDescription(objc, objv); return TCL_OK; }
-    if (op == "AddRemoteCandidate") { OpAddRemoteCandidate(objc, objv); return TCL_OK; }
-    if (op == "OpenDataChannel") { OpOpenDataChannel(objc, objv); return TCL_OK; }
-    if (op == "SendData") { OpSendData(objc, objv); return TCL_OK; }
-    if (op == "CloseData") { OpCloseData(handle); return TCL_OK; }
-    if (op == "AttachAudio") { AudioAttach(objc, objv); return TCL_OK; }
-    if (op == "SetAudioDevice") { AudioSetDevice(objc, objv); return TCL_OK; }
-    if (op == "SetAudioVolume") { AudioSetVolume(objc, objv); return TCL_OK; }
-    if (op == "AttachVideoSender") { VideoAttachSender(objc, objv); return TCL_OK; }
-    if (op == "AttachVideoReceiver") { VideoAttachReceiver(objc, objv); return TCL_OK; }
-    if (op == "SetVideoEnabled") { VideoSetEnabled(objc, objv); return TCL_OK; }
-    if (op == "SetVideoDevice") { VideoSetDevice(objc, objv); return TCL_OK; }
-    if (op == "OpenPreview") { VideoOpenPreview(objc, objv); return TCL_OK; }
-    if (op == "ClosePreview") { VideoClosePreview(handle); return TCL_OK; }
-
-    Tcl_SetObjResult(ip, Tcl_ObjPrintf("unknown media op: %s", op.c_str()));
-    return TCL_ERROR;
+    return n;
 }
 
-void BackendDeleted(void*) {
-    LogDetach();
-    OpClose();
+bool Empty(const char* s) { return s == nullptr || *s == '\0'; }
+
+// A pc or preview of b that has the name now.
+tacky_media_pc* FindLive(tacky_media_backend* b, const char* id) {
+    for (auto& pc : b->pcs) {
+        if (!pc->closed && pc->id == id) return pc.get();
+    }
+    return nullptr;
+}
+
+// Under g_ops (and, but on the delivering thread, the delivery lock).
+void Teardown(tacky_media_pc* pc) {
+    RegDel(pc->tag);
+    pc->closed = true;
+    if (pc->preview) {
+        VideoClosePreview(pc->tag);
+        return;
+    }
+    E()->live--;
+    pc->peer->pc()->Close();
+    pc->peer.reset();
+    E()->signaling->PostTask([tag = pc->tag] { AudioStatsCb::Forget(tag); });
+}
+
+// Close one pc or preview: what tacky_media_close_peer says, for both.
+void Close(tacky_media_pc* pc) {
+    arq* q = &pc->b->q;
+    bool mine = arq_on_dispatcher(q);
+    if (!mine) arq_deliver_begin(q);
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        if (!pc->closed) Teardown(pc);
+    }
+    if (!mine) arq_deliver_end(q);
+}
+
+// Every op on a pc: g_ops held, a closed pc refused.
+template <typename F>
+int OnPc(tacky_media_pc* pc, F op) {
+    if (pc == nullptr) return TACKY_MEDIA_E_INVALID;
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (pc->closed) return TACKY_MEDIA_E_CLOSED;
+    return op(pc->peer.get());
+}
+
+uint32_t Capabilities() {
+    return TACKY_MEDIA_CAP_AUDIO_DEVICES | TACKY_MEDIA_CAP_AUDIO_VOLUME | TACKY_MEDIA_CAP_CAMERAS |
+           TACKY_MEDIA_CAP_VIDEO_DEVICE | TACKY_MEDIA_CAP_VIDEO_CHANNEL |
+           TACKY_MEDIA_CAP_SHARED_CAPTURE | TACKY_MEDIA_CAP_PREVIEW | TACKY_MEDIA_CAP_TRICKLE_ICE |
+           TACKY_MEDIA_CAP_DATA_CHANNEL | TACKY_MEDIA_CAP_ICE_RESTART |
+           TACKY_MEDIA_CAP_AUDIO_CALLS | TACKY_MEDIA_CAP_VIDEO_CALLS;
+}
+
+struct DeviceIn {
+    tacky_media_device_kind kind;
+    const std::string& id;
+    const std::string& name;
+    bool is_default;
+    int facing;
+};
+
+// One allocation: the array, then its strings.
+int DevicesOut(const std::vector<DeviceIn>& in, tacky_media_device** out, size_t* count) {
+    size_t bytes = in.size() * sizeof(tacky_media_device) + 1;
+    for (const DeviceIn& d : in) bytes += d.id.size() + d.name.size() + 2;
+    auto* devs = static_cast<tacky_media_device*>(malloc(bytes));
+    if (devs == nullptr) return TACKY_MEDIA_E_NOMEM;
+    char* p = reinterpret_cast<char*>(devs + in.size());
+    auto copy = [&p](const std::string& s) {
+        const char* at = static_cast<char*>(memcpy(p, s.c_str(), s.size() + 1));
+        p += s.size() + 1;
+        return at;
+    };
+    for (size_t i = 0; i < in.size(); i++) {
+        devs[i].kind = in[i].kind;
+        devs[i].id = copy(in[i].id);
+        devs[i].name = copy(in[i].name);
+        devs[i].is_default = in[i].is_default ? 1 : 0;
+        devs[i].facing = in[i].facing;
+    }
+    *out = devs;
+    *count = in.size();
+    return TACKY_MEDIA_OK;
 }
 
 }  // namespace
 }  // namespace tackywebrtc
 
-#if defined(_WIN32)
-extern "C" __declspec(dllexport)
-#else
-extern "C" __attribute__((visibility("default")))
-#endif
-int Tackymediawebrtc_Init(Tcl_Interp* ip) {
-    if (Tcl_InitStubs(ip, "9.0", 0) == nullptr) return TCL_ERROR;
-    // Silent until set-log-level asks for more; on Android it would go to logcat.
-    webrtc::LogMessage::LogToDebug(webrtc::LS_NONE);
-    webrtc::LogMessage::SetLogToStderr(false);
-    tackywebrtc::B()->interp = ip;
-    tackywebrtc::B()->tcl_thread = Tcl_GetCurrentThread();
-    Tcl_CreateNamespace(ip, "::tacky::media::webrtc", nullptr, nullptr);
-    Tcl_CreateObjCommand(ip, "::tacky::media::webrtc::Op", tackywebrtc::OpCmd, nullptr,
-                         tackywebrtc::BackendDeleted);
-    Tcl_CreateObjCommand(ip, "::tacky::media::webrtc::set-log-level",
-                         tackywebrtc::LogSetLevelCmd, nullptr, nullptr);
-    if (Tcl_GlobalEval(ip, "::tacky::media register webrtc ::tacky::media::webrtc::Op")
-            != TCL_OK) {
-        return TCL_ERROR;
+using namespace tackywebrtc;
+
+Item::~Item() {
+    if (budget != nullptr) budget->Release(charge);
+}
+
+// The ABI. Validation first, so a refusal does nothing and queues nothing.
+
+extern "C" arq* ar_queue(tacky_media_backend* b) { return &b->q; }
+
+int tacky_media_open(const tacky_media_config* config, tacky_media_backend** out) {
+    int rc = ar_open_check(config, out);
+    if (rc != TACKY_MEDIA_OK) return rc;
+    auto b = std::make_unique<tacky_media_backend>();
+    b->cfg = *config;
+    b->frame_dir = config->frame_dir != nullptr ? config->frame_dir : "";
+    b->cfg.frame_dir = b->frame_dir.c_str();
+    std::lock_guard<std::mutex> guard(g_ops);
+    LogOpen(b.get(), config->on_log, config->log_user, config->log_level);
+    Engine* e = E();
+    if (e->backends.empty() && !StartEngine()) {
+        LogClose(b.get());
+        return TACKY_MEDIA_E_FAILURE;
     }
-    return Tcl_PkgProvide(ip, "tackymedia::webrtc", "0.1");
+    rc = arq_init(&b->q, (config->flags & TACKY_MEDIA_FLAG_EVENT_THREAD) != 0, Dispatch, b.get());
+    if (rc != TACKY_MEDIA_OK) {
+        if (e->backends.empty()) StopEngine();
+        LogClose(b.get());
+        return rc;
+    }
+    // Streams a crashed run left in the frame directory refuse connections:
+    // gone before this backend opens its own.
+    if (!b->frame_dir.empty()) tfs_stream_sweep(b->frame_dir.c_str());
+    e->backends.push_back(b.get());
+    *out = b.release();
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_close(tacky_media_backend* b) {
+    if (b == nullptr) return TACKY_MEDIA_OK;
+    int rc = arq_stop(&b->q);
+    if (rc != TACKY_MEDIA_OK) return rc;
+    arq_deliver_begin(&b->q);
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        for (auto& pc : b->pcs) {
+            if (!pc->closed) Teardown(pc.get());
+        }
+        LogClose(b);
+        Engine* e = E();
+        e->backends.erase(std::find(e->backends.begin(), e->backends.end(), b));
+        if (e->backends.empty()) StopEngine();
+    }
+    arq_deliver_end(&b->q);
+    // Nothing can queue now: every tag is out of the registry.
+    for (arq_node* n = arq_destroy(&b->q); n != nullptr;) {
+        Item* it = static_cast<Item*>(n);
+        n = n->next;
+        delete it;
+    }
+    delete b;
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_set_log_level(tacky_media_backend* b, tacky_media_log_level level) {
+    if (b == nullptr || level < TACKY_MEDIA_LOG_NONE || level > TACKY_MEDIA_LOG_VERBOSE) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    std::lock_guard<std::mutex> guard(g_ops);
+    LogSetLevel(b, level);
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_capabilities(tacky_media_backend* b, uint32_t* flags) {
+    if (b == nullptr || flags == nullptr) return TACKY_MEDIA_E_INVALID;
+    *flags = Capabilities();
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_capability(tacky_media_backend* b, tacky_media_cap flag) {
+    if (b == nullptr || tacky_media_capability_name(flag) == nullptr) return TACKY_MEDIA_E_INVALID;
+    return (Capabilities() & flag) != 0 ? 1 : 0;
+}
+
+// H.264 is off in the prebuilt.
+int tacky_media_codecs(tacky_media_backend* b, tacky_media_media_kind kind,
+                       const char* const** names, size_t* count) {
+    static const char* const audio[] = {"opus"};
+    static const char* const video[] = {"vp8", "vp9", "av1"};
+    if (b == nullptr || names == nullptr || count == nullptr ||
+        (kind != TACKY_MEDIA_AUDIO && kind != TACKY_MEDIA_VIDEO)) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    *names = kind == TACKY_MEDIA_AUDIO ? audio : video;
+    *count = kind == TACKY_MEDIA_AUDIO ? 1 : 3;
+    return TACKY_MEDIA_OK;
+}
+
+// libwebrtc's own defaults; what a Muji conference is announced with. Each
+// session still negotiates its ids on its own.
+int tacky_media_payload_types(tacky_media_backend* b, tacky_media_media_kind kind,
+                              tacky_media_payload_type** out, size_t* count) {
+    static const tacky_media_payload_type audio[] = {{TACKY_MEDIA_AUDIO, 111, "opus", 48000, 2}};
+    static const tacky_media_payload_type video[] = {{TACKY_MEDIA_VIDEO, 96, "VP8", 90000, 0},
+                                                     {TACKY_MEDIA_VIDEO, 98, "VP9", 90000, 0},
+                                                     {TACKY_MEDIA_VIDEO, 35, "AV1", 90000, 0}};
+    if (b == nullptr || out == nullptr || count == nullptr ||
+        (kind != TACKY_MEDIA_AUDIO && kind != TACKY_MEDIA_VIDEO)) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    // The names are static: the one allocation is the array.
+    const tacky_media_payload_type* from = kind == TACKY_MEDIA_AUDIO ? audio : video;
+    size_t n = kind == TACKY_MEDIA_AUDIO ? 1 : 3;
+    *out = static_cast<tacky_media_payload_type*>(malloc(n * sizeof(**out)));
+    if (*out == nullptr) return TACKY_MEDIA_E_NOMEM;
+    memcpy(*out, from, n * sizeof(**out));
+    *count = n;
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_status_get(tacky_media_backend* b, tacky_media_status* out, size_t size) {
+    if (b == nullptr || out == nullptr || size == 0) return TACKY_MEDIA_E_INVALID;
+    tacky_media_status s;
+    memset(&s, 0, sizeof(s));
+    s.abi = TACKY_MEDIA_ABI_VERSION;
+    s.name = "webrtc";
+    s.capabilities = Capabilities();
+    s.event_thread = b->q.thread_on;
+    s.frame_dir = b->frame_dir.c_str();
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        for (auto& pc : b->pcs) s.peers += !pc->closed && !pc->preview;
+    }
+    memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_create_peer(tacky_media_backend* b, const char* id,
+                            const tacky_media_peer_config* config, tacky_media_pc** out) {
+    static const tacky_media_peer_config defaults{};
+    const tacky_media_peer_config* c = config != nullptr ? config : &defaults;
+    if (out != nullptr) *out = nullptr;
+    if (b == nullptr || Empty(id) || (c->ice_server_count != 0 && c->ice_servers == nullptr) ||
+        c->role < TACKY_MEDIA_ROLE_AUTO || c->role > TACKY_MEDIA_ROLE_ANSWERER ||
+        c->ice_server_count > 64) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    for (size_t i = 0; i < c->ice_server_count; i++) {
+        if (c->ice_servers[i] == nullptr) return TACKY_MEDIA_E_INVALID;
+    }
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (FindLive(b, id) != nullptr) return TACKY_MEDIA_E_EXISTS;
+    Engine* e = E();
+    // A failed rebuild leaves no factory: made again, whatever the ADM says.
+    if (e->factory == nullptr ||
+        (e->live == 0 && e->adm != nullptr &&
+         !e->worker->BlockingCall([&] { return e->adm->Initialized(); }))) {
+        e->factory = nullptr;
+        e->adm = nullptr;
+        if (!MakeFactory()) return TACKY_MEDIA_E_FAILURE;
+    }
+    auto pc = std::make_unique<tacky_media_pc>();
+    pc->b = b;
+    pc->id = id;
+    pc->user = c->user;
+    pc->role = c->role;
+    pc->data = c->data != 0;
+    pc->no_video = c->disable_video != 0;
+    // libwebrtc has no bind address (tacky_media_peer_config.bind_address):
+    // it gathers on every interface it uses, and ignores loopback.
+    PeerConnectionInterface::RTCConfiguration cfg;
+    cfg.sdp_semantics = SdpSemantics::kUnifiedPlan;
+    for (size_t i = 0; i < c->ice_server_count; i++) {
+        cfg.servers.push_back(ParseIceServer(c->ice_servers[i]));
+    }
+    // Registered before the pc exists, so nothing it says is lost.
+    RegAdd(pc.get());
+    pc->peer = std::make_unique<Peer>(pc->tag, pc->id);
+    auto result = e->factory->CreatePeerConnectionOrError(cfg, PeerConnectionDependencies(pc->peer.get()));
+    if (!result.ok()) {
+        RTC_LOG(LS_ERROR) << "pc " << id << ": " << result.error().message();
+        RegDel(pc->tag);
+        return TACKY_MEDIA_E_FAILURE;
+    }
+    pc->peer->set_pc(result.MoveValue());
+    e->live++;
+    if (out != nullptr) *out = pc.get();
+    b->pcs.push_back(std::move(pc));
+    return TACKY_MEDIA_OK;
+}
+
+tacky_media_pc* tacky_media_peer(tacky_media_backend* b, const char* id) {
+    if (b == nullptr || id == nullptr) return nullptr;
+    std::lock_guard<std::mutex> guard(g_ops);
+    tacky_media_pc* pc = FindLive(b, id);
+    return pc != nullptr && !pc->preview ? pc : nullptr;
+}
+
+const char* tacky_media_peer_id(const tacky_media_pc* pc) {
+    return pc != nullptr ? pc->id.c_str() : nullptr;
+}
+
+int tacky_media_close_peer(tacky_media_pc* pc) {
+    if (pc == nullptr) return TACKY_MEDIA_E_INVALID;
+    Close(pc);
+    return TACKY_MEDIA_OK;
+}
+
+int tacky_media_add_track(tacky_media_pc* pc, const char* track, tacky_media_media_kind kind,
+                          tacky_media_direction direction) {
+    if (Empty(track) || (kind != TACKY_MEDIA_AUDIO && kind != TACKY_MEDIA_VIDEO) ||
+        tacky_media_direction_name(direction) == nullptr) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        if (peer->local_tracks.count(track) != 0) return TACKY_MEDIA_E_EXISTS;
+        if (kind == TACKY_MEDIA_VIDEO && pc->no_video) return TACKY_MEDIA_E_STATE;
+        std::string err;
+        bool ok = kind == TACKY_MEDIA_VIDEO ? VideoAddTrack(peer, track)
+                                            : AudioAddTrack(peer, track, nullptr, &err);
+        if (!ok && err.empty()) err = "video track could not be created";
+        if (ok) ok = SetDirection(peer, track, direction, &err);
+        if (!ok) EmitError(peer->tag(), "addTrack", err, true);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+static bool ValidType(const char* type, bool remote) {
+    if (Empty(type)) return !remote;
+    return strcmp(type, "offer") == 0 || strcmp(type, "answer") == 0 ||
+           (remote && strcmp(type, "pranswer") == 0);
+}
+
+// libwebrtc's implicit SetLocalDescription: offer or answer by its signaling
+// state, which is what `type` would say; `sdp` is not ours to apply.
+int tacky_media_set_local_description(tacky_media_pc* pc, const char* sdp, const char* type) {
+    (void)sdp;
+    if (!ValidType(type, false)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        // The offer of a data pc whose channel this side opened is on its way
+        // already (tacky_media_open_data_channel); a second would be a second offer.
+        if (pc->offered && !(type != nullptr && strcmp(type, "answer") == 0)) return TACKY_MEDIA_OK;
+        MakeLocalDescription(peer);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_remote_description(tacky_media_pc* pc, const char* sdp, const char* type) {
+    if (sdp == nullptr || !ValidType(type, true)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        SdpType parsed = *SdpTypeFromString(type);
+        SdpParseError err;
+        std::unique_ptr<SessionDescriptionInterface> desc = CreateSessionDescription(parsed, sdp, &err);
+        if (desc == nullptr) {
+            EmitError(peer->tag(), "setRemoteDescription", err.description, true,
+                      TACKY_MEDIA_DEVICE_NONE, SdpTypeToString(parsed));
+            return TACKY_MEDIA_OK;
+        }
+        auto obs = make_ref_counted<RemoteObs>(peer->tag(), parsed);
+        peer->pc()->SetRemoteDescription(std::move(desc), obs);
+        // Before the caller asks for the answer.
+        if (parsed != SdpType::kOffer) return TACKY_MEDIA_OK;
+        if (!obs->done.Wait(TimeDelta::Seconds(5))) {
+            EmitError(peer->tag(), "setRemoteDescription",
+                      "timed out; nothing sent on the offered lines", false);
+            return TACKY_MEDIA_OK;
+        }
+        if (obs->ok) SendOnOfferedLines(peer, pc->no_video);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+// A rejected candidate is not fatal.
+int tacky_media_add_remote_candidate(tacky_media_pc* pc, const char* candidate, const char* mid) {
+    if (Empty(candidate)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        SdpParseError err;
+        std::unique_ptr<IceCandidate> parsed(
+            IceCandidate::Create(mid != nullptr ? mid : "", 0, candidate, &err));
+        if (parsed == nullptr) {
+            EmitError(peer->tag(), "addRemoteCandidate", err.description, false);
+            return TACKY_MEDIA_OK;
+        }
+        peer->pc()->AddIceCandidate(std::move(parsed), [tag = peer->tag()](RTCError e) {
+            if (!e.ok()) EmitError(tag, "addRemoteCandidate", e.message(), false);
+        });
+        return TACKY_MEDIA_OK;
+    });
+}
+
+// Data channel (JINGLE-FT.md §2.5). The initiator opens one before its offer;
+// the responder gets the peer's through OnDataChannel. Label `file`, protocol
+// `xmpp-jingle`, ordered and reliable, which is DataChannelInit's default.
+int tacky_media_open_data_channel(tacky_media_pc* pc, const char* label) {
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->role == TACKY_MEDIA_ROLE_ANSWERER) return TACKY_MEDIA_E_STATE;
+        // One channel; one that closed is replaced (the next transfer's).
+        auto current = peer->Channel();
+        if (current != nullptr && current->state() != DataChannelInterface::kClosed) {
+            return TACKY_MEDIA_OK;
+        }
+        DataChannelInit init;
+        init.ordered = true;
+        init.protocol = "xmpp-jingle";
+        auto result = peer->pc()->CreateDataChannelOrError(Empty(label) ? "file" : label, &init);
+        if (!result.ok()) {
+            EmitError(peer->tag(), "openDataChannel", result.error().message(), true);
+            return TACKY_MEDIA_OK;
+        }
+        peer->SetChannel(result.MoveValue());
+        // libdatachannel offers by itself as a data pc's first channel is
+        // made, and tacky_media.h says so; libwebrtc waits to be asked. A
+        // later channel rides the SCTP association there is.
+        if (pc->data && peer->pc()->local_description() == nullptr &&
+            peer->pc()->signaling_state() == PeerConnectionInterface::kStable) {
+            pc->offered = true;
+            MakeLocalDescription(peer);
+        }
+        return TACKY_MEDIA_OK;
+    });
+}
+
+// One message, binary on the wire. The send is queued to the network thread;
+// a failure comes back as a non-fatal error since the channel itself may
+// still be fine. After the send, the buffer is checked against the low mark:
+// a buffer that has already drained would otherwise never report the drop.
+int tacky_media_send_data(tacky_media_pc* pc, const void* bytes, size_t size) {
+    if ((bytes == nullptr && size != 0) || size > INT32_MAX) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        scoped_refptr<DataChannelInterface> c = peer->Channel();
+        if (c == nullptr) return TACKY_MEDIA_E_STATE;
+        if (c->state() != DataChannelInterface::kOpen) {
+            EmitError(peer->tag(), "sendData", "data channel is not open", false);
+            return TACKY_MEDIA_OK;
+        }
+        static const uint8_t none = 0;
+        auto* data = bytes != nullptr ? static_cast<const uint8_t*>(bytes) : &none;
+        c->SendAsync(DataBuffer(CopyOnWriteBuffer(data, size), true), [tag = peer->tag()](RTCError e) {
+            if (!e.ok()) EmitError(tag, "sendData", e.message(), false);
+        });
+        pc->msgs_sent++;
+        pc->bytes_sent += static_cast<int64_t>(size);
+        peer->data_above = true;
+        if (c->buffered_amount() < DATA_LOW_MARK && peer->data_above.exchange(false)) {
+            EmitDataLow(peer->tag());
+        }
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_buffered_amount(tacky_media_pc* pc, size_t* out) {
+    if (out == nullptr) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        scoped_refptr<DataChannelInterface> c = peer->Channel();
+        if (c == nullptr) return TACKY_MEDIA_E_STATE;
+        *out = static_cast<size_t>(c->buffered_amount());
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_close_data(tacky_media_pc* pc) {
+    return OnPc(pc, [&](Peer* peer) {
+        // The observer stays: the close reaches the caller as dataChannel closed.
+        scoped_refptr<DataChannelInterface> c = peer->Channel();
+        if (c != nullptr) c->Close();
+        return TACKY_MEDIA_OK;
+    });
+}
+
+// The device module is the process's and plays every remote audio track by
+// itself: attaching chooses the devices and levels, and checks the track.
+int tacky_media_attach_audio(tacky_media_pc* pc, const char* track,
+                             const tacky_media_audio_options* options) {
+    static const tacky_media_audio_options defaults = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
+    if (Empty(track)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->audio) return TACKY_MEDIA_OK;
+        if (peer->local_tracks.count(track) == 0 && peer->FindRemoteTrack(track) == nullptr) {
+            EmitError(peer->tag(), "attachAudio", std::string("no such track: ") + track, true);
+            return TACKY_MEDIA_OK;
+        }
+        pc->audio = true;
+        AudioAttach(peer, options != nullptr ? *options : defaults);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_audio_device(tacky_media_pc* pc, tacky_media_device_kind kind, const char* id) {
+    if (kind != TACKY_MEDIA_DEVICE_CAPTURE && kind != TACKY_MEDIA_DEVICE_PLAYBACK) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->audio) AudioSetDevice(peer, kind == TACKY_MEDIA_DEVICE_CAPTURE, id != nullptr ? id : "");
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_audio_volume(tacky_media_pc* pc, tacky_media_device_kind kind, float volume) {
+    if (kind != TACKY_MEDIA_DEVICE_CAPTURE && kind != TACKY_MEDIA_DEVICE_PLAYBACK) {
+        return TACKY_MEDIA_E_INVALID;
+    }
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->audio) AudioSetVolume(peer, kind == TACKY_MEDIA_DEVICE_CAPTURE, volume);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_attach_video_sender(tacky_media_pc* pc, const char* track, const char* device_id) {
+    if (Empty(track)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->no_video) return TACKY_MEDIA_E_STATE;
+        VideoAttachSender(peer, track, device_id != nullptr ? device_id : "", pc->b->frame_dir);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_attach_video_receiver(tacky_media_pc* pc, const char* track) {
+    if (Empty(track)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if (pc->no_video) return TACKY_MEDIA_E_STATE;
+        VideoAttachReceiver(peer, track, pc->b->frame_dir);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_video_enabled(tacky_media_pc* pc, int on) {
+    return OnPc(pc, [&](Peer* peer) {
+        VideoSetEnabled(peer, on != 0);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_video_device(tacky_media_pc* pc, const char* id) {
+    return OnPc(pc, [&](Peer* peer) {
+        VideoSetDevice(peer, id != nullptr ? id : "");
+        return TACKY_MEDIA_OK;
+    });
+}
+
+// The camera on its own, held under the preview's name the way a pc holds it.
+// One that will not open has said so (error op openPreview fatal 1) and
+// holds nothing; its name stays taken until tacky_media_close_preview, so the
+// error reaches the caller under it.
+int tacky_media_open_preview(tacky_media_backend* b, const char* name, const char* device_id,
+                             void* user) {
+    if (b == nullptr || Empty(name)) return TACKY_MEDIA_E_INVALID;
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (FindLive(b, name) != nullptr) return TACKY_MEDIA_E_EXISTS;
+    auto pc = std::make_unique<tacky_media_pc>();
+    pc->b = b;
+    pc->id = name;
+    pc->user = user;
+    pc->preview = true;
+    RegAdd(pc.get());
+    VideoOpenPreview(pc->tag, device_id != nullptr ? device_id : "", b->frame_dir);
+    b->pcs.push_back(std::move(pc));
+    return TACKY_MEDIA_OK;
+}
+
+// Twice is harmless.
+int tacky_media_close_preview(tacky_media_backend* b, const char* name) {
+    if (b == nullptr || Empty(name)) return TACKY_MEDIA_E_INVALID;
+    tacky_media_pc* pc;
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        pc = FindLive(b, name);
+    }
+    if (pc != nullptr && pc->preview) Close(pc);
+    return TACKY_MEDIA_OK;
+}
+
+// Neither enumeration holds g_ops while it runs: PulseAudio's round trips and
+// the V4L2 scan took seconds on some systems.
+int tacky_media_enumerate_audio_devices(tacky_media_backend* b, tacky_media_device** out,
+                                        size_t* count) {
+    if (b == nullptr || out == nullptr || count == nullptr) return TACKY_MEDIA_E_INVALID;
+    *out = nullptr;
+    *count = 0;
+    webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm;
+    {
+        std::lock_guard<std::mutex> guard(g_ops);
+        adm = E()->adm;
+    }
+    std::vector<AudioDevice> capture = AudioDevices(adm, true);
+    std::vector<AudioDevice> playback = AudioDevices(adm, false);
+    std::vector<DeviceIn> in;
+    for (const AudioDevice& d : capture) in.push_back({TACKY_MEDIA_DEVICE_CAPTURE, d.id, d.name, d.is_default, 0});
+    for (const AudioDevice& d : playback) in.push_back({TACKY_MEDIA_DEVICE_PLAYBACK, d.id, d.name, d.is_default, 0});
+    return DevicesOut(in, out, count);
+}
+
+int tacky_media_enumerate_cameras(tacky_media_backend* b, tacky_media_device** out, size_t* count) {
+    if (b == nullptr || out == nullptr || count == nullptr) return TACKY_MEDIA_E_INVALID;
+    *out = nullptr;
+    *count = 0;
+    std::vector<CameraInfo> cams = VideoEnumerate();
+    std::vector<DeviceIn> in;
+    for (const CameraInfo& c : cams) in.push_back({TACKY_MEDIA_DEVICE_CAMERA, c.id, c.name, false, c.facing});
+    return DevicesOut(in, out, count);
+}
+
+int tacky_media_pc_stats(tacky_media_pc* pc, tacky_media_stats* out, size_t size) {
+    if (out == nullptr || size == 0) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        tacky_media_stats s;
+        memset(&s, 0, sizeof(s));
+        webrtc::PeerConnectionInterface* conn = peer->pc();
+        s.connection_state = static_cast<tacky_media_connection_state>(conn->peer_connection_state());
+        s.gathering_state = static_cast<tacky_media_gathering_state>(conn->ice_gathering_state());
+        s.signaling_state = SignalingOf(conn->signaling_state());
+        s.rtp_packets_sent = s.rtp_bytes_sent = s.rtp_packets_received = s.rtp_bytes_received = -1;
+        auto cb = webrtc::make_ref_counted<StatsCb>();
+        conn->GetStats(cb.get());
+        // On time or not at all: a late callback writes what would be read.
+        if (cb->done.Wait(webrtc::TimeDelta::Seconds(5))) {
+            snprintf(s.local_candidate, sizeof(s.local_candidate), "%s", cb->local.c_str());
+            snprintf(s.remote_candidate, sizeof(s.remote_candidate), "%s", cb->remote.c_str());
+            snprintf(s.local_address, sizeof(s.local_address), "%s", cb->local_address.c_str());
+            snprintf(s.remote_address, sizeof(s.remote_address), "%s", cb->remote_address.c_str());
+            s.rtp_packets_sent = static_cast<int64_t>(cb->sent);
+            s.rtp_bytes_sent = static_cast<int64_t>(cb->bytes_sent);
+            s.rtp_packets_received = static_cast<int64_t>(cb->received);
+            s.rtp_bytes_received = static_cast<int64_t>(cb->bytes_received);
+        }
+        s.tracks = peer->local_tracks.size() + peer->RemoteTracks().size();
+        // The module's sides run for every call at once; a pc that attached
+        // its audio has them.
+        s.audio_capture = pc->audio && AudioRunning(true);
+        s.audio_playback = pc->audio && AudioRunning(false);
+        bool sending = false, receiving = false;
+        VideoState(peer, &sending, &receiving);
+        s.video_sender = sending;
+        s.video_receiver = receiving;
+        if (auto c = peer->Channel()) {
+            s.data_open = c->state() == webrtc::DataChannelInterface::kOpen;
+            s.buffered_amount = static_cast<size_t>(c->buffered_amount());
+        }
+        s.data_messages_sent = pc->msgs_sent;
+        s.data_bytes_sent = pc->bytes_sent;
+        s.data_messages_received = pc->msgs_received;
+        s.data_bytes_received = pc->bytes_received;
+        memcpy(out, &s, size < sizeof(s) ? size : sizeof(s));
+        return TACKY_MEDIA_OK;
+    });
+}
+
+// Test hooks (test_hooks.h)
+
+int tacky_media_test_drive(tacky_media_pc* pc, const tacky_media_event* ev) {
+    if (pc == nullptr || ev == nullptr) return TACKY_MEDIA_E_INVALID;
+    auto it = std::make_unique<Item>(ev->type);
+    auto& u = it->ev.u;
+    u = ev->u;
+    auto keep = [&it](const char*& s) {
+        if (s != nullptr) s = it->Keep(s);
+    };
+    switch (ev->type) {
+        case TACKY_MEDIA_EV_LOCAL_DESCRIPTION:
+            keep(u.local_description.sdp);
+            keep(u.local_description.sdp_type);
+            break;
+        case TACKY_MEDIA_EV_ICE_CANDIDATE:
+            keep(u.ice_candidate.candidate);
+            keep(u.ice_candidate.mid);
+            break;
+        case TACKY_MEDIA_EV_GATHERING_STATE:
+        case TACKY_MEDIA_EV_CONNECTION_STATE:
+        case TACKY_MEDIA_EV_DATA_LOW:
+            break;
+        case TACKY_MEDIA_EV_TRACK:
+            keep(u.track.track);
+            keep(u.track.mid);
+            break;
+        case TACKY_MEDIA_EV_VIDEO_CHANNEL:
+            keep(u.video_channel.track);
+            keep(u.video_channel.mid);
+            keep(u.video_channel.channel.name);
+            keep(u.video_channel.channel.id);
+            break;
+        case TACKY_MEDIA_EV_DEVICE_FALLBACK:
+            keep(u.device_fallback.id);
+            keep(u.device_fallback.reason);
+            break;
+        case TACKY_MEDIA_EV_ERROR:
+            keep(u.error.op);
+            keep(u.error.reason);
+            keep(u.error.sdp_type);
+            break;
+        case TACKY_MEDIA_EV_DATA_CHANNEL:
+            keep(u.data_channel.label);
+            break;
+        case TACKY_MEDIA_EV_DATA_MESSAGE:
+            u.data_message.bytes = reinterpret_cast<const uint8_t*>(it->Keep(
+                std::string(reinterpret_cast<const char*>(ev->u.data_message.bytes),
+                            ev->u.data_message.bytes != nullptr ? ev->u.data_message.size : 0)));
+            break;
+        case TACKY_MEDIA_EV_DEVICE_LOST:
+            keep(u.device_lost.id);
+            keep(u.device_lost.reason);
+            break;
+        default:
+            return TACKY_MEDIA_E_INVALID;
+    }
+    std::lock_guard<std::mutex> guard(g_ops);
+    if (pc->closed) return TACKY_MEDIA_E_CLOSED;
+    Emit(pc->tag, std::move(it));
+    return TACKY_MEDIA_OK;
+}
+
+int64_t tacky_media_test_recv_cap(int64_t cap) {
+    if (cap >= 0) g_recv_cap = cap > 0 ? static_cast<uint64_t>(cap) : RecvBudget::kDefaultCap;
+    return static_cast<int64_t>(g_recv_cap.load());
+}
+
+void tacky_media_test_camera(tacky_media_test_camera_state* out) {
+    std::lock_guard<std::mutex> guard(g_ops);
+    VideoCameraState(&out->open, &out->opens, &out->users, &out->preview_frames);
+}
+
+int tacky_media_test_streams(tacky_media_pc* pc, uint64_t* preview, uint64_t* incoming) {
+    if (preview == nullptr || incoming == nullptr) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        VideoStreamCounts(peer, preview, incoming);
+        return TACKY_MEDIA_OK;
+    });
 }

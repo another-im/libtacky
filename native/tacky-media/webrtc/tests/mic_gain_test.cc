@@ -2,8 +2,8 @@
 // operating system's microphone level, a new positive level does once.
 //
 // Plain C++17, no libwebrtc, run as a ctest like fanout_test. The sequences are
-// the ones calls.tcl sends to setAudioVolume/attachAudio -kind capture: the
-// preference while the call may send, 0.0 while it is muted or held. A failed
+// the ones a host's call module sends as the capture volume: the preference
+// while the call may send, 0.0 while it is muted or held. A failed
 // check names itself and the program exits 1.
 #include "mic_gain.h"
 

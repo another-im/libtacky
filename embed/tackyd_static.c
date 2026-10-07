@@ -39,9 +39,7 @@ extern int Tackycore_Init(Tcl_Interp *);
 extern int Tackyomemo_Init(Tcl_Interp *);
 extern int Tclcrypto_Init(Tcl_Interp *);
 #ifndef TACKY_WITHOUT_AV
-extern int Anotherrtc_Init(Tcl_Interp *);
-extern int Anotherrtcaudio_Init(Tcl_Interp *);
-extern int Anotherrtcvideo_Init(Tcl_Interp *);
+extern int Tackymedia_Init(Tcl_Interp *);
 #endif
 
 __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
@@ -52,14 +50,10 @@ __attribute__((constructor)) static void TackydRegisterStaticPackages(void) {
     /* push.tcl requires tclcrypto at load, so a daemon without it does not
      * boot at all; the archive was already linked in (EXT_STATIC_LIBS). */
     Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
-    /* The another-rtc extensions, for an embedder that links their static
-     * archives; libtacky's own builds define TACKY_WITHOUT_AV since
-     * 2026-10-05 (the Makefile says why), and then `package require
-     * another_rtc::audio`, which taco's audio.tcl and video.tcl
-     * make at boot, resolves to the loud stub in lib/stubs. */
+    /* The media binding, on a webrtc build (EXT_STATIC_LIBS has it); every
+     * other build defines TACKY_WITHOUT_AV (the Makefile says why), and then
+     * the native backends say they are not in the build. */
 #ifndef TACKY_WITHOUT_AV
-    Tcl_StaticLibrary(NULL, "Anotherrtc", Anotherrtc_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Anotherrtcaudio", Anotherrtcaudio_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Anotherrtcvideo", Anotherrtcvideo_Init, NULL);
+    Tcl_StaticLibrary(NULL, "Tackymedia", Tackymedia_Init, NULL);
 #endif
 }

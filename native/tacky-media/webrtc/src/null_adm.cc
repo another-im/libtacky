@@ -1,0 +1,155 @@
+// The audio device module TACKY_MEDIA_WEBRTC_DUMMY_AUDIO puts in place of the
+// platform's: no device, but a clock. libwebrtc's own kDummyAudio never
+// calls its AudioTransport and says it neither records nor plays, so a call
+// over it moves no audio at all; this one, like rtc-ma's null backend, hands
+// libwebrtc 10 ms of silence and takes 10 ms of playout every 10 ms while
+// started, so the RTP flows and Recording()/Playing() are the truth. One
+// device each way, "null". The prebuilt has TestAudioDeviceModule's header
+// but not its code, hence this.
+#include "backend.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+#include "api/make_ref_counted.h"
+
+namespace tackywebrtc {
+namespace {
+using namespace webrtc;
+
+class NullAdm : public AudioDeviceModule {
+ public:
+    ~NullAdm() override { Terminate(); }
+
+    int32_t RegisterAudioCallback(AudioTransport* transport) override {
+        std::lock_guard<std::mutex> guard(mu_);
+        transport_ = transport;
+        return 0;
+    }
+
+    int32_t Init() override {
+        if (!clock_.joinable()) {
+            stop_ = false;
+            clock_ = std::thread([this] { Run(); });
+        }
+        return 0;
+    }
+    int32_t Terminate() override {
+        recording_ = playing_ = false;
+        if (clock_.joinable()) {
+            stop_ = true;
+            clock_.join();
+        }
+        return 0;
+    }
+    bool Initialized() const override { return clock_.joinable(); }
+
+    int32_t StartPlayout() override { playing_ = true; return 0; }
+    int32_t StopPlayout() override { playing_ = false; return 0; }
+    bool Playing() const override { return playing_; }
+    int32_t StartRecording() override { recording_ = true; return 0; }
+    int32_t StopRecording() override { recording_ = false; return 0; }
+    bool Recording() const override { return recording_; }
+
+    int16_t PlayoutDevices() override { return 1; }
+    int16_t RecordingDevices() override { return 1; }
+    int32_t PlayoutDeviceName(uint16_t, char name[kAdmMaxDeviceNameSize],
+                              char guid[kAdmMaxGuidSize]) override { return Name(name, guid); }
+    int32_t RecordingDeviceName(uint16_t, char name[kAdmMaxDeviceNameSize],
+                                char guid[kAdmMaxGuidSize]) override { return Name(name, guid); }
+
+    // What libwebrtc asks along the way, answered as a device that has
+    // nothing to set.
+    int32_t ActiveAudioLayer(AudioLayer* layer) const override { *layer = kDummyAudio; return 0; }
+    int32_t SetPlayoutDevice(uint16_t) override { return 0; }
+    int32_t SetPlayoutDevice(WindowsDeviceType) override { return 0; }
+    int32_t SetRecordingDevice(uint16_t) override { return 0; }
+    int32_t SetRecordingDevice(WindowsDeviceType) override { return 0; }
+    int32_t PlayoutIsAvailable(bool* available) override { *available = true; return 0; }
+    int32_t InitPlayout() override { return 0; }
+    bool PlayoutIsInitialized() const override { return true; }
+    int32_t RecordingIsAvailable(bool* available) override { *available = true; return 0; }
+    int32_t InitRecording() override { return 0; }
+    bool RecordingIsInitialized() const override { return true; }
+    int32_t InitSpeaker() override { return 0; }
+    bool SpeakerIsInitialized() const override { return true; }
+    int32_t InitMicrophone() override { return 0; }
+    bool MicrophoneIsInitialized() const override { return true; }
+    int32_t SpeakerVolumeIsAvailable(bool* available) override { *available = false; return 0; }
+    int32_t SetSpeakerVolume(uint32_t) override { return -1; }
+    int32_t SpeakerVolume(uint32_t*) const override { return -1; }
+    int32_t MaxSpeakerVolume(uint32_t*) const override { return -1; }
+    int32_t MinSpeakerVolume(uint32_t*) const override { return -1; }
+    int32_t MicrophoneVolumeIsAvailable(bool* available) override { *available = false; return 0; }
+    int32_t SetMicrophoneVolume(uint32_t) override { return -1; }
+    int32_t MicrophoneVolume(uint32_t*) const override { return -1; }
+    int32_t MaxMicrophoneVolume(uint32_t*) const override { return -1; }
+    int32_t MinMicrophoneVolume(uint32_t*) const override { return -1; }
+    int32_t SpeakerMuteIsAvailable(bool* available) override { *available = false; return 0; }
+    int32_t SetSpeakerMute(bool) override { return -1; }
+    int32_t SpeakerMute(bool*) const override { return -1; }
+    int32_t MicrophoneMuteIsAvailable(bool* available) override { *available = false; return 0; }
+    int32_t SetMicrophoneMute(bool) override { return -1; }
+    int32_t MicrophoneMute(bool*) const override { return -1; }
+    int32_t StereoPlayoutIsAvailable(bool* available) const override { *available = false; return 0; }
+    int32_t SetStereoPlayout(bool enable) override { return enable ? -1 : 0; }
+    int32_t StereoPlayout(bool* enabled) const override { *enabled = false; return 0; }
+    int32_t StereoRecordingIsAvailable(bool* available) const override { *available = false; return 0; }
+    int32_t SetStereoRecording(bool enable) override { return enable ? -1 : 0; }
+    int32_t StereoRecording(bool* enabled) const override { *enabled = false; return 0; }
+    int32_t PlayoutDelay(uint16_t* ms) const override { *ms = 0; return 0; }
+    bool BuiltInAECIsAvailable() const override { return false; }
+    bool BuiltInAGCIsAvailable() const override { return false; }
+    bool BuiltInNSIsAvailable() const override { return false; }
+    int32_t EnableBuiltInAEC(bool) override { return -1; }
+    int32_t EnableBuiltInAGC(bool) override { return -1; }
+    int32_t EnableBuiltInNS(bool) override { return -1; }
+
+ private:
+    static constexpr uint32_t kRate = 48000;
+    static constexpr size_t kFrame = kRate / 100;  // 10 ms, mono, 16 bit
+
+    static int32_t Name(char* name, char* guid) {
+        strcpy(name, "null");
+        strcpy(guid, "null");
+        return 0;
+    }
+
+    // On a fixed schedule rather than sleeping 10 ms after each frame, so the
+    // clock does not drift by the time the callbacks take.
+    void Run() {
+        int16_t silence[kFrame] = {};
+        int16_t played[kFrame];
+        auto next = std::chrono::steady_clock::now();
+        while (!stop_) {
+            next += std::chrono::milliseconds(10);
+            std::this_thread::sleep_until(next);
+            std::lock_guard<std::mutex> guard(mu_);
+            if (transport_ == nullptr) continue;
+            if (recording_) {
+                uint32_t level = 0;
+                transport_->RecordedDataIsAvailable(silence, kFrame, 2, 1, kRate, 0, 0, 0, false,
+                                                    level);
+            }
+            if (playing_) {
+                size_t got = 0;
+                int64_t elapsed = 0, ntp = 0;
+                transport_->NeedMorePlayData(kFrame, 2, 1, kRate, played, got, &elapsed, &ntp);
+            }
+        }
+    }
+
+    std::mutex mu_;  // transport_ against the clock thread
+    AudioTransport* transport_ = nullptr;
+    std::atomic<bool> recording_{false}, playing_{false}, stop_{false};
+    std::thread clock_;
+};
+
+}  // namespace
+
+scoped_refptr<AudioDeviceModule> CreateNullAdm() { return make_ref_counted<NullAdm>(); }
+
+}  // namespace tackywebrtc

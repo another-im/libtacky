@@ -7,8 +7,8 @@
 # (`-tls-ca $::env(SPOOF_SSL_CERT)`), without which no connection completes
 # against the launcher's self-signed server. The calls run on the build's
 # in-process backend (`realMedia`, helpers.tcl): webrtc on its fake camera
-# and dummy audio device on a default build, another-rtc with its audio devices
-# stubbed out below on a MEDIA_BACKEND=another-rtc one; nothing here depends on
+# and dummy audio device on a default build, datachannel with its audio devices
+# stubbed out below on a MEDIA_BACKEND=datachannel one; nothing here depends on
 # which.
 package require tcltest
 namespace import ::tcltest::*
@@ -35,8 +35,7 @@ namespace eval ::test::calls_int {
     variable RomeoWarnings    {}
     variable JulietWarnings   {}
 
-    variable _rtcmaHandleSeq 0
-    variable _rtcmaMuted     0
+    variable _audioMuted 0
 
     proc reset {} {
         variable IncomingSid    ""
@@ -49,50 +48,31 @@ namespace eval ::test::calls_int {
         variable JulietWarnings   {}
     }
 
-    # another-rtc: stub the audio-device commands out with unique integer handles
-    # so no real device is opened. another_rtc::rtc::* stays
-    # real: DTLS/ICE must run. A no-op on webrtc, which has no such commands
-    # and runs on its dummy audio device instead (server_tacky).
-    proc muteRtcma {} {
-        variable _rtcmaMuted
-        if {$_rtcmaMuted} return
-        foreach cmd {::another_rtc::audio::player::new ::another_rtc::audio::capturer::new} {
-            if {[info commands $cmd] ne ""} {
-                rename $cmd ${cmd}__real
-            }
-            proc $cmd args {
-                return [incr ::test::calls_int::_rtcmaHandleSeq]
-            }
+    # datachannel: the binding's audio calls become no-ops, so libtackymedia
+    # opens no device; the pc, DTLS and ICE stay real. Not on webrtc, which
+    # runs on its dummy audio device instead (server_tacky).
+    proc muteAudio {} {
+        variable _audioMuted
+        if {$_audioMuted || [server_media_backend] ne "datachannel"} return
+        foreach cmd {attach-audio set-audio-device set-audio-volume} {
+            set cmd ::tacky::media::rtc::$cmd
+            if {[info commands $cmd] eq ""} continue
+            rename $cmd ${cmd}__real
+            proc $cmd args { return }
         }
-        foreach cmd {
-            ::another_rtc::audio::player::start    ::another_rtc::audio::player::attach
-            ::another_rtc::audio::player::detach   ::another_rtc::audio::player::destroy
-            ::another_rtc::audio::capturer::start  ::another_rtc::audio::capturer::attach
-            ::another_rtc::audio::capturer::detach ::another_rtc::audio::capturer::destroy
-        } {
-            if {[info commands $cmd] ne ""} {
-                rename $cmd ${cmd}__real
-            }
-            proc $cmd args { return 0 }
-        }
-        set _rtcmaMuted 1
+        set _audioMuted 1
     }
 
-    proc unmuteRtcma {} {
-        variable _rtcmaMuted
-        if {!$_rtcmaMuted} return
-        foreach cmd {
-            ::another_rtc::audio::player::new      ::another_rtc::audio::player::start
-            ::another_rtc::audio::player::attach   ::another_rtc::audio::player::detach
-            ::another_rtc::audio::player::destroy
-            ::another_rtc::audio::capturer::new    ::another_rtc::audio::capturer::start
-            ::another_rtc::audio::capturer::attach ::another_rtc::audio::capturer::detach
-            ::another_rtc::audio::capturer::destroy
-        } {
-            catch {rename $cmd ""}
-            catch {rename ${cmd}__real $cmd}
+    proc unmuteAudio {} {
+        variable _audioMuted
+        if {!$_audioMuted} return
+        foreach cmd {attach-audio set-audio-device set-audio-volume} {
+            set cmd ::tacky::media::rtc::$cmd
+            if {[info commands ${cmd}__real] eq ""} continue
+            rename $cmd ""
+            rename ${cmd}__real $cmd
         }
-        set _rtcmaMuted 0
+        set _audioMuted 0
     }
 
     proc onIncoming {argsL} {
@@ -144,7 +124,7 @@ namespace eval ::test::calls_int {
         variable JULIET
 
         reset
-        muteRtcma
+        muteAudio
 
         server_tacky
 
@@ -183,7 +163,7 @@ namespace eval ::test::calls_int {
     proc cleanup {} {
         catch {tacky unlisten calls_int}
         catch {tacky destroy}
-        unmuteRtcma
+        unmuteAudio
     }
 
     set common {

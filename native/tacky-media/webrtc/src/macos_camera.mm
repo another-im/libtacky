@@ -392,8 +392,8 @@ void MacCamera::Close() {
         // returns, so that call would be into freed memory (review
         // 2026-10-05 H1). The queue is serial: an empty block on it runs
         // only once every callback queued before it has returned, so after
-        // this nothing can touch the sink again. Close runs on the Tcl
-        // thread, never on this queue, so the wait cannot deadlock.
+        // this nothing can touch the sink again. Close runs in an op (or
+        // tacky_media_close), never on this queue, so the wait cannot deadlock.
         if (queue != nil) dispatch_sync(queue, ^{});
     }
     device_id_.clear();

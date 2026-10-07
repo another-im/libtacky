@@ -1,114 +1,64 @@
-# Stand-in for the rtc / rtc-ma extensions: install swaps the real commands
-# for recorders, so the media half of taco_calls can be driven without a peer
-# connection or an audio device. Handles come from separate ranges (pc 101..,
-# track 201.., rtcma 301..) so a mixed-up id shows up in a failing result.
+# Stand-in for tackymedia::rtc, the native media binding (ext/tackymedia):
+# install swaps its commands for recorders, so the datachannel backend's
+# adapter (lib/tackymedia/media_native.tcl) -- and through it taco_calls and
+# taco_jinglefile -- can be driven without a peer connection or a device.
+#
+# What the suites see is the binding's conversation:
+#
+#   mockrtc::calls add-remote-candidate  -> {pc -candidate c -mid m} per call
+#   mockrtc::fire $pc localDescription sdp $sdp sdpType offer
+#                                        -> the event, as the binding delivers it
+#   mockrtc::fail attach-audio "why" ?pattern?
+#                                        -> that call refuses, as the binding does
+#
+# Each recorded call is the command's name and its arguments without the
+# backend handle. What the implementation does with them (the fallback to a
+# default device, the teardown order, the data channel's pacing) is
+# libtackymedia's, proven by its own suite (tacky-media's test_tacky_media)
+# and over the real binding by ext/tackymedia/tests; a suite here proves
+# what taco does with the calls it makes and the events it is given.
 package provide tacky::mockrtc 0.1
-# The adapter the mock sits under, and through it the native packages (real,
-# or lib/stubs' stand-ins) whose commands install replaces: loaded first, so
-# none of them is sourced later over the mock. taco requires the adapter only
-# when another-rtc is asked for, so nothing else loads it in time.
-package require tackymedia::another_rtc
+# The adapter the mock sits under, loaded first so nothing sources it later
+# over the mock. taco requires it only when datachannel is asked for.
+package require tackymedia::native
 
 namespace eval mockrtc {
     variable Log {}
-    variable Cb
     variable Fail {}
-    variable Seq
-    variable TrackMid
+    variable Command ""       ;# the event callback `open` was given
     variable Installed 0
-    # What get-buffered-amount answers for every channel: a full buffer
-    # unless a suite says otherwise (mockrtc::buffered).
+    variable WasHave {0 0}
+    # What buffered-amount answers: a full buffer unless a suite says
+    # otherwise (mockrtc::buffered).
     variable Buffered 1048576
 
     variable COMMANDS {
-        ::another_rtc::rtc::pc::new
-        ::another_rtc::rtc::pc::add-track
-        ::another_rtc::rtc::pc::set-local-description
-        ::another_rtc::rtc::pc::set-remote-description
-        ::another_rtc::rtc::pc::add-remote-candidate
-        ::another_rtc::rtc::pc::close
-        ::another_rtc::rtc::pc::delete
-        ::another_rtc::rtc::pc::on-local-description
-        ::another_rtc::rtc::pc::on-local-candidate
-        ::another_rtc::rtc::pc::on-gathering-state-change
-        ::another_rtc::rtc::pc::on-state-change
-        ::another_rtc::rtc::pc::on-track
-        ::another_rtc::rtc::pc::on-data-channel
-        ::another_rtc::rtc::pc::create-data-channel
-        ::another_rtc::rtc::common::on-open
-        ::another_rtc::rtc::common::on-closed
-        ::another_rtc::rtc::common::on-error
-        ::another_rtc::rtc::common::on-message
-        ::another_rtc::rtc::common::on-buffered-amount-low
-        ::another_rtc::rtc::common::set-buffered-amount-low-threshold
-        ::another_rtc::rtc::common::send-message
-        ::another_rtc::rtc::common::get-buffered-amount
-        ::another_rtc::rtc::common::close
-        ::another_rtc::rtc::common::is-open
-        ::another_rtc::rtc::dc::delete
-        ::another_rtc::rtc::dc::get-label
-        ::another_rtc::rtc::track::get-mid
-        ::another_rtc::rtc::track::get-description
-        ::another_rtc::rtc::track::request-keyframe
-        ::another_rtc::rtc::track::delete
-        ::another_rtc::audio::enumerate-devices
-        ::another_rtc::video::enumerate-cameras
-        ::another_rtc::audio::capturer::new
-        ::another_rtc::audio::capturer::attach
-        ::another_rtc::audio::capturer::start
-        ::another_rtc::audio::capturer::set-volume
-        ::another_rtc::audio::capturer::reopen
-        ::another_rtc::audio::capturer::destroy
-        ::another_rtc::audio::player::new
-        ::another_rtc::audio::player::attach
-        ::another_rtc::audio::player::start
-        ::another_rtc::audio::player::set-volume
-        ::another_rtc::audio::player::reopen
-        ::another_rtc::audio::player::destroy
-        ::another_rtc::video::sender::new
-        ::another_rtc::video::sender::attach
-        ::another_rtc::video::sender::start
-        ::another_rtc::video::sender::reopen
-        ::another_rtc::video::sender::set-enabled
-        ::another_rtc::video::sender::set-bitrate
-        ::another_rtc::video::sender::request-keyframe
-        ::another_rtc::video::sender::preview-stream
-        ::another_rtc::video::sender::detach
-        ::another_rtc::video::sender::destroy
-        ::another_rtc::video::receiver::new
-        ::another_rtc::video::receiver::attach
-        ::another_rtc::video::receiver::start
-        ::another_rtc::video::receiver::stream
-        ::another_rtc::video::receiver::detach
-        ::another_rtc::video::receiver::destroy
-        ::another_rtc::video::stream::sweep
+        open close status capabilities codecs payload-types
+        enumerate-audio-devices enumerate-cameras log-level
+        create-peer close-peer add-track set-local-description
+        set-remote-description add-remote-candidate open-data-channel
+        send-data buffered-amount close-data attach-audio set-audio-device
+        set-audio-volume attach-video-sender attach-video-receiver
+        set-video-enabled set-video-device open-preview close-preview stats
     }
 }
 
 proc mockrtc::install {} {
     variable COMMANDS
     variable Installed
-    variable WasStub
+    variable WasHave
     if {$Installed} { reset; return }
-    foreach cmd $COMMANDS {
+    namespace eval ::tacky::media::rtc {}
+    foreach name $COMMANDS {
+        set cmd ::tacky::media::rtc::$name
         if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
-        # Over the lib/stubs stand-ins (a webrtc build has no another-rtc
-        # extensions) some of these namespaces do not exist yet.
-        namespace eval [namespace qualifiers $cmd] {}
-        proc $cmd args [format {return [mockrtc::Dispatch %s {*}$args]} \
-            [list $cmd]]
+        proc $cmd args [format {return [mockrtc::Dispatch %s {*}$args]} [list $name]]
     }
-    # A mock stands in for the real extension, so the rtc media backend's
-    # capabilities must count it as present (lib/stubs marks a stub with
-    # `stub 1`; media_rtc.tcl reads it).
-    array unset WasStub
-    foreach ns {rtc audio video} {
-        set ns another_rtc::$ns
-        if {[info exists ::${ns}::stub]} {
-            set WasStub($ns) [set ::${ns}::stub]
-            set ::${ns}::stub 0
-        }
-    }
+    # The adapter counts the binding, with libtackymedia linked in, as in
+    # the build while the mock stands in for it, as it would the real one.
+    set WasHave [list $::tacky::media::native::Binding $::tacky::media::native::Have]
+    set ::tacky::media::native::Binding 1
+    set ::tacky::media::native::Have 1
     set Installed 1
     reset
 }
@@ -116,92 +66,25 @@ proc mockrtc::install {} {
 proc mockrtc::uninstall {} {
     variable COMMANDS
     variable Installed
-    variable WasStub
+    variable WasHave
     if {!$Installed} return
-    foreach cmd $COMMANDS {
+    foreach name $COMMANDS {
+        set cmd ::tacky::media::rtc::$name
         catch {rename $cmd ""}
         catch {rename ${cmd}__real $cmd}
     }
-    foreach ns [array names WasStub] {
-        set ::${ns}::stub $WasStub($ns)
-    }
-    array unset WasStub
+    lassign $WasHave ::tacky::media::native::Binding ::tacky::media::native::Have
     set Installed 0
     reset
 }
 
 proc mockrtc::reset {} {
     variable Log
-    variable Cb
     variable Fail
-    variable Seq
-    variable TrackMid
-    variable TrackDesc
     variable Buffered
     set Log {}
     set Fail {}
     set Buffered 1048576
-    array unset Cb
-    array unset TrackMid
-    array unset TrackDesc
-    array set Seq {pc 100 track 200 handle 300 vhandle 400 dc 500}
-}
-
-# The bytes handed to send-message on one data channel, in order; the
-# suites read a sender's output back from here.
-proc mockrtc::sent {dc} {
-    variable Log
-    set out {}
-    foreach entry $Log {
-        if {[lindex $entry 0] eq "::another_rtc::rtc::common::send-message"
-                && [lindex $entry 1] eq $dc} {
-            lappend out [lindex $entry 2]
-        }
-    }
-    return $out
-}
-
-# A data channel the "peer" opened on $pc, delivered through on-data-channel
-# as libdatachannel would; returns its id so the test can fire its events.
-proc mockrtc::peerChannel {pc} {
-    variable Seq
-    variable Cb
-    set dc [incr Seq(dc)]
-    if {![info exists Cb($pc,data-channel)]} {
-        error "mockrtc: pc $pc has no data-channel callback"
-    }
-    uplevel #0 [list {*}$Cb($pc,data-channel) $pc $dc]
-    return $dc
-}
-
-# Fire a data channel's callback (open, closed, message BYTES,
-# buffered-amount-low), as registered through ::another_rtc::rtc::common::on-<event>.
-proc mockrtc::fireDc {dc event args} {
-    variable Cb
-    if {![info exists Cb($dc,$event)]} {
-        error "mockrtc: dc $dc has no $event callback"
-    }
-    uplevel #0 [list {*}$Cb($dc,$event) $dc {*}$args]
-}
-
-# A track id with an arbitrary mid + description, independent of our own
-# add-track (which always assigns "audio"/"video" literals) - simulates a
-# real peer's own numbered mid scheme.
-proc mockrtc::remoteTrack {mid desc} {
-    variable Seq
-    variable TrackMid
-    variable TrackDesc
-    set id [incr Seq(track)]
-    set TrackMid($id) $mid
-    set TrackDesc($id) $desc
-    return $id
-}
-
-# Set what get-buffered-amount answers from now on (reset puts back a full
-# buffer).
-proc mockrtc::buffered {bytes} {
-    variable Buffered
-    set Buffered $bytes
 }
 
 proc mockrtc::log {} {
@@ -209,108 +92,96 @@ proc mockrtc::log {} {
     return $Log
 }
 
-# Calls to one command, as recorded. Handy when the full log is noise.
-proc mockrtc::calls {cmd} {
+# The calls to one command, each its arguments as recorded.
+proc mockrtc::calls {name} {
     variable Log
     set out {}
     foreach entry $Log {
-        if {[lindex $entry 0] eq $cmd} { lappend out [lrange $entry 1 end] }
+        if {[lindex $entry 0] eq $name} { lappend out [lrange $entry 1 end] }
     }
     return $out
 }
 
-# Index of the first call to $cmd, or -1. Used to assert teardown ordering.
-proc mockrtc::first {cmd} {
+# Index of the first call to $name in the log, or -1.
+proc mockrtc::first {name} {
     variable Log
-    return [lsearch -index 0 -exact $Log $cmd]
+    return [lsearch -index 0 -exact $Log $name]
 }
 
-proc mockrtc::fail {cmd msg {pattern *}} {
-    variable Fail
-    lappend Fail [list $cmd $pattern $msg]
-}
-
-proc mockrtc::fire {pc event args} {
-    variable Cb
-    if {![info exists Cb($pc,$event)]} {
-        error "mockrtc: pc $pc has no $event callback"
+# The bytes handed to send-data on one pc, in order.
+proc mockrtc::sent {pc} {
+    set out {}
+    foreach call [calls send-data] {
+        if {[lindex $call 0] eq $pc} { lappend out [lindex $call 1] }
     }
-    uplevel #0 [list {*}$Cb($pc,$event) $pc {*}$args]
+    return $out
 }
 
-proc mockrtc::Dispatch {cmd args} {
-    variable Log
-    variable Cb
+# Calls to $name whose arguments match $pattern refuse with $msg.
+proc mockrtc::fail {name msg {pattern *}} {
     variable Fail
-    variable Seq
-    variable TrackMid
+    lappend Fail [list $name $pattern $msg]
+}
 
-    lappend Log [linsert $args 0 $cmd]
+proc mockrtc::buffered {bytes} {
+    variable Buffered
+    set Buffered $bytes
+}
 
+# One event of pc $pc, delivered to the adapter's callback as the binding's
+# file handler would: `fire $pc connectionState state connected`.
+proc mockrtc::fire {pc type args} {
+    variable Command
+    if {$Command eq ""} { error "mockrtc: the backend is not open" }
+    uplevel #0 [list {*}$Command $pc $type {*}$args]
+}
+
+proc mockrtc::Dispatch {name args} {
+    variable Log
+    variable Fail
+    variable Command
+    variable Buffered
+    # The backend handle is the mock's own; open and log-level take none.
+    if {$name ni {open log-level}} { set args [lrange $args 1 end] }
+    lappend Log [linsert $args 0 $name]
     foreach rule $Fail {
-        lassign $rule failCmd pattern msg
-        if {$cmd eq $failCmd && [string match $pattern $args]} {
-            error $msg
+        lassign $rule failName pattern msg
+        if {$name eq $failName && [string match $pattern $args]} {
+            return -code error -errorcode {ATCL tackymedia::rtc -8 FAILURE} $msg
         }
     }
-
-    # on-<event> $pc $command registers (or with "" clears) a callback;
-    # the ::another_rtc::rtc::common ones are a data channel's, keyed by its id the
-    # same way (ids come from separate ranges, so they never meet).
-    if {[regexp {^::another_rtc::rtc::(?:pc|common)::on-(.*)$} $cmd -> event]} {
-        lassign $args pc command
-        if {$command eq ""} {
-            unset -nocomplain Cb($pc,$event)
-        } else {
-            set Cb($pc,$event) $command
+    # The answers are libtackymedia's, so the adapter and taco see the
+    # backend they would.
+    switch -- $name {
+        open {
+            set Command [dict get $args -command]
+            return mockrtc1
         }
-        return
-    }
-
-    switch -- $cmd {
-        ::another_rtc::rtc::pc::new         { return [incr Seq(pc)] }
-        ::another_rtc::rtc::pc::create-data-channel { return [incr Seq(dc)] }
-        ::another_rtc::rtc::common::is-open { return 0 }
-        ::another_rtc::rtc::common::get-buffered-amount { variable Buffered; return $Buffered }
-        ::another_rtc::rtc::dc::get-label   { return file }
-        ::another_rtc::rtc::pc::add-track   {
-            set id [incr Seq(track)]
-            set desc [lindex $args 1]
-            set TrackMid($id) [expr {[string match "video *" $desc] ? "video" : "audio"}]
-            return $id
+        close { set Command "" }
+        capabilities {
+            return {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1
+                videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1
+                sharedCapture 0 dataChannel 1 audioCalls 1 videoCalls 1
+                iceRestart 0 preview 0 dataBackpressure 1}
         }
-        ::another_rtc::audio::capturer::new -
-        ::another_rtc::audio::player::new   { return [incr Seq(handle)] }
-        ::another_rtc::audio::enumerate-devices {
-            # The shapes the real extensions answer with, so the media
-            # backend's enumeration can be checked without a device on the
-            # machine. (Inside the arm: a comment between switch patterns is
-            # itself read as a pattern.)
+        codecs { return {audio opus video vp8} }
+        payload-types {
+            return {audio {{id 111 name opus clockrate 48000 channels 2}}
+                video {{id 96 name VP8 clockrate 90000}}}
+        }
+        status { return {abi 1.1 name datachannel peers 0 frameDir {}} }
+        enumerate-audio-devices {
             return [dict create \
                 capture  [list [dict create name "Mock mic" id mic1 default 1]] \
                 playback [list [dict create name "Mock out" id out1 default 1]]]
         }
-        ::another_rtc::video::enumerate-cameras {
+        enumerate-cameras {
             return [list [dict create name "Mock cam" id cam1 facing 0]]
         }
-        ::another_rtc::rtc::track::get-mid  {
-            set id [lindex $args 0]
-            return [expr {[info exists TrackMid($id)] ? $TrackMid($id) : ""}]
-        }
-        ::another_rtc::rtc::track::get-description {
-            # Real shape: an m= line first ("m=" is not optional).
-            set id [lindex $args 0]
-            variable TrackDesc
-            if {[info exists TrackDesc($id)]} { return $TrackDesc($id) }
-            set m [expr {[info exists TrackMid($id)] ? $TrackMid($id) : "audio"}]
-            return "m=$m 9 UDP/TLS/RTP/SAVPF 96"
-        }
-        ::another_rtc::video::sender::new -
-        ::another_rtc::video::receiver::new { return [incr Seq(vhandle)] }
-        ::another_rtc::video::sender::preview-stream -
-        ::another_rtc::video::receiver::stream {
-            set h [lindex $args 0]
-            return [dict create name "/tmp/tv-mock$h.sock"]
+        buffered-amount { return $Buffered }
+        open-preview {
+            return -code error -errorcode {ATCL tackymedia::rtc -3 UNSUPPORTED} \
+                "open-preview: not supported by this backend"
         }
     }
     return

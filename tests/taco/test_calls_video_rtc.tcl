@@ -2,13 +2,15 @@
 # juliet and romeo -- each on a mock conn, with this file playing both of
 # their servers by carrying every stanza from one conn to the other. Nothing
 # below the calls module is mocked: XEP-0353 and Jingle go through calls.tcl
-# and jinglesdp.tcl on both ends, the media is the real `another-rtc` backend, so
-# libdatachannel negotiates ICE and DTLS-SRTP over the loopback, rtc-ma puts
-# Opus on the audio track and rtc-mv puts VP8 from a synthetic camera
-# (RTCMV_CAMERA=test) on the video track, and the frames the far side
-# decodes are served on the frame stream (a Unix socket under the cache
-# dir's frames/) that its <VideoTrack> names. This is the call README.md
-# 5.3 said was still to be placed.
+# and jinglesdp.tcl on both ends, the media is the build's real native
+# backend -- datachannel, where libdatachannel negotiates ICE and DTLS-SRTP
+# over the loopback, rtc-ma puts Opus on the audio track and rtc-mv puts VP8
+# from a synthetic camera (RTCMV_CAMERA=test) on the video track; or
+# webrtc, libwebrtc doing all of that on its dummy audio module and its
+# synthetic camera -- and the frames the far side decodes are served on the
+# frame stream (a Unix socket under the cache dir's frames/) that its
+# <VideoTrack> names. This is the call README.md 5.3 said was still to be
+# placed.
 #
 # What is asserted about the frames is that each named stream is listening
 # while the call is up and gone when it ends. Reading them back needs a Tcl
@@ -16,18 +18,25 @@
 # of b150110 went with the rings); the frame count and geometry checks come
 # back with it.
 #
-# Skipped, not failed, under the `anotherRtc` constraint (tests/taco/helpers.tcl)
-# on a build without the another-rtc extensions: a MEDIA_BACKEND=webrtc build.
+# Skipped, not failed, under the `nativeMedia` constraint (tests/taco/helpers.tcl)
+# on a build with no native backend.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::another_rtc
+package require tackymedia::native
 package require tacky::omemoharness
 
 # rtc-mv's synthetic camera. Read by rtcmv when a sender opens the default
-# device, which is what calls.tcl asks for when no camera is preferred.
+# device, which is what calls.tcl asks for when no camera is preferred
+# (helpers.tcl gives webrtc its own).
 set ::env(RTCMV_CAMERA) test
+# The engine whose log a failing run reports: the video engine's own.
+set ::vc_logsrc [expr {[tacky_native_backend] eq "webrtc" ? "webrtc" : "rtcmv"}]
+# The streams a video call names, both sides in this one process: four, or
+# three where one camera feeds every sender in the process and one preview
+# stream serves both sides (sharedCapture: webrtc declares it).
+set ::vc_distinct [expr {[tacky_native_backend] eq "webrtc" ? 3 : 4}]
 
 
 namespace eval ::test::vc {
@@ -49,14 +58,14 @@ set vc_env [tacky_env -mock conn -capture-emit 1 -taco-client {
     omemo_fake_server ::vc_pep
     set ::vc_log {}
     set ::vc_mvlog {}
-    ::another_rtc::video::set-log-level info {apply {{rc level msg} { lappend ::vc_mvlog "$level $msg" }}}
+    ::tacky::media::native::set-log-level $::vc_logsrc info {apply {{rc level msg} { lappend ::vc_mvlog "$level $msg" }}}
     # Both accounts finish coming up -- each fetches, then publishes, its
     # OMEMO device list and bundles -- before a call announces a device the
     # other side will look for. A peer whose list is not published yet has,
     # correctly, no keys to seal a fingerprint for.
     vc_settle
     set ::vc_log {}
-} -extra-cleanup {::another_rtc::video::set-log-level warning; c2 destroy; ::vc_pep destroy}]
+} -extra-cleanup {::tacky::media::native::set-log-level $::vc_logsrc none; c2 destroy; ::vc_pep destroy}]
 
 # -- The two servers -----------------------------------------------------
 
@@ -202,7 +211,7 @@ proc vc_diag {} {
     set stanzas {}
     foreach l $::vc_log { lappend stanzas [join $l /] }
     lappend out "relayed: $stanzas"
-    lappend out "rtcmv: [lrange $::vc_mvlog end-39 end]"
+    lappend out "$::vc_logsrc: [lrange $::vc_mvlog end-39 end]"
     return $out
 }
 
@@ -230,7 +239,7 @@ proc vc_streams {names} {
 # -- Tests -----------------------------------------------------------------
 
 test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see the other's camera} \
-    -constraints anotherRtc {*}$vc_env -body {
+    -constraints nativeMedia {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
         set r {}
@@ -250,8 +259,8 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
         set jp [vc_event $J <VideoPreview>]
         lappend r [list track-mid [vc_key $jt -mid] [vc_key $jt -direction] \
             [vc_key $jp -direction]]
-        # Four streams, four names: each side's camera preview and each
-        # side's view of the other.
+        # Four streams: each side's camera preview and each side's view of
+        # the other ($::vc_distinct names, below).
         set streams [list [vc_key $jt -name] [vc_key $rt -name] \
             [vc_key $jp -name] [vc_get $R <VideoPreview> -name]]
         lappend r [list distinct-streams [llength [lsort -unique $streams]]]
@@ -288,7 +297,7 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
     } -result [list \
         {incoming-video 1} \
         {track-mid video incoming preview} \
-        {distinct-streams 4} \
+        [list distinct-streams $::vc_distinct] \
         {encryption omemo undecided omemo undecided} \
         {serving socket socket socket socket} \
         {in-frame-dir 1 1 1 1} \
@@ -297,7 +306,7 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
         {failed 0 0}]
 
 test video-rtc-audio-call-has-no-video {the same rig without -video connects and never names a stream} \
-    -constraints anotherRtc {*}$vc_env -body {
+    -constraints nativeMedia {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
         set r {}
