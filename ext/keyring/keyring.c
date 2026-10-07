@@ -88,60 +88,101 @@ fail(Tcl_Interp *interp, int rc)
     return atcl_error(interp, PKG, rc, code_name(rc), tacky_keyring_last_error());
 }
 
-/* Text in: the value as UTF-8 proper (Tcl's own encoding writes NUL as
- * C0 80, and the crate parses genuine UTF-8). */
+/* Zero n bytes at p through a volatile pointer, so the stores are not
+ * dropped as dead before the free that follows, then free them. */
 static void
-text_in(Tcl_Obj *obj, Tcl_DString *ds)
+wipe_free(char *p, size_t n)
 {
-    Tcl_Size len;
-    const char *s = Tcl_GetStringFromObj(obj, &len);
-    Tcl_Encoding utf8 = Tcl_GetEncoding(NULL, "utf-8");
-    Tcl_DStringInit(ds);
-    Tcl_UtfToExternalDString(utf8, s, len, ds);
-    Tcl_FreeEncoding(utf8);
+    volatile char *v = (volatile char *) p;
+    while (n-- > 0) *v++ = 0;
+    Tcl_Free(p);
 }
 
-/* Text out, freeing the buffer the crate handed over. */
-static Tcl_Obj *
-text_out(char *p)
+typedef int (Converter)(Tcl_Interp *, Tcl_Encoding, const char *, Tcl_Size, int,
+                        Tcl_EncodingState *, char *, Tcl_Size, int *, int *, int *);
+
+/* SRC (LEN bytes) through CONVERT -- Tcl_UtfToExternal or Tcl_ExternalToUtf,
+ * UTF-8 to UTF-8 under Tcl 8's profile, as the Tcl_DString calls this
+ * replaced convert -- into one buffer of its own, NUL-terminated; *CAP is
+ * its size for wipe_free and *WROTE the converted length. NULL when the
+ * conversion fails, which UTF-8 to UTF-8 under that profile does not.
+ *
+ * One buffer sized from LEN (twice it and some, more than UTF-8 either way
+ * ever needs) rather than a Tcl_DString, which grows as the conversion runs
+ * and leaves each smaller buffer it outgrew -- a prefix of the document, and
+ * so of the passphrase and the DEK in it -- to Tcl's allocator unwiped
+ * (review of the C bindings, 2026-10-07, ext/keyring). A conversion that
+ * still does not fit is done again into a buffer twice the size, the first
+ * wiped and freed. */
+static char *
+convert_utf8(Converter *convert, const char *src, Tcl_Size len, size_t *cap, Tcl_Size *wrote)
 {
-    Tcl_DString ds;
-    Tcl_Obj *o;
     Tcl_Encoding utf8 = Tcl_GetEncoding(NULL, "utf-8");
-    Tcl_DStringInit(&ds);
-    Tcl_ExternalToUtfDString(utf8, p, -1, &ds);
+    size_t n = 2 * (size_t) len + 16;
+    char *buf = NULL;
+    int rc, out = 0;
+    for (;;) {
+        buf = Tcl_Alloc(n);
+        rc = convert(NULL, utf8, src, len,
+                     TCL_ENCODING_START | TCL_ENCODING_END | TCL_ENCODING_PROFILE_TCL8,
+                     NULL, buf, (Tcl_Size) n, NULL, &out, NULL);
+        if (rc != TCL_CONVERT_NOSPACE) break;
+        wipe_free(buf, n);
+        n *= 2;
+    }
     Tcl_FreeEncoding(utf8);
-    tacky_keyring_free(p);
-    o = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
-    atcl_dstring_wipe_free(&ds);
-    return o;
+    if (rc != TCL_OK) {
+        wipe_free(buf, n);
+        return NULL;
+    }
+    *cap = n;
+    *wrote = out;
+    return buf;
 }
 
 /* tacky::keyring::native::call METHOD JSON -> JSON */
 static int
 CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    Tcl_DString method, json;
-    char *out = NULL;
+    char *method, *json, *out = NULL, *text;
+    const char *s;
+    size_t methodCap, jsonCap, textCap;
+    Tcl_Size len, wrote;
     int rc;
     (void) cd;
 
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "method json");
-    /* JSON is text: UTF-8 in, UTF-8 out. Binary payloads inside are base64
-     * by contract (LOCALSTORE.md §3). */
-    text_in(objv[1], &method);
-    text_in(objv[2], &json);
-    rc = tacky_keyring_call(Tcl_DStringValue(&method), Tcl_DStringValue(&json), &out);
+    /* JSON is text: UTF-8 proper in (Tcl's own encoding writes NUL as C0 80,
+     * and the crate parses genuine UTF-8), UTF-8 out. Binary payloads inside
+     * are base64 by contract (LOCALSTORE.md §3). */
+    s = Tcl_GetStringFromObj(objv[1], &len);
+    method = convert_utf8(Tcl_UtfToExternal, s, len, &methodCap, &wrote);
+    s = Tcl_GetStringFromObj(objv[2], &len);
+    json = convert_utf8(Tcl_UtfToExternal, s, len, &jsonCap, &wrote);
+    if (method == NULL || json == NULL) {
+        if (method != NULL) wipe_free(method, methodCap);
+        if (json != NULL) wipe_free(json, jsonCap);
+        return atcl_error(interp, PKG, TACKY_KEYRING_E_ARG, "ARG", "the method or the document is not text");
+    }
+    rc = tacky_keyring_call(method, json, &out);
     /* The document carries secrets, DEKs and seal keys as base64 (review
-     * 2026-09-29, c L8); the method name does not. */
-    Tcl_DStringFree(&method);
-    atcl_dstring_wipe_free(&json);
+     * 2026-09-29, c L8); the method name does not, and is wiped all the
+     * same, being freed by the same call. */
+    wipe_free(method, methodCap);
+    wipe_free(json, jsonCap);
     if (rc != TACKY_KEYRING_OK) return fail(interp, rc);
     if (out == NULL) {
         return atcl_error(interp, PKG, TACKY_KEYRING_E_PANIC, "PANIC",
                           "tacky_keyring_call returned OK and no document");
     }
-    Tcl_SetObjResult(interp, text_out(out));
+    /* Text out, the crate's buffer freed (and zeroed) by the crate. */
+    text = convert_utf8(Tcl_ExternalToUtf, out, (Tcl_Size) strlen(out), &textCap, &wrote);
+    tacky_keyring_free(out);
+    if (text == NULL) {
+        return atcl_error(interp, PKG, TACKY_KEYRING_E_PANIC, "PANIC", "the document is not text");
+    }
+    Tcl_SetObjResult(interp, Tcl_NewStringObj(text, wrote));
+    wipe_free(text, textCap);
     return TCL_OK;
 }
 

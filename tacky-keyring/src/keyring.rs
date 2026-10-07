@@ -218,9 +218,28 @@ impl Dek {
         Self(k)
     }
 
-    /// A key from bytes already held.
+    /// A key from bytes already held. The array is moved in by value, so
+    /// the caller's copy is the caller's to wipe; [`Dek::from_zeroizing`]
+    /// takes one that wipes itself.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(Zeroizing::new(bytes))
+    }
+
+    /// A key from bytes already held in a wiping wrapper, kept in it: no
+    /// unwiped copy is made on the way in.
+    pub fn from_zeroizing(bytes: Zeroizing<[u8; 32]>) -> Self {
+        Self(bytes)
+    }
+
+    /// A key from a slice of exactly 32 bytes, copied straight into the
+    /// wrapper, or `None` for another length.
+    fn from_slice(bytes: &[u8]) -> Option<Self> {
+        let mut k = Zeroizing::new([0u8; 32]);
+        if bytes.len() != k.len() {
+            return None;
+        }
+        k.copy_from_slice(bytes);
+        Some(Self(k))
     }
 
     /// The raw key bytes.
@@ -593,11 +612,10 @@ impl Keyring {
             return Err(KeyringError::Format(format!("{} slot has a malformed nonce", secret.slot())));
         }
         let plain = open_sealed(&kek, secret.slot().as_bytes(), &slot.nonce, &slot.wrapped)?;
-        let bytes: [u8; 32] = plain
-            .as_slice()
-            .try_into()
-            .map_err(|_| KeyringError::Format(format!("{} slot wraps a key of the wrong size", secret.slot())))?;
-        Ok(Dek::from_bytes(bytes))
+        // Straight from the AEAD's wiping buffer into the DEK's: no bare
+        // array on the stack between them (review of tacky-keyring, S3).
+        Dek::from_slice(&plain)
+            .ok_or_else(|| KeyringError::Format(format!("{} slot wraps a key of the wrong size", secret.slot())))
     }
 
     /// [`Keyring::unwrap`], and then, in a keyring from before the key check

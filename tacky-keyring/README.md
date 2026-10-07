@@ -46,11 +46,14 @@ change**: a file written before the split unlocks after it.
 ## Primitives
 
 ```rust
-pub fn argon2id(secret: &[u8], salt: &[u8], m_kib: u32, t: u32, p: u32) -> Result<[u8; 32]>
+pub fn argon2id(secret: &[u8], salt: &[u8], m_kib: u32, t: u32, p: u32) -> Result<Zeroizing<[u8; 32]>>
 pub fn seal(key: &[u8; 32], nonce: &[u8; 24], aad: &[u8], plain: &[u8]) -> Vec<u8>
-pub fn open(key: &[u8; 32], nonce: &[u8; 24], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>>
+pub fn open(key: &[u8; 32], nonce: &[u8; 24], aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>>
 pub fn random(n: usize) -> Vec<u8>
 ```
+
+A derived key and an opened plaintext come back in `zeroize::Zeroizing`
+(re-exported as `tacky_keyring::zeroize`), wiped when dropped.
 
 ## Feature
 

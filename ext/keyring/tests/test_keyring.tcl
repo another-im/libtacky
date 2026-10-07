@@ -70,6 +70,22 @@ check "a wrong passphrase is WRONG_SECRET" {[errname {tacky::keyring::unwrap $ke
 check "a slot that is not there is ARG, not WRONG_SECRET" {[errname {tacky::keyring::unwrap $keys {kind pin secret 1234}}] eq "ARG"}
 check "the dek is not derived from the passphrase: a second keyring differs" {[tacky::keyring::new [file join $dir other.keys] $pass] ne $dek}
 
+puts "-- the document crosses in one buffer each way"
+# The binding converts the document into a buffer sized once from it (and the
+# answer back the same way), not a Tcl_DString that grows and leaves each
+# smaller copy of the passphrase behind (review of the C bindings,
+# 2026-10-07). A document far past any first guess, with text that is not
+# ASCII and a NUL (C0 80 inside Tcl, one byte to the crate), still crosses
+# whole both ways.
+set long [dict create kind passphrase secret "[string repeat "é\u0000ж" 2000] end"]
+set longKeys [file join $dir long.keys]
+set longDek [tacky::keyring::new $longKeys $long]
+check "a passphrase of 10,004 characters with a NUL in it wraps and unwraps" {[tacky::keyring::unwrap $longKeys $long] eq $longDek}
+check "and one character fewer does not" {[errname {tacky::keyring::unwrap $longKeys [dict create kind passphrase secret [string range [dict get $long secret] 1 end]]}] eq "WRONG_SECRET"}
+set big [string repeat "\u2603" 30000]
+set sealed [tacky::keyring::seal [string repeat k 32] [string repeat n 24] "" [encoding convertto utf-8 $big]]
+check "an answer of 120 KiB comes back whole" {[encoding convertfrom utf-8 [tacky::keyring::open [string repeat k 32] [string repeat n 24] "" $sealed]] eq $big}
+
 puts "-- pin, device, pin_device"
 set pin [dict create kind pin secret 1234]
 tacky::keyring::set_slot $keys $pin $dek
