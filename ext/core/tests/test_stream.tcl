@@ -145,8 +145,10 @@ set cmds {binding close connect destroy info new now open send stats}
 check "ten commands in ::tacky::core::stream" {[lsort [lmap c [info commands ::tacky::core::stream::*] {namespace tail $c}]] eq $cmds}
 check "::tacky::core::stream is an ensemble over them" {[namespace ensemble exists ::tacky::core::stream] && [lsort [namespace eval ::tacky::core::stream {namespace export}]] eq $cmds}
 check "package version" {[package present tacky::core] eq "0.1"}
-# The Rust session's frame commands went with it on 2026-10-07.
-check "and no frame commands beside the stream's: ::tacky::core holds only stream (an ensemble), json, keyring, tls and xml" {[lsort [lmap n [namespace children ::tacky::core] {namespace tail $n}]] eq {json keyring stream tls xml} && [info commands ::tacky::core::*] eq "::tacky::core::stream"}
+# The Rust session's frame commands went with it on 2026-10-07; tls moved
+# under net the same day.
+check "and no frame commands beside the stream's: ::tacky::core holds only stream (an ensemble), json, keyring, net and xml" {[lsort [lmap n [namespace children ::tacky::core] {namespace tail $n}]] eq {json keyring net stream xml} && [info commands ::tacky::core::*] eq "::tacky::core::stream"}
+check "net holds the socket and tls namespaces and no command of its own" {[lsort [lmap n [namespace children ::tacky::core::net] {namespace tail $n}]] eq {socket tls} && [info commands ::tacky::core::net::*] eq ""}
 
 puts "-- now"
 set t0 [tacky::core::stream now]

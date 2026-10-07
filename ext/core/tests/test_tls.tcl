@@ -1,5 +1,5 @@
 # Test of tacky::core's TLS commands under tclsh 9: TLS as a stacked channel
-# (tacky::core::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
+# (tacky::core::net::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
 # tacky-core's sans-io rustls object. Plain asserts like the sibling suites.
 #
 # The TLS peer is tacky-core's tls-test-server (examples/tls_test_server.rs,
@@ -67,23 +67,23 @@ check "the test server wrote its certificate" {[file size $pem] > 0}
 
 puts "-- package and command surface"
 check "package version" {[package present tacky::core] eq "0.1"}
-check "four commands in ::tacky::core::tls" {[lsort [info commands ::tacky::core::tls::*]] eq [lsort {::tacky::core::tls::import ::tacky::core::tls::socket ::tacky::core::tls::handshake ::tacky::core::tls::status}]}
-check "import with no arguments is wrong # args" {[string match {wrong # args*} [errmsg {tacky::core::tls::import}]]}
-check "import with a dangling option is wrong # args" {[string match {wrong # args*} [errmsg {tacky::core::tls::import stdin -servername}]]}
-check "import needs -servername" {[errname {tacky::core::tls::import stdin -cafile x}] eq "ARG"}
-check "import refuses an unknown option" {[errname {tacky::core::tls::import stdin -bogus x}] eq "ARG"}
-check "import of no channel is Tcl's error" {[string match {can not find channel*} [errmsg {tacky::core::tls::import nosuch -servername localhost}]]}
+check "four commands in ::tacky::core::net::tls" {[lsort [info commands ::tacky::core::net::tls::*]] eq [lsort {::tacky::core::net::tls::import ::tacky::core::net::tls::socket ::tacky::core::net::tls::handshake ::tacky::core::net::tls::status}]}
+check "import with no arguments is wrong # args" {[string match {wrong # args*} [errmsg {tacky::core::net::tls::import}]]}
+check "import with a dangling option is wrong # args" {[string match {wrong # args*} [errmsg {tacky::core::net::tls::import stdin -servername}]]}
+check "import needs -servername" {[errname {tacky::core::net::tls::import stdin -cafile x}] eq "ARG"}
+check "import refuses an unknown option" {[errname {tacky::core::net::tls::import stdin -bogus x}] eq "ARG"}
+check "import of no channel is Tcl's error" {[string match {can not find channel*} [errmsg {tacky::core::net::tls::import nosuch -servername localhost}]]}
 set ro [open $pem r]
-check "import refuses a channel that is not read-write" {[errname {tacky::core::tls::import $ro -servername localhost}] eq "ARG"}
+check "import refuses a channel that is not read-write" {[errname {tacky::core::net::tls::import $ro -servername localhost}] eq "ARG"}
 close $ro
-check "socket wants a host and a port" {[string match {wrong # args*} [errmsg {tacky::core::tls::socket localhost}]]}
-check "socket is a client: -server is refused" {[errname {tacky::core::tls::socket -server cmd localhost 0}] eq "ARG"}
-check "handshake and status want a channel" {[string match {wrong # args*} [errmsg {tacky::core::tls::handshake}]] && [string match {wrong # args*} [errmsg {tacky::core::tls::status a b}]]}
-check "status of a plain channel is BAD_CHANNEL" {[errname {tacky::core::tls::status stdout}] eq "BAD_CHANNEL"}
-check "handshake of a plain channel is BAD_CHANNEL" {[errname {tacky::core::tls::handshake stdout}] eq "BAD_CHANNEL"}
-check "a server name that is not a name is ARG" {[errname {tacky::core::tls::socket -servername "not a name!" localhost $port}] eq "ARG"}
-check "a missing -cafile is ARG and named" {[errname {tacky::core::tls::socket -cafile /nonexistent.pem localhost $port}] eq "ARG" && [string match {*ca_file*} [errmsg {tacky::core::tls::socket -cafile /nonexistent.pem localhost $port}]]}
-check "a refused connection is the socket's own error" {[errname {tacky::core::tls::socket localhost 1}] eq "TCL" && [string match {*refused*} [errmsg {tacky::core::tls::socket localhost 1}]]}
+check "socket wants a host and a port" {[string match {wrong # args*} [errmsg {tacky::core::net::tls::socket localhost}]]}
+check "socket is a client: -server is refused" {[errname {tacky::core::net::tls::socket -server cmd localhost 0}] eq "ARG"}
+check "handshake and status want a channel" {[string match {wrong # args*} [errmsg {tacky::core::net::tls::handshake}]] && [string match {wrong # args*} [errmsg {tacky::core::net::tls::status a b}]]}
+check "status of a plain channel is BAD_CHANNEL" {[errname {tacky::core::net::tls::status stdout}] eq "BAD_CHANNEL"}
+check "handshake of a plain channel is BAD_CHANNEL" {[errname {tacky::core::net::tls::handshake stdout}] eq "BAD_CHANNEL"}
+check "a server name that is not a name is ARG" {[errname {tacky::core::net::tls::socket -servername "not a name!" localhost $port}] eq "ARG"}
+check "a missing -cafile is ARG and named" {[errname {tacky::core::net::tls::socket -cafile /nonexistent.pem localhost $port}] eq "ARG" && [string match {*ca_file*} [errmsg {tacky::core::net::tls::socket -cafile /nonexistent.pem localhost $port}]]}
+check "a refused connection is the socket's own error" {[errname {tacky::core::net::tls::socket localhost 1}] eq "TCL" && [string match {*refused*} [errmsg {tacky::core::net::tls::socket localhost 1}]]}
 
 # One request over a blocking channel, the answer read to its end.
 proc get_blocking {chan path} {
@@ -94,29 +94,29 @@ proc get_blocking {chan path} {
 }
 
 puts "-- blocking"
-set s [tacky::core::tls::socket -cafile $pem localhost $port]
+set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
 check "socket answers a channel" {$s in [file channels]}
-set st [tacky::core::tls::status $s]
+set st [tacky::core::net::tls::status $s]
 check "before any I/O the handshake is pending" {[dict get $st handshake] eq "pending" && [dict get $st server_name] eq "localhost" && [dict get $st alpn] eq ""}
-check "handshake runs it to the end" {[tacky::core::tls::handshake $s] == 1}
-set st [tacky::core::tls::status $s]
+check "handshake runs it to the end" {[tacky::core::net::tls::handshake $s] == 1}
+set st [tacky::core::net::tls::status $s]
 check "status after it: done, TLS 1.3, http/1.1" {[dict get $st handshake] eq "done" && [dict get $st protocol] eq "TLSv1_3" && [dict get $st alpn] eq "http/1.1" && [dict get $st cipher] ne "" && [dict get $st error] eq ""}
-check "a second handshake is 1 at once" {[tacky::core::tls::handshake $s] == 1}
+check "a second handshake is 1 at once" {[tacky::core::net::tls::handshake $s] == 1}
 check "driver options are the socket's (-peername)" {[lindex [fconfigure $s -peername] 0] eq "127.0.0.1"}
 check "and -error is empty" {[fconfigure $s -error] eq ""}
 set r [get_blocking $s /hello]
 check "a request and its answer" {[string match "HTTP/1.1 200 OK*" $r] && [string match "*\r\n\r\nhello over tls" $r]}
 check "the end after close_notify is a clean eof" {[eof $s]}
-check "status says the peer closed" {[dict get [tacky::core::tls::status $s] peer_closed]}
+check "status says the peer closed" {[dict get [tacky::core::net::tls::status $s] peer_closed]}
 close $s
 
-set s [tacky::core::tls::socket -cafile $pem localhost $port]
+set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
 set r [get_blocking $s /bytes/300000]
 regexp {\r\n\r\n(.*)$} $r -> body
 check "the first write drives the handshake; 300000 bytes arrive whole" {[string length $body] == 300000 && [string range $body 0 27] eq "abcdefghijklmnopqrstuvwxyzab"}
 close $s
 
-set s [tacky::core::tls::socket -cafile $pem localhost $port]
+set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
 set big [string repeat "0123456789" 50000]
 fconfigure $s -translation binary
 puts -nonewline $s "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nContent-Length: [string length $big]\r\n\r\n$big"
@@ -126,34 +126,34 @@ regexp {\r\n\r\n(.*)$} $r -> body
 check "a 500000-byte upload is echoed" {$body eq $big && [string match "*X-Method: POST*" $r]}
 close $s
 
-set s [tacky::core::tls::socket -cafile $pem -servername localhost 127.0.0.1 $port]
-check "-servername names the peer when the host is an address" {[tacky::core::tls::handshake $s] == 1 && [dict get [tacky::core::tls::status $s] server_name] eq "localhost"}
+set s [tacky::core::net::tls::socket -cafile $pem -servername localhost 127.0.0.1 $port]
+check "-servername names the peer when the host is an address" {[tacky::core::net::tls::handshake $s] == 1 && [dict get [tacky::core::net::tls::status $s] server_name] eq "localhost"}
 close $s
-set s [tacky::core::tls::socket -cafile $pem 127.0.0.1 $port]
-check "an IP address is verified against the certificate's address" {[tacky::core::tls::handshake $s] == 1}
+set s [tacky::core::net::tls::socket -cafile $pem 127.0.0.1 $port]
+check "an IP address is verified against the certificate's address" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
 
 set plain [socket localhost $port]
-check "import stacks on a socket and keeps its name" {[tacky::core::tls::import $plain -servername localhost -cafile $pem] eq $plain}
+check "import stacks on a socket and keeps its name" {[tacky::core::net::tls::import $plain -servername localhost -cafile $pem] eq $plain}
 set r [get_blocking $plain /chunked]
 check "and it works" {[string match "*6\r\nhello \r\n5\r\nworld\r\n0*" $r]}
 close $plain
 
 puts "-- verification failures are channel errors"
-set s [tacky::core::tls::socket localhost $port]
-check "without the anchor the handshake fails, named" {[string match {*invalid peer certificate*} [errmsg {tacky::core::tls::handshake $s}]]}
-check "with the TACKY errorcode" {[errcode {tacky::core::tls::handshake $s}] eq {TACKY tacky::core 2 TLS}}
-check "status carries the error" {[string match {*invalid peer certificate*} [dict get [tacky::core::tls::status $s] error]]}
+set s [tacky::core::net::tls::socket localhost $port]
+check "without the anchor the handshake fails, named" {[string match {*invalid peer certificate*} [errmsg {tacky::core::net::tls::handshake $s}]]}
+check "with the TACKY errorcode" {[errcode {tacky::core::net::tls::handshake $s}] eq {TACKY tacky::core::net::tls 2 TLS}}
+check "status carries the error" {[string match {*invalid peer certificate*} [dict get [tacky::core::net::tls::status $s] error]]}
 close $s
-set s [tacky::core::tls::socket localhost $port]
+set s [tacky::core::net::tls::socket localhost $port]
 fconfigure $s -translation binary
 puts -nonewline $s "GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n"
 set rc [catch {flush $s} msg opts]
-check "flush raises the verification failure" {$rc == 1 && [string match {*invalid peer certificate*} $msg] && [dict get $opts -errorcode] eq {TACKY tacky::core 2 TLS}}
+check "flush raises the verification failure" {$rc == 1 && [string match {*invalid peer certificate*} $msg] && [dict get $opts -errorcode] eq {TACKY tacky::core::net::tls 2 TLS}}
 check "and so does read" {[string match {*invalid peer certificate*} [errmsg {read $s}]]}
 catch {close $s}
-set s [tacky::core::tls::socket -cafile $pem -servername elsewhere.test localhost $port]
-check "a wrong name fails, named" {[string match {*not valid for name*} [errmsg {tacky::core::tls::handshake $s}]]}
+set s [tacky::core::net::tls::socket -cafile $pem -servername elsewhere.test localhost $port]
+check "a wrong name fails, named" {[string match {*not valid for name*} [errmsg {tacky::core::net::tls::handshake $s}]]}
 close $s
 
 puts "-- the end of the stream"
@@ -170,7 +170,7 @@ proc get_async {path {cafile ""} {extra {}}} {
     array unset ::got
     set ::got(data) ""
     set opts [expr {$cafile ne "" ? [list -cafile $cafile] : {}}]
-    set chan [tacky::core::tls::socket {*}$opts {*}$extra -async localhost $::port]
+    set chan [tacky::core::net::tls::socket {*}$opts {*}$extra -async localhost $::port]
     fconfigure $chan -blocking 0 -translation binary
     fileevent $chan writable [list apply {{chan path} {
         fileevent $chan writable {}
@@ -203,24 +203,24 @@ set c [get_async /hello]
 check "an untrusted root in the event loop is a read error, named" {[info exists ::got(error)] && [string match {*invalid peer certificate*} $::got(error)]}
 catch {close $c}
 
-set c [tacky::core::tls::socket -cafile $pem -async localhost $port]
+set c [tacky::core::net::tls::socket -cafile $pem -async localhost $port]
 fconfigure $c -blocking 0
 set n 0
-while {![set done [tacky::core::tls::handshake $c]] && $n < 500} { incr n; after 5; update }
+while {![set done [tacky::core::net::tls::handshake $c]] && $n < 500} { incr n; after 5; update }
 check "a non-blocking handshake: 0 while running, then 1" {$done == 1 && $n > 0}
 close $c
 
 # The shape tacky/net uses: its own connect, import on the connected
-# socket, and tacky::core::tls::handshake called on each readable event until it
+# socket, and tacky::core::net::tls::handshake called on each readable event until it
 # answers 1; only then the request.
 array unset ::got
 set ::got(data) ""
 set ::hs {}
 set c [socket localhost $port]
 fconfigure $c -blocking 0 -translation binary
-tacky::core::tls::import $c -servername localhost -cafile $pem
+tacky::core::net::tls::import $c -servername localhost -cafile $pem
 proc on_hs {c} {
-    if {[catch {tacky::core::tls::handshake $c} r]} { set ::got(error) $r; fileevent $c readable {}; return }
+    if {[catch {tacky::core::net::tls::handshake $c} r]} { set ::got(error) $r; fileevent $c readable {}; return }
     lappend ::hs $r
     if {$r} {
         fileevent $c readable [list collect $c]
@@ -229,7 +229,7 @@ proc on_hs {c} {
     }
 }
 fileevent $c readable [list on_hs $c]
-tacky::core::tls::handshake $c
+tacky::core::net::tls::handshake $c
 wait_for {[info exists ::got(eof)] || [info exists ::got(error)]} 5000
 check "handshake on readable events, then the request" {[lindex $::hs end] == 1 && [info exists ::got(eof)] && [string match "*hello over tls" $::got(data)]}
 close $c
@@ -238,7 +238,7 @@ close $c
 # waits and goes out on writable.
 array unset ::got
 set ::got(data) ""
-set c [tacky::core::tls::socket -cafile $pem -async localhost $port]
+set c [tacky::core::net::tls::socket -cafile $pem -async localhost $port]
 fconfigure $c -blocking 0 -translation binary -buffering full
 set big [string repeat "abcdefghij" 200000]
 puts -nonewline $c "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: [string length $big]\r\n\r\n$big"
@@ -315,14 +315,14 @@ proc relay_open {args} {
     set relay::watch {}
     set relay::posted 0
     set r [chan create {read write} relay::cmd]
-    tacky::core::tls::import $r -servername localhost -cafile $::pem {*}$args
+    tacky::core::net::tls::import $r -servername localhost -cafile $::pem {*}$args
     return $r
 }
 # A non-blocking write is done once rustls has the plaintext; the ciphertext
 # the socket would not take waits in the layer, which a close used to try
 # once and free, cutting the stream short.
 set r [relay_open]
-check "a handshake over the relay" {[tacky::core::tls::handshake $r] == 1}
+check "a handshake over the relay" {[tacky::core::net::tls::handshake $r] == 1}
 fconfigure $r -blocking 0 -translation binary
 set relay::mode stall
 set relay::until [expr {[clock milliseconds] + 100000}]
@@ -337,7 +337,7 @@ check "a close sends what the layer held once the channel below takes it" {$rela
 # the layer went on asking for writable, which a socket in an error state
 # answers on every pass.
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -blocking 0 -translation binary
 set relay::mode stall
 set relay::until [expr {[clock milliseconds] + 100000}]
@@ -354,7 +354,7 @@ catch {close $r}
 
 # The same failures met where a read or a write meets them first.
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -blocking 0 -translation binary
 set relay::mode stall
 set relay::until [expr {[clock milliseconds] + 100000}]
@@ -364,13 +364,13 @@ set relay::mode fail
 check "a read that has to send what waits first, and cannot, raises" {[catch {read $r}]}
 catch {close $r}
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 set relay::mode readfail
 check "a read whose channel below fails raises, and is not a TLS error" {[catch {read $r} m o] && [lindex [dict get $o -errorcode] 0] ne "TACKY"}
 catch {close $r}
 set r [relay_open]
 set relay::mode fail
-check "a handshake whose ClientHello cannot be written is IO, not TLS" {[errname {tacky::core::tls::handshake $r}] eq "IO"}
+check "a handshake whose ClientHello cannot be written is IO, not TLS" {[errname {tacky::core::net::tls::handshake $r}] eq "IO"}
 catch {close $r}
 set r [relay_open]
 set relay::mode fail
@@ -381,7 +381,7 @@ catch {close $r}
 # A blocking write waits for a channel below that answers EAGAIN, and
 # raises when it fails.
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -translation binary
 set relay::mode stall
 set relay::until [expr {[clock milliseconds] + 60}]
@@ -396,7 +396,7 @@ catch {close $r}
 # Non-blocking backpressure: past OUT_HIGH of ciphertext held, a write is
 # EAGAIN and the rest waits above; a write then that cannot flush raises.
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -blocking 0 -translation binary
 set relay::mode stall
 set relay::until [expr {[clock milliseconds] + 100000}]
@@ -406,7 +406,7 @@ flush $r
 check "past 256 KiB held below, the layer takes no more: the rest waits above" {[chan pending output $r] > 0 && $relay::sent == $before}
 catch {close $r}
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -blocking 0 -translation binary
 set relay::mode failhigh
 set relay::armed 0
@@ -416,7 +416,7 @@ catch {close $r}
 # Ciphertext the channel below takes only part of, then more behind it: the
 # buffer is compacted before it grows, and the request arrives whole.
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -blocking 0 -translation binary
 set relay::mode partial
 set relay::budget 100
@@ -443,7 +443,7 @@ set relay::mode fail
 set r [chan create {read write} relay::cmd]
 fconfigure $r -buffering full -translation binary
 puts -nonewline $r "pending"
-check "import over a channel that cannot flush what it holds fails" {[catch {tacky::core::tls::import $r -servername localhost -cafile $::pem}] && [errname {tacky::core::tls::status $r}] eq "BAD_CHANNEL"}
+check "import over a channel that cannot flush what it holds fails" {[catch {tacky::core::net::tls::import $r -servername localhost -cafile $::pem}] && [errname {tacky::core::net::tls::status $r}] eq "BAD_CHANNEL"}
 catch {close $r}
 set relay::mode pass
 
@@ -452,7 +452,7 @@ set relay::mode pass
 # loop once the write is over -- not inside it, where the close freed the
 # layer under the write and waited out the close bound first.
 set r [relay_open]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -blocking 0 -translation binary
 set ::inside 0
 set ::ran {}
@@ -478,7 +478,7 @@ set relay::mode pass
 # not take waits in the layer, the stack is made blocking, and the channel
 # below now blocks on a write. The close waits -close-wait-ms, not the block.
 set r [relay_open -close-wait-ms 300]
-tacky::core::tls::handshake $r
+tacky::core::net::tls::handshake $r
 fconfigure $r -blocking 0 -translation binary
 set relay::mode stall
 set relay::until [expr {[clock milliseconds] + 100000}]
@@ -500,8 +500,8 @@ puts "-- plaintext held in the library"
 array unset ::got
 set ::got(data) ""
 set ::got(events) 0
-set c [tacky::core::tls::socket -cafile $pem localhost $port]
-tacky::core::tls::handshake $c
+set c [tacky::core::net::tls::socket -cafile $pem localhost $port]
+tacky::core::net::tls::handshake $c
 fconfigure $c -translation binary -buffersize 4096
 puts -nonewline $c "GET /bytes/100000 HTTP/1.1\r\nHost: localhost\r\n\r\n"
 flush $c
@@ -554,8 +554,8 @@ puts $f {
 close $f
 set p [open |[list [info nameofexecutable] $pipe_relay localhost $port -1] r+]
 fconfigure $p -translation binary
-tacky::core::tls::import $p -servername localhost -cafile $pem
-check "a handshake through the pipe" {[tacky::core::tls::handshake $p] == 1}
+tacky::core::net::tls::import $p -servername localhost -cafile $pem
+check "a handshake through the pipe" {[tacky::core::net::tls::handshake $p] == 1}
 check "a pipe has no driver options: all of them is the generic ones" {[dict exists [fconfigure $p] -blocking] && ![dict exists [fconfigure $p] -peername]}
 check "asking for one is the generic error" {[string match {bad option "-peername"*} [errmsg {fconfigure $p -peername}]]}
 check "and so is setting one" {[string match {bad option "-peername"*} [errmsg {fconfigure $p -peername x}]]}
@@ -570,8 +570,8 @@ catch {close $p}
 # 6 s on 2026-10-05.
 set p [open |[list [info nameofexecutable] $pipe_relay localhost $port 8192] r+]
 fconfigure $p -translation binary
-tacky::core::tls::import $p -servername localhost -cafile $pem -close-wait-ms 200
-tacky::core::tls::handshake $p
+tacky::core::net::tls::import $p -servername localhost -cafile $pem -close-wait-ms 200
+tacky::core::net::tls::handshake $p
 fconfigure $p -blocking 0
 puts -nonewline $p [string repeat x 200000]
 flush $p
@@ -580,7 +580,7 @@ set t0 [clock milliseconds]
 close $p
 set waited [expr {[clock milliseconds] - $t0}]
 check "a close waits on the pipe for what it holds, at most its bound (200 ms here)" {$waited >= 200 && $waited < 2000}
-check "-close-wait-ms wants milliseconds" {[errname {tacky::core::tls::import stdin -servername x -close-wait-ms soon}] eq "ARG" && [errname {tacky::core::tls::socket -close-wait-ms -1 localhost $port}] eq "ARG" && [errname {tacky::core::tls::socket -close-wait-ms 600001 localhost $port}] eq "ARG"}
+check "-close-wait-ms wants milliseconds" {[errname {tacky::core::net::tls::import stdin -servername x -close-wait-ms soon}] eq "ARG" && [errname {tacky::core::net::tls::socket -close-wait-ms -1 localhost $port}] eq "ARG" && [errname {tacky::core::net::tls::socket -close-wait-ms 600001 localhost $port}] eq "ARG"}
 
 puts "-- peers that are not TLS"
 # Reads the ClientHello, then hangs up without a word.
@@ -591,12 +591,12 @@ proc hangup {chan addr p} {
 set hl [socket -server hangup -myaddr 127.0.0.1 0]
 set hport [lindex [fconfigure $hl -sockname] 2]
 # These peers live in this event loop, so the client must not block.
-set s [tacky::core::tls::socket -async 127.0.0.1 $hport]
+set s [tacky::core::net::tls::socket -async 127.0.0.1 $hport]
 fconfigure $s -blocking 0
 set msg ""
-wait_for {[catch {tacky::core::tls::handshake $s} msg] || $msg == 1} 3000
+wait_for {[catch {tacky::core::net::tls::handshake $s} msg] || $msg == 1} 3000
 check "a peer that hangs up mid-handshake" {[string match {*closed during the handshake*} $msg]}
-check "status says so too" {[string match {*closed during the handshake*} [dict get [tacky::core::tls::status $s] error]]}
+check "status says so too" {[string match {*closed during the handshake*} [dict get [tacky::core::net::tls::status $s] error]]}
 close $s
 close $hl
 proc garbage {chan addr p} {
@@ -607,17 +607,17 @@ proc garbage {chan addr p} {
 }
 set gl [socket -server garbage -myaddr 127.0.0.1 0]
 set gport [lindex [fconfigure $gl -sockname] 2]
-set s [tacky::core::tls::socket -async 127.0.0.1 $gport]
+set s [tacky::core::net::tls::socket -async 127.0.0.1 $gport]
 fconfigure $s -blocking 0
 set msg ""
-wait_for {[catch {tacky::core::tls::handshake $s} msg] || $msg == 1} 3000
+wait_for {[catch {tacky::core::net::tls::handshake $s} msg] || $msg == 1} 3000
 check "a plain-text answer is a TLS error" {[string match {tls: *} $msg]}
 close $s
 close $gl
 
-puts "-- the http package over tacky::core::tls::socket"
+puts "-- the http package over tacky::core::net::tls::socket"
 package require http
-http::register https 443 [list tacky::core::tls::socket -cafile $pem]
+http::register https 443 [list tacky::core::net::tls::socket -cafile $pem]
 set tok [http::geturl https://localhost:$port/hello -timeout 60000]
 check "http::geturl https, synchronous" {[http::status $tok] eq "ok" && [http::ncode $tok] == 200 && [http::data $tok] eq "hello over tls"}
 http::cleanup $tok
@@ -632,7 +632,7 @@ set tok [http::geturl https://localhost:$port/bytes/100000 -timeout 60000 -comma
 wait_for {$::hdone ne ""} 5000
 check "asynchronous, -command" {$::hdone eq $tok && [http::ncode $tok] == 200 && [string length [http::data $tok]] == 100000}
 http::cleanup $tok
-http::register https 443 tacky::core::tls::socket
+http::register https 443 tacky::core::net::tls::socket
 # No -timeout on the two refusals: the handshake's failure is deterministic
 # and a timeout shorter than the machine's worst case would test the machine
 # (it fired once under the gate's parallel make on 2026-10-05, and the error
@@ -647,49 +647,49 @@ http::cleanup $tok
 http::unregister https
 
 puts "-- certificates the user accepted (CERTPIN)"
-set s [tacky::core::tls::socket -cafile $pem localhost $port]
-tacky::core::tls::handshake $s
-check "a certificate that verifies leaves no report" {[dict get [tacky::core::tls::status $s] certificate] eq ""}
+set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
+tacky::core::net::tls::handshake $s
+check "a certificate that verifies leaves no report" {[dict get [tacky::core::net::tls::status $s] certificate] eq ""}
 close $s
-set s [tacky::core::tls::socket localhost $port]
-catch {tacky::core::tls::handshake $s}
-set cert [dict get [tacky::core::tls::status $s] certificate]
+set s [tacky::core::net::tls::socket localhost $port]
+catch {tacky::core::net::tls::handshake $s}
+set cert [dict get [tacky::core::net::tls::status $s] certificate]
 close $s
 check "a refused certificate is reported: host, reason, fingerprint, names, validity" {[dict get $cert host] eq "localhost" && [dict get $cert reason] eq "self_signed" && [regexp {^([0-9A-F]{2}:){31}[0-9A-F]{2}$} [dict get $cert sha256]] && [dict get $cert subject] eq "CN=tls-test-server" && [dict get $cert issuer] eq "CN=tls-test-server" && [dict get $cert not_before] < [dict get $cert not_after]}
 set sha [dict get $cert sha256]
-set s [tacky::core::tls::socket -pin $sha localhost $port]
-check "the pin of that certificate lets the handshake through" {[tacky::core::tls::handshake $s] == 1 && [string match "*hello over tls" [get_blocking $s /hello]]}
+set s [tacky::core::net::tls::socket -pin $sha localhost $port]
+check "the pin of that certificate lets the handshake through" {[tacky::core::net::tls::handshake $s] == 1 && [string match "*hello over tls" [get_blocking $s /hello]]}
 close $s
 set s [socket localhost $port]
-tacky::core::tls::import $s -servername localhost -pin [string tolower [string map {: ""} $sha]]
-check "import takes -pin too, in either spelling" {[tacky::core::tls::handshake $s] == 1}
+tacky::core::net::tls::import $s -servername localhost -pin [string tolower [string map {: ""} $sha]]
+check "import takes -pin too, in either spelling" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
-set s [tacky::core::tls::socket -pin [string repeat 00 32] localhost $port]
-check "a pin of another certificate does not" {[errname {tacky::core::tls::handshake $s}] eq "TLS" && [dict get [tacky::core::tls::status $s] certificate sha256] eq $sha}
+set s [tacky::core::net::tls::socket -pin [string repeat 00 32] localhost $port]
+check "a pin of another certificate does not" {[errname {tacky::core::net::tls::handshake $s}] eq "TLS" && [dict get [tacky::core::net::tls::status $s] certificate sha256] eq $sha}
 close $s
-set s [tacky::core::tls::socket -pin $sha -servername elsewhere.test localhost $port]
-check "a pin accepts its certificate under a name the certificate does not carry" {[tacky::core::tls::handshake $s] == 1}
+set s [tacky::core::net::tls::socket -pin $sha -servername elsewhere.test localhost $port]
+check "a pin accepts its certificate under a name the certificate does not carry" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
-set s [tacky::core::tls::socket -ignore-until [expr {[clock seconds] + 7 * 86400}] localhost $port]
-check "an exception lets any failing certificate through" {[tacky::core::tls::handshake $s] == 1}
+set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] + 7 * 86400}] localhost $port]
+check "an exception lets any failing certificate through" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
-set s [tacky::core::tls::socket -ignore-until [expr {[clock seconds] - 1}] localhost $port]
-check "an exception that has ended does not, and the refusal is reported again" {[errname {tacky::core::tls::handshake $s}] eq "TLS" && [dict get [tacky::core::tls::status $s] certificate reason] eq "self_signed"}
+set s [tacky::core::net::tls::socket -ignore-until [expr {[clock seconds] - 1}] localhost $port]
+check "an exception that has ended does not, and the refusal is reported again" {[errname {tacky::core::net::tls::handshake $s}] eq "TLS" && [dict get [tacky::core::net::tls::status $s] certificate reason] eq "self_signed"}
 close $s
-check "-ignore-until wants seconds" {[errname {tacky::core::tls::socket -ignore-until soon localhost $port}] eq "ARG" && [errname {tacky::core::tls::import stdin -servername x -ignore-until -5}] eq "ARG"}
-check "a pin that is not a fingerprint is ARG" {[errname {tacky::core::tls::socket -pin AB:CD localhost $port}] eq "ARG"}
+check "-ignore-until wants seconds" {[errname {tacky::core::net::tls::socket -ignore-until soon localhost $port}] eq "ARG" && [errname {tacky::core::net::tls::import stdin -servername x -ignore-until -5}] eq "ARG"}
+check "a pin that is not a fingerprint is ARG" {[errname {tacky::core::net::tls::socket -pin AB:CD localhost $port}] eq "ARG"}
 # An expired certificate, from a root the client trusts.
 set pem2 [file join $tmp expired.pem]
 set srv2 [open |[list $server --cert $pem2 --expired] r+]
 gets $srv2 line
 regexp {^port (\d+)$} $line -> port2
-set s [tacky::core::tls::socket -cafile $pem2 localhost $port2]
-catch {tacky::core::tls::handshake $s}
-set cert [dict get [tacky::core::tls::status $s] certificate]
+set s [tacky::core::net::tls::socket -cafile $pem2 localhost $port2]
+catch {tacky::core::net::tls::handshake $s}
+set cert [dict get [tacky::core::net::tls::status $s] certificate]
 close $s
 check "an expired certificate is reported as expired" {[dict get $cert reason] eq "expired" && [dict get $cert not_after] == 1577836800}
-set s [tacky::core::tls::socket -cafile $pem2 -pin [dict get $cert sha256] localhost $port2]
-check "and its pin accepts it all the same" {[tacky::core::tls::handshake $s] == 1}
+set s [tacky::core::net::tls::socket -cafile $pem2 -pin [dict get $cert sha256] localhost $port2]
+check "and its pin accepts it all the same" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
 close $srv2
 

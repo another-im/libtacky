@@ -192,18 +192,19 @@ $(SQLCIPHER_AMALG): $(TCLSH)
 endif
 
 # core: the binding of tacky-core, the package tacky::core (the core's
-# commands, the XML boundary, JSON, the keyring and the profile lock, the TLS
-# channel) over the same Rust archive.
+# commands, the XML boundary, JSON, the keyring and the profile lock, the net
+# connect and the TLS channel) over the same Rust archive.
 $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(TACKYCORE_HDRS) $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
 
 # omemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
 # archive, merged below beside the core's.
@@ -564,10 +565,11 @@ $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
 
 $(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
@@ -702,10 +704,11 @@ $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
 
 $(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
@@ -796,7 +799,7 @@ ios-lib:
 #   them is the host's business (the Tauri shell's Windows link); an archive
 #   records no such thing.
 # * The transfers' HTTP client is Tcl (tacky/net, in the image) over
-#   tacky::core::tls (in the archive), as on every other target; which backend a
+#   tacky::core::net and its tls (in the archive), as on every other target; which backend a
 #   Windows host picks is TRANSFER.md §3's.
 #
 # Run the whole thing with
@@ -863,10 +866,11 @@ $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackynet.o $(EXT_SRC)/core/net.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
 	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
-	    $(@D)/tackytls.o $(@D)/view.o
+	    $(@D)/tackynet.o $(@D)/tackytls.o $(@D)/view.o
 
 $(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)

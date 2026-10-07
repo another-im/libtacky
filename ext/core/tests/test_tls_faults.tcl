@@ -1,5 +1,5 @@
 # tacky::core's TLS commands' answers to what no peer can make the library
-# below it say: tacky_tls_new_trusting's codes besides ARG (TLS, a panic
+# below it say: tacky_net_tls_new_trusting's codes besides ARG (TLS, a panic
 # caught at the boundary, a build without TLS, and one this file does not
 # know), an end of stream the library refuses, a library that has nothing
 # to say after the end, and a write it refuses. Run under
@@ -45,39 +45,39 @@ proc request {chan path} {
 puts "-- a layer that cannot be made"
 foreach {code name} {2 TLS 3 PANIC 4 UNAVAILABLE 77 OTHER} {
     set s [socket localhost $port]
-    check "tacky_tls_new_trusting's $code is $name, and the socket is left plain" \
-        {[lindex [faulted tacky_tls_new_trusting=$code {tacky::core::tls::import $s -servername localhost -cafile $pem}] 0] eq [list TACKY tacky::core $code $name] && [catch {tacky::core::tls::status $s}]}
+    check "tacky_net_tls_new_trusting's $code is $name, and the socket is left plain" \
+        {[lindex [faulted tacky_net_tls_new_trusting=$code {tacky::core::net::tls::import $s -servername localhost -cafile $pem}] 0] eq [list TACKY tacky::core::net::tls $code $name] && [catch {tacky::core::net::tls::status $s}]}
     close $s
 }
 
 puts "-- the end of the stream"
 # A cut without close_notify that the library refuses at the end itself.
-set s [tacky::core::tls::socket -cafile $pem localhost $port]
+set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
 request $s /truncate
-set r [faulted tacky_tls_eof=2 {read $s}]
+set r [faulted tacky_net_tls_eof=2 {read $s}]
 # The real path gives the same errorcode (the end accepted, then the read's
 # truncation), so the message tells the branches apart: this one is the
 # refusal of the end, not the library's truncation.
-check "an end the library refuses is the read's TLS error, named as the end's refusal" {[lindex $r 0] eq {TACKY tacky::core 2 TLS} && [string match {tls: the end of the stream was refused*} [lindex $r 1]]}
-check "and stands: the next read raises it too" {[catch {read $s} m o] && [dict get $o -errorcode] eq {TACKY tacky::core 2 TLS}}
+check "an end the library refuses is the read's TLS error, named as the end's refusal" {[lindex $r 0] eq {TACKY tacky::core::net::tls 2 TLS} && [string match {tls: the end of the stream was refused*} [lindex $r 1]]}
+check "and stands: the next read raises it too" {[catch {read $s} m o] && [dict get $o -errorcode] eq {TACKY tacky::core::net::tls 2 TLS}}
 close $s
 # The end told, and the library still with nothing to say about it: the
 # layer names the truncation itself rather than reading again for ever.
-set s [tacky::core::tls::socket -cafile $pem localhost $port]
-tacky::core::tls::handshake $s
+set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
+tacky::core::net::tls::handshake $s
 request $s /close
-set r [faulted tacky_tls_read=5 {read $s}]
+set r [faulted tacky_net_tls_read=5 {read $s}]
 check "a library that only ever says wait after the end is a truncation, named" \
-    {[lindex $r 0] eq {TACKY tacky::core 2 TLS} && [string match {*closed without close_notify (truncated)*} [lindex $r 1]]}
+    {[lindex $r 0] eq {TACKY tacky::core::net::tls 2 TLS} && [string match {*closed without close_notify (truncated)*} [lindex $r 1]]}
 close $s
 
 puts "-- a write the library refuses"
-set s [tacky::core::tls::socket -cafile $pem localhost $port]
-tacky::core::tls::handshake $s
+set s [tacky::core::net::tls::socket -cafile $pem localhost $port]
+tacky::core::net::tls::handshake $s
 fconfigure $s -translation binary
-set r [faulted tacky_tls_write=2 {puts -nonewline $s "GET /hello HTTP/1.1\r\n\r\n"; flush $s}]
-check "is the write's TLS error" {[lindex $r 0] eq {TACKY tacky::core 2 TLS}}
-check "and every write after it raises the same" {[catch {puts -nonewline $s x; flush $s} m o] && [dict get $o -errorcode] eq {TACKY tacky::core 2 TLS}}
+set r [faulted tacky_net_tls_write=2 {puts -nonewline $s "GET /hello HTTP/1.1\r\n\r\n"; flush $s}]
+check "is the write's TLS error" {[lindex $r 0] eq {TACKY tacky::core::net::tls 2 TLS}}
+check "and every write after it raises the same" {[catch {puts -nonewline $s x; flush $s} m o] && [dict get $o -errorcode] eq {TACKY tacky::core::net::tls 2 TLS}}
 catch {close $s}
 
 close $srv
