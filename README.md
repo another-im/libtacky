@@ -23,7 +23,7 @@ Version 1.0.0, alpha: the wire API is frozen but may still change before
   without the client's apps: `tacky::xmpp::session` and
   `tacky::xmpp::client`; `tacky::xmpp::component` for an XEP-0114 external
   component, which is how a gateway or a service bot is written;
-  `tacky::https` for HTTPS; `tacky::core` for the stream, TLS, XML and JSON
+  `tacky::net` for HTTPS; `tacky::core` for the stream, TLS, XML and JSON
   primitives. `dist/tackyd` runs such a program on a machine with no Tcl,
   either a script or the `main.tcl` of a zip appended to a copy of it. The
   handbook's Tcl reference lists every public command.
@@ -48,7 +48,7 @@ Version 1.0.0, alpha: the wire API is frozen but may still change before
    ├── tacky/core/storage   one SQLCipher store per account (ext/sqlite3)
    ├── tacky::core::keyring tacky-keyring (Rust): the key vault
    ├── tacky::omemo         tacky-omemo (Rust): the OMEMO ratchet
-   ├── tacky/https          HTTP/1.1 over tacky::core::tls
+   ├── tacky/net            HTTP/1.1 over tacky::core::tls
    └── tacky::media         calls: webrtc | datachannel | host | remote
 
  tacky/xmpp/component      an XEP-0114 component over the same session,
@@ -76,7 +76,7 @@ the server only after it is stored.
 **HTTP.** Every HTTP exchange is the library's own, over the connection's
 TLS roots and the user's pins: plain http goes only to this machine, and
 https never downgrades. Apps reach it through the `http` module, Tcl
-programs through `tacky::https::get`, `post` and `put`.
+programs through `tacky::net::https::get`, `post` and `put`.
 
 **Media.** Calls are Jingle in Tcl; the media engine is one of tacky-media's
 two implementations of one C API, libwebrtc (`webrtc`, the default) or

@@ -1,32 +1,37 @@
-# client.tcl - the engine of the package `tacky::https` (https.tcl sources
+# client.tcl - the engine of the package `tacky::net` (https.tcl sources
 # it): the HTTP client of the builtin transfer backend and of any Tcl
 # program, in Tcl (HTTP-TCL.md §3; TRANSFER.md §8; the transfer object,
-# tacky/xmpp/modules/transfer.tcl, drives the handle API). A server
-# half may join it one day beside it in tacky/https.
+# tacky/xmpp/modules/transfer.tcl, drives the handle API). `tacky::net`
+# holds the library's network protocols; https is the only one so far, and
+# a server half may join it one day beside it in tacky/net. The engine is
+# Tcl over tacky::core::tls today; the user plans to move the engine itself
+# into the Rust core later, with tacky::net::https::* staying as the Tcl
+# API over it.
 #
-# Its commands are ::tacky::https::* and its handles https1, https2, ...;
+# Its commands are ::tacky::net::https::* and its handles https1, https2, ...;
 # until 2026-10-07 it was `tackyhttp` (the file tackyhttp.tcl), then
 # `tacky::http` (lib/http/client.tcl, commands ::tacky::http::*, handles
 # http1, ...), then `tacky::https::request` (lib/https/request.tcl,
-# commands ::tacky::https::request::*) for the rest of that day.
+# commands ::tacky::https::request::*), then `tacky::https` (tacky/https,
+# commands ::tacky::https::*) for the rest of that day.
 #
 # The handle API:
 #
-#   tacky::https::open -command CMD   -> handle
-#   tacky::https::start HANDLE SPEC
+#   tacky::net::https::open -command CMD   -> handle
+#   tacky::net::https::start HANDLE SPEC
 #       SPEC a dict: id method url ?path type body headers timeout_ms
 #       max_bytes ca_file tls_overrides?
-#   tacky::https::cancel HANDLE ID
-#   tacky::https::close HANDLE
+#   tacky::net::https::cancel HANDLE ID
+#   tacky::net::https::close HANDLE
 #
 # The one-call verbs, over one process-wide handle opened on first use:
 #
-#   tacky::https::get URL ?-path FILE? ?OPTIONS? -command CB   -> ID
-#   tacky::https::post URL (-body TEXT | -path FILE) ?-type MIME? ?OPTIONS?
+#   tacky::net::https::get URL ?-path FILE? ?OPTIONS? -command CB   -> ID
+#   tacky::net::https::post URL (-body TEXT | -path FILE) ?-type MIME? ?OPTIONS?
 #       -command CB                                            -> ID
-#   tacky::https::put URL (-body TEXT | -path FILE) ?-type MIME? ?OPTIONS?
+#   tacky::net::https::put URL (-body TEXT | -path FILE) ?-type MIME? ?OPTIONS?
 #       -command CB                                            -> ID
-#   tacky::https::cancel ID
+#   tacky::net::https::cancel ID
 #
 #   OPTIONS: -headers {NAME VALUE ..} -timeout-ms MS -max-bytes N
 #            -ca-file PEM -tls-overrides LIST -progress CB
@@ -84,15 +89,16 @@
 # trust as the XMPP connection. It is required at the first https request
 # only, so a build without it (the browser worker) loads this package.
 #
-# Errors raise with -errorcode {TACKY tacky::https <code> <NAME>}: ARG (1) for a
-# refused spec or option, BAD_HANDLE (-1) for an unknown handle; a spec that
-# is not a dict, a count that is not an integer or headers that are not a
-# dict are plain Tcl errors, as the C binding had them. Until 2026-10-07 the
-# errorcode was {ATCL http <code> <NAME>}.
+# Errors raise with -errorcode {TACKY tacky::net::https <code> <NAME>}: ARG (1)
+# for a refused spec or option, BAD_HANDLE (-1) for an unknown handle; a spec
+# that is not a dict, a count that is not an integer or headers that are not
+# a dict are plain Tcl errors, as the C binding had them. Until 2026-10-07 the
+# errorcode was {ATCL http <code> <NAME>}, then {TACKY tacky::https <code>
+# <NAME>}.
 
 package require Tcl 9.0
 
-namespace eval ::tacky::https {
+namespace eval ::tacky::net::https {
     # A memory sink holds at most this, whatever max_bytes says: a broker's
     # answer is a few hundred bytes, and nothing that goes to memory should
     # be an attachment.
@@ -126,7 +132,7 @@ namespace eval ::tacky::https {
 # ---------------------------------------------------------------------------
 # The commands
 
-proc ::tacky::https::open {args} {
+proc ::tacky::net::https::open {args} {
     variable handleSeq
     variable Hcmd
     variable Hqueue
@@ -144,7 +150,7 @@ proc ::tacky::https::open {args} {
     }
     if {$i != [llength $args] || !$have} {
         return -code error -errorcode {TCL WRONGARGS} \
-            {wrong # args: should be "tacky::https::open -command CMD"}
+            {wrong # args: should be "tacky::net::https::open -command CMD"}
     }
     set h https[incr handleSeq]
     set Hcmd($h) $command
@@ -154,7 +160,7 @@ proc ::tacky::https::open {args} {
     return $h
 }
 
-proc ::tacky::https::start {handle spec} {
+proc ::tacky::net::https::start {handle spec} {
     variable transferSeq
     variable Hactive
     Handle $handle
@@ -223,16 +229,16 @@ proc ::tacky::https::start {handle spec} {
 }
 
 # cancel HANDLE ID (the handle API) or cancel ID (a verb's).
-proc ::tacky::https::cancel {args} {
+proc ::tacky::net::https::cancel {args} {
     switch -- [llength $args] {
         1 { return [CancelVerb [lindex $args 0]] }
         2 { return [CancelTransfer {*}$args] }
     }
     return -code error -errorcode {TCL WRONGARGS} \
-        {wrong # args: should be "tacky::https::cancel ?HANDLE? ID"}
+        {wrong # args: should be "tacky::net::https::cancel ?HANDLE? ID"}
 }
 
-proc ::tacky::https::CancelTransfer {handle id} {
+proc ::tacky::net::https::CancelTransfer {handle id} {
     variable Hactive
     Handle $handle
     if {[dict exists $Hactive($handle) $id]} {
@@ -241,7 +247,7 @@ proc ::tacky::https::CancelTransfer {handle id} {
     return
 }
 
-proc ::tacky::https::close {handle} {
+proc ::tacky::net::https::close {handle} {
     variable Hcmd
     variable Hqueue
     variable Hwake
@@ -260,7 +266,7 @@ proc ::tacky::https::close {handle} {
 # ---------------------------------------------------------------------------
 # The one-call verbs
 
-namespace eval ::tacky::https {
+namespace eval ::tacky::net::https {
     # The handle every verb runs on, opened at the first; the ids minted.
     variable verbHandle ""
     variable verbSeq 0
@@ -269,15 +275,15 @@ namespace eval ::tacky::https {
     array set Verbs {}
 }
 
-proc ::tacky::https::get {args} { Verb get GET $args }
-proc ::tacky::https::post {args} { Verb post POST $args }
-proc ::tacky::https::put {args} { Verb put PUT $args }
+proc ::tacky::net::https::get {args} { Verb get GET $args }
+proc ::tacky::net::https::post {args} { Verb post POST $args }
+proc ::tacky::net::https::put {args} { Verb put PUT $args }
 
-proc ::tacky::https::Verb {verb method argv} {
+proc ::tacky::net::https::Verb {verb method argv} {
     variable verbHandle
     variable verbSeq
     variable Verbs
-    set usage "wrong # args: should be \"tacky::https::$verb URL ?-option value ...? -command CB\""
+    set usage "wrong # args: should be \"tacky::net::https::$verb URL ?-option value ...? -command CB\""
     if {[llength $argv] < 1 || [llength $argv] % 2 == 0} {
         return -code error -level 2 -errorcode {TCL WRONGARGS} $usage
     }
@@ -314,7 +320,7 @@ proc ::tacky::https::Verb {verb method argv} {
     return $id
 }
 
-proc ::tacky::https::CancelVerb {id} {
+proc ::tacky::net::https::CancelVerb {id} {
     variable verbHandle
     variable Verbs
     if {[info exists Verbs($id)]} { CancelTransfer $verbHandle $id }
@@ -322,7 +328,7 @@ proc ::tacky::https::CancelVerb {id} {
 }
 
 # The verbs' handle's events: each to its verb's callbacks, the done once.
-proc ::tacky::https::VerbEvents {handle events} {
+proc ::tacky::net::https::VerbEvents {handle events} {
     variable Verbs
     foreach ev $events {
         set id [dict get $ev id]
@@ -347,20 +353,20 @@ proc ::tacky::https::VerbEvents {handle events} {
 # ---------------------------------------------------------------------------
 # Helpers of the command surface
 
-proc ::tacky::https::Raise {code name msg} {
-    return -code error -level 2 -errorcode [list TACKY tacky::https $code $name] $msg
+proc ::tacky::net::https::Raise {code name msg} {
+    return -code error -level 2 -errorcode [list TACKY tacky::net::https $code $name] $msg
 }
 
-proc ::tacky::https::Handle {handle} {
+proc ::tacky::net::https::Handle {handle} {
     variable Hcmd
     if {![info exists Hcmd($handle)]} {
-        return -code error -level 2 -errorcode {TACKY tacky::https -1 BAD_HANDLE} \
+        return -code error -level 2 -errorcode {TACKY tacky::net::https -1 BAD_HANDLE} \
             "no such http handle \"$handle\""
     }
 }
 
 # A failure of the transfer in progress: Step turns it into its done event.
-proc ::tacky::https::Abort {reason} {
+proc ::tacky::net::https::Abort {reason} {
     return -code error -level 2 -errorcode {TACKYHTTP ABORT} $reason
 }
 
@@ -368,7 +374,7 @@ proc ::tacky::https::Abort {reason} {
 # transfer that has ended is not touched, and any error -- a refusal the
 # steps raise with Abort, or a bug of this file -- ends the transfer with a
 # done error rather than a background error, so a done always comes.
-proc ::tacky::https::Step {t step args} {
+proc ::tacky::net::https::Step {t step args} {
     if {![info exists ${t}(id)]} return
     if {[catch {$step $t {*}$args} msg]} {
         if {[info exists ${t}(id)]} { Fail $t $msg }
@@ -376,7 +382,7 @@ proc ::tacky::https::Step {t step args} {
 }
 
 # Queue an event for HANDLE and make sure a delivery is scheduled.
-proc ::tacky::https::Emit {handle ev} {
+proc ::tacky::net::https::Emit {handle ev} {
     variable Hqueue
     variable Hwake
     if {![info exists Hqueue($handle)]} return
@@ -388,7 +394,7 @@ proc ::tacky::https::Emit {handle ev} {
 
 # Everything queued, as one list, to the handle's command. An error in the
 # command is the event loop's background error, as it was from the C side.
-proc ::tacky::https::Deliver {handle} {
+proc ::tacky::net::https::Deliver {handle} {
     variable Hcmd
     variable Hqueue
     variable Hwake
@@ -400,7 +406,7 @@ proc ::tacky::https::Deliver {handle} {
     uplevel #0 [list {*}$Hcmd($handle) $handle $events]
 }
 
-proc ::tacky::https::Progress {t done total} {
+proc ::tacky::net::https::Progress {t done total} {
     variable PROGRESS_MS
     upvar #0 $t T
     set now [clock milliseconds]
@@ -413,7 +419,7 @@ proc ::tacky::https::Progress {t done total} {
 
 # Close whatever the transfer holds. The file sink, if any, may be partial:
 # the caller removes it.
-proc ::tacky::https::Cleanup {t} {
+proc ::tacky::net::https::Cleanup {t} {
     upvar #0 $t T
     foreach k {timer begin} {
         if {$T($k) ne ""} { catch {after cancel $T($k)}; set T($k) "" }
@@ -423,7 +429,7 @@ proc ::tacky::https::Cleanup {t} {
     }
 }
 
-proc ::tacky::https::Finish {t status error body url} {
+proc ::tacky::net::https::Finish {t status error body url} {
     variable Hactive
     upvar #0 $t T
     Cleanup $t
@@ -437,11 +443,11 @@ proc ::tacky::https::Finish {t status error body url} {
     Emit $h $ev
 }
 
-proc ::tacky::https::Fail {t reason} {
+proc ::tacky::net::https::Fail {t reason} {
     Finish $t 0 $reason "" ""
 }
 
-proc ::tacky::https::Timeout {t} {
+proc ::tacky::net::https::Timeout {t} {
     upvar #0 $t T
     set T(timer) ""
     Fail $t timeout
@@ -451,7 +457,7 @@ proc ::tacky::https::Timeout {t} {
 # URLs: the parts this client needs, as http.rs's Url had them
 
 # -> dict {https 0|1 host H port P target /path?query}
-proc ::tacky::https::ParseUrl {s} {
+proc ::tacky::net::https::ParseUrl {s} {
     # A fragment is the client's own and never goes on the wire.
     set hash [string first # $s]
     if {$hash >= 0} { set s [string range $s 0 $hash-1] }
@@ -513,7 +519,7 @@ proc ::tacky::https::ParseUrl {s} {
 # absolute (a `://` inside a query does not), `//host/p` keeps only the
 # scheme, a path is merged with the base's directory (never its query) and
 # its dot segments removed; the fragment is the client's own.
-proc ::tacky::https::Resolve {base location} {
+proc ::tacky::net::https::Resolve {base location} {
     set hash [string first # $location]
     if {$hash >= 0} { set location [string range $location 0 $hash-1] }
     if {[regexp {^[A-Za-z][A-Za-z0-9+.-]*:} $location]} { return [ParseUrl $location] }
@@ -544,7 +550,7 @@ proc ::tacky::https::Resolve {base location} {
 }
 
 # RFC 3986 §5.2.4 on an absolute path.
-proc ::tacky::https::RemoveDots {path} {
+proc ::tacky::net::https::RemoveDots {path} {
     set segs [lrange [split $path /] 1 end]
     set last [expr {[llength $segs] - 1}]
     set out {}
@@ -568,27 +574,27 @@ proc ::tacky::https::RemoveDots {path} {
 # this machine (127.0.0.0/8, ::1, localhost), so nothing leaves it in the
 # clear. The client module http.tcl keeps the same rule and the same words
 # (tacky_http_url_refusal) for what a host asks.
-proc ::tacky::https::Allowed {u} {
+proc ::tacky::net::https::Allowed {u} {
     if {[dict get $u https]} { return 1 }
     set host [string tolower [dict get $u host]]
     expr {$host in {localhost ::1}
         || [regexp {^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$} $host]}
 }
 
-proc ::tacky::https::SameOrigin {a b} {
+proc ::tacky::net::https::SameOrigin {a b} {
     expr {[dict get $a https] == [dict get $b https]
         && [string equal -nocase [dict get $a host] [dict get $b host]]
         && [dict get $a port] == [dict get $b port]}
 }
 
-proc ::tacky::https::HostHeader {u} {
+proc ::tacky::net::https::HostHeader {u} {
     set host [dict get $u host]
     if {[string first : $host] >= 0} { set host \[$host\] }
     set default [expr {[dict get $u https] ? 443 : 80}]
     expr {[dict get $u port] == $default ? $host : "$host:[dict get $u port]"}
 }
 
-proc ::tacky::https::Render {u} {
+proc ::tacky::net::https::Render {u} {
     return [expr {[dict get $u https] ? "https" : "http"}]://[HostHeader $u][dict get $u target]
 }
 
@@ -601,7 +607,7 @@ proc ::tacky::https::Render {u} {
 # the request is framed or what the connection becomes (Transfer-Encoding
 # beside our Content-Length, TE, Trailer, Upgrade, Expect), are not the
 # caller's.
-proc ::tacky::https::CheckHeaders {headers type} {
+proc ::tacky::net::https::CheckHeaders {headers type} {
     foreach {k v} $headers {
         if {![regexp {^[A-Za-z0-9!#$%&'*+.^_`|~-]+$} $k]} { Abort "bad header name \"$k\"" }
         if {[string tolower $k] in {host content-length content-type connection
@@ -616,7 +622,7 @@ proc ::tacky::https::CheckHeaders {headers type} {
 # A trust anchor is read before anything else, whatever the scheme, as the
 # Rust side's trust_of did: a missing or empty one is the transfer's error.
 # The certificates themselves are tacky::core::tls's to judge, at the handshake.
-proc ::tacky::https::CheckCaFile {ca} {
+proc ::tacky::net::https::CheckCaFile {ca} {
     if {$ca eq ""} return
     if {[catch {
         set f [::open $ca r]
@@ -632,12 +638,12 @@ proc ::tacky::https::CheckCaFile {ca} {
 
 # The reason of the last POSIX error, lower-cased as the C library says it;
 # the message itself otherwise.
-proc ::tacky::https::PosixReason {msg} {
+proc ::tacky::net::https::PosixReason {msg} {
     if {[lindex $::errorCode 0] eq "POSIX"} { return [lindex $::errorCode 2] }
     return $msg
 }
 
-proc ::tacky::https::Begin {t} {
+proc ::tacky::net::https::Begin {t} {
     upvar #0 $t T
     set T(begin) ""
     CheckCaFile $T(ca)
@@ -652,7 +658,7 @@ proc ::tacky::https::Begin {t} {
 }
 
 # One exchange: a connection of its own, the request, the response head.
-proc ::tacky::https::Exchange {t} {
+proc ::tacky::net::https::Exchange {t} {
     variable CHUNK
     upvar #0 $t T
     foreach k {sock src} {
@@ -682,7 +688,7 @@ proc ::tacky::https::Exchange {t} {
     fileevent $s writable [list [namespace current]::Step $t Connected]
 }
 
-proc ::tacky::https::Connected {t} {
+proc ::tacky::net::https::Connected {t} {
     upvar #0 $t T
     set s $T(sock)
     fileevent $s writable {}
@@ -712,7 +718,7 @@ proc ::tacky::https::Connected {t} {
 # Driven by readability: the ClientHello goes out from the first call, and
 # every flight after it answers one that arrived. A verification failure
 # raises with the reason, which is the transfer's error.
-proc ::tacky::https::Handshake {t} {
+proc ::tacky::net::https::Handshake {t} {
     upvar #0 $t T
     set s $T(sock)
     fileevent $s readable {}
@@ -729,7 +735,7 @@ proc ::tacky::https::Handshake {t} {
 }
 
 # The -pin/-ignore-until of the tls_overrides entry for `host`, if any.
-proc ::tacky::https::TrustOptions {overrides host} {
+proc ::tacky::net::https::TrustOptions {overrides host} {
     set host [string tolower $host]
     foreach o $overrides {
         if {![dict exists $o host] || [string tolower [dict get $o host]] ne $host} continue
@@ -745,7 +751,7 @@ proc ::tacky::https::TrustOptions {overrides host} {
     return {}
 }
 
-proc ::tacky::https::SendHead {t} {
+proc ::tacky::net::https::SendHead {t} {
     upvar #0 $t T
     set u $T(cur)
     # The caller's headers go to the origin it named and nowhere else: a
@@ -775,7 +781,7 @@ proc ::tacky::https::SendHead {t} {
 
 # One chunk per writable socket whose buffer has drained, so a cancel or a
 # deadline is seen between chunks and a file is never held in memory.
-proc ::tacky::https::SendBody {t} {
+proc ::tacky::net::https::SendBody {t} {
     variable CHUNK
     upvar #0 $t T
     set s $T(sock)
@@ -799,13 +805,13 @@ proc ::tacky::https::SendBody {t} {
     Progress $t $T(sent) $T(size)
 }
 
-proc ::tacky::https::StartRead {t} {
+proc ::tacky::net::https::StartRead {t} {
     upvar #0 $t T
     set T(phase) head
     fileevent $T(sock) readable [list [namespace current]::Step $t Readable]
 }
 
-proc ::tacky::https::Readable {t} {
+proc ::tacky::net::https::Readable {t} {
     upvar #0 $t T
     set s $T(sock)
     if {[catch {read $s} data]} { Abort "receiving: $data" }
@@ -819,7 +825,7 @@ proc ::tacky::https::Readable {t} {
 
 # The status line and headers, once all of them are in; 1 when the body is
 # next, 0 while more is needed or when the exchange was a redirect.
-proc ::tacky::https::Head {t eof} {
+proc ::tacky::net::https::Head {t eof} {
     variable HEAD_BOUND
     upvar #0 $t T
     set end [string first \r\n\r\n $T(buf)]
@@ -869,7 +875,7 @@ proc ::tacky::https::Head {t eof} {
     return 1
 }
 
-proc ::tacky::https::SplitCrlf {text} {
+proc ::tacky::net::https::SplitCrlf {text} {
     set out {}
     while {[set i [string first \r\n $text]] >= 0} {
         lappend out [string range $text 0 $i-1]
@@ -879,14 +885,14 @@ proc ::tacky::https::SplitCrlf {text} {
     return $out
 }
 
-proc ::tacky::https::Header {headers name} {
+proc ::tacky::net::https::Header {headers name} {
     foreach {k v} $headers {
         if {$k eq $name} { return $v }
     }
     return ""
 }
 
-proc ::tacky::https::Redirect {t loc} {
+proc ::tacky::net::https::Redirect {t loc} {
     variable MAX_REDIRECTS
     upvar #0 $t T
     set next [Resolve $T(cur) $loc]
@@ -928,7 +934,7 @@ proc ::tacky::https::Redirect {t loc} {
     Exchange $t
 }
 
-proc ::tacky::https::BodyStart {t} {
+proc ::tacky::net::https::BodyStart {t} {
     variable MEMORY_BOUND
     upvar #0 $t T
     set T(phase) body
@@ -963,12 +969,12 @@ proc ::tacky::https::BodyStart {t} {
 # A response body's progress is the download's; a PUT's or POST's answer is
 # a few bytes nobody counts, and `0 of 0` after the upload's `n of n` would
 # read as the transfer starting over.
-proc ::tacky::https::BodyProgress {t done total} {
+proc ::tacky::net::https::BodyProgress {t done total} {
     upvar #0 $t T
     if {$T(method) eq "GET"} { Progress $t $done $total }
 }
 
-proc ::tacky::https::Deliver1 {t bytes} {
+proc ::tacky::net::https::Deliver1 {t bytes} {
     upvar #0 $t T
     if {$bytes eq ""} return
     incr T(received) [string length $bytes]
@@ -981,7 +987,7 @@ proc ::tacky::https::Deliver1 {t bytes} {
     BodyProgress $t $T(received) $T(total)
 }
 
-proc ::tacky::https::Body {t eof} {
+proc ::tacky::net::https::Body {t eof} {
     upvar #0 $t T
     if {$T(chunked)} {
         Chunked $t $eof
@@ -1005,7 +1011,7 @@ proc ::tacky::https::Body {t eof} {
 
 # A line of a chunked body (a size, the end of a chunk, the trailer), or
 # "" with more set to 1 while it has not all arrived.
-proc ::tacky::https::Line {t eof moreVar} {
+proc ::tacky::net::https::Line {t eof moreVar} {
     variable LINE_BOUND
     upvar #0 $t T
     upvar 1 $moreVar more
@@ -1023,7 +1029,7 @@ proc ::tacky::https::Line {t eof moreVar} {
     return [encoding convertfrom -profile replace utf-8 $line]
 }
 
-proc ::tacky::https::Chunked {t eof} {
+proc ::tacky::net::https::Chunked {t eof} {
     upvar #0 $t T
     while 1 {
         switch -- $T(cstate) {
@@ -1069,7 +1075,7 @@ proc ::tacky::https::Chunked {t eof} {
     }
 }
 
-proc ::tacky::https::Complete {t} {
+proc ::tacky::net::https::Complete {t} {
     upvar #0 $t T
     if {$T(out) ne ""} {
         set out $T(out)

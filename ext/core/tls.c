@@ -2,7 +2,7 @@
  * tls.c - the TLS commands of the `tacky::core` package (the tackycore
  * extension): TLS as a stacked channel, over tacky-core's sans-io rustls
  * object (tacky_tls_*, src/ffi/tls.rs). The transport under
- * the transfers' HTTP client (tacky/https, in Tcl over a plain socket,
+ * the transfers' HTTP client (tacky/net, in Tcl over a plain socket,
  * HTTP-TCL.md §2): the XMPP connection's own roots and anchors, from Tcl.
  *
  *   tacky::core::tls::import CHAN -servername HOST ?-cafile PATH? ?-pin SHA256?

@@ -57,7 +57,7 @@ PACKAGES = [
       ('tacky/xmpp/component/README.md', 'Events'),
       ('tacky/xmpp/component/README.md', 'Service discovery'),
       ('tacky/xmpp/component/README.md', 'Ad-hoc commands')]),
-    ('tacky::https', 'tacky/https', ['tacky/https/https.tcl', 'tacky/https/client.tcl'], None),
+    ('tacky::net', 'tacky/net', ['tacky/net/https.tcl', 'tacky/net/client.tcl'], None),
     ('tacky::core::storage', 'tacky/core', ['tacky/core/storage.tcl'], None),
     ('tacky::core::keyring', 'tacky/core', ['tacky/core/keyring.tcl'], None),
     ('tacky::media', 'tacky/media', ['tacky/media/media.tcl'], None),

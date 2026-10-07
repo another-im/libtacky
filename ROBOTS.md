@@ -32,7 +32,7 @@ Dates are when a decision was made; check `git log` for what landed since.
    │                      per handle (resolve, connect, TLS, XML)
    ├── tacky::core::keyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ tacky/core/storage.tcl: one encrypted store per account
-   ├── tacky::core::tls ─ tacky/https: HTTP uploads and downloads
+   ├── tacky::core::tls ─ tacky/net: HTTP uploads and downloads
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
@@ -60,11 +60,12 @@ tacky-xmpp, did this until 2026-10-07). Everything above the session
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
 Acks to the server are released only after a stanza is stored.
 
-**HTTP.** Every HTTP exchange is Tacky's: tacky/https (`tacky::https`,
-HTTP/1.1 in Tcl) over tacky::core::tls (rustls, the connection's roots and
-the user's anchor), which sends plain http only to this machine and never
-follows https down to http. A Tcl program calls its one-call verbs
-(`tacky::https::get`, `post`, `put`, `cancel ID`). Tacky's own transfers
+**HTTP.** Every HTTP exchange is Tacky's: tacky/net (`tacky::net`, the
+library's network protocols in Tcl, https being the only one so far) over
+tacky::core::tls (rustls, the connection's roots and the user's anchor),
+which sends plain http only to this machine and never follows https down
+to http. A Tcl program calls its one-call verbs (`tacky::net::https::get`,
+`post`, `put`, `cancel ID`). Tacky's own transfers
 (file.tcl, the directory) use it through the
 transfer object's `builtin` backend, and a host makes its own through the
 `http` module: `http upload` (a file or bytes, PUT or POST), `http
@@ -330,10 +331,13 @@ the package `xmpp` is `tacky::xmpp`; tests/backend/ and tests/tacky_integration/
 are tests/client/ and tests/integration/. tacky/xmpp/pkgIndex.tcl registers
 `tacky::xmpp` and its three subpackages, since pkgUnknown looks only one
 level below tacky/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,
-handles httpN) is tacky/https (`tacky::https`: https.tcl sourcing client.tcl,
-the engine; `::tacky::https::*`, handles httpsN; plus the one-call verbs
-get, post, put and cancel by id over one shared handle), its suite
-tests/client/test_https.tcl. The package `tackywire`
+handles httpN) became tacky/https (`tacky::https`: https.tcl sourcing
+client.tcl, the engine; `::tacky::https::*`, handles httpsN; plus the
+one-call verbs get, post, put and cancel by id over one shared handle), its
+suite tests/client/test_https.tcl -- renamed the same day to tacky/net
+(`tacky::net`, the library's network protocols, https being the only one so
+far; commands `::tacky::net::https::*`), the suite keeping its name. The
+package `tackywire`
 (lib/wire/tackywire.tcl) is `tacky::wire` (tacky/wire/wire.tcl); `tackymedia`
 and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
 `tacky::media::native`, `::host` and `::remote` (the files keep their
