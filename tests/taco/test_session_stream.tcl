@@ -394,3 +394,15 @@ test stream-seam-errors {an unknown handle is BAD_HANDLE; connect before configu
     tacky::session::destroy $S
     set out
 } -result {BAD_HANDLE ERROR {node has no tag} ARG 1 ARG ARG}
+
+test stream-r10-the-bound-jid-any-case {the bound JID is compared with user@domain in lower case: one in other case is the account, another account is an auth error never retried} -body {
+    set S [rig::new -autoreconnect 1]
+    set ::rig::Server(jid) ME@Example.TEST/desk
+    rig::connect
+    set out [list [rig::st ready]]
+    set S [rig::new -autoreconnect 1]
+    set ::rig::Server(jid) you@example.test/desk
+    rig::connect
+    set e [first auth_error]
+    lappend out [dict get $e reason] [rig::st state]
+} -result {1 {Server bound an unexpected JID} disconnected}

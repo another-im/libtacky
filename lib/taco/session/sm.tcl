@@ -439,6 +439,12 @@ proc ::tacky::session::sm::Settle {S resumed} {
     if {!$resumed} {
         P $S base_h [G $S delivered_h]
         P $S sent_h 0
+        # A fresh session counts inbound from zero too, whatever the resume
+        # this dial offered said: a SASL2 <success/> may bind afresh without
+        # answering the <resume/> at all, which refuses it as surely as
+        # <failed/> does.
+        P $S received 0
+        if {[G $S resume] ne ""} { P $S resume_refused 1 }
     }
     if {$old eq ""} { return {} }
     return [Pop $S $old]
