@@ -594,9 +594,12 @@ fn try_each(
     Err(Error::Io(kind, format!("connecting to {host}:{port}: {e}")))
 }
 
-/// How long the XEP-0156 lookup may take, each of the connect, the TLS
-/// handshake and every read: it runs only after every TCP endpoint failed,
-/// inside the connect watchdog.
+/// How long the XEP-0156 lookup may take as a whole: the name's
+/// resolution, the connect, the TLS handshake, the request and every read
+/// of the answer together. It runs only after every TCP endpoint failed,
+/// inside the connect watchdog. It was the bound of each of those steps
+/// alone, so a server answering a byte every few seconds held the fetch
+/// (and the handle, Connecting) for days.
 pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// XEP-0156: the `wss://` endpoint `domain`'s host-meta document names,
@@ -611,6 +614,9 @@ pub const HOST_META_TIMEOUT: Duration = Duration::from_secs(5);
 /// only ever holds a certificate the XMPP stream itself was offered. And
 /// should the fetch's verifier ever accept a certificate by an exception,
 /// the answer is refused rather than dialled.
+///
+/// Within [`HOST_META_TIMEOUT`] as a whole; [`discover_websocket_bounded`]
+/// takes a bound, a stop and a hook for the socket.
 pub fn discover_websocket(domain: &str, trust: &TlsTrust, trace: &dyn Fn(String)) -> Result<String, Error> {
     discover_websocket_at(domain, 443, domain, trust, trace)
 }
@@ -624,13 +630,69 @@ pub fn discover_websocket_at(
     trust: &TlsTrust,
     trace: &dyn Fn(String),
 ) -> Result<String, Error> {
+    discover_websocket_bounded(host, port, domain, trust, HOST_META_TIMEOUT, &|| false, &|_| (), trace)
+}
+
+/// [`discover_websocket`] from `host:port` within `within` as a whole (the
+/// resolution, the connect, the handshake, the request and the answer:
+/// every read and write is given what is left of it, and none starts once
+/// it is spent), given up as soon as `stop` says so (asked while the name
+/// resolves and the addresses are tried, and between reads), with
+/// `dialled` handed the socket once it is connected so that a driver's cut
+/// reaches it: the stream core publishes it, as it does a candidate's,
+/// and a destroy shuts it down under a read that is waiting.
+#[allow(clippy::too_many_arguments)]
+pub fn discover_websocket_bounded(
+    host: &str,
+    port: u16,
+    domain: &str,
+    trust: &TlsTrust,
+    within: Duration,
+    stop: &dyn Fn() -> bool,
+    dialled: &dyn Fn(&TcpStream),
+    trace: &dyn Fn(String),
+) -> Result<String, Error> {
     let trust = trust.for_host_meta();
-    let addrs = resolve(host, port, HOST_META_TIMEOUT, &|| false, trace)?;
-    let tcp = try_each(host, port, &addrs, HOST_META_TIMEOUT, &|| false, trace)?;
-    tcp.set_read_timeout(Some(HOST_META_TIMEOUT))?;
-    tcp.set_write_timeout(Some(HOST_META_TIMEOUT))?;
+    let deadline = std::time::Instant::now() + within;
+    let left = || deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
+    let addrs = resolve(host, port, within, stop, trace)?;
+    let mut tcp = try_each(host, port, &addrs, left(), stop, trace)?;
+    dialled(&tcp);
+    let fetched = fetch_host_meta(&mut tcp, domain, &trust, within, deadline, stop);
+    // Done with either way, and the driver may hold a clone of it.
+    let _ = tcp.shutdown(std::net::Shutdown::Both);
+    fetched
+}
+
+/// The exchange of [`discover_websocket_bounded`] over its connected
+/// socket.
+fn fetch_host_meta(
+    tcp: &mut TcpStream,
+    domain: &str,
+    trust: &TlsTrust,
+    within: Duration,
+    deadline: std::time::Instant,
+    stop: &dyn Fn() -> bool,
+) -> Result<String, Error> {
+    let given_up = || Error::io("host-meta: given up");
+    let timed_out = || Error::Io(Kind::TimedOut, format!(
+        "host-meta: no complete response within {}s",
+        within.as_secs_f32()
+    ));
+    if stop() {
+        return Err(given_up());
+    }
     let verdicts = Verdicts::default();
-    let mut tls = wrap_tls(tcp, domain, &trust, false, &verdicts)?;
+    let name = ServerName::try_from(domain.to_owned())
+        .map_err(|e| Error::tls(format!("bad server name {domain:?}: {e}")))?;
+    let mut conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
+        .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
+    // Every read and write, the handshake's among them (rustls drives it
+    // inside the first write), is given what is left of the deadline and
+    // refused once it has passed: a server that dribbles its handshake or
+    // its answer a byte at a time ends here at the bound.
+    let mut io = DeadlineIo { sock: tcp, deadline };
+    let mut tls = rustls::Stream::new(&mut conn, &mut io);
     // An I/O failure that the verifier's refusal caused says so, with the
     // facts the slot holds; the connection logs it, and that is all it is for.
     let failed = |e: std::io::Error| match trust.rejected.take() {
@@ -641,16 +703,23 @@ pub fn discover_websocket_at(
             r.detail,
             r.sha256_hex()
         )),
+        // The deadline, which the socket reports as EAGAIN or DeadlineIo as
+        // TimedOut: named, rather than "resource temporarily unavailable".
+        None if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => timed_out(),
+        None if stop() => given_up(),
         None => Error::Io(kind_of(&e), format!("host-meta: {e}")),
     };
     tls.write_all(super::hostmeta::request(domain).as_bytes()).map_err(&failed)?;
     // Read until the response's own framing says it is whole, or the
     // server closes: a keep-alive front end that ignores `Connection:
     // close` holds the socket open after a complete answer, and waiting for
-    // its EOF was waiting for the read timeout.
+    // its EOF was waiting for the deadline.
     let mut raw = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
+        if stop() {
+            return Err(given_up());
+        }
         match tls.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
@@ -664,18 +733,13 @@ pub fn discover_websocket_at(
             }
             // A close without close_notify is the end, as for the stream.
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            // The read timeout, which the socket reports as EAGAIN: the
-            // response is still not whole by its framing and the server has
-            // not closed. Named, rather than "resource temporarily
-            // unavailable".
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
-                return Err(Error::Io(Kind::TimedOut, format!(
-                    "host-meta: no complete response within {}s",
-                    HOST_META_TIMEOUT.as_secs()
-                )));
-            }
             Err(e) => return Err(failed(e)),
         }
+    }
+    // A cut lands here as the end of the answer: whatever came before it
+    // is not taken.
+    if stop() {
+        return Err(given_up());
     }
     // Not reachable while the trust above holds no exception; kept so that
     // a change there cannot quietly launder one into a verified link.

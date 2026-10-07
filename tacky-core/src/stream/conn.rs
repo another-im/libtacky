@@ -842,10 +842,23 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
     }
     if srv && cfg.discover_websocket && !ctx.cut() {
         let trace = |line: String| ctx.log(LogLevel::Debug, line);
-        let found = match &cfg.host_meta_at {
-            Some((h, p)) => super::transport::discover_websocket_at(h, *p, domain, &cfg.trust, &trace),
-            None => super::transport::discover_websocket(domain, &cfg.trust, &trace),
+        // One deadline for the whole fetch, the host's cut asked between
+        // its steps and its socket published, so that a destroy ends a
+        // read the server is dribbling (S1 of the alpha7 core audit).
+        let (h, p) = match &cfg.host_meta_at {
+            Some((h, p)) => (h.as_str(), *p),
+            None => (domain, 443),
         };
+        let found = super::transport::discover_websocket_bounded(
+            h,
+            p,
+            domain,
+            &cfg.trust,
+            super::transport::HOST_META_TIMEOUT,
+            &|| ctx.cut(),
+            &|tcp| ctx.publish(tcp),
+            &trace,
+        );
         match found {
             Ok(url) => {
                 ctx.log(LogLevel::Info, format!("{domain}: host-meta names {url}"));

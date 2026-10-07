@@ -11,7 +11,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tacky_core::stream::transport::{HOST_META_TIMEOUT, TlsTrust, discover_websocket_at};
+use tacky_core::stream::transport::{HOST_META_TIMEOUT, TlsTrust, discover_websocket_at, discover_websocket_bounded};
 
 type ServerTls = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
 
@@ -133,5 +133,111 @@ fn bytes_that_are_not_tls_after_the_handshake_fail_the_read() {
     let e = discover(port, &trust).unwrap_err();
     assert!(e.starts_with("io: host-meta: ") && !e.contains("was refused"), "{e}");
     assert!(!e.contains("no complete response") && !e.contains("names no"), "{e}");
+    h.join().unwrap();
+}
+
+/// S1 of the alpha7 core audit: the fetch had a timeout per read and none
+/// as a whole, so a server writing its answer one byte at a time, each
+/// inside the timeout, held it (and the stream's handle, Connecting) for as
+/// long as it kept going. Now one deadline bounds the whole fetch: here a
+/// byte every 400 ms against a deadline of 1 s ends at the deadline.
+#[test]
+fn a_host_meta_answer_dribbled_byte_by_byte_ends_at_its_deadline() {
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let (port, trust, h) = serve(move |tls| {
+        let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{XRD}", XRD.len());
+        for b in answer.as_bytes() {
+            if tls.write_all(&[*b]).and_then(|()| tls.flush()).is_err() {
+                return;
+            }
+            if done_rx.recv_timeout(Duration::from_millis(400)).is_ok() {
+                return;
+            }
+        }
+    });
+    let t0 = Instant::now();
+    let e = discover_websocket_bounded("127.0.0.1", port, "localhost", &trust, Duration::from_secs(1), &|| false, &|_| (), &|_| ())
+        .unwrap_err()
+        .to_string();
+    let took = t0.elapsed();
+    let _ = done_tx.send(());
+    assert_eq!(e, "io: host-meta: no complete response within 1s");
+    assert!(took >= Duration::from_millis(900) && took < Duration::from_millis(1800), "{took:?}");
+    h.join().unwrap();
+}
+
+/// The same for the handshake: a peer that accepts the connection and
+/// answers the ClientHello a byte at a time (the first bytes of a TLS
+/// record that never completes) is given up at the deadline too.
+#[test]
+fn a_handshake_dribbled_byte_by_byte_ends_at_the_deadline() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let h = std::thread::spawn(move || {
+        let (mut tcp, _) = l.accept().unwrap();
+        let mut hello = [0u8; 512];
+        let _ = tcp.read(&mut hello);
+        // A handshake record's header, then a body of 16 KiB that never comes.
+        for b in [0x16u8, 0x03, 0x03, 0x40, 0x00].iter().chain(std::iter::repeat(&0u8).take(64)) {
+            if tcp.write_all(&[*b]).is_err() {
+                return;
+            }
+            if done_rx.recv_timeout(Duration::from_millis(400)).is_ok() {
+                return;
+            }
+        }
+    });
+    let (_, _, trust) = cert();
+    let t0 = Instant::now();
+    let e = discover_websocket_bounded("127.0.0.1", port, "localhost", &trust, Duration::from_secs(1), &|| false, &|_| (), &|_| ())
+        .unwrap_err()
+        .to_string();
+    let took = t0.elapsed();
+    let _ = done_tx.send(());
+    assert_eq!(e, "io: host-meta: no complete response within 1s");
+    assert!(took < Duration::from_millis(1800), "{took:?}");
+    h.join().unwrap();
+}
+
+/// The driver's cut reaches the fetch: the socket is handed to `dialled`
+/// (the stream core publishes it, so a destroy shuts it down), and `stop`
+/// is honoured, so a fetch waiting on a server that says nothing ends at
+/// once with "given up", not at its deadline.
+#[test]
+fn a_cut_socket_and_a_stop_end_the_fetch_at_once() {
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let (port, trust, h) = serve(move |_tls| {
+        let _ = done_rx.recv();
+    });
+    let held: std::sync::Mutex<Option<TcpStream>> = std::sync::Mutex::new(None);
+    let stopped = std::sync::atomic::AtomicBool::new(false);
+    let t0 = Instant::now();
+    let e = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+            if let Some(s) = held.lock().unwrap().as_ref() {
+                s.shutdown(std::net::Shutdown::Both).unwrap();
+            }
+        });
+        discover_websocket_bounded(
+            "127.0.0.1",
+            port,
+            "localhost",
+            &trust,
+            Duration::from_secs(10),
+            &|| stopped.load(std::sync::atomic::Ordering::SeqCst),
+            &|tcp| *held.lock().unwrap() = Some(tcp.try_clone().unwrap()),
+            &|_| (),
+        )
+        .unwrap_err()
+        .to_string()
+    });
+    let took = t0.elapsed();
+    done_tx.send(()).unwrap();
+    assert_eq!(e, "io: host-meta: given up");
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(held.lock().unwrap().is_some(), "the socket was handed over");
     h.join().unwrap();
 }
