@@ -862,6 +862,24 @@ impl Transport {
         Some(crate::certtrust::tls_server_end_point(leaf))
     }
 
+    /// RFC 9266 `tls-exporter` of a finished TLS 1.3 handshake as bytes,
+    /// for a caller without the `sasl` crate's [`ChannelBinding`] (the
+    /// stream core). `None` under TLS 1.2 (see [`Self::tls12_exporter`]),
+    /// on a plain connection or before the handshake.
+    pub fn tls_exporter(&self) -> Option<Vec<u8>> {
+        let conn = self.tls_conn().filter(|c| !c.is_handshaking())?;
+        match exporter_binding(conn) {
+            ChannelBinding::TlsExporter(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// The server's leaf certificate, DER, once the handshake is done.
+    pub fn peer_certificate(&self) -> Option<Vec<u8>> {
+        let conn = self.tls_conn()?;
+        Some(conn.peer_certificates()?.first()?.as_ref().to_vec())
+    }
+
     /// Read some bytes. For WebSocket this is one frame's payload.
     ///
     /// The count is of progress, not of bytes appended: zero means the peer

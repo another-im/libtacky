@@ -165,7 +165,10 @@ pub mod stream;
 #[cfg_attr(docsrs, doc(cfg(feature = "net")))]
 pub mod transport;
 #[cfg(feature = "net")]
-mod wakeup;
+// Public, hidden, for tacky-core's stream core (its I/O thread waits the
+// same way the runner's does) until the module moves there (milestone M4).
+#[doc(hidden)]
+pub mod wakeup;
 #[cfg(feature = "browser")]
 #[cfg_attr(docsrs, doc(cfg(feature = "browser")))]
 pub mod browser;

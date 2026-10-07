@@ -153,6 +153,19 @@ impl Reader {
         *self = Self::new(self.framing);
     }
 
+    /// Restart at an element boundary, keeping the bytes not yet parsed:
+    /// RFC 6120 §4.3.3's restart, where the server's new header may already
+    /// sit behind the element that asked for it (`<success/>`). [`reset`]
+    /// drops them, which is right after STARTTLS (nothing read in the clear
+    /// may be read as the secured stream) and wrong here.
+    ///
+    /// [`reset`]: Reader::reset
+    pub fn restart(&mut self) {
+        let pending = core::mem::take(&mut self.pending);
+        *self = Self::new(self.framing);
+        self.pending = pending;
+    }
+
     /// Start a new document but keep unread bytes.
     ///
     /// RFC 7395 delivers one *complete* element per frame, so each frame is its

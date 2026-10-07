@@ -28,9 +28,9 @@
 use std::time::Duration;
 
 #[cfg(unix)]
-pub(crate) use unix::{Wakeup, handle, wait};
+pub use unix::{Wakeup, handle, wait};
 #[cfg(windows)]
-pub(crate) use windows::{Wakeup, handle, wait};
+pub use windows::{Wakeup, handle, wait};
 
 /// A `poll` timeout in milliseconds: `None` blocks, and a huge one is clamped
 /// rather than wrapped.
@@ -51,17 +51,18 @@ mod unix {
     use crate::error::Error;
 
     /// The raw descriptor `wait` takes.
-    pub(crate) type Handle = RawFd;
+    pub type Handle = RawFd;
 
     /// The socket's descriptor, for [`wait`].
-    pub(crate) fn handle(tcp: &TcpStream) -> Handle {
+    pub fn handle(tcp: &TcpStream) -> Handle {
         tcp.as_raw_fd()
     }
 
     /// A wakeup the transport thread waits on beside its socket: an eventfd
     /// where there is one, a pipe everywhere else. The read end is what
     /// `wait` polls; on an eventfd the two ends are the same descriptor.
-    pub(crate) struct Wakeup {
+    #[derive(Debug)]
+    pub struct Wakeup {
         read: OwnedFd,
         write: Option<OwnedFd>,
     }
@@ -69,7 +70,7 @@ mod unix {
     impl Wakeup {
         /// An eventfd on Linux and Android, a pipe everywhere else: `eventfd`
         /// is the pipe where there is no eventfd, chosen when compiling.
-        pub(crate) fn new() -> Result<Self, Error> {
+        pub fn new() -> Result<Self, Error> {
             Self::eventfd()
         }
 
@@ -94,7 +95,7 @@ mod unix {
         /// the path a Mac and a phone take is run here and not only there --
         /// which is all a Linux or Android build has it for.
         #[cfg(any(test, not(any(target_os = "linux", target_os = "android"))))]
-        pub(crate) fn pipe() -> Result<Self, Error> {
+        pub fn pipe() -> Result<Self, Error> {
             let mut fds: [libc::c_int; 2] = [-1, -1];
             // SAFETY: `fds` is a valid two-element array for pipe(2).
             if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
@@ -118,7 +119,7 @@ mod unix {
             Ok(Self { read, write: Some(write) })
         }
 
-        pub(crate) fn signal(&self) {
+        pub fn signal(&self) {
             match &self.write {
                 None => {
                     let one: u64 = 1;
@@ -141,7 +142,7 @@ mod unix {
             }
         }
 
-        pub(crate) fn drain(&self) {
+        pub fn drain(&self) {
             match &self.write {
                 None => {
                     let mut v: u64 = 0;
@@ -169,14 +170,14 @@ mod unix {
         }
 
         /// The descriptor `wait` polls.
-        pub(crate) fn handle(&self) -> Handle {
+        pub fn handle(&self) -> Handle {
             self.read.as_raw_fd()
         }
     }
 
     /// Block until the socket is readable (or hung up), the wakeup fires, or
     /// `timeout` passes. Returns `(socket, wakeup)`.
-    pub(crate) fn wait(sock: Handle, wake: Handle, timeout: Option<Duration>) -> io::Result<(bool, bool)> {
+    pub fn wait(sock: Handle, wake: Handle, timeout: Option<Duration>) -> io::Result<(bool, bool)> {
         let mut fds = [
             libc::pollfd {
                 fd: sock,
@@ -224,23 +225,24 @@ mod windows {
     use crate::error::Error;
 
     /// The raw socket `wait` takes.
-    pub(crate) type Handle = RawSocket;
+    pub type Handle = RawSocket;
 
     /// The socket's handle, for [`wait`].
-    pub(crate) fn handle(tcp: &TcpStream) -> Handle {
+    pub fn handle(tcp: &TcpStream) -> Handle {
         tcp.as_raw_socket()
     }
 
     /// A wakeup the transport thread waits on beside its socket: a loopback
     /// TCP pair. `tx` is written from any thread, `rx` is what the transport
     /// thread polls and drains.
-    pub(crate) struct Wakeup {
+    #[derive(Debug)]
+    pub struct Wakeup {
         tx: TcpStream,
         rx: TcpStream,
     }
 
     impl Wakeup {
-        pub(crate) fn new() -> Result<Self, Error> {
+        pub fn new() -> Result<Self, Error> {
             Self::pair().map_err(|e| Error::Io(format!("loopback wakeup: {e}")))
         }
 
@@ -269,14 +271,14 @@ mod windows {
             Ok(Self { tx, rx })
         }
 
-        pub(crate) fn signal(&self) {
+        pub fn signal(&self) {
             // One byte; `WouldBlock` means the buffer is full of earlier
             // signals none of which has been drained yet, so a wakeup is
             // already pending. Any other failure is the pair being torn down.
             let _ = (&self.tx).write(&[1]);
         }
 
-        pub(crate) fn drain(&self) {
+        pub fn drain(&self) {
             let mut buf = [0u8; 64];
             // Read until the non-blocking socket says there is nothing left. A
             // closed pair (0) or an error ends it as well.
@@ -284,7 +286,7 @@ mod windows {
         }
 
         /// The socket `wait` polls.
-        pub(crate) fn handle(&self) -> Handle {
+        pub fn handle(&self) -> Handle {
             self.rx.as_raw_socket()
         }
     }
@@ -295,7 +297,7 @@ mod windows {
     /// `WSAPoll` is `poll(2)` for sockets: the same array, the same flags
     /// (`POLLIN` there is `POLLRDNORM | POLLRDBAND`), and only the readiness
     /// flags may be asked for -- `POLLERR` and `POLLHUP` come back unasked.
-    pub(crate) fn wait(sock: Handle, wake: Handle, timeout: Option<Duration>) -> io::Result<(bool, bool)> {
+    pub fn wait(sock: Handle, wake: Handle, timeout: Option<Duration>) -> io::Result<(bool, bool)> {
         // `RawSocket` is `u64`; a `SOCKET` is `usize`. Both are the handle the
         // kernel gave, so this is a re-spelling, not a conversion.
         let mut fds = [

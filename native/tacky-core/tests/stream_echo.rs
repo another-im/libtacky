@@ -1,0 +1,335 @@
+//! The stream ABI against the relay in echo mode: connect, OPEN, the header
+//! and its restart, elements both ways in both framings, the TLS policies,
+//! the component mapping, and the end of a connection however it comes.
+
+mod stream_support;
+
+use std::time::{Duration, Instant};
+
+use stream_support::*;
+use tacky_core::view::OwnedNode;
+
+fn echoed(c: &Client, id: &str) {
+    let wire = c.send_ok(&message(id, "hello"));
+    assert!(wire > 40, "{wire}");
+    let back = c.expect_element();
+    assert_eq!((back.tag.as_str(), back.ns.as_str()), ("message", "jabber:client"));
+    assert_eq!(attr(&back, "id"), Some(id));
+    assert_eq!(back.children[0].body, "hello");
+    assert_eq!(back.children[0].ns, "jabber:client");
+}
+
+#[test]
+fn a_plain_stream_opens_and_echoes_an_element() {
+    let (_r, c, link) = echo(Mode::Plain, TLS_NONE);
+    assert_eq!((link.transport.as_str(), link.encrypted, link.opened), ("tcp", false, false));
+    assert_eq!((link.endpoint_source.as_str(), link.host.as_str()), ("manual", "127.0.0.1"));
+    let h = c.open_and_read();
+    assert_eq!((h.tag.as_str(), h.ns.as_str()), ("stream", STREAMS));
+    assert_eq!(attr(&h, "id"), Some("r1"));
+    assert_eq!(attr(&h, "xmlns"), Some("jabber:client"));
+    assert_eq!(attr(&h, "from"), Some("localhost"));
+    echoed(&c, "m1");
+}
+
+#[test]
+fn starttls_required_speaks_the_preamble_as_trace_and_hands_over_the_secured_stream() {
+    let r = relay::spawn(RelayConfig::echo(Mode::StartTls));
+    let c = Client::new();
+    assert_eq!(c.connect(&Cfg::relay(&r, Mode::StartTls, TLS_REQUIRED)), OK);
+    let (open, before) = c.until(|e| matches!(e, Ev::Open(_)));
+    let Ev::Open(link) = open else { unreachable!() };
+    assert!(link.encrypted && !link.direct_tls && !link.opened);
+    assert_eq!(link.tls_version, "TLSv1.3");
+    assert!(!link.cipher.is_empty());
+    assert!(link.cert_subject.contains("stream-relay"), "{}", link.cert_subject);
+    let traces: Vec<(i32, String)> =
+        before.iter().filter_map(|e| if let Ev::Trace(d, t) = e { Some((*d, t.clone())) } else { None }).collect();
+    assert!(traces.iter().any(|(d, t)| *d == 1 && t.contains("<stream:stream")), "{traces:?}");
+    assert!(traces.iter().any(|(d, t)| *d == 0 && t.contains("<starttls")), "{traces:?}");
+    assert!(traces.iter().any(|(d, t)| *d == 1 && t.contains("<starttls")), "{traces:?}");
+    // The host's first header is the secured stream's.
+    let h = c.open_and_read();
+    assert_eq!(attr(&h, "id"), Some("r1"));
+    echoed(&c, "m1");
+}
+
+#[test]
+fn direct_tls_speaks_tls_from_the_first_byte() {
+    let (_r, c, link) = echo(Mode::Direct, TLS_REQUIRED);
+    assert!(link.encrypted && link.direct_tls);
+    assert_eq!(link.port, _r.port);
+    c.open_and_read();
+    echoed(&c, "d1");
+}
+
+#[test]
+fn wss_speaks_rfc7395_framing_with_open_as_the_header() {
+    let (_r, c, link) = echo(Mode::Wss, TLS_REQUIRED);
+    assert_eq!(link.transport, "websocket");
+    assert!(link.encrypted && link.direct_tls);
+    let h = c.open_and_read();
+    assert_eq!((h.tag.as_str(), h.ns.as_str()), ("open", FRAMING));
+    assert_eq!(attr(&h, "xmlns"), Some("jabber:client"));
+    for i in 0..5 {
+        echoed(&c, &format!("w{i}"));
+    }
+}
+
+#[test]
+fn ws_without_tls_is_not_reported_as_encrypted() {
+    let (_r, c, link) = echo(Mode::Ws, TLS_NONE);
+    assert_eq!(link.transport, "websocket");
+    assert!(!link.encrypted && !link.direct_tls);
+    c.open_and_read();
+    echoed(&c, "p1");
+}
+
+#[test]
+fn a_ws_url_under_required_tls_is_refused_before_a_stream() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Ws));
+    let c = Client::new();
+    c.connect(&Cfg::relay(&r, Mode::Ws, TLS_REQUIRED));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_TLS, "{reason}");
+}
+
+#[test]
+fn prefer_without_starttls_hands_over_the_header_and_features_in_the_clear() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Plain));
+    let c = Client::new();
+    c.connect(&Cfg::relay(&r, Mode::Plain, TLS_PREFER));
+    let link = c.expect_open();
+    assert!(link.opened && !link.encrypted);
+    let Ev::Header(h) = c.next() else { panic!("HEADER first") };
+    assert_eq!(attr(&h, "id"), Some("r1"));
+    assert_eq!(c.expect_element().tag, "features");
+    // The core's header counts as the first open: sending works at once.
+    echoed(&c, "clear");
+    // And the host's next open is an ordinary restart (here after the
+    // relay's `<restarted/>`, as after a SASL success).
+    c.send_ok(&cmd("restart"));
+    assert_eq!(c.expect_element().tag, "restarted");
+    assert_eq!(c.open(), OK);
+    let Ev::Header(h) = c.next() else { panic!("HEADER after the restart") };
+    assert_eq!(attr(&h, "id"), Some("r2"));
+}
+
+#[test]
+fn prefer_with_starttls_offered_secures_the_stream() {
+    let (_r, c, link) = echo(Mode::StartTls, TLS_PREFER);
+    assert!(link.encrypted && !link.opened);
+    c.open_and_read();
+}
+
+#[test]
+fn starttls_absent_under_required_tls_refuses_rather_than_falls_back() {
+    let r = relay::spawn(RelayConfig::echo(Mode::Plain));
+    let c = Client::new();
+    c.connect(&Cfg::relay(&r, Mode::Plain, TLS_REQUIRED));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_TLS, "{reason}");
+    assert!(reason.contains("starttls"), "{reason}");
+}
+
+/// RFC 6120 §4.3.3: the relay writes `<restarted/>` and its next header in
+/// one write, so the header sits unparsed behind the element when the host
+/// restarts; the restart keeps it.
+#[test]
+fn a_restart_keeps_the_header_already_read_behind_the_element() {
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("restart"));
+    assert_eq!(c.expect_element().tag, "restarted");
+    assert_eq!(c.open(), OK);
+    let Ev::Header(h) = c.next() else { panic!("HEADER after the restart") };
+    assert_eq!(attr(&h, "id"), Some("r2"));
+    assert_eq!(c.expect_element().tag, "features");
+    echoed(&c, "after");
+}
+
+#[test]
+fn a_websocket_restart_is_another_open() {
+    let (_r, c, _) = echo(Mode::Wss, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("restart"));
+    assert_eq!(c.expect_element().tag, "restarted");
+    assert_eq!(c.open(), OK);
+    let Ev::Header(h) = c.next() else { panic!("HEADER after the restart") };
+    assert_eq!((h.tag.as_str(), attr(&h, "id")), ("open", Some("r2")));
+    assert_eq!(c.expect_element().tag, "features");
+    echoed(&c, "after");
+}
+
+/// XEP-0114: the host speaks jabber:client, the wire jabber:component:accept,
+/// at every depth, both ways.
+#[test]
+fn a_component_stream_maps_its_namespace_both_ways() {
+    let (l, port) = listener();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, false);
+        let head = w.read_until("'>");
+        assert!(head.contains("xmlns='jabber:component:accept'"), "{head}");
+        w.send(&format!(
+            "<stream:stream xmlns='jabber:component:accept' xmlns:stream='{STREAMS}' id='c1' from='localhost'>"
+        ));
+        let got = w.read_until("</message>");
+        assert!(got.contains("<message xmlns='jabber:component:accept'"), "{got}");
+        assert!(!got.contains("jabber:client"), "{got}");
+        w.send("<message xmlns='jabber:component:accept' id='in'><body>hi</body></message>");
+        w.until_gone();
+    });
+    let c = Client::new();
+    c.connect(&Cfg::tcp(port, TLS_NONE));
+    c.expect_open();
+    assert_eq!(c.open_ns("jabber:component:accept"), OK);
+    let Ev::Header(h) = c.next() else { panic!("HEADER") };
+    assert_eq!(attr(&h, "xmlns"), Some("jabber:component:accept"));
+    c.send_ok(&message("out", "x"));
+    let m = c.expect_element();
+    assert_eq!((m.ns.as_str(), m.children[0].ns.as_str()), ("jabber:client", "jabber:client"));
+    assert_eq!(c.close(false), OK);
+    drop(c);
+    server.join().unwrap();
+}
+
+#[test]
+fn a_polite_close_writes_the_footer_and_ends_when_the_server_answers() {
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    let t0 = Instant::now();
+    assert_eq!(c.close(true), OK);
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_EOF, "{reason}");
+    assert!(t0.elapsed() < Duration::from_millis(1500), "{:?}", t0.elapsed());
+    // Kind 0 for ever, and only poll, info, stats and destroy answer.
+    assert!(c.poll().is_none());
+    assert_eq!(c.send(&message("late", "x")).0, E_CLOSED);
+    assert_eq!(c.open(), E_CLOSED);
+    assert_eq!(c.close(true), E_CLOSED);
+    assert_eq!(c.binding(3), Err(E_CLOSED));
+    assert!(c.stats().bytes_out > 0);
+}
+
+#[test]
+fn an_impolite_close_is_closed_at_once_and_drops_what_was_not_polled() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    c.send_ok(&cmd("burst").attr("n", "50"));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(c.close(false), OK);
+    // Nothing of the burst: CLOSED is next.
+    match c.poll() {
+        Some(Ev::Closed(code, reason)) => assert_eq!((code, reason.as_str()), (CLOSED_EOF, "closed by the host")),
+        e => panic!("{e:?}"),
+    }
+    assert!(c.poll().is_none());
+}
+
+#[test]
+fn the_servers_footer_is_a_footer_event_then_its_eof_closed() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    c.send_ok(&cmd("footer"));
+    match c.next() {
+        Ev::Footer(None) => {}
+        e => panic!("{e:?}"),
+    }
+    c.send_ok(&cmd("drop"));
+    let (code, _) = c.expect_closed();
+    assert_eq!(code, CLOSED_EOF);
+}
+
+#[test]
+fn a_websocket_footer_carries_its_close_element() {
+    let (_r, c, _) = echo(Mode::Ws, TLS_NONE);
+    c.open_and_read();
+    c.send_ok(&cmd("footer"));
+    match c.next() {
+        Ev::Footer(Some(n)) => assert_eq!((n.tag.as_str(), n.ns.as_str()), ("close", FRAMING)),
+        e => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn the_server_hanging_up_is_closed_eof() {
+    let (_r, c, _) = echo(Mode::Direct, TLS_REQUIRED);
+    c.open_and_read();
+    c.send_ok(&cmd("drop"));
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_EOF, "{reason}");
+}
+
+#[test]
+fn calls_out_of_order_are_refused_with_the_state() {
+    let c = Client::new();
+    assert_eq!(c.send(&message("x", "y")).0, E_STATE);
+    assert_eq!(c.open(), E_STATE);
+    assert_eq!(c.close(true), E_STATE);
+    assert_eq!(c.binding(1), Err(E_STATE));
+    let mut link = std::ptr::null();
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_info(c.s, &mut link) }, E_STATE);
+    assert!(link.is_null());
+    let r = relay::spawn(RelayConfig::echo(Mode::Plain));
+    assert_eq!(c.connect(&Cfg::relay(&r, Mode::Plain, TLS_NONE)), OK);
+    assert_eq!(c.connect(&Cfg::relay(&r, Mode::Plain, TLS_NONE)), E_STATE);
+    // Connecting: no stream yet.
+    assert_eq!(c.open(), E_STATE);
+    c.expect_open();
+    // Connected, not opened: nothing to send an element in yet.
+    assert_eq!(c.send(&message("x", "y")).0, E_STATE);
+    assert!(last_error().contains("not open"), "{}", last_error());
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_info(c.s, &mut link) }, OK);
+    // SAFETY: valid until destroy.
+    assert_eq!(link_copy(unsafe { &*link }).transport, "tcp");
+}
+
+#[test]
+fn views_the_writer_refuses_are_refused_with_nothing_written() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    let before = c.stats().bytes_out;
+    assert_eq!(c.send(&OwnedNode::new("bad name", "jabber:client")).0, E_ARG);
+    assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").attr("xmlns", "x")).0, E_ARG);
+    assert_eq!(c.send(&OwnedNode::new("m", "jabber:client").text("\u{1}")).0, E_ARG);
+    let header_with_child = OwnedNode::new("stream", STREAMS).child(OwnedNode::new("x", ""));
+    let v = header_with_child.view();
+    // SAFETY: a live handle, a readable view.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_open(c.s, v.root()) }, E_ARG);
+    let bad_attr = OwnedNode::new("stream", STREAMS).attr_ns("urn:other", "a", "b");
+    let v = bad_attr.view();
+    // SAFETY: as above.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_open(c.s, v.root()) }, E_ARG);
+    // Still a working stream, and nothing went out.
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(c.stats().bytes_out, before);
+    echoed(&c, "fine");
+}
+
+#[test]
+fn stats_count_both_ways_and_the_last_read() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    assert_eq!(c.stats().last_read_ms, 0);
+    c.open_and_read();
+    let wire = c.send_ok(&message("s", "count me"));
+    c.expect_element();
+    let st = c.stats();
+    assert!(st.bytes_out >= wire as u64, "{st:?}");
+    assert!(st.bytes_in > wire as u64, "{st:?}");
+    assert!(st.last_read_ms > 0 && st.last_read_ms <= tacky_core::ffi::err::tacky_stream_now_ms());
+    assert_eq!(st.queued_out, 0);
+}
+
+#[test]
+fn release_drops_the_last_view_and_poll_goes_on() {
+    let (_r, c, _) = echo(Mode::Plain, TLS_NONE);
+    c.open_and_read();
+    c.send_ok(&message("r", "x"));
+    c.expect_element();
+    // SAFETY: a live handle.
+    unsafe { tacky_core::ffi::stream::tacky_stream_release(c.s) };
+    unsafe { tacky_core::ffi::stream::tacky_stream_release(c.s) };
+    echoed(&c, "again");
+}

@@ -94,6 +94,11 @@ pub mod tackycore;
 /// cbindgen:ignore
 pub mod err;
 pub mod keyring;
+/// The stream ABI of tacky_stream.h (`tacky_stream_*`), declared there.
+///
+/// cbindgen:ignore
+#[cfg(feature = "net")]
+pub mod stream;
 pub mod tls;
 /// The fragment API of tacky_stream.h (`tacky_xml_*`), declared there.
 ///

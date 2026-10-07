@@ -137,6 +137,17 @@ pub fn fingerprint(der: &[u8]) -> [u8; 32] {
     Sha256::digest(der).into()
 }
 
+/// The facts of a certificate that verified, in a refusal's shape (reason
+/// and detail empty): what a connection's info shows of its leaf.
+pub fn describe(host: &str, der: &[u8]) -> CertReport {
+    let info = parse_certificate(der);
+    let (subject, issuer, not_before, not_after) = match info {
+        Some(i) => (i.subject, i.issuer, i.not_before, i.not_after),
+        None => (String::new(), String::new(), None, None),
+    };
+    CertReport { host: host.to_owned(), reason: "", detail: String::new(), sha256: fingerprint(der), subject, issuer, not_before, not_after }
+}
+
 /// RFC 5929 §4.1's `tls-server-end-point` channel binding for a server
 /// certificate: its DER hashed with the hash of its own signature algorithm,
 /// SHA-256 where that is MD5 or SHA-1 -- and here also where the algorithm

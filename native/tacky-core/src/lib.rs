@@ -33,6 +33,10 @@
 pub mod backend;
 pub mod ffi;
 pub mod host;
+/// The stream core: one connection per handle, bytes to elements and back
+/// (the C ABI is `ffi::stream`, declared by include/tacky_stream.h).
+#[cfg(feature = "net")]
+pub mod stream;
 pub mod tree;
 /// The element view of tacky_stream.h, hand-written there, so the generated
 /// header leaves this module out.
