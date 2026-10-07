@@ -9,7 +9,7 @@
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackykeyring_faults.tcl /path/to/_build/ext/tackykeyring
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
-package require tackykeyring
+package require tacky::keyring::native
 
 set fails 0
 proc check {name cond} {
@@ -31,16 +31,16 @@ file mkdir $dir
 set doc "{\"path\":\"[file join $dir none.keys]\"}"
 
 puts "-- tacky_keyring_call"
-check "the call answers when nothing is faulted" {[string match {*"exists":false*} [tackykeyring::call exists $doc]]}
-check "a panic below the boundary is PANIC" {[lindex [faulted tacky_keyring_call=5 {tackykeyring::call exists $doc}] 0] eq {TACKY tackykeyring 5 PANIC}}
-check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_keyring_call=42 {tackykeyring::call exists $doc}] 0] eq {TACKY tackykeyring 42 OTHER}}
-set r [faulted tacky_keyring_call=0 {tackykeyring::call exists $doc}]
-check "OK with no document is a PANIC, never an empty answer" {[lindex $r 0] eq {TACKY tackykeyring 5 PANIC} && [string match {*returned OK and no document*} [lindex $r 1]]}
+check "the call answers when nothing is faulted" {[string match {*"exists":false*} [tacky::keyring::native::call exists $doc]]}
+check "a panic below the boundary is PANIC" {[lindex [faulted tacky_keyring_call=5 {tacky::keyring::native::call exists $doc}] 0] eq {TACKY tacky::keyring::native 5 PANIC}}
+check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_keyring_call=42 {tacky::keyring::native::call exists $doc}] 0] eq {TACKY tacky::keyring::native 42 OTHER}}
+set r [faulted tacky_keyring_call=0 {tacky::keyring::native::call exists $doc}]
+check "OK with no document is a PANIC, never an empty answer" {[lindex $r 0] eq {TACKY tacky::keyring::native 5 PANIC} && [string match {*returned OK and no document*} [lindex $r 1]]}
 
 puts "-- the profile lock"
-set r [faulted flock=5 {tackykeyring::lock_profile $dir}]
+set r [faulted flock=5 {tacky::keyring::native::lock_profile $dir}]
 check "a lock the kernel refuses for another reason is LOCK_IO, naming it" {[lindex $r 0 3] eq "LOCK_IO" && [string match "cannot lock *: Input/output error" [lindex $r 1]]}
-check "and holds nothing: the profile can be locked at once" {[catch {tackykeyring::unlock_profile [tackykeyring::lock_profile $dir]}] == 0}
+check "and holds nothing: the profile can be locked at once" {[catch {tacky::keyring::native::unlock_profile [tacky::keyring::native::lock_profile $dir]}] == 0}
 
 file delete -force $dir
 puts ""

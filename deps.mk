@@ -611,7 +611,7 @@ $(EXT_DIR)/tackykeyring/libtacky_core.so: $(RUST_FFI_SO)
 $(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c $(EXT_SRC)/tackykeyring/tackykeyring.h $(EXT_COMMON_H) $(EXT_DIR)/tackykeyring/libtacky_core.so
 	$(CC) $(TCLEXT_CFLAGS) -shared -I$(EXT_SRC)/tackykeyring -o $@ $(EXT_SRC)/tackykeyring/tackykeyring.c \
 	    -L$(EXT_DIR)/tackykeyring -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
-	printf 'package ifneeded tackykeyring 0.1 [list load [file join $$dir tackykeyring[info sharedlibextension]] Tackykeyring]\n' \
+	printf 'package ifneeded tacky::keyring::native 0.1 [list load [file join $$dir tackykeyring[info sharedlibextension]] Tackykeyring]\n' \
 	    > $(EXT_DIR)/tackykeyring/pkgIndex.tcl
 
 ## tackycore: the `tackycore` Tcl 9 extension, the binding of tacky-core -> _build/ext/tackycore/

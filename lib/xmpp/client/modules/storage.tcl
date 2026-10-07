@@ -259,7 +259,7 @@ snit::type taco_storage {
     }
 
     method HasKeyring {} {
-        expr {$options(-store-path) ne "" && [::tackykeyring::exists [$self KeyringPath]]}
+        expr {$options(-store-path) ne "" && [::tacky::keyring::exists [$self KeyringPath]]}
     }
 
     # The keyring's metadata: {slots {..} hardware {..} autolock N
@@ -268,7 +268,7 @@ snit::type taco_storage {
         if {![$self HasKeyring]} {
             return [dict create slots {} hardware {} autolock 0 pending_rekey 0]
         }
-        ::tackykeyring::info [$self KeyringPath]
+        ::tacky::keyring::info [$self KeyringPath]
     }
 
     # A secret as tacky::keyring spells it: `kind` is passphrase, pin or key
@@ -331,7 +331,7 @@ snit::type taco_storage {
         if {[$self HasKeyring]} {
             if {![HasContent $path]} { return locked }
             switch -- [$self Probe $path] {
-                opens { ::tackykeyring::delete [$self KeyringPath] }
+                opens { ::tacky::keyring::delete [$self KeyringPath] }
                 wrong { return locked }
             }
         } elseif {[HasContent $path] && [$self Probe $path] eq "wrong"} {
@@ -400,7 +400,7 @@ snit::type taco_storage {
             }
         }
         if {![llength $failed] && [dict get [$self KeyringInfo] pending_rekey]} {
-            catch {::tackykeyring::set_pending_rekey [$self KeyringPath] 0}
+            catch {::tacky::keyring::set_pending_rekey [$self KeyringPath] 0}
         }
         return $failed
     }
@@ -583,7 +583,7 @@ snit::type taco_storage {
             error "storage has no $kind slot"
         }
         $self Unwrapping $kind {
-            set dek [::tackykeyring::unwrap [$self KeyringPath] [SecretDict $kind $secret $device]]
+            set dek [::tacky::keyring::unwrap [$self KeyringPath] [SecretDict $kind $secret $device]]
         }
         return $dek
     }
@@ -660,12 +660,12 @@ snit::type taco_storage {
         set keys [$self KeyringPath]
         set tmp $keys.adopt
         file delete -force -- $tmp
-        set dek [::tackykeyring::new $tmp [SecretDict passphrase $passphrase]]
-        ::tackykeyring::set_pending_rekey $tmp 1
+        set dek [::tacky::keyring::new $tmp [SecretDict passphrase $passphrase]]
+        ::tacky::keyring::set_pending_rekey $tmp 1
         file rename -force -- $tmp $keys
         if {[catch {$self Rekey $path [PassphrasePragma $passphrase] $dek} err opts]} {
             if {![catch {$self Probe $path [PassphrasePragma $passphrase]} r] && $r eq "opens"} {
-                catch {::tackykeyring::delete $keys}
+                catch {::tacky::keyring::delete $keys}
             }
             return -options $opts $err
         }
@@ -793,7 +793,7 @@ snit::type taco_storage {
                 error "deviceKey must be exactly 32 bytes"
             }
         }
-        ::tackykeyring::set_slot [$self KeyringPath] [SecretDict pin $pin $device] $Dek
+        ::tacky::keyring::set_slot [$self KeyringPath] [SecretDict pin $pin $device] $Dek
         $self RefreshAutolock
         $self ArmTimer
         return
@@ -810,7 +810,7 @@ snit::type taco_storage {
     tackymethod set_device_key {args} {
         $self RequireUnlocked
         lassign [$self SecretArg $args {key}] kind key _device
-        ::tackykeyring::set_slot [$self KeyringPath] [SecretDict key $key] $Dek
+        ::tacky::keyring::set_slot [$self KeyringPath] [SecretDict key $key] $Dek
         return
     }
 
@@ -825,7 +825,7 @@ snit::type taco_storage {
         if {$slot ni [dict get [$self KeyringInfo] slots]} {
             error "storage has no $slot slot"
         }
-        ::tackykeyring::clear_slot [$self KeyringPath] $slot
+        ::tacky::keyring::clear_slot [$self KeyringPath] $slot
         $self RefreshAutolock
         $self ArmTimer
     }
@@ -845,7 +845,7 @@ snit::type taco_storage {
         if {![$self HasKeyring]} {
             error "storage has no keyring yet; unlock it first"
         }
-        ::tackykeyring::set_autolock [$self KeyringPath] $seconds
+        ::tacky::keyring::set_autolock [$self KeyringPath] $seconds
         $self RefreshAutolock
         $self ArmTimer
         return
@@ -1294,7 +1294,7 @@ snit::type taco_storage {
 
         if {$direction eq "encrypt"} {
             set stagedKeys [file join $stageDir accounts.db.keys]
-            set dek [::tackykeyring::new $stagedKeys [SecretDict $secretKind $secret]]
+            set dek [::tacky::keyring::new $stagedKeys [SecretDict $secretKind $secret]]
             lappend manifest $stagedKeys [$self KeyringPath]
         } else {
             set dek [$self rawkey]

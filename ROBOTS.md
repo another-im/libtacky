@@ -29,7 +29,7 @@ Dates are when a decision was made; check `git log` for what landed since.
    ├── lib/xmpp/session: the XMPP session, Tcl
    │     └── tacky::core ─ tacky-core (Rust): the stream core, one connection
    │                      per handle (resolve, connect, TLS, XML)
-   ├── tackykeyring ─ tacky-keyring (Rust): the key vault
+   ├── tacky::keyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ lib/storage: one encrypted store per account
    ├── tacky::core::tls ─ lib/https: HTTP uploads and downloads
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
@@ -216,7 +216,7 @@ builds node dicts from the ABI's C element view (`ext/tackycore/view.c`).
 tacky-xmpp, the `Backend` trait, the JSON tree commands and
 `ext/common/atcl_json.h` are deleted; the gate was the integration suite at
 develop's counts (Prosody 134/0/10, ejabberd 130/0/14), twice. Still to
-come: the keyring's JSON boundary (`tackykeyring::call METHOD JSON`)
+come: the keyring's JSON boundary (`tacky::keyring::native::call METHOD JSON`)
 becomes a typed C ABI on its own branch, and tcllib's json leaves the
 archive.
 

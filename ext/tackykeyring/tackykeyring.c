@@ -3,17 +3,19 @@
  * (docs/LOCALSTORE.md §3): the <store>.keys file, Argon2id,
  * XChaCha20-Poly1305 and random bytes, through one stateless call.
  *
- * Three commands, all in namespace ::tackykeyring:
+ * The package `tacky::keyring::native` (`tackykeyring`, its commands in
+ * ::tackykeyring, until 2026-10-07). Three commands, all in namespace
+ * ::tacky::keyring::native:
  *
- *   tackykeyring::call METHOD JSON                 -> JSON
- *   tackykeyring::lock_profile DIR ?LABEL?         -> handle
- *   tackykeyring::unlock_profile HANDLE
+ *   tacky::keyring::native::call METHOD JSON                 -> JSON
+ *   tacky::keyring::native::lock_profile DIR ?LABEL?         -> handle
+ *   tacky::keyring::native::unlock_profile HANDLE
  *
  * `call` is the whole binding to the crate: tacky_keyring_call(method,
  * json_in, &json_out). Typing (dicts in and out, base64 for bytes) lives in
  * lib/keyring/keyring.tcl, so this file never changes when the
  * keyring grows a method. Errors from the Rust side surface as Tcl errors
- * with -errorcode {TACKY tackykeyring <code> <NAME>}, NAME the
+ * with -errorcode {TACKY tacky::keyring::native <code> <NAME>}, NAME the
  * TACKY_KEYRING_E_* constant without its prefix -- ARG, IO, WRONG_SECRET,
  * TAMPERED, PANIC, and OTHER for a code this file does not know -- so
  * scripts can do
@@ -58,7 +60,7 @@
 #  include <unistd.h>
 #endif
 
-#define PKG "tackykeyring"
+#define PKG "tacky::keyring::native"
 #define PKG_VERSION "0.1"
 
 /* Codes for the two commands that are not FFI calls, so they cannot borrow a
@@ -115,7 +117,7 @@ text_out(char *p)
     return o;
 }
 
-/* tackykeyring::call METHOD JSON -> JSON */
+/* tacky::keyring::native::call METHOD JSON -> JSON */
 static int
 CallCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -279,7 +281,7 @@ lock_stamp(ProfileLock *L, const char *label)
 #endif
 }
 
-/* tackykeyring::lock_profile DIR ?LABEL? -> handle */
+/* tacky::keyring::native::lock_profile DIR ?LABEL? -> handle */
 static int
 LockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -372,7 +374,7 @@ LockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tackykeyring::unlock_profile HANDLE */
+/* tacky::keyring::native::unlock_profile HANDLE */
 static int
 UnlockProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -396,8 +398,8 @@ TACKYKEYRING_EXPORT int
 Tackykeyring_Init(Tcl_Interp *interp)
 {
     TACKY_INIT_STUBS(interp, "9.0");
-    Tcl_CreateObjCommand2(interp, "::tackykeyring::call",           CallCmd,          NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackykeyring::lock_profile",   LockProfileCmd,   NULL, NULL);
-    Tcl_CreateObjCommand2(interp, "::tackykeyring::unlock_profile", UnlockProfileCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::keyring::native::call",           CallCmd,          NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::keyring::native::lock_profile",   LockProfileCmd,   NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::keyring::native::unlock_profile", UnlockProfileCmd, NULL, NULL);
     return Tcl_PkgProvide(interp, PKG, PKG_VERSION);
 }

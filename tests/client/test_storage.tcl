@@ -1461,8 +1461,8 @@ test storage-interrupted-adoption-rekeys-the-account-stores-on-the-next-unlock \
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
         set keys [file join $cfg accounts.db.keys]
-        set dek [::tackykeyring::new $keys [dict create kind passphrase secret legacypw]]
-        ::tackykeyring::set_pending_rekey $keys 1
+        set dek [::tacky::keyring::new $keys [dict create kind passphrase secret legacypw]]
+        ::tacky::keyring::set_pending_rekey $keys 1
         taco_store ::_adopted -path [file join $cfg accounts.db] -rawkey $dek
         ::_adopted account_id foo@example.com
         ::_adopted destroy
@@ -1478,7 +1478,7 @@ test storage-interrupted-adoption-rekeys-the-account-stores-on-the-next-unlock \
         taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         t storage unlock -passphrase legacypw
-        list [t storage status] [dict get [::tackykeyring::info $keys] pending_rekey] \
+        list [t storage status] [dict get [::tacky::keyring::info $keys] pending_rekey] \
             [[[t client foo@example.com] store] module_get_text \
                 [[t client foo@example.com] account_id] scratch x]
     } -result {unlocked 0 hello}
@@ -1496,7 +1496,7 @@ test storage-a-stale-keyring-beside-a-plaintext-store-goes \
         taco_store ::_plain -path [file join $cfg accounts.db]
         ::_plain account_id foo@example.com
         ::_plain destroy
-        ::tackykeyring::new $keys [dict create kind passphrase secret stalepw]
+        ::tacky::keyring::new $keys [dict create kind passphrase secret stalepw]
     } -cleanup {
         catch {t destroy}
         storagetest_unstub_tacky
@@ -1505,7 +1505,7 @@ test storage-a-stale-keyring-beside-a-plaintext-store-goes \
         set before [file exists $keys]
         taco_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
-        list $before [t storage status] [file exists $keys] [::tackykeyring::exists $keys] \
+        list $before [t storage status] [file exists $keys] [::tacky::keyring::exists $keys] \
             [expr {[t client foo@example.com] ne ""}]
     } -result {1 plaintext 0 0 1}
 
@@ -1515,7 +1515,7 @@ test storage-passphrase-unlock-rekeys-an-account-store-left-without-a-mark \
         storagetest_stub_tacky
         lassign [storagetest_newdirs] cfg data cache
         set keys [file join $cfg accounts.db.keys]
-        set dek [::tackykeyring::new $keys [dict create kind passphrase secret legacypw]]
+        set dek [::tacky::keyring::new $keys [dict create kind passphrase secret legacypw]]
         taco_store ::_adopted -path [file join $cfg accounts.db] -rawkey $dek
         ::_adopted account_id foo@example.com
         ::_adopted destroy
@@ -1554,7 +1554,7 @@ test storage-adoption-keeps-its-mark-while-an-account-store-is-not-rekeyed \
         set failed [catch {t storage unlock -passphrase legacypw} err]
         list $failed [string match "storage is unlocked, but re-keying failed for:*" $err] \
             [t storage status] \
-            [dict get [::tackykeyring::info [file join $cfg accounts.db.keys]] pending_rekey]
+            [dict get [::tacky::keyring::info [file join $cfg accounts.db.keys]] pending_rekey]
     } -result {1 1 unlocked 1}
 
 test storage-decrypt-removes-the-keyring {turning encryption off deletes accounts.db.keys and lock is refused again} \

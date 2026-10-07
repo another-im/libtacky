@@ -11,12 +11,12 @@ is dropped there: if it does not build from source it is not reproducible.
 | `common.h` | — | — | the header layer every binding shares |
 | `sqlite3/` | `sqlite3` | `make sqlite3` | SQLCipher's amalgamation and `tclsqlite.c` from the pinned tarball (`deps.mk`, `SQLCIPHER_VER`), with our provider over `tacky-crypto` (`tacky-crypto/sqlcipher/sqlcipher_tacky.c`) |
 | `tackycore/` | `tacky::core` | `make tackycore` | the binding of `tacky-core`, one shared object (`tackycore/README.md`): the stream core (`tacky_stream.h`, `tacky::core::stream`) with its delivery on the Tcl event loop, the XML fragments (`tacky_xml_*`), and TLS as a Tcl stacked channel over the sans-io rustls (`tacky_tls_*`) |
-| `tackykeyring/` | `tackykeyring` | `make tackykeyring` | `tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
+| `tackykeyring/` | `tacky::keyring::native` | `make tackykeyring` | `tacky-core`'s keyring (`tacky_keyring_*`); `libtacky_core.so` lands beside it |
 | `tackyomemo/` | `tacky::omemo` | `make tackyomemo` | the OMEMO ratchet of `tacky-omemo` (`tacky_omemo.h`), its archive linked in; one command per ABI function (`tackyomemo/README.md`) |
 | `tackycrypto/` | `tacky::crypto` | `make tackycrypto` | `tacky-crypto` (`tacky_crypto.h`, its static library linked in); `tackycrypto` until 2026-10-07 (README beside it) |
 | `tackymedia/` | `tacky::media::rtc` (and `tacky::media::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI, `tacky_media.h`: on `datachannel`, linked against libtackymedia (libdatachannel, rtc-ma and rtc-mv), installed by that directory's make first; on `webrtc`, built with no implementation linked in (`-DTACKYMEDIA_NO_LINKED`) and opening `dist/libtackymedia_webrtc.so` by path (`open -lib`), as either build can any library implementing the header; `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built on datachannel where Tk's headers are and linked with rtc-mv's stream reader |
 
-`tacky::xmpp::client` requires `sqlite3`, `tackykeyring`, `tacky::core`,
+`tacky::xmpp::client` requires `sqlite3`, `tacky::keyring::native` (through `tacky::keyring`), `tacky::core`,
 `tacky::omemo` and `tacky::crypto` at load time (lib/storage/storage.tcl; the
 client's storage.tcl, connection.tcl, omemo.tcl, transfer.tcl, push.tcl),
 and `tacky::https` (Tcl, lib/https) requires `tacky::core` for its

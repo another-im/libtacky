@@ -12,7 +12,7 @@ set root [file normalize [file join [file dirname [info script]] .. ..]]
 lappend auto_path [file join $root lib] [file join $root lib stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require tacky::xmpp::client
-package require tackykeyring
+package require tacky::keyring::native
 
 set ::events {}
 proc tacky {sub args} {
@@ -39,8 +39,8 @@ proc childTry {dir} {
     puts $fh [string map [list @ROOT@ $root @DIR@ $dir] {
         lappend auto_path [file join {@ROOT@} lib] [file join {@ROOT@} lib stubs] \
             {*}[glob -nocomplain -type d [file join {@ROOT@} _build/ext *]]
-        package require tackykeyring
-        if {[catch {::tackykeyring::lock_profile {@DIR@} rival} e opts]} {
+        package require tacky::keyring::native
+        if {[catch {::tacky::keyring::native::lock_profile {@DIR@} rival} e opts]} {
             puts [lindex [dict get $opts -errorcode] 3]
         } else {
             puts OK
@@ -59,8 +59,8 @@ proc childHold {dir} {
     puts $fh [string map [list @ROOT@ $root @DIR@ $dir] {
         lappend auto_path [file join {@ROOT@} lib] [file join {@ROOT@} lib stubs] \
             {*}[glob -nocomplain -type d [file join {@ROOT@} _build/ext *]]
-        package require tackykeyring
-        ::tackykeyring::lock_profile {@DIR@} holder
+        package require tacky::keyring::native
+        ::tacky::keyring::native::lock_profile {@DIR@} holder
         set fh [open [file join {@DIR@} held] w]; close $fh
         vwait forever
     }]
@@ -77,12 +77,12 @@ proc childHold {dir} {
 
 check "a free profile locks" {[childTry $dir] eq "OK"}
 
-set h [::tackykeyring::lock_profile $dir parent]
+set h [::tacky::keyring::native::lock_profile $dir parent]
 check "a held profile is refused" {[childTry $dir] eq "LOCK_HELD"}
 check "and the refusal names the holder" {
-    [catch {::tackykeyring::lock_profile $dir second} e] && [string match "*parent (pid [pid])*" $e]
+    [catch {::tacky::keyring::native::lock_profile $dir second} e] && [string match "*parent (pid [pid])*" $e]
 }
-::tackykeyring::unlock_profile $h
+::tacky::keyring::native::unlock_profile $h
 check "and frees on unlock" {[childTry $dir] eq "OK"}
 
 # --- the property a pidfile would not have ------------------------------

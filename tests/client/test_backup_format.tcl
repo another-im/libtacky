@@ -56,7 +56,7 @@ proc bf_utf8 {s} { encoding convertto utf-8 $s }
 # The restored installation's DEK, from its new keyring.
 proc bf_restored_key {target secret} {
     lassign $target accounts data
-    ::tackykeyring::unwrap $accounts.keys $secret
+    ::tacky::keyring::unwrap $accounts.keys $secret
 }
 
 # Run `script` with `db` the sqlite3 command of the store at `path`.
@@ -428,7 +428,7 @@ test backup-format-restores-as-a-new-device \
             [list [dict create kind passphrase secret "new pw"] [dict create kind pin secret 482913]]]
         lappend results accounts=[dict get $summary accounts]
         lappend results staging-gone=[expr {![file exists [file join [file dirname $accounts] .aimbak-import]]}]
-        set info [::tackykeyring::info $accounts.keys]
+        set info [::tacky::keyring::info $accounts.keys]
         lappend results slots=[dict get $info slots]
         set dek [bf_restored_key $target [dict create kind pin secret 482913]]
         bf_with_db $accounts $dek {

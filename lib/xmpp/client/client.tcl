@@ -371,7 +371,7 @@ snit::type taco_type {
     option -directory -readonly yes -default ""
 
     variable TransientRoot ""
-    # The profile lock (::tackykeyring::lock_profile), held for this instance's life.
+    # The profile lock (::tacky::keyring::native::lock_profile), held for this instance's life.
     # Empty for a transient session, which has no profile to guard.
     variable ProfileLock ""
     # Guards CompleteUnlock against running twice: the constructor already
@@ -440,7 +440,7 @@ snit::type taco_type {
         if {$options(-config-dir) ne ""} {
             set label [file tail [info nameofexecutable]]
             if {$label eq ""} { set label "libtacky" }
-            if {[catch {::tackykeyring::lock_profile $options(-config-dir) $label} \
+            if {[catch {::tacky::keyring::native::lock_profile $options(-config-dir) $label} \
                      lock lockOpts]} {
                 if {[lindex [dict get $lockOpts -errorcode] 3] eq "LOCK_HELD"} {
                     return -code error -errorcode [dict get $lockOpts -errorcode] \
@@ -564,7 +564,7 @@ snit::type taco_type {
         # finished checkpointing.
         catch {$storage destroy}
         if {$ProfileLock ne ""} {
-            catch {::tackykeyring::unlock_profile $ProfileLock}
+            catch {::tacky::keyring::native::unlock_profile $ProfileLock}
             set ProfileLock ""
         }
     }

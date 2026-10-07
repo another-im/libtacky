@@ -1,24 +1,24 @@
 # keyring.tcl (tackykeyring.tcl until 2026-10-07) - the typed Tcl layer over
-# the `tackykeyring` extension
+# the `tackykeyring` extension (the package `tacky::keyring::native`)
 # (ext/tackykeyring/tackykeyring.c; docs/LOCALSTORE.md §3): the <store>.keys
 # file, Argon2id, XChaCha20-Poly1305 and random bytes, as procedures with
 # dicts in and out and byte arrays for bytes. The extension has one command,
-# ::tackykeyring::call METHOD JSON -> JSON; everything typed is here, so the
+# ::tacky::keyring::native::call METHOD JSON -> JSON; everything typed is here, so the
 # C never changes when the keyring grows a method.
 #
-#   ::tackykeyring::exists PATH                     -> 0|1
-#   ::tackykeyring::new PATH SECRET                 -> dek (32 bytes); the file is written
-#   ::tackykeyring::info PATH                       -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
-#   ::tackykeyring::unwrap PATH SECRET              -> dek, or WRONG_SECRET
-#   ::tackykeyring::set_slot PATH SECRET DEK
-#   ::tackykeyring::clear_slot PATH SLOT            (refuses the last slot)
-#   ::tackykeyring::set_autolock PATH SECONDS
-#   ::tackykeyring::set_pending_rekey PATH BOOL
-#   ::tackykeyring::delete PATH
-#   ::tackykeyring::argon2id TEXT SALT M T P        -> 32 bytes (M in KiB; SALT >= 8 bytes)
-#   ::tackykeyring::seal KEY NONCE AAD PLAIN        -> bytes (key 32, nonce 24)
-#   ::tackykeyring::open KEY NONCE AAD SEALED       -> bytes, or TAMPERED
-#   ::tackykeyring::random N                        -> N bytes
+#   ::tacky::keyring::exists PATH                     -> 0|1
+#   ::tacky::keyring::new PATH SECRET                 -> dek (32 bytes); the file is written
+#   ::tacky::keyring::info PATH                       -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
+#   ::tacky::keyring::unwrap PATH SECRET              -> dek, or WRONG_SECRET
+#   ::tacky::keyring::set_slot PATH SECRET DEK
+#   ::tacky::keyring::clear_slot PATH SLOT            (refuses the last slot)
+#   ::tacky::keyring::set_autolock PATH SECONDS
+#   ::tacky::keyring::set_pending_rekey PATH BOOL
+#   ::tacky::keyring::delete PATH
+#   ::tacky::keyring::argon2id TEXT SALT M T P        -> 32 bytes (M in KiB; SALT >= 8 bytes)
+#   ::tacky::keyring::seal KEY NONCE AAD PLAIN        -> bytes (key 32, nonce 24)
+#   ::tacky::keyring::open KEY NONCE AAD SEALED       -> bytes, or TAMPERED
+#   ::tacky::keyring::random N                        -> N bytes
 #
 # A SECRET is a dict {kind passphrase|pin|device|pin_device secret TEXT
 # device BYTES}: `secret` is the text of the passphrase or pin kinds,
@@ -31,49 +31,53 @@
 # passphrase or pin, argon2id's TEXT -- is a Tcl string and crosses as
 # UTF-8, the way the crate derives from it.
 #
-# Errors are the extension's: -errorcode {TACKY tackykeyring <code> <NAME>},
+# Errors are the extension's: -errorcode {TACKY tacky::keyring::native <code> <NAME>},
 # NAME one of ARG IO WRONG_SECRET TAMPERED PANIC OTHER, so a caller does
 #     if {[lindex $::errorCode 3] eq "WRONG_SECRET"} ...
 # The argument checks done here raise ARG the same way.
 #
-# Package `tacky::keyring`: this file. It requires `tackykeyring`, the
-# extension, whose index is _build/ext/tackykeyring/ in a checkout and
-# lib/keyring/pkgIndex.tcl's static registration inside the archive.
+# Package `tacky::keyring`: this file, its commands ::tacky::keyring::*. It
+# requires `tacky::keyring::native`, the extension, whose index is
+# _build/ext/tackykeyring/ in a checkout and lib/keyring/pkgIndex.tcl's
+# static registration inside the archive.
+# Until 2026-10-07 the layer's commands were ::tackykeyring::* beside the
+# extension's own, which was the package `tackykeyring` with the errorcode
+# {ATCL tackykeyring ...}.
 
-package require tackykeyring
+package require tacky::keyring::native
 package require json
 package require json::write
 
-namespace eval ::tackykeyring {
+namespace eval ::tacky::keyring {
     variable Kinds {passphrase pin device pin_device}
     variable Slots {passphrase pin device}
 }
 
 # -- helpers ---------------------------------------------------------------
 
-proc ::tackykeyring::Arg {msg} {
-    return -code error -errorcode {TACKY tackykeyring 1 ARG} $msg
+proc ::tacky::keyring::Arg {msg} {
+    return -code error -errorcode {TACKY tacky::keyring::native 1 ARG} $msg
 }
 
 # A base64 JSON string of a byte array.
-proc ::tackykeyring::B64 {bytes} {
+proc ::tacky::keyring::B64 {bytes} {
     return [::json::write string [binary encode base64 $bytes]]
 }
 
 # The bytes a base64 field decodes to.
-proc ::tackykeyring::Bytes {b64} {
+proc ::tacky::keyring::Bytes {b64} {
     return [binary decode base64 $b64]
 }
 
 # json2dict spells JSON true/false as the strings true/false.
-proc ::tackykeyring::Bool {v} {
+proc ::tacky::keyring::Bool {v} {
     return [expr {[string is true -strict $v] ? 1 : 0}]
 }
 
 # The JSON members of a SECRET dict, checked as far as this layer can:
 # the kind is one of four, the device key is 32 bytes when the kind has
 # one. The crate refuses the rest (an absent text, a wrong length) with ARG.
-proc ::tackykeyring::SecretJson {secret} {
+proc ::tacky::keyring::SecretJson {secret} {
     variable Kinds
     if {[catch {dict size $secret}] || ![dict exists $secret kind]} {
         Arg "secret: expected a dict with a kind"
@@ -99,15 +103,15 @@ proc ::tackykeyring::SecretJson {secret} {
 }
 
 # One call, the reply as a dict.
-proc ::tackykeyring::Call {method json} {
-    return [::json::json2dict [::tackykeyring::call $method $json]]
+proc ::tacky::keyring::Call {method json} {
+    return [::json::json2dict [::tacky::keyring::native::call $method $json]]
 }
 
-proc ::tackykeyring::PathJson {path args} {
+proc ::tacky::keyring::PathJson {path args} {
     return [::json::write object path [::json::write string $path] {*}$args]
 }
 
-proc ::tackykeyring::Int {name v} {
+proc ::tacky::keyring::Int {name v} {
     if {![string is integer -strict $v] || $v < 0} {
         Arg "$name: expected a non-negative integer, got \"$v\""
     }
@@ -116,15 +120,15 @@ proc ::tackykeyring::Int {name v} {
 
 # -- the keyring file ---------------------------------------------------------
 
-proc ::tackykeyring::exists {path} {
+proc ::tacky::keyring::exists {path} {
     return [Bool [dict get [Call exists [PathJson $path]] exists]]
 }
 
-proc ::tackykeyring::new {path secret} {
+proc ::tacky::keyring::new {path secret} {
     return [Bytes [dict get [Call new [PathJson $path secret [SecretJson $secret]]] dek]]
 }
 
-proc ::tackykeyring::info {path} {
+proc ::tacky::keyring::info {path} {
     set r [Call info [PathJson $path]]
     return [dict create \
         slots [dict get $r slots] \
@@ -133,11 +137,11 @@ proc ::tackykeyring::info {path} {
         pending_rekey [Bool [dict get $r pending_rekey]]]
 }
 
-proc ::tackykeyring::unwrap {path secret} {
+proc ::tacky::keyring::unwrap {path secret} {
     return [Bytes [dict get [Call unwrap [PathJson $path secret [SecretJson $secret]]] dek]]
 }
 
-proc ::tackykeyring::set_slot {path secret dek} {
+proc ::tacky::keyring::set_slot {path secret dek} {
     if {[string length $dek] != 32} {
         Arg "set_slot: the dek is 32 bytes, got [string length $dek]"
     }
@@ -145,7 +149,7 @@ proc ::tackykeyring::set_slot {path secret dek} {
     return
 }
 
-proc ::tackykeyring::clear_slot {path slot} {
+proc ::tacky::keyring::clear_slot {path slot} {
     variable Slots
     if {$slot ni $Slots} {
         Arg "clear_slot: unknown slot \"$slot\": expected [join $Slots {, }]"
@@ -154,12 +158,12 @@ proc ::tackykeyring::clear_slot {path slot} {
     return
 }
 
-proc ::tackykeyring::set_autolock {path seconds} {
+proc ::tacky::keyring::set_autolock {path seconds} {
     Call set_autolock [PathJson $path seconds [Int seconds $seconds]]
     return
 }
 
-proc ::tackykeyring::set_pending_rekey {path pending} {
+proc ::tacky::keyring::set_pending_rekey {path pending} {
     if {![string is boolean -strict $pending]} {
         Arg "set_pending_rekey: expected a boolean, got \"$pending\""
     }
@@ -167,33 +171,33 @@ proc ::tackykeyring::set_pending_rekey {path pending} {
     return
 }
 
-proc ::tackykeyring::delete {path} {
+proc ::tacky::keyring::delete {path} {
     Call delete [PathJson $path]
     return
 }
 
 # -- the primitives the sealed backup is built from -------------------------------
 
-proc ::tackykeyring::argon2id {text salt m t p} {
+proc ::tacky::keyring::argon2id {text salt m t p} {
     set r [Call argon2id [::json::write object \
         secret [::json::write string $text] salt [B64 $salt] \
         m [Int m $m] t [Int t $t] p [Int p $p]]]
     return [Bytes [dict get $r key]]
 }
 
-proc ::tackykeyring::seal {key nonce aad plain} {
+proc ::tacky::keyring::seal {key nonce aad plain} {
     set r [Call seal [::json::write object \
         key [B64 $key] nonce [B64 $nonce] aad [B64 $aad] plain [B64 $plain]]]
     return [Bytes [dict get $r sealed]]
 }
 
-proc ::tackykeyring::open {key nonce aad sealed} {
+proc ::tacky::keyring::open {key nonce aad sealed} {
     set r [Call open [::json::write object \
         key [B64 $key] nonce [B64 $nonce] aad [B64 $aad] sealed [B64 $sealed]]]
     return [Bytes [dict get $r plain]]
 }
 
-proc ::tackykeyring::random {n} {
+proc ::tacky::keyring::random {n} {
     return [Bytes [dict get [Call random [::json::write object n [Int n $n]]] bytes]]
 }
 
