@@ -128,34 +128,64 @@ may assume them):
                   Phase S PHASE                set `phase`; dispatch follows it
                   Header S ATTRS               the header node to open with (component and
                                                bare modes included)
-    sasl.tcl      Begin S FEATURES             features seen: start SASL2 or SASL; 0 when the
-                                               features offer neither (bare mode hands them over)
+    sasl.tcl      Begin S FEATURES -> 0|1      pre-auth features seen: start SASL2 or SASL (a
+                                               policy refusal is End S auth REASON); 0 when the
+                                               features offer neither, for the caller to end the
+                                               stream (client) or hand them over (bare)
                   Handle S NODE -> 0|1         an inbound element during `phase sasl`
-                                               (1 consumed). Outcomes it calls:
-                                                 bind::Inline S NODE   (Bind 2's <bound/>)
-                                                 sm::Inline S NODE     (<enabled/> <resumed/> <failed/> inline)
-                                                 fast::Issued S NODE   (<token/>)
-                                                 session::End S auth COND TEXT RELINK
+                                               (1 consumed), the post-auth features after a SASL2
+                                               <success/> that bound nothing included. Outcomes:
+                                                 bind::Inline S SUCCESS (a SASL2 <success/> that
+                                                                         resumed or bound)
+                                                 sm::Inline S FAILED   (<failed/> in a <success/>
+                                                                        that bound nothing)
+                                                 fast::Issued S NODE | fast::Invalidated S
+                                                 session::End S auth REASON CONDITION ?RELINK?
                                                  stream::Restart S     (RFC 6120 <success/>)
-                                                 bind::Begin S FEATURES  (SASL2 without Bind 2,
-                                                                          or after the restart)
-                  Mechanisms S FEATURES -> list   what the policy would choose, for tests
-    scram.tcl     ClientFirst HASH USER NONCE GS2 -> message
-                  ClientFinal HASH PASSWORD SERVERFIRST CBDATA -> {message serversig}
+                                                 sm::Begin S | bind::Begin S FEATURES (the post-auth
+                                                                         features after SASL2: the
+                                                                         resume when Resumable and
+                                                                         <sm/> is offered, else bind)
+                                               It calls sm::Request S for the inline <resume/> only
+                                               when sm::Resumable and the offer's <inline/> has <sm/>
+                  Mechanisms S FEATURES -> MECH | {error REASON}  the policy's pick, for tests
+                  sasl keeps oauth_dead (the OAuth token a server refused) across dials
+    scram.tcl     (pure procedures, no session state; HASH is sha-1|sha-256)
+                  Hash MECH -> HASH; Nonce; Name USER (n='s escapes)
+                  ClientFirst HASH USER NONCE GS2 -> message (GS2 the flag: n | y | p=TYPE)
+                  ClientFinal HASH PASSWORD CLIENTFIRST SERVERFIRST CBDATA -> {message serversig}
                   Verify SERVERFINAL SERVERSIG -> 0|1      (constant time, tclcrypto equal)
-                  Cached keys per {hash salt iterations}; iterations outside 1..1000000 refused
-    fast.tcl      Offer S FEATURES -> {mechanism token} | ""   what to present or request
-                  Proof S MECHANISM TOKEN -> initiator message; Check S NODE -> 0|1 responder
-                  Issued S NODE; Rejected S COND; Used S; Stored S TOKEN; Dead S COND -> 0|1
+                  Iterations SERVERFIRST -> N|""; IterationsOk N; Salted HASH PASSWORD SALT N (XEP-0480)
+                  Cached keys per {hash salt iterations password}; iterations outside 1..1000000 refused
+    fast.tcl      Present S MECHS -> TOKEN|""      the stored token to present under the <fast/>
+                                               mechanisms, its count +1 and binding bytes in it
+                  Request S MECHS -> MECH|""       the mechanism to ask a new token for
+                  Proof S TOKEN -> initiator bytes; Check S DATA -> 0|1 (responder proof)
+                  Used S (after the <authenticate/> went out: fast_token_used)
+                  Issued S TOKENNODE; Invalidated S; Stored S TOKEN (fast_token_stored)
+                  Rejected S COND SOLE -> keep|relink|retry|end; Dead COND -> 0|1; Held S -> MECH|""
+                  Mechanisms OFFER -> the HT mechanisms under the SASL2 offer's <fast/>
                   Configure S NEW -> NEW         session::configure hands it the new config dict
                                                before storing it: the higher count of a token
                                                held again, the issued token acknowledged or
                                                dropped (R7); returns the dict to store
-    bind.tcl      Request S -> NODE              the Bind 2 <bind/> to inline (or "" when not offered)
-                  Begin S FEATURES               RFC 6120 bind: send the iq
-                  Handle S NODE -> 0|1           the bind iq result or error during `phase bind`
-                  Inline S NODE                  Bind 2's <bound/>: jid, inline features -> provisional
+                  The stored token is the config's -fast-token* options (fast.tcl rewrites them
+                  as tokens are stored, used and dropped); `fast` holds {issued presented requested}
+    bind.tcl      Request S OFFER -> NODE        the Bind 2 <bind/> for the SASL2 <authentication/>
+                                               OFFER (or "" when it has none): the tag, sm::Request's
+                                               <enable/> (a plain one when Resumable: the <resume/>
+                                               goes beside it), carbons, csi::Inline's word
+                  Begin S FEATURES               RFC 6120 bind: send the iq (phase bind)
+                  Handle S NODE -> 0|1           the bind iq result or error during `phase bind`;
+                                               after a result, sm::Begin S (which says Ready)
+                  Inline S SUCCESS               a SASL2 <success/>: <failed/> and <resumed/> to
+                                               sm::Inline, then Ready 1; or <bound/>: `jid` from the
+                                               authorization-identifier, `inline`, sm::Inline on its
+                                               <enabled/>, then Ready 0. `features` becomes the
+                                               offer's Bind 2 inline list (a list of namespaces) and
+                                               `provisional` 1. The bound-JID check is Ready's
                   Features S NODE                the server's own features after Ready replace them
+                  `bind` holds {carbons csi bound id}
     sm.tcl        Request S -> NODE | ""         <enable/> or <resume/> to inline (Bind 2)
                   Begin S                        RFC 6120: <resume/> when an id is held and not
                                                refused on this stream, else <enable/>, else
@@ -165,7 +195,10 @@ may assume them):
                                                bind.tcl after a bind result; a <failed/>
                                                resume calls bind::Begin S FEATURES itself
                   Handle S NODE -> 0|1           <enabled/> <resumed/> <failed/> <a/> <r/> at any phase
-                  Inline S NODE                  the same, arriving inside SASL2
+                  Inline S NODE                  the same, arriving inside SASL2 (bind.tcl calls it
+                                               for <failed/>, <resumed/> and each child of <bound/>
+                                               in XEP-0198's namespace; it says no Ready and starts
+                                               no bind: bind.tcl says Ready after it)
                   Count S NODE                   an inbound stanza was handed to the host (h++)
                   Sent S NODE OP                 an outbound stanza went out (queue it)
                   Handled S N; Durable S; Resumable S -> 0|1; Drop S (forget the id)
