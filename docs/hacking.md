@@ -4,7 +4,7 @@
 |---|---|
 | `tacky-*/` | the libraries: Rust crates, the OMEMO ratchet, media |
 | `ext/` | their Tcl bindings |
-| `lib/` | the Tcl packages; `lib/xmpp/client/modules/` is most of the client, `lib/xmpp/session/` the XMPP session |
+| `tacky/` | the Tcl packages; `tacky/xmpp/client/modules/` is most of the client, `tacky/xmpp/session/` the XMPP session |
 | `embed/` | the C API a host links |
 | `schema/` | the wire contract |
 | `docs/` | this handbook's prose |
@@ -24,7 +24,7 @@ A host can generate typed bindings from the schema:
 
 ## Adding a XEP
 
-- a module `lib/xmpp/client/modules/<name>.tcl`
+- a module `tacky/xmpp/client/modules/<name>.tcl`
 - its methods and events in the schema
 - a suite `tests/client/test_<name>.tcl`: the normal case, a spoofed sender,
   the errors
@@ -33,7 +33,7 @@ A host can generate typed bindings from the schema:
 
 Never edit these by hand; `make docs` rewrites them all.
 
-- `lib/wire/methods.tcl`
+- `tacky/wire/methods.tcl`
 - `tacky-core/include/tacky_ffi.h`
 - the README's tables
 - `schema/tacky.doap`

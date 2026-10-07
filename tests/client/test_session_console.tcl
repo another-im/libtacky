@@ -1,4 +1,4 @@
-# The XML console of the Tcl session (lib/xmpp/session/console.tcl): the
+# The XML console of the Tcl session (tacky/xmpp/session/console.tcl): the
 # redaction list, the 64 KiB cut, the backlog bounded by count and bytes,
 # nothing rendered while both are off, the ring filling while the console is
 # open (R23), and no credential in a console line, a kept line or a log

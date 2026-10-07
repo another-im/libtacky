@@ -1,6 +1,6 @@
 # conn and bareconn over a recording stand-in for `tacky::xmpp::session`: what
 # the Tcl side does with the session's events, with no socket. The session
-# itself -- negotiation, SM, timeouts, retries -- is lib/xmpp/session's and
+# itself -- negotiation, SM, timeouts, retries -- is tacky/xmpp/session's and
 # is tested in tests/client/test_session_*.tcl and in test_session.tcl; the two types together against a
 # real loopback peer are test_conn_peer.tcl.
 package require tcltest
@@ -448,7 +448,7 @@ test conn-destroy-destroys-the-session {destroying conn destroys its session han
 #
 # suspend / resume / network_changed / set_active are the four things an app
 # delegate calls when the OS freezes and thaws it; features is what the server
-# offered the session. The session does the work (lib/xmpp/session,
+# offered the session. The session does the work (tacky/xmpp/session,
 # test_session_liveness.tcl); this is what conn does with the answers.
 
 test conn-suspend-asks-the-session {suspend hands the session the no-footer drop and is suspended at once} \

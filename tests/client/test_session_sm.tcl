@@ -1,4 +1,4 @@
-# XEP-0198 in the Tcl session (lib/xmpp/session/sm.tcl), over
+# XEP-0198 in the Tcl session (tacky/xmpp/session/sm.tcl), over
 # mock_stream.tcl with the rig's scripted server: the host-released ack
 # across sessions (R11), <r/> coalescing (R12), the window (R13), resume
 # and replay with the races around the id (R14), and the checks on the h a

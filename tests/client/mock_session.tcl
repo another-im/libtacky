@@ -1,4 +1,4 @@
-# mock_session.tcl - a stand-in for `tacky::xmpp::session` (lib/xmpp/session),
+# mock_session.tcl - a stand-in for `tacky::xmpp::session` (tacky/xmpp/session),
 # so the `conn` and `bareconn`
 # types can be tested for what they do with the session's events without a
 # socket or a core. install renames the real commands aside and puts

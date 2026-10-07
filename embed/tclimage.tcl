@@ -11,11 +11,16 @@
 #   --out       the zip written; the archive parks it in .rodata and mounts
 #               it with TclZipfs_MountBuffer at //zipfs:/app
 #   --libs      library directories copied under lib/ (the tcllib modules)
-#   --sources   directories or files copied at their own relative paths (lib)
+#   --sources   the script tree (tacky): a directory's contents, or a file,
+#               copied into the image's lib/ beside the tcllib modules
 #   --excludes  names skipped anywhere under --sources (tests, dist, ...)
 #
 # The C extensions are not in the image: embed/tacky.c calls each one's
 # *_Init, which provides the package, so no index has to name them.
+#
+# The checkout's tree is tacky/ (lib/ until 2026-10-07); inside the image it
+# stays //zipfs:/app/lib, the one directory init.tcl below puts on auto_path,
+# so the archive's layout did not change with the checkout's.
 #
 # SOURCE_DATE_EPOCH in the environment stamps every entry with that time.
 
@@ -107,7 +112,15 @@ foreach dir $opt(--libs) {
 foreach src $opt(--sources) {
     set path [file join $opt(--root) $src]
     if {![file exists $path]} { puts stderr "tclimage.tcl: no such source: $path"; exit 1 }
-    copyTree $path [file join $tmpDir $src] $opt(--excludes)
+    if {![file isdirectory $path]} {
+        copyTree $path [file join $tmpDir lib [file tail $path]] $opt(--excludes)
+        continue
+    }
+    foreach entry [glob -nocomplain -directory $path -- * .*] {
+        set tail [file tail $entry]
+        if {$tail eq "." || $tail eq ".."} continue
+        copyTree $entry [file join $tmpDir lib $tail] $opt(--excludes)
+    }
 }
 
 # ---- 4. reproducible mtimes ----

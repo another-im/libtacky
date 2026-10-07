@@ -33,14 +33,14 @@
 # the prefix). The
 # XMPP stream's TLS is rustls inside
 # tacky-core's stream core. OpenSSL left on 2026-09-19 (ROBOTS.md 10.41), and
-# the builtin transfer backend's client (lib/https, Tcl) runs its https
+# the builtin transfer backend's client (tacky/https, Tcl) runs its https
 # over tacky::core::tls, the same rustls.
 # Nothing here needs mbedtls.
 
 TACKY_DIR     ?= .
 
 # MEDIA_BACKEND: the one native media backend this build carries, never two
-# (lib/xmpp/client/modules/media.tcl: one per build, no fallback between them):
+# (tacky/xmpp/client/modules/media.tcl: one per build, no fallback between them):
 #
 #   webrtc   libwebrtc: tacky-media's libtackymedia_webrtc.so (its
 #            webrtc.mk: tacky_media.h over a pinned prebuilt libwebrtc) in
@@ -242,7 +242,7 @@ cargo-in       = --manifest-path $(1)/Cargo.toml $(CARGO_LOCKED)
 # core, the stream core whose `ffi` module (src/ffi/, the crate
 # another-xmpp-ffi until then) is the C ABI every host links, one Rust
 # library: libtacky_core.a and libtacky_core.so. The XMPP session was the
-# crate tacky-xmpp until 2026-10-07; it is Tcl's now (lib/xmpp/session).
+# crate tacky-xmpp until 2026-10-07; it is Tcl's now (tacky/xmpp/session).
 TACKY_KEYRING_DIR := $(TACKY_DIR)/tacky-keyring
 TACKY_CORE_DIR    := $(TACKY_DIR)/tacky-core
 TACKY_CORE_CARGO     := $(call cargo-in,$(TACKY_CORE_DIR))
@@ -318,7 +318,7 @@ $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
 ## tls-test-server: the HTTPS peer of the tacky::core::tls and tacky::https suites (the
-##   latter is tests/client/test_https.tcl, lib/https's)
+##   latter is tests/client/test_https.tcl, tacky/https's)
 ##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.
@@ -408,9 +408,9 @@ check-headers: check-cbindgen
 
 ## check-native-neutral: nothing under a tacky-*/ directory knows Tcl: no
 ##   file includes tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no
-##   Rust, C or TOML source names a path under ext/ or lib/, comments
+##   Rust, C or TOML source names a path under ext/ or tacky/, comments
 ##   included (a README may point to the bindings). What is Tcl lives in
-##   ext/ and lib/. The submodules (.gitmodules) are other repositories,
+##   ext/ and tacky/. The submodules (.gitmodules) are other repositories,
 ##   under their own rules; nothing else is left out (tacky-media/webrtc has
 ##   no Tcl since the media merge, and the old C OMEMO glue over libomemo-c
 ##   went with the ratchet's arrival).
@@ -421,9 +421,9 @@ check-native-neutral:
 	 files=$$(find $$(ls -d tacky-*/ | sed 's:/$$::') $$prune -type f -print); \
 	 hits=$$( { printf '%s\n' $$files | xargs -r grep -InE '#[[:space:]]*include[[:space:]]*[<"]([^>"]*/)?(tcl|tk)\.h[>"]|\b(Tcl|Tk)_[A-Za-z]'; \
 	           printf '%s\n' $$files | grep -E '\.(rs|c|h|cc|cpp|hpp|toml)$$' | \
-	             xargs -r grep -InE '(^|[^A-Za-z0-9_./-])(\.\./)*(ext|lib)/[A-Za-z_]'; } ); \
+	             xargs -r grep -InE '(^|[^A-Za-z0-9_./-])(\.\./)*(ext|tacky)/[A-Za-z_]'; } ); \
 	 if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; \
-	     echo "check-native-neutral: a tacky-*/ directory must not know Tcl (tcl.h, Tcl_*, or a path into ext/ or lib/)" >&2; exit 1; fi; \
+	     echo "check-native-neutral: a tacky-*/ directory must not know Tcl (tcl.h, Tcl_*, or a path into ext/ or tacky/)" >&2; exit 1; fi; \
 	 echo "check-native-neutral: nothing under a tacky-*/ directory knows Tcl"
 
 ## doc: API documentation for the two Rust crates (rustdoc, all features)
@@ -603,7 +603,7 @@ $(EXT_DIR)/keyring/libtacky_core.so: $(RUST_FFI_SO)
 # and not a prerequisite here: naming it would run `headers` (cbindgen, which
 # the build images lack) whenever a .rs file is newer, and `check-headers` is
 # the guard that it matches the Rust.
-# lib/keyring/pkgIndex.tcl registers the *static* package and is inert outside a
+# tacky/keyring/pkgIndex.tcl registers the *static* package and is inert outside a
 # zipfs image, so a checkout needs an index of its own -- as every other
 # extension here has (the one tackystorage lacked until 2026-09-18, when a
 # `make clean && make all` could not produce a loadable tree).
@@ -622,7 +622,7 @@ $(EXT_DIR)/keyring/tackykeyring.so: $(EXT_SRC)/keyring/tackykeyring.c $(EXT_SRC)
 ##   fragments (tacky::core::xml::parse / write: the XML a stanza carries,
 ##   over tacky_xml_*); TLS as a Tcl stacked channel
 ##   (tacky::core::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
-##   the sans-io rustls object, the transport of lib/https's https with the
+##   the sans-io rustls object, the transport of tacky/https's https with the
 ##   XMPP connection's roots. The XML and TLS halves were extensions of their
 ##   own until 2026-10-07, then the packages tackyxml and tackytls beside
 ##   tackycore until the rename that day. The C ABI (tacky_stream_*,
@@ -670,7 +670,7 @@ $(EXT_DIR)/crypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
 
 ## omemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/omemo/
 ##   One command per function of the ratchet's C ABI (ext/omemo/README.md);
-##   OMEMO above the ratchet is lib/xmpp/client/modules/omemo.tcl. The crate is linked
+##   OMEMO above the ratchet is tacky/xmpp/client/modules/omemo.tcl. The crate is linked
 ##   in statically: no handle crosses to another extension, so the reason the
 ##   others share libtacky_core.so does not apply.
 omemo: $(EXT_DIR)/omemo/tackyomemo.so
@@ -697,7 +697,7 @@ $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/tackyomemo.c $(TACKY_OMEMO_DIR)
 EXT_NAMES := sqlite3 keyring core crypto omemo $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
 
 another-tacky: rust sqlite3 keyring core crypto omemo
-	@printf 'lappend auto_path [file normalize %s/lib]\n' \
+	@printf 'lappend auto_path [file normalize %s/tacky]\n' \
 	    "$(TACKY_DIR)" > .tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
 	    "$(EXT_DIR)" "$(EXT_DIR)" >> .tacky-load.tcl
@@ -1188,7 +1188,7 @@ test-tclemnotify-native:
 ## test-tacky: Tacky's own suite, one process per suite, under Tcl 9.
 ##   Green since Phase 3 (2026-09-17). `tclsh9.0 tests/run.tcl -v` in this
 ##   directory prints each failure's detail. The file suites transfer over
-##   Tacky's own client (TRANSFER.md §8), lib/https over tackytls.
+##   Tacky's own client (TRANSFER.md §8), tacky/https over tackytls.
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/client/helpers.tcl: TACKY_WEBRTC_LIB).
 TACO_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
@@ -1217,7 +1217,7 @@ test-tacky: another-tacky stream-relay
 ##   and omemo rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
 ## coverage-tcl: tests/run.tcl with TACO_COVER set: each suite records which
-##   procedures of lib/ it called (tests/cov.tcl), and a procedure counts once
+##   procedures of tacky/ it called (tests/cov.tcl), and a procedure counts once
 ##   any suite called it. Procedure-level, not line-level: Nagelfar's
 ##   instrumenter is not in the image
 COV_DIR       ?= $(TACKY_DIR)/_build/cov
@@ -1405,9 +1405,9 @@ test-lib:
 .PHONY: check-api gen-api
 
 ## check-api: schema/tacky.schema.json against the Tcl modules, tacky::wire's
-##   reply table and lib/wire/methods.tcl, the file generated from it
+##   reply table and tacky/wire/methods.tcl, the file generated from it
 ##   (tools/api/api.py check)
-## gen-api: rewrite lib/wire/methods.tcl from the schema. A program
+## gen-api: rewrite tacky/wire/methods.tcl from the schema. A program
 ##   embedding libtacky writes its own bindings with
 ##   `tools/api/api.py gen --ts FILE` or `--swift FILE`.
 check-api:
@@ -1421,10 +1421,10 @@ gen-api:
 ##   coverage section only from a finished run named by STATS_COV (e.g.
 ##   `make stats STATS_COV=_build/cov` after coverage-all), so a tree whose
 ##   README is current is left unchanged whatever an old COV_DIR holds
-## docs: every generated document at once -- gen-api (lib/wire/methods.tcl),
+## docs: every generated document at once -- gen-api (tacky/wire/methods.tcl),
 ##   doc (rustdoc of the three crates into $(CARGO_TARGET_DIR)/doc, never
 ##   committed; it checks tacky_ffi.h first), stats, doap and handbook.
-##   Generated files are never edited by hand. lib/wire/methods.tcl is held
+##   Generated files are never edited by hand. tacky/wire/methods.tcl is held
 ##   to the schema by check-api, in the gate; README.md's counts move with
 ##   every change to the code, so they are refreshed by `make docs` for a
 ##   release or a docs commit (tools/stats.py --readme --check says whether

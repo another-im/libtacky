@@ -27,7 +27,7 @@
  *
  * The contract, what each returns and when to persist what, is README.md
  * here and the header; everything OMEMO means beyond the ratchet is
- * lib/xmpp/client/modules/omemo.tcl. This file converts: byte arrays to pointers
+ * tacky/xmpp/client/modules/omemo.tcl. This file converts: byte arrays to pointers
  * and lengths, dicts to the header's fixed-size arguments, handles to the
  * ABI's opaque pointers, and results back.
  *

@@ -1,4 +1,4 @@
-# lib/xmpp/session/scram.tcl: SCRAM-SHA-1 and SCRAM-SHA-256, with and without
+# tacky/xmpp/session/scram.tcl: SCRAM-SHA-1 and SCRAM-SHA-256, with and without
 # -PLUS, as pure procedures (R5 of the stream-core design). The arithmetic is
 # checked against the RFCs' own exchanges (RFC 5802 for SHA-1, RFC 7677 for
 # SHA-256) and against the exchange the Rust session's end-point client was
@@ -12,7 +12,7 @@ namespace import ::tcltest::*
 package require tacky::crypto
 
 if {[info commands ::tacky::xmpp::session::scram::ClientFinal] eq ""} {
-    source [file join [file dirname [file normalize [info script]]] .. .. lib xmpp session scram.tcl]
+    source [file join [file dirname [file normalize [info script]]] .. .. tacky xmpp session scram.tcl]
 }
 namespace eval ::scramtest {
     namespace path ::tacky::xmpp::session::scram

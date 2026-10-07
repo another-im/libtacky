@@ -6,7 +6,7 @@ Ratchet, XEdDSA, the wire framing and the payload cipher of OMEMO 0.3
 mierenhoop's picomemo, keeping libsignal's wire behaviour, and replaced
 libomemo-c and the C of `native/tacky-omemo` on 2026-10-07. The only C left
 is the Tcl glue over `include/tacky_omemo.h`, `ext/omemo`; the rest
-of OMEMO is `lib/xmpp/client/modules/omemo.tcl`.
+of OMEMO is `tacky/xmpp/client/modules/omemo.tcl`.
 
 It covers what a device needs to take part in OMEMO and nothing of XMPP. The
 host (Tcl, as the first Tacky's `omemo.tcl` over picomemo) publishes the

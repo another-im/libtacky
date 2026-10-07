@@ -1,4 +1,4 @@
-# One dial of the Tcl session (lib/xmpp/session/stream.tcl) over
+# One dial of the Tcl session (tacky/xmpp/session/stream.tcl) over
 # mock_stream.tcl: redirects (R19), the server's header and ours (R21), the
 # component and bare modes (R22), and the rest of what a dial is made of --
 # stream errors, the footer, a refused certificate, the generation guard,

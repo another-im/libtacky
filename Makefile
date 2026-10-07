@@ -65,11 +65,11 @@ LIB_NAME     := tacky
 LIB_SHIM_SRC := embed/tacky.c
 
 # Only the script tree goes into the image: embed/tacky.c boots the backend
-# through lib/wire. `tests/` is a development artefact, and so is
+# through tacky/wire. `tests/` is a development artefact, and so is
 # tests/driver, the in-process driver the suites and the Tk example run
 # from a checkout; the shared extensions are built under _build/ext/,
 # outside SOURCES.
-SOURCES      := lib
+SOURCES      := tacky
 APP_EXCLUDE  := tests dist
 
 # What the interpreter carries besides Tcl itself (tcl.mk): the tcllib
@@ -112,7 +112,7 @@ include $(TACKY_DIR)/deps.mk
 # tacky::media::rtc, one file for webrtc and datachannel -- goes into an image
 # only when the build carries one of them (MEDIA_BACKEND): a build with none
 # has nothing of it. taco requires the adapter only when a native backend is
-# asked for (lib/xmpp/client/modules/media.tcl, its loaders), and the index
+# asked for (tacky/xmpp/client/modules/media.tcl, its loaders), and the index
 # registers the file only when it is there.
 APP_EXCLUDE += $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),,media_native.tcl)
 
@@ -226,7 +226,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # compiled with no implementation linked in (-DTACKYMEDIA_NO_LINKED), which
 # needs nothing but libdl and opens libtackymedia_webrtc.so by path, beside
 # the executable where the packages put it (the webrtc backend's loader,
-# lib/xmpp/client/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c
+# tacky/xmpp/client/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c
 # calls its Init. Its archive is libtackymedia_ext.a, not libtackymedia.a,
 # which is the C library's own name in the tacky-media stage. Any other
 # build compiles the shim with -DTACKY_WITHOUT_AV, as iOS's always were:
@@ -607,7 +607,7 @@ android-lib:
 # platforms/ios.mk folds the two into an xcframework.
 #
 # No a/v: the in-process stack is datachannel's, and on the phone media belongs to
-# WebRTC.xcframework under the `host` media backend (lib/media/media_host.tcl),
+# WebRTC.xcframework under the `host` media backend (tacky/media/media_host.tcl),
 # so the shim is compiled with -DTACKY_WITHOUT_AV and the archive carries no
 # C++. The dependencies (LibreSSL, the Rust FFI, tacky-crypto and ratchet
 # archives) come from platforms/ios.mk, which calls this target with their paths.
@@ -761,7 +761,7 @@ ios-lib:
 #   file and pipe calls; the one the first link proof added) -- and naming
 #   them is the host's business (the Tauri shell's Windows link); an archive
 #   records no such thing.
-# * The transfers' HTTP client is Tcl (lib/https, in the image) over
+# * The transfers' HTTP client is Tcl (tacky/https, in the image) over
 #   tacky::core::tls (in the archive), as on every other target; which backend a
 #   Windows host picks is TRANSFER.md §3's.
 #

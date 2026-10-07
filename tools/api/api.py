@@ -18,10 +18,10 @@ check (`make check-api`) fails, with one line per finding, when:
              from the schema, or names a method or event the schema lacks
   events     a Tcl `emit` of a literal event the schema lacks, or a schema
              event no Tcl emits that is not marked `dynamic` or `dead`
-  generated  lib/wire/methods.tcl is not what the schema generates now
+  generated  tacky/wire/methods.tcl is not what the schema generates now
 
 gen (`make gen-api`) writes this repository's one tracked generated file,
-lib/wire/methods.tcl (tcl.py), and with --ts or --swift the bindings in that
+tacky/wire/methods.tcl (tcl.py), and with --ts or --swift the bindings in that
 language (bindings.py) at the path given, for a program embedding libtacky
 to keep its own copy.
 

@@ -1,4 +1,4 @@
-# lib/xmpp/session/sasl.tcl: RFC 6120 SASL and XEP-0388 SASL2, the mechanism
+# tacky/xmpp/session/sasl.tcl: RFC 6120 SASL and XEP-0388 SASL2, the mechanism
 # policy and what rides on it (R1-R4, R8 and R9 of the stream-core design).
 # The cases are the Tcl ports of the Rust session's: the transcript ones
 # (sasl2_stream.rs, spec_stream.rs, negotiate.rs, stream_edges.rs) against a

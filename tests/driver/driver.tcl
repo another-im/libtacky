@@ -4,7 +4,7 @@ package provide tacky::driver 0.1
 # object every taco module emits through, and the event routing and callback
 # tokens a caller's -command and listen go through. The test suites and the
 # reference Tk client (examples/tacky-tk) use it; a real host speaks the JSON
-# contract (lib/wire) instead.
+# contract (tacky/wire) instead.
 #
 #   tacky_base   Pub/sub event bus + callback token plumbing. A subclass
 #                provides _send and a constructor.

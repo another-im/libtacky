@@ -9,10 +9,10 @@
 # it is not the client. It listens on a loopback port and plays the server, and
 # a server speaks XML on the wire whatever the client is written in. So the
 # reader and the writer live here, in the test tree, where the peer is -- and
-# `lib/` ships without an XML parser, which is also why `tdom` left the bundled
+# `tacky/` ships without an XML parser, which is also why `tdom` left the bundled
 # DEPS.
 #
-# Nothing in lib/ may require this package. It is here to be a server.
+# Nothing in tacky/ may require this package. It is here to be a server.
 
 package provide tacky::xmlpeer 0.1
 package require tdom

@@ -110,7 +110,7 @@ test bgerror-reentered-trace-is-redacted-on-stderr {a report raised while report
     -setup {
         set root [file normalize [file join [file dirname [info script]] .. ..]]
         set child [makeFile [subst -nocommands -nobackslashes {
-            lappend auto_path [file join $root lib] [file join $root lib stubs] \
+            lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                 {*}[glob -nocomplain -type d [file join $root _build/ext *]]
             package require tacky::xmpp::client
             set ::taco_bg::reporting 1

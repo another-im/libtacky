@@ -1,5 +1,5 @@
 # session_rig.tcl - the rig the session suites (test_session_*.tcl) share:
-# the Tcl session of lib/xmpp/session/ over mock_stream.tcl, one session
+# the Tcl session of tacky/xmpp/session/ over mock_stream.tcl, one session
 # at a time, with a scripted server that answers what an RFC 6120 sign-in
 # writes (PLAIN <auth/> with <success/>, the bind iq with a JID, <enable/>
 # with <enabled/>, <resume/> with <resumed/> or <failed/>), so a suite gets

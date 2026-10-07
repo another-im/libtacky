@@ -1,4 +1,4 @@
-# Liveness in the Tcl session (lib/xmpp/session/liveness.tcl), over
+# Liveness in the Tcl session (tacky/xmpp/session/liveness.tcl), over
 # mock_stream.tcl on its virtual clock: the constants (R17), the watchdog,
 # backoff, fast-failure cap, offline hold and hedges, probes under an
 # SRTT-grown grace, the keepalive with and without stream management, the

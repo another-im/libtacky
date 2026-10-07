@@ -1,0 +1,906 @@
+package provide tacky::xmpp::client 0.1
+
+# tcllib's sha1 (and friends) probe for optional C accelerators we don't
+# bundle, inside a catch. Tcl's tclPkgUnknown keeps its "already scanned" state
+# in proc-local variables, so each miss re-sources every pkgIndex.tcl in
+# auto_path - eight full sweeps of ~137 files, for nothing. Record the misses
+# once so the probes resolve without searching.
+#
+# Here rather than in an entry point for two reasons: every entry point reaches
+# taco, and `package require tacky::xmpp::client` has already forced the sweep that registers
+# everything, which is what makes an empty `package versions` mean "absent"
+# rather than "not looked for yet". Running this any earlier would wrongly
+# poison an accelerator that is genuinely installed.
+foreach _pkg {tcllibc sha1c md5c cryptkit Trf} {
+    if {[package versions $_pkg] eq ""} {
+        package ifneeded $_pkg 0 [list error "$_pkg is not bundled"]
+    }
+}
+unset -nocomplain _pkg
+
+package require base64
+package require snit
+package require control
+package require tacky::xmpp
+# The redaction of every log and trace (redact.tcl): jlog and taco_bg use it.
+source [file join [file dirname [info script]] redact.tcl]
+# The keyring (docs/LOCALSTORE.md §3): the <store>.keys file the vault
+# (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
+# layer, which requires the extension.
+package require tacky::keyring
+# The XML a stanza carries (tacky::core::xml::parse/write): message, omemo, push and
+# jlog use it, so it is loaded once here.
+package require tacky::core
+
+# Pull the condition and optional human text out of a response stanza's
+# <error> child. Returns {condition <c> text <t>}: condition is "unknown" when
+# absent, text is "" when the server sent no <text>. Keeps stanza parsing in
+# the backend so callers can hand the GUI a ready message.
+proc stanza_error {stanza} {
+    # The defined condition is the <error/> child in the stanzas namespace
+    # that is not <text/>, wherever it sits: ejabberd writes <text/> first.
+    set condition ""
+    foreach child [xsearch $stanza error * -ns urn:ietf:params:xml:ns:xmpp-stanzas] {
+        if {[dict get $child tag] ne "text"} { set condition [dict get $child tag]; break }
+    }
+    if {$condition eq ""} {
+        # A sender that left the namespace off: the first child, as before.
+        set condition [xsearch $stanza error * -get tag]
+    }
+    if {$condition eq "" || $condition eq "text"} {
+        set condition unknown
+    }
+    return [dict create \
+        condition $condition \
+        text [xsearch $stanza error text -get body]]
+}
+
+# `PRAGMA key` is issued by tacky/storage/storage.tcl (tacky::storage over the sqlite3
+# package, LOCALSTORE.md §5) as the connection's first statement, before
+# anything else touches the file -- which is the only order that works against
+# an encrypted database. The key reaches it as `-rawkey` (a DEK, bound as a raw
+# key) or a passphrase quoted there once; no module here assembles SQL.
+
+# Finish, or on a fresh launch resume, a storage encrypt/decrypt migration:
+# staged files under $configDir/.storage-migrate get renamed over their live
+# counterparts (see taco_storage's Migrate). Call before accounts.db is ever
+# opened, so a live file mid-swap is never read stale.
+#
+# Idempotent: the manifest goes only after the last rename, so a run cut
+# short (a crash, a power cut, a rename the platform refused) leaves pairs
+# that are already done -- their staged file is gone and the live one is the
+# new copy. Those are skipped, and the next run carries on from the first
+# pair still staged.
+#
+# A stage with no manifest is a migration that never reached its commit
+# point: nothing live was touched, and what it holds (plaintext copies, when
+# it was a decrypt) is deleted.
+proc taco_storage_resume {configDir} {
+    set manifestFile [file join $configDir .storage-migrate manifest]
+    if {![file exists $manifestFile]} {
+        file delete -force -- [file dirname $manifestFile]
+        return
+    }
+    set fh [open $manifestFile r]
+    set manifest [read $fh]
+    close $fh
+    foreach {staged live} $manifest {
+        if {[file exists $staged]} {
+            file rename -force -- $staged $live
+        }
+        # A per-account db may have -wal/-shm sidecars left from a session
+        # that didn't get a clean checkpoint (crash, force-quit), or a hot
+        # -journal. They're tied to the pre-migration page contents; left in
+        # place they'd confuse the next open of the just-swapped-in file. A
+        # freshly migrated db starts clean - WAL mode gets re-enabled fresh
+        # by client.tcl's next open anyway. Done for a skipped pair too: the
+        # run before may have stopped between its rename and this, and no
+        # connection has opened the new file since, as nothing opens a store
+        # before the resume is through.
+        file delete -force -- $live-wal $live-shm $live-journal
+    }
+    file delete -force -- [file dirname $manifestFile]
+}
+
+# A background error has no caller to answer: log the trace, then hand the
+# frontend the message so it reports it the way it reports its own. Install only
+# where taco runs without a frontend in the same interp (the daemon, the backend
+# thread); in direct mode the frontend's own bgerror is already the presenter.
+namespace eval ::taco_bg {
+    variable reporting 0
+    variable lastEmit {}
+
+    proc report {message} {
+        variable reporting
+        # Snapshot before the catches below overwrite ::errorInfo.
+        set info $::errorInfo
+        if {$reporting} {
+            catch {puts stderr [redact $info $message]}
+            return
+        }
+        set reporting 1
+        catch {Report $message $info}
+        set reporting 0
+    }
+
+    # A trace's secrets, a message's text and an aesgcm:// URL's key,
+    # blanked (redact.tcl): where they are named, and wherever else
+    # the values named in `text` or in the `context` beside it (the message
+    # beside a trace, the failing call's arguments) turn up.
+    proc redact {text args} {
+        ::tacky::redact::trace $text {*}$args
+    }
+
+    proc Report {message info} {
+        lassign [list [redact $message $info] [redact $info $message]] message info
+        if {[catch {jlog error $info -obj bgerror}]} {
+            puts stderr $info
+        }
+        if {![Fresh $message]} return
+        # tacky is a no-op proc during threaded teardown and the pipe can be
+        # gone in process mode; the log above is the record either way.
+        catch {tacky emit error <Background> -message $message -errorinfo $info}
+    }
+
+    # One event per distinct message per window, so a throwing `after` repeater
+    # cannot push one per tick. The log still keeps every occurrence.
+    proc Fresh {message} {
+        variable lastEmit
+        set now [clock milliseconds]
+        if {[dict exists $lastEmit $message]
+                && $now - [dict get $lastEmit $message] < 5000} {
+            return 0
+        }
+        if {[dict size $lastEmit] > 64} {
+            set lastEmit {}
+        }
+        dict set lastEmit $message $now
+        return 1
+    }
+}
+
+proc taco_install_bgerror {} {
+    proc ::bgerror {message} {::taco_bg::report $message}
+}
+
+snit::macro tackymethod {name arglist body} {
+    method $name $arglist [string map [list %BODY% $body %NAME% $name] {
+        set _code [catch {%BODY%} _result _opts]
+        # `return -code error` in the body is caught as a return (2) that
+        # carries -code 1: it is the method's error all the same.
+        if {$_code == 2 && [dict get $_opts -code] == 1} {
+            set _code 1
+            dict set _opts -code 1
+            dict set _opts -level 0
+        }
+        if {$_code == 1} {
+            if {[dict exists $args -command]} {
+                if {[dict exists $args -onerror]} {
+                    {*}[dict get $args -onerror] $_result
+                } else {
+                    set _extra {}
+                    if {[dict exists $args -acc]} {
+                        lappend _extra -acc [dict get $args -acc]
+                    }
+                    tacky emit error <MethodError> \
+                        -module [regsub {^::taco_} $type {}] \
+                        -method %NAME% \
+                        -message [::taco_bg::redact $_result \
+                            [dict get $_opts -errorinfo] $args] \
+                        -errorinfo [::taco_bg::redact [dict get $_opts -errorinfo] \
+                            $_result $args] \
+                        {*}$_extra
+                }
+                return
+            }
+            return -options $_opts $_result
+        }
+        
+        if {[dict exists $args -command]} {
+            {*}[dict get $args -command] $_result
+            return
+        }
+        return -options $_opts $_result
+    }]
+}
+
+# Entry point for a transport delivering one request. Routes a synchronous
+# error the way tackymethod routes its own, instead of letting it escape into
+# a background handler: nothing times out a request, so an escaped error
+# leaves the caller with no reply at all.
+proc taco_call {taco module method args} {
+    set code [catch {$taco $module $method {*}$args} result opts]
+    # Not `return -options` on success: -level 0 evaluates in place instead of
+    # unwinding, so the error branches below would run too.
+    if {$code == 0} {
+        return $result
+    }
+    if {$code != 1} {
+        return -options $opts $result
+    }
+    if {[dict exists $args -onerror]} {
+        return [{*}[dict get $args -onerror] $result]
+    }
+    if {[dict exists $args -command]} {
+        set extra {}
+        if {[dict exists $args -acc]} {
+            lappend extra -acc [dict get $args -acc]
+        }
+        # The trace names the call with every argument: the password of an
+        # `account add`, the key of a `storage unlock` (::taco_bg::redact).
+        tacky emit error <MethodError> \
+            -module $module -method $method \
+            -message [::taco_bg::redact $result [dict get $opts -errorinfo] $args] \
+            -errorinfo [::taco_bg::redact [dict get $opts -errorinfo] $result $args] {*}$extra
+        return
+    }
+    return -options $opts $result
+}
+
+# The XMPP session (tacky/xmpp/session/: the seam tacky::xmpp::session, over the
+# stream core's tacky::core::stream) before the modules, whose conn talks to it.
+# Its own package now (session_pkg.tcl), so a host with no taco can load it
+# alone.
+package require tacky::xmpp::session
+set _taco_dir [file join [file dirname [info script]] modules]
+foreach script [lsort [glob [file join $_taco_dir *.tcl]]] {
+    source $script
+}
+unset _taco_dir
+
+# The storage layer every module writes through. Required after the modules are
+# sourced: sourcing a module only defines a snit type, and nothing
+# runs until taco_type is constructed.
+package require tacky::storage
+
+snit::type taco_type {
+    component db
+    component account -public account
+    component setting -public setting
+    component media -public media
+    component audio -public audio
+    component video -public video
+    component register -public register
+    # The HTTP transfers (modules/transfer.tcl, TRANSFER.md): Tacky's own
+    # client (builtin), the host's stack, or none.
+    component transfer -public transfer
+    # The small HTTP exchanges a host asks for by the wire (modules/http.tcl,
+    # TRANSFER.md §8): `http request`, over the same transfer object.
+    component http -public http
+    component directory -public directory
+    component debugtap -public debugtap
+    component log -public log
+    # XEP-0392 colours (modules/color.tcl): pure, per process, no account.
+    component color -public color
+    # The chat list's tags (modules/tags.tcl): one list for the installation,
+    # synced by every account's tagsync.
+    component tags -public tags
+    component storage -public storage
+    # `storage info` is the lock screen's request; snit keeps `info` for its
+    # own introspection on every instance, so the module names the method
+    # lock_info and the wire name is routed here.
+    delegate method {storage info} to storage as lock_info
+    # And `destroy` for the same reason: snit's own instance method.
+    delegate method {storage destroy} to storage as destroy_store
+
+    option -transient -default 1 -readonly yes
+    # Accepted and ignored, for the hosts that still pass it: whether an
+    # OMEMO attachment is kept as ciphertext on disk and decrypted in memory
+    # for each view, or decrypted once at download time, is the installation
+    # setting `keep_attachments_decrypted` alone (default 0, ciphertext;
+    # MEDIA.md §0.2, modules/file.tcl). The option once chose it, as the
+    # earlier setting `attachment_decrypt_on_the_fly`, ignored as well, did.
+    option -decrypt-on-the-fly -default 1 -readonly yes
+    # The product that owns the profile (modules/appdirs.tcl): with a name the
+    # default roots are libtacky's with it as a leaf, ~/.config/libtacky/<name>
+    # and so on, so two products on one machine share nothing -- not the account
+    # list, not the stores, not the XMPP resource. Empty, libtacky's own roots
+    # (`libtacky` since the user's ruling of 2026-09-29, `tacky` before). An explicit -config-dir, -data-dir or -cache-dir still wins, and
+    # -transient 1 never touches the roots at all.
+    option -app-name -readonly yes -default ""
+    option -config-dir -readonly yes -default ""
+    option -data-dir -readonly yes -default ""
+    option -cache-dir -readonly yes -default ""
+    # Which media backend calls run on: webrtc, datachannel, host, remote or auto,
+    # exactly one, and required -- the embedder was built for one of them and
+    # names it (auto: whichever of webrtc and datachannel this build carries);
+    # nothing here remembers or falls back (ROBOTS.md §10.80,
+    # tacky/xmpp/client/modules/media.tcl). Constructing without it, or naming a
+    # backend that will not open, is an error. The datachannel backend's old
+    # names (taco_media's OLD_NAMES: its first name, another-rtc and rtc) are
+    # read as datachannel for one release.
+    option -media-backend -readonly yes -default ""
+    option -webrtc-lib -readonly yes -default ""
+    # The browser client's older spelling of the same thing: `-media remote`
+    # is `-media-backend remote` (the page holds the peer connection and
+    # exchanges SDP over the JSON pipe); `native` says nothing and leaves
+    # -media-backend to name the backend.
+    option -media -readonly yes -default native \
+        -validatemethod ValidateMedia
+    # A PEM file of extra trust anchors for every account's connection: a
+    # self-hosted server's private CA, or -- the reason it exists -- the
+    # CA a test suite generated for the server it just started
+    # (tests/servers/). Additive to the machine's store, never instead of it.
+    # The host's own way to the same thing is the `tls_ca_file` setting
+    # (TlsCaFile below), which a user sets from a client's preferences; the
+    # two add up.
+    option -tls-ca -readonly yes -default ""
+    # Dial this host for every account instead of the account's domain: a
+    # server that has no DNS name yet, or the test server on 127.0.0.1
+    # (tests/servers/, which is why nothing there touches /etc/hosts). The
+    # domain, and the certificate it is checked against, stay the JID's.
+    option -connect-host -readonly yes -default ""
+    # The port that dial goes to, for every account whose row names none: a
+    # test server on another port than 5222 (tests/servers/, XMPP_PORT).
+    option -connect-port -readonly yes -default ""
+    # Permit SASL on a starttls connection whose server never offers
+    # <starttls/> -- normally a fatal downgrade an active MITM could force by
+    # stripping the feature. Off by default; the one legitimate use is a
+    # domain already known to need no XMPP-level TLS, such as .onion/.i2p
+    # (ROADMAP-another-tacky.md #13), or a test server that never offers TLS
+    # at all (tests/servers/, tacky::fakepeer).
+    option -allow-plain -readonly yes -default 0
+    # XEP-0388 <device/>: what this installation's sessions are called in a
+    # session list ("Ann's phone"). The hostname when empty (connection.tcl).
+    option -device-name -readonly yes -default ""
+    # What this client is: -client-name is the product and host, exactly
+    # as the host names itself ("Example (Qt)", "Example (Js)") -- the
+    # account's XMPP resource (account.tcl), the XEP-0388 <software/> and
+    # the Bind 2 tag, and the disco#info identity's name; -client-form is
+    # the XEP-0030 client identity type the caps advertise (pc, phone,
+    # tablet or web), how other clients tell a desktop from a phone. Empty,
+    # the resource stays tacky.<hex> and the identity Tacky/pc.
+    option -client-name -readonly yes -default ""
+    option -client-form -readonly yes -default ""
+    # The client's home page (https), shown on an OAuth consent page beside
+    # -client-name (account oauth_begin); libtacky's own page when empty.
+    option -client-uri -readonly yes -default ""
+    # Who moves the bytes of an HTTP transfer (TRANSFER.md §1, §8, §9):
+    # `builtin`, the default since 2026-09-27, Tacky itself (tacky::https::*,
+    # tacky/https in Tcl, over tacky::core::tls: the rustls and the trust of the
+    # XMPP connection); `host`,
+    # the embedding program, over `file <Transfer>` and the transfer_progress
+    # / transfer_done notifies (kept for a host that insists on its own
+    # stack; no shipped client since 0.17); `none`, every transfer fails at
+    # once (the browser worker, whose page has its own).
+    option -transfer -readonly yes -default builtin
+    # The directory role: an XEP-0114 component that answers XEP-0055
+    # with a personal-code field by asking the broker (modules/directory.tcl).
+    # A dict {domain D host H port P secret S broker URL token T ?name N?
+    # ?rate R?}; empty means no directory.
+    option -directory -readonly yes -default ""
+
+    variable TransientRoot ""
+    # The profile lock (::tacky::keyring::native::lock_profile), held for this instance's life.
+    # Empty for a transient session, which has no profile to guard.
+    variable ProfileLock ""
+    # Guards CompleteUnlock against running twice: the constructor already
+    # runs it once for a plaintext/unlocked-at-construction db, but
+    # storage encrypt/decrypt also call it (needed when they run from the
+    # pre-boot gate, where the constructor deferred it) - re-installing an
+    # already-installed component would throw.
+    variable CompleteUnlockDone 0
+
+    method ValidateMedia {opt value} {
+        if {$value ni {native remote}} {
+            error "-media must be native or remote, got \"$value\""
+        }
+    }
+
+    # -media-backend when it names one; otherwise -media remote is the
+    # `remote` backend. Anything else is a construction error: the embedder
+    # forgot to say which backend it was built for.
+    method MediaBackendChoice {} {
+        if {$options(-media-backend) ne ""} { return $options(-media-backend) }
+        if {$options(-media) eq "remote"} { return remote }
+        error "-media-backend is required: webrtc, datachannel, host, remote, auto"
+    }
+
+    constructor args {
+        $self configurelist $args
+        # Before anything is set up: a taco with no media backend named is a
+        # build mistake, and the error should be the first thing it says.
+        $self MediaBackendChoice
+        if {![appdirs_valid_app $options(-app-name)]} {
+            error "-app-name must be one plain path component (letters, digits, . _ space -), not \"$options(-app-name)\""
+        }
+        # -transient only decides whether a database touches disk;
+        # attachments still need a real directory to land in.
+        if {$options(-transient)} {
+            if {$options(-data-dir) eq "" || $options(-cache-dir) eq ""} {
+                catch {set TransientRoot [file tempdir tacky-transient]}
+            }
+            if {$options(-data-dir) eq "" && $TransientRoot ne ""} {
+                set options(-data-dir) [file join $TransientRoot data]
+            }
+            if {$options(-cache-dir) eq "" && $TransientRoot ne ""} {
+                set options(-cache-dir) [file join $TransientRoot cache]
+            }
+        } else {
+            foreach {opt which} {-config-dir config -data-dir data -cache-dir cache} {
+                if {$options($opt) eq ""} {
+                    set options($opt) [appdirs $which $options(-app-name)]
+                }
+            }
+        }
+        foreach opt {-config-dir -data-dir -cache-dir} {
+            if {$options($opt) ne ""} {
+                appdirs_mkprivate $options($opt)
+            }
+        }
+        # One live taco per profile. The directory is shared by every host on
+        # the machine by design -- an account added in one is there in the
+        # others -- and what it also shares is the account's XMPP resource, so
+        # two at once bind the same full JID and the server drops one. taco
+        # answers <conflict/> by minting a fresh resource, but persists it to
+        # this same store, so the rival reads it and they never diverge: they
+        # knock each other offline for as long as both run. tackykeyring.c's profile
+        # lock comment has the full account. Prevented, because it cannot be
+        # recovered from.
+        if {$options(-config-dir) ne ""} {
+            set label [file tail [info nameofexecutable]]
+            if {$label eq ""} { set label "libtacky" }
+            if {[catch {::tacky::keyring::native::lock_profile $options(-config-dir) $label} \
+                     lock lockOpts]} {
+                if {[lindex [dict get $lockOpts -errorcode] 3] eq "LOCK_HELD"} {
+                    return -code error -errorcode [dict get $lockOpts -errorcode] \
+                        "$lock.\nThis profile is shared, including the XMPP\
+                         resource, so two would knock each other offline.\
+                         Close the other one, or start this with a profile of\
+                         its own: -config-dir DIR."
+                }
+                return -code error -errorcode [dict get $lockOpts -errorcode] $lock
+            }
+            set ProfileLock $lock
+        }
+        if {$options(-config-dir) ne ""} {
+            taco_storage_resume $options(-config-dir)
+        }
+        # The installation-wide store: the account list and the host's own
+        # preferences. Per-account history lives in one store per account,
+        # opened by taco_client. An empty -config-dir gives an ephemeral store
+        # that vanishes on close, which is what a transient session wants.
+        set storePath ""
+        if {$options(-config-dir) ne ""} {
+            set storePath [file join $options(-config-dir) accounts.db]
+        }
+        install storage using taco_storage ${selfns}::storage -taco $self \
+            -store-path $storePath \
+            -config-dir $options(-config-dir) -data-dir $options(-data-dir) \
+            -cache-dir $options(-cache-dir)
+        set db [$storage store]
+        # An encrypted accounts.db can't run any query until `storage unlock`
+        # verifies the passphrase; a pending encrypt request needs a fresh
+        # passphrase from the gate before there's anything to unlock. Either
+        # way the rest defers to CompleteUnlock, which unlock (or the gate's
+        # own storage encrypt call) triggers once resolved.
+        if {[$storage status] in {locked pending-encrypt}} {
+            return
+        }
+        $self CompleteUnlock
+    }
+
+    # Run immediately for a plaintext db, or from unlock/encrypt/decrypt
+    # once verified - idempotent, since more than one of those can apply in
+    # a single process (e.g. a test calling storage encrypt directly on an
+    # already-booted instance).
+    method CompleteUnlock {} {
+        if {$CompleteUnlockDone} return
+        set CompleteUnlockDone 1
+        set db [$storage store]
+        install account using taco_account ${selfns}::account \
+            -store $db -taco $self -data-dir $options(-data-dir) \
+            -client-name $options(-client-name) -client-uri $options(-client-uri)
+        install setting using taco_setting ${selfns}::setting -store $db -taco $self \
+            -onchange [mymethod SettingChanged]
+        # Before the clients: their file modules transfer through it.
+        install transfer using taco_transfer ${selfns}::transfer -taco $self \
+            -backend $options(-transfer)
+        install http using taco_http ${selfns}::http -taco $self
+        # The user's trust anchor reaches the transfers now and whenever it
+        # changes; the XMPP sessions read it as they connect (connOptions).
+        $self ApplyTlsCa
+        # Before audio/video/any client: they all talk to whichever backend
+        # this picks, and a call can start as soon as a client connects.
+        set frameDir [expr {$options(-cache-dir) eq "" ? ""
+            : [file join $options(-cache-dir) frames]}]
+        install media using taco_media ${selfns}::media -taco $self \
+            -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
+            -frame-dir $frameDir
+        install audio using taco_audio ${selfns}::audio -taco $self
+        install video using taco_video ${selfns}::video -taco $self
+        install register using taco_register ${selfns}::register -taco $self
+        if {$options(-directory) ne ""} {
+            install directory using taco_directory ${selfns}::directory -taco $self \
+                {*}[concat {*}[lmap {k v} $options(-directory) {list -$k $v}]]
+        }
+        install debugtap using taco_debugtap ${selfns}::debugtap -taco $self
+        install log using taco_log ${selfns}::log \
+            -cache-dir $options(-cache-dir)
+        install color using taco_color ${selfns}::color
+        # The chat list's tags (modules/tags.tcl): the installation's, read
+        # from its settings; before the clients, whose tagsync attaches here.
+        install tags using taco_tags ${selfns}::tags -taco $self
+        foreach jid [$self account list] {
+            $self emit account <Added> -acc $jid
+        }
+        $self connect
+        if {$options(-directory) ne ""} { $directory start }
+    }
+
+    destructor {
+        # Detach native log callbacks before teardown so no queued line
+        # dispatches onto a dead thread.
+        foreach src {libdatachannel rtcma rtcmv webrtc} {
+            catch {::tacky::media::native::set-log-level $src none}
+        }
+        catch {
+            foreach jid [$self account list] {
+                set client $self.client($jid)
+                if {[info commands $client] ne ""} {
+                    # A transient session's OMEMO identity goes with it, so
+                    # its device leaves the account's lists first; the
+                    # publish is written ahead of the close on the same
+                    # stream. A profile keeps its device for next time.
+                    if {$options(-transient)} {
+                        catch {$client omemo retireDevice}
+                    }
+                    catch {$client disconnect}
+                    catch {$client destroy}
+                }
+            }
+        }
+        # After the clients: their calls hold peer connections on it.
+        catch {::tacky::media close}
+        # The store is owned by taco_storage and closed with it.
+        # Last, so nothing is still writing under it.
+        if {$TransientRoot ne ""} {
+            catch {file delete -force -- $TransientRoot}
+        }
+        # The profile lock goes last of all, and taco_storage is destroyed by
+        # hand first rather than left to the instance namespace, because the
+        # order is the point: release while the database is still closing and
+        # the next process can take the lock and open a store this one has not
+        # finished checkpointing.
+        catch {$storage destroy}
+        if {$ProfileLock ne ""} {
+            catch {::tacky::keyring::native::unlock_profile $ProfileLock}
+            set ProfileLock ""
+        }
+    }
+
+    method emit {module event args} {
+        tacky emit $module $event {*}$args
+    }
+
+    # Whether OMEMO attachments are kept decrypted on disk (MEDIA.md §0.2):
+    # the installation setting `keep_attachments_decrypted`, 0 unless set
+    # to 1. Readable before the setting module exists (the pre-boot
+    # migration) straight from the store.
+    method keepAttachmentsDecrypted {} {
+        set v ""
+        catch {set v [$setting Get keep_attachments_decrypted]}
+        if {$v eq ""} {
+            catch {
+                set v [encoding convertfrom utf-8 \
+                    [[$storage store] app_get_bytes setting keep_attachments_decrypted]]
+            }
+        }
+        return [expr {$v eq "1"}]
+    }
+
+    # The cached attachment files are the installation's, one per url hash,
+    # while each account keeps its own key row for one (file.tcl,
+    # `attachment_key`). attachKeyRows answers every other account's row for
+    # a hash, as {jid {iv key} ...}: a built client's from its file module,
+    # an account with no client from its store on disk. file.tcl's Seal asks
+    # before it encrypts a file that does not open under its url's own key,
+    # since another account may have sealed it under a key of its own (an
+    # alpha1 on-the-fly seal); its Unseal drops the rows that matched the
+    # file it decrypted in place (attachKeyDrop), as those accounts' rows
+    # no longer open it either.
+    method attachKeyRows {hash {except ""}} {
+        set out {}
+        if {$account eq ""} { return {} }
+        foreach jid [$self account list] {
+            if {$jid eq $except} continue
+            set row {}
+            set client $self.client($jid)
+            if {[info commands $client] ne ""} {
+                catch {set row [$client file AttachKeyRow $hash]}
+            } else {
+                catch {
+                    set text [$self AccountStoreKeyRow $jid $hash get]
+                    if {$text ne ""} {
+                        lassign $text ivB64 keyB64
+                        set row [list [binary decode base64 $ivB64] \
+                            [binary decode base64 $keyB64]]
+                    }
+                }
+            }
+            if {$row ne {}} { lappend out $jid $row }
+        }
+        return $out
+    }
+
+    method attachKeyDrop {hash row {except ""}} {
+        foreach {jid theirs} [$self attachKeyRows $hash $except] {
+            if {$theirs ne $row} continue
+            set client $self.client($jid)
+            if {[info commands $client] ne ""} {
+                catch {$client file DropAttachKey $hash}
+                catch {$client file ReadCacheDrop $hash}
+            } else {
+                catch {$self AccountStoreKeyRow $jid $hash drop}
+            }
+        }
+    }
+
+    # The key row text of an account that has no client built, read
+    # (`get`) or deleted (`drop`) through its store on disk, opened for the
+    # call and closed after. "" for a transient taco, whose clients keep
+    # their stores in memory, or an account with no store on disk yet.
+    method AccountStoreKeyRow {jid hash op} {
+        if {$options(-transient)} { return "" }
+        if {![file exists [file join $options(-data-dir) $jid.aps]]} { return "" }
+        set s [$storage OpenAccountStore $jid]
+        try {
+            set acc [$s account_id $jid]
+            if {$op eq "drop"} {
+                $s commit [list [::tacky::storage::op_module_delete $acc attachment_key $hash]]
+                return ""
+            }
+            return [$s module_get_text $acc attachment_key $hash]
+        } finally {
+            $s destroy
+        }
+    }
+
+    # Called by storage encrypt/decrypt before migrating: a real client is
+    # destroyed outright, not just disconnected - its db handle has to
+    # actually close so WAL mode fully checkpoints and drops its -wal/-shm
+    # sidecar files, or they'd be left on disk still tied to the pre-
+    # migration (plaintext) page contents once the main file is swapped for
+    # the encrypted one, corrupting the next open. In practice this is
+    # always a no-op: migrations only ever run at the pre-boot gate, before
+    # any client has connected - kept as cheap insurance regardless.
+    method DisconnectAllAccounts {} {
+        # Before CompleteUnlock (the pre-boot gate) no account module exists
+        # and no client can have been built, so there is nothing to disconnect.
+        if {$account eq ""} return
+        foreach jid [$self account list] {
+            set client $self.client($jid)
+            if {[info commands $client] ne ""} {
+                catch {$client destroy}
+            }
+        }
+    }
+
+    method connect {} {
+        foreach jid [$self account list -enabled 1] {
+            [$self client $jid] connect
+        }
+    }
+
+    method client {jid} {
+        if {![$self account exists -acc $jid]} {
+            error "Account does not exist: $jid"
+        }
+
+        set client $self.client($jid)
+        if {[info commands $client] eq ""} {
+            set row [$account get -acc $jid]
+            set username [dict get $row username]
+            set password [dict get $row password]
+            set domain   [dict get $row domain]
+            set resource [$account resource -acc $jid]
+            set extra [list -data-dir $options(-data-dir) \
+                            -cache-dir $options(-cache-dir)]
+            if {!$options(-transient)} {
+                # One store file (tacky::storage over the sqlite3 package)
+                # per account, keyed with the same DEK as accounts.db -- handed
+                # out by the storage module while the store is unlocked and
+                # dropped at `storage lock`. (Upstream Tacky's $jid.db, a
+                # sqlite history, is not read: ROBOTS.md §2.1.)
+                lappend extra -store-path [file join $options(-data-dir) $jid.aps] \
+                    -rawkey [$storage rawkey]
+            }
+            lappend extra {*}[$self connOptions]
+            # The row's endpoint comes after connOptions: an account that
+            # names its host outranks the process-wide -connect-host.
+            lappend extra {*}[$account endpointOptions $row]
+            taco_client $client \
+                -username $username \
+                -password $password \
+                -host $domain \
+                -resource $resource \
+                -user-agent-id [$account user_agent_id -acc $jid] \
+                -fast-token [dict get $row fast_token] \
+                -fast-token-mechanism [dict get $row fast_token_mechanism] \
+                -fast-token-count [dict get $row fast_token_count] \
+                -fast-token-expiry [dict get $row fast_token_expiry] \
+                -fast-token-invalidate [$account InvalidatePending $jid] \
+                -oauth-token [dict get $row oauth_token] \
+                -taco $self \
+                {*}$extra
+            # A client built while the app is in the background inherits
+            # what `conn set_active` last said; the session says it at ready.
+            if {!$Active} { $client set_active 0 }
+            # And one built while the host has no network is told so, so
+            # its first dial is the network's return, not a failure.
+            if {!$Online} { $client set_online 0 }
+        }
+        return $client
+    }
+
+    # The connection options every session this process opens shares: the
+    # trust anchors, the dial override, the plaintext allowance and the
+    # device name. For the account clients above and for the short-lived
+    # session account.tcl's link_device opens beside one.
+    # The trust anchors every session dials with: -tls-ca's file and the
+    # user's tls_ca_file (TlsCaFile), as one list conn's -tls-ca takes.
+    # Read again at every connect (account.tcl's enable) and pushed to every
+    # built client when the setting changes (SettingChanged), so a
+    # certificate trusted or withdrawn while an account is enabled counts
+    # from its next connect, not from the next start.
+    method tlsCaFiles {} {
+        set cas {}
+        if {$options(-tls-ca) ne ""} { lappend cas $options(-tls-ca) }
+        set userCa [$self TlsCaFile]
+        if {$userCa ne ""} { lappend cas $userCa }
+        return $cas
+    }
+
+    method connOptions {} {
+        set extra {}
+        set cas [$self tlsCaFiles]
+        if {[llength $cas]} {
+            lappend extra -tls-ca $cas
+        }
+        if {$options(-connect-host) ne ""} {
+            lappend extra -connect-host $options(-connect-host)
+        }
+        if {$options(-connect-port) ne ""} {
+            lappend extra -port $options(-connect-port)
+        }
+        if {$options(-allow-plain)} {
+            lappend extra -allow-plain 1
+        }
+        if {$options(-device-name) ne ""} {
+            lappend extra -device-name $options(-device-name)
+        }
+        if {$options(-client-name) ne ""} {
+            lappend extra -client-name $options(-client-name) -software $options(-client-name)
+        }
+        if {$options(-client-form) ne ""} {
+            lappend extra -client-form $options(-client-form)
+        }
+        return $extra
+    }
+
+    # The `tls_ca_file` setting: a PEM file of the user's own trust anchors --
+    # a company's or a self-hosted server's CA -- trusted beside the system's
+    # root store by every account's connection and, through the transfer
+    # object, every https transfer. The path is the client's: it copies the
+    # file somewhere of its own and stores that. A path that no longer reads (a data
+    # directory wiped under a setting that survived) is logged and left out
+    # rather than failing every connect, unlike -tls-ca, whose wrong path is
+    # a launch mistake and should fail loudly.
+    method TlsCaFile {} {
+        if {[catch {$self setting get -key tls_ca_file} path] || $path eq ""} {
+            return ""
+        }
+        if {![file readable $path]} {
+            jlog warn "tls_ca_file is not readable; the system's roots alone" -path $path
+            return ""
+        }
+        return $path
+    }
+
+    # An installation-wide setting was written (taco_setting -onchange): the
+    # one that names a file this process holds open state for is re-read,
+    # the file modules react to `keep_attachments_decrypted` by sweeping
+    # their files (MEDIA.md §0.2), and the sessions take a new
+    # `xml_console_backlog` -- the clients that exist; one built later
+    # reads the setting itself.
+    method SettingChanged {key value} {
+        if {$key eq "keep_attachments_decrypted"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client file OnSetting $key $value}
+            }
+        }
+        # The XML console's backlog (serverinfo.tcl): every client's session
+        # keeps the new count from now on.
+        if {$key eq "xml_console_backlog"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client serverinfo backlog $value}
+            }
+        }
+        if {$key eq "tls_ca_file"} {
+            $self ApplyTlsCa
+            # Every client built so far: its conn holds the list it was made
+            # with, and a withdrawn file left there would fail its next connect.
+            set cas [$self tlsCaFiles]
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client configure -tls-ca $cas}
+            }
+        }
+    }
+
+    # The transfer object's copy of the same setting: the builtin client adds
+    # the file to its pool, a host gets it as ca_file on every <Transfer>.
+    method ApplyTlsCa {} {
+        if {$transfer eq ""} return
+        $transfer configure -ca-file [$self TlsCaFile]
+    }
+
+    # The host process's lifecycle, as the JSON `conn` module: the four
+    # methods a phone's app delegate calls, with -acc naming one account or
+    # absent for every account that is enabled and built. Everything else on
+    # `conn` (pull, state, ...) is per account and routes as before.
+    #
+    #   conn suspend        ?-acc A?    the OS is about to freeze us: every
+    #                                   live session drops its socket without
+    #                                   a footer and waits to be resumed
+    #   conn resume         ?-acc A?    we are back: resume what was suspended
+    #   conn network_changed ?-acc A?    an interface came or went
+    #   conn set_active -active 0|1 ?-acc A?   XEP-0352; remembered for
+    #                                   accounts built later in this process
+    #   conn set_online -online 0|1 ?-acc A?   whether the host has a network
+    #                                   (LIVENESS.md §9); remembered likewise
+    #
+    # Each replies with the number of accounts it did something to.
+    variable Active 1
+    variable Online 1
+
+    method conn {method args} {
+        if {$method ni {suspend resume network_changed set_active set_online}
+                || [dict exists $args -acc]} {
+            return [$self _routeToClient conn $method {*}$args]
+        }
+        set on 1
+        if {$method in {set_active set_online}} {
+            set flag [expr {$method eq "set_active" ? "-active" : "-online"}]
+            if {![dict exists $args $flag]} {
+                error "conn $method: $flag is required"
+            }
+            set on [dict get $args $flag]
+            if {![string is boolean -strict $on]} {
+                error "conn $method: $flag must be a boolean, got \"$on\""
+            }
+            if {$method eq "set_active"} {
+                set Active [expr {!!$on}]
+            } else {
+                set Online [expr {!!$on}]
+            }
+        }
+        set n 0
+        foreach jid [$self account list -enabled 1] {
+            set client [$account live_client -acc $jid]
+            if {$client eq ""} continue
+            switch -- $method {
+                set_active { $client set_active $on; incr n }
+                set_online { incr n [expr {!![$client set_online $on]}] }
+                default   { incr n [expr {!![$client $method]}] }
+            }
+        }
+        return $n
+    }
+
+    # What `conn set_active` last said, for a client built afterwards.
+    method active {} { return $Active }
+    # And what `conn set_online` last said.
+    method online {} { return $Online }
+
+    delegate method * using {%s _routeToClient %m}
+
+    method _routeToClient {module method args} {
+        # The host's answers to `file <Transfer>` carry no account: the
+        # transfer object is the taco's (modules/transfer.tcl).
+        if {$module eq "file" && $method in {transfer_progress transfer_done}
+                && ![dict exists $args -acc]} {
+            return [$transfer [string range $method [string length transfer_] end] {*}$args]
+        }
+        [$self client [dict get $args -acc]] $module $method {*}$args
+    }
+}

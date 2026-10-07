@@ -3,16 +3,16 @@
 What a frame ["module","method",{args},token?] reaches is decided in three
 places, and this module reads all three the way they route:
 
-  lib/wire/wire.tcl                `::tacky::wire::dispatch`: every frame becomes
+  tacky/wire/wire.tcl                `::tacky::wire::dispatch`: every frame becomes
                                    `taco_call ::taco <module> <method> -k v ...`
-  lib/xmpp/client/client.tcl       taco_type: a `component X -public X` is a
+  tacky/xmpp/client/client.tcl       taco_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
                                    `method conn` fans five verbs out over the
                                    accounts and routes the rest; every
                                    other module goes through `delegate method
                                    *` to `_routeToClient`, i.e. to
                                    `[taco client -acc] <module> <method>`
-  lib/xmpp/client/modules/client.tcl
+  tacky/xmpp/client/modules/client.tcl
                                    taco_client: its `mods` list (each a
                                    taco_<mod> component) plus conn, iq and bus
 
@@ -23,14 +23,14 @@ positional parameter would receive "-acc". `delegate method {m x} to c as y`
 adds `x` to module `m`.
 
 The reply kind is read off the body: a `tackymethod` answers -command itself
-(lib/xmpp/client/client.tcl's macro), a plain method that reads its caller's -command or
+(tacky/xmpp/client/client.tcl's macro), a plain method that reads its caller's -command or
 -onerror (`dict get $args -command`, `$opts(-command)`, ...) answers it by
 hand, and one that only forwards `{*}$args` answers the way its target does.
 A `-command [mymethod ...]` the body hands an iq of its own is not an answer:
 the caller's token is never heard of. Everything else is a notify: a token
 sent to it is never answered.
 
-generate(schema) writes lib/wire/methods.tcl, the method table the
+generate(schema) writes tacky/wire/methods.tcl, the method table the
 dispatcher admits: `::tacky::wire::dispatch` refuses a frame whose (module,
 method) is not in it, so a frame reaches exactly what the schema names: the
 internal verbs (hooks, getters that return instead of answering, verbs that
@@ -171,8 +171,8 @@ class TclTree:
     def __init__(self, tacky_dir):
         self.root = tacky_dir
         self.types = {}
-        mod_dir = os.path.join(tacky_dir, 'lib', 'xmpp', 'client', 'modules')
-        files = [os.path.join(tacky_dir, 'lib', 'xmpp', 'client', 'client.tcl')]
+        mod_dir = os.path.join(tacky_dir, 'tacky', 'xmpp', 'client', 'modules')
+        files = [os.path.join(tacky_dir, 'tacky', 'xmpp', 'client', 'client.tcl')]
         files += sorted(os.path.join(mod_dir, f) for f in os.listdir(mod_dir)
                         if f.endswith('.tcl'))
         self.sources = {}
@@ -189,7 +189,7 @@ class TclTree:
     def _route(self):
         """-> {wire module: [(scope, TclType)]} in routing order."""
         taco = self.types['taco_type']
-        taco_src = self.sources[os.path.join(self.root, 'lib', 'xmpp', 'client', 'client.tcl')]
+        taco_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
         installs = {}
         for m in INSTALL_RE.finditer(taco_src):
             installs[m.group(1)] = m.group(2)
@@ -256,7 +256,7 @@ class TclTree:
         # The taco's own fan-out verbs of `conn` (no -acc) answer nothing
         # (they return a count, which no -command ever hears); with -acc they
         # reach the connection's own method of the same name.
-        taco_src = self.sources[os.path.join(self.root, 'lib', 'xmpp', 'client', 'client.tcl')]
+        taco_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
         m = re.search(r'method conn \{method args\} \{\s*if \{\$method ni \{([^}]*)\}',
                       taco_src)
         self.conn_fanout = m.group(1).split() if m else []
@@ -264,7 +264,7 @@ class TclTree:
             key = ('conn', verb)
             base = out.get(key, {'macro': 'method', 'args': [], 'forwards': [],
                                  'comment': '', 'text': '', 'owners': ['taco_type'],
-                                 'path': 'lib/xmpp/client/client.tcl'})
+                                 'path': 'tacky/xmpp/client/client.tcl'})
             out[key] = dict(base, answers=False, scope='both', fanout=True)
         # `_routeToClient`'s own detour: the host's answers to `file
         # <Transfer>` (`file transfer_progress|transfer_done`) carry no -acc and
@@ -324,7 +324,7 @@ class TclTree:
         """-> {(module, Event): set(arg keys)} for every literal emit."""
         out = {}
         paths = [p for p in self.sources]
-        extra_dirs = [os.path.join(self.root, 'lib', d) for d in ('media',)]
+        extra_dirs = [os.path.join(self.root, 'tacky', d) for d in ('media',)]
         for d in extra_dirs:
             if os.path.isdir(d):
                 paths += [os.path.join(d, f) for f in sorted(os.listdir(d))
@@ -342,7 +342,7 @@ class TclTree:
 
 def reply_table(tacky_dir):
     """tacky::wire's -types and -schemas tables, parsed as Tcl lists."""
-    path = os.path.join(tacky_dir, 'lib', 'wire', 'wire.tcl')
+    path = os.path.join(tacky_dir, 'tacky', 'wire', 'wire.tcl')
     src = open(path, encoding='utf-8').read()
     out = {}
     for opt in ('-types', '-schemas', '-argschemas'):
@@ -380,9 +380,9 @@ def tcl_list(text):
     return out
 
 
-# -- lib/wire/methods.tcl -----------------------------------------------------
+# -- tacky/wire/methods.tcl -----------------------------------------------------
 
-OUT = 'lib/wire/methods.tcl'
+OUT = 'tacky/wire/methods.tcl'
 
 WIDTH = 78
 

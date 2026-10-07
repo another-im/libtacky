@@ -1,0 +1,667 @@
+snit::type taco_client {
+    # Install order matters: a module's constructor may register with one
+    # installed before it (pubsub handlers, caps features), never after.
+    # pubsub and caps therefore come first; message needs both (XEP-0490,
+    # XEP-0085), nick and the rest one or the other.
+    set mods {
+        pubsub caps message mam roster bookmarks presence avatar muc vcard
+        nick chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync tagsync blocking clients push
+        search adhoc disco captcha serverinfo mucsub
+        ephemeral polls webxdc
+        stickers stories spaces otr payment microblog
+    }
+    variable _modules $mods
+    foreach mod $mods {
+        component $mod -public $mod
+    }
+    # `disco info` is the wire name; snit reserves `info` on every
+    # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
+    # `storage info`.
+    delegate method {disco info} to disco as describe
+    # `gateway resolve` is the search module's: it knows the gateways the
+    # domain's disco walk found (search.tcl). `gateway` is no module of the
+    # client.
+    delegate method {gateway resolve} to search as resolve
+    delegate method {gateway prompt} to search as gateway_prompt
+    delegate method {gateway translate} to search as gateway_translate
+
+    component conn -public conn
+    component iq -public iq
+    component bus -public bus
+
+    # Per-account settings - the taco-level store is shared by all accounts
+    component setting -public setting
+
+    # The per-account tacky-storage store (PLAN.md §7.3). Modules
+    # commit their state here as module_state rows; omemo is the first, the
+    # rest follow in Phase 3. `-store` hands in an open taco_store (tests, or
+    # a shared one); otherwise one is opened at -store-path, ephemeral when
+    # that is empty. Reached as `$client store` (the object itself, not a
+    # delegated subcommand, so modules can hold it).
+    component store
+
+    # Connection options (delegated to conn)
+    delegate option -host to conn
+    delegate option -connect-host to conn
+    delegate option -port to conn
+    delegate option -tls to conn
+    delegate option -url to conn
+    delegate option -username to conn
+    delegate option -password to conn
+    delegate option -resource to conn
+    delegate option -tls-ca to conn
+    # The certificates the user accepted for this account (CERTPIN,
+    # account.tcl's certificate methods).
+    delegate option -tls-overrides to conn
+    delegate option -allow-plain to conn
+    # Accepted and ignored since 2026-10-07 (connection.tcl's -core).
+    delegate option -core to conn
+    # XEP-0388 / XEP-0484 (connection.tcl's header): the device's id and
+    # name, and the FAST token it signs in with instead of the password.
+    delegate option -user-agent-id to conn
+    delegate option -device-name to conn
+    delegate option -software to conn
+    # What this client calls itself (taco's -client-name, e.g. "Example
+    # (Qt)") and what kind of device it runs on (-client-form: pc, phone,
+    # tablet or web). The caps module advertises them as the disco#info
+    # identity; "" keeps the defaults (Tacky, pc).
+    option -client-name -default ""
+    option -client-form -default ""
+    delegate option -fast-token to conn
+    delegate option -fast-token-mechanism to conn
+    delegate option -fast-token-count to conn
+    delegate option -fast-token-expiry to conn
+    delegate option -fast-token-invalidate to conn
+    # XEP-0493: the OAuth access token it signs in with when it has no FAST
+    # token (account.tcl's OAuth).
+    delegate option -oauth-token to conn
+
+    # Tacky singleton for account persistence
+    option -taco -default ::taco
+
+    # Full JID assigned by the server after binding
+    option -jid -default ""
+
+    # The store's raw key: the DEK taco_storage unwrapped for accounts.db,
+    # which keys every per-account file too; "" for a plaintext or transient
+    # store.
+    option -rawkey -default "" -readonly yes
+    option -store -default "" -readonly yes
+    option -store-path -default "" -readonly yes
+
+    # This account's id inside the store; assigned by the store on first use.
+    variable AccountId ""
+
+    # The ack contract (docs/LOCALSTORE.md §4): the session defers the <a/>
+    # for every inbound stanza until this client says what it was handed is
+    # on disk. The sqlite3 package commits every statement outside an
+    # explicit transaction before it returns (and the `$db transaction`
+    # blocks of messagestore.tcl and backup.tcl commit before theirs), so
+    # "handled by the modules" is "on disk" as soon as OnStanza returns:
+    # what a module defers to an idle callback is never a write of what the
+    # stanza said -- chats.tcl's <Updated> emits and omemo.tcl's bundle and
+    # device-list republishes are events and outbound publishes, and a
+    # republish lost to a crash is made at the next connect, which fetches
+    # our own bundle and lists and publishes what differs. connection.tcl reports a stanza `handled` as its -onstanza
+    # returns, before the next one is delivered, so `$conn durable` at any
+    # point between two stanzas -- including at the top of OnStanza for the
+    # next one -- releases exactly the stanzas already handled.
+    #
+    # When it is said. Once per batch, from an idle callback the batch's
+    # first stanza arms (DurableAfter): the core's delivery (tackycore.c)
+    # hands the frames over from Tcl events, so the callback runs once the
+    # backlog is drained -- one durable for a burst, not one per stanza.
+    # That alone does not hold under a flood: while frames keep arriving the
+    # event queue is never empty and the idle callback never runs, so every
+    # <r/> of the server is answered with the h of before the flood, and
+    # past its unacked limit (ejabberd's max_ack_queue, 5000) the server
+    # closes the stream, the client resumes or reconnects, the stanzas come
+    # again, and it loops. So it is also said
+    #   - synchronously, at the top of OnStanza, once DURABLE_EVERY stanzas
+    #     have been handled since the last durable (DurableCount), which
+    #     holds whatever the deliverer's batching or the loop do; and
+    #   - from a timer, DURABLE_MS after the first stanza not yet covered
+    #     (DurableTimer): a timer event, unlike an idle callback, is served
+    #     between the deliverer's batches (tackycore.c), so a trickle the
+    #     count does not reach is not held behind a busy queue either.
+    # Each of the three cancels the other two: a durable covers everything
+    # handled before it. The pending callbacks are cancelled by the
+    # destructor.
+    #
+    # A host whose commit is not the durable point owns the receipt instead:
+    # the browser worker's store is copied to IndexedDB on a timer, so it
+    # sets ::tacky::durable_by_host to 1 before Tacky starts and calls
+    # tacky::xmpp::session::durable_all itself after a sync that succeeded; this
+    # client then says nothing, or the ack would go out before the copy.
+    variable DurableAfter ""
+    variable DurableTimer ""
+    variable DurableCount 0
+    typevariable DURABLE_EVERY 50
+    typevariable DURABLE_MS 200
+
+    # The XEP-0280 carbon kind (sent/received) of the message the handler
+    # chain is on, "" when it came to us directly. The chain is synchronous
+    # (OMEMO decrypts and re-injects within it), so the whole of one
+    # stanza's handling sees it: a carbon is a copy of what another of our
+    # devices got or sent, which is the one to answer it (IsCarbon).
+    variable CarbonKind ""
+
+    # Storage roots for modules that write files (see appdirs)
+    option -data-dir -default "" -readonly yes
+    option -cache-dir -default "" -readonly yes
+
+    method connect {} { $conn connect }
+
+    constructor args {
+        # Install conn first so delegated options (-host, -port, etc.) have a target
+        install conn using conn $self.conn \
+            -autoreconnect 1 \
+            -emit [mymethod emit] \
+            -onbound [mymethod OnBound] \
+            -onready [mymethod OnReady] \
+            -onautherror [mymethod OnAuthError] \
+            -onresourceconflict [mymethod OnResourceConflict] \
+            -ondisconnect [mymethod OnDisconnect] \
+            -oninterrupted [mymethod OnInterrupted] \
+            -onclosed [mymethod OnClosed] \
+            -onsuspended [mymethod OnSuspended] \
+            -onfasttoken [mymethod OnFastToken] \
+            -onfasttokenrejected [mymethod OnFastTokenRejected] \
+            -onfasttokenused [mymethod OnFastTokenUsed] \
+            -onoauthtokenrejected [mymethod OnOAuthTokenRejected] \
+            -oncertificate [mymethod OnCertificateUntrusted] \
+            -onstanza [mymethod OnStanza]
+
+        $self configurelist $args
+        set options(-jid) "[$conn cget -username]@[$conn cget -host]"
+
+        if {$options(-store) ne ""} {
+            set store $options(-store)
+        } else {
+            install store using taco_store $self.store \
+                -path $options(-store-path) -rawkey $options(-rawkey)
+        }
+
+        install setting using taco_setting $self.setting \
+            -store $store -account [$self account_id] -taco $self
+
+        # Create IQ handler
+        install iq using iq $self.iq -send-command [mymethod write] \
+            -own-jid-command [mymethod cget -jid]
+
+        # Create internal pub/sub bus
+        install bus using taco_client_bus $self.bus
+
+        # Create modules
+        $self InitModules
+    }
+
+    method InitModules {} {
+        foreach mod $_modules {
+            install $mod using taco_$mod $self.$mod -client $self
+        }
+    }
+
+    method store {} { return $store }
+
+    # The storage account id for this client's bare JID, created on first use.
+    # The store owns the mapping; nothing in Tcl invents an id.
+    method account_id {} {
+        if {$AccountId eq ""} {
+            set AccountId [$store account_id [jid bare $options(-jid)]]
+        }
+        return $AccountId
+    }
+
+    method disconnect {} {
+        $conn close
+    }
+
+    # The phone's lifecycle, forwarded to the connection (see connection.tcl's
+    # header).
+    method suspend {args} {
+        return [$conn suspend]
+    }
+    method resume {args} {
+        return [$conn resume]
+    }
+    method network_changed {args} {
+        return [$conn network_changed]
+    }
+    method set_active {on} {
+        $conn set_active $on
+    }
+    method set_online {on} {
+        return [$conn set_online $on]
+    }
+
+    method write {stanza} {
+        $conn write $stanza
+    }
+
+    method emit {module event args} {
+        $bus publish ${module}:${event} {*}$args
+        tacky emit $module $event -acc [jid bare $options(-jid)] {*}$args
+    }
+
+    # The initial presence: our stored show, status and priority with the
+    # caps node (presencemod.tcl ownStanza). Not on a resume: the server
+    # kept the one this session sent.
+    method OnBound {} {
+        set options(-jid) [$conn cget -bound-jid]
+        $conn writeImmediate [$presence ownStanza]
+    }
+
+    method OnReady {resumed} {
+        set options(-jid) [$conn cget -bound-jid]
+        # XEP-0493: signed in, so a later refusal of the OAuth token may be
+        # renewed again (account.tcl OAuthTokenRejected). A taco without
+        # the account module (a test's) has nothing to tell.
+        catch {$options(-taco) account OAuthSignedIn [jid bare $options(-jid)]}
+        $iq live 1
+        if {!$resumed} {
+            # XEP-0280: ask the server to carbon-copy messages sent and
+            # received by our other resources. Stream resumption preserves
+            # carbons state, so only enable on a fresh session -- and not
+            # when Bind 2 (XEP-0386) already enabled them inside the
+            # authentication, which the ready event's inline list says.
+            if {"urn:xmpp:carbons:2" ni [$conn inline]} {
+                $iq request -type set \
+                    -payload [j enable -ns urn:xmpp:carbons:2]
+            }
+            $bus publish <Ready>
+        } else {
+            # XEP-0410: a resumed stream may have dropped MUC membership
+            # server-side while we were away. Modules that care (muc.tcl)
+            # verify with a self-ping instead of redoing fresh-session
+            # bootstrap work SM already preserved.
+            $bus publish <Resumed>
+        }
+    }
+
+    method OnDisconnect {msg} {
+        $iq live 0
+        $bus publish <Disconnect>
+    }
+
+    # The session lost its link and is bringing it back by itself
+    # (LIVENESS.md §4): under -autoreconnect 1 <Disconnect> never fires, so
+    # this is what a module with a query in flight hears. The IQ clock moves
+    # to its offline deadline -- a request SM replays on the resume must
+    # not time out meanwhile -- and the modules settle what cannot wait
+    # (message.tcl's catch-up brackets).
+    method OnInterrupted {msg} {
+        $iq live 0
+        $bus publish <Interrupted>
+    }
+
+    # `conn close`: no stream and none coming. The modules hear it as the
+    # drop it is (message.tcl settles its catch-up and its wire marks), and
+    # a request still pending goes onto the offline deadline, which answers
+    # it if the account is not connected again in time.
+    method OnClosed {} {
+        $iq live 0
+        $bus publish <Disconnect>
+    }
+
+    # `conn suspend`: the server holds the session for a resume. No IQ clock
+    # runs meanwhile -- a frozen process thawing hours later would otherwise
+    # time out, at once, requests whose answers the resume is delivering.
+    method OnSuspended {} {
+        $iq live held
+    }
+
+    method OnAuthError {msg} {
+    }
+
+    # XEP-0484: the server issued this device a FAST token, or rotated the
+    # one it signed in with. The account row is what the next process
+    # reads, so it goes there; once this has returned (the commit is
+    # synchronous) conn tells the session, whose redials present the new
+    # token from then on. An error here leaves them on the old one.
+    method OnFastToken {token mechanism expiry} {
+        $options(-taco) account store_fast_token -acc [jid bare $options(-jid)] \
+            -token $token -mechanism $mechanism -expiry $expiry
+    }
+
+    # The token is dead: the server refused it (it expired there, was
+    # invalidated, or was issued to a different user-agent id) or it was
+    # invalidated on purpose, and a password or an OAuth token stands
+    # behind it: the session has already signed in with that and a new
+    # token follows. Only that token is forgotten: a newer one stored since
+    # stays. A token that is the account's only credential never comes
+    # here: the session keeps it, and conn <AuthError> -relink 1 is the
+    # user's cue to link the device again (account add_from_uri).
+    method OnFastTokenRejected {condition token} {
+        $options(-taco) account clear_fast_token -acc [jid bare $options(-jid)] -token $token
+    }
+
+    # The token went out with this count (XEP-0484): stored beside it, so
+    # the next process's first presentation counts on from it.
+    method OnFastTokenUsed {token count} {
+        $options(-taco) account fast_token_used -acc [jid bare $options(-jid)] \
+            -token $token -count $count
+    }
+
+    # XEP-0493: the server refused the OAuth access token. The account
+    # object renews it with the refresh token when it holds one, and
+    # forgets it otherwise.
+    method OnOAuthTokenRejected {condition} {
+        $options(-taco) account OAuthTokenRejected [jid bare $options(-jid)] $condition
+    }
+
+    # The session refused the server's certificate (CERTPIN): the account
+    # object decides whether the user is asked again, and asks.
+    method OnCertificateUntrusted {report} {
+        $options(-taco) account CertificateRejected [jid bare $options(-jid)] xmpp $report
+    }
+
+    # Server rejected the bind with <conflict/> (our resource is already in
+    # use): mint a fresh one, persist it, and reconnect with it.
+    method OnResourceConflict {} {
+        set acc [jid bare $options(-jid)]
+        set new [$options(-taco) account reroll_resource -acc $acc]
+        $conn configure -resource $new
+        $conn connect
+    }
+
+    # XEP-0077 password change. A server that answers with a form (3.3) is
+    # sent it filled, once: the username, -old_password (the stored password
+    # when it is not given) and the new one (taco_register FillPasswordForm).
+    method change_password {args} {
+        array set opts {-command "" -onerror "" -old_password ""}
+        array set opts $args
+
+        set payload [j query -ns jabber:iq:register {
+            j username -body [$conn cget -username]
+            j password -body $opts(-password)
+        }]
+        $iq request -type set -to [$conn cget -host] \
+            -payload $payload \
+            -command [mymethod OnPasswordChanged $opts(-password) \
+                          $opts(-old_password) $opts(-command) $opts(-onerror) 0]
+    }
+
+    # The new password is stored whether or not the caller wanted a reply.
+    method OnPasswordChanged {newPassword oldPassword command onerror formSent stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set form [expr {$formSent ? "" : [::taco_register::PasswordForm $stanza]}]
+            if {$form ne ""} {
+                if {$oldPassword eq ""} { set oldPassword [$conn cget -password] }
+                if {[catch {
+                    ::taco_register::FillPasswordForm $form [$conn cget -username] \
+                        $oldPassword $newPassword
+                } filled]} {
+                    if {$onerror ne ""} { {*}$onerror $filled }
+                    return
+                }
+                set x [::tacky::forms::serialize $filled]
+                $iq request -type set -to [$conn cget -host] \
+                    -payload [j query -ns jabber:iq:register { j #as-is $x }] \
+                    -command [mymethod OnPasswordChanged $newPassword $oldPassword \
+                                  $command $onerror 1]
+                return
+            }
+            set errText [xsearch $stanza error text -get body]
+            if {$errText eq ""} {
+                set errChild [xsearch $stanza error 0 -get node]
+                if {$errChild ne ""} {
+                    set errText [dict get $errChild tag]
+                } else {
+                    set errText "Password change failed"
+                }
+            }
+            if {$onerror ne ""} {
+                {*}$onerror $errText
+            }
+            return
+        }
+        $conn configure -password $newPassword
+        set acc [jid bare $options(-jid)]
+        $options(-taco) account set -acc $acc -password $newPassword
+        if {$command ne ""} {
+            {*}$command ""
+        }
+    }
+
+    # XEP-0077 §3.2 account removal: the server forgets the account. Only
+    # the server side -- the caller takes the local account away afterwards
+    # (`account remove`), so a refusal leaves everything as it was and a
+    # success is reported before anything local is touched.
+    method unregister {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        $iq request -type set -to [$conn cget -host] \
+            -payload [j query -ns jabber:iq:register { j remove }] \
+            -command [mymethod OnUnregistered $opts(-command) $opts(-onerror)]
+    }
+
+    method OnUnregistered {command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set errText [xsearch $stanza error text -get body]
+            if {$errText eq ""} {
+                set errChild [xsearch $stanza error 0 -get node]
+                set errText [expr {$errChild ne "" ? [dict get $errChild tag] : "Account removal failed"}]
+            }
+            if {$onerror ne ""} { {*}$onerror $errText }
+            return
+        }
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # RFC 6121 §8.1.1.2: an inbound stanza with no 'to' is addressed
+    # to our bare JID. Fill it in at ingress so downstream consumers
+    # can read @to without special-casing the empty case.
+    method ensureTo {stanza} {
+        if {![dict exists $stanza attrs to]
+            || [dict get $stanza attrs to] eq ""} {
+            dict set stanza attrs to [jid bare $options(-jid)]
+        }
+        return $stanza
+    }
+
+    # RFC 6120 §8.1.1.1, the mirror of ensureTo: an inbound stanza with
+    # no 'from' comes from our own account.
+    method ensureFrom {stanza} {
+        if {![dict exists $stanza attrs from]
+            || [dict get $stanza attrs from] eq ""} {
+            dict set stanza attrs from [jid bare $options(-jid)]
+        }
+        return $stanza
+    }
+
+    # Fill in the addresses a stanza may omit, then refuse one we cannot
+    # read as a JID: consumers compare from/to as JIDs, and the jid
+    # package throws rather than returning a sentinel. Returns "" for a
+    # refusal. fillFrom is 0 for iq, whose response routing reads an
+    # absent from as "our own server answering".
+    method ingressAddresses {stanza {fillFrom 1}} {
+        if {![dict exists $stanza tag]} { return "" }
+        set stanza [$self ensureTo $stanza]
+        if {$fillFrom} {
+            set stanza [$self ensureFrom $stanza]
+        }
+        foreach addr [xsearch $stanza -get {@from @to}] {
+            if {$addr ne "" && ![jid valid $addr]} { return "" }
+        }
+        return $stanza
+    }
+
+    # XEP-0280 carbon unwrap. Returns the forwarded inner <message> if
+    # $stanza is a <sent> or <received> carbon from our own bare JID;
+    # empty string otherwise (not a carbon, or a forged one from a
+    # foreign JID we must ignore per §11).
+    method UnwrapCarbon {stanza {kindVar ""}} {
+        if {$kindVar ne ""} { upvar 1 $kindVar kindOut }
+        set ns urn:xmpp:carbons:2
+        foreach kind {sent received} {
+            set wrap [xsearch $stanza $kind -ns $ns -get node]
+            if {$wrap eq ""} continue
+            set from [xsearch $stanza -get @from]
+            if {![jid fromMe $from $options(-jid)]} return
+            set fwd [xsearch $wrap forwarded \
+                -ns urn:xmpp:forward:0 -get node]
+            if {$fwd eq ""} return
+            set inner [xsearch $fwd message -get node]
+            if {$inner eq ""} return
+            # An inner message we cannot address is as unusable as a
+            # forged envelope: same empty return.
+            set kindOut $kind
+            return [$self ingressAddresses $inner]
+        }
+        return
+    }
+
+    method OnStanza {stanza} {
+        $self DurableSoon
+        set tag [dict get $stanza tag]
+        if {$tag in {message iq presence}} {
+            set addressed [$self ingressAddresses $stanza \
+                [expr {$tag ne "iq"}]]
+            if {$addressed eq ""} {
+                jlog warn "drop: unroutable address" -stanza $stanza
+                return
+            }
+            set stanza $addressed
+        }
+        switch -- $tag {
+            iq       { $iq feed $stanza }
+            message  {
+                # Replace carbon wrappers with their inner forwarded
+                # message so the rest of the chain sees one shape.
+                set kind ""
+                set unwrapped [$self UnwrapCarbon $stanza kind]
+                if {$unwrapped ne ""} { set stanza $unwrapped }
+                set CarbonKind $kind
+                try {
+                    $self MessageChain $stanza
+                } finally {
+                    set CarbonKind ""
+                }
+            }
+            presence {
+                $caps OnPresence $stanza
+                set type_ [xsearch $stanza -get @type]
+                if {$type_ in {subscribe subscribed unsubscribe unsubscribed}} {
+                    $roster OnSubscription $stanza
+                } else {
+                    $muc OnPresence $stanza
+                    $presence OnPresence $stanza
+                }
+            }
+        }
+    }
+
+    # Whether the message being handled is a XEP-0280 carbon ("" when not,
+    # else sent or received).
+    method IsCarbon {} { return $CarbonKind }
+
+    method MessageChain {stanza} {
+        # Handler chain — first claimer wins:
+        #   mam:     MAM result stanzas → message.tcl backfill path
+        #   captcha: XEP-0158 challenges → captcha <Challenge>
+        #   muc:     groupchat → store under room@muc?join
+        #            MUC PM    → store under room@muc/nick
+        #            invites, declines, voice requests, config changes
+        #   mucsub:  ejabberd MUC/Sub events from a subscribed room
+        #   pubsub:  XEP-0060 event stanzas → per-node handler
+        #   calls:   XEP-0353 JMI propose/proceed/reject/retract
+        #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
+        #            a synthesised plaintext <message> back into
+        #            the chain (claims the encrypted original).
+        #   message: DM        → store under user@domain
+        if {[$mam onResultMessage $stanza]} return
+
+        # Before muc: a room's XEP-0158 challenge on a join is no groupchat.
+        if {[$captcha OnMessage $stanza]} return
+        if {[$muc OnMessage $stanza]} return
+        # A room's MUC/Sub event is a pubsub#event too, on a node pubsub has no
+        # handler for (mucsub.tcl).
+        if {[$mucsub OnMessage $stanza]} return
+        if {[$pubsub OnMessage $stanza]} return
+        if {[$calls OnMessage $stanza]} return
+        if {[$omemo OnMessage $stanza]} return
+
+        $message OnMessage $stanza
+    }
+
+    # Called at the top of OnStanza, before the stanza is handled: see
+    # DurableAfter. Every stanza counted in DurableCount was handled and
+    # reported before this one was delivered.
+    method DurableSoon {} {
+        if {[info exists ::tacky::durable_by_host] && $::tacky::durable_by_host} return
+        if {$DurableCount >= $DURABLE_EVERY} { $self Durable }
+        incr DurableCount
+        if {$DurableAfter eq ""} {
+            set DurableAfter [after idle [mymethod Durable]]
+        }
+        if {$DurableTimer eq ""} {
+            set DurableTimer [after $DURABLE_MS [mymethod Durable]]
+        }
+    }
+
+    method Durable {} {
+        if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
+        if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
+        set DurableCount 0
+        # Every module's writes are committed (see DurableAfter).
+        if {[catch {$conn durable} err]} {
+            jlog warn "durable: $err"
+        }
+    }
+
+    destructor {
+        if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
+        if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
+        foreach mod $_modules {
+            catch {$self.$mod destroy}
+        }
+        catch {$bus destroy}
+        catch {$conn destroy}
+        catch {$iq destroy}
+        catch {$setting destroy}
+        # Only close the store if we opened it
+        if {[info commands $self.store] ne ""} {
+            catch {$self.store destroy}
+        }
+    }
+}
+
+# Internal pub/sub bus for backend module communication.
+# Modules subscribe in their constructors, unsubscribe in destructors.
+# Can't use the tacky event system here as it may be sending events
+# to another thread.
+snit::type taco_client_bus {
+    variable Subs       ;# dict: event -> list of {tag command}
+
+    constructor args {
+        set Subs [dict create]
+    }
+
+    method subscribe {tag event cmd} {
+        dict lappend Subs $event [list $tag $cmd]
+    }
+
+    method unsubscribe {tag} {
+        dict for {event entries} $Subs {
+            set filtered {}
+            foreach entry $entries {
+                if {[lindex $entry 0] ne $tag} {
+                    lappend filtered $entry
+                }
+            }
+            if {[llength $filtered] == 0} {
+                dict unset Subs $event
+            } else {
+                dict set Subs $event $filtered
+            }
+        }
+    }
+
+    method publish {event args} {
+        if {![dict exists $Subs $event]} return
+        foreach entry [dict get $Subs $event] {
+            {*}[lindex $entry 1] {*}$args
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# Where a profile lives (lib/xmpp/client/modules/appdirs.tcl): tacky's three roots
+# Where a profile lives (tacky/xmpp/client/modules/appdirs.tcl): tacky's three roots
 # per platform, and the product's leaf under them once taco is given an
 # -app-name (ONE-CLIENT.md): ~/.config/libtacky/<name> and its siblings, so two
 # products on one machine share nothing. The platform and the environment

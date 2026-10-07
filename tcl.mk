@@ -19,7 +19,7 @@
 #
 # Inputs (the Makefile sets them before the include, or a recursive make on
 # its command line):
-#   SOURCES         directories bundled into the image at their relative paths
+#   SOURCES         the script tree (tacky), bundled as the image's lib/
 #   APP_EXCLUDE     names left out of the image, at any depth
 #   TCLLIB_INCLUDE  tcllib modules bundled (all of tcllib when empty)
 #   LIB_NAME        lib$(LIB_NAME).a under $(BUILDDIR)
@@ -91,7 +91,7 @@ PREFIX  := $(BUILDDIR)/local
 # checkout; a caller (the containers, the Flatpaks) names another.
 DEPSDIR ?= $(BASEDIR)/_build/deps
 
-SOURCES      ?= lib
+SOURCES      ?= tacky
 APP_EXCLUDE  ?=
 LIB_NAME     ?= tacky
 LIB_SHIM_SRC ?= $(TCLMK_DIR)/embed/tacky.c

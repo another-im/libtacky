@@ -1,4 +1,4 @@
-# The HTTP client in Tcl (lib/https, HTTP-TCL.md §3): the one-call verbs
+# The HTTP client in Tcl (tacky/https, HTTP-TCL.md §3): the one-call verbs
 # tacky::https::get/post/put/cancel, the engine's handle API
 # tacky::https::open/start/cancel/close, the events, and every
 # rule of the Rust client it replaces -- tacky-core's src/http.rs and its

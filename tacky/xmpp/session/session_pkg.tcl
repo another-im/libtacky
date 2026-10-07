@@ -1,0 +1,31 @@
+# session_pkg.tcl - packages `tacky::xmpp::session` so a component host can
+# load the XMPP session without the client.
+#
+# Until 2026-10-07 the client (then lib/taco/taco.tcl) sourced this directory
+# by a glob, before its own modules; a component host (tacky/xmpp/component)
+# has no client to do that sourcing for it. This file is the package's own
+# entry point: `package require tacky::xmpp::session` (tacky/xmpp/pkgIndex.tcl,
+# pointing in here, since Tcl's pkgUnknown scans only one directory level
+# below each auto_path entry and tacky/xmpp/session/ cannot carry its own
+# index) sources every sibling file, in the same order that glob did
+# (lsort), and the package is `provide`d once that is done. The package was
+# `tacky::session` until 2026-10-07.
+#
+# What the session files need to load standalone, checked file by file: no
+# snit type, no call into jlog, redact.tcl or any ::taco:: command. sasl.tcl
+# calls tcllib's json directly (an OAuth discovery document); stream.tcl and
+# session.tcl reach tackycrypto and tackycore through the session's own
+# requires below. tacky::xmpp (jid.tcl, node.tcl) is required too, for whichever
+# file builds or reads a node the way the rest of the tree does.
+package require tacky::core
+package require tacky::crypto
+package require tacky::xmpp
+package require json
+
+package provide tacky::xmpp::session 0.1
+
+apply {{self} {
+    foreach f [lsort [glob [file join [file dirname $self] *.tcl]]] {
+        if {[file normalize $f] ne $self} { uplevel #0 [list source $f] }
+    }
+}} [file normalize [info script]]

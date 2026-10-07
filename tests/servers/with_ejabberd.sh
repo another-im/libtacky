@@ -118,7 +118,7 @@ listen:
       /bosh: mod_bosh
       /oauth: ejabberd_oauth
   -
-    # XEP-0114 external components (lib/xmpp/component's integration suite),
+    # XEP-0114 external components (tacky/xmpp/component's integration suite),
     # on the loopback only: the one component the rig accepts, with the
     # secret _lib.sh exports.
     port: ${COMPONENT_PORT_HOST}

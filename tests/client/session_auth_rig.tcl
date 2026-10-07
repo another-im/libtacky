@@ -1,5 +1,5 @@
 # session_auth_rig.tcl - what test_session_sasl, test_session_fast and
-# test_session_bind share: the Tcl session of lib/xmpp/session/ with its real
+# test_session_bind share: the Tcl session of tacky/xmpp/session/ with its real
 # sign-in (sasl.tcl, scram.tcl, fast.tcl, bind.tcl), over mock_stream.tcl,
 # against either a scripted server (the suite writes each element, as the
 # Rust session's transcript tests did) or tests/client/fakepeer.tcl linked over

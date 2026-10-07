@@ -60,7 +60,7 @@
 #                            {refused MS} with the clock
 #
 # What the Tcl session negotiates since the session moved out of Rust
-# (lib/xmpp/session/, the stream-core design of 2026-10-07), all opt-in and
+# (tacky/xmpp/session/, the stream-core design of 2026-10-07), all opt-in and
 # off by default, so a suite that names none of it gets the peer it had:
 #   -password-mechanisms L   the password mechanisms listed, in place of
 #                            SCRAM-SHA-256 (and -PLUS first under -tls with a
@@ -139,11 +139,11 @@ package provide tacky::fakepeer 0.1
 package require snit
 package require sha256
 package require tacky::xmpp
-# The XML a server has to speak. It was lib/xmpprw's (now lib/xmpp's node.tcl, and
+# The XML a server has to speak. It was lib/xmpprw's (now tacky/xmpp's node.tcl, and
 # without it) until the client side
 # stopped handling XML at all; the peer is not the client (xmlpeer.tcl).
 package require tacky::xmlpeer
-# xsearch is xmpp's now (lib/xmpp/xsearch.tcl), so a test that drives the
+# xsearch is xmpp's now (tacky/xmpp/xsearch.tcl), so a test that drives the
 # core without taco (tests/tcl/test_session.tcl) gets it from the
 # `package require tacky::xmpp` above, with no taco involved.
 

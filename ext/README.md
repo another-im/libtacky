@@ -17,16 +17,16 @@ is dropped there: if it does not build from source it is not reproducible.
 | `tackymedia/` | `tacky::media::rtc` (and `tacky::media::view`) | `make media` (`datachannel` or `webrtc`, whichever `MEDIA_BACKEND` names) | `tacky-media`'s C ABI, `tacky_media.h`: on `datachannel`, linked against libtackymedia (libdatachannel, rtc-ma and rtc-mv), installed by that directory's make first; on `webrtc`, built with no implementation linked in (`-DTACKYMEDIA_NO_LINKED`) and opening `dist/libtackymedia_webrtc.so` by path (`open -lib`), as either build can any library implementing the header; `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built on datachannel where Tk's headers are and linked with rtc-mv's stream reader |
 
 `tacky::xmpp::client` requires `sqlite3`, `tacky::keyring::native` (through `tacky::keyring`), `tacky::core`,
-`tacky::omemo` and `tacky::crypto` at load time (lib/storage/storage.tcl; the
+`tacky::omemo` and `tacky::crypto` at load time (tacky/storage/storage.tcl; the
 client's storage.tcl, connection.tcl, omemo.tcl, transfer.tcl, push.tcl),
-and `tacky::https` (Tcl, lib/https) requires `tacky::core` for its
+and `tacky::https` (Tcl, tacky/https) requires `tacky::core` for its
 TLS commands at its first https request; `tacky::media::rtc`
 is loaded by the native media backends only (`webrtc` or `datachannel`; a
 build with neither has no `_build/ext/media/` at all). They are built under
-`_build/ext/` rather than into `lib/` because Tcl scans one level of
-subdirectories of every `auto_path` entry, and `lib/` is the script tree
+`_build/ext/` rather than into `tacky/` because Tcl scans one level of
+subdirectories of every `auto_path` entry, and `tacky/` is the script tree
 tcl.mk bundles; the shared objects are the development form of what tcl.mk
-links statically into `libtacky.a` (ROBOTS.md §7.5), and each `lib/<name>/`
+links statically into `libtacky.a` (ROBOTS.md §7.5), and each `tacky/<name>/`
 index registers the static package inside the image and nothing from a
 checkout.
 

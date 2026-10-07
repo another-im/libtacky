@@ -9,7 +9,7 @@
 # into the store the rival reads it from. They knock each other offline for as
 # long as both run, so the collision has to be refused rather than recovered.
 set root [file normalize [file join [file dirname [info script]] .. ..]]
-lappend auto_path [file join $root lib] [file join $root lib stubs] \
+lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require tacky::xmpp::client
 package require tacky::keyring::native
@@ -37,7 +37,7 @@ proc childTry {dir} {
     set f [file join $dir try.tcl]
     set fh [open $f w]
     puts $fh [string map [list @ROOT@ $root @DIR@ $dir] {
-        lappend auto_path [file join {@ROOT@} lib] [file join {@ROOT@} lib stubs] \
+        lappend auto_path [file join {@ROOT@} tacky] [file join {@ROOT@} tacky stubs] \
             {*}[glob -nocomplain -type d [file join {@ROOT@} _build/ext *]]
         package require tacky::keyring::native
         if {[catch {::tacky::keyring::native::lock_profile {@DIR@} rival} e opts]} {
@@ -57,7 +57,7 @@ proc childHold {dir} {
     set f [file join $dir hold.tcl]
     set fh [open $f w]
     puts $fh [string map [list @ROOT@ $root @DIR@ $dir] {
-        lappend auto_path [file join {@ROOT@} lib] [file join {@ROOT@} lib stubs] \
+        lappend auto_path [file join {@ROOT@} tacky] [file join {@ROOT@} tacky stubs] \
             {*}[glob -nocomplain -type d [file join {@ROOT@} _build/ext *]]
         package require tacky::keyring::native
         ::tacky::keyring::native::lock_profile {@DIR@} holder

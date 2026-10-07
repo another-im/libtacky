@@ -3,7 +3,7 @@ namespace import ::tcltest::*
 package require tacky::driver
 package require tacky::keyring
 
-# The typed layer over the keyring (lib/keyring/keyring.tcl,
+# The typed layer over the keyring (tacky/keyring/keyring.tcl,
 # package tacky::keyring) as Tacky loads it: the checks it makes before a
 # document reaches the crate, each refused with the extension's own
 # -errorcode {TACKY tacky::keyring::native 1 ARG} and nothing written, and the file's

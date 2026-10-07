@@ -316,7 +316,7 @@ test ds-retry-1to1-pending {RetryPending sends 1:1 pending as chat type} \
     } -result {chat bob@example.com {retry dm}}
 
 # The SM component's own -ack-command tests went with sm.tcl (Phase 2, README.md
-# §7.3): XEP-0198 lives in lib/xmpp/session now, and the acked stanzas reach
+# §7.3): XEP-0198 lives in tacky/xmpp/session now, and the acked stanzas reach
 # this module as the `sm <Ack>` emit that ds-sm-ack-confirms drives directly.
 
 # -- incoming messages ---------------------------------------------------------

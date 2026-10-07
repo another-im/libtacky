@@ -37,7 +37,7 @@
 #                                   --preload-file: tcl/library (Tcl's
 #                                   script library), tcl/tcllib/<module> (the
 #                                   modules TCLLIB_MODULES names),
-#                                   tcl/tacky (lib/), tcl/bin/tacky-embed.tcl
+#                                   tcl/tacky (tacky/), tcl/bin/tacky-embed.tcl
 #                                   (the worker's entry, written here: see OUT_FS)
 #   WASM_OUT/VERSION                the checkout's commit and the pins
 #
@@ -130,7 +130,7 @@ TCL_OBJ    := $(WASM_BUILD)/tclwasm
 TCL_LIB    := $(TCL_OBJ)/libtcl9.0.a
 
 # Only the tcllib modules the Tcl tree requires (`grep -rhoE 'package require
-# +[A-Za-z0-9_:.-]+' lib/ bin/`): all of tcllib is 56 MB, these under 1.5.
+# +[A-Za-z0-9_:.-]+' tacky/ bin/`): all of tcllib is 56 MB, these under 1.5.
 TCLLIB_MODULES ?= snit json base64 sha1 control
 
 SSL_TAR := $(LIBRESSL_BUILD)/libressl-$(LIBRESSL_VER).tar.gz
@@ -143,7 +143,7 @@ OBJ          := $(WASM_BUILD)/obj
 # The sqlite3 package without the codec: deps.mk's SQLCIPHER_CFLAGS minus
 # SQLITE_HAS_CODEC, EXTRA_INIT and the provider; THREADSAFE=0 (one thread,
 # no pthreads), OMIT_LOAD_EXTENSION (nothing to dlopen). A `PRAGMA key`
-# against it is an unknown pragma, which lib/storage refuses up front.
+# against it is an unknown pragma, which tacky/storage refuses up front.
 SQLCIPHER_SRC    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER)
 SQLCIPHER_AMALG  := $(SQLCIPHER_SRC)/sqlite3.c
 SQLCIPHER_TCLSRC := $(SQLCIPHER_SRC)/src/tclsqlite.c
@@ -166,7 +166,7 @@ OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a $(WASM_O
             $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a
 OUT_HDRS := $(WASM_OUT)/include/.stamp
 OUT_FS   := $(WASM_OUT)/fs/.stamp
-STAGED_SRCS := $(shell find $(TACKY_DIR)/lib -type f 2>/dev/null)
+STAGED_SRCS := $(shell find $(TACKY_DIR)/tacky -type f 2>/dev/null)
 
 # Emscripten's cache, where its sysroot and ports live (zlib, for Tcl).
 # Debian's emscripten keeps a prebuilt, read-only and frozen one under
@@ -392,13 +392,13 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	mkdir -p $(@D)/tcl/tcllib $(@D)/tcl/bin
 	cp -r $(TCL_SRC)/library $(@D)/tcl/library
 	for m in $(TCLLIB_MODULES); do cp -r $(TCLLIB_DIR)/modules/$$m $(@D)/tcl/tcllib/$$m; done
-	cp -r $(TACKY_DIR)/lib $(@D)/tcl/tacky
+	cp -r $(TACKY_DIR)/tacky $(@D)/tcl/tacky
 	# The browser runs on `remote`: nothing of the datachannel backend's Tcl
 	# half (its adapter over the native binding) goes in.
 	rm -f $(@D)/tcl/tacky/media/media_native.tcl
 	# The entry the worker sources before it calls tacky_embed_init: the
 	# name and path it has always had, so anotherim-js needs no change; the
-	# boot is the one libtacky.a runs (lib/wire, ::tacky::wire::boot).
+	# boot is the one libtacky.a runs (tacky/wire, ::tacky::wire::boot).
 	printf '%s\n' \
 	    '# Written by platforms/wasm.mk: the worker boots the backend as libtacky.a does.' \
 	    'package require tacky::wire' \

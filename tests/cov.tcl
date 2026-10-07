@@ -1,14 +1,14 @@
-# Procedure-level coverage of lib/ for one suite's interpreter.
+# Procedure-level coverage of tacky/ for one suite's interpreter.
 #
 # tests/run.tcl sources this file in each suite's child before the suite
 # when TACO_COVER names a directory (deps.mk `coverage-tcl` does that).
-# Every procedure created while a file under lib/ is being sourced -- a
+# Every procedure created while a file under tacky/ is being sourced -- a
 # plain proc, and every snit method, typemethod and constructor, which snit
 # compiles into procs -- gets an enter trace that records its first call and
 # then removes itself, so the suite runs at nearly its usual speed. At the
 # end the child writes TACO_COVER/<suite>.tsv, one line per procedure:
 #
-#   <file relative to lib/> TAB <fully qualified name> TAB <1 if called, else 0>
+#   <file relative to tacky/> TAB <fully qualified name> TAB <1 if called, else 0>
 #
 # tools/stats.py coverage takes the union over every suite: a procedure counts
 # as covered when any suite called it. This is the measure the 2026-09-19
@@ -27,7 +27,7 @@
 # same shape, whose union with the suite's own is what the summary counts.
 
 namespace eval ::taco_cov {
-    variable root [file normalize [file join [file dirname [info script]] .. lib]]
+    variable root [file normalize [file join [file dirname [info script]] .. tacky]]
     variable out $::env(TACO_COVER)
     variable defined [dict create]
     variable hit [dict create]

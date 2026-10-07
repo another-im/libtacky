@@ -31,7 +31,7 @@ means only "no `tacky::core::tls`": the browser's core has no sans-io TLS object
 under the same ABI. No JSON crosses into the binding: an element is the
 element view both ways. Until 2026-10-07 the extension also carried the
 Rust session's frame commands, over the same delivery; the Tcl session
-(`lib/xmpp/session/`) took their place.
+(`tacky/xmpp/session/`) took their place.
 
 `make test-core` runs the three suites under `tests/`, each followed
 by its fault suite under `tests/c/fault_shim.c` (what no input makes
@@ -57,13 +57,13 @@ plain script that takes the extension's directory:
 
 One handle is one connection of the stream core (`tacky_stream.h`): it
 resolves, connects, secures and turns bytes into elements and back; what an
-element means is the Tcl session's (`lib/xmpp/session/`). CONFIG is a dict
+element means is the Tcl session's (`tacky/xmpp/session/`). CONFIG is a dict
 of `tacky_stream_config_t`'s fields: `domain`, `endpoint srv|tcp|websocket`
 (srv), `host`, `port`, `url`, `direct_tls`, `tls required|prefer|none`
 (required), `ca_pem`, `overrides` (a list of `{host H sha256 HEX
 ignore_until SECONDS}`), `discover_websocket`, `step_timeout_ms`. ATTRS are
 the header's attributes, `xmlns` among them. A NODE is the `{tag ns attrs
-children body tail}` dict of `lib/xmpp`; it crosses as the core's element
+children body tail}` dict of `tacky/xmpp`; it crosses as the core's element
 view, built in one walk with its strings pointing at the Tcl values' own,
 and a node the core refuses (past 100 levels or 65,536 elements, a name
 that is no NCName, an `xmlns` attribute, text XML cannot carry -- Tcl 9's
@@ -105,7 +105,7 @@ The XML a stanza carries rather than the stream (an OMEMO SCE envelope, a
 bookmark's extension blob, a decrypted push payload), parsed under the
 stream reader's bounds and written by its writer, the node crossing as the
 element view as `tacky::core::stream`'s do. A node is the `{tag ns attrs children
-body tail}` dict of `lib/xmpp`. Errors: `{TACKY tacky::core <code> <NAME>}`,
+body tail}` dict of `tacky/xmpp`. Errors: `{TACKY tacky::core <code> <NAME>}`,
 ARG (1), PANIC (4), the numbers these calls had before 2026-10-07; a value
 that is no node is Tcl's own error.
 
@@ -120,7 +120,7 @@ that is no node is Tcl's own error.
 TLS as a stacked channel over any byte channel, in the manner of `zlib
 push`, with the XMPP connection's roots and the user's accepted
 certificates (`-pin`, `-ignore-until`; CERTPIN): the transport of
-lib/https's https (HTTP-TCL.md §2), which loads it at its first https
+tacky/https's https (HTTP-TCL.md §2), which loads it at its first https
 request. `socket` is `::socket` and then `import`, what `http::register
 https 443 tacky::core::tls::socket` calls. Non-blocking mode and the readable
 and writable events work as on a socket; a TLS failure is a channel error with

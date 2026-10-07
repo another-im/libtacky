@@ -1,9 +1,9 @@
-# The XEP-0114 component host (lib/xmpp/component, tacky::xmpp::component)
+# The XEP-0114 component host (tacky/xmpp/component, tacky::xmpp::component)
 # against a real server: the rig's external component listener
 # (tests/servers/_lib.sh: component.example.local on XMPP_COMPONENT_PORT with
 # XMPP_COMPONENT_SECRET; helpers.tcl: server_component) takes the component,
 # and a rig user talks to it through the server -- disco#info answered from
-# the registered identity, a two-stage ad-hoc command run with lib/xmpp/client's
+# the registered identity, a two-stage ad-hoc command run with tacky/xmpp/client's
 # adhoc client, a message echoed back with the roles swapped -- while the
 # component asks the server something of its own. A wrong secret is refused
 # by the server and the component stops (error fatal 1, no second dial).
@@ -217,7 +217,7 @@ namespace eval ::test::component_int {
         } -result {{{component generic {Tacky test component}}} 1 1}
 
     test component-int-a-user-runs-a-two-stage-command \
-        {a user lists the component's commands and runs the two-stage one through lib/xmpp/client's adhoc client: a form, then the greeting with the name the form carried} \
+        {a user lists the component's commands and runs the two-stage one through tacky/xmpp/client's adhoc client: a form, then the greeting with the name the form carried} \
         {*}$common \
         -body {
             variable ROMEO

@@ -3,7 +3,7 @@
 # messages still reach her room chat, live as mucsub events and, after she
 # was offline, from her own archive; she can send to the room unjoined;
 # joining hands the traffic to the plain groupchat and leaving hands it
-# back; a kick and an unsubscribe end the subscription (lib/xmpp/client/modules/
+# back; a kick and an unsubscribe end the subscription (tacky/xmpp/client/modules/
 # mucsub.tcl, the message and muc integration).
 #
 # Prosody has no MUC/Sub, so every test but the load is notProsody. The rig

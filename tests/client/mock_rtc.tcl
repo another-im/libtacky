@@ -1,6 +1,6 @@
 # Stand-in for tacky::media::rtc, the native media binding (ext/media):
 # install swaps its commands for recorders, so the datachannel backend's
-# adapter (lib/media/media_native.tcl) -- and through it taco_calls and
+# adapter (tacky/media/media_native.tcl) -- and through it taco_calls and
 # taco_jinglefile -- can be driven without a peer connection or a device.
 #
 # What the suites see is the binding's conversation:

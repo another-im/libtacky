@@ -3,7 +3,7 @@
 # This is what mock_rtc.tcl used to be, moved up a level: instead of recording
 # what taco_calls does to the three extensions, it drives the API itself
 # through a whole call - caller and callee, audio and video, devices, teardown
-# - and checks the contract in lib/media/media.tcl holds. Every backend has to
+# - and checks the contract in tacky/media/media.tcl holds. Every backend has to
 # pass it: rtc today, webrtc and host later.
 #
 #   mediaconform::run <backend> -drive <cmdprefix> ?-open {args}?

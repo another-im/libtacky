@@ -10,7 +10,7 @@ set root [file normalize [file join [file dirname [info script]] .. ..]]
 if {[info exists env(TACO_EXT_DIR)] && $env(TACO_EXT_DIR) ne ""} {
     lappend auto_path {*}[glob -nocomplain -type d [file join $env(TACO_EXT_DIR) *]]
 }
-lappend auto_path [file join $root lib] {*}[glob -nocomplain -type d [file join $root _build/ext *]]
+lappend auto_path [file join $root tacky] {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require tacky::storage
 set fails 0
 proc check {name cond} {

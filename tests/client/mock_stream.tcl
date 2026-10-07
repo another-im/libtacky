@@ -1,9 +1,9 @@
 # mock_stream.tcl - a stand-in for `tacky::core::stream` (the stream core's
-# binding in ext/core), so the Tcl session in lib/xmpp/session/ is
+# binding in ext/core), so the Tcl session in tacky/xmpp/session/ is
 # tested without a socket: the test plays the server by delivering the
 # events the core would (open, header, element, footer, cert, log, closed)
 # and reads what the session wrote. The commands and the event shapes are
-# those lib/xmpp/session/README.md gives for the binding.
+# those tacky/xmpp/session/README.md gives for the binding.
 #
 #   mockstream::install / mockstream::uninstall
 #       put the mock in place of ::tacky::core::stream (the real one, when loaded,

@@ -12,7 +12,7 @@
  *   X(Tackycore)     the package tacky::core: tacky::core::stream, the Rust
  *                    stream core, tacky::core::xml (the carried stanzas'
  *                    XML) and tacky::core::tls (TLS as a stacked channel,
- *                    for lib/https) (ext/core)
+ *                    for tacky/https) (ext/core)
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/omemo)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)

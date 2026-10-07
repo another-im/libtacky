@@ -1,4 +1,4 @@
-# The transfer object (lib/xmpp/client/modules/transfer.tcl, TRANSFER.md): the
+# The transfer object (tacky/xmpp/client/modules/transfer.tcl, TRANSFER.md): the
 # request/cancel API over its three backends. The host backend against the
 # captured emit stream and the two notifies, the same frames through
 # tacky::wire's JSON front, `none`, and the builtin backend (Tacky's own

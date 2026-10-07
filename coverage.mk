@@ -4,7 +4,7 @@
 #
 # deps.mk's three coverage targets each count one language from that
 # language's own tests: the crates from `cargo test`, the C extensions from
-# their extension suites, lib/ from tests/run.tcl. But the Tcl suites drive
+# their extension suites, tacky/ from tests/run.tcl. But the Tcl suites drive
 # the same Rust and C -- every `tacky message history` is the storage
 # crate's history code through the FFI, every stanza the XML boundary in C
 # -- and none of it was counted. This target builds the extensions once,

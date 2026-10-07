@@ -29,7 +29,7 @@ another product on the machine.
 ## Where it runs
 
 Only from a checkout, under the machine's own `wish9.0`: it loads
-`tests/driver` and the rest of `lib/` from the tree beside it and the C
+`tests/driver` and the rest of `tacky/` from the tree beside it and the C
 extensions from `_build/ext/`. There is no one-file build of it; the
 backend ships as `dist/libtacky.a` for hosts that link it and as
 `dist/tackyd-json` for hosts that spawn it, and neither carries Tk.
@@ -71,7 +71,7 @@ which is how the client changes account or chat cleanly.
 
 In this interpreter a method without `-command` answers in place (the read
 watermark uses that); with `-command` the answer comes through the same
-callback tokens a host over the JSON contract gets (`lib/wire`), so
+callback tokens a host over the JSON contract gets (`tacky/wire`), so
 the code reads the same either way.
 
 ## The test

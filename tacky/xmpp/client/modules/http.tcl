@@ -1,0 +1,444 @@
+# taco_http -- the HTTP a host asks Tacky to make (TRANSFER.md §8, §10).
+#
+# A host moves no bytes over HTTP of its own: an upload into a XEP-0363
+# slot, the download of an attachment, the SSO broker's token exchange all
+# go through this module and the transfer object under it, so they get
+# tacky/https over tacky::core::tls -- rustls, the platform's roots and the
+# user's anchor (tls_ca_file) -- the certificate answers of the account
+# they are made for (CERTPIN: its pins and 7-day exceptions; the
+# installation's list when they are of no account) and the redirect rules
+# below. The one host that cannot is the browser tab: its worker has no
+# sockets (-transfer none), and the page keeps its own fetch there.
+#
+#   tacky http request  -method GET|POST|PUT -url U ?-headers {name value ...}?
+#       ?-body TEXT? ?-type MIME? ?-timeout_ms MS? ?-acc JID? ?-id ID?
+#       -command CB ?-onerror ECB?
+#         -> {status N body TEXT url U}: any completed exchange, any status
+#            (the caller judges it), the body as text, a mebibyte at most.
+#   tacky http upload   -id ID -url U ?-method PUT|POST? (-path FILE | -data BYTES)
+#       ?-headers {...}? ?-type MIME? ?-timeout_ms MS? ?-acc JID?
+#       -command CB ?-onerror ECB?
+#         -> {status N body TEXT url U}
+#   tacky http download -id ID -url U ?-path FILE? ?-max_bytes N? ?-headers {...}?
+#       ?-timeout_ms MS? ?-acc JID? ?-auto 0|1? -command CB ?-onerror ECB?
+#         -> {status N size N url U path FILE data BYTES}
+#   tacky http cancel   -id ID
+#   http <Progress>     -id ID -loaded N -total N   (total 0 while unknown)
+#
+# Anything that did not complete -- no route, TLS, a timeout, a stall, the
+# size cap ("too large"), a refused redirect ("redirect refused: URL"), a
+# cancel ("cancelled") -- reaches -onerror with the reason, and a download
+# leaves nothing behind at its path. `-data` (an upload's bytes) and a
+# download without `-path` (its bytes in the answer's `data`) cross the
+# wire as base64 and are bounded (DATA_BOUND); anything larger names a
+# file. A download answered with a status outside 2xx keeps nothing either:
+# the answer says the status, and `size` is 0. The rules:
+#
+# - https, or http to this machine (127.0.0.0/8, ::1, localhost) only:
+#   nothing a host asks for goes out in the clear, and redirects never go
+#   down from https (tacky/https/client.tcl).
+# - `-acc` makes the exchange that account's: its certificate answers
+#   apply, and a certificate its TLS refuses is `account
+#   <CertificateUntrusted>` (source https). Without it the installation's
+#   answers apply and a refusal is `setting <CertificateUntrusted>`.
+# - An upload follows a redirect only within its origin (the slot's bytes
+#   and headers belong to the host that issued the slot); a download or a
+#   request follows any, ten deep. `-auto 1` marks an automatic fetch: the
+#   URL and every redirect must be the account's domain or below it unless
+#   `attachment_autofetch_foreign` allows any host (MEDIA.md §5.4, the gate
+#   file.tcl applies to its own downloads), and a refused hop is never
+#   dialed.
+# - An upload or a download with no -timeout_ms runs as long as bytes move:
+#   STALL_MS with no progress ends it ("stalled").
+# - A Content-Type among an upload's or a request's -headers is its -type
+#   (when -type is empty); the header itself is the client's to write.
+
+snit::type taco_http {
+    option -taco -default ""
+
+    # Enough for a broker's answer, and far more than one should be.
+    typevariable MAX_BODY 1048576
+    typevariable DEFAULT_TIMEOUT_MS 30000
+    # The most an upload's -data or a download's in-reply data may be: they
+    # cross the wire as base64 inside one JSON frame.
+    typevariable DATA_BOUND [expr {16 << 20}]
+    # An upload or download with no deadline of its own: ended when nothing
+    # moved for this long, and in any case after the backstop.
+    typevariable STALL_MS 60000
+    typevariable BACKSTOP_MS [expr {6 * 3600 * 1000}]
+    # The private names of requests the host gave no id.
+    typevariable Anon 0
+
+    # id -> {kind token command onerror dest scratch timer stall ?stalled?}
+    variable Running -array {}
+
+    constructor {args} {
+        $self configurelist $args
+    }
+
+    destructor {
+        foreach id [array names Running] {
+            set r $Running($id)
+            catch {after cancel [dict get $r timer]}
+            catch {$options(-taco) transfer forget [dict get $r token]}
+            $self Discard $r 1
+        }
+    }
+
+    # --- the methods --------------------------------------------------------
+
+    # Plain methods with their own delivery (as account link_device is): the
+    # answer comes from the transfer's callback, not from these bodies; a
+    # synchronous error still reaches -onerror through taco_call.
+    method request {args} {
+        array set o [$self Options request {-method GET -url "" -headers {} -body ""
+            -type "" -timeout_ms "" -acc "" -id ""} $args]
+        if {$o(-timeout_ms) eq ""} { set o(-timeout_ms) $DEFAULT_TIMEOUT_MS }
+        $self Check request o
+        $self TypeFromHeaders o
+        $self Start request $o(-id) "" "" $o(-command) $o(-onerror) 0 \
+            -method $o(-method) -url $o(-url) -headers $o(-headers) \
+            -body $o(-body) -type $o(-type) -timeout $o(-timeout_ms) \
+            -max-bytes $MAX_BODY -acc $o(-acc)
+        return
+    }
+
+    method upload {args} {
+        array set o [$self Options upload {-method PUT -url "" -path "" -data ""
+            -headers {} -type "" -timeout_ms 0 -acc "" -id ""} $args]
+        if {$o(-id) eq ""} { error "http upload: -id is required" }
+        $self Check upload o
+        $self TypeFromHeaders o
+        if {$o(-method) ni {PUT POST}} { error "http upload: -method must be PUT or POST" }
+        if {($o(-path) ne "") + [dict exists $args -data] != 1} {
+            error "http upload: exactly one of -path and -data"
+        }
+        set scratch ""
+        if {$o(-path) ne ""} {
+            if {![file isfile $o(-path)] || ![file readable $o(-path)]} {
+                error "http upload: -path is not a readable file: $o(-path)"
+            }
+            # A host's bridge that lost the bytes on the way hands over an
+            # empty file; putting it up would share nothing for good.
+            if {[file size $o(-path)] == 0} {
+                error "http upload: -path is an empty file: $o(-path)"
+            }
+            set src $o(-path)
+        } else {
+            if {[string length $o(-data)] > $DATA_BOUND} {
+                error "http upload: -data is over $DATA_BOUND bytes; name a -path"
+            }
+            set scratch [$self Scratch $o(-data)]
+            set src $scratch
+        }
+        # The slot is the origin's: its bytes and its headers go nowhere else.
+        if {[catch {
+            $self Start upload $o(-id) "" $scratch $o(-command) $o(-onerror) \
+                [expr {$o(-timeout_ms) == 0}] \
+                -method $o(-method) -url $o(-url) -file $src -headers $o(-headers) \
+                -type $o(-type) -timeout [$self Deadline $o(-timeout_ms)] -acc $o(-acc) \
+                -redirect-allowed [list taco_http_same_origin $o(-url)]
+        } err opts]} {
+            if {$scratch ne ""} { catch {file delete -- $scratch} }
+            return -options $opts $err
+        }
+        return
+    }
+
+    method download {args} {
+        array set o [$self Options download {-url "" -path "" -max_bytes 0 -headers {}
+            -timeout_ms 0 -acc "" -auto 0 -from "" -id ""} $args]
+        if {$o(-id) eq ""} { error "http download: -id is required" }
+        $self Check download o
+        if {![string is integer -strict $o(-max_bytes)] || $o(-max_bytes) < 0} {
+            error "http download: -max_bytes must be a non-negative integer"
+        }
+        if {![string is boolean -strict $o(-auto)]} {
+            error "http download: -auto must be a boolean"
+        }
+        set rule {}
+        if {$o(-auto)} {
+            if {$o(-acc) eq ""} { error "http download: -auto needs -acc" }
+            set why [$self AutofetchRefusal $o(-acc) $o(-url) $o(-from)]
+            if {$why ne ""} { error "autofetch refused: $why" }
+            set rule [list -redirect-allowed [mymethod AutofetchHostAllowed $o(-acc)]]
+        }
+        set max $o(-max_bytes)
+        set scratch ""
+        if {$o(-path) ne ""} {
+            set dest $o(-path)
+        } else {
+            set max [expr {$max == 0 ? $DATA_BOUND : min($max, $DATA_BOUND)}]
+            set scratch [$self Scratch ""]
+            set dest $scratch
+        }
+        if {[catch {
+            $self Start download $o(-id) $dest $scratch $o(-command) $o(-onerror) \
+                [expr {$o(-timeout_ms) == 0}] \
+                -method GET -url $o(-url) -file $dest -headers $o(-headers) \
+                -timeout [$self Deadline $o(-timeout_ms)] -max-bytes $max \
+                -acc $o(-acc) {*}$rule
+        } err opts]} {
+            if {$scratch ne ""} { catch {file delete -- $scratch} }
+            return -options $opts $err
+        }
+        return
+    }
+
+    # Ends a running exchange with "cancelled"; an id that is not running
+    # (finished, never started) is nothing to do.
+    method cancel {args} {
+        array set o {-id ""}
+        array set o $args
+        if {![info exists Running($o(-id))]} return
+        $options(-taco) transfer cancel [dict get $Running($o(-id)) token]
+        return
+    }
+
+    # --- the machinery ------------------------------------------------------
+
+    method Options {verb defaults argv} {
+        array set o [concat $defaults {-command "" -onerror ""}]
+        foreach {k v} $argv {
+            if {![info exists o($k)]} { error "http $verb: unknown option $k" }
+            set o($k) $v
+        }
+        if {$o(-url) eq ""} { error "http $verb: -url is required" }
+        if {$o(-command) eq ""} { error "http $verb: -command is required" }
+        return [array get o]
+    }
+
+    # What every verb checks before it touches the transfer object.
+    method Check {verb var} {
+        upvar 1 $var o
+        if {![string is integer -strict $o(-timeout_ms)] || $o(-timeout_ms) < 0} {
+            error "http $verb: -timeout_ms must be a non-negative integer"
+        }
+        set why [taco_http_url_refusal $o(-url)]
+        if {$why ne ""} { error "http $verb: $why" }
+        if {$o(-acc) ne "" && ![$options(-taco) account exists -acc $o(-acc)]} {
+            error "http $verb: no such account: $o(-acc)"
+        }
+        if {$o(-id) ne "" && [info exists Running($o(-id))]} {
+            error "http $verb: $o(-id) is already running"
+        }
+    }
+
+    # A Content-Type among the headers (a slot's list, a page's object) is
+    # the body's type: tacky/https/client.tcl writes that header itself and refuses it
+    # as a caller's, so it moves to -type, which it fills when empty.
+    method TypeFromHeaders {var} {
+        upvar 1 $var o
+        if {[llength $o(-headers)] % 2} { error "http: -headers must be NAME VALUE pairs" }
+        set kept {}
+        foreach {k v} $o(-headers) {
+            if {[string equal -nocase $k content-type]} {
+                if {$o(-type) eq ""} { set o(-type) $v }
+                continue
+            }
+            lappend kept $k $v
+        }
+        set o(-headers) $kept
+    }
+
+    method Deadline {ms} {
+        return [expr {$ms > 0 ? $ms : $BACKSTOP_MS}]
+    }
+
+    # A file of ours for bytes that cross the wire: under the cache
+    # directory when there is one, the system's temporary one otherwise.
+    method Scratch {bytes} {
+        set dir ""
+        catch {set dir [$options(-taco) cget -cache-dir]}
+        if {$dir ne ""} {
+            set dir [file join $dir http]
+            file mkdir $dir
+            set ch [file tempfile path [file join $dir xfer]]
+        } else {
+            set ch [file tempfile path]
+        }
+        fconfigure $ch -translation binary
+        puts -nonewline $ch $bytes
+        close $ch
+        return $path
+    }
+
+    # An id is the host's name for the exchange: progress and cancel go by
+    # it. A request without one gets a private name nobody can cancel.
+    method Start {kind id dest scratch cmd ecb stall args} {
+        if {$id eq ""} { set id "#[incr Anon]" }
+        set Running($id) [dict create kind $kind token "" command $cmd onerror $ecb \
+            dest $dest scratch $scratch timer "" stall $stall]
+        if {[catch {
+            set tok [$options(-taco) transfer request {*}$args \
+                -progress [mymethod Progress $id] -command [mymethod Done $id]]
+        } err opts]} {
+            unset Running($id)
+            return -options $opts $err
+        }
+        dict set Running($id) token $tok
+        if {$stall} { $self Watch $id }
+    }
+
+    method Watch {id} {
+        catch {after cancel [dict get $Running($id) timer]}
+        dict set Running($id) timer [after $STALL_MS [mymethod Stalled $id]]
+    }
+
+    method Stalled {id} {
+        if {![info exists Running($id)]} return
+        dict set Running($id) timer ""
+        dict set Running($id) stalled 1
+        $options(-taco) transfer cancel [dict get $Running($id) token]
+    }
+
+    method Progress {id tok loaded total} {
+        if {![info exists Running($id)]} return
+        if {[dict get $Running($id) stall]} { $self Watch $id }
+        if {[dict get $Running($id) kind] eq "request"} return
+        $options(-taco) emit http <Progress> -id $id -loaded $loaded -total $total
+    }
+
+    method Done {id tok result} {
+        if {![info exists Running($id)]} return
+        set r $Running($id)
+        unset Running($id)
+        catch {after cancel [dict get $r timer]}
+        if {[dict get $result status] ne "ok"} {
+            set why [dict get $result error]
+            if {[dict exists $r stalled]} { set why stalled }
+            $self Discard $r 1
+            $self Answer $r error $why
+            return
+        }
+        set code [dict get $result code]
+        set url [dict getdef $result url ""]
+        if {[dict get $r kind] ne "download"} {
+            $self Discard $r
+            $self Answer $r ok [dict create status $code \
+                body [dict getdef $result body ""] url $url]
+            return
+        }
+        set out [dict create status $code size 0 url $url path "" data ""]
+        if {$code < 200 || $code >= 300} {
+            # An error page is not the file that was asked for.
+            $self Discard $r 1
+            $self Answer $r ok $out
+            return
+        }
+        set dest [dict get $r dest]
+        if {[catch {
+            dict set out size [file size $dest]
+            if {[dict get $r scratch] ne ""} {
+                set ch [open $dest rb]
+                dict set out data [read $ch]
+                close $ch
+            } else {
+                dict set out path $dest
+            }
+        } err]} {
+            $self Discard $r 1
+            $self Answer $r error "reading the answer: $err"
+            return
+        }
+        $self Discard $r
+        $self Answer $r ok $out
+    }
+
+    method Answer {r how value} {
+        if {$how eq "ok"} {
+            {*}[dict get $r command] $value
+        } elseif {[dict get $r onerror] ne ""} {
+            {*}[dict get $r onerror] $value
+        }
+    }
+
+    # Our scratch file always goes; the host's download path too when the
+    # exchange failed ($dest 1), so a partial file is never taken for one.
+    method Discard {r {dest 0}} {
+        if {[dict get $r scratch] ne ""} { catch {file delete -- [dict get $r scratch]} }
+        if {$dest && [dict get $r kind] eq "download" && [dict get $r dest] ne ""} {
+            catch {file delete -- [dict get $r dest]}
+        }
+    }
+
+    # MEDIA.md §5.4, as file.tcl's gate has it: any host when the reader
+    # allowed it, else the account's domain or a subdomain of it.
+    # Why an automatic fetch of $url for $acc, sent by $from, is not made,
+    # "" when it is: the gate file.tcl's AutofetchRefusal keeps for `file
+    # download -auto`. `attachment_autofetch` never refuses all; a url on the
+    # account's own server (its domain or below) is fetched whoever sent it;
+    # anywhere else needs `attachment_autofetch_foreign` and a sender the
+    # policy admits -- under `contacts` (the default) one with a
+    # subscription, which only the account's client can tell, so without a
+    # client built or a sender named it is refused.
+    method AutofetchRefusal {acc url from} {
+        set policy contacts
+        catch {
+            set v [$options(-taco) setting get -key attachment_autofetch]
+            if {$v ne ""} { set policy $v }
+        }
+        if {$policy eq "never"} { return "attachment_autofetch is never" }
+        if {[host_within [attachment_url_host $url] [jid domain $acc]]} { return "" }
+        if {![$self AutofetchHostAllowed $acc $url]} {
+            return "[attachment_url_host $url] is outside the account's domain"
+        }
+        if {$policy eq "contacts"} {
+            set client ""
+            catch {set client [$options(-taco) account live_client -acc $acc]}
+            if {$from eq "" || $client eq ""
+                    || [catch {$client file SenderIsContact $from} is] || !$is} {
+                return "[expr {$from eq "" ? "no sender named" : "$from is not a contact"}]\
+                    (attachment_autofetch is contacts)"
+            }
+        }
+        return ""
+    }
+
+    method AutofetchHostAllowed {acc url} {
+        if {![catch {$options(-taco) setting get -key attachment_autofetch_foreign} v]
+                && [string is boolean -strict $v] && $v} {
+            return 1
+        }
+        return [host_within [attachment_url_host $url] [jid domain $acc]]
+    }
+}
+
+# Why a URL is refused, "" when it is not: https anywhere, http only to this
+# machine (a broker on a developer's loopback, the test servers).
+proc taco_http_url_refusal {url} {
+    if {![regexp -nocase {^(https?)://([^/?#]*)} $url -> scheme auth]} {
+        return "only https URLs: $url"
+    }
+    if {[string tolower $scheme] eq "https"} { return "" }
+    set host [lindex [split $auth @] end]
+    if {[string match {\[*} $host]} {
+        set host [string range $host 0 [string first "\]" $host]]
+    } else {
+        set host [lindex [split $host :] 0]
+    }
+    set host [string tolower $host]
+    if {$host in {localhost {[::1]}}
+            || [regexp {^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$} $host]} {
+        return ""
+    }
+    return "plain http only to this machine: $url"
+}
+
+# Whether $to has $from's scheme, host and port (an upload's redirect rule).
+proc taco_http_same_origin {from to} {
+    set a [taco_http_origin $from]
+    expr {$a ne "" && $a eq [taco_http_origin $to]}
+}
+
+proc taco_http_origin {url} {
+    if {![regexp -nocase {^(https?)://([^/?#]*)} $url -> scheme auth]} { return "" }
+    set scheme [string tolower $scheme]
+    set hostport [string tolower [lindex [split $auth @] end]]
+    if {[regexp {^(\[[^\]]*\])(?::(\d+))?$} $hostport -> host port]
+            || [regexp {^([^:\[\]]*)(?::(\d+))?$} $hostport -> host port]} {
+        if {$port eq ""} { set port [expr {$scheme eq "https" ? 443 : 80}] }
+        return $scheme://$host:$port
+    }
+    return ""
+}

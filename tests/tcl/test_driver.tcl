@@ -6,7 +6,7 @@
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, keyring, omemo, rtc, rtcma);
 # taco needs the first three to load.
-lappend auto_path [file join $root lib] [file join $root lib stubs] \
+lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                   [file join $root tests driver] \
                   {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 set fails 0

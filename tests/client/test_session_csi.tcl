@@ -1,4 +1,4 @@
-# XEP-0352 in the Tcl session (lib/xmpp/session/csi.tcl): the word said on
+# XEP-0352 in the Tcl session (tacky/xmpp/session/csi.tcl): the word said on
 # Ready when it differs from what the server holds and on every resume, at
 # once on a ready stream afterwards, never to a server that did not offer
 # it, and held R_DELAY while the features are the Bind 2 inline list, to

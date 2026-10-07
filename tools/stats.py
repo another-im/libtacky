@@ -35,7 +35,7 @@ The architecture table counts those lines per component: COMPONENTS names
 each component's paths, and TEST_RULES says which component a suite of the shared tests/
 tree exercises; whatever neither claims is the `everything else` row.
 Its coverage cell aggregates the run's figures per component and language
-(Rust and C by source file, Tcl by lib/ file), and says when the run was
+(Rust and C by source file, Tcl by tacky/ file), and says when the run was
 made: COV_DIR/RUN, which coverage-all-report writes.
 
 Coverage (`coverage`): Rust and C count lines, Tcl counts procedures (a
@@ -45,7 +45,7 @@ procedure is covered when any suite called it). The inputs:
                       four crates (coverage-rust), or tools/cov-union.py's
                       union of that and the suites' profile (coverage-all)
   c/<ext>.gcov.txt    gcov's per-file summaries for one extension or library
-  tcl/<suite>.tsv     one line per lib/ procedure per suite: file, name,
+  tcl/<suite>.tsv     one line per tacky/ procedure per suite: file, name,
                       called (tests/cov.tcl)
 """
 import glob
@@ -67,7 +67,7 @@ SKIP = re.compile(
 
 GENERATED = {
     'tacky-core/include/tacky_ffi.h',
-    'lib/wire/methods.tcl',
+    'tacky/wire/methods.tcl',
 }
 
 TESTS = re.compile(r'(^|/)tests?/')
@@ -227,30 +227,30 @@ def file_counts(root):
 # tacky-omemo/tests/, a Rust #[cfg(test)] module. The component cell
 # is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
-    # Before `lib/xmpp/client`: the first matching prefix wins.
-    ('`lib/xmpp/session`', 'Tcl 9',
+    # Before `tacky/xmpp/client`: the first matching prefix wins.
+    ('`tacky/xmpp/session`', 'Tcl 9',
      'the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
      'liveness and reconnects, the XML console',
-     ('lib/xmpp/session/',)),
-    ('`lib/xmpp/client`', 'Tcl 9',
+     ('tacky/xmpp/session/',)),
+    ('`tacky/xmpp/client`', 'Tcl 9',
      'the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area',
-     ('lib/xmpp/client/',)),
-    ('`lib/wire`', 'Tcl',
+     ('tacky/xmpp/client/',)),
+    ('`tacky/wire`', 'Tcl',
      "the wire: dispatch through the schema's allow-list, replies, events",
-     ('lib/wire/',)),
-    ('`lib/storage`, `ext/sqlite3`', 'Tcl, C',
+     ('tacky/wire/',)),
+    ('`tacky/storage`, `ext/sqlite3`', 'Tcl, C',
      'the store: SQLCipher through the `sqlite3` package',
-     ('lib/storage/', 'ext/sqlite3/')),
-    ('`lib/https`', 'Tcl',
+     ('tacky/storage/', 'ext/sqlite3/')),
+    ('`tacky/https`', 'Tcl',
      "HTTP/1.1 over libtacky's TLS channel",
-     ('lib/https/',)),
-    ('`lib/xmpp/component`', 'Tcl',
+     ('tacky/https/',)),
+    ('`tacky/xmpp/component`', 'Tcl',
      'the XEP-0114 component host: a handle over one `tacky::xmpp::session`, the iq router and addressing '
      'rule, and the XEP-0030 and XEP-0050 responders, with no client loaded',
-     ('lib/xmpp/component/',)),
-    ('`lib/xmpp`, `tests/driver`', 'Tcl',
+     ('tacky/xmpp/component/',)),
+    ('`tacky/xmpp`, `tests/driver`', 'Tcl',
      'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
-     ('lib/xmpp/', 'tests/driver/')),
+     ('tacky/xmpp/', 'tests/driver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
     ('`ext/crypto`, `tacky-crypto`', 'C, Rust',
      "the crypto the store and the `tacky::crypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
@@ -263,17 +263,17 @@ COMPONENTS = [
      "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
      "of a frame stream `tacky::media::view`",
      ('ext/media/',)),
-    ('`lib/media`', 'Tcl',
+    ('`tacky/media`', 'Tcl',
      'the `tacky::media` contract calls run on, and its backends: the native adapter over '
      '`ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote`',
-     ('lib/media/',)),
+     ('tacky/media/',)),
     ('`ext/core`, `ext/keyring`, `ext/omemo`', 'C, Tcl',
      'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
      'and tacky-omemo, and the header and fault shim they share',
      # after ext/sqlite3, ext/crypto and ext/media above: ext/common.h and the three
      # bindings left under ext/ (the fault shim they share is attributed by
      # path below: it moved out to tests/c/fault_shim.c)
-     ('ext/', 'lib/keyring/')),
+     ('ext/', 'tacky/keyring/')),
     ('`tacky-core`', 'Rust',
      'the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the '
      'certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
@@ -315,19 +315,19 @@ REST = ('everything else', 'Tcl, Python, sh, make, CMake',
 # name says it is about another component; tests/integration/ drives
 # the client against a real server.
 TEST_RULES = [
-    (r'^tests/client/test_wire', '`lib/wire`'),
-    (r'^tests/client/(test_session_|session_rig|session_auth_rig|mock_stream)', '`lib/xmpp/session`'),
-    (r'^tests/(client|tcl)/test_storage_package', '`lib/storage`, `ext/sqlite3`'),
-    (r'^tests/client/test_https', '`lib/https`'),
-    (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`lib/media`'),
+    (r'^tests/client/test_wire', '`tacky/wire`'),
+    (r'^tests/client/(test_session_|session_rig|session_auth_rig|mock_stream)', '`tacky/xmpp/session`'),
+    (r'^tests/(client|tcl)/test_storage_package', '`tacky/storage`, `ext/sqlite3`'),
+    (r'^tests/client/test_https', '`tacky/https`'),
+    (r'^tests/client/(test_media_|media_conformance|mock_media|mock_rtc)', '`tacky/media`'),
     (r'^tests/client/test_(jid|xmppnode|driver_init)\.tcl$|^tests/tcl/test_driver\.tcl$',
-     '`lib/xmpp`, `tests/driver`'),
+     '`tacky/xmpp`, `tests/driver`'),
     (r'^tests/tcl/test_profile_lock\.tcl$', '`ext/core`, `ext/keyring`, `ext/omemo`'),
     (r'^tests/c/fault_shim\.c$', '`ext/core`, `ext/keyring`, `ext/omemo`'),
     (r'^tests/embed_host\.c$', '`embed/`'),
     (r'^tests/emnotify/', '`embed/`'),
-    (r'^tests/(client|integration)/test_component', '`lib/xmpp/component`'),
-    (r'^tests/(client|integration|tcl)/', '`lib/xmpp/client`'),
+    (r'^tests/(client|integration)/test_component', '`tacky/xmpp/component`'),
+    (r'^tests/(client|integration|tcl)/', '`tacky/xmpp/client`'),
 ]
 
 
@@ -344,7 +344,7 @@ def component_of(path):
 
 
 # The lines of test code that drive the client against a real server
-# (tests/integration/): counted in `lib/xmpp/client`'s tests like the rest,
+# (tests/integration/): counted in `tacky/xmpp/client`'s tests like the rest,
 # and named apart in the summary.
 INTEGRATION = re.compile(r'^tests/integration/')
 
@@ -366,13 +366,13 @@ def count_components(root):
     return rows, integration
 
 
-# The order the architecture table lists the components in: lib/ first,
+# The order the architecture table lists the components in: tacky/ first,
 # then ext/, then the rest, each group by its first path. COMPONENTS itself
 # stays in matching order (the ext/ catch-all after the specific ext/ rows).
 def display_order(components):
     def key(c):
         first = c[3][0] if c[3] else '~'
-        group = 0 if first.startswith('lib/') else 1 if first.startswith('ext/') else 2
+        group = 0 if first.startswith('tacky/') else 1 if first.startswith('ext/') else 2
         return (group, first)
     return sorted(components, key=key)
 
@@ -388,7 +388,7 @@ COV_LANGS = [('Tcl', 'procs'), ('Rust', 'lines'), ('C', 'lines')]
 def component_coverage(cov, root):
     """{component: {language: [covered, measured]}} from a coverage run, REST
     and '**total**' included: Rust per source file, C per source file of each
-    gcov summary, Tcl per lib/ file."""
+    gcov summary, Tcl per tacky/ file."""
     per = {c[0]: {} for c in COMPONENTS + [REST]}
     per['**total**'] = {}
     r, c, t = measure(cov, root)
@@ -406,7 +406,7 @@ def component_coverage(cov, root):
         path = label.split(': ', 1)[1]
         add('C', path, covered, total)
     for f, covered, total in t or ():
-        add('Tcl', 'lib/' + f, covered, total)
+        add('Tcl', 'tacky/' + f, covered, total)
     return per
 
 
@@ -489,7 +489,7 @@ def architecture(root, cells, run):
             '(tools/stats.py\'s `COMPONENTS` and `TEST_RULES` say which go where). '
             'The total and the summary count the library alone, its Tcl, C, C++ and Rust '
             'and their tests; the *everything else* row is shown but not counted. '
-            '*coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run'
+            '*coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run'
             + (', from the `make coverage-all` run %s.' % run if run else ' (%s).' % NO_RUN)]
     return '\n'.join(out) + '\n', code, tests, integration
 
@@ -679,7 +679,7 @@ def measure(cov, root):
 
 def report(cov, root):
     lines = ['# Coverage', '',
-             'Rust and C: lines executed by the suites. Tcl: procedures of lib/ called',
+             'Rust and C: lines executed by the suites. Tcl: procedures of tacky/ called',
              'by at least one suite of tests/run.tcl. Written by tools/stats.py',
              'from `make coverage` or `make coverage-all`.', '']
     summary = []
@@ -702,7 +702,7 @@ def report(cov, root):
     else:
         lines += ['### C', '', 'not measured (no c/*.gcov.txt)', '']
     if t:
-        out, tc, tt = table('Tcl: lib/ (per module)', 'procedures', t)
+        out, tc, tt = table('Tcl: tacky/ (per module)', 'procedures', t)
         lines += out
         summary.append(('Tcl (procedures)', tc, tt))
     else:

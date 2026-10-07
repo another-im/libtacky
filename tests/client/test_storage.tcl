@@ -385,7 +385,7 @@ test storage-encrypt-disconnects-connected-account \
     } -body {
         set failed [expr {[catch {t storage encrypt -passphrase testpass}] != 0}]
         # A destroyed (not merely disconnected) client is what actually
-        # closes its db handle - see DisconnectAllAccounts in lib/xmpp/client/client.tcl for
+        # closes its db handle - see DisconnectAllAccounts in tacky/xmpp/client/client.tcl for
         # why that matters (WAL checkpoint before the file gets swapped).
         set stillExists [expr {[info commands $client] ne ""}]
         # encrypt now reopens accounts.db against the freshly-swapped file

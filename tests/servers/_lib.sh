@@ -48,7 +48,7 @@ HTTP_PORT_HOST="${XMPP_HTTP_PORT:-5280}"
 export XMPP_HTTP_PORT="$HTTP_PORT_HOST"
 # The address the suites dial for DOMAIN (helpers.tcl: server_args).
 export XMPP_CONNECT_HOST=127.0.0.1
-# The XEP-0114 external component listener (lib/xmpp/component's integration
+# The XEP-0114 external component listener (tacky/xmpp/component's integration
 # suite; helpers.tcl: server_component): XMPP_COMPONENT_PORT, else 5347,
 # on the loopback only, accepting COMPONENT_DOMAIN with
 # XMPP_COMPONENT_SECRET. Rigs side by side take their own port (5347 and

@@ -1,0 +1,483 @@
+# tacky/xmpp/component: `tacky::xmpp::component`, an XEP-0114 component host
+
+A server-side program (a gateway, a directory, a bot) that speaks to an
+XMPP server as an external component (XEP-0114, `jabber:component:accept`)
+loads `package require tacky::xmpp::component`. It is Tcl over the same
+`tacky::xmpp::session` the client signs in with (tacky/xmpp/session, `-mode
+component`): the dial, the SHA-1 handshake, the namespace swap, reconnects,
+backoff and the keepalive are the session's. This package adds what a
+component does on top: the default `from`, the iq router (requests with
+their answers and timeouts, handlers by type and namespace), the addressing
+rule, and the XEP-0030 and XEP-0050 responders. Nothing here is in the wire
+schema; this file is its contract. It needs `tacky::xmpp::session`, `tacky::xmpp`
+and `tackycrypto` (through the session), and nothing of the client
+(`tacky::xmpp::client`), tacky/storage, tacky/keyring or snit.
+
+## Files
+
+| file | holds |
+|---|---|
+| component.tcl | the public ensemble; a handle over one `tacky::xmpp::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel) |
+| disco.tcl | the XEP-0030 responder: identities, features, XEP-0128 forms and items per node for the component's own JID; the entity callback for sub-JIDs |
+| adhoc.tcl | the XEP-0050 responder: commands by node, sessions, stages, actions, cancel, timeouts, the commands list under disco#items |
+| ../pkgIndex.tcl | `package ifneeded tacky::xmpp::component 0.1`, pointing in here (pkgUnknown looks only one level below tacky/) |
+
+component.tcl sources disco.tcl and adhoc.tcl when they are there, after
+its own procs are defined. Each file is one `namespace eval
+::tacky::xmpp::component::<file>` of procs taking the handle `H` first, each opened
+with `namespace path ::tacky::xmpp::component`, so `Get`, `Set`, `component::Route`
+and the rest resolve from any of them. No file keeps state outside
+`::tacky::xmpp::component::State(H)`, except component.tcl's
+`Retired` array: the sessions of destroyed handles still in their polite
+close's grace (`destroy` below).
+
+## Public commands
+
+    tacky::xmpp::component new -domain D -secret S -host HOST -command CB
+        ?-port 5347? ?-server SERVER? ?-name "Human name"? ?-reconnect 1?
+        ?-connect-timeout MS? ?-backoff {MS ..}? ?-ping-interval MS?
+        ?-ack-timeout MS? ?-request-timeout 30000? ?-session-timeout 600000?
+        ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
+            -> H (tackycomponentN)
+    tacky::xmpp::component connect H      dial; nothing while connecting or connected
+    tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
+    tacky::xmpp::component destroy H      polite close if up, cancel every timer, forget H
+    tacky::xmpp::component status H       -> dict state connected ready domain server attempt
+                                       retry_in_ms last_error link pending requests sessions
+    tacky::xmpp::component send H NODE    a message, presence or iq
+    tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
+    tacky::xmpp::component reply H REQUEST ?PAYLOAD?
+    tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE?
+    tacky::xmpp::component handle H iq get|set NS CMD | unhandle H iq get|set NS
+    tacky::xmpp::component handle H message CMD | handle H presence CMD
+    tacky::xmpp::component unhandle H message | unhandle H presence
+    tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?
+    tacky::xmpp::component disco H ...    (disco.tcl, when loaded)
+    tacky::xmpp::component adhoc H ...    (adhoc.tcl, when loaded)
+
+- `new` checks its options and creates the session with `-mode component
+  -domain D -password S -host HOST -port PORT -username {} -resource {}
+  -autoreconnect R -ping-to SERVER` and the timing options passed through;
+  a word the session refuses (`-port`, `-backoff`, `-ping-interval` ...) is
+  its error, in its words. Required: `-domain` (a bare domain), `-secret`,
+  `-host`, `-command`. `-server` is the server's domain, by default `-domain`
+  with its leftmost label removed (component.example.local ->
+  example.local); a `-domain` with no dot needs `-server` ("-server is
+  required when -domain has no parent").
+- `connect` reads the session's own state, not the last `state` event:
+  a `close` and a `connect` in one call stack dial again. A connect also
+  cancels a conflict's redial (Events) and starts its count over.
+- `close` emits `disconnected` and then `state disconnected` at once (not
+  when the session's queued event arrives), and a second close emits
+  nothing.
+- `destroy` of a component whose stream is up (state `connected`) closes
+  it politely, the footer written, and keeps the session for the
+  session's grace for that close (`tacky::xmpp::session`'s DYING_MS, 3 s)
+  before destroying it; H is gone at once and nothing of H is left in
+  `after info`, the session's own timers and component.tcl's `Reap` of it
+  being the only ones until the grace is over. Any other destroy drops
+  the session at once.
+- `send`: NODE is a node dict (`j message ...`, no `-ns` needed). It must
+  carry a `to` (a stanza with none is refused: Prosody answers it with
+  bad-request and ejabberd ends the stream with improper-addressing). A
+  missing `from` becomes D; a `from` of D or `local@D`, with or without a
+  resource, is kept; any other `from` is an error (a component may not
+  spoof). Queued while not ready, like the session's send.
+- `request`: NODE is an iq get or set with a `to`; its id is minted (16
+  random bytes, hex) when it has none. CB is called once as `{*}CB DICT`:
+  `{ok 1 node N}` for a result; `{ok 0 condition C type T text TXT node N}`
+  for an error stanza; `{ok 0 condition timeout type wait text "no answer in
+  MS ms" node ""}` after `-timeout` (default `-request-timeout`);
+  `{ok 0 condition disconnected type cancel text REASON node ""}` when the
+  stream ends, or the host closes, with it pending (`destroy` drops pending
+  callbacks unanswered: the handle is gone). An answer
+  counts only when its id and its `from` match: `from` must be the entity
+  asked (prepared JIDs compared), except that a request to the server (its
+  `to` the server domain) may be answered with no `from` or the server's.
+- `reply`: an iq result for REQUEST (an inbound iq get/set node): to := its
+  from, from := its to, the same id; PAYLOAD a child node or "".
+- `error`: an iq error for REQUEST (RFC 6120 8.3), `<error type=T>` with the
+  condition in `urn:ietf:params:xml:ns:xmpp-stanzas`, the optional `<text/>`
+  and the application condition node `-app`. The default type is the RFC's
+  for the condition (component.tcl's `Conditions`); a condition outside RFC
+  6120 8.3.3 is a Tcl error.
+- `handle H iq TYPE NS CMD`: the handler for iq TYPE whose payload (the one
+  child element) is in NS; called as `{*}CMD H REQUEST`. It answers with
+  `reply`, `error` or `fail`, now or later. One handler per (TYPE, NS); a
+  second `handle` replaces it. `handle H message CMD` and `presence CMD`:
+  `{*}CMD H NODE`; without one the stanza comes as an event.
+
+## Events: `{*}CB H EVENT`
+
+    {type state state connecting|connected|waiting|disconnected}
+    {type ready domain D}
+    {type message node N}                 when no message handler is registered
+    {type presence node N}                when no presence handler is registered
+    {type error reason R condition C retry_in_ms N fatal 0|1}
+    {type disconnected reason R condition C}
+    {type log level error|warn|info|debug text T}
+
+Events are queued and delivered from the event loop, never from inside the
+call that caused them, so a callback may call any command of the package.
+An error in CB goes to `interp bgerror`, and delivery goes on.
+
+A transport failure is `error` with `fatal 0` and the session's
+`retry_in_ms` while `-reconnect` is 1 (the default; a component is a
+daemon), then `state waiting`; with `-reconnect 0` it is `disconnected`.
+
+`fatal 1` means the module stopped retrying on its own, because the server
+refused the component: a `<stream:error/>` of not-authorized or
+host-unknown while the stream was not ready (the handshake), improper-
+addressing before the first ready, or a fourth conflict in a row. The
+module then closes the session (no redial) and emits `error ... fatal 1`
+once, then `disconnected` with the same reason and condition, then `state
+disconnected`. `connect` starts over.
+
+`conflict` (a stream error, which the session reports as `auth_error` and
+does not redial) is often the server still holding this component's own
+old stream: a daemon restarted before the server noticed the dead one. So
+under `-reconnect 1` the module redials it itself, under `-backoff` (its
+first wait for the first conflict, the next for the next), three times in
+a row: each is `error ... fatal 0` with `retry_in_ms`, then `state
+waiting`. A ready stream starts the count over; the fourth conflict in a
+row is fatal. Under `-reconnect 0` a conflict is fatal at once.
+
+## The error rule
+
+A handler (the host's, disco.tcl's or adhoc.tcl's) refuses a request by
+raising `tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?`,
+which is
+
+    return -code error -errorcode [list TACKY COMPONENT FAIL $cond $type $text $app] ...
+
+(type "" means the condition's default). The dispatcher answers the request
+with that iq error. Any other Tcl error in a handler answers
+internal-server-error, emits `{type log level error text ...}` with the
+message and the handler named, and never puts the message on the wire. A
+handler that already answered (reply or error) before raising is not
+answered twice. Errors in a message/presence handler are logged at error.
+
+## The addressing rule (security)
+
+Every inbound iq get/set is checked before dispatch: its `to` must be D, or
+`local@D`, either with or without a resource (prepared JIDs compared). A
+request to any other address (or with none) is answered `bad-request` and
+logged at warn. An iq get/set without exactly one child element is
+answered `bad-request`. An iq whose type is missing or not one of
+get/set/result/error, and a stanza that is not message/presence/iq, is
+logged and dropped. A result or error that matches no pending request is
+logged at debug and dropped.
+
+`from` is never trusted for authorisation beyond handing it to `-allow`
+(adhoc) and the entity callback (disco) as a prepared bare JID
+(`component::Bare`). No peer data reaches `eval`, `subst` or a command
+prefix: every callback is a prefix the host registered, called with nodes
+and dicts as arguments only. The secret is never logged (the session sends
+only its digest).
+
+## State: `::tacky::xmpp::component::State(H)`
+
+One dict per handle, read with `[Get H key ?default?]` and written with
+`[Set H key value]` (`Dget H key sub ?default?` / `Dset H key sub value` for
+one key of a file's own dict). component.tcl's keys:
+
+    cmd          the host's -command prefix
+    session      the tacky::xmpp::session handle
+    domain       D, as given
+    server       the server's domain
+    opts         {name reconnect request_timeout session_timeout max_sessions
+                  max_sessions_per_jid defer_timeout backoff}
+    state        the module's state word (the last `state` event)
+    ready        1 while the stream is ready
+    ever_ready   1 once any dial of this connect has been ready
+    fatal        1 after a fatal refusal, until the next connect
+    conflicts    conflicts in a row since the last ready or connect
+    redial redial_at   the timer of a conflict's redial and when it fires
+    pending      id -> {to WANT server 0|1 cmd CB timer TID} : requests
+                 waiting for their answer (WANT the prepared `to`; server 1
+                 when it is the server domain, see `request`)
+    routes       {iq TYPE NS} -> CMD : the handler table
+    handlers     message|presence -> CMD
+    timers       timer id -> {after CMD} : every timer of every file
+    tseq         the last timer number
+    events deliver                      the event queue and its after id
+    current      {key answered} of the request being dispatched
+
+and the files' own:
+
+    disco        disco.tcl's dict (its own layout; nobody else reads it)
+    adhoc        adhoc.tcl's dict (likewise)
+
+## Calls across files
+
+component.tcl provides, in `::tacky::xmpp::component::component` (called as
+`component::X` from the other files):
+
+    Route H iq get|set NS CMD          register a handler (what `handle` uses);
+                                       disco and adhoc register their
+                                       namespaces through it like any host
+    Unroute H iq get|set NS            drop it
+    Reply H REQUEST ?PAYLOAD?          = `tacky::xmpp::component reply`
+    Error H REQUEST COND ?-type T? ?-text T? ?-app NODE?
+                                       = `tacky::xmpp::component error`
+    Send H NODE                        = `tacky::xmpp::component send`
+    Fail COND ?-type T? ?-text T? ?-app NODE?
+                                       = `tacky::xmpp::component fail` (raises)
+    Bare JID -> the prepared bare JID (`jid compared` of the bare JID), ""
+                                       when JID is empty or not a JID
+    Log H level text                   emit {type log level L text T}
+    After H MS CMD -> ID               a timer; {*}CMD runs once after MS ms
+                                       (an error in it is logged at error)
+    Cancel H ID                        cancel it (an unknown or fired ID is fine)
+    Domain H -> D;  Server H -> the server's domain
+    Opt H KEY -> request_timeout | session_timeout | max_sessions |
+                 max_sessions_per_jid | defer_timeout | name | reconnect | backoff
+
+Every timer of every file goes through After/Cancel, so `destroy` cancels
+them all: after `destroy`, `after info` holds nothing of this handle, and
+nothing of this package once a retired session's grace is over (above).
+
+What component.tcl calls on the other files, each only when the proc
+exists:
+
+    disco::Cmd H ARGS                  `tacky::xmpp::component disco H ...`
+    adhoc::Cmd H ARGS                  `tacky::xmpp::component adhoc H ...`
+    disco::Destroy H, adhoc::Destroy H at `destroy`, before State(H) goes,
+                                       each only when it exists (today only
+                                       adhoc.tcl has one, and it does nothing)
+                                       (their sessions die; their timers are
+                                       cancelled by component.tcl anyway)
+    adhoc::Count H -> live sessions    for `status`'s `sessions`
+
+The ensemble's `disco` and `adhoc` subcommands exist only when those files
+are loaded.
+
+What adhoc.tcl calls on disco.tcl, to put its commands node and each
+command's own node on disco without disco.tcl knowing what a command is:
+
+    disco::AddIdentity H NODE CATEGORY TYPE ?-name N? ?-lang L?
+    disco::RemoveIdentity H NODE CATEGORY TYPE
+                                       drops every identity of NODE matching
+                                       CATEGORY and TYPE (adhoc.tcl never
+                                       registers two alike on one node)
+    disco::AddFeature H NODE VAR
+    disco::RemoveFeature H NODE VAR
+    disco::SetItems H NODE LIST|CMD|"" as `items` below; "" clears NODE's
+                                       items (the same as never having set
+                                       any)
+
+Additive and removable, unlike the public ensemble's `identity`/`feature`
+(append-only) and `forget` (drops a whole node's identities, features, forms
+and items together): these change one identity, one feature or the items of
+one node at a time, leaving whatever else lives there (a host's own
+registrations, another command's node) alone. A node these build is not a
+different kind of node -- disco.tcl's table does not know who registered
+what -- so "http://jabber.org/protocol/commands" (or one command's node)
+answers disco#info and disco#items exactly as a node the host built through
+`tacky::xmpp::component disco H identity|feature|items` would. Remove*
+leaves a node that ends up with no identity, feature, form or items
+registration at all out of the table entirely, the same as `forget`: the
+next request for it is item-not-found again, as if it had never been
+registered. The root ("", the component's own JID with no node) is kept in
+the table like any node: removing adhoc.tcl's identity and feature from it
+leaves whatever the host registered there on its own (and its answer always
+carries the root defaults below).
+
+## Service discovery (XEP-0030)
+
+    tacky::xmpp::component disco H identity CATEGORY TYPE ?-name N? ?-lang L? ?-node NODE?
+    tacky::xmpp::component disco H feature VAR ?VAR ..? ?-node NODE?
+    tacky::xmpp::component disco H form FORMDICT ?-node NODE?     XEP-0128
+    tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
+    tacky::xmpp::component disco H entity CMD
+    tacky::xmpp::component disco H forget ?-node NODE?
+
+- disco#info answers a node's identities sorted by category, type, lang and
+  name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
+  its features sorted and unique, and each form through
+  `::tacky::forms::offer` as a result form. A node nobody registered is
+  item-not-found; disco#items on the root with nothing registered is an
+  empty list.
+- `form`: FORMDICT is offered (as a result) once at registration, and one
+  `::tacky::forms::offer` cannot write is refused there as an ARG error
+  ("form: FORMDICT cannot be offered: ..."), so a bad form never turns
+  the node's (or the root's) disco#info into internal-server-error.
+- **The root** (D with no node) always lists the features
+  `http://jabber.org/protocol/disco#info` and `disco#items`, and while no
+  identity is registered there it carries `category component type
+  generic`, named by new's `-name` (no name attribute without one). Any
+  identity registered on the root replaces that default. Other nodes and
+  the entity callback's answers get neither.
+- `items`: LIST is `{{jid J ?name N? ?node X?} ..}`: empty, or every element
+  a dict whose keys are among jid, name and node, with a non-empty jid.
+  Anything else is CMD, a command prefix called `{*}CMD H FROM NODE -> LIST`
+  (FROM the prepared bare JID), which may `fail`. The shape test is a
+  security rule: a LIST misread as a prefix would be run with the
+  requester's data as arguments.
+- `entity`: a disco request to anything but D itself (user@D, D/res) goes to
+  `{*}CMD H info|items TO NODE FROM`; for info it returns a dict
+  `{identities {..} features {..} forms {..}}` in which any key may be left
+  out (empty), and an identity's name and lang too; for items a LIST. It may
+  `fail`. Without an entity callback those requests are item-not-found.
+- The disco#info and disco#items routes are installed when the handle is
+  made (`new` calls `disco::EnsureRoutes` when disco.tcl is loaded): every
+  entity answers disco#info, so a component whose host registers nothing
+  answers with the default identity and the two disco features.
+
+## Ad-hoc commands (XEP-0050)
+
+    tacky::xmpp::component adhoc H command NODE -name NAME -command CMD
+        ?-allow CMD? ?-features {VAR ..}?
+    tacky::xmpp::component adhoc H forget NODE
+    tacky::xmpp::component adhoc H resume TICKET STAGE                    -> 1|0
+    tacky::xmpp::component adhoc H fail TICKET CONDITION ?-type T? ?-text T? ?-app NODE?  -> 1|0
+
+CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
+
+    REQ   {node N sessionid S action execute|next|prev|complete|cancel
+           from JID first 0|1 form FORMDICT|"" values {var {v ..} ..} state X
+           ticket T}
+    STAGE {status executing|completed|canceled|deferred actions {next prev complete ..}
+           default ACTION form FORMDICT|"" notes {{type info|warn|error text T} ..}
+           state X}
+
+- A `<command/>` iq set with no sessionid is a fresh run (`first 1`), gated
+  by the command's own registration and `-allow` (`{*}CMD H FROM NODE ->
+  0|1`, FROM the prepared bare JID, default allows everyone; a denial
+  answers `forbidden`). With a sessionid it must name a live session of the
+  same requester on the same node. One of that requester's on that node
+  that has ended (completed, canceled or timed out; remembered for
+  `-session-timeout` ms, at most `-max-sessions` of them) is `not-allowed`
+  with `<session-expired/>`; anything else is `bad-request` with
+  `<bad-sessionid/>` (XEP-0050 4.6). An unknown node is `item-not-found`.
+  `action` (default `execute`) outside the five XEP-0050 actions is
+  `bad-request` with `<malformed-action/>` (not understood); a first
+  request with anything but `execute` or `cancel`, or a continuation with
+  an action the last stage did not list, is `bad-request` with
+  `<bad-action/>` (not accepted now). Within a session `execute` is the
+  last stage's default action (XEP-0050 3.4: `<actions execute=DEFAULT/>`
+  names it), and CMD hears that action. An `-allow` that throws or answers
+  no boolean denies, logged at warn, and the commands list still shows the
+  others.
+- `cancel` always reaches CMD, whatever the last stage allowed (even a
+  fresh one with no session yet: REQ's `first 1`, `sessionid ""`); the
+  reply's status is forced to `canceled` regardless of what CMD returns,
+  without any form STAGE carries (STAGE's notes go out; no canceled reply,
+  a resumed one included, carries a form), and the session, if any, is
+  gone after.
+- `state` is opaque to the module, kept per session and handed back with
+  the next REQ exactly as the previous STAGE set it (`""` on a fresh
+  `execute`). A STAGE's `actions` while `executing`, if given, is drawn
+  from `{next prev complete}` (never `execute`, never `cancel`: both are
+  implicit; `execute` among the actions, or as the default of real
+  actions, is refused as a STAGE the wire cannot carry, below); left empty or out entirely, it is XEP-0050 3.4's single-stage
+  command, `{execute}` with default `execute` for what the module checks
+  the next action against, and no `<actions/>` element goes on the wire at
+  all (the client half's own default, read back the same way). A session
+  open past `-session-timeout` ms of silence calls CMD with `action
+  cancel` and `timeout 1` in REQ so it can clean up, and sends nothing; a
+  fresh `execute` past `-max-sessions` live sessions in all, or past
+  `-max-sessions-per-jid` live sessions of the same requester (its
+  prepared bare JID, any resource), is `resource-constraint`; a fresh run
+  deferred and not answered yet counts as a session for both (`status`'s
+  `sessions` still counts live sessions only).
+- The reply is `<command xmlns='http://jabber.org/protocol/commands'
+  node=N sessionid=S status=..>` with `<actions execute=DEFAULT>` (only
+  when STAGE named real actions), one `<note type=..>` per STAGE note, and
+  STAGE's form through `::tacky::forms::offer` (never `serialize`, the
+  client's submit writer). The session id is 16 random bytes, hex
+  (`tacky::crypto::random`), minted once per session (a fresh run) and
+  kept for every stage of it.
+  Validating a submitted form against `forms::validate` is CMD's own
+  choice, not the module's: a command may accept a partial form on `prev`.
+  A STAGE the wire cannot carry (an unknown status or action, `execute`
+  among the actions or as their default, a default it does not list, a note type outside info/warn/error, a form that is not a
+  form dict: one with `fields`, or a result built by hand with only
+  `reported` and `items`) is the host's bug: a Tcl error, so internal-server-error under
+  the error rule, the reason only in a `log error` event. REQ's `from` is
+  the requester's JID as it came (the full JID), the timeout's REQ included;
+  only `-allow` and the session binding use the prepared bare JID.
+- **Deferred stages.** A CMD that cannot answer at once (it waits on
+  another process, a network call) returns `{status deferred}` and answers
+  later with `adhoc H resume TICKET STAGE`, TICKET being REQ's `ticket` (32
+  hex characters, minted per request; a `cancel` REQ has none and cannot be
+  deferred). Until then the request is open: nothing is sent.
+  - `resume` does what returning STAGE would have done (the session opened,
+    moved on or closed, its timer restarted, the reply sent) and returns 1;
+    it returns 0, sending nothing, for a ticket that is unknown, already
+    answered, cancelled or timed out. A STAGE the wire cannot carry, or one
+    deferred again, answers the request internal-server-error and is a Tcl
+    error, as from CMD.
+  - `fail TICKET CONDITION ..` answers the request with that iq error, as
+    `fail` from CMD would have, and returns 1 (0 as for resume). A condition
+    outside RFC 6120 8.3.3 is a Tcl error that leaves the ticket open.
+  - A ticket not answered within `-defer-timeout` ms (default 30000, under
+    common client iq timeouts) is answered remote-server-timeout (type
+    wait) and logged at warn.
+  - While a continuing session has a ticket open it is busy: its
+    `-session-timeout` is suspended; any action but `cancel` on it is
+    bad-request and CMD is not called; `cancel` reaches CMD as always,
+    after the open request is answered `canceled`. A session whose ticket
+    is failed or timed out stays at its last stage, and a fresh run's
+    makes no session.
+  - `destroy` drops open tickets unanswered, like pending requests.
+  - A deferred stage meets every rule above: a resumed STAGE is checked as
+    one CMD returns (`execute` among its actions refused), a session a
+    resumed STAGE ends (completed, canceled) or that a busy `cancel` ends
+    is remembered for `<session-expired/>`, a timed-out ticket leaves its
+    session to its own `-session-timeout` (and that to session-expired),
+    and open fresh tickets count against `-max-sessions` and
+    `-max-sessions-per-jid`.
+- Disco: the commands node (`http://jabber.org/protocol/commands`) gets
+  identity `automation`/`command-list`, its own feature, and `disco#items`
+  with one entry per command the requester's `-allow` admits (`jid` the
+  component's domain, `name` and `node` as registered); the component's
+  root gets the commands feature; each command's own node gets identity
+  `automation`/`command-node` and features (its own `-features` plus the
+  commands namespace and `jabber:x:data`) -- all added the first time a
+  command (or, for the commands node and the root, the first command of
+  any) is registered, through disco.tcl's `AddIdentity`/`AddFeature`/
+  `SetItems` (above), and removed the same way once `forget` leaves none.
+  Registering a command again under its node replaces its `-features`.
+
+## Decisions (2026-10-07)
+
+1. **Keepalive: an XEP-0199 ping to the server domain.** Both rigs were
+   probed with a raw XEP-0114 client: Prosody 13.0 and ejabberd 26.09 (the rig's :latest image then, labelled 26.09; the rig pins :26.09 since) answer
+   `<iq type='get' from='component.example.local' to='example.local'><ping
+   xmlns='urn:xmpp:ping'/></iq>` with `<iq type='result'
+   from='example.local' to='component.example.local'/>`. So the session's
+   liveness probes component streams under `-ping-interval` like client
+   ones: the session has `-ping-to` (default "": the ping goes to
+   `-domain`); a component's ping carries `from` = `-domain` and `to` =
+   `-ping-to`, and only an answer from `-ping-to` counts (a missing `from`
+   is not the server's on a component stream). A component session with no
+   `-ping-to` is not probed. This module always passes `-ping-to` =
+   `-server`.
+2. **The server domain** is `-server`, by default `-domain` minus its
+   leftmost label. It is the ping's target and "the server" of the answer
+   rule above.
+3. **No stanza without `to`.** The same probe found Prosody answers one with
+   bad-request and ejabberd ends the stream with improper-addressing, so
+   `send` and `request` refuse it, and everything the module sends itself
+   carries a `to`.
+4. **The fatal conditions.** Both servers answer a wrong secret with
+   `<stream:error><not-authorized/>` and close. The session reports a stream
+   error as a transport failure (a conflict as an auth one) and would redial
+   for ever; the module recognises the refusal by its condition and stops
+   (see Events). The session's retry policy is unchanged. A conflict is
+   retried three times first (an audit, 2026-10-07: Prosody refuses a
+   restarted component with conflict while it still holds the old stream,
+   and a daemon that stopped for good there would stay down).
+5. **Forms go out through `::tacky::forms::offer`** (serialize is the
+   client's submit writer).
+6. **No snit, Tcl over the session.** A handle is a dict in one array, as the
+   session's is; nothing here needs taco's object system, and a component
+   host loads no client.
+7. **The root's disco answer is conformant without the host's help.**
+   XEP-0030 3.1 asks every entity for at least one identity, and section 8
+   for the disco#info feature (and disco#items when it answers items, which
+   the root always does). So disco#info on D always lists both disco
+   features and, until the host registers an identity there, carries
+   `component generic` named by `-name`. Nodes and the entity callback's
+   answers are the host's (or adhoc.tcl's) as given.

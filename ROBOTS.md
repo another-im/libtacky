@@ -20,18 +20,18 @@ Dates are when a decision was made; check `git log` for what landed since.
    │              extension's *_Init (embed/extensions.h), then
    │              ::tacky::wire::boot with the host's sink
    ▼
- lib/wire        dispatch: only methods in the schema (lib/wire/methods.tcl,
+ tacky/wire        dispatch: only methods in the schema (tacky/wire/methods.tcl,
    │             generated); arguments typed; replies and events jsonified
    ▼
- lib/xmpp/client the client object and one module per area (account,
+ tacky/xmpp/client the client object and one module per area (account,
    │             connection, roster, message, muc, omemo, calls, groupcall,
    │             file, …)
-   ├── lib/xmpp/session: the XMPP session, Tcl
+   ├── tacky/xmpp/session: the XMPP session, Tcl
    │     └── tacky::core ─ tacky-core (Rust): the stream core, one connection
    │                      per handle (resolve, connect, TLS, XML)
    ├── tacky::keyring ─ tacky-keyring (Rust): the key vault
-   ├── sqlite3 (SQLCipher) ─ lib/storage: one encrypted store per account
-   ├── tacky::core::tls ─ lib/https: HTTP uploads and downloads
+   ├── sqlite3 (SQLCipher) ─ tacky/storage: one encrypted store per account
+   ├── tacky::core::tls ─ tacky/https: HTTP uploads and downloads
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
@@ -49,7 +49,7 @@ host-meta), walks the candidates (STARTTLS, direct TLS, WebSocket),
 verifies the certificate (rustls, the system roots plus the user's pins
 and exceptions), and turns bytes into elements and back under bounds,
 handing them to Tcl as plain C structs (`tacky::core::stream`). The XMPP session
-is `lib/xmpp/session/` in Tcl over it: stream negotiation, SASL and SASL2,
+is `tacky/xmpp/session/` in Tcl over it: stream negotiation, SASL and SASL2,
 Bind 2, FAST, SCRAM with channel binding, stream management with resume,
 CSI, the liveness rules and reconnects, the XML console (the Rust session,
 tacky-xmpp, did this until 2026-10-07). Everything above the session
@@ -59,7 +59,7 @@ tacky-xmpp, did this until 2026-10-07). Everything above the session
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
 Acks to the server are released only after a stanza is stored.
 
-**HTTP.** Every HTTP exchange is Tacky's: lib/https (`tacky::https`,
+**HTTP.** Every HTTP exchange is Tacky's: tacky/https (`tacky::https`,
 HTTP/1.1 in Tcl) over tacky::core::tls (rustls, the connection's roots and
 the user's anchor), which sends plain http only to this machine and never
 follows https down to http. A Tcl program calls its one-call verbs
@@ -99,14 +99,14 @@ failures for the host for 7 days.
 
 ## Where things are
 
-- `lib/xmpp/client/modules/*.tcl`: one module per protocol area. Most features
+- `tacky/xmpp/client/modules/*.tcl`: one module per protocol area. Most features
   are Tcl.
-- `lib/xmpp/session/*.tcl`: the XMPP session (stream, SASL, bind, FAST, SM,
+- `tacky/xmpp/session/*.tcl`: the XMPP session (stream, SASL, bind, FAST, SM,
   CSI, liveness, console); its README is the contract with connection.tcl.
-- `lib/xmpp/*.tcl`: JIDs (RFC 7622), the stanza node (`j`), `xsearch` and
+- `tacky/xmpp/*.tcl`: JIDs (RFC 7622), the stanza node (`j`), `xsearch` and
   the XEP-0004 data form dict (`::tacky::forms::*`) -- pure protocol
-  helpers with no client, shared by taco and by `lib/xmpp/component`.
-  `lib/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
+  helpers with no client, shared by taco and by `tacky/xmpp/component`.
+  `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
 - `tacky-core/src`: the stream core (`stream/`: resolve, connect,
@@ -115,10 +115,10 @@ failures for the host for 7 days.
   `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
   X25519) the tacky::crypto package, SQLCipher and the ratchet run on.
   `tacky-omemo`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
-  with a C ABI; everything else of OMEMO is `lib/xmpp/client/modules/omemo.tcl`.
+  with a C ABI; everything else of OMEMO is `tacky/xmpp/client/modules/omemo.tcl`.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
-  hosts it on stdin/stdout, and `tclimage.tcl`, which zips `lib/` into the
+  hosts it on stdin/stdout, and `tclimage.tcl`, which zips `tacky/` into the
   archive.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators; the handbook (the signatures from the schema, the prose from
@@ -141,7 +141,7 @@ failures for the host for 7 days.
    commit the regenerated files.
    `make check-api` must pass. Every method is `snake_case` (the older camelCase
    ones were renamed before the API froze, and check-api refuses a new one),
-   events `<PascalCase>`, types `PascalCase`. Generated files (`lib/wire/methods.tcl`,
+   events `<PascalCase>`, types `PascalCase`. Generated files (`tacky/wire/methods.tcl`,
    `tacky_ffi.h`, the handbook at `dist/HANDBOOK.md`) are never edited by hand.
 4. **Every fix gets a test that fails without it.** Tests are named as
    sentences, in the style of the suite beside them.
@@ -155,8 +155,8 @@ failures for the host for 7 days.
 
 ## Adding a XEP, in short
 
-1. Write a module in `lib/xmpp/client/modules/<name>.tcl` (a snit type like its
-   neighbours), register it in `lib/xmpp/client/client.tcl`, and add its disco
+1. Write a module in `tacky/xmpp/client/modules/<name>.tcl` (a snit type like its
+   neighbours), register it in `tacky/xmpp/client/client.tcl`, and add its disco
    feature to `caps.tcl`.
 2. Handle stanzas through the client bus (`OnMessage` / IQ handlers). Check
    who sent each one.
@@ -168,7 +168,7 @@ failures for the host for 7 days.
 
 XEP-0333 chat markers are a complete worked example: inbound parsing,
 storage, the `message mark_displayed` method and the `<OwnRead>` event are
-all in `lib/xmpp/client/modules/message.tcl`, and their tests are in
+all in `tacky/xmpp/client/modules/message.tcl`, and their tests are in
 `tests/client/test_message*.tcl`.
 
 ## Decisions and direction
@@ -180,9 +180,9 @@ crate with its own `Cargo.toml` and `Cargo.lock` and no workspace tying them
 together, building into one shared target tree; none of them knows Tcl, not
 even in comments (`make check-native-neutral` enforces it, today's
 reorganisation included: a `tacky-*/` directory may not include `tcl.h` or
-`tk.h`, name a `Tcl_` or `Tk_` identifier, or point into `ext/` or `lib/`).
+`tk.h`, name a `Tcl_` or `Tk_` identifier, or point into `ext/` or `tacky/`).
 Each native part has one binding directory under `ext/` with its C glue and
-Tcl side by side; `lib/` is the Tcl packages; `embed/` is the C a host
+Tcl side by side; `tacky/` is the Tcl packages; `embed/` is the C a host
 links. The long-term rule: C is only glue between Tcl and Rust. The
 superproject that once held clients and libraries is gone; separable parts
 become their own repositories. Build outputs land only under `_build/` and
@@ -207,7 +207,7 @@ page's WebSocket in the browser build), TLS (rustls, pins, exporter bytes
 for channel binding and FAST), the bounded XML reader and writer, a
 monotonic clock (`tacky::core::stream now`), the keyring, the sans-io TLS object
 for HTTP. Everything from stream features on is Tcl under
-`lib/xmpp/session/` (its README is the contract between its files): SASL
+`tacky/xmpp/session/` (its README is the contract between its files): SASL
 and SASL2, SCRAM, FAST, OAuth, bind and Bind 2, stream management, CSI,
 liveness, reconnection, the console. The seam `tacky::xmpp::session` kept its
 commands and event dicts field for field, so `connection.tcl`'s conn and
@@ -220,7 +220,7 @@ come: the keyring's JSON boundary (`tacky::keyring::native::call METHOD JSON`)
 becomes a typed C ABI on its own branch, and tcllib's json leaves the
 archive.
 
-**The component host (2026-10-07).** `lib/xmpp/component` (`tacky::xmpp::component`)
+**The component host (2026-10-07).** `tacky/xmpp/component` (`tacky::xmpp::component`)
 is Tcl over the same `tacky::xmpp::session` a client signs in with (`-mode
 component`): the dial, the SHA-1 handshake, the namespace swap, reconnects
 and backoff are the session's; the package adds the handle, the default
@@ -239,7 +239,7 @@ its leftmost label); a component with no `-ping-to` is not probed.
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
 tacky-crypto, with a C ABI bound by `ext/omemo`. Everything else (device
-lists, bundles, trust, stanzas) is `lib/xmpp/client/modules/omemo.tcl`.
+lists, bundles, trust, stanzas) is `tacky/xmpp/client/modules/omemo.tcl`.
 libomemo-c and the old C OMEMO glue over it (native/tacky-omemo, a
 different, deleted crate that once held this name) are deleted; upgrading
 from them means a new OMEMO identity. picomemo is not a dependency: it is
@@ -278,25 +278,29 @@ and `methods.tcl`), `docs.py` (the handbook) and `bindings.py` (TS, Swift);
 `--check` modes are the guard. `docs/` is for people: short sections,
 lists, examples, no cross-links and no asides. Dense detail lives here.
 README stats: the total row splits code by language (Tcl, C/C++, Rust),
-leaves *everything else* out, and lists components lib/, then ext/, then
+leaves *everything else* out, and lists components tacky/, then ext/, then
 the rest (`display_order`, `TOTAL_LANGS` in stats.py).
 
 **One tree under `tacky::*` (2026-10-07).** The Tcl tree was renamed in one
 pass; internal identifiers (the `taco_*` snit types, the `::taco::`
 namespace, proc names, State keys) and package versions did not change. The
+tree itself, lib/ until then, is tacky/ since the evening of that day (the
+user's ruling: it holds the whole `tacky::` namespace), so the new names
+below are under tacky/; the zipfs image keeps the name lib/ inside the
+archive (embed/tclimage.tcl). The
 old names, each used until that date, and the new: lib/taco/session/
-(`tacky::session`) is lib/xmpp/session/ (`tacky::xmpp::session`, package and
+(`tacky::session`) is tacky/xmpp/session/ (`tacky::xmpp::session`, package and
 namespace); lib/taco/ (taco.tcl, redact.tcl, modules/; package `taco`) is
-lib/xmpp/client/ (client.tcl, redact.tcl, modules/; `tacky::xmpp::client`);
+tacky/xmpp/client/ (client.tcl, redact.tcl, modules/; `tacky::xmpp::client`);
 the package `xmpp` is `tacky::xmpp`; tests/taco/ and tests/taco_integration/
-are tests/client/ and tests/integration/. lib/xmpp/pkgIndex.tcl registers
+are tests/client/ and tests/integration/. tacky/xmpp/pkgIndex.tcl registers
 `tacky::xmpp` and its three subpackages, since pkgUnknown looks only one
-level below lib/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,
-handles httpN) is lib/https (`tacky::https`: https.tcl sourcing client.tcl,
+level below tacky/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,
+handles httpN) is tacky/https (`tacky::https`: https.tcl sourcing client.tcl,
 the engine; `::tacky::https::*`, handles httpsN; plus the one-call verbs
 get, post, put and cancel by id over one shared handle), its suite
 tests/client/test_https.tcl. The package `tackywire`
-(lib/wire/tackywire.tcl) is `tacky::wire` (lib/wire/wire.tcl); `tackymedia`
+(lib/wire/tackywire.tcl) is `tacky::wire` (tacky/wire/wire.tcl); `tackymedia`
 and `tackymedia::native`, `::host` and `::remote` are `tacky::media` and
 `tacky::media::native`, `::host` and `::remote` (the files keep their
 names); lib/storage/tackystorage.tcl and lib/keyring/tackykeyring.tcl are
@@ -434,7 +438,7 @@ missing required argument (`null` and `""` count as missing), and a value
 that is not of its type where the schema's type can be checked (int,
 double, bool, list, a list of ints or of objects, dict; for an optional
 argument `null` and `""` mean "not given" and skip the check). The required and typed
-arguments are generated into `lib/wire/methods.tcl`. Other unknown
+arguments are generated into `tacky/wire/methods.tcl`. Other unknown
 arguments pass through. `base64` arguments are
 decoded to bytes before dispatch; `bool` takes `true`/`false`, `1`/`0` and
 their string forms; otherwise the backend is untyped on the way in (`5` and
@@ -472,7 +476,7 @@ for the next `register connect` to that domain, so no proof of work is
 asked.
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
-`lib/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and
+`tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and
 the native levels have `-<source>-debug-level` constructor options. The XML
 console redacts credentials and includes stream headers and SASL. Its
 backlog (`xml_console_backlog`, 0 by default) is per account, in memory
@@ -511,7 +515,7 @@ two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`
 (say 6222 and 6280 for the second). `make coverage` counts each language
 from its own tests; `coverage-all` instruments the extensions and merges.
 
-**Hacking, in detail.** Give `lib/wire`'s reply table the reply's type
+**Hacking, in detail.** Give `tacky/wire`'s reply table the reply's type
 when it is not a string. A getter is a bare noun or `get_x`, a setter
 `set_x`, a predicate `is_x` or `has_x`. The handbook's prose: `docs/using.md`,
 `docs/building.md`, `docs/debugging.md`, `docs/hacking.md`;

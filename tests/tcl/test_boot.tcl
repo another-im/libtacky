@@ -4,7 +4,7 @@
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, keyring, omemo, rtc, rtcma);
 # taco needs the first three to load.
-lappend auto_path [file join $root lib] [file join $root lib stubs] \
+lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build ext *]]
 package require tacky::xmpp::client
 
@@ -79,10 +79,10 @@ $st destroy
 file delete -force $encdir
 
 # A component host loads tacky::xmpp::component with no client: in a fresh
-# interpreter with only lib/ and the extensions added to its own auto_path,
+# interpreter with only tacky/ and the extensions added to its own auto_path,
 # the package and the session load, and neither taco nor snit comes with them.
 set child [interp create]
-$child eval [list lappend auto_path [file join $root lib] \
+$child eval [list lappend auto_path [file join $root tacky] \
     {*}[glob -nocomplain -type d [file join $root _build ext *]]]
 set rc [catch {$child eval {package require tacky::xmpp::component}} e]
 check "tacky::xmpp::component loads alone ($e)" {$rc == 0 && $e eq "0.1"}

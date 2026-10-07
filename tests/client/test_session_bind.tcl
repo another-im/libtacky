@@ -1,4 +1,4 @@
-# lib/xmpp/session/bind.tcl: RFC 6120 bind and XEP-0386 Bind 2 (R10 of the
+# tacky/xmpp/session/bind.tcl: RFC 6120 bind and XEP-0386 Bind 2 (R10 of the
 # stream-core design, and the provisional features of R16 that Bind 2 sets).
 # Ported from the Rust session's cases, each naming its test: the bound JID
 # checked lowercase against the account, a <conflict/> as an auth error that

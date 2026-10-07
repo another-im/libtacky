@@ -135,7 +135,7 @@ c2s_ports = { ${PORT_HOST} }
 -- beside this one on the same host network (both would take 5269).
 s2s_ports = { }
 
--- XEP-0114 external components (lib/xmpp/component's integration suite), on the
+-- XEP-0114 external components (tacky/xmpp/component's integration suite), on the
 -- loopback only, like HTTP below; the one component is declared at the end.
 component_ports = { ${COMPONENT_PORT_HOST} }
 component_interfaces = { "127.0.0.1" }
@@ -181,7 +181,7 @@ Component "conference.${DOMAIN}" "muc"
     muc_room_default_public = true
 
 -- An external component (no module name: mod_component), for
--- lib/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
+-- tacky/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
 Component "${COMPONENT_DOMAIN}"
     component_secret = "${XMPP_COMPONENT_SECRET}"
 EOF

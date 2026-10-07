@@ -1,4 +1,4 @@
-# lib/xmpp/session/fast.tcl: XEP-0484 FAST, the HT-SHA-256-* mechanisms and
+# tacky/xmpp/session/fast.tcl: XEP-0484 FAST, the HT-SHA-256-* mechanisms and
 # which token is presented or asked for (R6 of the stream-core design), and
 # the lifecycle of the stored and issued tokens (R7). Ported from the Rust
 # session's cases, each naming its test: the transcript ones (sasl2_stream.rs,

@@ -4,7 +4,7 @@
 registers one disco identity, one two-stage ad-hoc command ("greet": a form
 asking a name, then a note greeting it), and echoes every message it
 receives back to its sender with the roles swapped (to <-> from). It is
-here to be read; lib/xmpp/component/README.md is the contract for every
+here to be read; tacky/xmpp/component/README.md is the contract for every
 call it makes. No test runs it; check it loads instead (below).
 
 ## Running it against a rig
@@ -31,7 +31,7 @@ Once it is up, any XMPP account on the rig's domain can:
 
 - send `component.example.local` a disco#info to see `automation`/`bot`;
 - run its "greet" command (`tacky adhoc execute -jid component.example.local
-  -node greet ...`, lib/xmpp/client's ad-hoc client, or any ad-hoc-capable client)
+  -node greet ...`, tacky/xmpp/client's ad-hoc client, or any ad-hoc-capable client)
   and get "Hello, NAME!" back;
 - send it a message and get the same body back, from the component.
 

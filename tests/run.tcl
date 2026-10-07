@@ -151,7 +151,7 @@ set env(TACO_VERBOSE) $verbose
 set env(TACO_SKIPS) $skips
 set env(TACO_SERVER) $server
 # TACO_COVER=DIR in the environment: every suite's child records which of
-# lib/'s procedures it called into DIR/<suite>.tsv (tests/cov.tcl; deps.mk
+# tacky/'s procedures it called into DIR/<suite>.tsv (tests/cov.tcl; deps.mk
 # `coverage-tcl` reads them).
 set env(TACO_COVER_SCRIPT) [expr {[info exists env(TACO_COVER)] && $env(TACO_COVER) ne ""
     ? [file join $here cov.tcl] : ""}]
@@ -183,7 +183,7 @@ set buildTree [file join $root _build ext]
 foreach d [extPackageDirs $buildTree] {
     if {[string range $d [string length $buildTree]+1 end] ni $extNames} { lappend extDirs $d }
 }
-set env(TACO_AUTOPATH) [join [list [file join $root lib] \
+set env(TACO_AUTOPATH) [join [list [file join $root tacky] \
                                   {*}$extDirs \
                                   [file join $here client] \
                                   [file join $here driver] \

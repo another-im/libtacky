@@ -1,4 +1,4 @@
-# A session (tacky::xmpp::session, lib/xmpp/session over the tackycore
+# A session (tacky::xmpp::session, tacky/xmpp/session over the tackycore
 # extension's tacky::core::stream) under tclsh9.0,
 # against the in-process transcript peer in tests/client/fakepeer.tcl. Real
 # SCRAM, real sockets on loopback, no network and nothing external. What the
@@ -6,7 +6,7 @@
 # commands conn calls now. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_session.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
-lappend auto_path [file join $root lib] [file join $root tests client] \
+lappend auto_path [file join $root tacky] [file join $root tests client] \
                   {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require tacky::xmpp::client
 package require tacky::xmpp

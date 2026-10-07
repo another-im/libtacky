@@ -22,18 +22,18 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| `lib/https` | Tcl | HTTP/1.1 over libtacky's TLS channel | 820 | 1,205 | -- |
-| `lib/media` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 990 | 1,769 | -- |
-| `lib/storage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 864 | 1,005 | -- |
-| `lib/wire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 707 | 756 | -- |
-| `lib/xmpp`, `tests/driver` | Tcl | JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example | 780 | 327 | -- |
-| `lib/xmpp/client` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,110 | 66,680 | Tcl 99.8 % procs |
-| `lib/xmpp/component` | Tcl | the XEP-0114 component host: a handle over one `tacky::xmpp::session`, the iq router and addressing rule, and the XEP-0030 and XEP-0050 responders, with no client loaded | 1,353 | 1,479 | -- |
-| `lib/xmpp/session` | Tcl 9 | the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console | 3,482 | 4,341 | -- |
+| `tacky/https` | Tcl | HTTP/1.1 over libtacky's TLS channel | 820 | 1,205 | -- |
+| `tacky/media` | Tcl | the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 990 | 1,769 | -- |
+| `tacky/storage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 864 | 1,005 | -- |
+| `tacky/wire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 707 | 756 | -- |
+| `tacky/xmpp`, `tests/driver` | Tcl | JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example | 832 | 327 | -- |
+| `tacky/xmpp/client` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,110 | 66,741 | Tcl 99.8 % procs |
+| `tacky/xmpp/component` | Tcl | the XEP-0114 component host: a handle over one `tacky::xmpp::session`, the iq router and addressing rule, and the XEP-0030 and XEP-0050 responders, with no client loaded | 1,587 | 1,852 | -- |
+| `tacky/xmpp/session` | Tcl 9 | the XMPP session over the stream core: SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console | 3,482 | 4,341 | -- |
 | `ext/core`, `ext/keyring`, `ext/omemo` | C, Tcl | the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring and tacky-omemo, and the header and fault shim they share | 2,868 | 2,041 | Tcl 100.0 % procs · C 99.8 % lines |
 | `ext/crypto`, `tacky-crypto` | C, Rust | the crypto the store and the `tacky::crypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding (the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2); the SQLCipher provider (`sqlcipher/sqlcipher_tacky.c`) counts here too, by path | 1,244 | 1,353 | -- |
 | `ext/media` | C, Tcl | the native media backends' Tcl 9 binding: `tacky::media::rtc` over tacky-media's C ABI (`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer of a frame stream `tacky::media::view` | 1,446 | 586 | -- |
-| `embed/` | C, Tcl | `tacky.h`: the three functions a host links against, the daemon `tackyd.c` that hosts them on stdin/stdout, the image builder `tclimage.tcl`, and the browser host's event notifier (`tclemnotify.c`, compiled into the wasm binary) | 546 | 817 | C 100.0 % lines |
+| `embed/` | C, Tcl | `tacky.h`: the three functions a host links against, the daemon `tackyd.c` that hosts them on stdin/stdout, the image builder `tclimage.tcl`, and the browser host's event notifier (`tclemnotify.c`, compiled into the wasm binary) | 554 | 817 | C 100.0 % lines |
 | `tacky-core` | Rust | the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI | 7,944 | 4,355 | -- |
 | `tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 595 | 576 | -- |
 | `tacky-media/include`, `src` | C | libtackymedia: the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma and rtc-mv; its tests hold both implementations to the header | 2,481 | 2,834 | -- |
@@ -41,10 +41,10 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | `tacky-media/rtc-mv` | C | the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams | 3,253 | 3,758 | -- |
 | `tacky-media/webrtc` | C++, C | libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer | 3,907 | 271 | -- |
 | `tacky-omemo` | Rust | the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI | 1,285 | 1,579 | -- |
-| everything else | Tcl, Python, sh, make, CMake | examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 7,408 | 1,605 | -- |
-| **total** (without *everything else*) | Tcl 46,308 · C/C++ 16,887 · Rust 9,936 | | **73,930** | **98,386** | Tcl 99.7 % procs · Rust 99.4 % lines · C 99.8 % lines |
+| everything else | Tcl, Python, sh, make, CMake | examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 7,408 | 1,615 | -- |
+| **total** (without *everything else*) | Tcl 46,602 · C/C++ 16,887 · Rust 9,936 | | **74,224** | **98,820** | Tcl 99.7 % procs · Rust 99.4 % lines · C 99.8 % lines |
 
-*code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`.
+*code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`.
 <!-- /stats:architecture -->
 
 The handbook of the API a host speaks (how to run the backend, every
@@ -62,7 +62,7 @@ Status, per specification:
 - 🔵 **MOSTLY**: implemented and its tests pass, but not verified by hand against real servers and clients.
 - 🟢 **DONE**: verified and stabilised. Only a maintainer sets this, by hand.
 
-The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02 and, with the coverage push, on 2026-10-05. OMEMO 2 (`urn:xmpp:omemo:2`) is not spoken in this release: the ratchet (`tacky-omemo`) has the OMEMO 0.3 profile alone and `lib/xmpp/client/modules/omemo.tcl` keeps OMEMO 2's place in its records only, so OMEMO is 0.3 alone, both ways, and the rows below say so.
+The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02 and, with the coverage push, on 2026-10-05. OMEMO 2 (`urn:xmpp:omemo:2`) is not spoken in this release: the ratchet (`tacky-omemo`) has the OMEMO 0.3 profile alone and `tacky/xmpp/client/modules/omemo.tcl` keeps OMEMO 2's place in its records only, so OMEMO is 0.3 alone, both ways, and the rows below say so.
 
 | Spec | Description | Status |
 |---|---|---|
@@ -192,7 +192,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0450 | **Automatic Trust Management.** With XEP-0434 Trust Messages: OMEMO trust synced between our own devices, the chain of trust a linked device inherits. `omemo set_auto_trust`, `auto_trust` and `<TrustSynced>` (the module `autotrust` until 2026-10-07): reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"). | 🔴 TODO |
 | XEP-0452 | **MUC Mention Notifications.** Mentions pushed to members not joined; `message <Mentioned>`: reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented") (see XEP-0513). | 🔴 TODO |
 | XEP-0453 | **DOAP usage in XMPP.** A machine-readable description of a project and the XEPs it supports, which xmpp.org's software list reads. Dino publishes one. libtacky's is schema/tacky.doap, generated from this table (`python3 tools/doap.py > schema/tacky.doap`, `make doap`; `--check` says whether it is current). Missing: listing it on xmpp.org. | 🟡 WIP |
-| XEP-0454 | **OMEMO Media Sharing.** `aesgcm://` encrypted upload and download (12- and 16-byte IVs), the GCM tag checked when a download lands, files kept encrypted at rest unless `keep_attachments_decrypted` is set. The only encrypted-file path in this release. No log keeps an `aesgcm://` URL's key, at any level: one redaction (`tacky::redact`, lib/xmpp/client/redact.tcl) blanks the fragment, of the URL in any case of its scheme, JSON-escaped (`aesgcm:\/\/`) or percent-encoded (`aesgcm%3A%2F%2F`, `%23`), in every record before any sink sees it (the `-debug-file` / `log set_file` file, stderr, `log read`, an embedder's `-logproc`), in the verbose stanza in/out dumps, in the debug tap's stanzas and in error traces; every stanza dump blanks a XEP-0448 source's `<key/>` and `<iv/>`; a dump of a decrypted OMEMO message shows its tags and routing only, never its body or content. Error traces, the backend's and the Tcl front end's own (tests/driver), blank a message's `-body` and `-desc`, the passwords and tokens and the URL's key wherever they are quoted, the error's own message included (values under four characters only where named). Tested end to end at verbose level over the real connection: an OMEMO file and text received, sent and downloaded, beside a file sent in the clear and a host's log line naming a URL (test_omemo_client.tcl). Not covered: a received message's decrypted text quoted inside an error message that names it under no argument (the trace redaction knows a text only by the argument or key that carries it). A fragment must be a 12- or 16-byte IV and a 32-byte key in hex. Debug logs and the XML console also blank a form field whose var names a password, passphrase or secret (e.g. `muc#roomconfig_roomsecret`), whatever its declared type; boolean fields are kept. | 🟡 WIP |
+| XEP-0454 | **OMEMO Media Sharing.** `aesgcm://` encrypted upload and download (12- and 16-byte IVs), the GCM tag checked when a download lands, files kept encrypted at rest unless `keep_attachments_decrypted` is set. The only encrypted-file path in this release. No log keeps an `aesgcm://` URL's key, at any level: one redaction (`tacky::redact`, tacky/xmpp/client/redact.tcl) blanks the fragment, of the URL in any case of its scheme, JSON-escaped (`aesgcm:\/\/`) or percent-encoded (`aesgcm%3A%2F%2F`, `%23`), in every record before any sink sees it (the `-debug-file` / `log set_file` file, stderr, `log read`, an embedder's `-logproc`), in the verbose stanza in/out dumps, in the debug tap's stanzas and in error traces; every stanza dump blanks a XEP-0448 source's `<key/>` and `<iv/>`; a dump of a decrypted OMEMO message shows its tags and routing only, never its body or content. Error traces, the backend's and the Tcl front end's own (tests/driver), blank a message's `-body` and `-desc`, the passwords and tokens and the URL's key wherever they are quoted, the error's own message included (values under four characters only where named). Tested end to end at verbose level over the real connection: an OMEMO file and text received, sent and downloaded, beside a file sent in the clear and a host's log line naming a URL (test_omemo_client.tcl). Not covered: a received message's decrypted text quoted inside an error message that names it under no argument (the trace redaction knows a text only by the argument or key that carries it). A fragment must be a 12- or 16-byte IV and a 32-byte key in hex. Debug logs and the XML console also blank a form field whose var names a password, passphrase or secret (e.g. `muc#roomconfig_roomsecret`), whatever its declared type; boolean fields are kept. | 🟡 WIP |
 | XEP-0455 | **Service Outage Status.** The server's `urn:xmpp:sos:0` disco#info form: its `external-status-addresses` are kept in the account's store on every session (replaced when they change, dropped when the form goes) for the time it cannot be reached. A connect that fails with a transport error (never an auth refusal) fetches the status document once per failure burst and at most once every 5 minutes, over the library's HTTPS as the account, https addresses only, each in turn; the JSON is read tolerantly (planned, beginning, expected_end, the message in the user's `language`, else `default`, `en` or any; an empty object is the outage over) and announced as `account <ServiceOutage>`, the last one and the addresses answered by `account outage_status` (serverinfo.tcl). Missing: a status fetch while connected (the in-band signalling the XEP dropped in 0.3.0 is not wanted). | 🔵 MOSTLY |
 | XEP-0461 | **Message Replies.** Replies with quoted fallback (in OMEMO chats too), code-point stripping, author-checked targets. | 🔵 MOSTLY |
 | XEP-0463 | **MUC Affiliations Versioning.** A room's member list fetched again only when it changed. Dino has it. Wanted: it saves refetching the member lists of big rooms (OMEMO rooms, and MUC/Sub rooms followed without joining). | 🔴 TODO |
@@ -260,7 +260,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-73,930 lines of code and 98,386 lines of tests (the table under Architecture), 5,170 of them the integration suites run against a real server; 5,960 test cases defined (below). Coverage: Tcl 99.7 % procs · Rust 99.4 % lines · C 99.8 % lines (the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`).
+74,224 lines of code and 98,820 lines of tests (the table under Architecture), 5,170 of them the integration suites run against a real server; 5,992 test cases defined (below). Coverage: Tcl 99.7 % procs · Rust 99.4 % lines · C 99.8 % lines (the `make coverage-all` run on 2026-10-07 at commit `fc66bd3a`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -271,7 +271,7 @@ defines, per suite family:
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/tcl) | 160 | 4602 |
+| Tacky unit suites (tests/client, tests/tcl) | 160 | 4634 |
 | Tacky integration suites (tests/integration, need a server) | 22 | 148 |
 | Rust: tacky-core | 38 | 257 |
 | Rust: tacky-keyring | 4 | 32 |
@@ -280,7 +280,7 @@ defines, per suite family:
 | Tcl extensions (ext/*) | 15 | 746 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 41 | 41 |
 | C++: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **302** | **5960** |
+| **total** | **302** | **5992** |
 <!-- /stats:tests -->
 
 ## How to use it
