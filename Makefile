@@ -274,9 +274,9 @@ EXTRA_LIBS := $(TACKY_STATIC_LIBS)
 # here only moves a missing one to a clearer failure.
 $(LIBOUT): $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS)
 
-# The hosts' builds look for <TACKY_ROOT>/dist/libtacky.a; tcl.mk writes it at
-# the project root. A file rule, so the copy -- and the mtime the clients' builds
-# relink on -- moves only when the archive did.
+# The hosts' builds look for <TACKY_ROOT>/dist/libtacky.a; tcl.mk writes it
+# under its BUILDDIR. A file rule, so the copy -- and the mtime the clients'
+# builds relink on -- moves only when the archive did.
 .PHONY: dist
 dist: dist/lib$(LIB_NAME).a
 
@@ -469,7 +469,7 @@ endif
 # inside one would need a socket mount and hand back root-owned output.
 ANDROID_API    ?= 30
 ANDROID_NDK    ?= /opt/android-ndk-r29
-ANDROID_BUILD  ?= build/android
+ANDROID_BUILD  ?= _build/android/tacky
 # Where android-lib leaves the archive (platforms/android.mk passes its own).
 ANDROID_LIB_OUT ?= dist
 ANDROID_DOCKER ?= 0
@@ -591,7 +591,7 @@ android-lib:
 	    android-lib
 	@mkdir -p dist
 	@mkdir -p $(ANDROID_LIB_OUT)
-	cp -f $(A_BASEDIR)/libtacky.a $(ANDROID_LIB_OUT)/libtacky-android.a
+	cp -f $(A_BASEDIR)/_build-android/libtacky.a $(ANDROID_LIB_OUT)/libtacky-android.a
 	@echo "$(ANDROID_LIB_OUT)/libtacky-android.a ready"
 
 # ---------------------------------------------------------------------------
@@ -616,7 +616,7 @@ android-lib:
 # iOS recipe says what to check on the Mac.
 IOS_SDK   ?= iphoneos
 IOS_MIN   ?= 18.1
-IOS_BUILD ?= build/ios-$(IOS_SDK)
+IOS_BUILD ?= _build/ios/$(IOS_SDK)/tacky
 # Where the slice archive goes (platforms/ios.mk passes its own).
 IOS_LIB_OUT ?= dist
 
@@ -724,7 +724,7 @@ ios-lib:
 	    EXTRA_LIBS="$(IOS_STATIC_LIBS)" \
 	    ios-lib
 	@mkdir -p $(IOS_LIB_OUT)
-	cp -f $(I_BASEDIR)/libtacky.a $(IOS_LIB_OUT)/libtacky-$(IOS_SDK).a
+	cp -f $(I_BASEDIR)/_build-ios-$(IOS_SDK)/libtacky.a $(IOS_LIB_OUT)/libtacky-$(IOS_SDK).a
 	@echo "$(IOS_LIB_OUT)/libtacky-$(IOS_SDK).a ready"
 
 # ---------------------------------------------------------------------------
@@ -776,7 +776,7 @@ ios-lib:
 # builds out of tree so the two never share an object). Empty WIN_DEPS_DIR
 # leaves tcl.mk its default under the object tree.
 WIN_TRIPLE     ?= x86_64-w64-mingw32
-WIN_BUILD      ?= build/windows
+WIN_BUILD      ?= _build/windows/tacky
 WIN_TCLSH      ?= $(shell command -v tclsh9.0 || command -v tclsh || echo /usr/local/bin/tclsh9.0)
 WIN_DEPS_DIR   ?=
 
@@ -891,7 +891,7 @@ win-lib:
 	    EXTRA_LIBS="$(WINDOWS_STATIC_LIBS)" \
 	    win-lib
 	@mkdir -p dist
-	cp -f $(W_BASEDIR)/libtacky.a dist/libtacky-win.a
+	cp -f $(W_BASEDIR)/_build-win/libtacky.a dist/libtacky-win.a
 	@echo "dist/libtacky-win.a ready"
 
 # The release archives (release.mk: make release).

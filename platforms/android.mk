@@ -166,11 +166,11 @@ $(LIBRESSL_TAR):
 	echo "$(LIBRESSL_SHA256)  $@.part" | sha256sum -c --quiet -
 	mv $@.part $@
 
-$(A_SSL) $(A_CRYPTO) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches/libressl-*.patch) | check-ndk
+$(A_SSL) $(A_CRYPTO) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch) | check-ndk
 	rm -rf $(LIBRESSL_SRC)
 	mkdir -p $(A_OUT)
 	tar xzf $(LIBRESSL_TAR) -C $(A_OUT)
-	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libressl-*.patch)); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done
+	for p in $(sort $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch)); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done
 	$(CMAKE) -S $(LIBRESSL_SRC) -B $(A_OUT)/libressl-build -G Ninja $(A_CMAKE) \
 	    -DCMAKE_INSTALL_PREFIX=$(A_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
 	    -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \

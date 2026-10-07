@@ -22,7 +22,7 @@
 #   SOURCES         directories bundled into the image at their relative paths
 #   APP_EXCLUDE     names left out of the image, at any depth
 #   TCLLIB_INCLUDE  tcllib modules bundled (all of tcllib when empty)
-#   LIB_NAME        lib$(LIB_NAME).a at $(BASEDIR)
+#   LIB_NAME        lib$(LIB_NAME).a under $(BUILDDIR)
 #   LIB_SHIM_SRC    the shim the archive carries
 #   EXTRA_LIBS      archives merged into `lib`
 #   EMBED_CFLAGS    compiler flags for the shim
@@ -412,11 +412,13 @@ SCRIPT_FILES := $(shell cd $(TCLMK_DIR) && find $(SOURCES) -type f -not -path '*
 
 # ==== The archive ====
 # lib$(LIB_NAME).a = the shim + the image in .rodata + every static archive,
-# merged into one file so GNU ld re-scans it without --start-group.
+# merged into one file so GNU ld re-scans it without --start-group. Under
+# BUILDDIR, not BASEDIR: a build tree is everything this file writes, and
+# the Makefile's `dist` copies the archive out of it for a host to link.
 SCRIPTS_ZIP := $(BUILDDIR)/scripts.zip
 SCRIPTS_OBJ := $(BUILDDIR)/scripts.o
 SHIM_OBJ    := $(BUILDDIR)/shim.o
-LIBOUT      := $(BASEDIR)/lib$(LIB_NAME).a
+LIBOUT      := $(BUILDDIR)/lib$(LIB_NAME).a
 
 $(SCRIPTS_ZIP): $(TCL_STAMPS) $(TCLIMAGE) $(SCRIPT_FILES)
 	mkdir -p $(@D)

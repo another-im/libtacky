@@ -216,11 +216,11 @@ $(LIBRESSL_TAR):
 
 libressl-win: $(W_SSL)
 
-$(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches/libressl-*.patch) | check-mingw
+$(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch) | check-mingw
 	rm -rf $(LIBRESSL_SRC)
 	mkdir -p $(W_OUT)
 	tar xzf $(LIBRESSL_TAR) -C $(W_OUT)
-	for p in $(sort $(wildcard $(TACKY_DIR)/patches/libressl-*.patch)); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done
+	for p in $(sort $(wildcard $(TACKY_DIR)/tacky-media/patches/libressl-*.patch)); do patch -p1 -s -d $(LIBRESSL_SRC) < $$p || exit 1; done
 	$(CMAKE) -S $(LIBRESSL_SRC) -B $(W_OUT)/libressl-build -G Ninja $(W_CMAKE) \
 	    -DCMAKE_INSTALL_PREFIX=$(W_PREFIX) -DCMAKE_INSTALL_LIBDIR=lib \
 	    -DBUILD_SHARED_LIBS=OFF \

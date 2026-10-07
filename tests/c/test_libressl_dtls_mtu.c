@@ -1,5 +1,5 @@
 /*
- * patches/libressl-dtls-no-query-mtu.patch, against the LibreSSL the tree
+ * tacky-media/patches/libressl-dtls-no-query-mtu.patch, against the LibreSSL the tree
  * links: a DTLS client set up as libdatachannel sets one up -- its own BIO,
  * which answers BIO_CTRL_DGRAM_QUERY_MTU and BIO_CTRL_DGRAM_GET_FALLBACK_MTU
  * with 0, SSL_OP_NO_QUERY_MTU and an MTU of its own -- whose ClientHello

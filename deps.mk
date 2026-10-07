@@ -106,10 +106,10 @@ MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 # build run over this same checkout without meeting a host-native build in it:
 # CMake refuses a cache whose source directory differs from the one it was
 # created in, and objects of two glibcs must not mix. docker/in-image-linux.sh
-# points all of them into build-linux/. What stays shared, because neither
-# tcl.mk nor the Makefile can place it elsewhere, is
-# {libtacky.a,dist/,_build/ext/}; a container run therefore replaces those, and
-# the next host build remakes them.
+# points all of them into build-linux/, BUILDDIR and with it the archive
+# included. What stays shared, because neither tcl.mk nor the Makefile can
+# place it elsewhere, is {dist/,_build/ext/}; a container run therefore
+# replaces those, and the next host build remakes them.
 CARGO         ?= cargo
 CMAKE         ?= cmake
 NINJA         ?= ninja
@@ -199,10 +199,10 @@ floor-clean:
 	@# extension left behind stays on the suites' auto_path otherwise
 	@# (tests/run.tcl globs _build/ext/*). Nothing there is source.
 	rm -rf $(wildcard $(EXT_DIR)/*/)
-	rm -rf $(TACKY_DIR)/dist $(TACKY_DIR)/libtacky.a $(TACKY_DIR)/libtacky.a.debug \
-	       $(TACKY_DIR)/tacky $(TACKY_DIR)/tacky.debug $(TACKY_DIR)/tackyd-json $(TACKY_DIR)/tackyd-json.debug
-	rm -rf $(TACKY_DIR)/_build/scripts.o $(TACKY_DIR)/_build/scripts.zip $(TACKY_DIR)/_build/shim.o \
-	       $(TACKY_DIR)/_build/ext-static $(TACKY_DIR)/_build/tackyd.o
+	@# The archive and its objects are tcl.mk's, under its BUILDDIR (the
+	@# Makefile's; _build when this file is read alone).
+	rm -rf $(TACKY_DIR)/dist $(addprefix $(or $(BUILDDIR),$(TACKY_DIR)/_build)/,libtacky.a \
+	       scripts.o scripts.zip shim.o ext-static tackyd.o)
 	rm -rf $(LIBRESSL_SRC) $(LIBRESSL_BUILD)/build $(LIBRESSL_PREFIX)
 	rm -rf $(SQLCIPHER_SRC) $(SQLITE3_TCL9_OBJ)
 	rm -f .tacky-load.tcl .rtc-load.tcl $(TACKY_DIR)/tests/.run-one.tcl
@@ -1071,9 +1071,11 @@ libressl-toolchain-check: $(LIBRESSL_LIB)
 $(LIBRESSL_TAR):
 	$(call fetch,https://ftp.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz,$(LIBRESSL_SHA256))
 
-# The patches under patches/libressl-*.patch fix what LibreSSL gets wrong for
-# us (each says what); a new one rebuilds the library.
-LIBRESSL_PATCHES := $(sort $(wildcard $(TACKY_DIR)/patches/libressl-*.patch))
+# The patches under tacky-media/patches/libressl-*.patch fix what LibreSSL
+# gets wrong for us (each says what); a new one rebuilds the library. The
+# same copy tacky-media's own Makefile applies: one patch set, since both
+# builds compile the same LibreSSL source.
+LIBRESSL_PATCHES := $(sort $(wildcard $(TACKY_MEDIA_DIR)/patches/libressl-*.patch))
 $(LIBRESSL_LIB): $(LIBRESSL_TAR) $(LIBRESSL_PATCHES)
 	rm -rf $(LIBRESSL_SRC)
 	tar xzf $(LIBRESSL_TAR) -C $(LIBRESSL_BUILD)
@@ -1124,7 +1126,7 @@ test-media-webrtc:
 	 $(MAKE) -f $(firstword $(MAKEFILE_LIST)) tacky-media-checkout libressl; \
 	 $(TACKY_MEDIA_MAKE) test-webrtc
 
-## test-libressl: what patches/libressl-*.patch fix, against the LibreSSL the
+## test-libressl: what tacky-media/patches/libressl-*.patch fix, against the LibreSSL the
 ##   tree links (tests/c/test_libressl_dtls_mtu.c: a DTLS handshake nobody
 ##   answers, with a BIO like libdatachannel's, outlives its third retransmission;
 ##   unpatched, LibreSSL _exit(1)s the process there). About 7 s of timers.

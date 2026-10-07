@@ -1,22 +1,14 @@
-# Build outputs. tcl.mk writes the interpreter build under _build/ and the
-# archives at the root; deps.mk drops the shared extensions into
-# _build/ext/<name>/ (ext/README.md says what lands there).
+# Build outputs: everything a build writes lands under _build*/ or dist/.
 #
 # The glob covers the per-target trees tcl.mk isolates by BUILDDIR: _build-win,
 # _build-android, and _build-container for the containerised Tauri AppImage,
 # which needs a Tcl toolchain of the image's own glibc rather than the host's.
 _build*/
 dist/
-libtacky.a
-*.debug
-tacky
-/tackyd-json
 # tests/run.tcl's per-process child script, named by pid so two runners in
 # one checkout do not share it.
 tests/.run-one.tcl
 tests/.run-one-*.tcl
-# Build products (an Android build once got committed with them; see 2026-09-25)
-/build/
 # tests/run.tcl -j: per-suite tcltest tmpdirs, removed after a run
 tests/taco/.tmp/
 
