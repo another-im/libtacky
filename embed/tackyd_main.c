@@ -46,6 +46,11 @@ AppInit(Tcl_Interp *interp)
         return TCL_ERROR;
     }
     Tcl_SetVar2(interp, "tcl_library", NULL, "//zipfs:/libtacky/tcl_library", TCL_GLOBAL_ONLY);
+    /* And the environment, which an interpreter created later reads instead
+     * (snit compiles its types in one): without it a child looks in the
+     * default places, which hold an installed Tcl on a build machine and
+     * nothing where a program is shipped. */
+    Tcl_SetVar2(interp, "env", "TCL_LIBRARY", "//zipfs:/libtacky/tcl_library", TCL_GLOBAL_ONLY);
     if (Tcl_Init(interp) != TCL_OK) return TCL_ERROR;
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return TCL_ERROR;
     TACKY_EXTENSIONS(INIT)

@@ -77,6 +77,16 @@ lassign [run $bin $dir/s.tcl -data x y] status out
 check "runs with its arguments" {$status == 0 && [lindex $out 0] eq {-data x y}}
 check "the packages and extensions are the image's" {[lrange $out 1 2] eq {0.1 {{"a":1}}}}
 check "the Tcl library is the image's, auto_path nothing outside it" {[lrange $out 3 4] eq {1 0}}
+# A child interpreter (snit compiles its types in one) gets the image's Tcl
+# library too, not an installed Tcl's: the build image has one, a shipped
+# program's machine need not.
+write $dir/child.tcl {
+    interp create c
+    puts [list [c eval {info library}] [info library]]
+}
+lassign [run $bin $dir/child.tcl] status out
+check "a child interpreter finds the image's Tcl library" {$status == 0
+    && [lindex $out 0] eq "//zipfs:/libtacky/tcl_library" && [lindex $out 0] eq [lindex $out 1]}
 write $dir/e.tcl {exit 7}
 check "the exit status is the script's" {[lindex [run $bin $dir/e.tcl] 0] == 7}
 
