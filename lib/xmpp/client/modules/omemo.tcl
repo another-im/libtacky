@@ -1,6 +1,6 @@
 # taco_omemo - OMEMO (XEP-0384) for one account.
 #
-# The ratchet is tacky-omemo, reached through `tackyomemo` 0.2
+# The ratchet is tacky-omemo, reached through `tacky::omemo` 0.2
 # (ext/tackyomemo): X3DH, the Double Ratchet, XEdDSA and the payload cipher
 # of OMEMO 0.3, one command per function and nothing of XMPP. Everything
 # else is here: device lists and bundles, which device is trusted and which
@@ -94,7 +94,7 @@
 # its plaintext goes on:
 #   ratchet                   the ratchet store's bytes: our identity, the
 #                             signed pre-key and the one before it, the
-#                             one-time pre-keys (tacky::ratchet store to_bytes)
+#                             one-time pre-keys (tacky::omemo::ratchet store to_bytes)
 #   own                       {device N rotated SECS}: our device id, and when
 #                             the signed pre-key was last rotated
 #   session/<p>/<jid>/<dev>   one session's bytes, per profile (`legacy`;
@@ -141,7 +141,7 @@
 
 # A build without the ratchet still loads this module: its methods sit on the
 # message path whether or not anything is encrypted (extension_present).
-catch {package require tackyomemo 0.2}
+catch {package require tacky::omemo 0.2}
 package require tacky::crypto
 
 # The crypto lib/ uses beside OMEMO, under the names it has always called:
@@ -271,7 +271,7 @@ namespace eval ::taco::omemo {
     # read, forgets those it does not name.
     variable PROVISIONAL_MAX 8
 
-    # Whether there is a real ratchet behind `tackyomemo`.
+    # Whether there is a real ratchet behind `tacky::omemo`.
     #
     # Two things turn on the answer and they have to agree: whether the
     # client advertises the OMEMO feature, and whether it tries to encrypt.
@@ -281,7 +281,7 @@ namespace eval ::taco::omemo {
     # A proc rather than the expression inlined, so a test can build a client
     # that believes it has no extension without uninstalling one.
     proc extension_present {} {
-        return [expr {[package provide tackyomemo] ni {"" 0.0}}]
+        return [expr {[package provide tacky::omemo] ni {"" 0.0}}]
     }
 
     # A device id for a fresh identity: 31 bits, never 0 (XEP-0384's are 1 to
@@ -827,7 +827,7 @@ snit::type taco_omemo {
     variable store ""
     variable accountId ""
     variable accountJid ""
-    # The ratchet store (tacky::ratchet store: our identity and pre-keys) and
+    # The ratchet store (tacky::omemo::ratchet store: our identity and pre-keys) and
     # our device id. "" and 0 until the identity has been loaded or made,
     # which happens at construction for an existing account and, for a new
     # one, after <Ready> once our device lists have answered
@@ -1020,7 +1020,7 @@ snit::type taco_omemo {
         # extension refuses when it is reached, which for a plaintext
         # conversation is never.
         if {![::taco::omemo::extension_present]} {
-            jlog warn "OMEMO is unavailable: no tackyomemo in this build"
+            jlog warn "OMEMO is unavailable: no tacky::omemo in this build"
             set HaveExtension 0
             return
         }
@@ -1058,9 +1058,9 @@ snit::type taco_omemo {
 
     # Let go of the ratchet store and the sessions read from it.
     method CloseKeys {} {
-        dict for {key sess} $Sessions { catch {tacky::ratchet session free $sess} }
+        dict for {key sess} $Sessions { catch {tacky::omemo::ratchet session free $sess} }
         set Sessions {}
-        if {$Keys ne ""} { catch {tacky::ratchet store free $Keys} }
+        if {$Keys ne ""} { catch {tacky::omemo::ratchet store free $Keys} }
         set Keys ""
         set Device 0
     }
@@ -1093,7 +1093,7 @@ snit::type taco_omemo {
             switch -- $kind {
                 ratchet {
                     lappend ops [::tacky::storage::op_module_put $accountId \
-                        $::taco::omemo::MODULE ratchet [tacky::ratchet store to_bytes $Keys]]
+                        $::taco::omemo::MODULE ratchet [tacky::omemo::ratchet store to_bytes $Keys]]
                 }
                 own {
                     lappend ops [::tacky::storage::op_module_put_text $accountId \
@@ -1103,7 +1103,7 @@ snit::type taco_omemo {
                     set key session/legacy/$jid/$dev
                     if {[dict exists $Sessions [list $jid $dev]]} {
                         lappend ops [::tacky::storage::op_module_put $accountId $::taco::omemo::MODULE \
-                            $key [tacky::ratchet session to_bytes [dict get $Sessions [list $jid $dev]]]]
+                            $key [tacky::omemo::ratchet session to_bytes [dict get $Sessions [list $jid $dev]]]]
                     } else {
                         lappend ops [::tacky::storage::op_module_delete $accountId $::taco::omemo::MODULE $key]
                     }
@@ -1133,7 +1133,7 @@ snit::type taco_omemo {
         set bytes [$store module_get $accountId $::taco::omemo::MODULE ratchet]
         if {$bytes eq ""} { return 0 }
         set own [$store module_get_text $accountId $::taco::omemo::MODULE own]
-        set Keys [tacky::ratchet store from_bytes $bytes]
+        set Keys [tacky::omemo::ratchet store from_bytes $bytes]
         set Device [dict get $own device]
         set Rotated [dict get $own rotated]
         $self LoadDevices
@@ -1178,7 +1178,7 @@ snit::type taco_omemo {
             lappend ops [::tacky::storage::op_module_delete $accountId $::taco::omemo::MODULE $key]
         }
         if {[llength $ops]} { $store commit $ops }
-        set Keys [tacky::ratchet store new]
+        set Keys [tacky::omemo::ratchet store new]
         set Device $dev
         set Rotated [clock seconds]
         $self Save ratchet own
@@ -1204,11 +1204,11 @@ snit::type taco_omemo {
             set changed 1
         }
         if {$now - $Rotated >= $::taco::omemo::SPK_ROTATE_SECONDS} {
-            tacky::ratchet store rotate_signed_prekey $Keys
+            tacky::omemo::ratchet store rotate_signed_prekey $Keys
             set Rotated $now
             set changed 1
         }
-        if {[tacky::ratchet store refill_prekeys $Keys]} { set changed 1 }
+        if {[tacky::omemo::ratchet store refill_prekeys $Keys]} { set changed 1 }
         if {$changed} { $self Save ratchet own }
     }
 
@@ -1844,10 +1844,10 @@ snit::type taco_omemo {
     # Our bundle as bundleFromNode reads one: the ratchet's keys, with the
     # identity key beside them and each key in its wire form (raw).
     method OwnBundle {p} {
-        set b [tacky::ratchet store bundle $Keys]
+        set b [tacky::omemo::ratchet store bundle $Keys]
         set spk [dict get $b signed_prekey]
         dict create profile $p \
-            identity_key      \x05[tacky::ratchet store identity $Keys] \
+            identity_key      \x05[tacky::omemo::ratchet store identity $Keys] \
             signed_pre_key    \x05[dict get $spk key] \
             signed_pre_key_id [dict get $spk id] \
             signature         [dict get $spk signature] \
@@ -2507,7 +2507,7 @@ snit::type taco_omemo {
         if {$Keys eq ""} { return "" }
         set bytes [$store module_get $accountId $::taco::omemo::MODULE session/legacy/$jid/$dev]
         if {$bytes eq ""} { return "" }
-        if {[catch {tacky::ratchet session from_bytes $bytes} sess]} {
+        if {[catch {tacky::omemo::ratchet session from_bytes $bytes} sess]} {
             jlog warn "OMEMO session with $jid/$dev does not load ($sess); taken as none"
             return ""
         }
@@ -2520,7 +2520,7 @@ snit::type taco_omemo {
     method SetSession {jid dev sess} {
         set key [list $jid $dev]
         if {[dict exists $Sessions $key] && [dict get $Sessions $key] ne $sess} {
-            tacky::ratchet session free [dict get $Sessions $key]
+            tacky::omemo::ratchet session free [dict get $Sessions $key]
         }
         if {$sess eq ""} { dict unset Sessions $key } else { dict set Sessions $key $sess }
     }
@@ -2541,7 +2541,7 @@ snit::type taco_omemo {
             set pk [lindex $pks [expr {$r % [llength $pks]}]]
             lappend opts -prekey [dict create id [dict get $pk id] key [::taco::omemo::raw [dict get $pk key]]]
         }
-        set sess [tacky::ratchet session initiate $Keys {*}$opts]
+        set sess [tacky::omemo::ratchet session initiate $Keys {*}$opts]
         $self SetSession $jid $dev $sess
         $self Save [list session $jid $dev]
         return $sess
@@ -2576,7 +2576,7 @@ snit::type taco_omemo {
         set ik [::taco::omemo::raw [dict get $bundle identity_key]]
         # Over the key in its 0x05 form, as every OMEMO 0.3 client signs.
         set spk \x05[::taco::omemo::raw [dict get $bundle signed_pre_key]]
-        if {[catch {tacky::ratchet verify $ik $spk [dict get $bundle signature]} ok] || !$ok} {
+        if {[catch {tacky::omemo::ratchet verify $ik $spk [dict get $bundle signature]} ok] || !$ok} {
             return -code error -errorcode {TACO_OMEMO CRYPTO} \
                 "the signed pre-key's signature does not verify under the identity key"
         }
@@ -2664,7 +2664,7 @@ snit::type taco_omemo {
         set saves {}
         foreach t $targets {
             lassign $t jid dev sess
-            set w [tacky::ratchet session encrypt_key $sess $Keys $material]
+            set w [tacky::omemo::ratchet session encrypt_key $sess $Keys $material]
             dict set Answered [list $jid $dev] 1
             lappend keys [dict create device $dev kex [dict get $w prekey] jid $jid data [dict get $w bytes]]
             lappend recipients [list $jid $dev]
@@ -2681,7 +2681,7 @@ snit::type taco_omemo {
     # which the 0.3 element carries in its header and some readers refuse
     # one without; no <payload/> is what marks it.
     method EmptyMessage {jid dev} {
-        set w [tacky::ratchet session encrypt_key [$self Session $jid $dev] $Keys ""]
+        set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev] $Keys ""]
         dict set Answered [list $jid $dev] 1
         $self Save [list session $jid $dev]
         dict create profile legacy sender_device $Device iv [tacky::crypto::random 12] payload "" \
@@ -2777,18 +2777,18 @@ snit::type taco_omemo {
         # the key it claims is checked against the pin only once the ratchet
         # has read it: what it moves is kept aside until then.
         if {$kex} {
-            set kept [list [tacky::ratchet store to_bytes $Keys] \
-                [expr {$sess eq "" ? "" : [tacky::ratchet session to_bytes $sess]}]]
+            set kept [list [tacky::omemo::ratchet store to_bytes $Keys] \
+                [expr {$sess eq "" ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]]
         }
         try {
             if {$sess eq ""} {
-                set r [tacky::ratchet session accept $Keys [dict get $mine data]]
+                set r [tacky::omemo::ratchet session accept $Keys [dict get $mine data]]
                 set sess [dict get $r session]
                 $self SetSession $jid $dev $sess
             } else {
-                set r [tacky::ratchet session decrypt_key $sess $Keys [dict get $mine data] $kex]
+                set r [tacky::omemo::ratchet session decrypt_key $sess $Keys [dict get $mine data] $kex]
             }
-        } trap {TACKY tackyomemo} {err opts} {
+        } trap {TACKY tacky::omemo} {err opts} {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
                 STATE  { return [dict set d status duplicate] }
@@ -2796,14 +2796,14 @@ snit::type taco_omemo {
             return -options $opts $err
         }
         set saves [list [list session $jid $dev]]
-        set key [binary encode hex [tacky::ratchet session remote_identity $sess]]
+        set key [binary encode hex [tacky::omemo::ratchet session remote_identity $sess]]
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
             # the key is recorded, never pinned (KeyChanged).
             lassign $kept storeBytes sessBytes
-            tacky::ratchet store free $Keys
-            set Keys [tacky::ratchet store from_bytes $storeBytes]
-            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::ratchet session from_bytes $sessBytes]}]
+            tacky::omemo::ratchet store free $Keys
+            set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
+            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}]
             set changed [$self KeyChanged $jid $dev $key]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed key_changed $changed sender_fingerprint $key]
@@ -2818,7 +2818,7 @@ snit::type taco_omemo {
         }
         dict set d sender_fingerprint $key
         dict set d sender_trust [dict get $row trust]
-        dict set d heartbeat_due [tacky::ratchet session wants_heartbeat $sess]
+        dict set d heartbeat_due [tacky::omemo::ratchet session wants_heartbeat $sess]
         if {$kex} {
             lappend saves ratchet
             dict set d session_established 1
@@ -2829,7 +2829,7 @@ snit::type taco_omemo {
                 dict unset Answered [list $jid $dev]
             }
             dict set d ack_due [expr {![dict exists $Answered [list $jid $dev]]}]
-            if {[dict get $r used_prekey] && [tacky::ratchet store refill_prekeys $Keys]} {
+            if {[dict get $r used_prekey] && [tacky::omemo::ratchet store refill_prekeys $Keys]} {
                 dict set d bundle_changed 1
             }
         }
@@ -2837,7 +2837,7 @@ snit::type taco_omemo {
         if {[dict get $enc payload] eq ""} {
             dict set d is_key_transport 1
             dict set d key $material
-        } elseif {[catch {tacky::ratchet payload open $material [dict get $enc iv] \
+        } elseif {[catch {tacky::omemo::ratchet payload open $material [dict get $enc iv] \
                 [dict get $enc payload]} pt]} {
             dict set d status payload
         } else {
@@ -2887,20 +2887,20 @@ snit::type taco_omemo {
 
     # Sign $bytes as this device (XEP-0384's Sig(IK, data)): chatsync's
     # sealed items and drafts keys.
-    method sign {bytes} { tacky::ratchet store sign $Keys $bytes }
+    method sign {bytes} { tacky::omemo::ratchet store sign $Keys $bytes }
 
     # Whether $sig is $jid/$dev's signature over $bytes, under the identity
     # key we hold for it (our own for this device): ok, bad, or unknown when
     # no key is held for it yet.
     method verify {jid dev bytes sig} {
         if {$jid eq $accountJid && $dev == $Device} {
-            set key [tacky::ratchet store identity $Keys]
+            set key [tacky::omemo::ratchet store identity $Keys]
         } else {
             set key [dict getdef [$self Row $jid $dev] key ""]
             if {$key eq ""} { return unknown }
             set key [binary decode hex $key]
         }
-        if {[catch {tacky::ratchet verify $key $bytes $sig} ok] || !$ok} { return bad }
+        if {[catch {tacky::omemo::ratchet verify $key $bytes $sig} ok] || !$ok} { return bad }
         return ok
     }
 
@@ -2965,7 +2965,7 @@ snit::type taco_omemo {
     # convention. A room's chat (room@service?join) goes to EncryptRoom,
     # which chooses the members.
     method encrypt {chatJid plaintext {extra {}}} {
-        set sealed [tacky::ratchet payload seal [encoding convertto utf-8 $plaintext]]
+        set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
         if {[string match {*\?join} $chatJid]} {
             set r [$self EncryptRoom [::taco::omemo::roomOf $chatJid] [dict get $sealed key_material]]
         } else {
@@ -4932,7 +4932,7 @@ snit::type taco_omemo {
 
     tackymethod own_fingerprint {args} {
         if {$Keys eq ""} { return {} }
-        return [binary encode hex [tacky::ratchet store identity $Keys]]
+        return [binary encode hex [tacky::omemo::ratchet store identity $Keys]]
     }
 
     # 0 is no device id (XEP-0384's are 1 to 2^31-1): the identity does not

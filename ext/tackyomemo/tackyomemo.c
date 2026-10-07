@@ -1,27 +1,29 @@
 /*
- * tackyomemo.c - the `tackyomemo` Tcl 9 extension: the OMEMO ratchet of
- * tacky-omemo through its C ABI (tacky_omemo.h), one command per
- * function.
+ * tackyomemo.c - the `tackyomemo` Tcl 9 extension, the package
+ * `tacky::omemo`: the OMEMO ratchet of tacky-omemo through its C ABI
+ * (tacky_omemo.h), one command per function. Until 2026-10-07 the package
+ * `tackyomemo`, its commands ::tacky::ratchet and its errorcode
+ * {ATCL tackyomemo ...}.
  *
- *   tacky::ratchet store new | from_bytes BYTES               -> STORE
- *   tacky::ratchet store to_bytes | identity | bundle | refill_prekeys |
+ *   tacky::omemo::ratchet store new | from_bytes BYTES               -> STORE
+ *   tacky::omemo::ratchet store to_bytes | identity | bundle | refill_prekeys |
  *                        rotate_signed_prekey | free  STORE
- *   tacky::ratchet store sign STORE BYTES                      -> SIG
- *   tacky::ratchet fingerprint KEY                             -> 64 hex digits
- *   tacky::ratchet verify KEY BYTES SIG                        -> 1|0
- *   tacky::ratchet session initiate STORE -identity KEY
+ *   tacky::omemo::ratchet store sign STORE BYTES                      -> SIG
+ *   tacky::omemo::ratchet fingerprint KEY                             -> 64 hex digits
+ *   tacky::omemo::ratchet verify KEY BYTES SIG                        -> 1|0
+ *   tacky::omemo::ratchet session initiate STORE -identity KEY
  *                        -signed_prekey {id N key KEY signature SIG}
  *                        ?-prekey {id N key KEY}?              -> SESSION
- *   tacky::ratchet session accept STORE BYTES
+ *   tacky::omemo::ratchet session accept STORE BYTES
  *                        -> {session SESSION key_material BYTES used_prekey N}
- *   tacky::ratchet session encrypt_key SESSION STORE MATERIAL
+ *   tacky::omemo::ratchet session encrypt_key SESSION STORE MATERIAL
  *                        -> {bytes BYTES prekey 0|1}
- *   tacky::ratchet session decrypt_key SESSION STORE BYTES PREKEY
+ *   tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY
  *                        -> {key_material BYTES used_prekey N}
- *   tacky::ratchet session wants_heartbeat | remote_identity | to_bytes |
+ *   tacky::omemo::ratchet session wants_heartbeat | remote_identity | to_bytes |
  *                        free  SESSION;  from_bytes BYTES      -> SESSION
- *   tacky::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES}
- *   tacky::ratchet payload open MATERIAL IV CIPHERTEXT         -> PLAINTEXT
+ *   tacky::omemo::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES}
+ *   tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT         -> PLAINTEXT
  *
  * The contract, what each returns and when to persist what, is README.md
  * here and the header; everything OMEMO means beyond the ratchet is
@@ -34,7 +36,7 @@
  * even of a decrypt that would advance a session), then into a byte array
  * of that size.
  *
- * Errors raise with -errorcode {TACKY tackyomemo <code> <NAME>}, the ABI's
+ * Errors raise with -errorcode {TACKY tacky::omemo <code> <NAME>}, the ABI's
  * status and its TACKY_OMEMO_E_* name without the prefix (RANDOM,
  * ENCODING, CRYPTO, STATE, NULL, LENGTH; OTHER for a code this file does
  * not know), and BAD_HANDLE for a handle this interpreter does not have.
@@ -47,7 +49,7 @@
 #include "../common.h"
 #include "tacky_omemo.h"
 
-#define PKG "tackyomemo"
+#define PKG "tacky::omemo"
 #define PKG_VERSION "0.2"
 
 static const char *
@@ -213,7 +215,7 @@ pair_dict(const char *k1, Tcl_Obj *v1, const char *k2, Tcl_Obj *v2)
 
 /* ---- the store ----------------------------------------------------------- */
 
-/* tacky::ratchet store new -> STORE */
+/* tacky::omemo::ratchet store new -> STORE */
 static int
 StoreNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -227,7 +229,7 @@ StoreNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* tacky::ratchet store from_bytes BYTES -> STORE */
+/* tacky::omemo::ratchet store from_bytes BYTES -> STORE */
 static int
 StoreFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -244,7 +246,7 @@ StoreFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     return TCL_OK;
 }
 
-/* tacky::ratchet store to_bytes STORE -> BYTES */
+/* tacky::omemo::ratchet store to_bytes STORE -> BYTES */
 static int
 StoreToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -262,7 +264,7 @@ StoreToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv
     return TCL_OK;
 }
 
-/* tacky::ratchet store free STORE */
+/* tacky::omemo::ratchet store free STORE */
 static int
 StoreFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -275,7 +277,7 @@ StoreFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* tacky::ratchet store identity STORE -> KEY */
+/* tacky::omemo::ratchet store identity STORE -> KEY */
 static int
 StoreIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -291,7 +293,7 @@ StoreIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     return TCL_OK;
 }
 
-/* tacky::ratchet store bundle STORE
+/* tacky::omemo::ratchet store bundle STORE
  *   -> {identity KEY signed_prekey {id N key KEY signature SIG} prekeys {{id N key KEY} ...}} */
 static int
 StoreBundleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -331,7 +333,7 @@ StoreBundleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::ratchet store refill_prekeys STORE -> how many were made */
+/* tacky::omemo::ratchet store refill_prekeys STORE -> how many were made */
 static int
 StoreRefillCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -347,7 +349,7 @@ StoreRefillCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::ratchet store rotate_signed_prekey STORE */
+/* tacky::omemo::ratchet store rotate_signed_prekey STORE */
 static int
 StoreRotateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -361,7 +363,7 @@ StoreRotateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::ratchet fingerprint KEY -> 64 hex digits */
+/* tacky::omemo::ratchet fingerprint KEY -> 64 hex digits */
 static int
 FingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -377,7 +379,7 @@ FingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::ratchet store sign STORE BYTES -> SIG */
+/* tacky::omemo::ratchet store sign STORE BYTES -> SIG */
 static int
 StoreSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -396,7 +398,7 @@ StoreSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* tacky::ratchet verify KEY BYTES SIG -> 1|0. A signature that does not
+/* tacky::omemo::ratchet verify KEY BYTES SIG -> 1|0. A signature that does not
  * verify is an answer, not an error: CRYPTO is 0, anything else raises. */
 static int
 VerifyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -417,7 +419,7 @@ VerifyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 
 /* ---- sessions ------------------------------------------------------------ */
 
-/* tacky::ratchet session initiate STORE -identity KEY
+/* tacky::omemo::ratchet session initiate STORE -identity KEY
  *     -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}? -> SESSION */
 static int
 SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -462,7 +464,7 @@ SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     return TCL_OK;
 }
 
-/* tacky::ratchet session accept STORE BYTES
+/* tacky::omemo::ratchet session accept STORE BYTES
  *   -> {session SESSION key_material BYTES used_prekey N} */
 static int
 SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -490,7 +492,7 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     return TCL_OK;
 }
 
-/* tacky::ratchet session encrypt_key SESSION STORE MATERIAL -> {bytes BYTES prekey 0|1} */
+/* tacky::omemo::ratchet session encrypt_key SESSION STORE MATERIAL -> {bytes BYTES prekey 0|1} */
 static int
 SessionEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -515,7 +517,7 @@ SessionEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     return TCL_OK;
 }
 
-/* tacky::ratchet session decrypt_key SESSION STORE BYTES PREKEY
+/* tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY
  *   -> {key_material BYTES used_prekey N} */
 static int
 SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -543,7 +545,7 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     return TCL_OK;
 }
 
-/* tacky::ratchet session wants_heartbeat SESSION -> 0|1 */
+/* tacky::omemo::ratchet session wants_heartbeat SESSION -> 0|1 */
 static int
 SessionHeartbeatCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -555,7 +557,7 @@ SessionHeartbeatCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     return TCL_OK;
 }
 
-/* tacky::ratchet session remote_identity SESSION -> KEY */
+/* tacky::omemo::ratchet session remote_identity SESSION -> KEY */
 static int
 SessionRemoteIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -571,7 +573,7 @@ SessionRemoteIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *c
     return TCL_OK;
 }
 
-/* tacky::ratchet session to_bytes SESSION -> BYTES */
+/* tacky::omemo::ratchet session to_bytes SESSION -> BYTES */
 static int
 SessionToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -589,7 +591,7 @@ SessionToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     return TCL_OK;
 }
 
-/* tacky::ratchet session from_bytes BYTES -> SESSION */
+/* tacky::omemo::ratchet session from_bytes BYTES -> SESSION */
 static int
 SessionFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -606,7 +608,7 @@ SessionFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     return TCL_OK;
 }
 
-/* tacky::ratchet session free SESSION */
+/* tacky::omemo::ratchet session free SESSION */
 static int
 SessionFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -630,7 +632,7 @@ wipe(void *p, size_t n)
     while (n-- > 0) *v++ = 0;
 }
 
-/* tacky::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES} */
+/* tacky::omemo::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES} */
 static int
 PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -656,7 +658,7 @@ PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::ratchet payload open MATERIAL IV CIPHERTEXT -> PLAINTEXT */
+/* tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT -> PLAINTEXT */
 static int
 PayloadOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -689,28 +691,28 @@ TACKYOMEMO_EXPORT int
 Tackyomemo_Init(Tcl_Interp *interp)
 {
     static const struct { const char *name; Tcl_ObjCmdProc2 *proc; } commands[] = {
-        {"::tacky::ratchet::store::new",                  StoreNewCmd},
-        {"::tacky::ratchet::store::from_bytes",           StoreFromBytesCmd},
-        {"::tacky::ratchet::store::to_bytes",             StoreToBytesCmd},
-        {"::tacky::ratchet::store::free",                 StoreFreeCmd},
-        {"::tacky::ratchet::store::identity",             StoreIdentityCmd},
-        {"::tacky::ratchet::store::bundle",               StoreBundleCmd},
-        {"::tacky::ratchet::store::refill_prekeys",       StoreRefillCmd},
-        {"::tacky::ratchet::store::rotate_signed_prekey", StoreRotateCmd},
-        {"::tacky::ratchet::store::sign",                 StoreSignCmd},
-        {"::tacky::ratchet::fingerprint",                 FingerprintCmd},
-        {"::tacky::ratchet::verify",                      VerifyCmd},
-        {"::tacky::ratchet::session::initiate",           SessionInitiateCmd},
-        {"::tacky::ratchet::session::accept",             SessionAcceptCmd},
-        {"::tacky::ratchet::session::encrypt_key",        SessionEncryptCmd},
-        {"::tacky::ratchet::session::decrypt_key",        SessionDecryptCmd},
-        {"::tacky::ratchet::session::wants_heartbeat",    SessionHeartbeatCmd},
-        {"::tacky::ratchet::session::remote_identity",    SessionRemoteIdentityCmd},
-        {"::tacky::ratchet::session::to_bytes",           SessionToBytesCmd},
-        {"::tacky::ratchet::session::from_bytes",         SessionFromBytesCmd},
-        {"::tacky::ratchet::session::free",               SessionFreeCmd},
-        {"::tacky::ratchet::payload::seal",               PayloadSealCmd},
-        {"::tacky::ratchet::payload::open",               PayloadOpenCmd},
+        {"::tacky::omemo::ratchet::store::new",                  StoreNewCmd},
+        {"::tacky::omemo::ratchet::store::from_bytes",           StoreFromBytesCmd},
+        {"::tacky::omemo::ratchet::store::to_bytes",             StoreToBytesCmd},
+        {"::tacky::omemo::ratchet::store::free",                 StoreFreeCmd},
+        {"::tacky::omemo::ratchet::store::identity",             StoreIdentityCmd},
+        {"::tacky::omemo::ratchet::store::bundle",               StoreBundleCmd},
+        {"::tacky::omemo::ratchet::store::refill_prekeys",       StoreRefillCmd},
+        {"::tacky::omemo::ratchet::store::rotate_signed_prekey", StoreRotateCmd},
+        {"::tacky::omemo::ratchet::store::sign",                 StoreSignCmd},
+        {"::tacky::omemo::ratchet::fingerprint",                 FingerprintCmd},
+        {"::tacky::omemo::ratchet::verify",                      VerifyCmd},
+        {"::tacky::omemo::ratchet::session::initiate",           SessionInitiateCmd},
+        {"::tacky::omemo::ratchet::session::accept",             SessionAcceptCmd},
+        {"::tacky::omemo::ratchet::session::encrypt_key",        SessionEncryptCmd},
+        {"::tacky::omemo::ratchet::session::decrypt_key",        SessionDecryptCmd},
+        {"::tacky::omemo::ratchet::session::wants_heartbeat",    SessionHeartbeatCmd},
+        {"::tacky::omemo::ratchet::session::remote_identity",    SessionRemoteIdentityCmd},
+        {"::tacky::omemo::ratchet::session::to_bytes",           SessionToBytesCmd},
+        {"::tacky::omemo::ratchet::session::from_bytes",         SessionFromBytesCmd},
+        {"::tacky::omemo::ratchet::session::free",               SessionFreeCmd},
+        {"::tacky::omemo::ratchet::payload::seal",               PayloadSealCmd},
+        {"::tacky::omemo::ratchet::payload::open",               PayloadOpenCmd},
     };
     size_t i;
     TACKY_INIT_STUBS(interp, "9.0");
@@ -718,7 +720,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         Tcl_CreateObjCommand2(interp, commands[i].name, commands[i].proc, NULL, NULL);
     }
     if (Tcl_EvalEx(interp,
-            "namespace eval ::tacky::ratchet {"
+            "namespace eval ::tacky::omemo::ratchet {"
             " foreach e {store session payload} {"
             "  namespace eval $e {namespace export *; namespace ensemble create} };"
             " unset e;"

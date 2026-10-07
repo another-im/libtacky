@@ -685,7 +685,7 @@ $(EXT_DIR)/tackyomemo/tackyomemo.so: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_
 	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@ $(EXT_SRC)/tackyomemo/tackyomemo.c \
 	    $(TACKY_OMEMO_A) $(TCL9_STUB) -lpthread -ldl -lm \
 	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/tackyomemo/exports.map
-	printf 'package ifneeded tackyomemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
+	printf 'package ifneeded tacky::omemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
 	    > $(EXT_DIR)/tackyomemo/pkgIndex.tcl
 
 ## libtacky: Tcl library -- verify every package loads

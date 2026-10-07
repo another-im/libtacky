@@ -205,7 +205,7 @@ $(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/tackycore/tackyco
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/tackycore/view.c
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackytls.o $(@D)/view.o
 
-# tackyomemo: the ratchet's commands (tacky::ratchet), over the crate's own
+# tackyomemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
 # archive, merged below beside the core's.
 $(EXT_STATIC_DIR)/libtackyomemo.a: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)

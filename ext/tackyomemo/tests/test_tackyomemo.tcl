@@ -8,7 +8,7 @@
 # Usage: tclsh9.0 test_tackyomemo.tcl /path/to/_build/ext/tackyomemo
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
-package require tackyomemo 0.2
+package require tacky::omemo 0.2
 
 set fails 0
 proc check {name cond} {
@@ -33,16 +33,16 @@ proc flip {bytes} {
     return [string range $bytes 0 end-1][binary format c [expr {$b ^ 1}]]
 }
 
-namespace import ::tacky::ratchet::*
+namespace import ::tacky::omemo::ratchet::*
 
 # =============================================================================
 puts "-- package and command surface"
-check "package version" {[package present tackyomemo] eq "0.2"}
-check "tacky::ratchet is an ensemble of five" {[namespace ensemble exists ::tacky::ratchet] && [lsort [namespace eval ::tacky::ratchet {namespace export}]] eq {fingerprint payload session store verify}}
-check "store has nine subcommands" {[lsort [info commands ::tacky::ratchet::store::*]] eq [lsort [lmap c {bundle free from_bytes identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::ratchet::store:: $c}]]}
-check "session has nine" {[llength [info commands ::tacky::ratchet::session::*]] == 9}
-check "payload has two" {[lsort [info commands ::tacky::ratchet::payload::*]] eq {::tacky::ratchet::payload::open ::tacky::ratchet::payload::seal}}
-check "the long names work" {[string length [::tacky::ratchet::fingerprint [string repeat \x09 32]]] == 64}
+check "package version" {[package present tacky::omemo] eq "0.2"}
+check "tacky::omemo::ratchet is an ensemble of five" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq {fingerprint payload session store verify}}
+check "store has nine subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle free from_bytes identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
+check "session has nine" {[llength [info commands ::tacky::omemo::ratchet::session::*]] == 9}
+check "payload has two" {[lsort [info commands ::tacky::omemo::ratchet::payload::*]] eq {::tacky::omemo::ratchet::payload::open ::tacky::omemo::ratchet::payload::seal}}
+check "the long names work" {[string length [::tacky::omemo::ratchet::fingerprint [string repeat \x09 32]]] == 64}
 
 set arities {
     {store new x} {store from_bytes} {store to_bytes} {store free} {store identity}
@@ -54,7 +54,7 @@ set arities {
 }
 set wrong {}
 foreach call $arities {
-    if {![string match {wrong # args*} [errmsg [list tacky::ratchet {*}$call]]]} { lappend wrong $call }
+    if {![string match {wrong # args*} [errmsg [list tacky::omemo::ratchet {*}$call]]]} { lappend wrong $call }
 }
 check "every command refuses a wrong number of arguments" {$wrong eq {}}
 
@@ -63,10 +63,10 @@ foreach call {
     {store refill_prekeys nope} {store rotate_signed_prekey nope} {store sign nope x}
     {session accept nope x} {session wants_heartbeat nope} {session remote_identity nope}
     {session to_bytes nope} {session free nope}
-} { lappend names [errname [list tacky::ratchet {*}$call]] }
+} { lappend names [errname [list tacky::omemo::ratchet {*}$call]] }
 check "every handle argument refuses a name it does not have: BAD_HANDLE" {[lsort -unique $names] eq {BAD_HANDLE}}
 catch {store identity nope}
-check "errorcode is {TACKY tackyomemo -1 BAD_HANDLE}" {$::errorCode eq {TACKY tackyomemo -1 BAD_HANDLE}}
+check "errorcode is {TACKY tacky::omemo -1 BAD_HANDLE}" {$::errorCode eq {TACKY tacky::omemo -1 BAD_HANDLE}}
 
 # =============================================================================
 puts "-- the store"
@@ -100,7 +100,7 @@ check "and free twice is BAD_HANDLE" {[errname {store free $again}] eq "BAD_HAND
 check "a record that is not a store is ENCODING" {[errname {store from_bytes \xff\x01}] eq "ENCODING"}
 check "nor is the empty one" {[errname {store from_bytes {}}] eq "ENCODING"}
 catch {store from_bytes {}}
-check "errorcode {TACKY tackyomemo -2 ENCODING}, the command named" {$::errorCode eq {TACKY tackyomemo -2 ENCODING} && [string match "::tacky::ratchet::store::from_bytes: *" [errmsg {store from_bytes {}}]]}
+check "errorcode {TACKY tacky::omemo -2 ENCODING}, the command named" {$::errorCode eq {TACKY tacky::omemo -2 ENCODING} && [string match "::tacky::omemo::ratchet::store::from_bytes: *" [errmsg {store from_bytes {}}]]}
 
 set rotating [store new]
 set before [dict get [store bundle $rotating] signed_prekey]
@@ -164,7 +164,7 @@ check "the material comes out" {[dict get $accepted key_material] eq [dict get $
 check "and names the pre-key it took" {[dict get $accepted used_prekey] == [dict get $prekey id]}
 check "which the store no longer has" {[store to_bytes $bob] ne $bob_before && [dict get $prekey id] ni [lmap p [dict get [store bundle $bob] prekeys] {dict get $p id}]}
 check "a second accept of it is STATE: the pre-key is gone" {[errname {session accept $bob [dict get $wrapped bytes]}] eq "STATE"}
-check "errorcode {TACKY tackyomemo -4 STATE}" {$::errorCode eq {TACKY tackyomemo -4 STATE}}
+check "errorcode {TACKY tacky::omemo -4 STATE}" {$::errorCode eq {TACKY tacky::omemo -4 STATE}}
 check "refill makes the one" {[store refill_prekeys $bob] == 1}
 check "Bob's session knows Alice" {[session remote_identity $b_] eq $ika}
 check "open: the text" {[payload open [dict get $accepted key_material] [dict get $sealed iv] [dict get $sealed ciphertext]] eq $text}
@@ -175,7 +175,7 @@ check "unanswered, Alice still sends pre-key messages" {[dict get $second prekey
 set kept [session to_bytes $b_]
 check "a pre-key message read as a plain one is ENCODING" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] 0}] eq "ENCODING"}
 check "a changed one is CRYPTO" {[errname {session decrypt_key $b_ $bob [flip [dict get $second bytes]] true}] eq "CRYPTO"}
-check "errorcode {TACKY tackyomemo -3 CRYPTO}" {$::errorCode eq {TACKY tackyomemo -3 CRYPTO}}
+check "errorcode {TACKY tacky::omemo -3 CRYPTO}" {$::errorCode eq {TACKY tacky::omemo -3 CRYPTO}}
 check "and a refused message changes nothing" {[session to_bytes $b_] eq $kept}
 check "PREKEY must be a boolean" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] maybe}] eq "TCL"}
 set got [session decrypt_key $b_ $bob [dict get $second bytes] yes]
@@ -243,12 +243,12 @@ check "the pre-2018 form opens" {[payload open [string range [dict get $s key_ma
 puts "-- interpreters"
 set child [interp create]
 $child eval [list lappend auto_path $extdir]
-$child eval {package require tackyomemo}
-check "a handle is the interpreter's own" {[$child eval [list catch [list tacky::ratchet store identity $alice]]] == 1 && [lindex [$child eval {set ::errorCode}] 3] eq "BAD_HANDLE"}
+$child eval {package require tacky::omemo}
+check "a handle is the interpreter's own" {[$child eval [list catch [list tacky::omemo::ratchet store identity $alice]]] == 1 && [lindex [$child eval {set ::errorCode}] 3] eq "BAD_HANDLE"}
 $child eval {
-    set s [tacky::ratchet store new]
-    set p [tacky::ratchet store bundle $s]
-    set x [tacky::ratchet session initiate $s -identity [dict get $p identity] -signed_prekey [dict get $p signed_prekey]]
+    set s [tacky::omemo::ratchet store new]
+    set p [tacky::omemo::ratchet store bundle $s]
+    set x [tacky::omemo::ratchet session initiate $s -identity [dict get $p identity] -signed_prekey [dict get $p signed_prekey]]
 }
 interp delete $child
 check "an interpreter deleted with live handles frees them and leaves ours" {[store identity $alice] eq $ika}

@@ -8,7 +8,7 @@
 #   LD_PRELOAD=libtackyfault.so tclsh9.0 test_tackyomemo_faults.tcl /path/to/_build/ext/tackyomemo
 set extdir [file normalize [lindex $argv 0]]
 lappend auto_path $extdir
-package require tackyomemo 0.2
+package require tacky::omemo 0.2
 
 set fails 0
 proc check {name cond} {
@@ -24,26 +24,26 @@ proc faulted {spec script} {
 }
 
 puts "-- tacky_omemo_store_new"
-set r [faulted tacky_omemo_store_new=-1 {tacky::ratchet store new}]
-check "no randomness is RANDOM, saying so" {[lindex $r 0] eq {TACKY tackyomemo -1 RANDOM} && [lindex $r 1] eq "::tacky::ratchet::store::new: the operating system gave no random bytes"}
-check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_omemo_store_new=-42 {tacky::ratchet store new}] 0] eq {TACKY tackyomemo -42 OTHER}}
-set store [tacky::ratchet store new]
+set r [faulted tacky_omemo_store_new=-1 {tacky::omemo::ratchet store new}]
+check "no randomness is RANDOM, saying so" {[lindex $r 0] eq {TACKY tacky::omemo -1 RANDOM} && [lindex $r 1] eq "::tacky::omemo::ratchet::store::new: the operating system gave no random bytes"}
+check "a code the binding does not know is OTHER, with its number" {[lindex [faulted tacky_omemo_store_new=-42 {tacky::omemo::ratchet store new}] 0] eq {TACKY tacky::omemo -42 OTHER}}
+set store [tacky::omemo::ratchet store new]
 check "unfaulted, a store" {[string match ratchetstore* $store]}
 
 puts "-- tacky_omemo_session_remote_identity"
-set bundle [tacky::ratchet store bundle $store]
-set session [tacky::ratchet session initiate $store -identity [dict get $bundle identity] -signed_prekey [dict get $bundle signed_prekey]]
-check "a NULL the ratchet was handed is NULL" {[lindex [faulted tacky_omemo_session_remote_identity=-5 {tacky::ratchet session remote_identity $session}] 0] eq {TACKY tackyomemo -5 NULL}}
-check "unfaulted, the identity" {[tacky::ratchet session remote_identity $session] eq [dict get $bundle identity]}
+set bundle [tacky::omemo::ratchet store bundle $store]
+set session [tacky::omemo::ratchet session initiate $store -identity [dict get $bundle identity] -signed_prekey [dict get $bundle signed_prekey]]
+check "a NULL the ratchet was handed is NULL" {[lindex [faulted tacky_omemo_session_remote_identity=-5 {tacky::omemo::ratchet session remote_identity $session}] 0] eq {TACKY tacky::omemo -5 NULL}}
+check "unfaulted, the identity" {[tacky::omemo::ratchet session remote_identity $session] eq [dict get $bundle identity]}
 
 puts "-- tacky_omemo_payload_seal"
-set r [faulted tacky_omemo_payload_seal=-6 {tacky::ratchet payload seal text}]
-check "a result that does not fit the room asked for is LENGTH" {[lindex $r 0] eq {TACKY tackyomemo -6 LENGTH}}
-check "a panic caught below is STATE" {[lindex [faulted tacky_omemo_payload_seal=-4 {tacky::ratchet payload seal text}] 0] eq {TACKY tackyomemo -4 STATE}}
-check "unfaulted, a payload" {[string length [dict get [tacky::ratchet payload seal text] ciphertext]] == 4}
+set r [faulted tacky_omemo_payload_seal=-6 {tacky::omemo::ratchet payload seal text}]
+check "a result that does not fit the room asked for is LENGTH" {[lindex $r 0] eq {TACKY tacky::omemo -6 LENGTH}}
+check "a panic caught below is STATE" {[lindex [faulted tacky_omemo_payload_seal=-4 {tacky::omemo::ratchet payload seal text}] 0] eq {TACKY tacky::omemo -4 STATE}}
+check "unfaulted, a payload" {[string length [dict get [tacky::omemo::ratchet payload seal text] ciphertext]] == 4}
 
-tacky::ratchet session free $session
-tacky::ratchet store free $store
+tacky::omemo::ratchet session free $session
+tacky::omemo::ratchet store free $store
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }
 puts "all ok"

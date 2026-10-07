@@ -32,7 +32,7 @@ Dates are when a decision was made; check `git log` for what landed since.
    ├── tackykeyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ lib/storage: one encrypted store per account
    ├── tacky::core::tls ─ lib/https: HTTP uploads and downloads
-   ├── tackyomemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
+   ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
 ```
@@ -470,7 +470,7 @@ Build trees are under `_build/` (`_build/linux/` in the container), outputs
 under `dist/`. The floor (`make floor`) is the Rust crates, tacky-crypto,
 the media backend and the shared extensions under `_build/ext/`
 (`sqlite3`, `tackykeyring`, `tackycore` as the package `tacky::core`,
-`tackycrypto` as the package `tacky::crypto`, `tackyomemo` with the ratchet
+`tackycrypto` as the package `tacky::crypto`, `tackyomemo` as the package `tacky::omemo` with the ratchet
 linked in). The archive also carries LibreSSL's libssl and libcrypto for
 the media stack's DTLS. The webrtc backend's libwebrtc is fetched by
 checksum into `_build/webrtc/<release>`; the datachannel one builds from the

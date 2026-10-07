@@ -7,7 +7,11 @@ nothing more. The ratchet does the cryptography of OMEMO 0.3
 XML, trust, which session belongs to which device, the stanzas and what is
 kept on disk, is `lib/xmpp/client/modules/omemo.tcl`.
 
-    package require tackyomemo 0.2
+    package require tacky::omemo 0.2
+
+The package was `tackyomemo`, its commands `tacky::ratchet ...` and its
+errorcodes `{ATCL tackyomemo ...}` until 2026-10-07; the version, the
+commands' shapes and the codes are unchanged.
 
 0.2 because the commands of 0.1, the binding over libomemo-c and
 `native/tacky-omemo`'s account layer, are gone: nothing of them carries over.
@@ -30,44 +34,44 @@ kept on disk, is `lib/xmpp/client/modules/omemo.tcl`.
 
 ## Commands
 
-Everything lives in `::tacky::ratchet`; `store`, `session` and `payload` are
-ensembles over `::tacky::ratchet::store::*` and so on, and `::tacky::ratchet`
+Everything lives in `::tacky::omemo::ratchet`; `store`, `session` and `payload` are
+ensembles over `::tacky::omemo::ratchet::store::*` and so on, and `::tacky::omemo::ratchet`
 is an ensemble over `store`, `session`, `payload`, `fingerprint` and `verify`.
 
 ### The device's keys
 
 | command | result |
 |---|---|
-| `tacky::ratchet store new` | STORE: a new device, fresh identity, signed pre-key and 100 pre-keys |
-| `tacky::ratchet store from_bytes BYTES` | STORE from what `to_bytes` gave |
-| `tacky::ratchet store to_bytes STORE` | BYTES to keep (the secret keys are in them) |
-| `tacky::ratchet store free STORE` | empty |
-| `tacky::ratchet store identity STORE` | KEY, the identity public key |
-| `tacky::ratchet store bundle STORE` | `{identity KEY signed_prekey {id N key KEY signature SIG} prekeys {{id N key KEY} ...}}`, the pre-keys at most 100 |
-| `tacky::ratchet store refill_prekeys STORE` | how many pre-keys were made to bring them back to 100; republish the bundle when it is not 0 |
-| `tacky::ratchet store rotate_signed_prekey STORE` | empty; the old signed pre-key is kept for one more rotation |
-| `tacky::ratchet store sign STORE BYTES` | SIG: XEdDSA over BYTES with the identity key, as the signed pre-key is signed (XEP-0384's Sig(IK, data)) |
-| `tacky::ratchet fingerprint KEY` | 64 lowercase hex digits, as clients show it |
-| `tacky::ratchet verify KEY BYTES SIG` | 1 when SIG is a signature over BYTES by the identity KEY, else 0. ENCODING (raised) when KEY is not a point |
+| `tacky::omemo::ratchet store new` | STORE: a new device, fresh identity, signed pre-key and 100 pre-keys |
+| `tacky::omemo::ratchet store from_bytes BYTES` | STORE from what `to_bytes` gave |
+| `tacky::omemo::ratchet store to_bytes STORE` | BYTES to keep (the secret keys are in them) |
+| `tacky::omemo::ratchet store free STORE` | empty |
+| `tacky::omemo::ratchet store identity STORE` | KEY, the identity public key |
+| `tacky::omemo::ratchet store bundle STORE` | `{identity KEY signed_prekey {id N key KEY signature SIG} prekeys {{id N key KEY} ...}}`, the pre-keys at most 100 |
+| `tacky::omemo::ratchet store refill_prekeys STORE` | how many pre-keys were made to bring them back to 100; republish the bundle when it is not 0 |
+| `tacky::omemo::ratchet store rotate_signed_prekey STORE` | empty; the old signed pre-key is kept for one more rotation |
+| `tacky::omemo::ratchet store sign STORE BYTES` | SIG: XEdDSA over BYTES with the identity key, as the signed pre-key is signed (XEP-0384's Sig(IK, data)) |
+| `tacky::omemo::ratchet fingerprint KEY` | 64 lowercase hex digits, as clients show it |
+| `tacky::omemo::ratchet verify KEY BYTES SIG` | 1 when SIG is a signature over BYTES by the identity KEY, else 0. ENCODING (raised) when KEY is not a point |
 
 `fingerprint` takes a key rather than a store because the ABI's does, and
 because the keys whose fingerprints a client shows are mostly other
-devices': `fingerprint [tacky::ratchet store identity $store]` is our own,
-`fingerprint [tacky::ratchet session remote_identity $session]` a peer's.
+devices': `fingerprint [tacky::omemo::ratchet store identity $store]` is our own,
+`fingerprint [tacky::omemo::ratchet session remote_identity $session]` a peer's.
 
 ### Sessions
 
 | command | result |
 |---|---|
-| `tacky::ratchet session initiate STORE -identity KEY -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}?` | SESSION, started from a peer's bundle as the initiator. `-signed_prekey` is the dict `store bundle` gives under `signed_prekey`, `-prekey` one element of its `prekeys` (the caller picks one at random; without it a bundle with no pre-keys still starts a session). CRYPTO when the signature does not verify under the identity |
-| `tacky::ratchet session accept STORE BYTES` | `{session SESSION key_material BYTES used_prekey N}`: a session started as the responder from a pre-key message (`prekey='true'`) of a device we have no session with. N is the one-time pre-key it consumed, 0 for none. Persist the store, `refill_prekeys` and republish |
-| `tacky::ratchet session encrypt_key SESSION STORE MATERIAL` | `{bytes BYTES prekey 0\|1}`: the `<key>` element's bytes, and whether it carries `prekey='true'`. MATERIAL is `payload seal`'s `key_material`, or empty for a heartbeat |
-| `tacky::ratchet session decrypt_key SESSION STORE BYTES PREKEY` | `{key_material BYTES used_prekey N}`: a `<key>` unwrapped; PREKEY is the element's `prekey` attribute as a boolean. Our heartbeats unwrap to empty material (other clients' carry some: a heartbeat is a message without `<payload>`). A pre-key message with a new base key restarts the session in place, and may consume a pre-key like `accept` (N then not 0) |
-| `tacky::ratchet session wants_heartbeat SESSION` | 1 when 53 messages have been unwrapped since we last wrapped one for this session: send a heartbeat. Else 0 |
-| `tacky::ratchet session remote_identity SESSION` | KEY, the peer's identity |
-| `tacky::ratchet session to_bytes SESSION` | BYTES to keep |
-| `tacky::ratchet session from_bytes BYTES` | SESSION from what `to_bytes` gave |
-| `tacky::ratchet session free SESSION` | empty |
+| `tacky::omemo::ratchet session initiate STORE -identity KEY -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}?` | SESSION, started from a peer's bundle as the initiator. `-signed_prekey` is the dict `store bundle` gives under `signed_prekey`, `-prekey` one element of its `prekeys` (the caller picks one at random; without it a bundle with no pre-keys still starts a session). CRYPTO when the signature does not verify under the identity |
+| `tacky::omemo::ratchet session accept STORE BYTES` | `{session SESSION key_material BYTES used_prekey N}`: a session started as the responder from a pre-key message (`prekey='true'`) of a device we have no session with. N is the one-time pre-key it consumed, 0 for none. Persist the store, `refill_prekeys` and republish |
+| `tacky::omemo::ratchet session encrypt_key SESSION STORE MATERIAL` | `{bytes BYTES prekey 0\|1}`: the `<key>` element's bytes, and whether it carries `prekey='true'`. MATERIAL is `payload seal`'s `key_material`, or empty for a heartbeat |
+| `tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY` | `{key_material BYTES used_prekey N}`: a `<key>` unwrapped; PREKEY is the element's `prekey` attribute as a boolean. Our heartbeats unwrap to empty material (other clients' carry some: a heartbeat is a message without `<payload>`). A pre-key message with a new base key restarts the session in place, and may consume a pre-key like `accept` (N then not 0) |
+| `tacky::omemo::ratchet session wants_heartbeat SESSION` | 1 when 53 messages have been unwrapped since we last wrapped one for this session: send a heartbeat. Else 0 |
+| `tacky::omemo::ratchet session remote_identity SESSION` | KEY, the peer's identity |
+| `tacky::omemo::ratchet session to_bytes SESSION` | BYTES to keep |
+| `tacky::omemo::ratchet session from_bytes BYTES` | SESSION from what `to_bytes` gave |
+| `tacky::omemo::ratchet session free SESSION` | empty |
 
 What to persist when (the ABI's rule): the store after `accept`,
 `refill_prekeys`, `rotate_signed_prekey` and a `decrypt_key` of a pre-key
@@ -79,12 +83,12 @@ as they were.
 
 | command | result |
 |---|---|
-| `tacky::ratchet payload seal PLAINTEXT` | `{iv IV ciphertext BYTES key_material MATERIAL}`: AES-128-GCM under a fresh key, IV 12 bytes, MATERIAL 32 bytes (key and tag) to wrap for every device with `encrypt_key` |
-| `tacky::ratchet payload open MATERIAL IV CIPHERTEXT` | PLAINTEXT bytes. MATERIAL 32 bytes, or 16 with the tag at the ciphertext's end (clients before 2018); IV 12 or 16 bytes |
+| `tacky::omemo::ratchet payload seal PLAINTEXT` | `{iv IV ciphertext BYTES key_material MATERIAL}`: AES-128-GCM under a fresh key, IV 12 bytes, MATERIAL 32 bytes (key and tag) to wrap for every device with `encrypt_key` |
+| `tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT` | PLAINTEXT bytes. MATERIAL 32 bytes, or 16 with the tag at the ciphertext's end (clients before 2018); IV 12 or 16 bytes |
 
 ## Errors
 
-A refusal from the ratchet is a Tcl error with `-errorcode {TACKY tackyomemo
+A refusal from the ratchet is a Tcl error with `-errorcode {TACKY tacky::omemo
 CODE NAME}`, CODE the ABI's status and NAME its `TACKY_OMEMO_E_*` without
 the prefix; scripts match on NAME (`lindex $::errorCode 3`):
 

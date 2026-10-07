@@ -30,7 +30,7 @@ package provide tacky::omemoharness 0.1
 
 package require snit
 package require tacky::xmpp::client
-package require tackyomemo 0.2
+package require tacky::omemo 0.2
 package require tcltest
 
 snit::type omemo_test_client {
@@ -307,7 +307,7 @@ snit::type omemo_fake_server {
     }
 }
 
-# Another client's device, on the same ratchet (tacky::ratchet), the way
+# Another client's device, on the same ratchet (tacky::omemo::ratchet), the way
 # such a client would drive it: what its account knows of lists and
 # bundles is set by hand (set_device_list, set_bundle), and it encrypts to
 # every device of the JIDs named and of its own account but itself,
@@ -329,23 +329,23 @@ snit::type omemo_test_peer {
 
     constructor args {
         $self configurelist $args
-        set Store [tacky::ratchet store new]
+        set Store [tacky::omemo::ratchet store new]
     }
     destructor {
-        dict for {k s} $Sessions { catch {tacky::ratchet session free $s} }
-        catch {tacky::ratchet store free $Store}
+        dict for {k s} $Sessions { catch {tacky::omemo::ratchet session free $s} }
+        catch {tacky::omemo::ratchet store free $Store}
     }
 
     method account_jid {} { return $options(-jid) }
     method device_id {} { return $options(-device) }
-    method fingerprint {} { binary encode hex [tacky::ratchet store identity $Store] }
-    method sign {bytes} { tacky::ratchet store sign $Store $bytes }
+    method fingerprint {} { binary encode hex [tacky::omemo::ratchet store identity $Store] }
+    method sign {bytes} { tacky::omemo::ratchet store sign $Store $bytes }
 
     # The bundle it publishes under profile $p (the keys are the same).
     method bundle {p} {
-        set b [tacky::ratchet store bundle $Store]
+        set b [tacky::omemo::ratchet store bundle $Store]
         set spk [dict get $b signed_prekey]
-        dict create profile $p identity_key \x05[tacky::ratchet store identity $Store] \
+        dict create profile $p identity_key \x05[tacky::omemo::ratchet store identity $Store] \
             signed_pre_key \x05[dict get $spk key] signed_pre_key_id [dict get $spk id] \
             signature [dict get $spk signature] \
             prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key \x05[dict get $k key] }]
@@ -360,7 +360,7 @@ snit::type omemo_test_peer {
         set b [dict get $Bundles [list $jid $dev]]
         set pks [dict get $b prekeys]
         set pk [lindex $pks [expr {int(rand() * [llength $pks])}]]
-        set s [tacky::ratchet session initiate $Store \
+        set s [tacky::omemo::ratchet session initiate $Store \
             -identity [::taco::omemo::raw [dict get $b identity_key]] \
             -signed_prekey [dict create id [dict get $b signed_pre_key_id] \
                 key [::taco::omemo::raw [dict get $b signed_pre_key]] signature [dict get $b signature]] \
@@ -372,7 +372,7 @@ snit::type omemo_test_peer {
     # {status ok enc E}: $plaintext (bytes) for every device of $jids and of
     # its own account under $p.
     method encrypt {p jids plaintext} {
-        set sealed [tacky::ratchet payload seal $plaintext]
+        set sealed [tacky::omemo::ratchet payload seal $plaintext]
         set enc [$self Wrap $p $jids [dict get $sealed key_material]]
         dict create status ok enc [dict replace $enc iv [dict get $sealed iv] \
             payload [dict get $sealed ciphertext]]
@@ -414,7 +414,7 @@ snit::type omemo_test_peer {
                 lappend keys [dict create device $dev kex 1 jid $jid data [tacky::crypto::random 40]]
                 continue
             }
-            set w [tacky::ratchet session encrypt_key [$self Session $jid $dev] $Store $material]
+            set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev] $Store $material]
             lappend keys [dict create device $dev kex [dict get $w prekey] jid "" data [dict get $w bytes]]
         }
         dict create profile $p sender_device $options(-device) keys $keys iv "" payload ""
@@ -436,26 +436,26 @@ snit::type omemo_test_peer {
         set key [list $jid $dev]
         try {
             if {[dict exists $Sessions $key]} {
-                set r [tacky::ratchet session decrypt_key [dict get $Sessions $key] $Store \
+                set r [tacky::omemo::ratchet session decrypt_key [dict get $Sessions $key] $Store \
                     [dict get $mine data] [dict get $mine kex]]
             } elseif {[dict get $mine kex]} {
-                set r [tacky::ratchet session accept $Store [dict get $mine data]]
+                set r [tacky::omemo::ratchet session accept $Store [dict get $mine data]]
                 dict set Sessions $key [dict get $r session]
                 dict set d session_established 1
             } else {
                 return [dict set d status no_session]
             }
-        } trap {TACKY tackyomemo} {err opts} {
+        } trap {TACKY tacky::omemo} {err opts} {
             return [dict set d status [dict get {CRYPTO crypto STATE duplicate ENCODING crypto} \
                 [lindex [dict get $opts -errorcode] 3]]]
         }
-        if {[dict get $r used_prekey]} { tacky::ratchet store refill_prekeys $Store }
+        if {[dict get $r used_prekey]} { tacky::omemo::ratchet store refill_prekeys $Store }
         if {[dict get $mine kex]} { dict set d session_established 1 }
         set material [dict get $r key_material]
         if {[dict get $enc payload] eq ""} {
             return [dict replace $d is_key_transport 1 key $material]
         }
-        dict set d plaintext [tacky::ratchet payload open $material [dict get $enc iv] [dict get $enc payload]]
+        dict set d plaintext [tacky::omemo::ratchet payload open $material [dict get $enc iv] [dict get $enc payload]]
         return $d
     }
 }

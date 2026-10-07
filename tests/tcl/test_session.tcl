@@ -295,14 +295,14 @@ close $silent
 # the assertion is that the dict recovered on the far side is the one the
 # ratchet exported, byte for byte.
 
-package require tackyomemo 0.2
+package require tacky::omemo 0.2
 
 # A device's bundle as OMEMO 0.3 publishes it: the ratchet's raw keys with
 # their 0x05.
 proc bundle_of {store} {
-    set b [tacky::ratchet store bundle $store]
+    set b [tacky::omemo::ratchet store bundle $store]
     set spk [dict get $b signed_prekey]
-    dict create profile legacy identity_key \x05[tacky::ratchet store identity $store] \
+    dict create profile legacy identity_key \x05[tacky::omemo::ratchet store identity $store] \
         signed_pre_key \x05[dict get $spk key] signed_pre_key_id [dict get $spk id] \
         signature [dict get $spk signature] \
         prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key \x05[dict get $k key] }]
@@ -345,8 +345,8 @@ tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port [p
     -username me -password secret
 tacky::xmpp::session::connect $h
 wait_event $h ready
-set A [tacky::ratchet store new]
-set B [tacky::ratchet store new]
+set A [tacky::omemo::ratchet store new]
+set B [tacky::omemo::ratchet store new]
 set bdev 4242
 set bundle [bundle_of $B]
 set bnodeLocal [bundle_node $bundle]
@@ -365,14 +365,14 @@ foreach {label payload} [list compact [jwrite $bnodeLocal] pretty [jwrite -prett
     set pk [lindex [dict get $got prekeys] 0]
     set raw {apply {{k} {string range $k 1 end}}}
     check "$label bundle starts a session after the round trip" {![catch {
-        tacky::ratchet session free [tacky::ratchet session initiate $A \
+        tacky::omemo::ratchet session free [tacky::omemo::ratchet session initiate $A \
             -identity [{*}$raw [dict get $got identity_key]] \
             -signed_prekey [dict create id [dict get $got signed_pre_key_id] \
                 key [{*}$raw [dict get $got signed_pre_key]] signature [dict get $got signature]] \
             -prekey [dict create id [dict get $pk id] key [{*}$raw [dict get $pk key]]]]
     } err]}
 }
-tacky::ratchet store free $A; tacky::ratchet store free $B
+tacky::omemo::ratchet store free $A; tacky::omemo::ratchet store free $B
 tacky::xmpp::session::destroy $h
 peer destroy
 

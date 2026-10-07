@@ -1,4 +1,4 @@
-# taco_omemo tests: the module over tacky::ratchet, driven by the stanzas it
+# taco_omemo tests: the module over tacky::omemo::ratchet, driven by the stanzas it
 # writes and the events it raises. No network: `omemo_fake_server` plays the
 # PEP service, and the peer (romeo) is an `omemo_test_peer` -- another
 # client's device on the same ratchet.

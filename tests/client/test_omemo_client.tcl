@@ -370,7 +370,7 @@ test omemo-client-otr-data-without-a-hint-is-a-notice {an OTR data message or fr
 # XEP-0280 carbons through the real client: the unwrap in client.tcl, then
 # OMEMO on the inner message. No test sent one through before 2026-09-30.
 # A received carbon is romeo's message to another of our resources; a sent
-# carbon is one our other device (J2, a bare tackyomemo account under our own
+# carbon is one our other device (J2, a bare tacky::omemo account under our own
 # JID) wrote to romeo, which this device reads because J2 encrypted to it.
 proc ::test::omemoclient::carbon {kind inner} {
     variable JBARE; variable JFULL
