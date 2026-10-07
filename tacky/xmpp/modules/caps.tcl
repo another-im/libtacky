@@ -4,9 +4,26 @@ package require base64
 if 0 {
     taco_caps - XEP-0115 Entity Capabilities support.
 
-    Generates verification string and <c/> element for outgoing presence.
-    Responds to disco#info queries. Processes incoming presence <c/> elements,
-    queries and validates remote caps, caches in SQLite.
+    Generates the verification string and <c/> element for outgoing
+    presence. Processes incoming presence <c/> elements, queries and
+    validates remote caps, caches in SQLite. Asks the account's server its
+    own disco#info once per session (server_features).
+
+    What the entity answers about itself is the disco module's (disco.tcl):
+    caps hashes the disco module's answer for the entity itself, so the ver
+    always names exactly what a peer is told, and registers node#ver there
+    as an alias of it. On a client caps also feeds that answer: the client
+    identity (-client-name / -client-form, Tacky on a pc otherwise), the
+    features modules add through `caps addFeature` (a forward to `disco
+    feature`, kept for its many callers) and the client's own message
+    features, and it has the disco module serve ping (XEP-0199), version
+    (XEP-0092: refused unless the setting software_version_private is 0,
+    and then told to roster contacts and our own resources only) and time
+    (XEP-0202: told to roster contacts and our own resources, the audience
+    a told version has). The client installs caps before disco, so what
+    caps registers waits for the disco module's <DiscoReady>. On a
+    component caps advertises nothing of its own: it hashes what the
+    component's disco answers, nothing it cannot answer.
 
     Peers' caps are asked at most -max-queries (4) at a time; up to
     -max-queued (256) more wait, a roster contact's, a known room's and our
@@ -18,6 +35,9 @@ if 0 {
     Usage:
         Instantiated by Client, not directly.
         $client caps cNode          - get <c/> element dict for inclusion in presence
+        $client caps own            - {node ver hash identities features}
+        $client caps addFeature VAR - advertise VAR (the disco module's
+                                      `feature`, on the entity itself)
         $client caps discoFor $ver  - get cached identity + features for a ver hash
         $client caps peerHas $bareJid $wanted
                                     - 1 when one online resource resolved to
@@ -31,24 +51,26 @@ if 0 {
             -> {name version os}; a refusal reaches -onerror as text
         tacky caps time -acc $acc ?-to $jid? -command $cb ?-onerror $ecb?
             -> {tzo utc offset_ms} (XEP-0202); without -to our server is asked
-
-    Answered here: disco#info, urn:xmpp:ping (XEP-0199), jabber:iq:version
-    (XEP-0092: refused unless the setting software_version_private is 0,
-    and then answered to roster contacts and our own resources only) and
-    urn:xmpp:time (XEP-0202: answered to roster contacts and our own
-    resources, the audience a told version has, and refused to anyone else).
 }
 
 snit::type taco_caps {
     variable client
 
-    # Our identity and features (hardcoded, updated manually as XEPs are added)
-    variable identities {}
+    # What caps registers on the disco module for a client: the identity
+    # {category type name lang} and the features (its defaults and what
+    # modules added), kept so a module made before disco has them waiting.
+    variable Identity ""
     variable features {}
+    # 1 once the disco module has them (its <DiscoReady>, or at once when
+    # it was made first).
+    variable DiscoUp 0
 
-    # Cached values (invalidated when identity/features change)
+    # The verification string and the disco#info node it hashes (with its
+    # node attribute node#ver), rebuilt after the entity's answer changes.
     variable cachedQueryNode ""
     variable cachedVer ""
+    # The node#ver alias registered on the disco module, "" for none.
+    variable Alias ""
 
     # ver hashes with a disco#info query in flight, ver -> the JID asked
     variable Resolving -array {}
@@ -84,54 +106,73 @@ snit::type taco_caps {
         $self configurelist $args
         set client $options(-client)
 
-        # Our identity: the client's name and form when the host said them
-        # (client.tcl's -client-name / -client-form), Tacky on a pc otherwise.
-        set name [$client cget -client-name]
-        set form [$client cget -client-form]
-        if {$name eq ""} { set name Tacky }
-        if {$form eq ""} { set form pc }
-        set identities [list [dict create category client type $form name $name lang ""]]
+        if {[$self Kind] eq "client"} {
+            # Our identity: the client's name and form when the host said
+            # them (client.tcl's -client-name / -client-form), Tacky on a pc
+            # otherwise.
+            set name [$client cget -client-name]
+            set form [$client cget -client-form]
+            if {$name eq ""} { set name Tacky }
+            if {$form eq ""} { set form pc }
+            set Identity [dict create category client type $form name $name lang ""]
 
-        # Default features
-        set features [lsort {
-            http://jabber.org/protocol/caps
-            http://jabber.org/protocol/disco#info
-            http://jabber.org/protocol/disco#items
-            http://jabber.org/protocol/chatstates
-            urn:xmpp:receipts
-            urn:xmpp:chat-markers:0
-            urn:xmpp:reactions:0
-            urn:xmpp:ping
-            urn:xmpp:time
-            jabber:iq:version
-        }]
+            # The client's own features; disco#info, disco#items, ping,
+            # version and time are the disco module's.
+            set features [lsort {
+                http://jabber.org/protocol/caps
+                http://jabber.org/protocol/chatstates
+                urn:xmpp:receipts
+                urn:xmpp:chat-markers:0
+                urn:xmpp:reactions:0
+            }]
 
-        # Register disco#info IQ handler
-        $client iq handler get http://jabber.org/protocol/disco#info \
-            [mymethod OnDiscoInfoGet]
-        # XEP-0199: a ping is answered with an empty result, from anyone
-        # (a server checking the link, a room checking we are still in it,
-        # a contact); it carries nothing to trust or keep.
-        $client iq handler get http://jabber.org/protocol/disco#items \
-            [mymethod OnDiscoItemsGet]
-        $client iq handler get urn:xmpp:ping [mymethod OnPing]
-        $client iq handler get jabber:iq:version [mymethod OnVersionGet]
-        $client iq handler get urn:xmpp:time [mymethod OnTimeGet]
-
-        # The server's own disco#info, asked once per fresh session, so a
-        # settings screen can list what the account's server does and a
-        # module can check a feature without a round trip of its own.
-        $client bus subscribe $self <Ready> [mymethod OnReady]
-        $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+            # The server's own disco#info, asked once per fresh session, so
+            # a settings screen can list what the account's server does and
+            # a module can check a feature without a round trip of its own.
+            $client bus subscribe $self <Ready> [mymethod OnReady]
+            $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        }
+        $client bus subscribe $self <DiscoReady> [mymethod OnDiscoReady]
+        $client bus subscribe $self <DiscoChanged> [mymethod OnDiscoChanged]
+        # A disco module made before caps (a component's) is there already.
+        if {![catch {$client disco has ""}]} { $self OnDiscoReady [list $client disco] }
     }
 
     destructor {
-        catch {$client iq unhandler get http://jabber.org/protocol/disco#info}
-        catch {$client iq unhandler get http://jabber.org/protocol/disco#items}
-        catch {$client iq unhandler get urn:xmpp:ping}
-        catch {$client iq unhandler get jabber:iq:version}
-        catch {$client iq unhandler get urn:xmpp:time}
         catch {$client bus unsubscribe $self}
+        if {$Alias ne ""} { catch {$client disco unalias $Alias} }
+    }
+
+    method Kind {} {
+        if {[catch {$client kind} kind]} { return client }
+        return $kind
+    }
+
+    # The disco module is there (DISCO its own command: during its
+    # constructor the entity's `disco` is not installed yet): what caps
+    # holds for it goes in.
+    method OnDiscoReady {disco} {
+        if {$DiscoUp} return
+        set DiscoUp 1
+        if {$Identity eq ""} return
+        set name [dict get $Identity name]
+        $disco identity [dict get $Identity category] [dict get $Identity type] -name $name
+        $disco feature {*}$features
+        $disco serve ping
+        $disco serve version -name $name -allow [mymethod MayTellVersion]
+        $disco serve time -allow [mymethod MayKnowVersion]
+    }
+
+    # The entity's own answer changed: the ver is stale, and the old node#ver
+    # is no longer ours to describe.
+    method OnDiscoChanged {node} {
+        if {$node ne ""} return
+        set cachedVer ""
+        set cachedQueryNode ""
+        if {$Alias ne ""} {
+            catch {$client disco unalias $Alias}
+            set Alias ""
+        }
     }
 
     # -- the server's features (its own disco#info) -----------------------
@@ -192,15 +233,15 @@ snit::type taco_caps {
     method server_query {} { return $ServerQuery }
 
     # What we advertise (XEP-0115): {node ver hash identities features},
-    # identities as {category type name}.
+    # identities as {category type name}, as the disco module answers them.
     method own {} {
         $self BuildIfNeeded
         return [dict create node $options(-node) ver $cachedVer hash sha-1 \
-            identities [lmap id $identities {
-                dict create category [dict get $id category] \
-                    type [dict get $id type] name [dict get $id name]
+            identities [lmap id [xsearch $cachedQueryNode identity] {
+                dict create category [xsearch $id -get @category] \
+                    type [xsearch $id -get @type] name [xsearch $id -get @name]
             }] \
-            features $features]
+            features [xsearch $cachedQueryNode feature -gather @var]]
     }
 
     # Whether the account's server advertised a feature. {} before the answer.
@@ -283,32 +324,8 @@ snit::type taco_caps {
         if {$callback ne ""} { {*}$callback $out }
     }
 
-    # XEP-0092, the answering side: our name (the identity's) and the
-    # library's version, never the operating system (§3 leaves it out
-    # freely, and it says too much). The installation setting
-    # `software_version_private`, 1 unless set to 0, keeps it all to
-    # ourselves: the query is refused with service-unavailable, which §2
-    # allows an entity that does not want to say. At 0 it is told to a
-    # roster contact and to our own resources, never to a stranger or a
-    # room occupant.
-    method OnVersionGet {stanza} {
-        set from [xsearch $stanza -get @from]
-        if {![string is false -strict [taco_setting_get $client software_version_private 1]]
-                || ![$self MayKnowVersion $from]} {
-            $client iq respond -type error -for $stanza -payload [j error -type cancel {
-                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
-            }]
-            return
-        }
-        set name [dict get [lindex $identities 0] name]
-        $client iq respond -for $stanza -payload [j query -ns jabber:iq:version {
-            j name -body $name
-            j version -body [SoftwareVersion]
-        }]
-    }
-
-    # Whether $from (a version query's sender) is our own account or a
-    # roster contact with a subscription either way.
+    # Whether $from (a version or time query's sender) is our own account
+    # or a roster contact with a subscription either way.
     method MayKnowVersion {from} {
         if {$from eq "" || ![jid valid $from]} { return 0 }
         if {[jid matches-bare $from [$client cget -jid]]} { return 1 }
@@ -317,61 +334,20 @@ snit::type taco_caps {
         expr {$sub in {to from both}}
     }
 
-    # The library's version: a build that stamps one sets ::tacky::version;
-    # otherwise the taco package's.
-    proc SoftwareVersion {} {
-        if {[info exists ::tacky::version] && $::tacky::version ne ""} {
-            return $::tacky::version
+    # XEP-0092's audience: the installation setting
+    # `software_version_private`, 1 unless set to 0, keeps it all to
+    # ourselves (the disco module refuses with service-unavailable, which
+    # §2 allows an entity that does not want to say); at 0 it is told to a
+    # roster contact and to our own resources, never to a stranger or a
+    # room occupant. The OS is never told (§3 leaves it out freely).
+    method MayTellVersion {from} {
+        if {![string is false -strict [taco_setting_get $client software_version_private 1]]} {
+            return 0
         }
-        return [package present tacky::xmpp::client]
+        $self MayKnowVersion $from
     }
 
-    # -- XEP-0202: entity time, both ways ------------------------------------
-
-    # The clock and the zone an answer reads, as seams: Now "" is the system
-    # clock (seconds), Zone "" the device's own zone; a test sets either
-    # (Zone takes what `clock format -timezone` does: +0530, :Europe/Paris).
-    typevariable Now ""
-    typevariable Zone ""
-
-    # The device's offset from UTC at $secs as XEP-0082's TZD, always signed
-    # hours and minutes (+00:00 for UTC itself, the form §3 shows).
-    proc Tzo {secs} {
-        upvar ::taco_caps::Zone Zone
-        # Not expr's ?: -- it would read +0530 as the number 530.
-        set tz :localtime
-        if {$Zone ne ""} { set tz $Zone }
-        set z [clock format $secs -format %z -timezone $tz]
-        return "[string range $z 0 2]:[string range $z 3 4]"
-    }
-
-    # {tzo utc} now: the offset, and UTC as RFC 3339 with no fractions.
-    proc TimeNow {} {
-        upvar ::taco_caps::Now Now
-        set secs [expr {$Now eq "" ? [clock seconds] : $Now}]
-        return [list [Tzo $secs] \
-            [clock format $secs -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]]
-    }
-
-    # The answering side. The zone says where a person is, so it goes where
-    # a told version goes (MayKnowVersion): our own resources and roster
-    # contacts with a subscription either way; a stranger, a room occupant
-    # or a server is refused service-unavailable, as XEP-0092's stranger
-    # is. No setting holds it back from those: unlike the software, the
-    # zone is what a contact's client shows beside their name.
-    method OnTimeGet {stanza} {
-        if {![$self MayKnowVersion [xsearch $stanza -get @from]]} {
-            $client iq respond -type error -for $stanza -payload [j error -type cancel {
-                j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
-            }]
-            return
-        }
-        lassign [TimeNow] tzo utc
-        $client iq respond -for $stanza -payload [j time -ns urn:xmpp:time {
-            j tzo -body $tzo
-            j utc -body $utc
-        }]
-    }
+    # -- XEP-0202: entity time, the asking side (the disco module answers) --
 
     # time ?-to jid? -command cmd ?-onerror ecmd?
     # Asks an entity (our server without -to) its XEP-0202 time. -command
@@ -420,15 +396,14 @@ snit::type taco_caps {
         }
     }
 
-    # Register an additional disco feature (e.g. namespace+notify for PEP)
+    # Advertise an additional feature on the entity itself (e.g.
+    # namespace+notify for PEP): the disco module's `feature`, held here
+    # until the disco module is made.
     method addFeature {feat} {
-        if {$feat ni $features} {
-            lappend features $feat
-            set features [lsort $features]
-            # Invalidate cached ver/query so they get rebuilt
-            set cachedVer ""
-            set cachedQueryNode ""
-        }
+        if {$feat in $features} return
+        lappend features $feat
+        set features [lsort $features]
+        if {$DiscoUp} { $client disco feature $feat }
     }
 
     # Return <c/> element dict for inclusion in outgoing presence
@@ -473,29 +448,21 @@ snit::type taco_caps {
         $self BuildQueryNode
     }
 
+    # The disco module's answer for the entity itself, hashed; its node
+    # attribute is node#ver, which the disco module answers as an alias.
     method BuildQueryNode {} {
-        set cachedQueryNode [j query -ns http://jabber.org/protocol/disco#info \
-                                 -node PLACEHOLDER {
-            foreach id $identities {
-                set idArgs {}
-                foreach key {category type name} {
-                    set val [dict get $id $key]
-                    if {$val ne ""} {
-                        lappend idArgs -$key $val
-                    }
-                }
-                set lang [dict get $id lang]
-                if {$lang ne ""} {
-                    lappend idArgs -xml:lang $lang
-                }
-                j identity {*}$idArgs
-            }
-            foreach feat $features {
-                j feature -var $feat
-            }
-        }]
-        set cachedVer [$self HashDiscoQuery $cachedQueryNode]
-        dict set cachedQueryNode attrs node "$options(-node)#$cachedVer"
+        set query [$client disco query]
+        set ver [$self HashDiscoQuery $query]
+        set node "$options(-node)#$ver"
+        if {$Alias ne $node} {
+            if {$Alias ne ""} { $client disco unalias $Alias }
+            $client disco alias $node
+            set Alias $node
+        }
+        dict set query attrs node $node
+        set cachedQueryNode $query
+        set cachedVer $ver
+        return $cachedQueryNode
     }
 
     # The hash side of XEP-0115 is stateless, so it is procs: a caller with
@@ -643,43 +610,6 @@ snit::type taco_caps {
 
     proc HashDiscoQuery {queryNode} {
         ::base64::encode [::sha1::sha1 -bin [encoding convertto utf-8 [VerificationString $queryNode]]]
-    }
-
-    # Our features, for no node or for our caps node; any other node is not
-    # ours to describe (XEP-0030 §3.1, item-not-found). The answer carries
-    # the node the query named, and none when it named none (§3.1: the
-    # node is echoed, not invented).
-    method OnDiscoInfoGet {stanza} {
-        $self BuildIfNeeded
-        set node [xsearch $stanza query -ns http://jabber.org/protocol/disco#info -get @node]
-        if {$node ne "" && $node ne [dict get $cachedQueryNode attrs node]} {
-            $self NotFound $stanza
-            return
-        }
-        set answer $cachedQueryNode
-        if {$node eq ""} { dict unset answer attrs node }
-        $client iq respond -for $stanza -payload $answer
-    }
-
-    # XEP-0030 §4: a client has no items to list. The entity itself answers
-    # an empty list; a node it does not have is item-not-found.
-    method OnDiscoItemsGet {stanza} {
-        set node [xsearch $stanza query -ns http://jabber.org/protocol/disco#items -get @node]
-        if {$node ne ""} {
-            $self NotFound $stanza
-            return
-        }
-        $client iq respond -for $stanza -payload [j query -ns http://jabber.org/protocol/disco#items]
-    }
-
-    method NotFound {stanza} {
-        $client iq respond -type error -for $stanza -payload [j error -type cancel {
-            j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
-        }]
-    }
-
-    method OnPing {stanza} {
-        $client iq respond -for $stanza -payload ""
     }
 
     method OnPresence {stanza} {

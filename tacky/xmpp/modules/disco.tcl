@@ -1,4 +1,9 @@
-# taco_disco - XEP-0030 Service Discovery on demand, for the front end.
+# taco_disco - XEP-0030 Service Discovery, both halves, for any entity: a
+# client (taco_client) or a component (tacky::xmpp::component's entity). It
+# uses only the entity interface (kind, cget -jid, iq request/handler/respond,
+# bus, emit, log), so the same file serves both.
+#
+# == Asking (the front end's plain question about one entity) ==
 #
 # The search module walks the domain once and keeps the services; caps keeps
 # the server's own features. This is the plain question a client asks about
@@ -38,19 +43,144 @@
 #       or too-many-pages).
 #   A refusal reaches -onerror as the server's text, or the fallback with
 #   the stanza condition in parentheses.
+#   `$E disco collect JID NODE CMD ONERROR ?ANNOUNCE?` is the same walk for a
+#   module (search's domain walk), with no <Empty> when ANNOUNCE is 0.
+#
+# == Answering (what this entity says of itself) ==
+#
+# The module installs the disco#info and disco#items handlers when it is
+# made, so every entity answers both. What it answers is a table of nodes,
+# node "" being the entity itself with no node attribute; whoever registers
+# something under a node shares the table (caps the client's identity and
+# features, adhoc its commands node, bob its feature, a component's host its
+# own), and a node is nothing special: one built by a module answers exactly
+# like one a host built by hand.
+#
+#   $E disco identity CATEGORY TYPE ?-name N? ?-lang L? ?-node NODE?
+#                                           add one (repeats are kept)
+#   $E disco feature VAR ?VAR ..? ?-node NODE?     add (a set: once each)
+#   $E disco form FORMDICT ?-node NODE?     XEP-0128 extended information,
+#                                           offered as a result form; one
+#                                           ::tacky::forms::offer cannot write
+#                                           is an error here, at registration
+#   $E disco listing -list LIST ?-node NODE?
+#   $E disco listing -command CMD ?-node NODE?
+#                                           the node's disco#items: LIST
+#                                           {{jid J ?name N? ?node X?} ..}, or
+#                                           {*}CMD FROM NODE -> LIST
+#   $E disco entity CMD                     requests to an address other than
+#                                           the entity's own (a component's
+#                                           user@D or D/res): {*}CMD info|items
+#                                           TO NODE FROM -> {identities ..
+#                                           features .. forms ..} | LIST;
+#                                           "" drops it
+#   $E disco forget ?-node NODE?            a node's registrations, all of them
+#   $E disco remove identity CATEGORY TYPE ?-node NODE?
+#   $E disco remove feature VAR ?-node NODE?
+#   $E disco remove listing ?-node NODE?    one registration at a time
+#   $E disco alias NODE | unalias NODE      NODE answers disco#info as the
+#                                           entity itself does (caps' node#ver);
+#                                           disco#items on it is item-not-found
+#   $E disco has NODE -> 1|0                whether NODE answers disco#info
+#   $E disco query ?-node NODE?             the <query/> disco#info answers for
+#                                           NODE of the entity itself (no node
+#                                           attribute for ""; caps hashes it)
+#   $E disco serve ping                     XEP-0199: answer pings, from anyone
+#   $E disco serve version ?-name N? ?-version V? ?-os O? ?-allow CMD?
+#                                           XEP-0092; -version defaults to the
+#                                           library's, the OS is told only when
+#                                           -os names one
+#   $E disco serve time ?-allow CMD?        XEP-0202: the device's offset and UTC
+#   $E disco unserve ping|version|time
+#       Each served answer advertises its feature on the entity itself. -allow
+#       is {*}CMD FROM -> 1|0 (FROM the requester's JID as it came); a 0, a
+#       throw or a non-boolean is service-unavailable, which XEP-0092 §2
+#       allows an entity that does not want to say. Without -allow, everyone.
+#
+# The entity itself (node "") always lists disco#info and disco#items and
+# the served features; while nobody registered an identity there it carries
+# -default-identity ({category C type T name N}, "" for none: a component's
+# wiring sets `component generic` named by its -name). Other nodes, aliases
+# aside, and the entity callback's answers get neither.
+#
+# disco#info answers identities sorted by category, type, lang and name
+# (lang written as xml:lang), features sorted and unique, then the forms.
+# A node nobody registered is item-not-found; disco#items on the entity
+# itself with nothing registered is an empty list. Which address is "the
+# entity itself": for a client, whatever reaches it (the server routes only
+# its own JIDs to it); for a component, its domain with no localpart and no
+# resource, anything else going to the entity callback (item-not-found
+# without one). FROM handed to a callback is the requester's prepared bare
+# JID. A callback may refuse with the error rule (::tacky::xmpp::fail, or a
+# component's `fail`): the router answers that error; any other throw is
+# internal-server-error.
+#
+# Every change of a node's registrations publishes `<DiscoChanged> NODE` on
+# the entity's bus (caps hashes the entity itself again), and the module
+# publishes `<DiscoReady> DISCO` once made (DISCO the module's own command,
+# since the entity's `disco` is installed only after), so a module made
+# before it (a client installs caps before disco) can register then.
+#
+# A client answers today what caps advertised: its identity and features
+# (caps registers them on node ""), its node#ver (caps' alias), pings, and
+# its version and time to its own resources and roster contacts (caps' -allow).
+# A component answers what its host and its modules registered.
+
+if {[info commands ::tacky::rsm::parse] eq ""} {
+    source [file join [file dirname [info script]] rsm.tcl]
+}
 
 snit::type taco_disco {
     variable client
 
     option -client -readonly yes
+    # {category C type T name N} for the entity itself while it has no
+    # identity registered, or "" for none.
+    option -default-identity -default ""
 
     typevariable NS_ITEMS http://jabber.org/protocol/disco#items
     typevariable NS_INFO  http://jabber.org/protocol/disco#info
+    typevariable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
+
+    # node -> {identities {..} features {..} forms {..} ?items {list L}|{cmd C}?}
+    variable Nodes {}
+    # node -> 1: answers disco#info as the entity itself
+    variable Aliases {}
+    # The entity callback, or "".
+    variable Entity ""
+    # ping|version|time -> the served answer's options
+    variable Served {}
+
+    typevariable ServedFeature -array {
+        ping    urn:xmpp:ping
+        version jabber:iq:version
+        time    urn:xmpp:time
+    }
+    typevariable ServedNs -array {
+        ping    urn:xmpp:ping
+        version jabber:iq:version
+        time    urn:xmpp:time
+    }
 
     constructor args {
         $self configurelist $args
         set client $options(-client)
+        $client iq handler get $NS_INFO [mymethod OnInfo]
+        $client iq handler get $NS_ITEMS [mymethod OnItems]
+        # The module itself rides along: the entity's `disco` is not
+        # installed until this constructor returns.
+        $client bus publish <DiscoReady> $self
     }
+
+    destructor {
+        catch {$client iq unhandler get $NS_INFO}
+        catch {$client iq unhandler get $NS_ITEMS}
+        foreach what [dict keys $Served] {
+            catch {$client iq unhandler get $ServedNs($what)}
+        }
+    }
+
+    # -- asking ------------------------------------------------------------
 
     method describe {args} {
         array set opts {-command "" -onerror "" -node ""}
@@ -59,10 +189,10 @@ snit::type taco_disco {
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
         $client iq request -type get -to [dict get $args -jid] \
             -payload [j query -ns $NS_INFO {*}$nodeAttr] \
-            -command [mymethod OnInfo $opts(-command) $opts(-onerror)]
+            -command [mymethod OnInfoAnswer $opts(-command) $opts(-onerror)]
     }
 
-    method OnInfo {command onerror stanza} {
+    method OnInfoAnswer {command onerror stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             $self Fail $onerror $stanza "The entity did not describe itself"
             return
@@ -125,15 +255,15 @@ snit::type taco_disco {
             -payload [j query -ns $NS_ITEMS {*}$nodeAttr {
                 if {$after ne ""} { j #as-is [::tacky::rsm::request -after $after] }
             }] \
-            -command [mymethod OnItems $jid $node $command $onerror $have $after $page $announce]
+            -command [mymethod OnItemsAnswer $jid $node $command $onerror $have $after $page $announce]
     }
 
     # The conditions that mean an empty listing rather than a failure.
     typevariable EMPTY_CONDITIONS {item-not-found feature-not-implemented}
 
-    method OnItems {jid node command onerror have after page announce stanza} {
+    method OnItemsAnswer {jid node command onerror have after page announce stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            set err [stanza_error $stanza]
+            set err [::tacky::xmpp::stanza_error $stanza]
             if {$page > 1} {
                 # A later page failed: what came is kept, and said to be short.
                 $self Truncated $jid $node $have "" [dict get $err condition] $command
@@ -143,7 +273,7 @@ snit::type taco_disco {
                 $self Fail $onerror $stanza "The entity lists nothing"
                 return
             }
-            jlog debug "disco items $jid[expr {$node ne "" ? " node $node" : ""}]: [dict get $err condition], listing nothing"
+            $self Log debug "disco items $jid[expr {$node ne "" ? " node $node" : ""}]: [dict get $err condition], listing nothing"
             if {$announce} {
                 $client emit disco <Empty> -jid $jid -node $node -condition [dict get $err condition]
             }
@@ -180,7 +310,7 @@ snit::type taco_disco {
     # A listing that could not be read to its end: the items that came, and
     # disco <Truncated> so a browser does not take them for all of it.
     method Truncated {jid node have count reason command} {
-        jlog warn "disco items $jid: listing cut short after [llength $have] items ($reason)"
+        $self Log warn "disco items $jid: listing cut short after [llength $have] items ($reason)"
         $client emit disco <Truncated> -jid $jid -node $node \
             -received [llength $have] -count $count -reason $reason
         if {$command ne ""} { {*}$command $have }
@@ -189,7 +319,7 @@ snit::type taco_disco {
     method Fail {onerror stanza fallback} {
         set text $fallback
         if {$stanza ne ""} {
-            set err [stanza_error $stanza]
+            set err [::tacky::xmpp::stanza_error $stanza]
             if {[dict get $err text] ne ""} {
                 set text [dict get $err text]
             } elseif {[dict get $err condition] ne "unknown"} {
@@ -197,5 +327,448 @@ snit::type taco_disco {
             }
         }
         if {$onerror ne ""} { {*}$onerror $text }
+    }
+
+    method Log {level text} {
+        # The entity's log; a client from before `log` writes jlog.
+        if {[catch {$client log $level $text}]} { catch {jlog $level $text} }
+    }
+
+    method Kind {} {
+        if {[catch {$client kind} kind]} { return client }
+        return $kind
+    }
+
+    # -- answering: the table ----------------------------------------------
+
+    proc Opts {usage allowed argv} {
+        if {[llength $argv] % 2} { error "wrong # args: should be \"$usage\"" }
+        set out {}
+        foreach {k v} $argv {
+            if {$k ni $allowed} { error "unknown option \"$k\": should be \"$usage\"" }
+            dict set out $k $v
+        }
+        return $out
+    }
+
+    proc List {nd key} {
+        if {[dict exists $nd $key]} { return [dict get $nd $key] }
+        return {}
+    }
+
+    method NodeOf {node} {
+        if {[dict exists $Nodes $node]} { return [dict get $Nodes $node] }
+        return [dict create identities {} features {} forms {}]
+    }
+
+    # Store a node's dict; one left with no identity, feature, form or
+    # listing drops out of the table, so it answers item-not-found again.
+    method Store {node nd} {
+        if {![llength [List $nd identities]] && ![llength [List $nd features]]
+                && ![llength [List $nd forms]] && ![dict exists $nd items]} {
+            dict unset Nodes $node
+        } else {
+            dict set Nodes $node $nd
+        }
+        $self Changed $node
+    }
+
+    method Changed {node} {
+        $client bus publish <DiscoChanged> $node
+    }
+
+    method identity {category itype args} {
+        set o [Opts "identity CATEGORY TYPE ?-name N? ?-lang L? ?-node NODE?" \
+            {-name -lang -node} $args]
+        if {$category eq "" || $itype eq ""} { error "identity: CATEGORY and TYPE are required" }
+        set node [dict getdef $o -node ""]
+        set nd [$self NodeOf $node]
+        dict lappend nd identities [dict create category $category type $itype \
+            name [dict getdef $o -name ""] lang [dict getdef $o -lang ""]]
+        $self Store $node $nd
+    }
+
+    # VAR ?VAR ..? with -node NODE anywhere among them.
+    method feature {args} {
+        set node ""
+        set vars {}
+        for {set i 0} {$i < [llength $args]} {incr i} {
+            set a [lindex $args $i]
+            if {$a eq "-node"} {
+                if {$i + 1 >= [llength $args]} { error "feature: -node requires a value" }
+                set node [lindex $args [incr i]]
+            } else {
+                lappend vars $a
+            }
+        }
+        if {![llength $vars]} { error "feature: at least one VAR is required" }
+        set nd [$self NodeOf $node]
+        set feats [List $nd features]
+        set before [llength $feats]
+        foreach v $vars {
+            if {$v ni $feats} { lappend feats $v }
+        }
+        if {[llength $feats] == $before && [dict exists $Nodes $node]} return
+        dict set nd features $feats
+        $self Store $node $nd
+    }
+
+    method form {formdict args} {
+        set o [Opts "form FORMDICT ?-node NODE?" {-node} $args]
+        if {[catch {dict size $formdict}]} { error "form: FORMDICT must be a dict" }
+        # Offered on every disco#info of the node: one offer cannot write is
+        # the registrar's error here, not internal-server-error there.
+        if {[catch {::tacky::forms::offer [dict merge $formdict {type result}]} e]} {
+            error "form: FORMDICT cannot be offered: $e"
+        }
+        set node [dict getdef $o -node ""]
+        set nd [$self NodeOf $node]
+        dict lappend nd forms $formdict
+        $self Store $node $nd
+    }
+
+    method listing {args} {
+        set o [Opts "listing -list LIST|-command CMD ?-node NODE?" {-list -command -node} $args]
+        if {[dict exists $o -list] == [dict exists $o -command]} {
+            error "listing: one of -list LIST or -command CMD is required"
+        }
+        set node [dict getdef $o -node ""]
+        set nd [$self NodeOf $node]
+        if {[dict exists $o -list]} {
+            dict set nd items [list list [dict get $o -list]]
+        } else {
+            set cmd [dict get $o -command]
+            if {[catch {llength $cmd} n] || !$n} { error "listing: -command needs a command prefix" }
+            dict set nd items [list cmd $cmd]
+        }
+        $self Store $node $nd
+    }
+
+    method entity {cmd} { set Entity $cmd }
+
+    method forget {args} {
+        set o [Opts "forget ?-node NODE?" {-node} $args]
+        set node [dict getdef $o -node ""]
+        if {![dict exists $Nodes $node]} return
+        dict unset Nodes $node
+        $self Changed $node
+    }
+
+    # Drops every identity of the node matching CATEGORY and TYPE.
+    method {remove identity} {category itype args} {
+        set node [dict getdef [Opts "remove identity CATEGORY TYPE ?-node NODE?" {-node} $args] -node ""]
+        if {![dict exists $Nodes $node]} return
+        set nd [$self NodeOf $node]
+        dict set nd identities [lmap id [List $nd identities] {
+            if {[dict get $id category] eq $category && [dict get $id type] eq $itype} continue
+            set id
+        }]
+        $self Store $node $nd
+    }
+
+    method {remove feature} {var args} {
+        set node [dict getdef [Opts "remove feature VAR ?-node NODE?" {-node} $args] -node ""]
+        if {![dict exists $Nodes $node]} return
+        set nd [$self NodeOf $node]
+        dict set nd features [lsearch -all -inline -not -exact [List $nd features] $var]
+        $self Store $node $nd
+    }
+
+    method {remove listing} {args} {
+        set node [dict getdef [Opts "remove listing ?-node NODE?" {-node} $args] -node ""]
+        if {![dict exists $Nodes $node]} return
+        set nd [$self NodeOf $node]
+        dict unset nd items
+        $self Store $node $nd
+    }
+
+    method alias {node} {
+        if {$node eq ""} { error "alias: NODE is required" }
+        dict set Aliases $node 1
+    }
+
+    method unalias {node} { dict unset Aliases $node }
+
+    method has {node} {
+        expr {$node eq "" || [dict exists $Aliases $node] || [dict exists $Nodes $node]}
+    }
+
+    method nodes {} { dict keys $Nodes }
+
+    method query {args} {
+        set node [dict getdef [Opts "query ?-node NODE?" {-node} $args] -node ""]
+        if {![$self has $node]} { error "query: no node \"$node\"" }
+        if {$node eq "" || [dict exists $Aliases $node]} {
+            set nd [$self Root]
+        } else {
+            set nd [$self NodeOf $node]
+        }
+        return [BuildInfo $nd $node]
+    }
+
+    # What the entity itself (no node) answers beyond its registrations
+    # (XEP-0030 3.1 and 8): the two disco features and the served ones
+    # always, and -default-identity while nobody registered an identity.
+    method Root {} {
+        set nd [$self NodeOf ""]
+        set feats [concat [List $nd features] [list $NS_INFO $NS_ITEMS]]
+        foreach what [dict keys $Served] { lappend feats $ServedFeature($what) }
+        dict set nd features $feats
+        if {![llength [List $nd identities]] && $options(-default-identity) ne ""} {
+            dict set nd identities [list [dict merge {category "" type "" name "" lang ""} \
+                $options(-default-identity)]]
+        }
+        return $nd
+    }
+
+    # -- answering: the handlers -------------------------------------------
+
+    # Whether a request addressed to TO is for the entity itself: a client's
+    # everything (only its own JIDs reach it), a component's domain with no
+    # localpart and no resource.
+    method IsSelf {to} {
+        if {[$self Kind] eq "client"} { return 1 }
+        if {$to eq "" || [catch {jid explode $to e}]} { return 0 }
+        return [expr {$e(username) eq "" && $e(resource) eq ""}]
+    }
+
+    # The prepared bare JID of a requester, "" for none or not a JID.
+    proc Bare {from} {
+        if {$from eq "" || ![jid valid $from]} { return "" }
+        if {[catch {jid compared [jid bare $from]} bare]} { return "" }
+        return $bare
+    }
+
+    method Refuse {stanza condition} {
+        $client iq respond -type error -for $stanza -payload [j error -type cancel {
+            j $condition -ns $NS_STANZAS
+        }]
+    }
+
+    method OnInfo {stanza} {
+        set to [xsearch $stanza -get @to]
+        set node [xsearch $stanza query -ns $NS_INFO -get @node]
+        if {[$self IsSelf $to]} {
+            if {![$self has $node]} {
+                $self Refuse $stanza item-not-found
+                return
+            }
+            $client iq respond -for $stanza -payload [$self query -node $node]
+            return
+        }
+        if {$Entity eq ""} {
+            $self Refuse $stanza item-not-found
+            return
+        }
+        set result [{*}$Entity info $to $node [Bare [xsearch $stanza -get @from]]]
+        if {[catch {dict size $result}]} {
+            error "the entity callback's info answer is not a dict"
+        }
+        $client iq respond -for $stanza -payload [BuildInfo $result $node]
+    }
+
+    method OnItems {stanza} {
+        set to [xsearch $stanza -get @to]
+        set from [Bare [xsearch $stanza -get @from]]
+        set node [xsearch $stanza query -ns $NS_ITEMS -get @node]
+        if {[$self IsSelf $to]} {
+            if {$node ne "" && ![dict exists $Nodes $node]} {
+                $self Refuse $stanza item-not-found
+                return
+            }
+            set nd [$self NodeOf $node]
+            set items {}
+            if {[dict exists $nd items]} {
+                lassign [dict get $nd items] kind value
+                set items [expr {$kind eq "cmd" ? [{*}$value $from $node] : $value}]
+            }
+            $client iq respond -for $stanza -payload [BuildItems $items $node]
+            return
+        }
+        if {$Entity eq ""} {
+            $self Refuse $stanza item-not-found
+            return
+        }
+        set items [{*}$Entity items $to $node $from]
+        $client iq respond -for $stanza -payload [BuildItems $items $node]
+    }
+
+    # Identities sorted by category, then type, then xml:lang, then name
+    # (XEP-0115's own ordering, for a stable answer): a stable sort applied
+    # from the least significant key to the most keeps ties in registration
+    # order.
+    proc SortIdentities {ids} {
+        set tagged [lmap id $ids {
+            list [dict get $id category] [dict get $id type] [dict get $id lang] [dict get $id name] $id
+        }]
+        foreach i {3 2 1 0} { set tagged [lsort -index $i $tagged] }
+        return [lmap t $tagged { lindex $t 4 }]
+    }
+
+    # ND is a node's dict or an entity callback's answer: a key left out
+    # reads as empty, and an identity without name or lang has none.
+    proc BuildInfo {nd node} {
+        upvar ::taco_disco::NS_INFO NS_INFO
+        set ids {}
+        foreach id [List $nd identities] {
+            lappend ids [dict merge {category "" type "" name "" lang ""} $id]
+        }
+        set identities [SortIdentities $ids]
+        set features [lsort -unique [List $nd features]]
+        set forms [List $nd forms]
+        set nodeAttr {}
+        if {$node ne ""} { set nodeAttr [list -node $node] }
+        return [j query -ns $NS_INFO {*}$nodeAttr {
+            foreach id $identities {
+                set idArgs [list -category [dict get $id category] -type [dict get $id type]]
+                if {[dict get $id name] ne ""} { lappend idArgs -name [dict get $id name] }
+                if {[dict get $id lang] ne ""} { lappend idArgs -xml:lang [dict get $id lang] }
+                j identity {*}$idArgs
+            }
+            foreach f $features { j feature -var $f }
+            foreach form $forms {
+                j #as-is [::tacky::forms::offer [dict merge $form [dict create type result]]]
+            }
+        }]
+    }
+
+    proc BuildItems {items node} {
+        upvar ::taco_disco::NS_ITEMS NS_ITEMS
+        set nodeAttr {}
+        if {$node ne ""} { set nodeAttr [list -node $node] }
+        return [j query -ns $NS_ITEMS {*}$nodeAttr {
+            foreach it $items {
+                set it [dict merge {jid "" name "" node ""} $it]
+                set args {}
+                foreach k {jid name node} {
+                    if {[dict get $it $k] ne ""} { lappend args -$k [dict get $it $k] }
+                }
+                j item {*}$args
+            }
+        }]
+    }
+
+    # -- answering: ping, version, time --------------------------------------
+
+    method {serve ping} {} {
+        $self Serve ping {} [mymethod OnPing]
+    }
+
+    method {serve version} {args} {
+        set o [Opts "serve version ?-name N? ?-version V? ?-os O? ?-allow CMD?" \
+            {-name -version -os -allow} $args]
+        $self Serve version [dict merge {-name "" -version "" -os "" -allow ""} $o] \
+            [mymethod OnVersion]
+    }
+
+    method {serve time} {args} {
+        set o [Opts "serve time ?-allow CMD?" {-allow} $args]
+        $self Serve time [dict merge {-allow ""} $o] [mymethod OnTime]
+    }
+
+    method Serve {what opts handler} {
+        set had [dict exists $Served $what]
+        dict set Served $what $opts
+        $client iq handler get $ServedNs($what) $handler
+        if {!$had} { $self Changed "" }
+    }
+
+    method unserve {what} {
+        if {$what ni {ping version time}} {
+            error "unserve: expected ping, version or time, got \"$what\""
+        }
+        if {![dict exists $Served $what]} return
+        dict unset Served $what
+        $client iq unhandler get $ServedNs($what)
+        $self Changed ""
+    }
+
+    method served {} { dict keys $Served }
+
+    # Whether a served answer's -allow lets FROM have it; a throw or an
+    # answer that is no boolean denies, and is logged.
+    method Allowed {what from} {
+        set allow [dict get $Served $what -allow]
+        if {$allow eq ""} { return 1 }
+        if {[catch {{*}$allow $from} ok] || ![string is boolean -strict $ok]} {
+            $self Log warn "disco: the $what -allow callback failed or answered no boolean: $ok"
+            return 0
+        }
+        return [string is true -strict $ok]
+    }
+
+    # XEP-0199: a ping is answered with an empty result, from anyone (a
+    # server checking the link, a room checking we are still in it, a
+    # contact); it carries nothing to trust or keep.
+    method OnPing {stanza} {
+        $client iq respond -for $stanza -payload ""
+    }
+
+    # XEP-0092: the name and the version, and the OS only when one was
+    # given (§3 leaves it out freely, and it says too much).
+    method OnVersion {stanza} {
+        if {![$self Allowed version [xsearch $stanza -get @from]]} {
+            $self Refuse $stanza service-unavailable
+            return
+        }
+        set o [dict get $Served version]
+        set version [dict get $o -version]
+        if {$version eq ""} { set version [SoftwareVersion] }
+        set os [dict get $o -os]
+        $client iq respond -for $stanza -payload [j query -ns jabber:iq:version {
+            j name -body [dict get $o -name]
+            j version -body $version
+            if {$os ne ""} { j os -body $os }
+        }]
+    }
+
+    # The library's version: a build that stamps one sets ::tacky::version;
+    # otherwise the client's package, the component's, the xmpp primitives'.
+    proc SoftwareVersion {} {
+        if {[info exists ::tacky::version] && $::tacky::version ne ""} {
+            return $::tacky::version
+        }
+        foreach pkg {tacky::xmpp::client tacky::xmpp::component tacky::xmpp} {
+            if {![catch {package present $pkg} v]} { return $v }
+        }
+        return ""
+    }
+
+    # XEP-0202. The clock and the zone an answer reads, as seams: Now "" is
+    # the system clock (seconds), Zone "" the device's own zone; a test sets
+    # either (Zone takes what `clock format -timezone` does: +0530,
+    # :Europe/Paris).
+    typevariable Now ""
+    typevariable Zone ""
+
+    # The device's offset from UTC at $secs as XEP-0082's TZD, always signed
+    # hours and minutes (+00:00 for UTC itself, the form §3 shows).
+    proc Tzo {secs} {
+        upvar ::taco_disco::Zone Zone
+        # Not expr's ?: -- it would read +0530 as the number 530.
+        set tz :localtime
+        if {$Zone ne ""} { set tz $Zone }
+        set z [clock format $secs -format %z -timezone $tz]
+        return "[string range $z 0 2]:[string range $z 3 4]"
+    }
+
+    # {tzo utc} now: the offset, and UTC as RFC 3339 with no fractions.
+    proc TimeNow {} {
+        upvar ::taco_disco::Now Now
+        set secs [expr {$Now eq "" ? [clock seconds] : $Now}]
+        return [list [Tzo $secs] \
+            [clock format $secs -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]]
+    }
+
+    method OnTime {stanza} {
+        if {![$self Allowed time [xsearch $stanza -get @from]]} {
+            $self Refuse $stanza service-unavailable
+            return
+        }
+        lassign [TimeNow] tzo utc
+        $client iq respond -for $stanza -payload [j time -ns urn:xmpp:time {
+            j tzo -body $tzo
+            j utc -body $utc
+        }]
     }
 }

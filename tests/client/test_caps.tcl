@@ -583,14 +583,14 @@ set caps_t0 1166551115
 # Ask our time from $from with the clock at caps_t0 in $zone;
 # {type service-unavailable? tzo utc}.
 proc caps_time_asked {from {zone +0000}} {
-    set ::taco_caps::Now $::caps_t0
-    set ::taco_caps::Zone $zone
+    set ::taco_disco::Now $::caps_t0
+    set ::taco_disco::Zone $zone
     $::_client.conn clear
     set a {}
     if {$from ne ""} { set a [list -from $from] }
     $::_client.conn feed [j iq -type get {*}$a -id t1 { j time -ns urn:xmpp:time }]
-    set ::taco_caps::Now ""
-    set ::taco_caps::Zone ""
+    set ::taco_disco::Now ""
+    set ::taco_disco::Zone ""
     set r [lindex [$::_client.conn get_written] end]
     list [xsearch $r -get @type] [llength [xsearch $r error service-unavailable]] \
         [xsearch $r time tzo -get body] [xsearch $r time utc -get body]
@@ -598,28 +598,28 @@ proc caps_time_asked {from {zone +0000}} {
 
 test caps-time-tzo-formats-both-signs-zero-and-half-hours {the offset is always signed hours and minutes: west, east, a half-hour zone either side, a 45-minute one, and UTC as +00:00} -body {
     set out [lmap zone {-0600 +0100 +0530 -0330 +0545 +0000 :UTC} {
-        set ::taco_caps::Zone $zone
-        ::taco_caps::Tzo $::caps_t0
+        set ::taco_disco::Zone $zone
+        ::taco_disco::Tzo $::caps_t0
     }]
-    set ::taco_caps::Zone ""
+    set ::taco_disco::Zone ""
     set out
 } -result {-06:00 +01:00 +05:30 -03:30 +05:45 +00:00 +00:00}
 
 test caps-time-tzo-follows-the-device-zone {with no zone patched in, the offset is the device's own at that instant} -body {
     set z [clock format $::caps_t0 -format %z]
-    expr {[::taco_caps::Tzo $::caps_t0] eq "[string range $z 0 2]:[string range $z 3 4]"}
+    expr {[::taco_disco::Tzo $::caps_t0] eq "[string range $z 0 2]:[string range $z 3 4]"}
 } -result 1
 
 test caps-time-utc-has-no-fraction-and-ignores-the-zone {the utc is RFC 3339 in UTC with whole seconds, whatever the device's zone} -body {
-    set ::taco_caps::Now $::caps_t0
+    set ::taco_disco::Now $::caps_t0
     set out {}
     foreach zone {-0600 +0530} {
-        set ::taco_caps::Zone $zone
-        lappend out [::taco_caps::TimeNow]
+        set ::taco_disco::Zone $zone
+        lappend out [::taco_disco::TimeNow]
     }
-    set ::taco_caps::Now ""
-    set ::taco_caps::Zone ""
-    lappend out [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} [lindex [::taco_caps::TimeNow] 1]]
+    set ::taco_disco::Now ""
+    set ::taco_disco::Zone ""
+    lappend out [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} [lindex [::taco_disco::TimeNow] 1]]
 } -result {{-06:00 2006-12-19T17:58:35Z} {+05:30 2006-12-19T17:58:35Z} 1}
 
 test caps-time-is-advertised {urn:xmpp:time is in our disco#info features} {*}$caps_common -body {
