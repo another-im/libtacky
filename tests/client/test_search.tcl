@@ -1,4 +1,4 @@
-# Tests for taco_search: XEP-0030 discovery of the domain's services and
+# Tests for tacky_search: XEP-0030 discovery of the domain's services and
 # XEP-0055 Jabber Search against one of them (docs/discovery.md).
 package require tcltest
 namespace import ::tcltest::*
@@ -377,17 +377,17 @@ test resolve-touches-nothing {resolving writes no stanza: the roster is the clie
 # to the account's client (it used to answer with snit's "delegates method to
 # undefined component": the Qt client, 2026-09-28).
 set resolve_acc user@test.example.com
-set resolve_taco_common [tacky_env -mock conn -account $resolve_acc]
+set resolve_tacky_common [tacky_env -mock conn -account $resolve_acc]
 
 test resolve-by-the-wire-reaches-the-account {tacky gateway resolve -acc A is the account's resolve} \
-    {*}$resolve_taco_common \
+    {*}$resolve_tacky_common \
     -body {
         set r [tacky gateway resolve -acc $resolve_acc -address Bob@Example.org]
         list [dict get $r kind] [dict get $r jid] [dict get $r ok]
     } -result {xmpp bob@example.org 1}
 
 test resolve-by-the-wire-through-the-callback {the same with -command, the way tackyd-json calls} \
-    {*}$resolve_taco_common \
+    {*}$resolve_tacky_common \
     -body {
         set ::got ""
         tacky gateway resolve -acc $resolve_acc -address bob@example.org -command {apply {{r} { set ::got $r }}}

@@ -4,8 +4,8 @@ What a frame ["module","method",{args},token?] reaches is decided in three
 places, and this module reads all three the way they route:
 
   tacky/wire/wire.tcl                `::tacky::wire::dispatch`: every frame becomes
-                                   `taco_call ::taco <module> <method> -k v ...`
-  tacky/xmpp/client/client.tcl       taco_type: a `component X -public X` is a
+                                   `tacky_call ::taco <module> <method> -k v ...`
+  tacky/xmpp/client/client.tcl       tacky_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
                                    `method conn` fans five verbs out over the
                                    accounts and routes the rest; every
@@ -13,8 +13,8 @@ places, and this module reads all three the way they route:
                                    *` to `_routeToClient`, i.e. to
                                    `[taco client -acc] <module> <method>`
   tacky/xmpp/modules/client.tcl
-                                   taco_client: its `mods` list (each a
-                                   taco_<mod> component) plus conn, iq and bus
+                                   tacky_client: its `mods` list (each a
+                                   tacky_<mod> component) plus conn, iq and bus
 
 A method is reachable over the wire when its name starts with a lower-case
 letter (the tree's convention: an upper-case first letter is private) and its
@@ -188,26 +188,26 @@ class TclTree:
 
     def _route(self):
         """-> {wire module: [(scope, TclType)]} in routing order."""
-        taco = self.types['taco_type']
-        taco_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
+        taco = self.types['tacky_type']
+        tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
         installs = {}
-        for m in INSTALL_RE.finditer(taco_src):
+        for m in INSTALL_RE.finditer(tacky_src):
             installs[m.group(1)] = m.group(2)
         mods = {}
         for comp, public in taco.components.items():
             tname = installs.get(comp)
             if public and tname in self.types:
                 mods.setdefault(public, []).append(('process', self.types[tname]))
-        client = self.types['taco_client']
+        client = self.types['tacky_client']
         m = re.search(r'set mods \{([^}]*)\}', client.body)
         for mod in m.group(1).split():
-            mods.setdefault(mod, []).append(('account', self.types['taco_' + mod]))
+            mods.setdefault(mod, []).append(('account', self.types['tacky_' + mod]))
         for comp, tname in (('conn', 'conn'), ('iq', 'iq'),
-                            ('bus', 'taco_client_bus')):
+                            ('bus', 'tacky_client_bus')):
             mods.setdefault(comp, []).append(('account', self.types[tname]))
         # `gateway resolve -acc` is the client's delegate to search.
         self.client_delegates = client.delegates
-        self.taco_delegates = taco.delegates
+        self.tacky_delegates = taco.delegates
         return mods
 
     def verbs(self):
@@ -223,7 +223,7 @@ class TclTree:
                     out[key] = dict(info, scope=scope, owners=[t.name],
                                     path=self.rel(t.path))
         # snit's own `info`/`destroy` on an instance, renamed by a delegate.
-        for delegates, scope in ((self.taco_delegates, 'process'),
+        for delegates, scope in ((self.tacky_delegates, 'process'),
                                  (self.client_delegates, 'account')):
             for name, (comp, target, using) in delegates.items():
                 if using or ' ' not in name:
@@ -256,30 +256,30 @@ class TclTree:
         # The taco's own fan-out verbs of `conn` (no -acc) answer nothing
         # (they return a count, which no -command ever hears); with -acc they
         # reach the connection's own method of the same name.
-        taco_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
+        tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
         m = re.search(r'method conn \{method args\} \{\s*if \{\$method ni \{([^}]*)\}',
-                      taco_src)
+                      tacky_src)
         self.conn_fanout = m.group(1).split() if m else []
         for verb in self.conn_fanout:
             key = ('conn', verb)
             base = out.get(key, {'macro': 'method', 'args': [], 'forwards': [],
-                                 'comment': '', 'text': '', 'owners': ['taco_type'],
+                                 'comment': '', 'text': '', 'owners': ['tacky_type'],
                                  'path': 'tacky/xmpp/client/client.tcl'})
             out[key] = dict(base, answers=False, scope='both', fanout=True)
         # `_routeToClient`'s own detour: the host's answers to `file
         # <Transfer>` (`file transfer_progress|transfer_done`) carry no -acc and
         # reach the taco's transfer object as `progress` / `done`.
-        m = re.search(r'method _routeToClient \{module method args\} \{(.*?)^    \}', taco_src, re.S | re.M)
+        m = re.search(r'method _routeToClient \{module method args\} \{(.*?)^    \}', tacky_src, re.S | re.M)
         if m:
             for dm in re.finditer(r'\$module eq "(\w+)" && \$method in \{([^}]*)\}', m.group(1)):
                 mod = dm.group(1)
                 for verb in dm.group(2).split():
                     target = verb[len('transfer_'):] if verb.startswith('transfer_') else verb
-                    tinfo = self.types['taco_transfer'].methods.get(target)
+                    tinfo = self.types['tacky_transfer'].methods.get(target)
                     if tinfo is None:
                         continue
-                    out[(mod, verb)] = dict(tinfo, scope='process', owners=['taco_transfer'],
-                                            path=self.rel(self.types['taco_transfer'].path),
+                    out[(mod, verb)] = dict(tinfo, scope='process', owners=['tacky_transfer'],
+                                            path=self.rel(self.types['tacky_transfer'].path),
                                             delegate=target)
         self._resolve_forwards(out)
         return out
@@ -295,8 +295,8 @@ class TclTree:
             if holder == 'client' and b and (a, b) in verbs:
                 return verbs.get((a, b))
             if holder == 'client':
-                # A taco_client method of its own (change_password, unregister).
-                return self.types['taco_client'].methods.get(a)
+                # A tacky_client method of its own (change_password, unregister).
+                return self.types['tacky_client'].methods.get(a)
             if holder == 'self' and not b:
                 return by_type.get(owner_type, {}).get(a)
             if holder == 'self' and b:

@@ -1,5 +1,5 @@
-# bus.tcl - taco_client_bus, the entity's internal pub/sub bus, for the
-# communication between the modules of one entity: a client's (taco_client,
+# bus.tcl - tacky_client_bus, the entity's internal pub/sub bus, for the
+# communication between the modules of one entity: a client's (tacky_client,
 # client.tcl) and a component's (tacky/xmpp/component/entity.tcl) alike, the
 # one type both install as `$E bus`. Modules subscribe in their constructors
 # and unsubscribe in their destructors. Not the tacky event system, which may
@@ -13,7 +13,7 @@
 # Until 2026-10-07 it sat at the end of client.tcl.
 package require snit
 
-snit::type taco_client_bus {
+snit::type tacky_client_bus {
     variable Subs       ;# dict: event -> list of {tag command}
 
     constructor args {

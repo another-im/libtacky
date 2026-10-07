@@ -74,7 +74,7 @@
 
 package require tacky::media
 
-snit::type taco_jinglefile {
+snit::type tacky_jinglefile {
     option -client -readonly yes
 
     typevariable NS_JINGLE  urn:xmpp:jingle:1
@@ -167,7 +167,7 @@ snit::type taco_jinglefile {
     # cipher (stream O of JINGLE-FT.md); a build without either sends no
     # direct file in an OMEMO chat.
     method HaveJet {} {
-        if {![::taco::omemo::extension_present]} { return 0 }
+        if {![::xmpp::client::omemo::extension_present]} { return 0 }
         if {[llength [info commands ::tacky::omemo::media_encrypt_with]] == 0} { return 0 }
         return 1
     }
@@ -2296,23 +2296,23 @@ snit::type taco_jinglefile {
     # and resuming is already `file request_direct` and the receiver's
     # <range/> (XEP-0234 §6).
     tackymethod proxies {args} {
-        taco_not_implemented "jinglefile proxies" XEP-0065
+        tacky_not_implemented "jinglefile proxies" XEP-0065
     }
 
     tackymethod set_proxy {args} {
-        taco_not_implemented "jinglefile set_proxy" XEP-0065
+        tacky_not_implemented "jinglefile set_proxy" XEP-0065
     }
 
     tackymethod proxy {args} {
-        taco_not_implemented "jinglefile proxy" XEP-0065
+        tacky_not_implemented "jinglefile proxy" XEP-0065
     }
 
     tackymethod set_transports {args} {
-        taco_not_implemented "jinglefile set_transports" XEP-0260
+        tacky_not_implemented "jinglefile set_transports" XEP-0260
     }
 
     tackymethod transports {args} {
-        taco_not_implemented "jinglefile transports" XEP-0260
+        tacky_not_implemented "jinglefile transports" XEP-0260
     }
 }
 

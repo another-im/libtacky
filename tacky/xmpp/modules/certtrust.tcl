@@ -8,7 +8,7 @@
 #                        state `certificate` (setting.tcl): the process-wide
 #                        requests -- `http request` (the SSO broker), the
 #                        directory lookup -- which belong to no account
-#   a registration       held by taco_register per domain until the account
+#   a registration       held by tacky_register per domain until the account
 #                        `account add` makes for it exists, and then copied
 #                        into that account's store (register.tcl)
 #
@@ -19,26 +19,26 @@
 # refusal compares with what is held is `judge`. Nothing here stores or
 # emits: the holders do.
 
-namespace eval ::taco_cert {}
+namespace eval ::tacky_cert {}
 
 # A record with nothing set.
-proc ::taco_cert::blank {} {
+proc ::tacky_cert::blank {} {
     return [dict create sha256 "" trusted_at "" ignore_until "" ignored_at ""]
 }
 
 # A record as it came out of a store (UTF-8 bytes of a dict), completed.
-proc ::taco_cert::decode {raw} {
+proc ::tacky_cert::decode {raw} {
     return [dict merge [blank] [encoding convertfrom utf-8 $raw]]
 }
 
 # How long ignore_certificate_errors lasts: account.tcl's
 # CERT_IGNORE_SECONDS, which the suites shorten.
-proc ::taco_cert::ignore_seconds {} {
-    return $::taco_account::CERT_IGNORE_SECONDS
+proc ::tacky_cert::ignore_seconds {} {
+    return $::tacky_account::CERT_IGNORE_SECONDS
 }
 
 # The -host argument as the TLS layer compares it: ASCII case does not count.
-proc ::taco_cert::host {args} {
+proc ::tacky_cert::host {args} {
     if {![dict exists $args -host]} { error "-host is required" }
     set host [string tolower [string trim [dict get $args -host]]]
     if {$host eq ""} { error "-host is required" }
@@ -46,7 +46,7 @@ proc ::taco_cert::host {args} {
 }
 
 # The -sha256 argument, AB:CD:... from any spelling of 32 bytes of hex.
-proc ::taco_cert::fingerprint {args} {
+proc ::tacky_cert::fingerprint {args} {
     if {![dict exists $args -sha256]} { error "-sha256 is required" }
     set fp [dict get $args -sha256]
     set hex [string toupper [string map {: "" " " ""} $fp]]
@@ -58,14 +58,14 @@ proc ::taco_cert::fingerprint {args} {
 
 # trust_certificate's record: the pin, an exception held there ended (the
 # pin is the narrower answer).
-proc ::taco_cert::pinned {fp} {
+proc ::tacky_cert::pinned {fp} {
     return [dict create sha256 $fp trusted_at [clock seconds] ignore_until "" ignored_at ""]
 }
 
 # ignore_certificate_errors' record from what was held (`records` may lack
 # the host): the exception from now, a pin kept so a change is flagged
 # again after it.
-proc ::taco_cert::ignored {records host} {
+proc ::tacky_cert::ignored {records host} {
     set rec [blank]
     if {[dict exists $records $host]} { set rec [dict get $records $host] }
     set now [clock seconds]
@@ -77,7 +77,7 @@ proc ::taco_cert::ignored {records host} {
 # What the session and the HTTPS client take: a list of dicts {host sha256
 # ignore_until}, an ended exception included (the verifier compares the
 # clock itself, so one that ends while connected ends).
-proc ::taco_cert::overrides {records} {
+proc ::tacky_cert::overrides {records} {
     set out {}
     dict for {host r} $records {
         set o [dict create host $host]
@@ -90,7 +90,7 @@ proc ::taco_cert::overrides {records} {
 
 # What `certificates` answers (the schema's CertificateTrust): one dict per
 # host, the times 0 when not set, and expired for an ended exception.
-proc ::taco_cert::listing {records} {
+proc ::tacky_cert::listing {records} {
     set now [clock seconds]
     set out {}
     dict for {host r} $records {
@@ -113,7 +113,7 @@ proc ::taco_cert::listing {records} {
 # the host held another certificate and -exception_ended when an exception
 # there has ended. Logs a changed certificate loudly, with `logargs` (an
 # -acc for jlog, or nothing).
-proc ::taco_cert::judge {records source report args} {
+proc ::tacky_cert::judge {records source report args} {
     set host [string tolower [dict get $report host]]
     set fp [dict get $report sha256]
     set changed 0
@@ -141,7 +141,7 @@ proc ::taco_cert::judge {records source report args} {
 
 # The key a report is asked about once by: the session's retries (or a
 # directory lookup per keystroke) would otherwise ask every few seconds.
-proc ::taco_cert::key {source report} {
+proc ::tacky_cert::key {source report} {
     return [list $source [string tolower [dict get $report host]] \
         [dict get $report sha256] [dict get $report reason]]
 }

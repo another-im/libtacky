@@ -1,4 +1,4 @@
-# Unit tests for taco_file (XEP-0363 transfers) and attachment parsing/storage.
+# Unit tests for tacky_file (XEP-0363 transfers) and attachment parsing/storage.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -929,9 +929,9 @@ test file-thumbnail-uncache {uncache drops the thumbnail with the file} {*}$file
 # The cap: the least recently used go first, and a get counts as a use
 # once its stamp is older than the refresh period.
 test file-thumbnail-cap-drops-oldest {over the cap, the least recently used thumbnails are dropped} {*}$file_env -body {
-    set saved [list $::taco_file::FILE_THUMB_CACHE_BYTES $::taco_file::FILE_THUMB_REFRESH]
-    set ::taco_file::FILE_THUMB_CACHE_BYTES 30
-    set ::taco_file::FILE_THUMB_REFRESH -1
+    set saved [list $::tacky_file::FILE_THUMB_CACHE_BYTES $::tacky_file::FILE_THUMB_REFRESH]
+    set ::tacky_file::FILE_THUMB_CACHE_BYTES 30
+    set ::tacky_file::FILE_THUMB_REFRESH -1
     try {
         set accId [$::_client account_id]
         set store [$::_client store]
@@ -950,7 +950,7 @@ test file-thumbnail-cap-drops-oldest {over the cap, the least recently used thum
             expr {[dict get [$::_client file get_thumbnail -url https://h/cap/$name] data] ne ""}
         }
     } finally {
-        lassign $saved ::taco_file::FILE_THUMB_CACHE_BYTES ::taco_file::FILE_THUMB_REFRESH
+        lassign $saved ::tacky_file::FILE_THUMB_CACHE_BYTES ::tacky_file::FILE_THUMB_REFRESH
     }
 } -result {1 0 1 1}
 
@@ -1594,7 +1594,7 @@ proc plant_omemo_plaintext {url bytes} {
     return $full
 }
 proc start_client {name} {
-    taco_client $name -store [$::_client store] \
+    tacky_client $name -store [$::_client store] \
         -host test.example.com -port 5222 -username user -password pass -resource res \
         -data-dir [$::_client cget -data-dir] -cache-dir [$::_client cget -cache-dir] \
         -taco [$::_client cget -taco]
@@ -3177,7 +3177,7 @@ test file-log-url-redacts-an-aesgcm-fragment {an aesgcm:// URL's key is never sh
     set frag [string repeat ab 44]
     list [log_url aesgcm://h/p/x.png#$frag] [log_url https://h/p/x.png#top] \
         [log_redact "fetch of aesgcm://h/x.png#$frag failed, and AESGCM://g/y#$frag too"] \
-        [::taco_bg::redact "download -url aesgcm://h/x.png#$frag -command {cb}"]
+        [::tacky_bg::redact "download -url aesgcm://h/x.png#$frag -command {cb}"]
 } -result {aesgcm://h/p/x.png#<redacted> https://h/p/x.png#top {fetch of aesgcm://h/x.png#<redacted> failed, and AESGCM://g/y#<redacted> too} {download -url aesgcm://h/x.png#<redacted> -command {cb}}}
 
 # One redaction serves the log lines, the traces and the stanza dumps
@@ -3191,7 +3191,7 @@ test file-log-redact-ends-with-the-url {the fragment is cut at the end of the UR
     set lst "-url {aesgcm://h/x.png#$frag} -next 1"
     set once [lmap t [list $xml $json $lst] {log_redact $t}]
     list {*}$once [expr {[lmap t $once {log_redact $t}] eq $once}] \
-        [expr {[::taco_bg::redact $xml] eq [lindex $once 0]}]
+        [expr {[::tacky_bg::redact $xml] eq [lindex $once 0]}]
 } -result [list "<body>aesgcm://h/x.png#<redacted></body><x url='aesgcm://h/y#<redacted>'/>" \
     "\{\"url\":\"aesgcm://h/x.png#<redacted>\",\"n\":1\}" \
     "-url {aesgcm://h/x.png#<redacted>} -next 1" 1 1]

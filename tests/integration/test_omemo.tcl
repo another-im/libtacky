@@ -1,6 +1,6 @@
 # OMEMO 0.3 end-to-end cover against a real peer implementation.
 #
-# Backported from legacy-tacky/tests/taco_integration on 2026-09-18. Test
+# Backported from legacy-tacky/tests/tacky_integration on 2026-09-18. Test
 # names, descriptions, constraints and intent are the originals; what the
 # current backend changed underneath them:
 #

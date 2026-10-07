@@ -1,4 +1,4 @@
-# A real video call, end to end, inside one process: two taco_clients --
+# A real video call, end to end, inside one process: two tacky_clients --
 # juliet and romeo -- each on a mock conn, with this file playing both of
 # their servers by carrying every stanza from one conn to the other. Nothing
 # below the calls module is mocked: XEP-0353 and Jingle go through calls.tcl
@@ -51,7 +51,7 @@ set vc_env [tacky_env -mock conn -capture-emit 1 -taco-client {
     -username juliet -password pass -resource balcony
     -taco ::tacky
 } -bound-jid $::test::vc::JFULL -extra-setup {
-    taco_client c2 -host montague.lit -port 5222 \
+    tacky_client c2 -host montague.lit -port 5222 \
         -username romeo -password pass -resource garden -taco ::tacky
     c2.conn configure -bound-jid $::test::vc::RFULL
     c2.conn fire_ready 0

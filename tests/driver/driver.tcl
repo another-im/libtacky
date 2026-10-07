@@ -7,7 +7,7 @@
 #
 #   tacky_base   Pub/sub event bus + callback token plumbing. A subclass
 #                provides _send and a constructor.
-#   tacky_type   taco in this interpreter.
+#   tacky_driver   taco in this interpreter.
 #
 # The package was `tackydriver` (this file tackydriver.tcl) until 2026-10-07.
 # Named libtacky, after the repository, before that, with a front end
@@ -33,8 +33,8 @@
 #   tacky unlisten $tag  →  removes _listeners entries,
 #                            then purges Callbacks entries tagged $tag.
 #
-#   tacky_init ?OPTION VALUE ..?        ::tacky, a tacky_type over a new taco
-#                                       (taco_type's options), and taco's
+#   tacky_init ?OPTION VALUE ..?        ::tacky, a tacky_driver over a new taco
+#                                       (tacky_type's options), and taco's
 #                                       background-error reporter
 #   tacky MODULE METHOD ?-opt v ..? ?-command CMD? ?-tag TAG?
 #                                       a taco call; CMD gets the result once
@@ -258,14 +258,14 @@ oo::class create tacky_base {
 
 # Callbacks go through the token system as they would over a wire, but the
 # entire round-trip is synchronous (same stack, same thread).
-oo::class create tacky_type {
+oo::class create tacky_driver {
     superclass tacky_base
     variable Taco
 
     constructor {args} {
         next
         package require tacky::xmpp::client
-        set Taco [taco_type taco {*}$args]
+        set Taco [tacky_type taco {*}$args]
     }
 
     destructor {
@@ -273,7 +273,7 @@ oo::class create tacky_type {
     }
 
     method _send {module method args} {
-        taco_call $Taco $module $method {*}$args
+        tacky_call $Taco $module $method {*}$args
     }
 }
 
@@ -281,6 +281,6 @@ oo::class create tacky_type {
 # reporter for the whole interpreter (one ::bgerror cannot tell the caller's
 # errors from taco's).
 proc tacky_init {args} {
-    tacky_type create tacky {*}$args
-    taco_install_bgerror
+    tacky_driver create tacky {*}$args
+    tacky_install_bgerror
 }

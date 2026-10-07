@@ -134,7 +134,7 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         ::tacky::wire::install_emit {apply {{json} {lappend ::smFrames $json}}}
         set ::smdir [file join [temporaryDirectory] sm-[pid]]
         file mkdir $::smdir
-        taco_type create ::taco -media-backend remote -transient 1 \
+        tacky_type create ::taco -media-backend remote -transient 1 \
             -config-dir $::smdir -data-dir $::smdir -cache-dir $::smdir
         ::taco account add -acc u@example.com
     } -cleanup {

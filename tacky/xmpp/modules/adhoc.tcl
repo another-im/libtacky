@@ -1,5 +1,5 @@
-# taco_adhoc - XEP-0050 Ad-Hoc Commands, both halves, for any entity (a
-# client's taco_client, a component's entity): running another entity's
+# tacky_adhoc - XEP-0050 Ad-Hoc Commands, both halves, for any entity (a
+# client's tacky_client, a component's entity): running another entity's
 # commands, and offering commands of its own.
 #
 # -- running a service's commands (the client half) -----------------------------
@@ -118,7 +118,7 @@
 # jabber:x:data and its own -features. Timers go through `$E after`, so
 # destroying the entity leaves none; destroy drops open tickets unanswered.
 
-snit::type taco_adhoc {
+snit::type tacky_adhoc {
     variable client
 
     option -client -readonly yes

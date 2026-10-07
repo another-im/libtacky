@@ -85,12 +85,12 @@ if 0 {
     taco that ends first forgets the answer.
 }
 
-# taco_register — tacky-facing module
+# tacky_register — tacky-facing module
 #
 # Manages token → session map. Delegates to session objects.
 # Emits events via $options(-taco) emit register ...
 
-snit::type taco_register {
+snit::type tacky_register {
     option -taco -default ""
 
     variable Sessions -array {}
@@ -132,11 +132,11 @@ snit::type taco_register {
             set username [dict get $Preauth($domain) username]
             set UsesHeld($opts(-token)) $domain
         }
-        set Sessions($opts(-token)) [taco_register_session $self.session-[clock microseconds] \
+        set Sessions($opts(-token)) [tacky_register_session $self.session-[clock microseconds] \
             -host $opts(-host) -port $opts(-port) -url $opts(-url) \
             -preauth $opts(-preauth) -username $username \
             -conn-options [$self ConnOptions] \
-            -tls-overrides [::taco_cert::overrides [$self HeldFor $domain]] \
+            -tls-overrides [::tacky_cert::overrides [$self HeldFor $domain]] \
             -oncertificate [mymethod OnCertificate $opts(-token)] \
             -callback [mymethod OnSessionEvent $opts(-token)]]
         $Sessions($opts(-token)) connect
@@ -235,7 +235,7 @@ snit::type taco_register {
 
     method Redial {domain} {
         unset -nocomplain Asked($domain)
-        set overrides [::taco_cert::overrides [$self HeldFor $domain]]
+        set overrides [::tacky_cert::overrides [$self HeldFor $domain]]
         foreach {tok d} [array get SessionHost] {
             if {$d eq $domain && [info exists Sessions($tok)]} {
                 $Sessions($tok) redial $overrides
@@ -256,12 +256,12 @@ snit::type taco_register {
     method OnCertificate {token report} {
         if {![info exists SessionHost($token)]} return
         set domain $SessionHost($token)
-        set key [::taco_cert::key xmpp $report]
+        set key [::tacky_cert::key xmpp $report]
         if {[info exists Asked($domain)] && $key in $Asked($domain)} return
         lappend Asked($domain) $key
         $options(-taco) emit account <CertificateUntrusted> -acc $domain \
             -registration 1 -token $token \
-            {*}[::taco_cert::judge [$self HeldFor $domain] xmpp $report]
+            {*}[::tacky_cert::judge [$self HeldFor $domain] xmpp $report]
     }
 
     # The taco's connection options a pre-authentication stream takes: the
@@ -344,11 +344,11 @@ snit::type taco_register {
     # (connect/submit above carry the token) and is added to the inviter's
     # roster.
     tackymethod invite {args} {
-        taco_not_implemented "register invite" XEP-0401
+        tacky_not_implemented "register invite" XEP-0401
     }
 }
 
-# taco_register_session — one registration session (internal)
+# tacky_register_session — one registration session (internal)
 #
 # Owns one bareconn and the current form (a dict) plus its media bytes.
 # Contains all the XMPP protocol logic for XEP-0077 in-band registration.
@@ -358,17 +358,17 @@ package require sha256
 # extension is there; pure Tcl otherwise.
 catch {package require tacky::crypto}
 
-snit::type taco_register_session {
+snit::type tacky_register_session {
     component conn -public conn
 
     option -host -default ""
     option -port -default 5222
     # A WebSocket endpoint instead of -host:-port; "" dials TCP (bareconn -url).
     option -url -default ""
-    # bareconn options from the taco (taco_register ConnOptions).
+    # bareconn options from the taco (tacky_register ConnOptions).
     option -conn-options -default {}
     # The certificate answers held for the domain, and who hears of a
-    # refused one (taco_register's CERTPIN; bareconn's options).
+    # refused one (tacky_register's CERTPIN; bareconn's options).
     option -tls-overrides -default {}
     option -oncertificate -default ""
     option -callback -default ""
@@ -444,7 +444,7 @@ snit::type taco_register_session {
         $conn connect $options(-host) $options(-port)
     }
 
-    # Dial again with other certificate answers (taco_register Redial): the
+    # Dial again with other certificate answers (tacky_register Redial): the
     # old stream goes, and the new one asks for the form again, which comes
     # back as a fresh <Form> with what was typed restored.
     method redial {overrides} {

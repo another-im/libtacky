@@ -90,7 +90,7 @@ tacky_test account-oauth-uris-a-native-client-may-register {the redirects a nati
     -body {
         lmap ru {urn:ietf:wg:oauth:2.0:oob http://127.0.0.1:9/cb http://[::1]/cb
                  http://localhost:8080 https://app.example/cb com.example.app:/cb} {
-            ::taco_account::OAuthUrisProblem https://example.org $ru
+            ::tacky_account::OAuthUrisProblem https://example.org $ru
         }
     } -result {{} {} {} {} {} {}}
 
@@ -369,14 +369,14 @@ tacky_test account-endpoint-conn-set-and-cleared {a host set later reaches the c
 # pointing a domain at 127.0.0.1) is what an account without a host of its
 # own dials; one with a host outranks it. taco's option is read-only, so the
 # module is given a stand-in taco here rather than the suite's.
-snit::type fake_taco_for_endpoints {
+snit::type fake_tacky_for_endpoints {
     option -connect-host -default 127.0.0.1
     option -connect-port -default ""
 }
 test direct/account-endpoint-options-fold-in-the-process-override {endpointOptions: the row's host, else taco's -connect-host; URL passed through; tls defaults} \
     -setup {
-        set _ft [fake_taco_for_endpoints %AUTO%]
-        set _acct [taco_account %AUTO% -taco $_ft]
+        set _ft [fake_tacky_for_endpoints %AUTO%]
+        set _acct [tacky_account %AUTO% -taco $_ft]
     } -cleanup {
         $_acct destroy
         $_ft destroy
@@ -391,8 +391,8 @@ test direct/account-endpoint-options-fold-in-the-process-override {endpointOptio
 # of a row that names none, as -connect-host is its host.
 test direct/account-endpoint-options-fold-in-the-process-port {endpointOptions: the row's port, else taco's -connect-port} \
     -setup {
-        set _ft [fake_taco_for_endpoints %AUTO% -connect-port 5333]
-        set _acct [taco_account %AUTO% -taco $_ft]
+        set _ft [fake_tacky_for_endpoints %AUTO% -connect-port 5333]
+        set _acct [tacky_account %AUTO% -taco $_ft]
     } -cleanup {
         $_acct destroy
         $_ft destroy
@@ -446,7 +446,7 @@ tacky_test account-add-single-label-domain {a single-label domain is accepted} \
 
 # -- a plain method's synchronous error reaches the caller ------------------
 #
-# `add` is not a tackymethod, so before taco_call its error escaped the
+# `add` is not a tackymethod, so before tacky_call its error escaped the
 # transport: it threw at the call site in direct mode and vanished into a
 # background handler in the others, leaving the caller waiting forever. A
 # regression is a failure rather than a hung suite because the wait itself has
@@ -479,7 +479,7 @@ test account-remove-deletes-the-account-files {remove deletes the account's stor
         set data [file join $cfg data]
         set cache [file join $cfg cache]
         file mkdir $data $cache
-        taco_type create ::t -media-backend remote -transient 0 \
+        tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
         foreach jid {foo@example.com bar@example.com} {
             t account add -acc $jid

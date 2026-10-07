@@ -299,15 +299,15 @@ test serverinfo-a-silent-server-is-answered-after-the-wait \
     {a server that never answers the version query is waited for WAIT_MS at most, and the answer has no software} \
     {*}$si_ready \
     -body {
-        set ::_wait $::taco_serverinfo::WAIT_MS
-        set ::taco_serverinfo::WAIT_MS 200
+        set ::_wait $::tacky_serverinfo::WAIT_MS
+        set ::tacky_serverinfo::WAIT_MS 200
         full_server
         dict unset ::answers "example.test jabber:iq:version"
         serve
         set t0 [clock milliseconds]
         set info [server_info]
         set took [expr {[clock milliseconds] - $t0}]
-        set ::taco_serverinfo::WAIT_MS $::_wait
+        set ::tacky_serverinfo::WAIT_MS $::_wait
         list [dict exists $info server_software] [expr {$took >= 150 && $took < 3000}] \
             [dict get [line $info 0280] supported]
     } -result {0 1 1}

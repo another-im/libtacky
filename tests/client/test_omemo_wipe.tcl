@@ -1,4 +1,4 @@
-# taco_omemo's own identities, listed and wiped by hand (own_devices,
+# tacky_omemo's own identities, listed and wiped by hand (own_devices,
 # wipe_own_device, wipe_own_devices): the user's ruling of 2026-10-01, no
 # automatic cleanup but a manual call to wipe them, all or one by one,
 # OMEMO 2 included. The harness (omemo_harness.tcl) plays the client and the
@@ -51,22 +51,22 @@ proc ::test::omwipe::settle {} {
 
 proc ::test::omwipe::up {} { c ready; settle }
 
-proc ::test::omwipe::dnode {p} { ::taco::omemo::devicesNode $p }
-proc ::test::omwipe::bnode {p dev} { ::taco::omemo::bundlesNode $p $dev }
+proc ::test::omwipe::dnode {p} { ::xmpp::client::omemo::devicesNode $p }
+proc ::test::omwipe::bnode {p dev} { ::xmpp::client::omemo::bundlesNode $p $dev }
 
 # Our list under $p as the server holds it, sorted.
 proc ::test::omwipe::served {p} {
     variable JBARE
     set node [srv item $JBARE [dnode $p] current]
     if {$node eq ""} { return {} }
-    lsort -integer [::taco::omemo::deviceListFromNode $node]
+    lsort -integer [::xmpp::client::omemo::deviceListFromNode $node]
 }
 
 # Device $dev's bundle under $p, from account $h, put on the server.
 proc ::test::omwipe::putBundle {p dev h} {
     variable JBARE
     srv put $JBARE [bnode $p $dev] [expr {$p eq "v2" ? $dev : "current"}] \
-        [::taco::omemo::bundleToNode [$h bundle $p]]
+        [::xmpp::client::omemo::bundleToNode [$h bundle $p]]
 }
 proc ::test::omwipe::hasBundle {p dev} {
     variable JBARE
@@ -82,10 +82,10 @@ proc ::test::omwipe::seed {{self 0}} {
     }
     set own [c omemo device_id]
     srv put $JBARE [dnode legacy] current \
-        [::taco::omemo::deviceListToNode legacy [list $own 111]]
+        [::xmpp::client::omemo::deviceListToNode legacy [list $own 111]]
     set v2 {111 222}
     if {$self} { lappend v2 $own }
-    srv put $JBARE [dnode v2] current [::taco::omemo::deviceListToNode v2 $v2 \
+    srv put $JBARE [dnode v2] current [::xmpp::client::omemo::deviceListToNode v2 $v2 \
         {222 {label Phone labelsig c2lnbmVk}}]
     putBundle legacy 111 $::O111
     putBundle v2 111 $::O111
@@ -279,7 +279,7 @@ test omemo-wipe-one-under-v2-only {wiping a device under v2 takes it off the :2 
         set reply [::test::omwipe::call wipe_own_device -device 111 -profile v2]
         set v2 [srv item $::test::omwipe::JBARE [::test::omwipe::dnode v2] current]
         set labels {}
-        ::taco::omemo::deviceListFromNode $v2 skipped labels
+        ::xmpp::client::omemo::deviceListFromNode $v2 skipped labels
         list [::test::omwipe::rows $reply] [dict get $reply ok] [dict get $reply renewed] \
             [expr {[dict get $reply device] == $own}] \
             [::test::omwipe::served v2] $labels \
@@ -377,7 +377,7 @@ test omemo-wipe-all-takes-this-devices-v2-leftover {this device's own :2 publica
             j event -ns $::test::omwipe::NS_EVENT {
                 j items -node [::test::omwipe::dnode legacy] {
                     j item -id current {
-                        j #as-is [::taco::omemo::deviceListToNode legacy [list $own 111]]
+                        j #as-is [::xmpp::client::omemo::deviceListToNode legacy [list $own 111]]
                     }
                 }
             }
@@ -450,7 +450,7 @@ test omemo-wipe-is-not-undone-by-a-republish-in-flight {a republish of our list 
         c feed [j message -from $::test::omwipe::JBARE -to $::test::omwipe::JULIET {
             j event -ns $::test::omwipe::NS_EVENT {
                 j items -node [::test::omwipe::dnode legacy] {
-                    j item -id current { j #as-is [::taco::omemo::deviceListToNode legacy {111}] }
+                    j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode legacy {111}] }
                 }
             }
         }]
@@ -468,7 +468,7 @@ test omemo-wipe-is-not-undone-by-our-list-coming-back {after a wipe our own list
         c feed [j message -from $::test::omwipe::JBARE -to $::test::omwipe::JULIET {
             j event -ns $::test::omwipe::NS_EVENT {
                 j items -node [::test::omwipe::dnode legacy] {
-                    j item -id current { j #as-is [::taco::omemo::deviceListToNode legacy [list $own]] }
+                    j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode legacy [list $own]] }
                 }
             }
         }]

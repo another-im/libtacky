@@ -18,7 +18,7 @@
 #   1:1 chat (bare chat_jid):
 #       name = roster_item.name → pep_nick.nick → bare JID itself
 
-snit::type taco_author {
+snit::type tacky_author {
     option -client -readonly yes
     variable client
 

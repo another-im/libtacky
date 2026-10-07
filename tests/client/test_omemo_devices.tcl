@@ -1,4 +1,4 @@
-# taco_omemo's device lists and bundle fetches: which item of a device list
+# tacky_omemo's device lists and bundle fetches: which item of a device list
 # node is the list, whose events count, how many bundle fetches are out at
 # once, the device id a fresh identity may take, and our own devices that are
 # gone. The harness (omemo_harness.tcl) plays the client and the PEP service;
@@ -39,12 +39,12 @@ proc ::test::omdev::cleanup {} {
     catch {srv destroy}
     unset -nocomplain ::R ::J2 ::got
     array unset ::test::omdev::answered
-    set ::taco::omemo::BUNDLE_FETCH_TIMEOUT_MS 10000
-    set ::taco::omemo::MAX_BUNDLE_FETCHES 8
-    set ::taco::omemo::NEW_DEVICE_RETRY_MS 5000
-    set ::taco::omemo::LIST_RETRY_MS 5000
-    set ::taco::omemo::STALE_OWN_RECHECK_MS 60000
-    set ::taco::omemo::PEER_BUNDLE_RECHECK_MS 2000
+    set ::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS 10000
+    set ::xmpp::client::omemo::MAX_BUNDLE_FETCHES 8
+    set ::xmpp::client::omemo::NEW_DEVICE_RETRY_MS 5000
+    set ::xmpp::client::omemo::LIST_RETRY_MS 5000
+    set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 60000
+    set ::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS 2000
     ::test::omdev::realDraws
     ::test::omdev::realTime
 }
@@ -53,19 +53,19 @@ proc ::test::omdev::cleanup {} {
 # the module's own); realDraws puts the real proc back.
 proc ::test::omdev::draws {ids} {
     set ::test::omdev::drawIds $ids
-    if {[info commands ::taco::omemo::realDrawDeviceId] eq ""} {
-        rename ::taco::omemo::drawDeviceId ::taco::omemo::realDrawDeviceId
+    if {[info commands ::xmpp::client::omemo::realDrawDeviceId] eq ""} {
+        rename ::xmpp::client::omemo::drawDeviceId ::xmpp::client::omemo::realDrawDeviceId
     }
-    proc ::taco::omemo::drawDeviceId {} {
+    proc ::xmpp::client::omemo::drawDeviceId {} {
         if {![llength $::test::omdev::drawIds]} { return [realDrawDeviceId] }
         set ::test::omdev::drawIds [lassign $::test::omdev::drawIds id]
         return $id
     }
 }
 proc ::test::omdev::realDraws {} {
-    if {[info commands ::taco::omemo::realDrawDeviceId] eq ""} return
-    rename ::taco::omemo::drawDeviceId {}
-    rename ::taco::omemo::realDrawDeviceId ::taco::omemo::drawDeviceId
+    if {[info commands ::xmpp::client::omemo::realDrawDeviceId] eq ""} return
+    rename ::xmpp::client::omemo::drawDeviceId {}
+    rename ::xmpp::client::omemo::realDrawDeviceId ::xmpp::client::omemo::drawDeviceId
 }
 
 # ---- helpers ------------------------------------------------------------------
@@ -188,14 +188,14 @@ proc ::test::omdev::busEvents {event} {
 
 # A list of $devices under profile $p, as the payload of an item.
 proc ::test::omdev::listNode {p devices} {
-    ::taco::omemo::deviceListToNode $p $devices
+    ::xmpp::client::omemo::deviceListToNode $p $devices
 }
 
 # What the server holds as $jid's list under $p (the item `current`).
 proc ::test::omdev::served {jid p} {
-    set node [srv item $jid [::taco::omemo::devicesNode $p] current]
+    set node [srv item $jid [::xmpp::client::omemo::devicesNode $p] current]
     if {$node eq ""} { return {} }
-    lsort -integer [::taco::omemo::deviceListFromNode $node]
+    lsort -integer [::xmpp::client::omemo::deviceListFromNode $node]
 }
 
 # A PEP event from $from, its <event/> holding $inner (an <items/>, a
@@ -206,15 +206,15 @@ proc ::test::omdev::event {from inner} {
         j event -ns $NS_EVENT { j #as-is $inner }
     }
 }
-proc ::test::omdev::dnode {p} { ::taco::omemo::devicesNode $p }
+proc ::test::omdev::dnode {p} { ::xmpp::client::omemo::devicesNode $p }
 
 # Romeo's keys on the server under $p, his list being $devices.
 proc ::test::omdev::romeoOffers {p {devices ""}} {
     variable ROMEO; variable RDEV
     if {$devices eq ""} { set devices [list $RDEV] }
-    srv put $ROMEO [::taco::omemo::devicesNode $p] current [listNode $p $devices]
-    srv put $ROMEO [::taco::omemo::bundlesNode $p $RDEV] [expr {$p eq "v2" ? $RDEV : "current"}] \
-        [::taco::omemo::bundleToNode [$::R bundle $p]]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode $p] current [listNode $p $devices]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $RDEV] [expr {$p eq "v2" ? $RDEV : "current"}] \
+        [::xmpp::client::omemo::bundleToNode [$::R bundle $p]]
 }
 
 # ---- which item is the list -------------------------------------------------------
@@ -222,22 +222,22 @@ proc ::test::omdev::romeoOffers {p {devices ""}} {
 test omemo-devicelist-prefers-the-current-item {of two items on a device list node, the one with id current is the list, wherever it stands} \
     {*}$common -body {
         ::test::omdev::up
-        set node [::taco::omemo::devicesNode legacy]
+        set node [::xmpp::client::omemo::devicesNode legacy]
         # An older item under another id, first on the node, then the list.
         srv put $::test::omdev::ROMEO $node 5c0ffee [::test::omdev::listNode legacy {111 222}]
         ::test::omdev::romeoOffers legacy
         catch {c omemo encrypt $::test::omdev::ROMEO x}
         ::test::omdev::settle
         list [c omemo device_list -jid $::test::omdev::ROMEO] \
-            [::test::omdev::fetchesOf $::test::omdev::ROMEO [::taco::omemo::bundlesNode legacy 111]] \
+            [::test::omdev::fetchesOf $::test::omdev::ROMEO [::xmpp::client::omemo::bundlesNode legacy 111]] \
             [::test::omdev::errcode {c omemo encrypt $::test::omdev::ROMEO x}]
     } -result {4242 0 OK}
 
 test omemo-devicelist-opaque-item-id-is-read {a list published under an item id other than current is read when the node has no current} \
     {*}$common -body {
-        set p [lindex $::taco::omemo::PROFILES 0]
+        set p [lindex $::xmpp::client::omemo::PROFILES 0]
         ::test::omdev::up
-        srv put $::test::omdev::ROMEO [::taco::omemo::devicesNode $p] 2026-10-01T10:00:00Z \
+        srv put $::test::omdev::ROMEO [::xmpp::client::omemo::devicesNode $p] 2026-10-01T10:00:00Z \
             [::test::omdev::listNode $p {4242 4243}]
         c omemo prepare_chat -jid $::test::omdev::ROMEO
         ::test::omdev::settle
@@ -259,7 +259,7 @@ test omemo-devicelist-retraction-is-not-an-empty-list {a retraction of our own l
         ::test::omdev::up
         set dev [c omemo device_id]
         foreach p {legacy v2} {
-            srv put $::test::omdev::JBARE [::taco::omemo::devicesNode $p] current \
+            srv put $::test::omdev::JBARE [::xmpp::client::omemo::devicesNode $p] current \
                 [::test::omdev::listNode $p [list $dev 777]]
             c feed [::test::omdev::event $::test::omdev::JBARE [j items -node [::test::omdev::dnode $p] {
                 j retract -id old
@@ -284,7 +284,7 @@ test omemo-devicelist-payloadless-event-refetches {a +notify without its payload
         }]]
         set during [lsort -integer [c omemo device_list -jid $::test::omdev::ROMEO]]
         ::test::omdev::settle
-        list $during [::test::omdev::fetchesOf $::test::omdev::ROMEO [::taco::omemo::devicesNode legacy]]
+        list $during [::test::omdev::fetchesOf $::test::omdev::ROMEO [::xmpp::client::omemo::devicesNode legacy]]
     } -result {{4242 4243} 1}
 
 
@@ -368,11 +368,11 @@ proc ::test::omdev::romeoMany {count} {
         set d [expr {5000 + $i}]
         lappend devs $d
         set acct [omemo_peer $ROMEO $d]
-        srv put $ROMEO [::taco::omemo::bundlesNode legacy $d] current \
-            [::taco::omemo::bundleToNode [$acct bundle legacy]]
+        srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy $d] current \
+            [::xmpp::client::omemo::bundleToNode [$acct bundle legacy]]
         $acct destroy
     }
-    srv put $ROMEO [::taco::omemo::devicesNode legacy] current [listNode legacy $devs]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current [listNode legacy $devs]
     return $devs
 }
 
@@ -383,7 +383,7 @@ test omemo-bundle-fetches-are-paced-and-a-send-waits-for-all {with forty devices
         set devs [::test::omdev::romeoMany 40]
         array unset ::test::omdev::answered
         foreach s [c written] { set ::test::omdev::answered([xsearch $s -get @id]) 1 }
-        set ::taco::omemo::BUNDLE_FETCH_TIMEOUT_MS 600
+        set ::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS 600
         # What message.tcl does with a parked row: try again at
         # <SessionReady>, and send once encrypt no longer says NOT_READY.
         set ::got {}
@@ -398,15 +398,15 @@ test omemo-bundle-fetches-are-paced-and-a-send-waits-for-all {with forty devices
         # answer, and half would miss the 600 ms deadline; eight at a time,
         # each waits some 200 ms.
         ::test::omdev::slowServe 2 50 30
-        list $first [expr {$::test::omdev::peak <= $::taco::omemo::MAX_BUNDLE_FETCHES}] \
+        list $first [expr {$::test::omdev::peak <= $::xmpp::client::omemo::MAX_BUNDLE_FETCHES}] \
             [llength [lmap d $devs { if {$d ni $::got} continue; set d }]]
-    } -result {TACO_OMEMO_NOT_READY 1 40}
+    } -result {TACKY_OMEMO_NOT_READY 1 40}
 
 test omemo-bundle-fetch-for-a-send-jumps-the-queue {a device a send is waiting for is fetched before the warm-ups queued ahead of it} \
     {*}$common -body {
         ::test::omdev::virtualDeadlines
         ::test::omdev::up
-        set ::taco::omemo::MAX_BUNDLE_FETCHES 1
+        set ::xmpp::client::omemo::MAX_BUNDLE_FETCHES 1
         c clear
         foreach d {901 902 903} {
             c omemo FetchBundle nurse@capulet.lit $d legacy [list apply {args {}}]
@@ -426,8 +426,8 @@ test omemo-bundle-fetch-deadline-runs-from-the-send {a fetch queued behind a slo
         ::test::omdev::virtualDeadlines
         ::test::omdev::up
         ::test::omdev::romeoMany 5
-        set ::taco::omemo::MAX_BUNDLE_FETCHES 1
-        set ::taco::omemo::BUNDLE_FETCH_TIMEOUT_MS 400
+        set ::xmpp::client::omemo::MAX_BUNDLE_FETCHES 1
+        set ::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS 400
         set ::got {}
         array unset ::test::omdev::answered
         foreach s [c written] { set ::test::omdev::answered([xsearch $s -get @id]) 1 }
@@ -448,7 +448,7 @@ test omemo-bundle-fetch-deadline-runs-from-the-send {a fetch queued behind a slo
 # +notify reaches us: the warm-up fetch is told item-not-found.
 proc ::test::omdev::romeoListsBeforeHisBundle {} {
     variable ROMEO; variable RDEV
-    set p [lindex $::taco::omemo::PROFILES 0]
+    set p [lindex $::xmpp::client::omemo::PROFILES 0]
     srv put $ROMEO [dnode $p] current [listNode $p [list $RDEV]]
     c feed [event $ROMEO [j items -node [dnode $p] {
         j item -id current { j #as-is [::test::omdev::listNode $p [list $::test::omdev::RDEV]] }
@@ -472,19 +472,19 @@ test omemo-peer-bundle-published-after-its-list-still-gets-the-send {a peer devi
         ::test::omdev::settle
         list $first [::test::omdev::sendToRomeo] \
             [::test::omdev::fetchesOf $::test::omdev::ROMEO \
-                [::taco::omemo::bundlesNode $p $::test::omdev::RDEV]]
-    } -result {TACO_OMEMO_NOT_READY {to 4242} 2}
+                [::xmpp::client::omemo::bundlesNode $p $::test::omdev::RDEV]]
+    } -result {TACKY_OMEMO_NOT_READY {to 4242} 2}
 
 test omemo-peer-bundle-not-there-is-asked-for-again-shortly {a peer device's bundle the server said is not there is fetched again a little later, unasked, and a send then goes out at once} \
     {*}$common -body {
-        set ::taco::omemo::PEER_BUNDLE_RECHECK_MS 40
+        set ::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS 40
         ::test::omdev::up
         set p [::test::omdev::romeoListsBeforeHisBundle]
         ::test::omdev::romeoOffers $p
         ::test::omdev::pause 80
         ::test::omdev::settle
         list [::test::omdev::fetchesOf $::test::omdev::ROMEO \
-                [::taco::omemo::bundlesNode $p $::test::omdev::RDEV]] \
+                [::xmpp::client::omemo::bundlesNode $p $::test::omdev::RDEV]] \
             [::test::omdev::sendToRomeo]
     } -result {2 {to 4242}}
 
@@ -497,8 +497,8 @@ test omemo-peer-bundle-still-missing-fails-the-send-after-one-more-try {a send w
         set second [::test::omdev::sendToRomeo]
         ::test::omdev::settle
         list $first $second [::test::omdev::fetchesOf $::test::omdev::ROMEO \
-            [::taco::omemo::bundlesNode $p $::test::omdev::RDEV]]
-    } -result {TACO_OMEMO_NOT_READY TACO_OMEMO_TERMINAL 2}
+            [::xmpp::client::omemo::bundlesNode $p $::test::omdev::RDEV]]
+    } -result {TACKY_OMEMO_NOT_READY TACKY_OMEMO_TERMINAL 2}
 
 # ---- a fresh device id --------------------------------------------------------------
 
@@ -517,7 +517,7 @@ test omemo-new-device-id-on-the-legacy-list-is-drawn-again {with :2 off a fresh 
         list [c omemo device_id] $bundles \
             [::test::omdev::served $::test::omdev::JBARE legacy] \
             [::test::omdev::served $::test::omdev::JBARE v2]
-    } -result [list 999 [list [::taco::omemo::bundlesNode legacy 999]] {777 999} 888]
+    } -result [list 999 [list [::xmpp::client::omemo::bundlesNode legacy 999]] {777 999} 888]
 
 test omemo-new-device-waits-for-both-lists {a fresh identity is made only once both of our lists have answered, and encrypt says NOT_READY until then} \
     {*}$common -body {
@@ -526,13 +526,13 @@ test omemo-new-device-waits-for-both-lists {a fresh identity is made only once b
         set before [list [c omemo device_id] [::test::omdev::errcode {c omemo encrypt $::test::omdev::ROMEO x}]]
         ::test::omdev::settle
         list $before [expr {[c omemo device_id] > 0}]
-    } -result {{0 TACO_OMEMO_NOT_READY} 1}
+    } -result {{0 TACKY_OMEMO_NOT_READY} 1}
 
 test omemo-new-device-retries-a-list-that-failed {a fresh identity whose own list fetch failed for a passing reason asks again, and is made once it can check} \
     {*}$common -body {
         # The :2 list, or the 0.3 one while :2 is off.
-        set p [lindex $::taco::omemo::PROFILES 0]
-        set ::taco::omemo::NEW_DEVICE_RETRY_MS 50
+        set p [lindex $::xmpp::client::omemo::PROFILES 0]
+        set ::xmpp::client::omemo::NEW_DEVICE_RETRY_MS 50
         srv put $::test::omdev::JBARE [::test::omdev::dnode $p] current [::test::omdev::listNode $p {888}]
         ::test::omdev::draws {888 999}
         c ready
@@ -560,22 +560,22 @@ test omemo-new-device-publishes-its-bundle-before-its-list {a fresh identity's d
             set node
         }]
         set out {}
-        foreach p $::taco::omemo::PROFILES {
-            set b [lsearch -exact $order [::taco::omemo::bundlesNode $p $dev]]
+        foreach p $::xmpp::client::omemo::PROFILES {
+            set b [lsearch -exact $order [::xmpp::client::omemo::bundlesNode $p $dev]]
             set l [lsearch -exact $order [::test::omdev::dnode $p]]
             lappend out [expr {$b >= 0 && $l > $b}]
         }
         set out
-    } -result [lrepeat [llength $::taco::omemo::PROFILES] 1]
+    } -result [lrepeat [llength $::xmpp::client::omemo::PROFILES] 1]
 
 test omemo-new-device-list-waits-for-an-unanswered-bundle-publish {while the new device's bundle publish is unanswered its list is not published, and it goes out once the bundle is} \
     {*}$common -body {
-        set p [lindex $::taco::omemo::PROFILES 0]
+        set p [lindex $::xmpp::client::omemo::PROFILES 0]
         ::test::omdev::draws {999}
-        srv hold [::taco::omemo::bundlesNode $p 999]
+        srv hold [::xmpp::client::omemo::bundlesNode $p 999]
         ::test::omdev::up
         set before [list [c omemo device_id] [::test::omdev::served $::test::omdev::JBARE $p]]
-        srv unhold [::taco::omemo::bundlesNode $p 999]
+        srv unhold [::xmpp::client::omemo::bundlesNode $p 999]
         ::test::omdev::settle
         list $before [::test::omdev::served $::test::omdev::JBARE $p]
     } -result {{999 {}} 999}
@@ -605,8 +605,8 @@ proc ::test::omdev::failOwnListFetches {p} {
 # profile and how many fetches were failed.
 proc ::test::omdev::newDeviceWithUnreadList {} {
     variable JBARE
-    set p [lindex $::taco::omemo::PROFILES 0]
-    set ::taco::omemo::NEW_DEVICE_RETRY_MS 2
+    set p [lindex $::xmpp::client::omemo::PROFILES 0]
+    set ::xmpp::client::omemo::NEW_DEVICE_RETRY_MS 2
     srv put $JBARE [dnode $p] current [listNode $p {888}]
     srv mute [dnode $p]
     draws {999}
@@ -624,7 +624,7 @@ proc ::test::omdev::newDeviceWithUnreadList {} {
 # What was published, by kind: bundle (this device's) or list.
 proc ::test::omdev::publishedKinds {} {
     set dev [c omemo device_id]
-    set bundles [lmap p $::taco::omemo::PROFILES { ::taco::omemo::bundlesNode $p $dev }]
+    set bundles [lmap p $::xmpp::client::omemo::PROFILES { ::xmpp::client::omemo::bundlesNode $p $dev }]
     lsort -unique [lmap pub [srv publishes] {
         expr {[lindex $pub 1] in $bundles ? "bundle" : "list"}
     }]
@@ -634,10 +634,10 @@ test omemo-new-device-own-list-failing-through-every-try-is-made-but-put-on-no-l
     {*}$common -body {
         lassign [::test::omdev::newDeviceWithUnreadList] p fetches
         list [c omemo device_id] [llength [c events <IdentityReady>]] \
-            [expr {$fetches == $::taco::omemo::NEW_DEVICE_RETRIES + 1}] \
+            [expr {$fetches == $::xmpp::client::omemo::NEW_DEVICE_RETRIES + 1}] \
             [::test::omdev::served $::test::omdev::JBARE $p] [::test::omdev::publishedKinds] \
             [::test::omdev::errcode {c omemo encrypt $::test::omdev::JBARE x}]
-    } -result {999 1 1 888 bundle TACO_OMEMO_NOT_READY}
+    } -result {999 1 1 888 bundle TACKY_OMEMO_NOT_READY}
 
 test omemo-new-device-own-list-read-later-by-a-send-is-published-with-the-others {once a send's fetch reads the list the new device could not, it is published with this device added to the others on it, sends wake, and the send goes out} \
     {*}$common -body {
@@ -653,11 +653,11 @@ test omemo-new-device-own-list-read-later-by-a-send-is-published-with-the-others
         list $second [::test::omdev::served $::test::omdev::JBARE $p] \
             [expr {[llength [::test::omdev::busEvents omemo:<SelfReady>]] > 0}] \
             [::test::omdev::sendToRomeo]
-    } -result {TACO_OMEMO_NOT_READY {888 999} 1 {to 4242}}
+    } -result {TACKY_OMEMO_NOT_READY {888 999} 1 {to 4242}}
 
 test omemo-new-device-own-list-is-asked-for-again-until-it-is-read {the list the new device could not read is asked for again on its own, unprompted by any send, and published with this device on it once the server answers} \
     {*}$common -body {
-        set ::taco::omemo::LIST_RETRY_MS 30
+        set ::xmpp::client::omemo::LIST_RETRY_MS 30
         lassign [::test::omdev::newDeviceWithUnreadList] p fetches
         srv unmute [::test::omdev::dnode $p]
         set before [::test::omdev::fetchesOf $::test::omdev::JBARE [::test::omdev::dnode $p]]
@@ -674,8 +674,8 @@ test omemo-new-device-own-list-is-asked-for-again-until-it-is-read {the list the
 # is asked for again on its own, and what it says is applied.
 test omemo-own-list-that-failed-at-a-reconnect-is-asked-for-again {a reconnect whose own list fetch fails for a passing reason publishes nothing, asks again on its own, and applies the list once it is read, our other device kept on it and parked sends woken} \
     {*}$common -body {
-        set ::taco::omemo::LIST_RETRY_MS 30
-        set p [lindex $::taco::omemo::PROFILES 0]
+        set ::xmpp::client::omemo::LIST_RETRY_MS 30
+        set p [lindex $::xmpp::client::omemo::PROFILES 0]
         set node [::test::omdev::dnode $p]
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -734,8 +734,8 @@ proc ::test::omdev::timeoutReply {jid id} {
 # refuses the resume: a fresh <Ready> with no <Disconnect> before it.
 proc ::test::omdev::bundleFetchAcrossReconnect {{disconnect 1}} {
     variable ROMEO; variable RDEV
-    set p [lindex $::taco::omemo::PROFILES 0]
-    set bnode [::taco::omemo::bundlesNode $p $RDEV]
+    set p [lindex $::xmpp::client::omemo::PROFILES 0]
+    set bnode [::xmpp::client::omemo::bundlesNode $p $RDEV]
     up
     romeoOffers $p
     srv mute $bnode
@@ -760,7 +760,7 @@ test omemo-bundle-fetch-answered-with-an-error-after-a-reconnect-is-ignored {a b
             $::got [::test::omdev::sendToRomeo]]
         c feed [srv Reply $new $::test::omdev::ROMEO]
         list $during $::got [::test::omdev::sendToRomeo]
-    } -result {{1 {} TACO_OMEMO_NOT_READY} 1 {to 4242}}
+    } -result {{1 {} TACKY_OMEMO_NOT_READY} 1 {to 4242}}
 
 test omemo-bundle-fetch-answered-with-a-result-after-a-reconnect-is-ignored {a bundle fetch in flight at <Disconnect> and answered with the bundle after the next <Ready> fills nothing in the new connection's cache and answers no send: the new connection's own fetch does} \
     {*}$common -body {
@@ -769,7 +769,7 @@ test omemo-bundle-fetch-answered-with-a-result-after-a-reconnect-is-ignored {a b
         set during [list $::got [::test::omdev::sendToRomeo]]
         c feed [srv Reply $new $::test::omdev::ROMEO]
         list $during $::got [::test::omdev::sendToRomeo]
-    } -result {{{} TACO_OMEMO_NOT_READY} 1 {to 4242}}
+    } -result {{{} TACKY_OMEMO_NOT_READY} 1 {to 4242}}
 
 test omemo-bundle-fetch-answered-after-a-fresh-ready-without-a-disconnect-is-ignored {a bundle fetch from before a fresh <Ready> that no <Disconnect> preceded (a resume the server refused) and answered with a timeout after it is no answer to the new connection's own fetch: the send parked on it stays parked and goes out once the new fetch is answered} \
     {*}$common -body {
@@ -779,11 +779,11 @@ test omemo-bundle-fetch-answered-after-a-fresh-ready-without-a-disconnect-is-ign
             $::got [::test::omdev::sendToRomeo]]
         c feed [srv Reply $new $::test::omdev::ROMEO]
         list $during $::got [::test::omdev::sendToRomeo]
-    } -result {{1 {} TACO_OMEMO_NOT_READY} 1 {to 4242}}
+    } -result {{1 {} TACKY_OMEMO_NOT_READY} 1 {to 4242}}
 
 test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's device list fetch in flight at <Disconnect> and answered after the next <Ready> is not the peer's list on the new connection, whose own fetch is} \
     {*}$common -body {
-        set p [lindex $::taco::omemo::PROFILES 0]
+        set p [lindex $::xmpp::client::omemo::PROFILES 0]
         ::test::omdev::up
         ::test::omdev::romeoOffers $p
         srv mute [::test::omdev::dnode $p]
@@ -808,7 +808,7 @@ test omemo-devicelist-fetch-answered-after-a-reconnect-is-ignored {a peer's devi
 
 test omemo-own-list-fetch-answered-after-a-reconnect-is-ignored {our own device list fetch in flight at <Disconnect> and answered after the next <Ready> with a list lacking this device republishes nothing: the new connection's own fetch says what the server holds} \
     {*}$common -body {
-        set p [lindex $::taco::omemo::PROFILES 0]
+        set p [lindex $::xmpp::client::omemo::PROFILES 0]
         ::test::omdev::up
         set dev [c omemo device_id]
         srv mute [::test::omdev::dnode $p]
@@ -853,8 +853,8 @@ proc ::test::omdev::otherDevice {ps} {
     variable JBARE
     if {![info exists ::J2]} { set ::J2 [omemo_peer $JBARE 777] }
     foreach p $ps {
-        srv put $JBARE [::taco::omemo::bundlesNode $p 777] [expr {$p eq "v2" ? 777 : "current"}] \
-            [::taco::omemo::bundleToNode [$::J2 bundle $p]]
+        srv put $JBARE [::xmpp::client::omemo::bundlesNode $p 777] [expr {$p eq "v2" ? 777 : "current"}] \
+            [::xmpp::client::omemo::bundleToNode [$::J2 bundle $p]]
     }
 }
 
@@ -869,7 +869,7 @@ proc ::test::omdev::reconnectAndWait {} {
 test omemo-own-device-without-a-bundle-is-pruned {another device of ours whose bundle the server says is gone, twice, is taken off both of our lists (the 0.3 one alone while :2 is off, the :2 one left as it is); this device stays} \
     {*}$common -body {
         ::test::omdev::up
-        set ::taco::omemo::STALE_OWN_RECHECK_MS 40
+        set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 40
         set dev [c omemo device_id]
         ::test::omdev::ownLists {777 778}
         ::test::omdev::otherDevice {legacy v2}
@@ -883,7 +883,7 @@ test omemo-own-device-without-a-bundle-is-pruned {another device of ours whose b
 test omemo-own-device-pruned-only-where-its-bundle-is-gone {a device of ours with a legacy bundle and no :2 one leaves the :2 list (while :2 is on: off, nothing touches that list)} \
     {*}$common -body {
         ::test::omdev::up
-        set ::taco::omemo::STALE_OWN_RECHECK_MS 40
+        set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 40
         set dev [c omemo device_id]
         ::test::omdev::ownLists {777}
         ::test::omdev::otherDevice legacy
@@ -896,7 +896,7 @@ test omemo-own-device-pruned-only-where-its-bundle-is-gone {a device of ours wit
 test omemo-own-device-that-publishes-in-time-is-kept {a device of ours whose bundle appears before the recheck stays listed} \
     {*}$common -body {
         ::test::omdev::up
-        set ::taco::omemo::STALE_OWN_RECHECK_MS 100
+        set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 100
         set dev [c omemo device_id]
         ::test::omdev::ownLists {777}
         c disconnect
@@ -905,7 +905,7 @@ test omemo-own-device-that-publishes-in-time-is-kept {a device of ours whose bun
         ::test::omdev::otherDevice {legacy v2}
         ::test::omdev::pause 150
         ::test::omdev::settle
-        list [::test::omdev::fetchesOf $::test::omdev::JBARE [::taco::omemo::bundlesNode legacy 777]] \
+        list [::test::omdev::fetchesOf $::test::omdev::JBARE [::xmpp::client::omemo::bundlesNode legacy 777]] \
             [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer [list $dev 777]]}]
     } -result {2 1 1}
@@ -913,12 +913,12 @@ test omemo-own-device-that-publishes-in-time-is-kept {a device of ours whose bun
 test omemo-own-device-not-pruned-on-a-failed-fetch {a bundle fetch that times out or fails for another reason prunes nothing} \
     {*}$common -body {
         ::test::omdev::up
-        set ::taco::omemo::STALE_OWN_RECHECK_MS 20
-        set ::taco::omemo::BUNDLE_FETCH_TIMEOUT_MS 30
+        set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 20
+        set ::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS 30
         set dev [c omemo device_id]
         ::test::omdev::ownLists {777}
-        srv mute [::taco::omemo::bundlesNode legacy 777]
-        srv mute [::taco::omemo::bundlesNode v2 777]
+        srv mute [::xmpp::client::omemo::bundlesNode legacy 777]
+        srv mute [::xmpp::client::omemo::bundlesNode v2 777]
         c disconnect
         ::test::omdev::up
         ::test::omdev::pause 120
@@ -944,8 +944,8 @@ proc ::test::omdev::ownDevice {id {ps {legacy v2}}} {
     variable JBARE; variable owns
     set owns($id) [omemo_peer $JBARE $id]
     foreach p $ps {
-        srv put $JBARE [::taco::omemo::bundlesNode $p $id] [expr {$p eq "v2" ? $id : "current"}] \
-            [::taco::omemo::bundleToNode [$owns($id) bundle $p]]
+        srv put $JBARE [::xmpp::client::omemo::bundlesNode $p $id] [expr {$p eq "v2" ? $id : "current"}] \
+            [::xmpp::client::omemo::bundleToNode [$owns($id) bundle $p]]
     }
 }
 
@@ -955,11 +955,11 @@ proc ::test::omdev::ownSends {id text} {
     set dev [c omemo device_id]
     set acct $owns($id)
     $acct set_device_list $JBARE legacy [list $id $dev]
-    $acct set_bundle $JBARE $dev [::taco::omemo::bundleFromNode \
-        [srv item $JBARE [::taco::omemo::bundlesNode legacy $dev] current] legacy]
+    $acct set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] legacy]
     set r [$acct encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
     j message -from $JBARE/d$id -to $JULIET -type chat -id own[incr ::test::omdev::ownSeq] {
-        j #as-is [::taco::omemo::encToNode [dict get $r enc]]
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
     }
 }
 
@@ -1042,9 +1042,9 @@ test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard f
 proc ::test::omdev::reconnectWithBundleGoingOut {listed} {
     variable JBARE
     set dev [c omemo device_id]
-    srv drop $JBARE [::taco::omemo::bundlesNode legacy $dev]
+    srv drop $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]
     srv put $JBARE [dnode legacy] current [listNode legacy $listed]
-    srv hold [::taco::omemo::bundlesNode legacy $dev]
+    srv hold [::xmpp::client::omemo::bundlesNode legacy $dev]
     c disconnect
     up
 }
@@ -1061,7 +1061,7 @@ test omemo-own-device-prune-waits-for-our-bundle {a prune of our list that falls
             [expr {[::test::omdev::daysAgo 100] * 1000000}]
         ::test::omdev::reconnectWithBundleGoingOut {777}
         set held [::test::omdev::served $::test::omdev::JBARE legacy]
-        srv unhold [::taco::omemo::bundlesNode legacy $dev]
+        srv unhold [::xmpp::client::omemo::bundlesNode legacy $dev]
         ::test::omdev::settle
         list $held [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [list $dev]}]
     } -result {777 1}
@@ -1072,7 +1072,7 @@ test omemo-own-device-retired-is-not-put-back-by-the-held-list {a device retired
         set dev [c omemo device_id]
         ::test::omdev::reconnectWithBundleGoingOut {777}
         c omemo retireDevice
-        srv unhold [::taco::omemo::bundlesNode legacy $dev]
+        srv unhold [::xmpp::client::omemo::bundlesNode legacy $dev]
         ::test::omdev::settle
         ::test::omdev::served $::test::omdev::JBARE legacy
     } -result {777}
@@ -1084,7 +1084,7 @@ test omemo-own-device-retired-is-not-put-back-by-the-held-list {a device retired
 proc ::test::omdev::awayFor {days} {
     c disconnect
     [c store] commit [list [::tacky::storage::op_module_put_text [c account_id] \
-        $::taco::omemo::OWN_MODULE watched [::test::omdev::daysAgo $days]]]
+        $::xmpp::client::omemo::OWN_MODULE watched [::test::omdev::daysAgo $days]]]
     up
     pause 80
     settle
@@ -1117,7 +1117,7 @@ test omemo-own-device-not-pruned-without-a-watch-record {with no record of when 
         c omemo NoteSeen $::test::omdev::JBARE [::test::omdev::daysAgo 200]
         c disconnect
         [c store] commit [list [::tacky::storage::op_module_delete [c account_id] \
-            $::taco::omemo::OWN_MODULE watched]]
+            $::xmpp::client::omemo::OWN_MODULE watched]]
         ::test::omdev::up
         ::test::omdev::pause 80
         ::test::omdev::settle

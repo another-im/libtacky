@@ -84,7 +84,7 @@
 #   $client muc RealJid $room $nick         ;# an occupant's real JID, "" when hidden
 #   $client muc IsHidden $room
 
-snit::type taco_muc {
+snit::type tacky_muc {
     variable client
 
     # roomJid -> dict: nick, myOccupantId, subject, joined, leaving,
@@ -511,7 +511,7 @@ snit::type taco_muc {
     # lists asked together (XEP-0045 9.5, 10.5, 10.8), which is who can
     # read a members-only room's messages. A list the room will not show
     # us is left out; only when all three are refused is it an error.
-    # -withrefused 1 (for taco_omemo, not the wire) calls -command with a
+    # -withrefused 1 (for tacky_omemo, not the wire) calls -command with a
     # second argument, how many of the three lists were refused, since a
     # list left out is a reader not encrypted to.
     method members {args} {
@@ -2019,7 +2019,7 @@ snit::type taco_muc {
             # An affiliation changed for someone not in the room: the room's
             # own message, from its bare JID, naming them (what Prosody sends
             # the occupants; XEP-0045 §9). Who reads a members-only room is
-            # what it says (taco_omemo).
+            # what it says (tacky_omemo).
             if {$mucX ne "" && $nick eq "" && [$self RoomAffiliationNotice $roomJid $mucX]} {
                 return 1
             }
@@ -2836,14 +2836,14 @@ snit::type taco_muc {
     # token; join_by_link joins the room such a URI names, presenting the
     # token, and answers the room's JID.
     tackymethod create_invite_link {args} {
-        taco_not_implemented "muc create_invite_link" XEP-0488
+        tacky_not_implemented "muc create_invite_link" XEP-0488
     }
 
     tackymethod revoke_invite_link {args} {
-        taco_not_implemented "muc revoke_invite_link" XEP-0488
+        tacky_not_implemented "muc revoke_invite_link" XEP-0488
     }
 
     tackymethod join_by_link {args} {
-        taco_not_implemented "muc join_by_link" XEP-0488
+        tacky_not_implemented "muc join_by_link" XEP-0488
     }
 }

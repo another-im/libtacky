@@ -2,7 +2,7 @@
 #
 # Mics and speakers belong to the machine, not to an XMPP account, so
 # enumeration and the preferred device + volume prefs live here on
-# taco_type instead of on per-account taco_calls. `tacky calls set_devices`
+# tacky_type instead of on per-account tacky_calls. `tacky calls set_devices`
 # is a per-call device override that still lives on the calls module;
 # volume has no per-call override — there's one gain per kind, period.
 #
@@ -36,7 +36,7 @@
 
 package require tacky::media
 
-snit::type taco_audio {
+snit::type tacky_audio {
     option -taco -default ""
 
     # Where a synchronous backend's device list lands, see enumerate_devices.
@@ -122,7 +122,7 @@ snit::type taco_audio {
 
     # Same broadcast/hot-swap pattern as set_preferred_device. Range
     # validation lives in rtcma; bad values surface as <Warning> from
-    # taco_calls.apply_volume rather than blocking the preference write.
+    # tacky_calls.apply_volume rather than blocking the preference write.
     # What is not a finite number is refused here, though: stored, `1e999`
     # or `abc` would come back from every later get_volume as a volume the
     # wire cannot write.

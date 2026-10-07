@@ -1,4 +1,4 @@
-# The chaos suite: the real client (taco_client over the real conn, the real
+# The chaos suite: the real client (tacky_client over the real conn, the real
 # Rust session and a real socket on loopback, with a real store) against the
 # seeded fault peer in chaospeer.tcl. Each scenario floods the client, breaks
 # the link in one of the ways a bad network does, and then checks invariants
@@ -62,7 +62,7 @@ testConstraint chaosSoak [expr {[info exists ::env(TACKY_CHAOS_ROUNDS)]
 # -- the fixture -------------------------------------------------------------
 
 # A peer seeded with $seed, a tacky front end whose emits are captured in
-# ::_emitted, and a real taco_client dialling the peer. Options:
+# ::_emitted, and a real tacky_client dialling the peer. Options:
 #   -store-path P   a file-backed store (default: ephemeral)
 #   -contacts K     how many contacts the bursts draw from
 proc chaos_setup {seed args} {
@@ -74,13 +74,13 @@ proc chaos_setup {seed args} {
     jlog configure -logproc {apply {{msg} {}}}
     chaospeer create ::chaos -seed $seed -domain 127.0.0.1 -username me \
         -resource desk -contacts $o(-contacts)
-    tacky_type create ::tacky -media-backend remote
+    tacky_driver create ::tacky -media-backend remote
     oo::objdefine tacky method emit {module event args} {
         lappend ::_emitted [list $module $event {*}$args]
     }
     set extra {}
     if {$o(-store-path) ne ""} { lappend extra -store-path $o(-store-path) }
-    taco_client c -host 127.0.0.1 -port [chaos port] \
+    tacky_client c -host 127.0.0.1 -port [chaos port] \
         -username me -password secret -resource desk -allow-plain 1 {*}$extra
     c.conn configure -backoff $::chaos_backoff -connect-timeout 15000
     # In the clear: with OMEMO on (the default for a chat) a send parks until
@@ -650,8 +650,8 @@ test chaos-store-reload {a file-backed store after a burst, sends and a drop reo
         }]]
         set account [c account_id]
         c destroy
-        taco_store fresh -path [file join $dir account.sqlite]
-        taco_messagestore freshms -store fresh -account $account
+        tacky_store fresh -path [file join $dir account.sqlite]
+        tacky_messagestore freshms -store fresh -account $account
         set after [lsort [lmap r [freshms rows] {
             if {[dict get $r kind] ne "message"} continue
             list [dict get $r chat_jid] [dict get $r server_id] [dict get $r own_id] [dict get $r body] [dict get $r server_status]

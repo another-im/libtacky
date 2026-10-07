@@ -1,4 +1,4 @@
-# Tests for taco_bookmarks room join-state tracking
+# Tests for tacky_bookmarks room join-state tracking
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -1,4 +1,4 @@
-# Backported from legacy-tacky/tests/taco_integration/test_avatar.tcl on
+# Backported from legacy-tacky/tests/tacky_integration/test_avatar.tcl on
 # 2026-09-18. The one change: `tacky_init` in setup became `server_tacky`,
 # which makes the front end transient and hands it the test server's
 # certificate (`-tls-ca $::env(SPOOF_SSL_CERT)`); without it no connection

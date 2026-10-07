@@ -1,4 +1,4 @@
-# Unit tests for taco_message
+# Unit tests for tacky_message
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -3484,7 +3484,7 @@ test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pag
             [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
         msg_ready
         set cursors {}
-        set pages [expr {$::taco_message::MaxCatchupPages + 5}]
+        set pages [expr {$::tacky_message::MaxCatchupPages + 5}]
         for {set n 1} {$n <= $pages} {incr n} {
             set iq [msg_last_mam_iq]
             lappend cursors [mam_iq_rsm $iq after]
@@ -3499,9 +3499,9 @@ test message-catchup-forward-pages-to-complete-with-no-cap {the forward walk pag
         list [lindex $cursors 0] [lindex $cursors 1] [lindex $cursors end] \
             [msg_mam_query_count] $::_done \
             [llength [msg_store_latest alice@example.com 100]]
-    } -result [list s0 s1 s[expr {$::taco_message::MaxCatchupPages + 4}] \
-        [expr {$::taco_message::MaxCatchupPages + 5}] [expr {$::taco_message::MaxCatchupPages + 5}] \
-        [expr {$::taco_message::MaxCatchupPages + 6}]]
+    } -result [list s0 s1 s[expr {$::tacky_message::MaxCatchupPages + 4}] \
+        [expr {$::tacky_message::MaxCatchupPages + 5}] [expr {$::tacky_message::MaxCatchupPages + 5}] \
+        [expr {$::tacky_message::MaxCatchupPages + 6}]]
 
 test message-catchup-unknown-anchor-falls-back-to-start {item-not-found for the anchor id asks from five minutes before its time, oldest first} \
     {*}$msg_common \
@@ -3568,7 +3568,7 @@ test message-first-walk-window {an empty store walks the last 30 days newest-fir
         set start [ParseTimestamp [mam_iq_field $iq start]]
         set want [expr {[clock microseconds] - 30 * 86400 * 1000000}]
         set window [expr {abs($start - $want) < 60 * 1000000}]
-        set cap $::taco_message::MaxCatchupPages
+        set cap $::tacky_message::MaxCatchupPages
         for {set n 1} {$n <= $cap} {incr n} {
             set iq [msg_last_mam_iq]
             set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
@@ -3581,7 +3581,7 @@ test message-first-walk-window {an empty store walks the last 30 days newest-fir
         list $window [mam_iq_has_rsm [mam_catchup_iq] before] [mam_iq_has_rsm [mam_catchup_iq] after] \
             [msg_mam_query_count] $::_done \
             [llength [$::_client message messagestore hole list alice@example.com]]
-    } -result [list 1 1 0 $::taco_message::MaxCatchupPages $::taco_message::MaxCatchupPages 1]
+    } -result [list 1 1 0 $::tacky_message::MaxCatchupPages $::tacky_message::MaxCatchupPages 1]
 
 # A new account's first walk: an archived OMEMO message this device cannot
 # read (omemo decryptForwarded answers "" for it then) is no row; outside a
@@ -3590,8 +3590,8 @@ test message-first-walk-skips-unreadable-omemo \
     {Classify asks for skipUnreadable during the first walk only, and drops on ""} \
     {*}$msg_common -body {
         set ::_asked {}
-        rename ::taco_omemo::Snit_methoddecryptForwarded ::taco_omemo::Snit_methoddecryptForwarded.real
-        proc ::taco_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {skip 0}} {
+        rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
+        proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {skip 0}} {
             lappend ::_asked $skip
             if {$skip} { return "" }
             return [j message -from alice@example.com/phone -type chat { j body -body "placeholder" }]
@@ -3608,8 +3608,8 @@ test message-first-walk-skips-unreadable-omemo \
             set $live 0
             set after [dict get [$::_client message Classify alice@example.com $enc 8000000 {s8 "" ""}] verdict]
         } finally {
-            rename ::taco_omemo::Snit_methoddecryptForwarded {}
-            rename ::taco_omemo::Snit_methoddecryptForwarded.real ::taco_omemo::Snit_methoddecryptForwarded
+            rename ::tacky_omemo::Snit_methoddecryptForwarded {}
+            rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
         }
         list $askedDuring $during [expr {1 in $::_asked}] $after
     } -result {1 drop 0 new}
@@ -3627,7 +3627,7 @@ test message-first-walk-live-only-while-it-runs \
 test message-first-walk-waits-for-bookmarks {the first walk waits for the bookmarks result} \
     {*}$msg_common \
     -body {
-        set ::taco_message::FirstWalkWaitMs 3000
+        set ::tacky_message::FirstWalkWaitMs 3000
         try {
             msg_ready
             set beforeBookmarks [msg_mam_query_count]
@@ -3639,14 +3639,14 @@ test message-first-walk-waits-for-bookmarks {the first walk waits for the bookma
             msg_ready_resumed
             list $beforeBookmarks $afterBookmarks [msg_mam_query_count]
         } finally {
-            set ::taco_message::FirstWalkWaitMs 0
+            set ::tacky_message::FirstWalkWaitMs 0
         }
     } -result {0 1 3}
 
 test message-first-walk-waits-three-seconds-at-most {without a bookmarks result the first walk starts on its own} \
     {*}$msg_common \
     -body {
-        set ::taco_message::FirstWalkWaitMs 50
+        set ::tacky_message::FirstWalkWaitMs 50
         try {
             msg_ready
             set atOnce [msg_mam_query_count]
@@ -3655,14 +3655,14 @@ test message-first-walk-waits-three-seconds-at-most {without a bookmarks result 
             vwait ::_tick
             list $atOnce [msg_mam_query_count]
         } finally {
-            set ::taco_message::FirstWalkWaitMs 0
+            set ::tacky_message::FirstWalkWaitMs 0
         }
     } -result {0 1}
 
 test message-first-walk-interrupted-while-waiting {an interruption during the wait cancels the walk} \
     {*}$msg_common \
     -body {
-        set ::taco_message::FirstWalkWaitMs 50
+        set ::tacky_message::FirstWalkWaitMs 50
         try {
             msg_ready
             $::_client conn fire_interrupted "connection closed by the server"
@@ -3671,7 +3671,7 @@ test message-first-walk-interrupted-while-waiting {an interruption during the wa
             vwait ::_tick
             msg_mam_query_count
         } finally {
-            set ::taco_message::FirstWalkWaitMs 0
+            set ::tacky_message::FirstWalkWaitMs 0
         }
     } -result {0}
 
@@ -5680,8 +5680,8 @@ test message-retrysend-omemo-without-extension \
     -body {
         # Inside the body, not -setup: $msg_common brings its own -setup and
         # the later one would replace it, leaving no client to test against.
-        rename ::taco::omemo::extension_present ::taco::omemo::extension_present.real
-        proc ::taco::omemo::extension_present {} { return 0 }
+        rename ::xmpp::client::omemo::extension_present ::xmpp::client::omemo::extension_present.real
+        proc ::xmpp::client::omemo::extension_present {} { return 0 }
         try {
             msg_store [list [msg_msg chat_jid alice@example.com body "secret" \
                 from_jid $acc own_id oid-noext server_status pending \
@@ -5695,8 +5695,8 @@ test message-retrysend-omemo-without-extension \
                 enc [dict get $r encryption] \
                 wrote [expr {[llength [$::_client conn get_written]] > $before}]
         } finally {
-            rename ::taco::omemo::extension_present {}
-            rename ::taco::omemo::extension_present.real ::taco::omemo::extension_present
+            rename ::xmpp::client::omemo::extension_present {}
+            rename ::xmpp::client::omemo::extension_present.real ::xmpp::client::omemo::extension_present
         }
     } -result {status failed why encrypt enc omemo wrote 0}
 
@@ -6496,10 +6496,10 @@ test message-forward-omemo-wire-keeps-the-original-inside \
         $::_client omemo set_enabled -jid bob@example.com -value 1
         msg_store [list [msg_msg timestamp 3000000 body "secret original"]]
         set ::_enc_seen {}
-        rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
-        proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
-            return [list [j encrypted -ns [::taco::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
         }
         try {
             $::_client conn clear
@@ -6515,8 +6515,8 @@ test message-forward-omemo-wire-keeps-the-original-inside \
                  [xsearch [lindex $extra 0] message body -get body] \
                  [dict get [fwd_row bob@example.com] encryption]
         } finally {
-            rename ::taco_omemo::Snit_methodencrypt_message {}
-            rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+            rename ::tacky_omemo::Snit_methodencrypt_message {}
+            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
     } -result {-1 -1 0 1 1 {forwarded fallback} {secret original} omemo}
 
@@ -6534,10 +6534,10 @@ test message-forward-omemo-media-describes-the-share-inside \
             attachments [list [dict create url $url path "" type image name pic.png \
                 size 2048 mime image/png kind "" duration 0]]]]
         set ::_enc_seen {}
-        rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
-        proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
-            return [list [j encrypted -ns [::taco::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }]]
         }
         try {
             $::_client conn clear
@@ -6553,8 +6553,8 @@ test message-forward-omemo-media-describes-the-share-inside \
                  [xsearch $sfs sources url-data -get @target] \
                  [dict get [lindex [dict get [fwd_row bob@example.com] content attachments] 0] url]
         } finally {
-            rename ::taco_omemo::Snit_methodencrypt_message {}
-            rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+            rename ::tacky_omemo::Snit_methodencrypt_message {}
+            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
     } -result {https://dl.example/GET/pic.png 0 1 0 0 {file-sharing forwarded fallback} https://dl.example/GET/pic.png https://dl.example/GET/pic.png}
 
@@ -6848,17 +6848,17 @@ test message-thread-goto-scopes {goto -thread anchors on the nearest row in scop
 # XEP-0447 beside its <p2p/>. Under :2 nothing of it stands outside.
 
 proc msg_with_legacy_encrypt {profile script} {
-    rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
-    proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} \
+    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} \
         [format {
             set ::_enc_seen [list $plaintext $extra]
-            return [list [j encrypted -ns [::taco::omemo::ns %s] { j payload -body ZmFrZQ== }]]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns %s] { j payload -body ZmFrZQ== }]]
         } $profile]
     try {
         uplevel 1 $script
     } finally {
-        rename ::taco_omemo::Snit_methodencrypt_message {}
-        rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+        rename ::tacky_omemo::Snit_methodencrypt_message {}
+        rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
     }
 }
 
@@ -6932,7 +6932,7 @@ test message-omemo-correction-and-share-carry-the-fallback-body {an OMEMO correc
         set seen [$::_client omemo SynthesisePlain $pic $legacy_pic_url fp legacy]
         set out {}
         foreach s [list $fix $pic] {
-            lappend out [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::taco::omemo::FALLBACK_BODY]}] \
+            lappend out [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::xmpp::client::omemo::FALLBACK_BODY]}] \
                 [xsearch $s encryption -ns urn:xmpp:eme:0 -get @name]
         }
         list {*}$out [xsearch $fix replace -get @id] [lmap b [xsearch $seen body] {dict get $b body}] \
@@ -7014,7 +7014,7 @@ test message-catchup-forward-stops-at-the-page-cap {a forward walk whose archive
         tacky listen -tag catchupdone message <CatchupDone> \
             {apply {{ev} { if {[dict get $ev -jid] eq ""} {
                 set ::_done [list [dict get $ev -count] [dict getdef $ev -reason none]] } }}}
-        set ::taco_message::MaxForwardPages 3
+        set ::tacky_message::MaxForwardPages 3
         try {
             msg_store [list \
                 [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
@@ -7029,7 +7029,7 @@ test message-catchup-forward-stops-at-the-page-cap {a forward walk whose archive
             tacky unlisten catchupdone
             list [msg_mam_query_count] $::_done
         } finally {
-            set ::taco_message::MaxForwardPages 400
+            set ::tacky_message::MaxForwardPages 400
         }
     } -result {3 {3 page-cap}}
 
@@ -7063,7 +7063,7 @@ test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward wal
 
 test message-first-walk-double-ready-walks-once {a second <Ready> inside the first walk's wait re-arms it: one walk, one query} \
     {*}$msg_common -body {
-        set ::taco_message::FirstWalkWaitMs 50
+        set ::tacky_message::FirstWalkWaitMs 50
         try {
             msg_ready
             msg_ready
@@ -7072,7 +7072,7 @@ test message-first-walk-double-ready-walks-once {a second <Ready> inside the fir
             vwait ::_tick
             msg_mam_query_count
         } finally {
-            set ::taco_message::FirstWalkWaitMs 0
+            set ::tacky_message::FirstWalkWaitMs 0
         }
     } -result {1}
 
@@ -7450,11 +7450,11 @@ test message-omemo-wire-has-the-fallback-body \
                 [string first "the real text" [::tacky::core::xml::write $s]]
         }
         list {*}$out [xsearch $readable body -get body]
-    } -result [list [list $::taco::omemo::FALLBACK_BODY] -1 [list $::taco::omemo::FALLBACK_BODY] -1 {the real text}]
+    } -result [list [list $::xmpp::client::omemo::FALLBACK_BODY] -1 [list $::xmpp::client::omemo::FALLBACK_BODY] -1 {the real text}]
 
 test message-omemo-fallback-text-is-xep-0384s \
     {the fallback body is the text XEP-0384 suggests} \
-    -body { set ::taco::omemo::FALLBACK_BODY } \
+    -body { set ::xmpp::client::omemo::FALLBACK_BODY } \
     -result "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
 
 test message-omemo-wire-asks-to-be-stored \
@@ -7500,7 +7500,7 @@ test message-extra-refuses-the-encryptions-own-elements \
             lappend out [list $r1 [dict getdef $o1 -errorcode ""] $r2 [dict getdef $o2 -errorcode ""]]
         }
         set out
-    } -result [lrepeat 5 {1 {TACO_MESSAGE BAD_EXTRA} 1 {TACO_MESSAGE BAD_EXTRA}}]
+    } -result [lrepeat 5 {1 {TACKY_MESSAGE BAD_EXTRA} 1 {TACKY_MESSAGE BAD_EXTRA}}]
 
 test message-extra-keeps-what-a-forward-wraps \
     {an <encrypted/> or a hint inside a <forwarded/> wrapper is the original's, and passes} \
@@ -7526,25 +7526,25 @@ test message-extra-keeps-what-a-forward-wraps \
 test message-omemo-double-envelope-on-the-wire \
     {a double envelope goes out as its 0.3 element then its :2 one, one :2 marker, and the <replace/> and <reply/> both inside the envelope and beside the ciphertext} \
     {*}$msg_common -body {
-        rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
-        proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+        rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+        proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
             set ::_enc_seen [list $plaintext $extra]
-            return [list [j encrypted -ns [::taco::omemo::ns legacy] { j payload -body ZmFrZQ== }] \
-                [j encrypted -ns [::taco::omemo::ns v2] { j payload -body ZmFrZQ== }]]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns legacy] { j payload -body ZmFrZQ== }] \
+                [j encrypted -ns [::xmpp::client::omemo::ns v2] { j payload -body ZmFrZQ== }]]
         }
         try {
             set s [$::_client message BuildMessageStanza wire bob@example.com \
                 "fixed" o1 chat bob@example.com omemo r1 bob@example.com 0 m1]
         } finally {
-            rename ::taco_omemo::Snit_methodencrypt_message {}
-            rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+            rename ::tacky_omemo::Snit_methodencrypt_message {}
+            rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
         }
         set eme [xsearch $s encryption -ns urn:xmpp:eme:0]
         list [lmap e [xsearch $s encrypted] {dict get $e ns}] \
             [llength $eme] [xsearch [lindex $eme 0] -get @namespace] \
             [xsearch $s replace -get @id] [xsearch $s reply -get @id] \
             [lmap n [lindex $::_enc_seen 1] {dict get $n tag}] \
-            [expr {[xsearch $s body -get body] eq $::taco::omemo::FALLBACK_BODY}]
+            [expr {[xsearch $s body -get body] eq $::xmpp::client::omemo::FALLBACK_BODY}]
     } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} 1 urn:xmpp:omemo:2 m1 r1 {replace reply} 1}
 
 # An OMEMO wire never carries a cleartext XEP-0066 <x/>: the url is the

@@ -1,4 +1,4 @@
-# Integration tests for taco_blocking (XEP-0191) against a real server.
+# Integration tests for tacky_blocking (XEP-0191) against a real server.
 #
 # Unlike test_muc_edit.tcl and friends, this one starts by asserting the
 # server actually advertises urn:xmpp:blocking at all -- with_prosody.sh
@@ -49,7 +49,7 @@ namespace eval ::test::blocking_int {
         return [set $var]
     }
 
-    # taco_blocking's disco#info + blocklist refresh runs on <Ready>,
+    # tacky_blocking's disco#info + blocklist refresh runs on <Ready>,
     # independently of message.tcl's catchup -- bringUp's wait_events
     # already covers the latter, so poll for this one rather than race it.
     proc waitBlockingReady {acc} {

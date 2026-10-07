@@ -4,7 +4,7 @@
  *
  * Both directions carry frames "<byte count>\n<payload>": the count in
  * decimal, then that many bytes of UTF-8 JSON, nothing after them. The
- * arguments go to tacky_create as they are (taco_type's options, the
+ * arguments go to tacky_create as they are (tacky_type's options, the
  * --debug-* flags, the -directory secret files; the boot reads its
  * environment too). The end of stdin, SIGTERM or SIGINT stops the backend
  * (taco destroy closes every session politely) and exits 0. A length line

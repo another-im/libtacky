@@ -1,5 +1,5 @@
-# Unit tests for taco_groupcall: the XEP-0272 presence choreography and the
-# legs it opens through taco_calls. Runs against the mock media backend, so
+# Unit tests for tacky_groupcall: the XEP-0272 presence choreography and the
+# legs it opens through tacky_calls. Runs against the mock media backend, so
 # a leg gets as far as its offer, which is where the wire is checked.
 package require tcltest
 namespace import ::tcltest::*
@@ -14,10 +14,10 @@ set groupcall_env [tacky_env -mock conn -capture-emit 1 -taco-client {
 } -bound-jid user@test.example.com/res -extra-setup {
     mockmedia::reset
     ::tacky::media open mock
-    set ::taco_groupcall::PREPARE_TIMEOUT_MS 5000
-    set ::taco_groupcall::ECHO_TIMEOUT_MS 10000
-    set ::taco_groupcall::HOLD_MS 5000
-    set ::taco_groupcall::EXPECT_MS 4000
+    set ::tacky_groupcall::PREPARE_TIMEOUT_MS 5000
+    set ::tacky_groupcall::ECHO_TIMEOUT_MS 10000
+    set ::tacky_groupcall::HOLD_MS 5000
+    set ::tacky_groupcall::EXPECT_MS 4000
 }]
 
 set ROOM room@muc.example.com
@@ -429,7 +429,7 @@ test groupcall-waits-for-preparing-peer {a peer still preparing holds our announ
 
 test groupcall-preparing-wait-is-bounded {a peer stuck preparing is waited out} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::PREPARE_TIMEOUT_MS 50
+        set ::tacky_groupcall::PREPARE_TIMEOUT_MS 50
         gc_room [gc_presence carol -jid $CAROL -preparing 1]
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -470,7 +470,7 @@ test groupcall-late-peer-video-follows-ours {an inbound leg sends video only if 
 # answer waits HOLD_MS for it.
 test groupcall-unknown-initiator-refused {a muji session-initiate from someone who never announces is not found} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::HOLD_MS 30
+        set ::tacky_groupcall::HOLD_MS 30
         gc_room
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -508,7 +508,7 @@ test groupcall-preparing-peer-cannot-initiate {a peer that has not announced con
         gc_room
         c.groupcall join -jid $ROOM
         gc_echo_preparing
-        set ::taco_groupcall::HOLD_MS 30
+        set ::tacky_groupcall::HOLD_MS 30
         c.conn feed [gc_presence bob -jid $BOB -preparing 1]
         c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
         gc_wait 80
@@ -656,7 +656,7 @@ test groupcall-shared-nick-gives-up {another session of ours holding the nick en
 
 test groupcall-echo-timeout-gives-up {a <preparing/> the room never echoes ends the join} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::ECHO_TIMEOUT_MS 50
+        set ::tacky_groupcall::ECHO_TIMEOUT_MS 50
         gc_room
         c.groupcall join -jid $ROOM
         after 100 { set ::_waited 1 }
@@ -667,7 +667,7 @@ test groupcall-echo-timeout-gives-up {a <preparing/> the room never echoes ends 
 
 test groupcall-echo-arrives-in-time {the echo timer does not fire once the room has echoed} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::ECHO_TIMEOUT_MS 50
+        set ::tacky_groupcall::ECHO_TIMEOUT_MS 50
         gc_room
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -1258,7 +1258,7 @@ test groupcall-preview-camera-switch {a new preferred camera reaches the self-vi
 
 test groupcall-preview-give-up-closes {a join given up closes its preview} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::ECHO_TIMEOUT_MS 20
+        set ::tacky_groupcall::ECHO_TIMEOUT_MS 20
         gc_room
         c.groupcall join -jid $ROOM -video 1
         after 60 {set ::gc_wait 1}; vwait ::gc_wait
@@ -1716,7 +1716,7 @@ test groupcall-three-one-refuses {joining two, one refusing our session: the oth
 
 test groupcall-three-one-stuck-preparing {one of two stuck preparing: the other is called, the laggard calls us later} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::PREPARE_TIMEOUT_MS 20
+        set ::tacky_groupcall::PREPARE_TIMEOUT_MS 20
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
             [gc_presence carol -jid $CAROL -preparing 1]
         c.groupcall join -jid $ROOM
@@ -1867,7 +1867,7 @@ test groupcall-initiate-before-presence-is-held {an initiate arriving before its
 
 test groupcall-held-initiates-are-bounded {at most MAX_HELD initiates wait at once; the rest are refused} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::MAX_HELD 2
+        set ::tacky_groupcall::MAX_HELD 2
         try {
             gc_room
             c.groupcall join -jid $ROOM
@@ -1876,7 +1876,7 @@ test groupcall-held-initiates-are-bounded {at most MAX_HELD initiates wait at on
                 c.conn feed [gc_session_initiate s$n x$n@example.com/r $ROOM]
             }
             gc_error_condition [lindex [c.conn get_written] end]
-        } finally { set ::taco_groupcall::MAX_HELD 16 }
+        } finally { set ::tacky_groupcall::MAX_HELD 16 }
     } -result item-not-found
 
 test groupcall-leave-refuses-held {leaving refuses what is held} \
@@ -1894,7 +1894,7 @@ test groupcall-leave-refuses-held {leaving refuses what is held} \
 # calls after EXPECT_MS, the other after twice that.
 test groupcall-simultaneous-announce-still-connects {a peer announcing after us who never calls is called after the wait} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::EXPECT_MS 20
+        set ::tacky_groupcall::EXPECT_MS 20
         gc_room
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -1910,7 +1910,7 @@ test groupcall-simultaneous-announce-still-connects {a peer announcing after us 
 
 test groupcall-peer-who-calls-is-not-called {a peer announcing after us who calls in time is not called as well} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::EXPECT_MS 20
+        set ::tacky_groupcall::EXPECT_MS 20
         gc_room
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -1923,7 +1923,7 @@ test groupcall-peer-who-calls-is-not-called {a peer announcing after us who call
 # Both dialled anyway: XEP-0166's lower sid wins, one leg per pair.
 test groupcall-crossing-initiate-supersedes-ours {their initiate crossing our unanswered leg replaces it, quietly} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::EXPECT_MS 20
+        set ::tacky_groupcall::EXPECT_MS 20
         gc_room
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -1938,7 +1938,7 @@ test groupcall-crossing-initiate-supersedes-ours {their initiate crossing our un
 
 test groupcall-crossing-initiate-loses-to-a-lower-sid {a crossing initiate with a higher sid than our sent one is refused as a tie-break} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::EXPECT_MS 20
+        set ::tacky_groupcall::EXPECT_MS 20
         gc_room
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -2005,7 +2005,7 @@ test groupcall-teardown-cancels-pending-timers {destroying the module leaves no 
 # each try waiting twice as long as the last, MAX_REDIALS in a row.
 test groupcall-failed-leg-is-redialled {a leg that ends with both still in the call is dialled again after the wait} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::EXPECT_MS 10
+        set ::tacky_groupcall::EXPECT_MS 10
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         c.groupcall join -jid $ROOM
         gc_echo_preparing
@@ -2024,8 +2024,8 @@ test groupcall-failed-leg-is-redialled {a leg that ends with both still in the c
 
 test groupcall-redials-are-bounded {a peer that never answers is dialled MAX_REDIALS times, then left to call us} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::EXPECT_MS 5
-        set ::taco_groupcall::MAX_REDIALS 2
+        set ::tacky_groupcall::EXPECT_MS 5
+        set ::tacky_groupcall::MAX_REDIALS 2
         try {
             gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
             c.groupcall join -jid $ROOM
@@ -2037,12 +2037,12 @@ test groupcall-redials-are-bounded {a peer that never answers is dialled MAX_RED
                 gc_wait 80
             }
             llength [gc_event_args <PeerJoined>]
-        } finally { set ::taco_groupcall::MAX_REDIALS 3 }
+        } finally { set ::tacky_groupcall::MAX_REDIALS 3 }
     } -result 3
 
 test groupcall-left-peer-is-not-redialled {a leg that ends because the peer left the call is not dialled again} \
     {*}$groupcall_env -body {
-        set ::taco_groupcall::EXPECT_MS 5
+        set ::tacky_groupcall::EXPECT_MS 5
         gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
         c.groupcall join -jid $ROOM
         gc_echo_preparing

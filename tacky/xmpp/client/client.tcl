@@ -22,7 +22,7 @@ package require base64
 package require snit
 package require control
 package require tacky::xmpp
-# The redaction of every log and trace (redact.tcl): jlog and taco_bg use it.
+# The redaction of every log and trace (redact.tcl): jlog and tacky_bg use it.
 source [file join [file dirname [info script]] redact.tcl]
 # The keyring (docs/LOCALSTORE.md §3): the <store>.keys file the vault
 # (modules/storage.tcl) locks and unlocks, and the profile lock. The typed
@@ -63,7 +63,7 @@ proc stanza_error {stanza} {
 
 # Finish, or on a fresh launch resume, a storage encrypt/decrypt migration:
 # staged files under $configDir/.storage-migrate get renamed over their live
-# counterparts (see taco_storage's Migrate). Call before accounts.db is ever
+# counterparts (see tacky_storage's Migrate). Call before accounts.db is ever
 # opened, so a live file mid-swap is never read stale.
 #
 # Idempotent: the manifest goes only after the last rename, so a run cut
@@ -75,7 +75,7 @@ proc stanza_error {stanza} {
 # A stage with no manifest is a migration that never reached its commit
 # point: nothing live was touched, and what it holds (plaintext copies, when
 # it was a decrypt) is deleted.
-proc taco_storage_resume {configDir} {
+proc tacky_storage_resume {configDir} {
     set manifestFile [file join $configDir .storage-migrate manifest]
     if {![file exists $manifestFile]} {
         file delete -force -- [file dirname $manifestFile]
@@ -106,7 +106,7 @@ proc taco_storage_resume {configDir} {
 # frontend the message so it reports it the way it reports its own. Install only
 # where taco runs without a frontend in the same interp (the daemon, the backend
 # thread); in direct mode the frontend's own bgerror is already the presenter.
-namespace eval ::taco_bg {
+namespace eval ::tacky_bg {
     variable reporting 0
     variable lastEmit {}
 
@@ -159,8 +159,8 @@ namespace eval ::taco_bg {
     }
 }
 
-proc taco_install_bgerror {} {
-    proc ::bgerror {message} {::taco_bg::report $message}
+proc tacky_install_bgerror {} {
+    proc ::bgerror {message} {::tacky_bg::report $message}
 }
 
 snit::macro tackymethod {name arglist body} {
@@ -183,11 +183,11 @@ snit::macro tackymethod {name arglist body} {
                         lappend _extra -acc [dict get $args -acc]
                     }
                     tacky emit error <MethodError> \
-                        -module [regsub {^::taco_} $type {}] \
+                        -module [regsub {^::tacky_} $type {}] \
                         -method %NAME% \
-                        -message [::taco_bg::redact $_result \
+                        -message [::tacky_bg::redact $_result \
                             [dict get $_opts -errorinfo] $args] \
-                        -errorinfo [::taco_bg::redact [dict get $_opts -errorinfo] \
+                        -errorinfo [::tacky_bg::redact [dict get $_opts -errorinfo] \
                             $_result $args] \
                         {*}$_extra
                 }
@@ -208,7 +208,7 @@ snit::macro tackymethod {name arglist body} {
 # error the way tackymethod routes its own, instead of letting it escape into
 # a background handler: nothing times out a request, so an escaped error
 # leaves the caller with no reply at all.
-proc taco_call {taco module method args} {
+proc tacky_call {taco module method args} {
     set code [catch {$taco $module $method {*}$args} result opts]
     # Not `return -options` on success: -level 0 evaluates in place instead of
     # unwinding, so the error branches below would run too.
@@ -227,11 +227,11 @@ proc taco_call {taco module method args} {
             lappend extra -acc [dict get $args -acc]
         }
         # The trace names the call with every argument: the password of an
-        # `account add`, the key of a `storage unlock` (::taco_bg::redact).
+        # `account add`, the key of a `storage unlock` (::tacky_bg::redact).
         tacky emit error <MethodError> \
             -module $module -method $method \
-            -message [::taco_bg::redact $result [dict get $opts -errorinfo] $args] \
-            -errorinfo [::taco_bg::redact [dict get $opts -errorinfo] $result $args] {*}$extra
+            -message [::tacky_bg::redact $result [dict get $opts -errorinfo] $args] \
+            -errorinfo [::tacky_bg::redact [dict get $opts -errorinfo] $result $args] {*}$extra
         return
     }
     return -options $opts $result
@@ -242,18 +242,18 @@ proc taco_call {taco module method args} {
 # Its own package now (session_pkg.tcl), so a host with no taco can load it
 # alone.
 package require tacky::xmpp::session
-set _taco_dir [file join [file dirname [info script]] .. modules]
-foreach script [lsort [glob [file join $_taco_dir *.tcl]]] {
+set _tacky_dir [file join [file dirname [info script]] .. modules]
+foreach script [lsort [glob [file join $_tacky_dir *.tcl]]] {
     source $script
 }
-unset _taco_dir
+unset _tacky_dir
 
 # The storage layer every module writes through. Required after the modules are
 # sourced: sourcing a module only defines a snit type, and nothing
-# runs until taco_type is constructed.
+# runs until tacky_type is constructed.
 package require tacky::storage
 
-snit::type taco_type {
+snit::type tacky_type {
     component db
     component account -public account
     component setting -public setting
@@ -307,7 +307,7 @@ snit::type taco_type {
     # nothing here remembers or falls back (ROBOTS.md §10.80,
     # tacky/xmpp/modules/media.tcl). Constructing without it, or naming a
     # backend that will not open, is an error. The datachannel backend's old
-    # names (taco_media's OLD_NAMES: its first name, another-rtc and rtc) are
+    # names (tacky_media's OLD_NAMES: its first name, another-rtc and rtc) are
     # read as datachannel for one release.
     option -media-backend -readonly yes -default ""
     option -webrtc-lib -readonly yes -default ""
@@ -454,17 +454,17 @@ snit::type taco_type {
             set ProfileLock $lock
         }
         if {$options(-config-dir) ne ""} {
-            taco_storage_resume $options(-config-dir)
+            tacky_storage_resume $options(-config-dir)
         }
         # The installation-wide store: the account list and the host's own
         # preferences. Per-account history lives in one store per account,
-        # opened by taco_client. An empty -config-dir gives an ephemeral store
+        # opened by tacky_client. An empty -config-dir gives an ephemeral store
         # that vanishes on close, which is what a transient session wants.
         set storePath ""
         if {$options(-config-dir) ne ""} {
             set storePath [file join $options(-config-dir) accounts.db]
         }
-        install storage using taco_storage ${selfns}::storage -taco $self \
+        install storage using tacky_storage ${selfns}::storage -taco $self \
             -store-path $storePath \
             -config-dir $options(-config-dir) -data-dir $options(-data-dir) \
             -cache-dir $options(-cache-dir)
@@ -488,15 +488,15 @@ snit::type taco_type {
         if {$CompleteUnlockDone} return
         set CompleteUnlockDone 1
         set db [$storage store]
-        install account using taco_account ${selfns}::account \
+        install account using tacky_account ${selfns}::account \
             -store $db -taco $self -data-dir $options(-data-dir) \
             -client-name $options(-client-name) -client-uri $options(-client-uri)
-        install setting using taco_setting ${selfns}::setting -store $db -taco $self \
+        install setting using tacky_setting ${selfns}::setting -store $db -taco $self \
             -onchange [mymethod SettingChanged]
         # Before the clients: their file modules transfer through it.
-        install transfer using taco_transfer ${selfns}::transfer -taco $self \
+        install transfer using tacky_transfer ${selfns}::transfer -taco $self \
             -backend $options(-transfer)
-        install http using taco_http ${selfns}::http -taco $self
+        install http using tacky_http ${selfns}::http -taco $self
         # The user's trust anchor reaches the transfers now and whenever it
         # changes; the XMPP sessions read it as they connect (connOptions).
         $self ApplyTlsCa
@@ -504,23 +504,23 @@ snit::type taco_type {
         # this picks, and a call can start as soon as a client connects.
         set frameDir [expr {$options(-cache-dir) eq "" ? ""
             : [file join $options(-cache-dir) frames]}]
-        install media using taco_media ${selfns}::media -taco $self \
+        install media using tacky_media ${selfns}::media -taco $self \
             -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
             -frame-dir $frameDir
-        install audio using taco_audio ${selfns}::audio -taco $self
-        install video using taco_video ${selfns}::video -taco $self
-        install register using taco_register ${selfns}::register -taco $self
+        install audio using tacky_audio ${selfns}::audio -taco $self
+        install video using tacky_video ${selfns}::video -taco $self
+        install register using tacky_register ${selfns}::register -taco $self
         if {$options(-directory) ne ""} {
-            install directory using taco_directory ${selfns}::directory -taco $self \
+            install directory using tacky_directory ${selfns}::directory -taco $self \
                 {*}[concat {*}[lmap {k v} $options(-directory) {list -$k $v}]]
         }
-        install debugtap using taco_debugtap ${selfns}::debugtap -taco $self
-        install log using taco_log ${selfns}::log \
+        install debugtap using tacky_debugtap ${selfns}::debugtap -taco $self
+        install log using tacky_log ${selfns}::log \
             -cache-dir $options(-cache-dir)
-        install color using taco_color ${selfns}::color
+        install color using tacky_color ${selfns}::color
         # The chat list's tags (modules/tags.tcl): the installation's, read
         # from its settings; before the clients, whose tagsync attaches here.
-        install tags using taco_tags ${selfns}::tags -taco $self
+        install tags using tacky_tags ${selfns}::tags -taco $self
         foreach jid [$self account list] {
             $self emit account <Added> -acc $jid
         }
@@ -552,12 +552,12 @@ snit::type taco_type {
         }
         # After the clients: their calls hold peer connections on it.
         catch {::tacky::media close}
-        # The store is owned by taco_storage and closed with it.
+        # The store is owned by tacky_storage and closed with it.
         # Last, so nothing is still writing under it.
         if {$TransientRoot ne ""} {
             catch {file delete -force -- $TransientRoot}
         }
-        # The profile lock goes last of all, and taco_storage is destroyed by
+        # The profile lock goes last of all, and tacky_storage is destroyed by
         # hand first rather than left to the instance namespace, because the
         # order is the point: release while the database is still closing and
         # the next process can take the lock and open a store this one has not
@@ -709,7 +709,7 @@ snit::type taco_type {
             # The row's endpoint comes after connOptions: an account that
             # names its host outranks the process-wide -connect-host.
             lappend extra {*}[$account endpointOptions $row]
-            taco_client $client \
+            tacky_client $client \
                 -username $username \
                 -password $password \
                 -host $domain \
@@ -797,7 +797,7 @@ snit::type taco_type {
         return $path
     }
 
-    # An installation-wide setting was written (taco_setting -onchange): the
+    # An installation-wide setting was written (tacky_setting -onchange): the
     # one that names a file this process holds open state for is re-read,
     # the file modules react to `keep_attachments_decrypted` by sweeping
     # their files (MEDIA.md §0.2), and the sessions take a new

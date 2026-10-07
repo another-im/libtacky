@@ -1,4 +1,4 @@
-# Tests for taco_avatar: the answers to the data fetch and to a forced
+# Tests for tacky_avatar: the answers to the data fetch and to a forced
 # refresh of the metadata, and a tagged request cancelled before its answer.
 package require tcltest
 namespace import ::tcltest::*

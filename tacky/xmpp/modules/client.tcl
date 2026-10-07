@@ -1,4 +1,4 @@
-snit::type taco_client {
+snit::type tacky_client {
     # Install order matters: a module's constructor may register with one
     # installed before it (pubsub handlers, caps features), never after.
     # pubsub and caps therefore come first; message needs both (XEP-0490,
@@ -34,7 +34,7 @@ snit::type taco_client {
 
     # The per-account tacky-storage store (PLAN.md §7.3). Modules
     # commit their state here as module_state rows; omemo is the first, the
-    # rest follow in Phase 3. `-store` hands in an open taco_store (tests, or
+    # rest follow in Phase 3. `-store` hands in an open tacky_store (tests, or
     # a shared one); otherwise one is opened at -store-path, ephemeral when
     # that is empty. Reached as `$client store` (the object itself, not a
     # delegated subcommand, so modules can hold it).
@@ -82,7 +82,7 @@ snit::type taco_client {
     # Full JID assigned by the server after binding
     option -jid -default ""
 
-    # The store's raw key: the DEK taco_storage unwrapped for accounts.db,
+    # The store's raw key: the DEK tacky_storage unwrapped for accounts.db,
     # which keys every per-account file too; "" for a plaintext or transient
     # store.
     option -rawkey -default "" -readonly yes
@@ -235,11 +235,11 @@ snit::type taco_client {
         if {$options(-store) ne ""} {
             set store $options(-store)
         } else {
-            install store using taco_store $self.store \
+            install store using tacky_store $self.store \
                 -path $options(-store-path) -rawkey $options(-rawkey)
         }
 
-        install setting using taco_setting $self.setting \
+        install setting using tacky_setting $self.setting \
             -store $store -account [$self account_id] -taco $self
 
         # Create IQ handler
@@ -247,7 +247,7 @@ snit::type taco_client {
             -own-jid-command [mymethod cget -jid]
 
         # Create internal pub/sub bus
-        install bus using taco_client_bus $self.bus
+        install bus using tacky_client_bus $self.bus
 
         # Create modules
         $self InitModules
@@ -255,7 +255,7 @@ snit::type taco_client {
 
     method InitModules {} {
         foreach mod $_modules {
-            install $mod using taco_$mod $self.$mod -client $self
+            install $mod using tacky_$mod $self.$mod -client $self
         }
     }
 
@@ -424,7 +424,7 @@ snit::type taco_client {
 
     # XEP-0077 password change. A server that answers with a form (3.3) is
     # sent it filled, once: the username, -old_password (the stored password
-    # when it is not given) and the new one (taco_register FillPasswordForm).
+    # when it is not given) and the new one (tacky_register FillPasswordForm).
     method change_password {args} {
         array set opts {-command "" -onerror "" -old_password ""}
         array set opts $args
@@ -442,11 +442,11 @@ snit::type taco_client {
     # The new password is stored whether or not the caller wanted a reply.
     method OnPasswordChanged {newPassword oldPassword command onerror formSent stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            set form [expr {$formSent ? "" : [::taco_register::PasswordForm $stanza]}]
+            set form [expr {$formSent ? "" : [::tacky_register::PasswordForm $stanza]}]
             if {$form ne ""} {
                 if {$oldPassword eq ""} { set oldPassword [$conn cget -password] }
                 if {[catch {
-                    ::taco_register::FillPasswordForm $form [$conn cget -username] \
+                    ::tacky_register::FillPasswordForm $form [$conn cget -username] \
                         $oldPassword $newPassword
                 } filled]} {
                     if {$onerror ne ""} { {*}$onerror $filled }

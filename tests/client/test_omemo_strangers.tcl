@@ -1,5 +1,5 @@
 # The stranger rule (MEDIA.md §5.4) at the OMEMO module's door, under a real
-# taco_client with a real taco behind it (the rule reads the installation's
+# tacky_client with a real taco behind it (the rule reads the installation's
 # settings, so test_omemo.tcl's stand-in client has none). With
 # messages_from_strangers at "0", an <encrypted/> from a bare JID we have no
 # subscription with is not read: no session built, no trust row, no answer
@@ -26,7 +26,7 @@ namespace eval ::os {
 
 # The profile romeo writes in (omemo.tcl PROFILES); the rule is the same
 # under either.
-set ::os::P [lindex $::taco::omemo::PROFILES 0]
+set ::os::P [lindex $::xmpp::client::omemo::PROFILES 0]
 
 # `omemo_fake_server answer` asks a client for what it wrote and feeds it
 # replies; the real client keeps both on its connection.
@@ -50,7 +50,7 @@ set ::os::common [tacky_env -mock conn -account $::os::JBARE -capture-emit 1 \
         catch {srv destroy}
     }]
 
-# Bind and ready, the way a connection does: taco_omemo generates its
+# Bind and ready, the way a connection does: tacky_omemo generates its
 # identity and publishes on <Ready>.
 proc ::os::up {} {
     variable JFULL
@@ -76,11 +76,11 @@ proc ::os::settle {} {
 # published.
 proc ::os::romeoOffers {} {
     variable ROMEO; variable RDEV; variable P
-    srv put $ROMEO [::taco::omemo::devicesNode $P] current \
-        [::taco::omemo::deviceListToNode $P [list $RDEV]]
-    srv put $ROMEO [::taco::omemo::bundlesNode $P $RDEV] \
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode $P] current \
+        [::xmpp::client::omemo::deviceListToNode $P [list $RDEV]]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode $P $RDEV] \
         [expr {$P eq "v2" ? $RDEV : "current"}] \
-        [::taco::omemo::bundleToNode [$::R bundle $P]]
+        [::xmpp::client::omemo::bundleToNode [$::R bundle $P]]
 }
 
 proc ::os::romeoLearnsJuliet {} {
@@ -88,10 +88,10 @@ proc ::os::romeoLearnsJuliet {} {
     set dev [$::_client omemo device_id]
     $::R set_device_list $JBARE $P [list $dev]
     $::R set_device_list $ROMEO $P [list $RDEV]
-    set bundle [srv item $JBARE [::taco::omemo::bundlesNode $P $dev] \
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $P $dev] \
                     [expr {$P eq "v2" ? $dev : "current"}]]
     if {$bundle eq ""} { error "juliet published no $P bundle" }
-    $::R set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle $P]
+    $::R set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle $P]
 }
 
 # The <encrypted/> romeo's device writes for juliet, carrying $text.
@@ -111,7 +111,7 @@ proc ::os::romeoSeals {text {to ""}} {
     }
     set r [$::R encrypt $P [list $JBARE] [encoding convertto utf-8 $pt]]
     if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
-    return [::taco::omemo::encToNode [dict get $r enc]]
+    return [::xmpp::client::omemo::encToNode [dict get $r enc]]
 }
 
 # A live 1:1 message from romeo, as his client sends it: the ciphertext, the
@@ -121,8 +121,8 @@ proc ::os::romeoSends {text} {
     set enc [romeoSeals $text]
     return [j message -from $ROMEO/garden -to $JFULL -type chat -id m[incr ::os::seq] {
         j #as-is $enc
-        j encryption -ns urn:xmpp:eme:0 -namespace [::taco::omemo::ns $P] -name OMEMO
-        j body -body $::taco::omemo::FALLBACK_BODY
+        j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns $P] -name OMEMO
+        j body -body $::xmpp::client::omemo::FALLBACK_BODY
         j stanza-id -ns urn:xmpp:sid:0 -id sid-$::os::seq -by $JBARE
     }]
 }
@@ -133,7 +133,7 @@ proc ::os::romeoPm {text} {
     variable ROOM; variable JFULL; variable P
     set enc [romeoSeals $text]
     return [j message -from $ROOM/romeo -to $JFULL -type chat -id pm[incr ::os::seq] {
-        j body -body $::taco::omemo::FALLBACK_BODY
+        j body -body $::xmpp::client::omemo::FALLBACK_BODY
         j #as-is $enc
         j store -ns urn:xmpp:hints
         j x -ns http://jabber.org/protocol/muc#user
@@ -284,16 +284,16 @@ test omemo-strangers-our-other-devices-copy-to-a-stranger-is-read \
         ::os::romeoOffers
         set me [$::_client omemo device_id]
         # The phone is on our list, as a device of ours is.
-        srv put $::os::JBARE [::taco::omemo::devicesNode $::os::P] current \
-            [::taco::omemo::deviceListToNode $::os::P [list $me 777]]
+        srv put $::os::JBARE [::xmpp::client::omemo::devicesNode $::os::P] current \
+            [::xmpp::client::omemo::deviceListToNode $::os::P [list $me 777]]
         $::_client omemo FetchDevicelist $::os::JBARE $::os::P [list apply {args {}}]
         ::os::settle
         set J2 [omemo_peer $::os::JBARE 777]
         $J2 set_device_list $::os::JBARE $::os::P [list 777 $me]
         $J2 set_device_list $::os::ROMEO $::os::P [list $::os::RDEV]
-        set bundle [srv item $::os::JBARE [::taco::omemo::bundlesNode $::os::P $me] \
+        set bundle [srv item $::os::JBARE [::xmpp::client::omemo::bundlesNode $::os::P $me] \
                         [expr {$::os::P eq "v2" ? $me : "current"}]]
-        $J2 set_bundle $::os::JBARE $me [::taco::omemo::bundleFromNode $bundle $::os::P]
+        $J2 set_bundle $::os::JBARE $me [::xmpp::client::omemo::bundleFromNode $bundle $::os::P]
         $J2 set_bundle $::os::ROMEO $::os::RDEV [$::R bundle $::os::P]
         set text "sent from the phone"
         set pt $text
@@ -309,8 +309,8 @@ test omemo-strangers-our-other-devices-copy-to-a-stranger-is-read \
         set r [$J2 encrypt $::os::P [list $::os::ROMEO] [encoding convertto utf-8 $pt]]
         $J2 destroy
         set inner [j message -from $::os::JBARE/phone -to $::os::ROMEO -type chat -id phone1 {
-            j #as-is [::taco::omemo::encToNode [dict get $r enc]]
-            j body -body $::taco::omemo::FALLBACK_BODY
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j body -body $::xmpp::client::omemo::FALLBACK_BODY
         }]
         set ::_emitted {}
         $::_client conn feed [j message -from $::os::JBARE -to $::os::JFULL -type chat {

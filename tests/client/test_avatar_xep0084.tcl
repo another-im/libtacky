@@ -1,4 +1,4 @@
-# Tests for taco_avatar against XEP-0084 on the wire: the stanzas our own
+# Tests for tacky_avatar against XEP-0084 on the wire: the stanzas our own
 # publish writes (nodes, item ids, base64, <info/> attributes, the image/png
 # every avatar offers), and which of several <info/>s a reader fetches, from
 # the data node or over HTTPS.

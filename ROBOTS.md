@@ -306,7 +306,7 @@ leaves *everything else* out, and lists components tacky/, then ext/, then
 the rest (`display_order`, `TOTAL_LANGS` in stats.py).
 
 **One tree under `tacky::*` (2026-10-07).** The Tcl tree was renamed in one
-pass; internal identifiers (the `taco_*` snit types, the `::taco::`
+pass; internal identifiers (the `tacky_*` snit types, the `::xmpp::client::`
 namespace, proc names, State keys) and package versions did not change. The
 tree itself, lib/ until then, is tacky/ since the evening of that day (the
 user's ruling: it holds the whole `tacky::` namespace), so the new names
@@ -318,7 +318,7 @@ namespace); lib/taco/ (taco.tcl, redact.tcl, modules/; package `taco`) is
 tacky/xmpp/client/ (client.tcl, redact.tcl; `tacky::xmpp::client`), its modules
 tacky/xmpp/modules/ (tacky/xmpp/client/modules/ until the shared-modules work of
 2026-10-07);
-the package `xmpp` is `tacky::xmpp`; tests/taco/ and tests/taco_integration/
+the package `xmpp` is `tacky::xmpp`; tests/taco/ and tests/tacky_integration/
 are tests/client/ and tests/integration/. tacky/xmpp/pkgIndex.tcl registers
 `tacky::xmpp` and its three subpackages, since pkgUnknown looks only one
 level below tacky/. lib/http/client.tcl (`tacky::http`, `::tacky::http::*`,

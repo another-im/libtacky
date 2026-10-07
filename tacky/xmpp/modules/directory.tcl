@@ -1,4 +1,4 @@
-# taco_directory -- the directory role: this taco as an XEP-0114 component
+# tacky_directory -- the directory role: this taco as an XEP-0114 component
 # that answers XEP-0055 Jabber Search with one field, the personal code.
 #
 # The account directory (ejabberd's vjud) lists what people published about
@@ -23,7 +23,7 @@
 # (for everyone together, default 100).
 package require tacky::core
 
-snit::type taco_directory {
+snit::type tacky_directory {
     option -taco -default ""
     option -domain -default ""
     option -host -default 127.0.0.1

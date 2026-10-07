@@ -50,7 +50,7 @@ proc pte_muted {jid} { dict get [$::_client notify get -chat $jid] muted }
 
 # The plaintext of a stored PTE item of $node, opened as device $o.
 proc pte_open {node itemId payload o} {
-    ::taco::drafts::open [list $node $itemId] [::drafts_h::stamp $payload] \
+    ::xmpp::client::drafts::open [list $node $itemId] [::drafts_h::stamp $payload] \
         [::drafts_h::inner $payload] [dict get $o dev] [dict get $o priv]
 }
 
@@ -66,7 +66,7 @@ test pte-mutes-go-out-sealed {the mute list is published as a PTE item by this a
         tacky chats mute -acc $acc -jid bob@example.com
         ::drafts_h::settle $acc
         set item [::drafts_srv item $acc $NS_MUTE current]
-        set w [::taco::pte::unwrap $item]
+        set w [::xmpp::client::pte::unwrap $item]
         set list [::tacky::core::xml::parse [pte_open $NS_MUTE current $item $other]]
         list [dict get $item ns] [dict get $w by] [dict get $w type] \
             [dict get [dict get $w inner] tag] [expr {777 in [::drafts_h::rids $item]}] [llength [::drafts_h::rids $item]] \
@@ -206,7 +206,7 @@ test pte-item-not-for-this-device-changes-nothing {a PTE mute list sealed to the
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
         tacky chats mute -acc $acc -jid bob@example.com
-        set item [::taco::pte::wrap $acc $NS_SEALED1 [::taco::drafts::seal [list $NS_MUTE current] [pte_later] \
+        set item [::xmpp::client::pte::wrap $acc $NS_SEALED1 [::xmpp::client::drafts::seal [list $NS_MUTE current] [pte_later] \
             [pte_mutes_xml {}] [list [list 777 [dict get $other pub]]] [dict get $other h] $NS_SEALED1]]
         ::drafts_h::event $::_client $acc $NS_MUTE current $item
         list [pte_muted bob@example.com] [llength [pte_logged "*refused*"]] \
@@ -225,11 +225,11 @@ test pte-plaintext-mutes-still-read {a mute list in clear, as v0.9.9-alpha3 and 
 
 test pte-wrap-and-unwrap {wrap puts by and type on the element around the mechanism's; unwrap gives them back} \
     -body {
-        set e [::taco::pte::wrap juliet@capulet.lit urn:example:m [j inner -ns urn:example:m]]
-        set w [::taco::pte::unwrap $e]
+        set e [::xmpp::client::pte::wrap juliet@capulet.lit urn:example:m [j inner -ns urn:example:m]]
+        set w [::xmpp::client::pte::unwrap $e]
         list [::tacky::core::xml::write $e] [dict get $w by] [dict get $w type] [dict get $w inner tag] \
-            [expr {[::taco::pte::find [j item -id x { j #as-is $e }]] eq $e}] \
-            [::taco::pte::find [j item -id x { j other -ns urn:example:m }]]
+            [expr {[::xmpp::client::pte::find [j item -id x { j #as-is $e }]] eq $e}] \
+            [::xmpp::client::pte::find [j item -id x { j other -ns urn:example:m }]]
     } -result {{<encrypted xmlns='urn:xmpp:pte:0' by='juliet@capulet.lit' type='urn:example:m'><inner xmlns='urn:example:m'/></encrypted>} juliet@capulet.lit urn:example:m inner 1 {}}
 
 test pte-unwrap-refuses-the-malformed {unwrap refuses another element, a missing or full-JID by, a missing type, and anything but one mechanism element, each with a fixed reason} \
@@ -242,12 +242,12 @@ test pte-unwrap-refuses-the-malformed {unwrap refuses another element, a missing
                 [j encrypted -ns urn:xmpp:pte:0 -by a@b { j x }] \
                 [j encrypted -ns urn:xmpp:pte:0 -by a@b -type t] \
                 [j encrypted -ns urn:xmpp:pte:0 -by a@b -type t { j x; j y }]] {
-            catch {::taco::pte::unwrap $e} msg opts
+            catch {::xmpp::client::pte::unwrap $e} msg opts
             lappend out [list [dict get $opts -errorcode] $msg]
         }
-        lappend out [catch {::taco::pte::wrap "" t [j x]}]
+        lappend out [catch {::xmpp::client::pte::wrap "" t [j x]}]
         set out
-    } -result {{{TACO_PTE MALFORMED} {not a PTE element}} {{TACO_PTE MALFORMED} {no by}} {{TACO_PTE MALFORMED} {by is not a bare JID}} {{TACO_PTE MALFORMED} {no type}} {{TACO_PTE MALFORMED} {not one mechanism element}} {{TACO_PTE MALFORMED} {not one mechanism element}} 1}
+    } -result {{{TACKY_PTE MALFORMED} {not a PTE element}} {{TACKY_PTE MALFORMED} {no by}} {{TACKY_PTE MALFORMED} {by is not a bare JID}} {{TACKY_PTE MALFORMED} {no type}} {{TACKY_PTE MALFORMED} {not one mechanism element}} {{TACKY_PTE MALFORMED} {not one mechanism element}} 1}
 
 test pte-malformed-item-is-refused {a mute-node item whose PTE element is malformed is refused and changes nothing} \
     {*}$pte_env -body {
@@ -286,4 +286,4 @@ test pte-pubsub-sealed-item-round-trip {pubsub encryptItem seals a payload for i
         set moved [catch {$::_client pubsub openItem urn:example:n [j item -id i2 { j #as-is $enc }]} m]
         list $noIdentity [dict get $r type] [dict get $r by] [xsearch [dict get $r payload] y -get body] $moved $m \
             [catch {$::_client pubsub openItem urn:example:n [j item -id i1 { j x }]} m2] $m2
-    } -result {{TACO_PTE NO_IDENTITY} urn:libtacky:sealed:1 user@example.com 7 1 {the signature does not verify under a device of ours} 1 {the item is no PTE item}}
+    } -result {{TACKY_PTE NO_IDENTITY} urn:libtacky:sealed:1 user@example.com 7 1 {the signature does not verify under a device of ours} 1 {the item is no PTE item}}

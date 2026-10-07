@@ -1,6 +1,6 @@
 # adhoc.tcl - `tacky::xmpp::component adhoc H ...`, the XEP-0050 ad-hoc
 # commands of a component (README.md beside this file is the contract): the
-# wiring of the shared module tacky/xmpp/modules/adhoc.tcl (taco_adhoc, both
+# wiring of the shared module tacky/xmpp/modules/adhoc.tcl (tacky_adhoc, both
 # halves of XEP-0050 for any entity) onto the handle's entity.
 #
 # New loads the module on the entity with the handle's -session-timeout,

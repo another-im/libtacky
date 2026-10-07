@@ -13,7 +13,7 @@
 # tacky listen media <HostCommand> $cmd  ;# -op $verb -pc $pc ...
 #
 # The backend is the embedder's decision, made when the client was built, and
-# taco_type's -media-backend is how it is passed, exactly one, required:
+# tacky_type's -media-backend is how it is passed, exactly one, required:
 #
 #   webrtc   libwebrtc in process: libtackymedia_webrtc beside the
 #            executable, or where -webrtc-lib says (tacky-media
@@ -39,7 +39,7 @@
 # webrtc/nanortc mode, not both", the stack since named datachannel again): a build
 # carries webrtc or datachannel, never both, and the one named is the one that
 # runs. A backend that will not open -- the library missing, its init
-# failing, the natives absent -- is an error and taco_type does not
+# failing, the natives absent -- is an error and tacky_type does not
 # construct; nothing switches to the other
 # in-process backend (until 2026-10-05 webrtc and datachannel were each
 # other's fallback). `media status` keeps its `fallback` field, always 0.
@@ -52,14 +52,14 @@
 # leaves as a <HostCommand> event and every answer comes back through
 # `host_event`. See tacky/media/media_host.tcl. `remote` is the same idea in
 # the shape the browser client already speaks -- four `calls` events out,
-# four `calls` reports in (tacky/media/media_remote.tcl); taco_type's
+# four `calls` reports in (tacky/media/media_remote.tcl); tacky_type's
 # `-media remote` is its older spelling.
 
 package require tacky::media
 package require tacky::media::host
 package require tacky::media::remote
 
-snit::type taco_media {
+snit::type tacky_media {
     # The backend names -media-backend takes, and the old names read as one
     # of them (warned about once per process: OldNameWarned).
     typevariable NAMES {webrtc datachannel host remote auto}
@@ -122,7 +122,7 @@ snit::type taco_media {
     }
 
     # The backend that was asked for, opened, or an error. Opening runs
-    # inside taco_type's constructor, so the error is taco_type's: the
+    # inside tacky_type's constructor, so the error is tacky_type's: the
     # embedder sees its backend fail to start, and the log says which backend
     # and why. `auto` is resolved to webrtc or datachannel first (Pick).
     method Open {} {

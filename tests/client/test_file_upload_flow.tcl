@@ -1,4 +1,4 @@
-# taco_file's `upload`, the whole XEP-0363 transfer in order: the service
+# tacky_file's `upload`, the whole XEP-0363 transfer in order: the service
 # found by disco, the slot asked for, the PUT handed to the transfer
 # object, and what the host and the caller hear at each way out. The
 # transfer object is the `host` backend, so the PUT is a `file <Transfer>`
@@ -255,9 +255,9 @@ proc upf_wait {ms} {
 
 # Run $script with the stall timeout at 80 ms.
 proc upf_short_watch {script} {
-    set saved $::taco_file::TIMEOUT_MS
-    set ::taco_file::TIMEOUT_MS 80
-    try { uplevel 1 $script } finally { set ::taco_file::TIMEOUT_MS $saved }
+    set saved $::tacky_file::TIMEOUT_MS
+    set ::tacky_file::TIMEOUT_MS 80
+    try { uplevel 1 $script } finally { set ::tacky_file::TIMEOUT_MS $saved }
 }
 
 test file-upload-that-keeps-moving-outlives-the-timeout \
@@ -275,7 +275,7 @@ test file-upload-that-keeps-moving-outlives-the-timeout \
             }
             set mid [upf_last]
             tacky file transfer_done -id $tok -status 201 -error ""
-            list $mid [upf_last] [expr {[dict get $t -timeout_ms] > $::taco_file::TIMEOUT_MS}]
+            list $mid [upf_last] [expr {[dict get $t -timeout_ms] > $::tacky_file::TIMEOUT_MS}]
         }
     } -result {{active {}} {done {}} 1}
 

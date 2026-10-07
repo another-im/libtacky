@@ -29,7 +29,7 @@ proc dl_setup {secret} {
     file mkdir $::dlDir
     fakepeer create ::peer -domain $::dir -component-secret hunter2
     jlog configure -logproc {apply {{msg} {}}}
-    taco_type create ::taco -media-backend remote -transient 1 \
+    tacky_type create ::taco -media-backend remote -transient 1 \
         -config-dir $::dlDir -data-dir $::dlDir -cache-dir $::dlDir \
         -directory [list domain $::dir host 127.0.0.1 port [peer port] secret $secret \
             broker http://broker.test:8080 token t0ken rate 3 lookup dl_lookup]
@@ -64,7 +64,7 @@ test dirlink-1.3 {a link the session gives up on is logged as the directory's, w
         mocksession::install
         set ::dlLog {}
         jlog configure -logproc {apply {{msg} {lappend ::dlLog $msg}}}
-        set d [taco_directory create ::dlDirectory -domain $::dir -port 5347 -secret hunter2 \
+        set d [tacky_directory create ::dlDirectory -domain $::dir -port 5347 -secret hunter2 \
             -lookup dl_lookup -spool [file join [temporaryDirectory] dirlink-spool-[pid]]]
         $d start
     } -cleanup {

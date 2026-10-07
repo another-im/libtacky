@@ -1,4 +1,4 @@
-# Unit tests for taco_notify
+# Unit tests for tacky_notify
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

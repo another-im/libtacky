@@ -1,4 +1,4 @@
-# taco_bookmarks - manages XEP-0402 PEP Native Bookmarks, and XEP-0048
+# tacky_bookmarks - manages XEP-0402 PEP Native Bookmarks, and XEP-0048
 # bookmarks in XEP-0049 private XML storage where the server has no
 # PEP bookmarks to keep them in.
 
@@ -92,7 +92,7 @@
 #   -state joined | joining | error | disconnected | idle
 #   -reason $errorCondition  (empty unless state is error)
 
-snit::type taco_bookmarks {
+snit::type tacky_bookmarks {
     variable client
     variable mucStatus {}
     variable mucReason {}
@@ -357,7 +357,7 @@ snit::type taco_bookmarks {
     # reappearing from the next `bookmarks request` full refresh, as if the
     # removal had never happened. Raising here instead routes the failure
     # through the normal bgerror -> `error <Background>` path (see
-    # tacky/xmpp/client/client.tcl's ::taco_bg), which the frontend already surfaces.
+    # tacky/xmpp/client/client.tcl's ::tacky_bg), which the frontend already surfaces.
     method OnPublishResult {jid command onerror stanza} {
         if {[xsearch $stanza -get @type] ne "error"} {
             if {$command ne ""} { {*}$command "" }
@@ -1134,6 +1134,6 @@ snit::type taco_bookmarks {
     # room's XEP-0402 bookmark, so the room is pinned on every device of
     # the account; Bookmark.pinned will carry it.
     tackymethod pin {args} {
-        taco_not_implemented "bookmarks pin" XEP-0469
+        tacky_not_implemented "bookmarks pin" XEP-0469
     }
 }

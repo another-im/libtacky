@@ -1,4 +1,4 @@
-# Unit tests for the `remote` media backend behind taco_calls: `-media remote`,
+# Unit tests for the `remote` media backend behind tacky_calls: `-media remote`,
 # where the peer connection lives on the far end of the JSON pipe (a browser
 # page) and this module trades it SDP and candidate strings
 # (tacky/media/media_remote.tcl). No mock rtc is installed on purpose: any
@@ -328,14 +328,14 @@ test remote-failed-closes-and-forgets {a failed pc fails the call and closes the
 
 test remote-disconnected-only-warns {a consent loss that lasts is a warning, as it is natively} \
     {*}$remote_env -body {
-        set ::taco_calls::DISCONNECT_GRACE_MS 20
+        set ::tacky_calls::DISCONNECT_GRACE_MS 20
         try {
             set sid [remote_caller]
             c.calls media_state -sid $sid -state disconnected
             set before [remote_events $sid]
             after 60 {set ::remote_grace 1}; vwait ::remote_grace
             list $before [remote_events $sid]
-        } finally { set ::taco_calls::DISCONNECT_GRACE_MS 2000 }
+        } finally { set ::tacky_calls::DISCONNECT_GRACE_MS 2000 }
     } -result {{} {{<Warning> -sid SID -reason {media path interrupted}}}}
 
 test remote-media-failed-terminates {no microphone ends a live session properly} \

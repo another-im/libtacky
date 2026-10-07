@@ -1,5 +1,5 @@
 # A real direct file transfer, end to end, inside one process: two
-# taco_clients -- juliet (c) and romeo (c2) -- each on a mock conn, this
+# tacky_clients -- juliet (c) and romeo (c2) -- each on a mock conn, this
 # file playing both servers by carrying every stanza from one conn to the
 # other (and answering the XEP-0215 fetch and PEP, as test_calls_video_rtc
 # does). Nothing below the jinglefile module is mocked: XEP-0234 goes
@@ -45,7 +45,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     -bound-jid $::frt::JFULL -extra-setup {
     file delete -force -- $::frt::root
     foreach who {c c2} { foreach d {data cache} { file mkdir [file join $::frt::root $who $d] } }
-    taco_client c2 -host montague.lit -port 5222 \
+    tacky_client c2 -host montague.lit -port 5222 \
         -username romeo -password pass -resource garden -taco ::tacky \
         -data-dir [file join $::frt::root c2 data] -cache-dir [file join $::frt::root c2 cache]
     c2.conn configure -bound-jid $::frt::RFULL
@@ -67,7 +67,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     catch {tacky setting set -key file_transfer_p2p -value ""}
     # The plain-chat direct path, kept behind the switch (JINGLE-FT.md
     # §0.1, 2026-09-28): this suite is what exercises it.
-    set ::taco_message::DirectEverywhereForTest 1
+    set ::tacky_message::DirectEverywhereForTest 1
     catch {tacky setting set -key attachment_autofetch_max -value ""}
     # Contacts of each other, so an offer is accepted by itself.
     c roster StoreItem [j item -jid $::frt::RBARE -subscription both]
@@ -311,7 +311,7 @@ test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and sta
         set sec [xsearch $init content security -ns $::frt::NS_JET -get node]
         # Under the first profile spoken (omemo.tcl PROFILES).
         lappend r [list cipher [xsearch $sec -get @cipher] \
-            [llength [xsearch $sec encrypted -ns [::taco::omemo::ns [lindex $::taco::omemo::PROFILES 0]]]]]
+            [llength [xsearch $sec encrypted -ns [::xmpp::client::omemo::ns [lindex $::xmpp::client::omemo::PROFILES 0]]]]]
         lappend r [list at-rest [dict get $stored encrypted] [dict get $stored localpath]]
         set full [c2 file AttachPath $url]
         lappend r [list on-disk-differs [expr {[frt_read_file $full] ne [frt_read_file $path]}]]

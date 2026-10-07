@@ -1,4 +1,4 @@
-# Unit tests for taco_calls
+# Unit tests for tacky_calls
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -520,13 +520,13 @@ test calls-transport-info-buffer-capped {a peer cannot buffer candidates without
 
 # Past the grace period, so its timer has fired.
 proc calls_wait_grace {} {
-    after [expr {$::taco_calls::DISCONNECT_GRACE_MS + 30}] {set ::calls_grace 1}
+    after [expr {$::tacky_calls::DISCONNECT_GRACE_MS + 30}] {set ::calls_grace 1}
     vwait ::calls_grace
 }
 
 set calls_grace_env $calls_env
-dict append calls_grace_env -setup "\nset ::taco_calls::DISCONNECT_GRACE_MS 20"
-dict append calls_grace_env -cleanup "\nset ::taco_calls::DISCONNECT_GRACE_MS 2000"
+dict append calls_grace_env -setup "\nset ::tacky_calls::DISCONNECT_GRACE_MS 20"
+dict append calls_grace_env -cleanup "\nset ::tacky_calls::DISCONNECT_GRACE_MS 2000"
 
 test calls-pc-disconnected-warns {a media path that stays down past the grace period warns without ending the call} \
     {*}$calls_grace_env -body {
@@ -757,19 +757,19 @@ test calls-sibling-answer-is-other-device {a sibling device answering is logged 
 
 test calls-ring-times-out-as-missed {an incoming call nobody answers rings out as missed, with no reject sent} \
     {*}$calls_env -body {
-        set ::taco_calls::RING_TIMEOUT_MS 40
+        set ::tacky_calls::RING_TIMEOUT_MS 40
         try {
             c.conn feed [calls_jmi_in propose tk-log5 $PEER]
             c.conn clear
             after 120 {set ::rang 1}; vwait ::rang
             list [calls_logged peer@example.com] [llength [c.conn get_written]] \
                 [dict exists [calls_state] tk-log5]
-        } finally { set ::taco_calls::RING_TIMEOUT_MS 60000 }
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
     } -result {{{missed in 0 0 tk-log5}} 0 0}
 
 test calls-answered-call-with-no-session-fails {a call we answered whose session-initiate never comes fails after the setup timeout, instead of staying proceeded} \
     {*}$calls_env -body {
-        set ::taco_calls::SETUP_TIMEOUT_MS 40
+        set ::tacky_calls::SETUP_TIMEOUT_MS 40
         try {
             calls_accepted tk-setup1 $PEER
             set before [dict get [calls_state] tk-setup1 state]
@@ -777,23 +777,23 @@ test calls-answered-call-with-no-session-fails {a call we answered whose session
             set term [xsearch [calls_last_written] jingle -get @action]
             list $before [calls_logged peer@example.com] $term \
                 [dict exists [calls_state] tk-setup1]
-        } finally { set ::taco_calls::SETUP_TIMEOUT_MS 60000 }
+        } finally { set ::tacky_calls::SETUP_TIMEOUT_MS 60000 }
     } -result {proceeded {{failed in 0 0 tk-setup1}} session-terminate 0}
 
 test calls-answered-call-hung-up-is-not-failed-later {a call hung up before the setup timeout hears nothing more from it} \
     {*}$calls_env -body {
-        set ::taco_calls::SETUP_TIMEOUT_MS 40
+        set ::tacky_calls::SETUP_TIMEOUT_MS 40
         try {
             calls_accepted tk-setup2 $PEER
             c.calls hangup -sid tk-setup2
             after 120 {set ::rang 1}; vwait ::rang
             llength [lsearch -all -index 1 $::_emitted <Failed>]
-        } finally { set ::taco_calls::SETUP_TIMEOUT_MS 60000 }
+        } finally { set ::tacky_calls::SETUP_TIMEOUT_MS 60000 }
     } -result 0
 
 test calls-destroyed-module-leaves-no-timer-behind {a call ringing when the module is destroyed does not fire its ring timer into a command that is gone} \
     {*}$calls_env -body {
-        set ::taco_calls::RING_TIMEOUT_MS 40
+        set ::tacky_calls::RING_TIMEOUT_MS 40
         set saved [interp bgerror {}]
         set ::calls_bg {}
         interp bgerror {} [list apply {{msg opts} { lappend ::calls_bg $msg }}]
@@ -804,19 +804,19 @@ test calls-destroyed-module-leaves-no-timer-behind {a call ringing when the modu
             set ::calls_bg
         } finally {
             interp bgerror {} $saved
-            set ::taco_calls::RING_TIMEOUT_MS 60000
+            set ::tacky_calls::RING_TIMEOUT_MS 60000
         }
     } -result {}
 
 test calls-outgoing-times-out-as-unanswered {our propose nobody answers is retracted and logged unanswered} \
     {*}$calls_env -body {
-        set ::taco_calls::RING_TIMEOUT_MS 40
+        set ::tacky_calls::RING_TIMEOUT_MS 40
         try {
             set sid [c.calls start -to peer@example.com]
             c.conn clear
             after 120 {set ::rang 1}; vwait ::rang
             list [calls_logged peer@example.com] [calls_jmi_sent [calls_last_written]]
-        } finally { set ::taco_calls::RING_TIMEOUT_MS 60000 }
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
     } -match glob -result {{{unanswered out 0 0 tk-*}} {retract tk-*}}
 
 test calls-logged-row-is-not-unread {a logged call is neither a message nor unread} \

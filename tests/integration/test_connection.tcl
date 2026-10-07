@@ -1,4 +1,4 @@
-# Backported from legacy-tacky/tests/taco_integration/test_connection.tcl on
+# Backported from legacy-tacky/tests/tacky_integration/test_connection.tcl on
 # 2026-09-18. The tests, their names, descriptions and constraints are the
 # legacy ones; the bodies changed only where the Phase 2 backend (Rust owns
 # the stream, connection.tcl is a face over the session

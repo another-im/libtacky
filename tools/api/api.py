@@ -494,7 +494,7 @@ def check(schema):
             findings['events'].append('%s <%s>: emitted by the Tcl, not in the schema' % key)
             continue
         # A key the emit names that the event's args lack reaches the host
-        # untyped and undocumented (`acc` is taco_client emit's own).
+        # untyped and undocumented (`acc` is tacky_client emit's own).
         for k in sorted(set(emitted[key]) - set(events[key].get('args', {})) - {'acc'}):
             findings['events'].append('%s <%s>: the Tcl emits -%s, which the schema\'s args lack'
                                       % (key[0], key[1], k))

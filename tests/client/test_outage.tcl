@@ -137,7 +137,7 @@ set env_outage [tacky_env -mock conn -capture-emit 1 -account $ACC -bound-jid $A
         catch {tacky setting set -key tls_ca_file -value $::tlsCert}
         tacky setting set -key language -value en
     } -extra-cleanup {
-        set ::taco_serverinfo::OUTAGE_EVERY_MS [expr {5 * 60 * 1000}]
+        set ::tacky_serverinfo::OUTAGE_EVERY_MS [expr {5 * 60 * 1000}]
     }]
 
 # -- the form ---------------------------------------------------------------------
@@ -208,13 +208,13 @@ test outage-message-in-the-users-language {the message is the one of the user's 
             tacky setting set -key language -value $lang
             lappend got [dict get [status] message]
         }
-        list $got [::taco_serverinfo::PickMessage {es Hola en Hello} pt] \
-            [::taco_serverinfo::PickMessage {es Hola} pt] [::taco_serverinfo::PickMessage {} en]
+        list $got [::tacky_serverinfo::PickMessage {es Hola en Hello} pt] \
+            [::tacky_serverinfo::PickMessage {es Hola} pt] [::tacky_serverinfo::PickMessage {} en]
     } -result {{Serverwartung Entretien {Server maintenance} {Server maintenance} Entretien} Hello Hola {}}
 
 test outage-cleared-when-the-document-is-empty {an empty object is the outage over: announced with active false, and the stored status follows} \
     -constraints tlsServer {*}$env_outage -body {
-        set ::taco_serverinfo::OUTAGE_EVERY_MS 0
+        set ::tacky_serverinfo::OUTAGE_EVERY_MS 0
         answer_disco [list [sos_form [list [doc_url {{"planned": true, "beginning": "2026-10-05T10:00:00Z"}}]]]]
         $::_client.conn fire_connerror "connection refused"
         wait_fetch 1
@@ -258,7 +258,7 @@ test outage-only-https-addresses {an http address (even this machine's) and any 
         wait_fetch
         set ok [list [llength [outages]] [dict get [lindex [outages] 0] -planned]]
         session [list [sos_form {http://status.example.test/s.json}]]
-        set ::taco_serverinfo::OUTAGE_EVERY_MS 0
+        set ::tacky_serverinfo::OUTAGE_EVERY_MS 0
         $::_client.conn fire_connerror "connection refused"
         until {[dict get [status] error] ne ""}
         list $ok [llength [outages]] [dict get [status] error]
@@ -291,7 +291,7 @@ test outage-once-per-burst-and-rate-limited {failures of one burst fetch once; a
         set limited [llength [outages]]
         # The limit passed (made 0 here): the burst's next failure fetches,
         # once.
-        set ::taco_serverinfo::OUTAGE_EVERY_MS 0
+        set ::tacky_serverinfo::OUTAGE_EVERY_MS 0
         $::_client.conn fire_connerror "connection refused"
         wait_fetch 2
         set passed [llength [outages]]

@@ -1,4 +1,4 @@
-# taco_tags - the chat list's tags: Telegram's folders, as a named set of
+# tacky_tags - the chat list's tags: Telegram's folders, as a named set of
 # display filters a host narrows its list of conversations by. The user
 # (2026-10-05): "Tags is basically set of filters (where All chats is no
 # filter at all; Unread is 'unread only'; etc), and we can also create and
@@ -66,7 +66,7 @@
 # Event:
 #   tags <Changed> -tags {...} -active I     the list or the active tag moved
 
-snit::type taco_tags {
+snit::type tacky_tags {
     option -taco -readonly yes
 
     typevariable NS urn:libtacky:tags:0

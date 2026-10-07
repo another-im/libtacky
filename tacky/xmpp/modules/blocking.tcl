@@ -1,5 +1,5 @@
 if 0 {
-    taco_blocking - XEP-0191 Blocking Command.
+    tacky_blocking - XEP-0191 Blocking Command.
 
     Reads urn:xmpp:blocking off the server's disco#info that caps asks for
     on every connect (caps serverHas; no query of its own); if it's there,
@@ -35,7 +35,7 @@ if 0 {
     (message.tcl asks BlockedError of the bounce).
 }
 
-snit::type taco_blocking {
+snit::type tacky_blocking {
     typevariable NS urn:xmpp:blocking
 
     variable client
@@ -116,7 +116,7 @@ snit::type taco_blocking {
     # handling assumes the opposite -- it invokes -command itself with the
     # method body's synchronous return value, which would fire before the
     # request even reaches the wire. -command/-onerror are handled by hand
-    # in OnOperationResult instead, same as taco_avatar's publish/disable.
+    # in OnOperationResult instead, same as tacky_avatar's publish/disable.
     method block {args} {
         array set opts {-jid {} -command "" -onerror ""}
         array set opts $args
@@ -159,7 +159,7 @@ snit::type taco_blocking {
     # XEP-0377 Spam Reporting, reserved at 0.9.9-alpha6 (reserved.tcl):
     # nothing is sent and urn:xmpp:reporting:1 is not advertised.
     tackymethod report {args} {
-        taco_not_implemented "blocking report" XEP-0377
+        tacky_not_implemented "blocking report" XEP-0377
     }
 
     method OnOperationResult {command onerror stanza} {

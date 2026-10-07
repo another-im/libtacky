@@ -1,4 +1,4 @@
-# Integration tests for taco_push (XEP-0357) against a real server.
+# Integration tests for tacky_push (XEP-0357) against a real server.
 #
 # Like test_blocking.tcl: starts by asserting the server actually advertises
 # urn:xmpp:push:0 at all -- with_ejabberd.sh enables mod_push specifically
@@ -6,7 +6,7 @@
 # community-only mod_cloud_notify, so this suite runs there, not against
 # with_prosody.sh). Registration only: mod_push accepts enable/disable for
 # any syntactically valid service JID regardless of whether anything answers
-# there, which is exactly the taco_push <-> server contract this checks --
+# there, which is exactly the tacky_push <-> server contract this checks --
 # actual delivery to a Push Service is mod_apush/apushd's contract, tested
 # nowhere near this in-process suite (ROADMAP-another-tacky.md #13).
 package require tcltest
@@ -22,7 +22,7 @@ namespace eval ::test::push_int {
     variable ROMEO "romeo@example.local"
     variable SERVICE_JID "push.example.local"
 
-    # taco_push's disco#info runs on <Ready>, independently of message.tcl's
+    # tacky_push's disco#info runs on <Ready>, independently of message.tcl's
     # catchup -- bringUp's wait_events already covers the latter, so poll for
     # this one rather than race it. "unknown" is the not-yet-answered state,
     # not a real answer, so waiting past it (rather than for "supported"

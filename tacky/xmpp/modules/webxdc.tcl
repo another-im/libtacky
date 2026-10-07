@@ -1,5 +1,5 @@
 if 0 {
-    taco_webxdc - XEP-0491 WebXDC. RESERVED: not implemented.
+    tacky_webxdc - XEP-0491 WebXDC. RESERVED: not implemented.
 
     The API is reserved at 0.9.9-alpha6 (reserved.tcl); every method answers
     "not implemented: webxdc <method> (XEP-0491; reserved in the API at
@@ -29,7 +29,7 @@ if 0 {
         webxdc <Update>  -jid $chat -app_id $id -serial $n
 }
 
-snit::type taco_webxdc {
+snit::type tacky_webxdc {
     option -client -readonly yes
 
     constructor args {
@@ -37,14 +37,14 @@ snit::type taco_webxdc {
     }
 
     tackymethod send_app {args} {
-        taco_not_implemented "webxdc send_app" XEP-0491
+        tacky_not_implemented "webxdc send_app" XEP-0491
     }
 
     tackymethod send_update {args} {
-        taco_not_implemented "webxdc send_update" XEP-0491
+        tacky_not_implemented "webxdc send_update" XEP-0491
     }
 
     tackymethod updates {args} {
-        taco_not_implemented "webxdc updates" XEP-0491
+        tacky_not_implemented "webxdc updates" XEP-0491
     }
 }

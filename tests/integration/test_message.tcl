@@ -1,4 +1,4 @@
-# Backported from legacy-tacky/tests/taco_integration/test_message.tcl on
+# Backported from legacy-tacky/tests/tacky_integration/test_message.tcl on
 # 2026-09-18. The one change: both `tacky_init` calls (setup, and the restart
 # inside message-int-catchup-populates) became `server_tacky`, which makes the
 # front end transient and hands it the test server's certificate

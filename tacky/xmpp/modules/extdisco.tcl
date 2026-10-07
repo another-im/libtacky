@@ -27,7 +27,7 @@
 # with no expires; a fresh stream drops it. A fetch the cache can answer
 # calls back before it returns.
 
-snit::type taco_extdisco {
+snit::type tacky_extdisco {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:extdisco:2

@@ -1,4 +1,4 @@
-# Tests for taco_push (XEP-0357)
+# Tests for tacky_push (XEP-0357)
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -391,7 +391,7 @@ test push-removetarget-while-offline-survives-a-restart \
     -body {
         c push set_target -serviceJid push.example.org -node old-token
         c push remove_target -serviceJid push.example.org -node old-token
-        taco_client c2 -store [c store] \
+        tacky_client c2 -store [c store] \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         try {
@@ -454,7 +454,7 @@ test push-targets-persist-across-clients-sharing-a-store \
     {a declared target set on one client is visible from a fresh client sharing the store} \
     -setup {
         mockconn::install
-        taco_store create pstore
+        tacky_store create pstore
     } \
     -cleanup {
         catch {c2 destroy}
@@ -463,13 +463,13 @@ test push-targets-persist-across-clients-sharing-a-store \
         mockconn::uninstall
     } \
     -body {
-        taco_client create c1 -store pstore \
+        tacky_client create c1 -store pstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         c1 push set_target -serviceJid push.example.org -node regular-token
         c1 destroy
 
-        taco_client create c2 -store pstore \
+        tacky_client create c2 -store pstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         set targets [c2 push targets]
@@ -499,7 +499,7 @@ test push-encryption-key-persists-across-clients-sharing-a-store \
     {the generated keypair survives a fresh client sharing the store} \
     -setup {
         mockconn::install
-        taco_store create ekstore
+        tacky_store create ekstore
     } \
     -cleanup {
         catch {c2 destroy}
@@ -508,13 +508,13 @@ test push-encryption-key-persists-across-clients-sharing-a-store \
         mockconn::uninstall
     } \
     -body {
-        taco_client create c1 -store ekstore \
+        tacky_client create c1 -store ekstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         set pub1 [c1 push encryption_public_key_base64]
         c1 destroy
 
-        taco_client create c2 -store ekstore \
+        tacky_client create c2 -store ekstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         set pub2 [c2 push encryption_public_key_base64]

@@ -12,7 +12,7 @@
 #
 #   ::tacky::wire::boot SINK ?ARG ..?     bring the backend up behind SINK, a
 #                                         command prefix taking one JSON message;
-#                                         ARGs the host's argv (taco_type's
+#                                         ARGs the host's argv (tacky_type's
 #                                         options, -debug-*, the secret files)
 #   ::tacky::wire::dispatch JSON          one request frame
 #                                         ["module","method",{args},token]; the
@@ -555,7 +555,7 @@ snit::type ::tacky::wire::jsonify_type {
 namespace eval ::tacky::wire {
 
 # jlog configureDebug's options; anything else on the command line is a
-# taco_type option.
+# tacky_type option.
 variable debug_flags {
     -debug-level -debug-file
     -libdatachannel-debug-level -rtcma-debug-level
@@ -563,9 +563,9 @@ variable debug_flags {
 }
 
 # Split an argv into {debugFlags tacoArgs}. Both -foo and --foo spellings are
-# accepted, for every option and not just the debug ones: taco_type takes a
+# accepted, for every option and not just the debug ones: tacky_type takes a
 # single dash, so passing the rest through verbatim made --debug-file work and
-# --config-dir an error. The rest still reach taco_type, which rejects unknown
+# --config-dir an error. The rest still reach tacky_type, which rejects unknown
 # options.
 proc split_argv {argv} {
     set debug {}
@@ -596,7 +596,7 @@ variable secret_slots {
 }
 
 # Take the *-file options out of tacoArgs, fill the role dicts from them and
-# from the environment, and return the tacoArgs taco_type gets.
+# from the environment, and return the tacoArgs tacky_type gets.
 proc fill_secrets {tacoArgs} {
     set files {}
     set rest {}
@@ -752,7 +752,7 @@ proc refusal {module method d} {
 variable token_schemas [dict create]
 
 # $sink is a command prefix taking one complete JSON message. Install before
-# creating taco_type: the constructor emits for already-known accounts.
+# creating tacky_type: the constructor emits for already-known accounts.
 #
 # The `tacky` command is an ensemble over the namespace ::tacky::wire::out;
 # deleting that namespace removes the command with it.
@@ -802,7 +802,7 @@ proc install_emit {sink} {
 
 # Bring the backend up behind $sink, a command prefix taking one complete JSON
 # message; requests then go to dispatch. $args is the host's argv as it came:
-# taco_type's options, jlog's -debug-* flags and the -directory secret files,
+# tacky_type's options, jlog's -debug-* flags and the -directory secret files,
 # each spelt -x or --x (split_argv, fill_secrets). Without a --debug-file the
 # host's stdout is the only log sink, which on a service process is nowhere.
 proc boot {sink args} {
@@ -813,7 +813,7 @@ proc boot {sink args} {
     jlog configureDebug {*}$debug
     # ::taco, not taco: inside this namespace the bare name would make
     # ::tacky::wire::taco, and dispatch and the hosts call ::taco.
-    taco_type create ::taco {*}[fill_secrets $tacoArgs]
+    tacky_type create ::taco {*}[fill_secrets $tacoArgs]
 }
 
 # Surrogates the JSON parser left as characters: a high one followed by a
@@ -858,7 +858,7 @@ proc dispatch {msg} {
         tacky emit callback <Error> -token $token -result $why
         return
     }
-    # taco never sees a decode failure (or a refusal, above), so taco_call
+    # taco never sees a decode failure (or a refusal, above), so tacky_call
     # cannot route it; answer the token here. Nothing times out a request, so
     # an escaping throw would hang the caller.
     if {[catch {
@@ -889,12 +889,12 @@ proc dispatch {msg} {
     # A request that arrives while locked restarts nothing, and `lock`
     # itself cancels the timer it just restarted.
     catch {::taco storage touch}
-    # taco_call, not taco: it routes a synchronous error to -onerror, and lets a
+    # tacky_call, not taco: it routes a synchronous error to -onerror, and lets a
     # tokenless one reach bgerror instead of dropping it.
-    taco_call ::taco $module $method {*}$args
+    tacky_call ::taco $module $method {*}$args
 }
 }
 
 # At load, not from boot: a test that only dispatches still wants background
 # errors in jlog, and a host embedding us has no console to lose them to.
-taco_install_bgerror
+tacky_install_bgerror

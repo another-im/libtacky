@@ -1,4 +1,4 @@
-# ::taco::pte - XEP-0477 Pubsub Targeted Encryption: the wrapper.
+# ::xmpp::client::pte - XEP-0477 Pubsub Targeted Encryption: the wrapper.
 #
 # A PEP or pubsub item whose payload is encrypted carries, in the payload's
 # place, one element
@@ -13,7 +13,7 @@
 #
 # Two mechanisms are spoken here:
 #   urn:libtacky:sealed:1  our own, the drafts' seal (chatsync.tcl's header,
-#       ::taco::drafts): a content key sealed to each own device's
+#       ::xmpp::client::drafts): a content key sealed to each own device's
 #       long-lived drafts key and the whole signed by the publishing
 #       device's OMEMO identity. Every device reads it again at every
 #       connect, which is what the account's state nodes (mutes, pins,
@@ -25,28 +25,28 @@
 # `pubsub openItem` / `pubsub encryptItem` (pubsub.tcl) dispatch on `type`.
 #
 # This file is only the wrapper; it decides nothing about trust.
-#   ::taco::pte::wrap $by $type $inner    -> the <encrypted/> node
-#   ::taco::pte::unwrap $node             -> {by B type T inner N}, or an
-#       error {TACO_PTE MALFORMED} naming one fixed reason
-#   ::taco::pte::find $itemNode           -> the item's <encrypted/> child of
+#   ::xmpp::client::pte::wrap $by $type $inner    -> the <encrypted/> node
+#   ::xmpp::client::pte::unwrap $node             -> {by B type T inner N}, or an
+#       error {TACKY_PTE MALFORMED} naming one fixed reason
+#   ::xmpp::client::pte::find $itemNode           -> the item's <encrypted/> child of
 #       urn:xmpp:pte:0, "" when it has none
 
-namespace eval ::taco::pte {
+namespace eval ::xmpp::client::pte {
     variable NS urn:xmpp:pte:0
     # The mechanisms spoken here, by their `type`.
     variable SEALED urn:libtacky:sealed:1
     variable OMEMO2 urn:xmpp:omemo:2
 }
 
-proc ::taco::pte::wrap {by type inner} {
+proc ::xmpp::client::pte::wrap {by type inner} {
     variable NS
     if {$by eq "" || $type eq ""} {
-        return -code error -errorcode {TACO_PTE MALFORMED} "a PTE element needs both by and type"
+        return -code error -errorcode {TACKY_PTE MALFORMED} "a PTE element needs both by and type"
     }
     return [j encrypted -ns $NS -by $by -type $type { j #as-is $inner }]
 }
 
-proc ::taco::pte::unwrap {node} {
+proc ::xmpp::client::pte::unwrap {node} {
     variable NS
     if {![dict exists $node tag] || [dict get $node tag] ne "encrypted"
             || [dict get $node ns] ne $NS} {
@@ -64,7 +64,7 @@ proc ::taco::pte::unwrap {node} {
     return [dict create by $by type $type inner [lindex $inner 0]]
 }
 
-proc ::taco::pte::find {itemNode} {
+proc ::xmpp::client::pte::find {itemNode} {
     variable NS
     if {$itemNode eq "" || ![dict exists $itemNode children]} { return "" }
     foreach c [dict get $itemNode children] {
@@ -73,6 +73,6 @@ proc ::taco::pte::find {itemNode} {
     return ""
 }
 
-proc ::taco::pte::Malformed {reason} {
-    return -level 2 -code error -errorcode {TACO_PTE MALFORMED} $reason
+proc ::xmpp::client::pte::Malformed {reason} {
+    return -level 2 -code error -errorcode {TACKY_PTE MALFORMED} $reason
 }

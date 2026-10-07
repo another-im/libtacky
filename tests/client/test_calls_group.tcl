@@ -1,4 +1,4 @@
-# Unit tests for taco_calls' group-call legs (calls.tcl, "Group-call legs"):
+# Unit tests for tacky_calls' group-call legs (calls.tcl, "Group-call legs"):
 # a session to a participant's full JID without JMI, its <muji room/>, and
 # the admission groupcall gives an inbound one. groupcall's answer is
 # played here by a stand-in for its AcceptSession, so these test the calls

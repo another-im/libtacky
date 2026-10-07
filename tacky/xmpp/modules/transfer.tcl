@@ -1,4 +1,4 @@
-# taco_transfer -- the bytes of an HTTP transfer, moved outside Tacky.
+# tacky_transfer -- the bytes of an HTTP transfer, moved outside Tacky.
 #
 # Tacky decides which URL to fetch or fill and when, holds the XEP-0454 key,
 # decrypts, keeps the rows and reports progress (file.tcl). This object
@@ -84,9 +84,9 @@ package require tacky::https
 
 # Where this file is, for finding a checkout's dist/ (snit compiles the type
 # body in an interpreter of its own, where [info script] is empty).
-set ::taco_transfer_dir [file dirname [file normalize [info script]]]
+set ::tacky_transfer_dir [file dirname [file normalize [info script]]]
 
-snit::type taco_transfer {
+snit::type tacky_transfer {
     option -taco -default ""
     # builtin | host | none (the taco's -transfer).
     option -backend -default builtin -readonly yes

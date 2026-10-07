@@ -1,4 +1,4 @@
-# taco_http -- the HTTP a host asks Tacky to make (TRANSFER.md §8, §10).
+# tacky_http -- the HTTP a host asks Tacky to make (TRANSFER.md §8, §10).
 #
 # A host moves no bytes over HTTP of its own: an upload into a XEP-0363
 # slot, the download of an attachment, the SSO broker's token exchange all
@@ -53,7 +53,7 @@
 # - A Content-Type among an upload's or a request's -headers is its -type
 #   (when -type is empty); the header itself is the client's to write.
 
-snit::type taco_http {
+snit::type tacky_http {
     option -taco -default ""
 
     # Enough for a broker's answer, and far more than one should be.
@@ -89,7 +89,7 @@ snit::type taco_http {
 
     # Plain methods with their own delivery (as account link_device is): the
     # answer comes from the transfer's callback, not from these bodies; a
-    # synchronous error still reaches -onerror through taco_call.
+    # synchronous error still reaches -onerror through tacky_call.
     method request {args} {
         array set o [$self Options request {-method GET -url "" -headers {} -body ""
             -type "" -timeout_ms "" -acc "" -id ""} $args]
@@ -137,7 +137,7 @@ snit::type taco_http {
                 [expr {$o(-timeout_ms) == 0}] \
                 -method $o(-method) -url $o(-url) -file $src -headers $o(-headers) \
                 -type $o(-type) -timeout [$self Deadline $o(-timeout_ms)] -acc $o(-acc) \
-                -redirect-allowed [list taco_http_same_origin $o(-url)]
+                -redirect-allowed [list tacky_http_same_origin $o(-url)]
         } err opts]} {
             if {$scratch ne ""} { catch {file delete -- $scratch} }
             return -options $opts $err
@@ -214,7 +214,7 @@ snit::type taco_http {
         if {![string is integer -strict $o(-timeout_ms)] || $o(-timeout_ms) < 0} {
             error "http $verb: -timeout_ms must be a non-negative integer"
         }
-        set why [taco_http_url_refusal $o(-url)]
+        set why [tacky_http_url_refusal $o(-url)]
         if {$why ne ""} { error "http $verb: $why" }
         if {$o(-acc) ne "" && ![$options(-taco) account exists -acc $o(-acc)]} {
             error "http $verb: no such account: $o(-acc)"
@@ -406,7 +406,7 @@ snit::type taco_http {
 
 # Why a URL is refused, "" when it is not: https anywhere, http only to this
 # machine (a broker on a developer's loopback, the test servers).
-proc taco_http_url_refusal {url} {
+proc tacky_http_url_refusal {url} {
     if {![regexp -nocase {^(https?)://([^/?#]*)} $url -> scheme auth]} {
         return "only https URLs: $url"
     }
@@ -426,12 +426,12 @@ proc taco_http_url_refusal {url} {
 }
 
 # Whether $to has $from's scheme, host and port (an upload's redirect rule).
-proc taco_http_same_origin {from to} {
-    set a [taco_http_origin $from]
-    expr {$a ne "" && $a eq [taco_http_origin $to]}
+proc tacky_http_same_origin {from to} {
+    set a [tacky_http_origin $from]
+    expr {$a ne "" && $a eq [tacky_http_origin $to]}
 }
 
-proc taco_http_origin {url} {
+proc tacky_http_origin {url} {
     if {![regexp -nocase {^(https?)://([^/?#]*)} $url -> scheme auth]} { return "" }
     set scheme [string tolower $scheme]
     set hostport [string tolower [lindex [split $auth @] end]]

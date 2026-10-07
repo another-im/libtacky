@@ -1,12 +1,12 @@
 # Procedure-level coverage of tacky/ for one suite's interpreter.
 #
 # tests/run.tcl sources this file in each suite's child before the suite
-# when TACO_COVER names a directory (deps.mk `coverage-tcl` does that).
+# when TACKY_COVER names a directory (deps.mk `coverage-tcl` does that).
 # Every procedure created while a file under tacky/ is being sourced -- a
 # plain proc, and every snit method, typemethod and constructor, which snit
 # compiles into procs -- gets an enter trace that records its first call and
 # then removes itself, so the suite runs at nearly its usual speed. At the
-# end the child writes TACO_COVER/<suite>.tsv, one line per procedure:
+# end the child writes TACKY_COVER/<suite>.tsv, one line per procedure:
 #
 #   <file relative to tacky/> TAB <fully qualified name> TAB <1 if called, else 0>
 #
@@ -20,15 +20,15 @@
 # A suite's backend does not always run in the suite's interpreter: the JSON
 # daemon runs it in a child tclsh (examples/tackyd-json), which does not load
 # this file by itself. So the record follows it: the daemon script sources it
-# when TACO_COVER_SCRIPT is in its environment, which the child inherits. A
+# when TACKY_COVER_SCRIPT is in its environment, which the child inherits. A
 # child has no moment it is sure to reach before it goes (it is killed at a
 # pipe's end), so there every first call is appended to the record as it
 # happens rather than dumped at the end: <suite>-<pid>-main.tsv, lines of the
 # same shape, whose union with the suite's own is what the summary counts.
 
-namespace eval ::taco_cov {
+namespace eval ::tacky_cov {
     variable root [file normalize [file join [file dirname [info script]] .. tacky]]
-    variable out $::env(TACO_COVER)
+    variable out $::env(TACKY_COVER)
     variable defined [dict create]
     variable hit [dict create]
     variable dumped 0
@@ -37,12 +37,12 @@ namespace eval ::taco_cov {
     variable stream ""
 }
 
-proc ::taco_cov::OpenStream {} {
+proc ::tacky_cov::OpenStream {} {
     variable out
     variable stream
     file mkdir $out
-    set suite [expr {[info exists ::env(TACO_SUITE)]
-        ? [file rootname [file tail $::env(TACO_SUITE)]] : "child"}]
+    set suite [expr {[info exists ::env(TACKY_SUITE)]
+        ? [file rootname [file tail $::env(TACKY_SUITE)]] : "child"}]
     set name [string map {: _} "$suite-[pid]-main"]
     set stream [open [file join $out $name.tsv] a]
     chan configure $stream -buffering line
@@ -50,7 +50,7 @@ proc ::taco_cov::OpenStream {} {
 
 # A leave trace on `proc`: the new procedure's file is whatever is being
 # sourced right now, and its full name is resolved in the caller's namespace.
-proc ::taco_cov::OnProc {cmd code result op} {
+proc ::tacky_cov::OnProc {cmd code result op} {
     variable root
     variable defined
     if {$code != 0} return
@@ -67,10 +67,10 @@ proc ::taco_cov::OnProc {cmd code result op} {
     }
     if {[info commands $fq] eq ""} return
     dict set defined $fq [string range $file [string length $root]+1 end]
-    catch {trace add execution $fq enter [list ::taco_cov::OnEnter $fq]}
+    catch {trace add execution $fq enter [list ::tacky_cov::OnEnter $fq]}
 }
 
-proc ::taco_cov::OnEnter {fq args} {
+proc ::tacky_cov::OnEnter {fq args} {
     variable hit
     variable defined
     variable stream
@@ -79,10 +79,10 @@ proc ::taco_cov::OnEnter {fq args} {
     if {$stream ne ""} {
         catch {puts $stream [join [list [dict get $defined $fq] $fq 1] \t]}
     }
-    catch {trace remove execution $fq enter [list ::taco_cov::OnEnter $fq]}
+    catch {trace remove execution $fq enter [list ::tacky_cov::OnEnter $fq]}
 }
 
-proc ::taco_cov::dump {} {
+proc ::tacky_cov::dump {} {
     variable out
     variable defined
     variable hit
@@ -90,7 +90,7 @@ proc ::taco_cov::dump {} {
     if {$dumped} return
     set dumped 1
     file mkdir $out
-    set name [file rootname [file tail $::env(TACO_SUITE)]]
+    set name [file rootname [file tail $::env(TACKY_SUITE)]]
     set f [open [file join $out $name.tsv] w]
     dict for {fq file} $defined {
         puts $f [join [list $file $fq [dict exists $hit $fq]] \t]
@@ -98,20 +98,20 @@ proc ::taco_cov::dump {} {
     close $f
 }
 
-trace add execution proc leave ::taco_cov::OnProc
+trace add execution proc leave ::tacky_cov::OnProc
 
-if {[info exists ::env(TACO_COVER_CHILD_OF)] && $::env(TACO_COVER_CHILD_OF) ne [pid]} {
+if {[info exists ::env(TACKY_COVER_CHILD_OF)] && $::env(TACKY_COVER_CHILD_OF) ne [pid]} {
     # A daemon child: stream, and nothing to dump.
-    ::taco_cov::OpenStream
-    set ::taco_cov::dumped 1
+    ::tacky_cov::OpenStream
+    set ::tacky_cov::dumped 1
     return
 }
 # A daemon the suite spawns inherits the environment: tell it it is a child.
-set ::env(TACO_COVER_CHILD_OF) [pid]
+set ::env(TACKY_COVER_CHILD_OF) [pid]
 
 # A suite that ends with `exit` of its own still leaves its record.
-rename exit ::taco_cov::RealExit
+rename exit ::tacky_cov::RealExit
 proc exit {args} {
-    catch {::taco_cov::dump}
-    ::taco_cov::RealExit {*}$args
+    catch {::tacky_cov::dump}
+    ::tacky_cov::RealExit {*}$args
 }

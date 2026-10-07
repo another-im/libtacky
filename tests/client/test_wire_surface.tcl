@@ -62,7 +62,7 @@ proc isSetup {} {
     # Install the emit sink before taco exists: the constructor emits for
     # accounts it already knows about.
     ::tacky::wire::install_emit isSink
-    taco_type create ::taco -media-backend remote -transient 1 \
+    tacky_type create ::taco -media-backend remote -transient 1 \
         -config-dir $::isDir -data-dir $::isDir -cache-dir $::isDir
     # Added but deliberately not enabled. The modules a request routes to are
     # built the moment an account is named, and none of them needs a stream to
@@ -77,12 +77,12 @@ proc isSetup {} {
     [taco client $::isAcc] iq configure -offline-timeout 300
     # A join answers when the room does, or after JoinTimeoutMs (a minute);
     # offline only the timeout comes, shortened the same way.
-    set ::isJoinTimeout $::taco_muc::JoinTimeoutMs
-    set ::taco_muc::JoinTimeoutMs 300
+    set ::isJoinTimeout $::tacky_muc::JoinTimeoutMs
+    set ::tacky_muc::JoinTimeoutMs 300
 }
 
 proc isCleanup {} {
-    catch {set ::taco_muc::JoinTimeoutMs $::isJoinTimeout}
+    catch {set ::tacky_muc::JoinTimeoutMs $::isJoinTimeout}
     catch {taco destroy}
     catch {rename ::tacky {}}
     catch {namespace delete ::tacky::wire::out}

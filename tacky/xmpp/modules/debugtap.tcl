@@ -1,4 +1,4 @@
-snit::type taco_debugtap {
+snit::type tacky_debugtap {
     option -taco -default ""
 
     variable TapId 0

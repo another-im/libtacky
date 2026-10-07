@@ -1,5 +1,5 @@
 if 0 {
-    taco_vcard - manages vcard-temp for the user's own identity.
+    tacky_vcard - manages vcard-temp for the user's own identity.
 
     Fetches the vCard on connect, caches it, and allows reading/updating
     the NICKNAME field.
@@ -37,7 +37,7 @@ if 0 {
             empty for a vCard that is not there. What the subscription
             request card shows before anyone accepts.
 
-    Internal (caller is taco_avatar, XEP-0398 legacy-compat mirror):
+    Internal (caller is tacky_avatar, XEP-0398 legacy-compat mirror):
         $client vcard set_photo -type $mime -data $bytes ?-command $cb? ?-onerror $ecb?
             Replace or add PHOTO and republish.
         $client vcard clear_photo ?-command $cb? ?-onerror $ecb?
@@ -53,7 +53,7 @@ if 0 {
 
 package require sha1
 
-snit::type taco_vcard {
+snit::type tacky_vcard {
 
     variable client
     variable CachedVCard ""
@@ -164,7 +164,7 @@ snit::type taco_vcard {
         }
         dict set out email $emails
         dict set out tel $tels
-        foreach {field path} $::taco_vcard::TextFields {
+        foreach {field path} $::tacky_vcard::TextFields {
             set v ""
             if {$vcard ne ""} { set v [string trim [xsearch $vcard {*}$path -get body]] }
             dict set out $field $v
@@ -388,7 +388,7 @@ snit::type taco_vcard {
         if {$command ne ""} { {*}$command $fields }
     }
 
-    # XEP-0398 legacy-compat mirror: taco_avatar calls this after a PEP
+    # XEP-0398 legacy-compat mirror: tacky_avatar calls this after a PEP
     # avatar publish when the server does not advertise
     # urn:xmpp:pep-vcard-conversion:0, so contacts on vcard-temp-only
     # clients still see the current photo. -data "" clears it (also used

@@ -1,4 +1,4 @@
-# Unit tests for taco_presence (per-resource presence, XEP-0319, XEP-0115)
+# Unit tests for tacky_presence (per-resource presence, XEP-0319, XEP-0115)
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -51,14 +51,14 @@ proc answer_disco {from} {
 
 test presence-resource-cap {resources past the cap are dropped, not tracked} \
     {*}$presence_common -body {
-        set ::taco_presence::MaxResources 3
+        set ::tacky_presence::MaxResources 3
         try {
             for {set i 0} {$i < 6} {incr i} {
                 c.conn feed [presence_available peer@example.com/res$i]
             }
             dict size [c presence resources -jid peer@example.com]
         } finally {
-            set ::taco_presence::MaxResources 50
+            set ::tacky_presence::MaxResources 50
         }
     } -result 3
 
@@ -265,16 +265,16 @@ test presence-set-emits-own {every set announces <Own> with show, status and pri
 
 test presence-own-persists-across-clients {the own presence set on one client comes back on a fresh client sharing the store} \
     {*}[tacky_env -mock conn \
-        -extra-setup {taco_store create pstore} \
+        -extra-setup {tacky_store create pstore} \
         -extra-cleanup {catch {c2 destroy}; catch {c1 destroy}; pstore destroy}] \
     -body {
-        taco_client create c1 -store pstore \
+        tacky_client create c1 -store pstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         c1 presence set -show dnd -status "recording" -priority 7
         c1 destroy
 
-        taco_client create c2 -store pstore \
+        tacky_client create c2 -store pstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         c2 presence own
@@ -282,10 +282,10 @@ test presence-own-persists-across-clients {the own presence set on one client co
 
 test presence-own-garbage-settings-fall-back {a stored show outside the five or a priority outside -128..127 (another build's, a hand-edited store) comes back as the default, and the bind presence is the bare one} \
     {*}[tacky_env -mock conn \
-        -extra-setup {taco_store create pstore} \
+        -extra-setup {tacky_store create pstore} \
         -extra-cleanup {catch {c2 destroy}; catch {c1 destroy}; pstore destroy}] \
     -body {
-        taco_client create c1 -store pstore \
+        tacky_client create c1 -store pstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         c1 setting set -key presence_show -value invisible
@@ -293,7 +293,7 @@ test presence-own-garbage-settings-fall-back {a stored show outside the five or 
         c1 setting set -key presence_priority -value 999
         c1 destroy
 
-        taco_client create c2 -store pstore \
+        tacky_client create c2 -store pstore \
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         c2.conn configure -bound-jid user@test.example.com/res

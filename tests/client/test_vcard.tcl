@@ -1,4 +1,4 @@
-# Tests for taco_vcard's name fields: what the profile screen publishes when
+# Tests for tacky_vcard's name fields: what the profile screen publishes when
 # a person agrees to be listed, and what a request card fetches about a
 # stranger (docs/discovery.md).
 package require tcltest

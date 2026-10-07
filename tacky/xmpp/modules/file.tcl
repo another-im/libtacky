@@ -127,7 +127,7 @@ catch {package require tacky::crypto}
 # copied into the personal storage, the new URL handed back -- with the
 # aesgcm fragment of the original carried over, since the bytes are the same.
 
-snit::type taco_file {
+snit::type tacky_file {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:http:upload:0
@@ -527,7 +527,7 @@ snit::type taco_file {
 
     # The autofetch settings are global: taco-level store, not the client's.
     method AutofetchMax {} {
-        return [taco_setting_get $client attachment_autofetch_max \
+        return [tacky_setting_get $client attachment_autofetch_max \
             $AUTOFETCH_MAX_DEFAULT]
     }
 
@@ -537,7 +537,7 @@ snit::type taco_file {
     # the sender half of the gate; `download` lets a url on our own server
     # through without it (AutofetchRefusal).
     method AutofetchAllowed {from} {
-        switch -- [taco_setting_get $client attachment_autofetch \
+        switch -- [tacky_setting_get $client attachment_autofetch \
                 $AUTOFETCH_DEFAULT] {
             never { return 0 }
             contacts { return [$self SenderIsContact $from] }
@@ -573,7 +573,7 @@ snit::type taco_file {
     # talks, and tells the sender nothing it chose. Anywhere else needs both
     # `attachment_autofetch_foreign` and a sender the policy admits.
     method AutofetchRefusal {url from} {
-        if {[taco_setting_get $client attachment_autofetch $AUTOFETCH_DEFAULT] eq "never"} {
+        if {[tacky_setting_get $client attachment_autofetch $AUTOFETCH_DEFAULT] eq "never"} {
             return autofetch-blocked
         }
         if {[$self OwnHost $url]} { return "" }
@@ -589,7 +589,7 @@ snit::type taco_file {
     # address of the sender's choosing without a tap. An aesgcm:// URL is
     # judged by its https form. The user's own download is never gated.
     method AutofetchHostAllowed {url} {
-        set v [taco_setting_get $client attachment_autofetch_foreign 0]
+        set v [tacky_setting_get $client attachment_autofetch_foreign 0]
         if {[string is boolean -strict $v] && $v} { return 1 }
         return [$self OwnHost $url]
     }
@@ -1020,7 +1020,7 @@ snit::type taco_file {
     # Whether OMEMO files stay ciphertext on disk (MEDIA.md §0.2): unless
     # the installation setting `keep_attachments_decrypted` is 1, they do.
     method OnTheFly {} {
-        return [expr {[taco_setting_get $client keep_attachments_decrypted 0] ne "1"}]
+        return [expr {[tacky_setting_get $client keep_attachments_decrypted 0] ne "1"}]
     }
 
     # Apply the mode to a cached copy on first access: on the fly, a
@@ -1537,7 +1537,7 @@ snit::type taco_file {
     # into the process cwd.
     method Root {opt} {
         set d [$client cget $opt]
-        if {$d eq ""} { error "taco_client $opt is not set" }
+        if {$d eq ""} { error "tacky_client $opt is not set" }
         return $d
     }
 
@@ -2147,7 +2147,7 @@ proc write_file_atomic {path bytes} {
 # --- Shared attachment helpers (also used by message.tcl and storage.tcl) --
 
 # Names the on-disk file for a download url (AttachPath), and the
-# attachment_key row for an OMEMO one - both taco_file and the storage
+# attachment_key row for an OMEMO one - both tacky_file and the storage
 # migration engine need to land on the same hash for the same url.
 proc attachment_url_hash {url} {
     return [sha1::sha1 [encoding convertto utf-8 $url]]

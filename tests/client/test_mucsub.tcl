@@ -1,4 +1,4 @@
-# Tests for taco_mucsub (ejabberd's MUC/Sub, urn:xmpp:mucsub:0)
+# Tests for tacky_mucsub (ejabberd's MUC/Sub, urn:xmpp:mucsub:0)
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

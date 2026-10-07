@@ -268,7 +268,7 @@
         "approved": {"type": "bool", "required": true},
         "ask": {"type": "string", "doc": "`subscribe` while our own request is unanswered."},
         "autojoin": {"type": "bool", "required": true},
-        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises the Jingle call features (`taco_caps`)."},
+        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises the Jingle call features (`tacky_caps`)."},
         "closed": {"type": "bool", "doc": "Whether the user closed the chat (`chatlist close`): the row stays -- a contact is still a contact, a room's bookmark still there -- but a front end leaves it out of its conversations until a new message or `chatlist reopen` clears it."},
         "draft": {"type": "string", "doc": "NOTIFY.md §3: the draft other devices published, and its stamp."},
         "draft_ts": {"type": "string"},
@@ -4841,7 +4841,7 @@
       }
     },
     "media": {
-      "doc": "The media backend calls run on (webrtc, datachannel, host or remote, one per process; taco_type's -media-backend also takes auto) and the host backend's event channel.",
+      "doc": "The media backend calls run on (webrtc, datachannel, host or remote, one per process; tacky_type's -media-backend also takes auto) and the host backend's event channel.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/media.tcl"],
       "methods": {

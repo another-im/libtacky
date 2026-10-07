@@ -1,7 +1,7 @@
-# OMEMO-verified DTLS in taco_calls (the file header of calls.tcl, "OMEMO-
+# OMEMO-verified DTLS in tacky_calls (the file header of calls.tcl, "OMEMO-
 # verified DTLS"): the device announced in JMI, the fingerprint sealed on the
 # way out and opened on the way in, the badge event, and the fail-closed
-# paths. Real ratchets on both ends: juliet is a taco_client with the real
+# paths. Real ratchets on both ends: juliet is a tacky_client with the real
 # omemo module over a fake PEP server (tacky::omemoharness, as
 # test_omemo_client.tcl uses it), and romeo is an omemo_test_peer -- another
 # client's device on the same ratchet -- so what juliet seals, romeo opens with
@@ -54,10 +54,10 @@ set ::test::callsomemo::env [tacky_env -mock conn -capture-emit 1 \
         # A description waiting for keys retries every step; in a test the
         # fetch it waits for is answered by `settle` within the same
         # millisecond, so the step is shortened rather than slept through.
-        set ::test::callsomemo::step $::taco_calls::KEY_WAIT_STEP_MS
-        set ::taco_calls::KEY_WAIT_STEP_MS 1
+        set ::test::callsomemo::step $::tacky_calls::KEY_WAIT_STEP_MS
+        set ::tacky_calls::KEY_WAIT_STEP_MS 1
     } -extra-cleanup {
-        set ::taco_calls::KEY_WAIT_STEP_MS $::test::callsomemo::step
+        set ::tacky_calls::KEY_WAIT_STEP_MS $::test::callsomemo::step
         catch {$::R destroy}
         unset -nocomplain ::R
         catch {probe destroy}
@@ -87,10 +87,10 @@ proc ::test::callsomemo::settle {} {
 # Romeo publishes a device list and a bundle, like any client would.
 proc ::test::callsomemo::romeoOffers {} {
     variable ROMEO; variable RDEV
-    srv put $ROMEO [::taco::omemo::devicesNode legacy] current \
-        [::taco::omemo::deviceListToNode legacy [list $RDEV]]
-    srv put $ROMEO [::taco::omemo::bundlesNode legacy $RDEV] current \
-        [::taco::omemo::bundleToNode [$::R bundle legacy]]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list $RDEV]]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy $RDEV] current \
+        [::xmpp::client::omemo::bundleToNode [$::R bundle legacy]]
 }
 
 # Romeo learns juliet's keys from what she published.
@@ -99,9 +99,9 @@ proc ::test::callsomemo::romeoLearnsJuliet {} {
     set dev [c omemo device_id]
     $::R set_device_list $JBARE legacy [list $dev]
     $::R set_device_list $ROMEO legacy [list $RDEV]
-    set bundle [srv item $JBARE [::taco::omemo::bundlesNode legacy $dev] current]
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current]
     if {$bundle eq ""} { error "juliet published no legacy bundle" }
-    $::R set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle legacy]
+    $::R set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle legacy]
 }
 
 # Romeo seals a fingerprint for juliet: the <encrypted/> another client
@@ -110,13 +110,13 @@ proc ::test::callsomemo::romeoSeals {text} {
     variable JBARE
     set r [$::R encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
     if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
-    return [::taco::omemo::encToNode [dict get $r enc]]
+    return [::xmpp::client::omemo::encToNode [dict get $r enc]]
 }
 
 # Romeo opens what juliet sealed.
 proc ::test::callsomemo::romeoOpens {enc} {
     variable JBARE
-    set d [$::R decrypt $JBARE [::taco::omemo::encFromNode $enc]]
+    set d [$::R decrypt $JBARE [::xmpp::client::omemo::encFromNode $enc]]
     if {[dict get $d status] ne "ok"} { return "refused: [dict get $d status]" }
     return [encoding convertfrom utf-8 [dict get $d plaintext]]
 }
@@ -297,7 +297,7 @@ test calls-omemo-nothing-announced-before-the-list-is-out {an identity whose dev
         # bundle is out, and a peer fetching our list would find no device,
         # so it could seal nothing for one (the integration rig's
         # "no devices on romeo's device lists", 2026-10-07).
-        set node [::taco::omemo::devicesNode legacy]
+        set node [::xmpp::client::omemo::devicesNode legacy]
         srv hold $node
         ::test::callsomemo::up
         set before [list [expr {[c omemo device_id] != 0}] \
@@ -425,8 +425,8 @@ test calls-omemo-accept-from-a-new-device-is-undecided {a device listed but neve
         # opens; blind trust before verification leaves it undecided, and
         # the badge says so. It is on romeo's list, as a device that writes
         # is: a key exchange from a device no list names is not read.
-        srv put $::test::callsomemo::ROMEO [::taco::omemo::devicesNode legacy] current \
-            [::taco::omemo::deviceListToNode legacy [list $::test::callsomemo::RDEV 777]]
+        srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::callsomemo::RDEV 777]]
         c omemo FetchDevicelist $::test::callsomemo::ROMEO legacy [list apply {args {}}]
         ::test::callsomemo::settle
         set newcomer [omemo_peer $::test::callsomemo::ROMEO 777]
@@ -434,14 +434,14 @@ test calls-omemo-accept-from-a-new-device-is-undecided {a device listed but neve
         $newcomer set_device_list $::test::callsomemo::JBARE legacy [list $dev]
         $newcomer set_device_list $::test::callsomemo::ROMEO legacy [list 777]
         $newcomer set_bundle $::test::callsomemo::JBARE $dev \
-            [::taco::omemo::bundleFromNode \
-                [srv item $::test::callsomemo::JBARE [::taco::omemo::bundlesNode legacy $dev]] legacy]
+            [::xmpp::client::omemo::bundleFromNode \
+                [srv item $::test::callsomemo::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]] legacy]
         set r [$newcomer encrypt legacy [list $::test::callsomemo::JBARE] \
                    [encoding convertto utf-8 DD:EE:FF]]
         $newcomer destroy
         c conn feed [::test::callsomemo::session session-accept $sid \
             [list [::test::callsomemo::sealedFp \
-                [::taco::omemo::encToNode [dict get $r enc]] active]]]
+                [::xmpp::client::omemo::encToNode [dict get $r enc]] active]]]
         set ev [lindex [::test::callsomemo::eventsNamed <Encryption>] 0]
         list [regexp {a=fingerprint:sha-256 DD:EE:FF} [::test::callsomemo::remoteSdp]] \
              [dict get $ev -device] [dict get $ev -trust]
@@ -612,7 +612,7 @@ test calls-sas-is-order-free-and-seven-emoji {the SAS is SHA-256 over the sorted
         lappend want [scan [string range $bits [expr {$i * 6}] [expr {$i * 6 + 5}]] %b]
     }
     list [llength $a] [expr {$a eq $b}] [expr {$a eq $want}] \
-         [llength [calls_sas_emoji $a]] [llength $::taco_calls::SAS_EMOJI] \
+         [llength [calls_sas_emoji $a]] [llength $::tacky_calls::SAS_EMOJI] \
          [calls_sas_emoji {0 63}] [calls_sas_names {36 41}]
 } -result {7 1 1 7 64 {🐶 📌} {{Thumbs Up} {Light Bulb}}}
 

@@ -15,7 +15,7 @@ proc check {name cond} {
 }
 if {[catch {package require tacky::driver} e]} { puts "FAIL load: $e"; exit 1 }
 check "tacky::driver loads" {[package present tacky::driver] eq "0.1"}
-check "tacky_type defined" {[info commands ::tacky_type] ne ""}
+check "tacky_driver defined" {[info commands ::tacky_driver] ne ""}
 check "tacky_init defined" {[info procs ::tacky_init] ne ""}
 
 # The real thing: tacky_init builds the global router over a live taco backend.

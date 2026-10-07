@@ -120,7 +120,7 @@ package require tacky::core
 package require tacky::xmpp
 package require sqlite3
 
-namespace eval ::taco_backup {
+namespace eval ::tacky_backup {
     namespace export export inspect import
     namespace ensemble create
 
@@ -200,44 +200,44 @@ namespace eval ::taco_backup {
 # errors
 # ---------------------------------------------------------------------------
 
-# Every refusal is -errorcode {TACO BACKUP <NAME>}: FORMAT (not a backup,
+# Every refusal is -errorcode {TACKY BACKUP <NAME>}: FORMAT (not a backup,
 # or a document this build does not read), TRUNCATED, TAMPERED, WRONG_KEY
 # (the passphrase does not open a sealed file), TARGET_NOT_EMPTY, IO.
-proc ::taco_backup::Fail {name msg} {
-    return -code error -errorcode [list TACO BACKUP $name] $msg
+proc ::tacky_backup::Fail {name msg} {
+    return -code error -errorcode [list TACKY BACKUP $name] $msg
 }
 
-proc ::taco_backup::Format {msg} { Fail FORMAT $msg }
+proc ::tacky_backup::Format {msg} { Fail FORMAT $msg }
 
-proc ::taco_backup::Tampered {what} { Fail TAMPERED "backup tampered with: $what" }
+proc ::tacky_backup::Tampered {what} { Fail TAMPERED "backup tampered with: $what" }
 
-proc ::taco_backup::Truncated {} { Fail TRUNCATED "backup truncated: the file ends before its last chunk" }
+proc ::tacky_backup::Truncated {} { Fail TRUNCATED "backup truncated: the file ends before its last chunk" }
 
-proc ::taco_backup::IoErr {what path msg} { Fail IO "cannot $what $path: $msg" }
+proc ::tacky_backup::IoErr {what path msg} { Fail IO "cannot $what $path: $msg" }
 
 # ---------------------------------------------------------------------------
 # small codecs: bytes, stamps, nodes
 # ---------------------------------------------------------------------------
 
-proc ::taco_backup::B64 {bytes} { binary encode base64 $bytes }
+proc ::tacky_backup::B64 {bytes} { binary encode base64 $bytes }
 
-proc ::taco_backup::UnB64 {text} {
+proc ::tacky_backup::UnB64 {text} {
     if {[catch {binary decode base64 -strict [string trim $text]} bytes]} {
         Format "a base64 value that does not decode"
     }
     return $bytes
 }
 
-proc ::taco_backup::Utf8 {text} { encoding convertto utf-8 $text }
-proc ::taco_backup::FromUtf8 {bytes} { encoding convertfrom utf-8 $bytes }
+proc ::tacky_backup::Utf8 {text} { encoding convertto utf-8 $text }
+proc ::tacky_backup::FromUtf8 {bytes} { encoding convertfrom utf-8 $bytes }
 
-proc ::taco_backup::EscAttr {s} {
+proc ::tacky_backup::EscAttr {s} {
     string map {& &amp; < &lt; > &gt; ' &apos; \" &quot;} $s
 }
 
 # Days since 1970-01-01 to a civil date and back (Howard Hinnant's
 # algorithms), so a stamp never depends on the clock's locale or range.
-proc ::taco_backup::CivilFromDays {z} {
+proc ::tacky_backup::CivilFromDays {z} {
     set z [expr {$z + 719468}]
     set era [expr {$z >= 0 ? $z / 146097 : ($z - 146096) / 146097}]
     set doe [expr {$z - $era * 146097}]
@@ -250,7 +250,7 @@ proc ::taco_backup::CivilFromDays {z} {
     return [list [expr {$m <= 2 ? $y + 1 : $y}] $m $d]
 }
 
-proc ::taco_backup::DaysFromCivil {y m d} {
+proc ::tacky_backup::DaysFromCivil {y m d} {
     if {$m <= 2} { incr y -1 }
     set era [expr {$y >= 0 ? $y / 400 : ($y - 399) / 400}]
     set yoe [expr {$y - $era * 400}]
@@ -260,11 +260,11 @@ proc ::taco_backup::DaysFromCivil {y m d} {
     return [expr {$era * 146097 + $doe - 719468}]
 }
 
-proc ::taco_backup::FloorDiv {a b} { expr {$a >= 0 ? $a / $b : -((-$a + $b - 1) / $b)} }
+proc ::tacky_backup::FloorDiv {a b} { expr {$a >= 0 ? $a / $b : -((-$a + $b - 1) / $b)} }
 
 # Microseconds since the epoch as an XEP-0082 stamp with six fractional
 # digits: 2026-09-23T12:00:00.000000Z.
-proc ::taco_backup::Stamp {micros} {
+proc ::tacky_backup::Stamp {micros} {
     set secs [FloorDiv $micros 1000000]
     set frac [expr {$micros - $secs * 1000000}]
     set days [FloorDiv $secs 86400]
@@ -276,7 +276,7 @@ proc ::taco_backup::Stamp {micros} {
 
 # An XEP-0082 stamp (YYYY-MM-DDThh:mm:ss[.fff…](Z|±hh:mm)) to microseconds
 # since the epoch, or "" for anything else.
-proc ::taco_backup::ParseStamp {s} {
+proc ::tacky_backup::ParseStamp {s} {
     set s [string trim $s]
     if {![regexp {^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$} \
               $s -> y mo d h mi sec fracDigits zone]} {
@@ -302,65 +302,65 @@ proc ::taco_backup::ParseStamp {s} {
     return [expr {$secs * 1000000 + $frac}]
 }
 
-proc ::taco_backup::NowSecs {} { clock seconds }
+proc ::tacky_backup::NowSecs {} { clock seconds }
 
 # -- the node dict (tacky/xmpp) ---------------------------------------------
 
-proc ::taco_backup::Node {tag ns {attrs {}} {body ""} {children {}}} {
+proc ::tacky_backup::Node {tag ns {attrs {}} {body ""} {children {}}} {
     dict create tag $tag body $body tail {} children $children ns $ns attrs $attrs
 }
 
-proc ::taco_backup::Is {node ns tag} {
+proc ::tacky_backup::Is {node ns tag} {
     expr {[dict get $node tag] eq $tag && [dict get $node ns] eq $ns}
 }
 
-proc ::taco_backup::Attr {node name {default ""}} {
+proc ::tacky_backup::Attr {node name {default ""}} {
     set attrs [dict get $node attrs]
     if {[dict exists $attrs $name]} { return [dict get $attrs $name] }
     return $default
 }
 
-proc ::taco_backup::HasAttr {node name} { dict exists [dict get $node attrs] $name }
+proc ::tacky_backup::HasAttr {node name} { dict exists [dict get $node attrs] $name }
 
 # Every text node at this level, as minidom's Element::text(): the body and
 # each child's tail.
-proc ::taco_backup::Text {node} {
+proc ::tacky_backup::Text {node} {
     set out [dict get $node body]
     foreach c [dict get $node children] { append out [dict get $c tail] }
     return $out
 }
 
-proc ::taco_backup::Children {node ns tag} {
+proc ::tacky_backup::Children {node ns tag} {
     lmap c [dict get $node children] {
         if {![Is $c $ns $tag]} continue
         set c
     }
 }
 
-proc ::taco_backup::Child {node ns tag} {
+proc ::tacky_backup::Child {node ns tag} {
     foreach c [dict get $node children] {
         if {[Is $c $ns $tag]} { return $c }
     }
     return ""
 }
 
-proc ::taco_backup::BoolAttr {node name} {
+proc ::tacky_backup::BoolAttr {node name} {
     expr {[Attr $node $name] in {true 1}}
 }
 
-proc ::taco_backup::IntAttr {node name {default 0}} {
+proc ::tacky_backup::IntAttr {node name {default 0}} {
     set v [Attr $node $name]
     expr {[string is entier -strict $v] ? entier($v) : $default}
 }
 
 # One leaf element as text: `indent`, the element, a newline.
-proc ::taco_backup::El {node indent} {
+proc ::tacky_backup::El {node indent} {
     return "$indent[::tacky::core::xml::write $node]\n"
 }
 
 # The `<tag attr='v' …>` a container opens with, written by hand so the
 # children can be streamed one by one; `attrs` is a dict.
-proc ::taco_backup::OpenTag {tag ns attrs} {
+proc ::tacky_backup::OpenTag {tag ns attrs} {
     set s "<$tag xmlns='[EscAttr $ns]'"
     dict for {k v} $attrs { append s " $k='[EscAttr $v]'" }
     return "$s>"
@@ -371,12 +371,12 @@ proc ::taco_backup::OpenTag {tag ns attrs} {
 # ---------------------------------------------------------------------------
 
 # A MUC conversation's chat key is room?join; a MUC private chat's is room/nick.
-proc ::taco_backup::IsRoomChat {chat} { string match "*?join" $chat }
-proc ::taco_backup::RoomOf {chat} {
+proc ::tacky_backup::IsRoomChat {chat} { string match "*?join" $chat }
+proc ::tacky_backup::RoomOf {chat} {
     expr {[IsRoomChat $chat] ? [string range $chat 0 end-5] : $chat}
 }
 
-proc ::taco_backup::IsOwn {row me} {
+proc ::tacky_backup::IsOwn {row me} {
     if {[dict get $row own_id] ne ""} { return 1 }
     if {[IsRoomChat [dict get $row chat_jid]]} { return 0 }
     expr {[dict get $row from_jid] eq $me}
@@ -385,7 +385,7 @@ proc ::taco_backup::IsOwn {row me} {
 # Move a node and every descendant that shares its namespace (or has none)
 # onto `ns`: what a stanza stored under jabber:server, or without a stream
 # namespace, needs before it goes into a jabber:client archive.
-proc ::taco_backup::Rehome {node from ns} {
+proc ::tacky_backup::Rehome {node from ns} {
     if {[dict get $node ns] in [list $from ""]} { dict set node ns $ns }
     dict set node children [lmap c [dict get $node children] { Rehome $c $from $ns }]
     return $node
@@ -394,7 +394,7 @@ proc ::taco_backup::Rehome {node from ns} {
 # The <message/> for a row: the stored stanza where there is one that parses,
 # with the addressing a reader needs filled in; otherwise one built from the
 # columns.
-proc ::taco_backup::MessageElement {row me} {
+proc ::tacky_backup::MessageElement {row me} {
     variable NS_CLIENT
     variable NS_SID
     set own [IsOwn $row $me]
@@ -456,7 +456,7 @@ proc ::taco_backup::MessageElement {row me} {
 }
 
 # A row's facets that no stanza carries, as our <row/>.
-proc ::taco_backup::RowExtension {row} {
+proc ::tacky_backup::RowExtension {row} {
     variable NS_AIM
     set attrs [dict create chat [dict get $row chat_jid] ts [dict get $row timestamp] \
         from [dict get $row from_jid]]
@@ -492,14 +492,14 @@ proc ::taco_backup::RowExtension {row} {
     return [Node row $NS_AIM $attrs "" $children]
 }
 
-proc ::taco_backup::DictGet {d k {default ""}} {
+proc ::tacky_backup::DictGet {d k {default ""}} {
     expr {[dict exists $d $k] ? [dict get $d $k] : $default}
 }
 
 # A bookmark as the client stores it (jid name autojoin nick password
 # extensions) to the XEP-0402 <conference/>; an error for a value that is not
 # such a dict.
-proc ::taco_backup::BookmarkToElement {payload} {
+proc ::tacky_backup::BookmarkToElement {payload} {
     variable NS_BOOKMARKS
     set d [FromUtf8 $payload]
     if {[catch {dict size $d}]} { error "a bookmark that is not a dict" }
@@ -520,7 +520,7 @@ proc ::taco_backup::BookmarkToElement {payload} {
 }
 
 # The inverse: a <conference/> for room `jid` to the client's value.
-proc ::taco_backup::ElementToBookmark {jid el} {
+proc ::tacky_backup::ElementToBookmark {jid el} {
     variable NS_BOOKMARKS
     set nick [Child $el $NS_BOOKMARKS nick]
     set password [Child $el $NS_BOOKMARKS password]
@@ -533,7 +533,7 @@ proc ::taco_backup::ElementToBookmark {jid el} {
 }
 
 # The node configuration form XEP-0227 wants beside each exported node.
-proc ::taco_backup::NodeConfig {node} {
+proc ::tacky_backup::NodeConfig {node} {
     variable NS_PUBSUB_OWNER
     variable NS_DATA
     variable NS_NODE_CONFIG
@@ -542,8 +542,8 @@ proc ::taco_backup::NodeConfig {node} {
     set field [list {var value {type ""}} {
         set attrs [dict create var $var]
         if {$type ne ""} { dict set attrs type $type }
-        ::taco_backup::Node field $::taco_backup::NS_DATA $attrs "" \
-            [list [::taco_backup::Node value $::taco_backup::NS_DATA {} $value]]
+        ::tacky_backup::Node field $::tacky_backup::NS_DATA $attrs "" \
+            [list [::tacky_backup::Node value $::tacky_backup::NS_DATA {} $value]]
     }]
     set x [Node x $NS_DATA [dict create type submit] "" [list \
         [apply $field FORM_TYPE $NS_NODE_CONFIG hidden] \
@@ -554,8 +554,8 @@ proc ::taco_backup::NodeConfig {node} {
 }
 
 # One account's <user> element as text, streamed leaf by leaf. `store` is
-# the account's taco_store or "" for an account that never connected.
-proc ::taco_backup::WriteUser {store settings passwords} {
+# the account's tacky_store or "" for an account that never connected.
+proc ::tacky_backup::WriteUser {store settings passwords} {
     variable NS_AIM
     variable NS_ROSTER
     variable NS_PUBSUB
@@ -708,7 +708,7 @@ proc ::taco_backup::WriteUser {store settings passwords} {
     return $out
 }
 
-proc ::taco_backup::ModuleStateKept {module key} {
+proc ::tacky_backup::ModuleStateKept {module key} {
     variable ModulesKept
     variable OmemoKeysKept
     if {$module in $ModulesKept} { return 1 }
@@ -718,7 +718,7 @@ proc ::taco_backup::ModuleStateKept {module key} {
     return 0
 }
 
-proc ::taco_backup::ClientText {children} {
+proc ::tacky_backup::ClientText {children} {
     variable NS_AIM
     set out "      [OpenTag client $NS_AIM {}]\n"
     foreach c $children { append out [El $c "        "] }
@@ -729,13 +729,13 @@ proc ::taco_backup::ClientText {children} {
 # sections: the installation's part under the accounts entry's name, then
 # one per account, in file order. `files` is the dict entry name -> live
 # path; `rawkey` opens the live files ("" for a plaintext installation).
-proc ::taco_backup::WriteDocument {files rawkey passwords generator} {
+proc ::tacky_backup::WriteDocument {files rawkey passwords generator} {
     variable NS_PIE
     variable NS_AIM
     variable AccountsEntry
     if {![dict exists $files $AccountsEntry]} { Format "no accounts.db among the entries" }
     set keyopts [expr {$rawkey ne "" ? [list -rawkey $rawkey] : {}}]
-    set accounts [taco_store %AUTO% -path [dict get $files $AccountsEntry] {*}$keyopts]
+    set accounts [tacky_store %AUTO% -path [dict get $files $AccountsEntry] {*}$keyopts]
     try {
         set settings [$accounts account_list]
         set head "<?xml version='1.0' encoding='UTF-8'?>\n<server-data xmlns='$NS_PIE'>\n"
@@ -763,7 +763,7 @@ proc ::taco_backup::WriteDocument {files rawkey passwords generator} {
             set name "[dict get $s jid].aps"
             set store ""
             if {[dict exists $files $name]} {
-                set store [taco_store %AUTO% -path [dict get $files $name] {*}$keyopts]
+                set store [tacky_store %AUTO% -path [dict get $files $name] {*}$keyopts]
             }
             try {
                 lappend sections [list $name [WriteUser $store $s $passwords]]
@@ -781,7 +781,7 @@ proc ::taco_backup::WriteDocument {files rawkey passwords generator} {
 # export
 # ---------------------------------------------------------------------------
 
-proc ::taco_backup::CreatePrivate {path} {
+proc ::tacky_backup::CreatePrivate {path} {
     if {[catch {open $path {WRONLY CREAT EXCL} 0o600} fh]} {
         IoErr create $path $fh
     }
@@ -792,7 +792,7 @@ proc ::taco_backup::CreatePrivate {path} {
 # Write the installation -- `files` a dict of entry name -> live path, the
 # names being accounts.db and <jid>.aps -- as a XEP-0227 document to `out`.
 #
-#   taco_backup export OUT PASSPHRASE FILES ?-format sealed|plain?
+#   tacky_backup export OUT PASSPHRASE FILES ?-format sealed|plain?
 #       ?-passwords 0|1? ?-generator TEXT? ?-rawkey DEK?
 #
 # -rawkey opens the live files (the DEK of an encrypted installation; none
@@ -801,7 +801,7 @@ proc ::taco_backup::CreatePrivate {path} {
 # ignored for a plain one. Returns {entries {{name N size N sha256 {}} …}
 # bytes N accounts {jid …}}, the entry sizes being each part's bytes in the
 # document; on any error `out` is removed.
-proc ::taco_backup::export {out passphrase files args} {
+proc ::tacky_backup::export {out passphrase files args} {
     variable Magic
     variable Version
     variable Chunk
@@ -819,7 +819,7 @@ proc ::taco_backup::export {out passphrase files args} {
             -passwords { set passwords $v }
             -generator { set generator $v }
             -rawkey    { set rawkey $v }
-            default    { error "taco_backup export: unknown option $k" }
+            default    { error "tacky_backup export: unknown option $k" }
         }
     }
     if {$format ni {sealed plain}} { error "format must be sealed or plain" }
@@ -885,7 +885,7 @@ proc ::taco_backup::export {out passphrase files args} {
     }
 }
 
-proc ::taco_backup::WriteChunk {fh dek stream counter flag plain} {
+proc ::tacky_backup::WriteChunk {fh dek stream counter flag plain} {
     variable AadStream
     set nonce "$stream[binary format W $counter]"
     set aad "[Utf8 $AadStream][binary format c $flag]"
@@ -895,7 +895,7 @@ proc ::taco_backup::WriteChunk {fh dek stream counter flag plain} {
 }
 
 # Line 2 of a sealed file, as one line of JSON.
-proc ::taco_backup::HeaderJson {h} {
+proc ::tacky_backup::HeaderJson {h} {
     set kdf [dict get $h kdf]
     set dek [dict get $h dek]
     return [::tacky::core::json::object \
@@ -914,14 +914,14 @@ proc ::taco_backup::HeaderJson {h} {
 # the sealed file, read
 # ---------------------------------------------------------------------------
 
-proc ::taco_backup::ReadFile {path} {
+proc ::tacky_backup::ReadFile {path} {
     if {[catch {open $path rb} fh]} { IoErr open $path $fh }
     try { return [read $fh] } finally { close $fh }
 }
 
 # Which kind of file `bytes` are, from their first 64 bytes: v1 (refused by
 # the caller), sealed, or plain.
-proc ::taco_backup::Sniff {bytes} {
+proc ::tacky_backup::Sniff {bytes} {
     variable Magic
     variable MagicV1
     set head [string range $bytes 0 63]
@@ -936,7 +936,7 @@ proc ::taco_backup::Sniff {bytes} {
 
 # One \n-terminated line from `pos`, without the terminator, capped at
 # MaxLine; returns {line nextPos}.
-proc ::taco_backup::ReadLine {bytes pos} {
+proc ::tacky_backup::ReadLine {bytes pos} {
     variable MaxLine
     set nl [string first "\n" $bytes $pos]
     if {$nl < 0} {
@@ -949,7 +949,7 @@ proc ::taco_backup::ReadLine {bytes pos} {
 
 # The magic and the header line of a sealed file: {header nextPos}, the
 # header a dict with the bytes fields decoded.
-proc ::taco_backup::ReadSealedHeader {bytes} {
+proc ::tacky_backup::ReadSealedHeader {bytes} {
     variable Magic
     variable Version
     variable NS_PIE
@@ -987,7 +987,7 @@ proc ::taco_backup::ReadSealedHeader {bytes} {
 
 # Refuse Argon2 parameters a file asks for that no build of ours ever wrote:
 # read unbounded, they are an allocation the file chooses.
-proc ::taco_backup::CheckArgon2 {kdf} {
+proc ::tacky_backup::CheckArgon2 {kdf} {
     variable Argon2Max
     variable Argon2MinMPerLane
     set m [dict get $kdf m]; set t [dict get $kdf t]; set p [dict get $kdf p]
@@ -1006,7 +1006,7 @@ proc ::taco_backup::CheckArgon2 {kdf} {
 
 # The sealed stream from `pos` to the end of `bytes`, opened chunk by chunk
 # under `dek`; the plaintext.
-proc ::taco_backup::OpenStream {bytes pos dek stream} {
+proc ::tacky_backup::OpenStream {bytes pos dek stream} {
     variable Chunk
     variable Tag
     variable StreamLen
@@ -1041,7 +1041,7 @@ proc ::taco_backup::OpenStream {bytes pos dek stream} {
 # `bytes` gunzipped if they are a gzip member, as they are otherwise; never
 # more than MaxDocument of either. The member is inflated in pieces so a
 # bomb is stopped at the bound rather than at the end.
-proc ::taco_backup::GunzipIfNeeded {bytes} {
+proc ::tacky_backup::GunzipIfNeeded {bytes} {
     variable MaxDocument
     if {[string range $bytes 0 1] ne "\x1f\x8b"} { return [WithinSize $bytes] }
     set out ""
@@ -1071,7 +1071,7 @@ proc ::taco_backup::GunzipIfNeeded {bytes} {
     return [WithinSize $out]
 }
 
-proc ::taco_backup::WithinSize {bytes} {
+proc ::tacky_backup::WithinSize {bytes} {
     variable MaxDocument
     if {[string length $bytes] > $MaxDocument} {
         Format "the document is larger than [expr {$MaxDocument >> 20}] MiB, the most this build reads"
@@ -1096,7 +1096,7 @@ proc ::taco_backup::WithinSize {bytes} {
 # the root to the element. Nesting past MaxDepth, a DTD, a prefix nobody
 # declared, a second root, text outside the root and anything else that is
 # not one well-formed element are FORMAT refusals.
-proc ::taco_backup::Walk {text modeCmd nodeCmd} {
+proc ::tacky_backup::Walk {text modeCmd nodeCmd} {
     variable MaxDepth
     set n [string length $text]
     set pos 0
@@ -1206,7 +1206,7 @@ proc ::taco_backup::Walk {text modeCmd nodeCmd} {
 
 # The namespace of `prefix` ("" for the default) from the declarations on
 # this tag and the open elements, innermost first; "?" when undeclared.
-proc ::taco_backup::WalkResolve {stack decls prefix} {
+proc ::tacky_backup::WalkResolve {stack decls prefix} {
     if {[dict exists $decls $prefix]} { return [dict get $decls $prefix] }
     for {set i [expr {[llength $stack] - 1}]} {$i >= 0} {incr i -1} {
         set d [dict get [lindex $stack $i] decls]
@@ -1219,7 +1219,7 @@ proc ::taco_backup::WalkResolve {stack decls prefix} {
 
 # Close the innermost open element at text index `gt` (its '>'), running the
 # capture or the end event it was opened for. Runs in Walk's frame.
-proc ::taco_backup::WalkClose {gt} {
+proc ::tacky_backup::WalkClose {gt} {
     upvar 1 stack stack path path held held rootDone rootDone text text nodeCmd nodeCmd
     set el [lindex $stack end]
     set stack [lrange $stack 0 end-1]
@@ -1239,7 +1239,7 @@ proc ::taco_backup::WalkClose {gt} {
 # One element's text through tacky::core::xml::parse, wrapped in the namespace
 # declarations the open elements made so every name resolves as it would in
 # the whole document; the parsed node.
-proc ::taco_backup::WalkParse {stack fragment} {
+proc ::tacky_backup::WalkParse {stack fragment} {
     set seen [dict create]
     set wrap "<w"
     for {set i [expr {[llength $stack] - 1}]} {$i >= 0} {incr i -1} {
@@ -1268,7 +1268,7 @@ proc ::taco_backup::WalkParse {stack fragment} {
 
 # The mode of every element an import reads. Shared with inspect, which
 # captures less (its own mode filters further).
-proc ::taco_backup::ImportMode {path ns local} {
+proc ::tacky_backup::ImportMode {path ns local} {
     variable NS_PIE
     variable NS_AIM
     variable NS_XINCLUDE
@@ -1331,7 +1331,7 @@ proc ::taco_backup::ImportMode {path ns local} {
 
 # What inspect and the import's first pass need: the users, their passwords
 # and <account/> facets, the installation's stamp and app-state.
-proc ::taco_backup::SurveyMode {path ns local} {
+proc ::tacky_backup::SurveyMode {path ns local} {
     variable NS_AIM
     variable NS_PIE
     set mode [ImportMode $path $ns $local]
@@ -1347,7 +1347,7 @@ proc ::taco_backup::SurveyMode {path ns local} {
 # The survey's events: st(users) is the list of {jid userNode accountNode}
 # in document order, st(created) the installation's stamp (micros) or "",
 # st(appstate) the list of app-state nodes.
-proc ::taco_backup::SurveyNode {path event {node ""}} {
+proc ::tacky_backup::SurveyNode {path event {node ""}} {
     variable st
     variable NS_PIE
     variable NS_AIM
@@ -1389,11 +1389,11 @@ proc ::taco_backup::SurveyNode {path event {node ""}} {
     }
 }
 
-proc ::taco_backup::Survey {text} {
+proc ::tacky_backup::Survey {text} {
     variable st
     array unset st
     array set st {users {} created "" appstate {} host "" user ""}
-    Walk $text ::taco_backup::SurveyMode ::taco_backup::SurveyNode
+    Walk $text ::tacky_backup::SurveyMode ::tacky_backup::SurveyNode
     return [array get st]
 }
 
@@ -1406,7 +1406,7 @@ proc ::taco_backup::Survey {text} {
 # sealed document, {version 0 … encrypted 0 format pie} for a plain one,
 # `entries` the accounts it lists and `created` the installation's stamp
 # (the file's modification time failing that).
-proc ::taco_backup::inspect {path} {
+proc ::tacky_backup::inspect {path} {
     variable Version
     set bytes [ReadFile $path]
     switch -- [Sniff $bytes] {
@@ -1430,7 +1430,7 @@ proc ::taco_backup::inspect {path} {
 }
 
 # The document's text from its bytes: UTF-8, a byte-order mark dropped.
-proc ::taco_backup::DocumentText {bytes} {
+proc ::tacky_backup::DocumentText {bytes} {
     if {[string range $bytes 0 2] eq "\xef\xbb\xbf"} { set bytes [string range $bytes 3 end] }
     FromUtf8 $bytes
 }
@@ -1458,7 +1458,7 @@ proc ::taco_backup::DocumentText {bytes} {
 # whose missing per-account file is an empty archive). Returns the export's
 # summary shape: {entries … bytes N accounts {jid …}}, sizes being the
 # staged files'.
-proc ::taco_backup::import {path passphrase accounts accountDir {slots {}}} {
+proc ::tacky_backup::import {path passphrase accounts accountDir {slots {}}} {
     variable AadDek
     if {![llength $slots]} {
         set slots [list [dict create kind passphrase secret $passphrase]]
@@ -1490,25 +1490,25 @@ proc ::taco_backup::import {path passphrase accounts accountDir {slots {}}} {
 # and an accounts database that is absent, empty, or a plaintext one with
 # no account rows -- the last being what a host that opened its store once
 # and showed a welcome screen has left behind.
-proc ::taco_backup::CheckFresh {accounts accountDir names} {
+proc ::tacky_backup::CheckFresh {accounts accountDir names} {
     variable AccountsEntry
     set keyring [KeyringPath $accounts]
     if {[::tacky::keyring::exists $keyring]} { Fail TARGET_NOT_EMPTY "$keyring exists" }
     if {[file exists $accounts] && [file size $accounts] > 0} {
-        sqlite3 ::taco_backup::probe $accounts
+        sqlite3 ::tacky_backup::probe $accounts
         try {
-            if {[catch {::taco_backup::probe eval {SELECT count(*) FROM sqlite_master}} msg]} {
+            if {[catch {::tacky_backup::probe eval {SELECT count(*) FROM sqlite_master}} msg]} {
                 if {[string match "*file is not a database*" $msg]} {
                     Fail TARGET_NOT_EMPTY "$accounts is encrypted"
                 }
                 Fail IO "cannot read $accounts: $msg"
             }
-            if {[catch {::taco_backup::probe onecolumn {SELECT count(*) FROM accounts}} count]} {
+            if {[catch {::tacky_backup::probe onecolumn {SELECT count(*) FROM accounts}} count]} {
                 set count -1
             }
             if {$count != 0} { Fail TARGET_NOT_EMPTY "$accounts has accounts" }
         } finally {
-            catch {::taco_backup::probe close}
+            catch {::tacky_backup::probe close}
         }
     }
     foreach name $names {
@@ -1518,14 +1518,14 @@ proc ::taco_backup::CheckFresh {accounts accountDir names} {
     }
 }
 
-proc ::taco_backup::KeyringPath {db} { return "$db.keys" }
+proc ::tacky_backup::KeyringPath {db} { return "$db.keys" }
 
-proc ::taco_backup::Destination {accounts accountDir name} {
+proc ::tacky_backup::Destination {accounts accountDir name} {
     variable AccountsEntry
     expr {$name eq $AccountsEntry ? $accounts : [file join $accountDir $name]}
 }
 
-proc ::taco_backup::ImportDocument {text slots accounts accountDir} {
+proc ::tacky_backup::ImportDocument {text slots accounts accountDir} {
     variable AccountsEntry
     set survey [Survey $text]
     set users [dict get $survey users]
@@ -1551,7 +1551,7 @@ proc ::taco_backup::ImportDocument {text slots accounts accountDir} {
     }
 }
 
-proc ::taco_backup::ImportInto {text survey slots accounts accountDir stage names} {
+proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage names} {
     variable AccountsEntry
     variable st
     # This device's keyring and key.
@@ -1562,7 +1562,7 @@ proc ::taco_backup::ImportInto {text survey slots accounts accountDir stage name
     # The accounts store: every user's row and settings, and the
     # installation's own state.
     set stagedAccounts [file join $stage $AccountsEntry]
-    set store [taco_store %AUTO% -path $stagedAccounts -rawkey $dek]
+    set store [tacky_store %AUTO% -path $stagedAccounts -rawkey $dek]
     try {
         set db [$store db]
         $db transaction {
@@ -1606,7 +1606,7 @@ proc ::taco_backup::ImportInto {text survey slots accounts accountDir stage name
     array unset st
     array set st [list stage $stage dek $dek store "" db "" acc "" me "" host "" jids {}]
     try {
-        Walk $text ::taco_backup::ImportMode ::taco_backup::ImportNode
+        Walk $text ::tacky_backup::ImportMode ::tacky_backup::ImportNode
     } finally {
         if {$st(store) ne ""} { catch {$st(store) destroy} }
     }
@@ -1637,7 +1637,7 @@ proc ::taco_backup::ImportInto {text survey slots accounts accountDir stage name
 
 # The import's events: a user opens its staged store, each captured element
 # lands in it, the user's end closes it.
-proc ::taco_backup::ImportNode {path event {node ""}} {
+proc ::tacky_backup::ImportNode {path event {node ""}} {
     variable st
     variable NS_PIE
     variable NS_AIM
@@ -1653,7 +1653,7 @@ proc ::taco_backup::ImportNode {path event {node ""}} {
             } elseif {$depth == 3 && $here eq [list $NS_PIE user]} {
                 set jid "[Attr $node name]@$st(host)"
                 set st(me) $jid
-                set st(store) [taco_store %AUTO% -path [file join $st(stage) "$jid.aps"] -rawkey $st(dek)]
+                set st(store) [tacky_store %AUTO% -path [file join $st(stage) "$jid.aps"] -rawkey $st(dek)]
                 set st(db) [$st(store) db]
                 set st(acc) [$st(store) account_id $jid]
                 $st(db) eval {BEGIN}
@@ -1685,7 +1685,7 @@ proc ::taco_backup::ImportNode {path event {node ""}} {
     }
 }
 
-proc ::taco_backup::ImportRosterItem {item} {
+proc ::tacky_backup::ImportRosterItem {item} {
     variable st
     variable NS_ROSTER
     set bare [Attr $item jid]
@@ -1705,7 +1705,7 @@ proc ::taco_backup::ImportRosterItem {item} {
         VALUES ($acc, $bare, NULLIF($name, ''), $subscription, NULLIF($ask, ''), $groups, $approved)}
 }
 
-proc ::taco_backup::ImportPepItem {node item} {
+proc ::tacky_backup::ImportPepItem {node item} {
     variable st
     variable NS_BOOKMARKS
     variable NS_NICK
@@ -1731,7 +1731,7 @@ proc ::taco_backup::ImportPepItem {node item} {
         VALUES ($acc, $me, $node, $itemId, @payload, $at)}
 }
 
-proc ::taco_backup::ImportClientChild {el} {
+proc ::tacky_backup::ImportClientChild {el} {
     variable st
     variable NS_AIM
     variable PepNodesSkipped
@@ -1780,7 +1780,7 @@ proc ::taco_backup::ImportClientChild {el} {
 }
 
 # A blank row of chat_message, to fill.
-proc ::taco_backup::EmptyRow {} {
+proc ::tacky_backup::EmptyRow {} {
     variable RowColumns
     set row [dict create]
     foreach c $RowColumns { dict set row $c "" }
@@ -1789,15 +1789,15 @@ proc ::taco_backup::EmptyRow {} {
     return $row
 }
 
-proc ::taco_backup::BareOf {jid} { lindex [split $jid /] 0 }
-proc ::taco_backup::ResourceOf {jid} {
+proc ::tacky_backup::BareOf {jid} { lindex [split $jid /] 0 }
+proc ::tacky_backup::ResourceOf {jid} {
     set i [string first / $jid]
     expr {$i < 0 ? "" : [string range $jid [expr {$i + 1}] end]}
 }
 
 # One archived element -- a <result/>, a <hole/> or a <call/> -- into the
 # current user's store.
-proc ::taco_backup::ImportArchived {el} {
+proc ::tacky_backup::ImportArchived {el} {
     variable st
     variable NS_MAM
     variable NS_AIM
@@ -1827,7 +1827,7 @@ proc ::taco_backup::ImportArchived {el} {
 
 # Insert a row, bumping its stamp by a microsecond past any row already at
 # it: one row per (chat, microsecond) is the table's invariant.
-proc ::taco_backup::InsertRow {row} {
+proc ::tacky_backup::InsertRow {row} {
     variable st
     variable RowColumns
     set acc $st(acc)
@@ -1854,7 +1854,7 @@ proc ::taco_backup::InsertRow {row} {
 # have stored on receiving the stanza: the conversation from the addressing,
 # the stamp from <delay/>, the ids from the stanza. "" for a result with no
 # jabber:client message in it.
-proc ::taco_backup::RowFromResult {result me} {
+proc ::tacky_backup::RowFromResult {result me} {
     variable NS_FORWARD
     variable NS_CLIENT
     variable NS_DELAY

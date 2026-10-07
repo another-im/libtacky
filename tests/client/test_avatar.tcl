@@ -1,4 +1,4 @@
-# Tests for taco_avatar: cache priming on visible, XEP-0084 over XEP-0153
+# Tests for tacky_avatar: cache priming on visible, XEP-0084 over XEP-0153
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -493,10 +493,10 @@ proc discoinfo_result {id jid features} {
     }
 }
 
-# taco_vcard also fetches on <Ready>, and taco_push now probes its own bare
+# tacky_vcard also fetches on <Ready>, and tacky_push now probes its own bare
 # JID too. avatar subscribes to <Ready> before push, so its otherwise
 # indistinguishable self-directed disco#info is the first matching IQ.
-# taco_blocking probes the server domain, hence the -to filter.
+# tacky_blocking probes the server domain, hence the -to filter.
 proc avatar_disco_info_iq {} {
     set found {}
     foreach iq [c.conn get_written] {
@@ -597,7 +597,7 @@ test avatar-metadata-over-the-cap-is-ignored {an image announced larger than the
 test avatar-data-over-the-cap-stores-nothing {a data answer past the cap is not decoded or stored, whatever the metadata claimed} \
     {*}$avatar_common \
     -body {
-        set ::taco_avatar::MaxBytes 16
+        set ::tacky_avatar::MaxBytes 16
         try {
             set big [string repeat x 64]
             set hash [::sha1::sha1 -hex $big]
@@ -616,20 +616,20 @@ test avatar-data-over-the-cap-stores-nothing {a data answer past the cap is not 
             }]
             c avatar data -hash $hash
         } finally {
-            set ::taco_avatar::MaxBytes 1048576
+            set ::tacky_avatar::MaxBytes 1048576
         }
     } -result {}
 
 test avatar-vcard-photo-over-the-cap-stores-nothing {a vCard PHOTO past the cap is not stored} \
     {*}$avatar_common \
     -body {
-        set ::taco_avatar::MaxBytes 16
+        set ::tacky_avatar::MaxBytes 16
         try {
             c avatar OnVCardResult room@muc.example.com/nick \
                 [vcard_result room@muc.example.com/nick [string repeat x 64]]
             c avatar metadata -jid room@muc.example.com/nick
         } finally {
-            set ::taco_avatar::MaxBytes 1048576
+            set ::tacky_avatar::MaxBytes 1048576
         }
     } -result {}
 

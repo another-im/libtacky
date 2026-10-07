@@ -2,7 +2,7 @@
 #
 # Two scopes, one type. With -account empty the settings belong to the
 # installation (what accounts.db's `setting` table used to hold); with -account
-# set they belong to that account. taco installs the first, taco_client the
+# set they belong to that account. taco installs the first, tacky_client the
 # second, exactly as before.
 #
 # This is the one place a key-value bucket is the honest shape: the keys are the
@@ -30,7 +30,7 @@
 # refusal is asked about once a minute at most, so a lookup per keystroke
 # does not ask per keystroke.
 
-snit::type taco_setting {
+snit::type tacky_setting {
     option -store -default ""
     option -taco -default ""
     # Storage account id, or "" for installation-wide settings.
@@ -130,7 +130,7 @@ snit::type taco_setting {
         set out {}
         foreach host [$options(-store) app_keys certificate] {
             set raw [$options(-store) app_get_bytes certificate $host]
-            if {$raw ne ""} { dict set out $host [::taco_cert::decode $raw] }
+            if {$raw ne ""} { dict set out $host [::tacky_cert::decode $raw] }
         }
         return $out
     }
@@ -144,27 +144,27 @@ snit::type taco_setting {
     # What a request of no account hands the HTTPS client (transfer.tcl).
     method TlsOverrides {} {
         if {$options(-account) ne ""} { return {} }
-        return [::taco_cert::overrides [$self CertRecords]]
+        return [::tacky_cert::overrides [$self CertRecords]]
     }
 
     tackymethod certificates {args} {
         $self RequireInstallation certificates
-        return [::taco_cert::listing [$self CertRecords]]
+        return [::tacky_cert::listing [$self CertRecords]]
     }
 
     tackymethod trust_certificate {args} {
         $self RequireInstallation trust_certificate
-        set host [::taco_cert::host {*}$args]
-        set fp [::taco_cert::fingerprint {*}$args]
-        $self PutCert $host [::taco_cert::pinned $fp]
+        set host [::tacky_cert::host {*}$args]
+        set fp [::tacky_cert::fingerprint {*}$args]
+        $self PutCert $host [::tacky_cert::pinned $fp]
         jlog inform "certificate $fp pinned for $host (the installation's requests)"
         return [dict create host $host sha256 $fp]
     }
 
     tackymethod ignore_certificate_errors {args} {
         $self RequireInstallation ignore_certificate_errors
-        set host [::taco_cert::host {*}$args]
-        set rec [::taco_cert::ignored [$self CertRecords] $host]
+        set host [::tacky_cert::host {*}$args]
+        set rec [::tacky_cert::ignored [$self CertRecords] $host]
         $self PutCert $host $rec
         jlog inform "certificate errors ignored for $host until [clock format [dict get $rec ignore_until] -gmt 1] (the installation's requests)"
         return [dict get $rec ignore_until]
@@ -172,7 +172,7 @@ snit::type taco_setting {
 
     tackymethod untrust_certificate {args} {
         $self RequireInstallation untrust_certificate
-        set host [::taco_cert::host {*}$args]
+        set host [::tacky_cert::host {*}$args]
         $options(-store) commit [list [::tacky::storage::op_app_delete certificate $host]]
         array unset CertAsked
         return ""
@@ -182,18 +182,18 @@ snit::type taco_setting {
     # setting <CertificateUntrusted> unless the same one was asked about in the
     # last minute.
     method CertificateRejected {source report} {
-        set key [::taco_cert::key $source $report]
+        set key [::tacky_cert::key $source $report]
         set now [clock seconds]
         if {[info exists CertAsked($key)] && $now - $CertAsked($key) < $CERT_ASK_AGAIN_SECONDS} return
         set CertAsked($key) $now
         $options(-taco) emit setting <CertificateUntrusted> \
-            {*}[::taco_cert::judge [$self CertRecords] $source $report]
+            {*}[::tacky_cert::judge [$self CertRecords] $source $report]
     }
 }
 
 # The taco-level (per-process, not per-account) setting a client module reads
 # through its client's taco object: $default when unset or unreadable.
-proc taco_setting_get {client key {default ""}} {
+proc tacky_setting_get {client key {default ""}} {
     if {[catch {[$client cget -taco] setting get -key $key} value]} {
         return $default
     }

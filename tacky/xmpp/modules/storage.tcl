@@ -1,6 +1,6 @@
 # Off by default: a fresh accounts.db is plain sqlite, no PRAGMA key ever
 # issued. Once a user opts in (storage encrypt), every later launch needs
-# `storage unlock` before taco_type finishes its own setup - see tacky/xmpp/client/client.tcl's
+# `storage unlock` before tacky_type finishes its own setup - see tacky/xmpp/client/client.tcl's
 # constructor and CompleteUnlock.
 #
 # The key. An encrypted store is keyed by a random 256-bit DEK, never by the
@@ -69,21 +69,21 @@
 # fresh install (plaintext, no accounts: the welcome screen) and leaves it
 # encrypted under the passphrase given. The format, the checks and what a
 # restored install does not carry (it is a new device) are backup.tcl's
-# (`taco_backup`); this module decides when they may run, closes and reopens
+# (`tacky_backup`); this module decides when they may run, closes and reopens
 # its own handle around the swap, and reports.
 #
 # encrypt/decrypt is a staged migration: every changed file (each db via
 # sqlcipher_export, each OMEMO attachment via ::tacky::omemo::media_encrypt/decrypt,
 # and the keyring) is written to $configDir/.storage-migrate first, and only
 # renamed over its live counterpart once everything staged - see Migrate and
-# taco_storage_resume in tacky/xmpp/client/client.tcl. Nothing live is touched before that, so a
+# tacky_storage_resume in tacky/xmpp/client/client.tcl. Nothing live is touched before that, so a
 # failed or interrupted migration is always safe to retry from scratch.
 #
 # encrypt/decrypt only ever run at the pre-boot gate, never mid-session:
 # request_encrypt/request_decrypt just record intent in a $configDir/
 # .storage-pending marker (direction only, never the passphrase - that's
 # entered fresh at the gate on the next launch, same principle as never
-# putting a passphrase on process argv). taco_type's constructor gate (see
+# putting a passphrase on process argv). tacky_type's constructor gate (see
 # tacky/xmpp/client/client.tcl) checks that marker before ever calling CompleteUnlock, so the
 # actual migration always runs before any account has ever connected in that
 # process - DisconnectAllAccounts below should therefore be a no-op there,
@@ -92,7 +92,7 @@
 package require tacky::keyring
 package require sqlite3
 
-snit::type taco_storage {
+snit::type tacky_storage {
     option -taco -default ""
     # Path of the installation-wide store, or "" for an ephemeral one.
     option -store-path -default "" -readonly yes
@@ -104,7 +104,7 @@ snit::type taco_storage {
     # computed on the fly by the status method from this plus the marker
     # file, not stored here.
     variable State "plaintext"
-    # The taco_store over accounts.db while it is open: plaintext or
+    # The tacky_store over accounts.db while it is open: plaintext or
     # unlocked. "" while locked and after destruction.
     variable Store ""
     # The DEK, as 32 bytes, while the store is unlocked; "" otherwise. The
@@ -117,7 +117,7 @@ snit::type taco_storage {
     variable Timer ""
     # The keyring's autolock delay, cached so `touch` costs no file read.
     variable AutolockSecs 0
-    # Whether taco_type's CompleteUnlock has run in this process. The
+    # Whether tacky_type's CompleteUnlock has run in this process. The
     # constructor gate in tacky/xmpp/client/client.tcl defers it while the store is locked or an
     # encrypt is pending, and it is this module that ends the deferral; any
     # later unlock (after `lock`) reconnects instead. Same condition as
@@ -238,7 +238,7 @@ snit::type taco_storage {
             $cmd eval $oldPragma
             if {[catch {$cmd eval {SELECT count(*) FROM sqlite_master}} msg]} {
                 if {[$cmd errorcode] == 26 || [string match "*file is not a database*" $msg]} {
-                    return -code error -errorcode {TACO STORAGE 3 WRONG_KEY} "storage key is incorrect"
+                    return -code error -errorcode {TACKY STORAGE 3 WRONG_KEY} "storage key is incorrect"
                 }
                 error "cannot read the schema of $path: $msg"
             }
@@ -325,7 +325,7 @@ snit::type taco_storage {
         $self RemoveLockedStand-in
         set path $options(-store-path)
         if {$path eq ""} {
-            set Store [taco_store ${selfns}::store]
+            set Store [tacky_store ${selfns}::store]
             return plaintext
         }
         if {[$self HasKeyring]} {
@@ -337,7 +337,7 @@ snit::type taco_storage {
         } elseif {[HasContent $path] && [$self Probe $path] eq "wrong"} {
             return locked
         }
-        set Store [taco_store ${selfns}::store -path $path]
+        set Store [tacky_store ${selfns}::store -path $path]
         return plaintext
     }
 
@@ -355,12 +355,12 @@ snit::type taco_storage {
         set path $options(-store-path)
         set keys [$self KeyringPath]
         set pending [dict get [$self KeyringInfo] pending_rekey]
-        if {[catch {taco_store ${selfns}::store -path $path -rawkey $dek} store opts]} {
+        if {[catch {tacky_store ${selfns}::store -path $path -rawkey $dek} store opts]} {
             if {![IsWrongKey $opts]} { return -options $opts $store }
             if {$pending && $kind eq "passphrase"
                     && [$self Probe $path [PassphrasePragma $secret]] eq "opens"} {
                 $self Rekey $path [PassphrasePragma $secret] $dek
-                set store [taco_store ${selfns}::store -path $path -rawkey $dek]
+                set store [tacky_store ${selfns}::store -path $path -rawkey $dek]
             } else {
                 error "the keyring's key does not open this database; the keyring is not this store's"
             }
@@ -411,7 +411,7 @@ snit::type taco_storage {
     }
 
     # While locked, the command name the modules hold (`${selfns}::store`,
-    # the one taco_type handed them as -store) answers "storage is locked"
+    # the one tacky_type handed them as -store) answers "storage is locked"
     # to every call, so a module that outlives a lock fails in the words the
     # client expects rather than with an unknown command. Replaced by the
     # real store on unlock.
@@ -429,7 +429,7 @@ snit::type taco_storage {
     }
 
     # The store every other module writes through. Empty while locked, which
-    # is why taco_type defers the rest of its setup until CompleteUnlock.
+    # is why tacky_type defers the rest of its setup until CompleteUnlock.
     method store {} {
         if {$State eq "locked"} { return "" }
         return $Store
@@ -510,7 +510,7 @@ snit::type taco_storage {
     #
     # On the wire this is `storage info`. snit reserves `info` for its own
     # introspection on every instance, so the method is `lock_info` here and
-    # taco_type routes `storage info` to it (see its component declaration).
+    # tacky_type routes `storage info` to it (see its component declaration).
     tackymethod lock_info {args} {
         set li [$self KeyringInfo]
         # `hardware`: which slots also need the 32 bytes the device holds.
@@ -589,7 +589,7 @@ snit::type taco_storage {
     }
 
     # Unlock with exactly one of -passphrase, -pin or -key. At startup this
-    # ends the constructor's deferral of the rest of taco_type's setup; after
+    # ends the constructor's deferral of the rest of tacky_type's setup; after
     # a run-time lock it reconnects the accounts `lock` disconnected.
     tackymethod unlock {args} {
         if {$State ne "locked"} {
@@ -670,12 +670,12 @@ snit::type taco_storage {
             return -options $opts $err
         }
         $self RemoveLockedStand-in
-        set Store [taco_store ${selfns}::store -path $path -rawkey $dek]
+        set Store [tacky_store ${selfns}::store -path $path -rawkey $dek]
         set Dek $dek
         return [$self FinishAdoption $passphrase $dek]
     }
 
-    # Finish, or resume, taco_type's boot. Once CompleteUnlock has run in
+    # Finish, or resume, tacky_type's boot. Once CompleteUnlock has run in
     # this process the accounts modules exist and a later unlock (after a
     # `lock`) only has to reconnect what `lock` tore down.
     method Resume {} {
@@ -910,7 +910,7 @@ snit::type taco_storage {
             set f [$self AccountStorePath $jid]
             if {[file exists $f]} { dict set files $jid.aps $f }
         }
-        set r [taco_backup export $path $passphrase $files -format $format -passwords $passwords \
+        set r [tacky_backup export $path $passphrase $files -format $format -passwords $passwords \
             -generator "libtacky/[package present tacky::xmpp::client]" -rawkey [$self rawkey]]
         $options(-taco) emit storage <Exported> -path $path -format $format \
             -bytes [dict get $r bytes] -entries [llength [dict get $r entries]] \
@@ -923,7 +923,7 @@ snit::type taco_storage {
     # being pie-sealed or pie (a plain document, which needs no passphrase
     # to restore). Any state: it reads the file, not the store.
     tackymethod inspect_backup {args} {
-        taco_backup inspect [dict get $args -path]
+        tacky_backup inspect [dict get $args -path]
     }
 
     # Restore a backup -- sealed or plain -- onto this install, which has to
@@ -968,7 +968,7 @@ snit::type taco_storage {
         $self CloseStore
         if {[catch {
             $self Unwrapping passphrase {
-                set r [taco_backup import $path $passphrase \
+                set r [tacky_backup import $path $passphrase \
                     [file join $options(-config-dir) accounts.db] \
                     $options(-data-dir) $slots]
             }
@@ -1028,7 +1028,7 @@ snit::type taco_storage {
         return
     }
 
-    # The live accounts.db connection (installed once, at taco_type
+    # The live accounts.db connection (installed once, at tacky_type
     # construction) still points at the pre-migration file - a rename over
     # its path doesn't affect an already-open handle, it just orphans the
     # old inode. Since the whole point of the gate is to reach normal boot
@@ -1121,9 +1121,9 @@ snit::type taco_storage {
     # decrypting, the key the live file is under.
     method ExportDb {liveFile stagedFile direction dek} {
         if {$direction eq "decrypt"} {
-            set src [taco_store ${selfns}::migratesrc -path $liveFile -rawkey $dek]
+            set src [tacky_store ${selfns}::migratesrc -path $liveFile -rawkey $dek]
         } else {
-            set src [taco_store ${selfns}::migratesrc -path $liveFile]
+            set src [tacky_store ${selfns}::migratesrc -path $liveFile]
         }
         try {
             if {$direction eq "encrypt"} {
@@ -1159,7 +1159,7 @@ snit::type taco_storage {
         set opts {}
         set key [$self rawkey]
         if {$key ne ""} { lappend opts -rawkey $key }
-        taco_store ${selfns}::acct[incr StoreSeq] \
+        tacky_store ${selfns}::acct[incr StoreSeq] \
             -path [$self AccountStorePath $jid] {*}$opts
     }
 
@@ -1241,7 +1241,7 @@ snit::type taco_storage {
     # Record freshly drawn attachment keys in a *staged* account store, so
     # they land on disk in the same swap as the files they open.
     method RecordKeys {stagedStore jid dek keys} {
-        set s [taco_store ${selfns}::staged[incr StoreSeq] \
+        set s [tacky_store ${selfns}::staged[incr StoreSeq] \
             -path $stagedStore -rawkey $dek]
         try {
             set acc [$s account_id $jid]
@@ -1261,7 +1261,7 @@ snit::type taco_storage {
     # each OMEMO attachment via the media cipher, and (encrypting) the new
     # keyring -- is written to $configDir/.storage-migrate first; nothing
     # live is touched until all of it is staged and the manifest is written.
-    # The swap is taco_storage_resume's, so a crash anywhere before the
+    # The swap is tacky_storage_resume's, so a crash anywhere before the
     # manifest leaves the live files intact and a crash after it is finished
     # on the next launch.
     #
@@ -1284,7 +1284,7 @@ snit::type taco_storage {
         # the old inode. The clients are gone (DisconnectAllAccounts); this
         # is accounts.db's own handle, which ReopenDb opens again after.
         $self CloseStore
-        taco_storage_resume $options(-config-dir)
+        tacky_storage_resume $options(-config-dir)
     }
 
     # Migrate's staging: every changed file into `stageDir`, then the
@@ -1347,7 +1347,7 @@ snit::type taco_storage {
         unset dek
 
         # The commit point. Everything above is retryable from scratch;
-        # everything after is finished by taco_storage_resume, here or on the
+        # everything after is finished by tacky_storage_resume, here or on the
         # next launch.
         set fh [open [file join $stageDir manifest] w]
         try { puts $fh $manifest } finally { close $fh }

@@ -1,5 +1,5 @@
 if 0 {
-    taco_polls - polls in a chat. RESERVED: not implemented.
+    tacky_polls - polls in a chat. RESERVED: not implemented.
 
     No XEP covers polls; Tacky will carry them in a namespace of its own,
     urn:libtacky:poll:0, with a plain-text body as the fallback a client
@@ -26,7 +26,7 @@ if 0 {
         polls <Updated>  -jid $chat -poll $poll
 }
 
-snit::type taco_polls {
+snit::type tacky_polls {
     option -client -readonly yes
 
     constructor args {
@@ -34,14 +34,14 @@ snit::type taco_polls {
     }
 
     tackymethod send {args} {
-        taco_not_implemented "polls send" urn:libtacky:poll:0
+        tacky_not_implemented "polls send" urn:libtacky:poll:0
     }
 
     tackymethod vote {args} {
-        taco_not_implemented "polls vote" urn:libtacky:poll:0
+        tacky_not_implemented "polls vote" urn:libtacky:poll:0
     }
 
     tackymethod close {args} {
-        taco_not_implemented "polls close" urn:libtacky:poll:0
+        tacky_not_implemented "polls close" urn:libtacky:poll:0
     }
 }

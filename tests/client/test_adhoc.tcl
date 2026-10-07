@@ -1,4 +1,4 @@
-# Tests for taco_adhoc: XEP-0050 from the client's side, shaped after a
+# Tests for tacky_adhoc: XEP-0050 from the client's side, shaped after a
 # gateway's register command.
 package require tcltest
 namespace import ::tcltest::*

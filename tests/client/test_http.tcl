@@ -216,12 +216,12 @@ test http-upload-refuses-an-empty-file {an upload of a -path of no bytes is refu
 
 test http-upload-data-over-the-bound-is-refused {-data above DATA_BOUND is refused before anything is written or dialed} \
     {*}$plainEnv -body {
-        set keep $::taco_http::DATA_BOUND
-        set ::taco_http::DATA_BOUND 4
+        set keep $::tacky_http::DATA_BOUND
+        set ::tacky_http::DATA_BOUND 4
         try {
             list [catch {http upload -id a -url http://127.0.0.1:1/x -data 12345 -command c} m] $m
         } finally {
-            set ::taco_http::DATA_BOUND $keep
+            set ::tacky_http::DATA_BOUND $keep
         }
     } -result {1 {http upload: -data is over 4 bytes; name a -path}}
 
@@ -273,8 +273,8 @@ test http-download-stops-at-the-size-cap {a body announced over -max_bytes ends 
 
 test http-download-into-the-answer-is-bounded {without a path the cap is DATA_BOUND even when -max_bytes names none} \
     {*}$plainEnv -body {
-        set keep $::taco_http::DATA_BOUND
-        set ::taco_http::DATA_BOUND 100
+        set keep $::tacky_http::DATA_BOUND
+        set ::tacky_http::DATA_BOUND 100
         try {
             set srv [srv_start]
             call download -id d5 -url http://127.0.0.1:$::_port/bin
@@ -282,7 +282,7 @@ test http-download-into-the-answer-is-bounded {without a path the cap is DATA_BO
             srv_stop $srv
             list {*}$r [scratch_left]
         } finally {
-            set ::taco_http::DATA_BOUND $keep
+            set ::tacky_http::DATA_BOUND $keep
         }
     } -result {error {too large} 0}
 
@@ -302,8 +302,8 @@ test http-cancel-ends-a-download-by-its-id {http cancel names the host's id: the
 
 test http-download-without-a-deadline-ends-when-it-stalls {with no -timeout_ms a transfer runs while bytes move, and STALL_MS without progress ends it "stalled"} \
     {*}$plainEnv -body {
-        set keep $::taco_http::STALL_MS
-        set ::taco_http::STALL_MS 300
+        set keep $::tacky_http::STALL_MS
+        set ::tacky_http::STALL_MS 300
         try {
             set srv [srv_start]
             call download -id d7 -url http://127.0.0.1:$::_port/slow -path [file join [temporaryDirectory] dl-stall.bin]
@@ -311,7 +311,7 @@ test http-download-without-a-deadline-ends-when-it-stalls {with no -timeout_ms a
             srv_stop $srv
             set r
         } finally {
-            set ::taco_http::STALL_MS $keep
+            set ::tacky_http::STALL_MS $keep
         }
     } -result {error stalled}
 
@@ -337,7 +337,7 @@ test http-refuses-plain-http-off-this-machine {https anywhere, plain http only t
             lappend out $m
         }
         foreach u {http://127.0.0.1:1/x http://localhost:1/x {http://[::1]:1/x} https://example.com/x} {
-            lappend out [taco_http_url_refusal $u]
+            lappend out [tacky_http_url_refusal $u]
         }
         catch {http request -method GET -url https://example.com/x -acc nobody@example.com -command $cb} m
         lappend out $m
@@ -352,12 +352,12 @@ test http-refuses-plain-http-off-this-machine {https anywhere, plain http only t
     } -result {{http download: plain http only to this machine: http://example.com/x} {http download: only https URLs: ftp://example.com/x} {http download: plain http only to this machine: http://127.0.0.1.example.org/x} {http download: plain http only to this machine: http://user@evil.example/x} {} {} {} {} {http request: no such account: nobody@example.com} {http upload: same is already running}}
 
 test http-origins-compare-scheme-host-and-port {an upload's redirect rule: the same scheme, host and default-filled port} -body {
-    list [taco_http_same_origin https://a.example/x https://A.example:443/y] \
-         [taco_http_same_origin https://a.example/x http://a.example/x] \
-         [taco_http_same_origin https://a.example/x https://a.example:8443/x] \
-         [taco_http_same_origin https://a.example/x https://b.example/x] \
-         [taco_http_same_origin {https://[::1]:5/x} {https://[::1]:5/y}] \
-         [taco_http_same_origin nonsense nonsense]
+    list [tacky_http_same_origin https://a.example/x https://A.example:443/y] \
+         [tacky_http_same_origin https://a.example/x http://a.example/x] \
+         [tacky_http_same_origin https://a.example/x https://a.example:8443/x] \
+         [tacky_http_same_origin https://a.example/x https://b.example/x] \
+         [tacky_http_same_origin {https://[::1]:5/x} {https://[::1]:5/y}] \
+         [tacky_http_same_origin nonsense nonsense]
 } -result {1 0 0 0 1 0}
 
 test http-request-answers-status-body-and-url {http request answers {status body url} for any completed exchange and takes -acc and -id} \
@@ -446,7 +446,7 @@ test http-verbs-as-json-frames {upload's data and download's data cross as base6
         ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-httpverbs-[pid]]
         file mkdir $::jdir
-        taco_type create ::taco -media-backend remote -transient 1 -transfer builtin \
+        tacky_type create ::taco -media-backend remote -transient 1 -transfer builtin \
             -config-dir $::jdir -data-dir $::jdir -cache-dir $::jdir
     } -cleanup {
         catch {::taco destroy}

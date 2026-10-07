@@ -10,14 +10,14 @@ if 0 {
 
     A method raises it through the ordinary error path: a tackymethod body
     calling it reaches the caller's -onerror, or the wire's error reply on
-    the frame's token (tacky/xmpp/client/client.tcl tackymethod, taco_call).
+    the frame's token (tacky/xmpp/client/client.tcl tackymethod, tacky_call).
 }
 
 # Raise the reserved-method error: "not implemented: $what ($ref; reserved
 # in the API at 0.9.9-alpha6)". $what names the call (`polls send`), $ref
 # the XEP it will follow (`XEP-0466`) or, for a feature no XEP covers, the
 # namespace Tacky will speak it under (`urn:libtacky:poll:0`).
-proc taco_not_implemented {what ref} {
-    return -code error -errorcode {TACO NOT_IMPLEMENTED} \
+proc tacky_not_implemented {what ref} {
+    return -code error -errorcode {TACKY NOT_IMPLEMENTED} \
         "not implemented: $what ($ref; reserved in the API at 0.9.9-alpha6)"
 }

@@ -8,8 +8,8 @@ package require tacky::xmpp::client
 
 set ds_ms_common {
     -setup {
-        taco_store create ds_store
-        taco_messagestore create store -store ds_store \
+        tacky_store create ds_store
+        tacky_messagestore create store -store ds_store \
             -account [ds_store account_id juliet@example.com]
     }
     -cleanup {

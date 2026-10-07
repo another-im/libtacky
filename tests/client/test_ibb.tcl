@@ -1,4 +1,4 @@
-# taco_ibb (XEP-0047 over IQ, the floor of a Jingle file transfer): two real
+# tacky_ibb (XEP-0047 over IQ, the floor of a Jingle file transfer): two real
 # clients -- juliet (c) and romeo (d) -- each on a mock conn, this file playing
 # both servers by carrying every stanza one wrote for the other. Nothing under
 # the module is mocked: the IQs go through the real iq module on both ends.
@@ -20,7 +20,7 @@ namespace eval ::ibbt {
 set ::ibbt::common [tacky_env -mock conn -capture-emit 1 \
     -taco-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony} \
     -extra-setup {
-        taco_client d -host montague.lit -port 5222 -username romeo -password pass -resource garden
+        tacky_client d -host montague.lit -port 5222 -username romeo -password pass -resource garden
         foreach {cl full} [list c $::ibbt::JFULL d $::ibbt::RFULL] {
             $cl conn configure -bound-jid $full
             $cl conn fire_ready 0

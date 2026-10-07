@@ -14,7 +14,7 @@ proc dwSetup {} {
     set ::dwCalls {}
     unset -nocomplain ::dwRan
     ::tacky::wire::install_emit dwSink
-    # taco_call's target: record the call, answer a token the way a
+    # tacky_call's target: record the call, answer a token the way a
     # tackymethod does.
     proc ::taco {args} {
         if {$args eq {storage touch}} return
@@ -138,7 +138,7 @@ test dispatch-null-or-empty-stands-for-an-optional-argument-left-out \
     } -result 2
 
 test dispatch-a-schema-method-reaches-taco-with-dashed-args-and-the-token-wired \
-    {a listed method goes on to taco_call with its keys as options and the token's -command answering} \
+    {a listed method goes on to tacky_call with its keys as options and the token's -command answering} \
     {*}$dw -body {
         ::tacky::wire::dispatch {["account","user_agent_id",{"acc":"a@b"},9]}
         set call [lindex $::dwCalls 0]

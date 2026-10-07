@@ -1,6 +1,6 @@
 # A tacky::media backend that does nothing but remember. Where mock_rtc.tcl
 # stands in for the three extensions, this stands in for a whole backend, so
-# the signaling half of taco_calls can be driven without one - and so the
+# the signaling half of tacky_calls can be driven without one - and so the
 # conformance script has a second implementation to run against.
 #
 # It is deliberately not self-driving: nothing here invents a local

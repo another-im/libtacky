@@ -68,30 +68,30 @@ test tackyd-2.1 {loading tacky::wire installs the bgerror that logs: a real back
     set ::wireBgLog {}
     set saved [jlog cget -logproc]
     jlog configure -logproc wireBgLog
-    set ::taco_bg::lastEmit {}
+    set ::tacky_bg::lastEmit {}
 } -body {
     after 0 {error "wire background failure"}
     update
     list [llength $::wireBgLog] [string match "*wire background failure*" [lindex $::wireBgLog 0]]
 } -cleanup {
     jlog configure -logproc $saved
-    set ::taco_bg::lastEmit {}
+    set ::tacky_bg::lastEmit {}
 } -result {1 1}
 
-# taco_type stands in for the real one: what boot hands it, and that the
+# tacky_type stands in for the real one: what boot hands it, and that the
 # sink already answers when the constructor emits.
 proc bootSetup {} {
     clearEnv
     set ::bootFrames {}
-    rename ::taco_type ::bootRealTacoType
-    proc ::taco_type {create name args} {
+    rename ::tacky_type ::bootRealTacoType
+    proc ::tacky_type {create name args} {
         set ::bootCreated [list $create $name $args]
         tacky emit account <Added> -acc a@b
     }
 }
 proc bootCleanup {} {
-    rename ::taco_type {}
-    rename ::bootRealTacoType ::taco_type
+    rename ::tacky_type {}
+    rename ::bootRealTacoType ::tacky_type
     clearEnv
 }
 proc bootSink {msg} { lappend ::bootFrames $msg }

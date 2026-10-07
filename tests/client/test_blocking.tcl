@@ -1,4 +1,4 @@
-# Tests for taco_blocking (XEP-0191)
+# Tests for tacky_blocking (XEP-0191)
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -10,13 +10,13 @@ set blocking_common [tacky_env -mock conn -taco-client {
 
 # <Ready> also drives message.tcl's catchup, which needs a bound JID to
 # build its own emit -- plain fire_ready with no bound-jid dies there before
-# taco_blocking's own handler even runs.
+# tacky_blocking's own handler even runs.
 set blocking_ready_common [tacky_env -mock conn -taco-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 } -bound-jid user@test.example.com/res]
 
-# taco_avatar also fires on <Ready> (disco#info to our own bare JID, not the
+# tacky_avatar also fires on <Ready> (disco#info to our own bare JID, not the
 # server domain); filter on -to so the two modules' queries can't be confused
 # regardless of module load order.
 proc last_blocking_disco_iq {} {
@@ -373,16 +373,16 @@ test blocking-push-empty-block-is-bad-request \
 # -- urn:xmpp:blocking:errors (3.5) -----------------------------------------------
 
 test blocking-error-is-recognised {BlockedError is 1 for an error carrying <blocked xmlns='urn:xmpp:blocking:errors'/>, 0 for any other} -body {
-    list [::taco_blocking::BlockedError [j message -type error {
+    list [::tacky_blocking::BlockedError [j message -type error {
             j error -type cancel {
                 j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
                 j blocked -ns urn:xmpp:blocking:errors
             }
         }]] \
-        [::taco_blocking::BlockedError [j message -type error {
+        [::tacky_blocking::BlockedError [j message -type error {
             j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]] \
-        [::taco_blocking::BlockedError [j message -type chat { j blocked -ns urn:xmpp:blocking:errors }]]
+        [::tacky_blocking::BlockedError [j message -type chat { j blocked -ns urn:xmpp:blocking:errors }]]
 } -result {1 0 0}
 
 set blocking_account [tacky_env -mock conn -account user@example.com]

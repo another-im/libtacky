@@ -93,7 +93,7 @@ set childScript [file join $here .run-one-[pid]-[clock microseconds].tcl]
 set f [open $childScript w]
 puts $f {
     set ::argv {}; set ::argc 0
-    lappend auto_path {*}[split $::env(TACO_AUTOPATH) "\n"]
+    lappend auto_path {*}[split $::env(TACKY_AUTOPATH) "\n"]
     # tcltest is not simply `package require`-able here. Debian's Tcl 9.1
     # ships /usr/lib/tcl9.1/tcl9/tcltest-2.5.11.tm, whose filename and internal
     # `package provide` disagree (2.5.11 vs 2.6.0) *and* which fails during its
@@ -119,50 +119,50 @@ puts $f {
         }
         if {!$loaded} { error "no working tcltest found" }
     }
-    cd $::env(TACO_DIR)
+    cd $::env(TACKY_SUITE_DIR)
     # tcltest fixed its temporary directory at load time, to whatever the
     # runner's cwd was; the suites' makeFile/viewFile paths must agree with
     # the cwd they now run in.
-    ::tcltest::configure -tmpdir $::env(TACO_TMPDIR)
-    ::tcltest::configure -verbose [concat [expr {$::env(TACO_VERBOSE) ? "error" : ""}] \
-        [expr {$::env(TACO_SKIPS) ? "skip" : ""}]]
+    ::tcltest::configure -tmpdir $::env(TACKY_TMPDIR)
+    ::tcltest::configure -verbose [concat [expr {$::env(TACKY_VERBOSE) ? "error" : ""}] \
+        [expr {$::env(TACKY_SKIPS) ? "skip" : ""}]]
     # The integration suites are constrained on `withServer` and on the
     # server's name, so a test a server is known not to pass is skipped rather
     # than failed (test_all.tcl in legacy-tacky drew the same lines).
-    if {$::env(TACO_SERVER) ne ""} {
+    if {$::env(TACKY_SERVER) ne ""} {
         ::tcltest::testConstraint withServer 1
         foreach {name server} {notProsody prosody notEjabberd ejabberd notMongoose mongoose} {
-            ::tcltest::testConstraint $name [expr {$::env(TACO_SERVER) ne $server}]
+            ::tcltest::testConstraint $name [expr {$::env(TACKY_SERVER) ne $server}]
         }
     }
-    # Procedure coverage (tests/cov.tcl), when TACO_COVER names a directory.
-    if {$::env(TACO_COVER_SCRIPT) ne ""} { source $::env(TACO_COVER_SCRIPT) }
-    if {[catch {source $::env(TACO_SUITE)} e]} {
-        puts "@@LOAD $::env(TACO_SUITE) [string map [list \n { }] [string range $e 0 120]]"
+    # Procedure coverage (tests/cov.tcl), when TACKY_COVER names a directory.
+    if {$::env(TACKY_COVER_SCRIPT) ne ""} { source $::env(TACKY_COVER_SCRIPT) }
+    if {[catch {source $::env(TACKY_SUITE)} e]} {
+        puts "@@LOAD $::env(TACKY_SUITE) [string map [list \n { }] [string range $e 0 120]]"
         exit 2
     }
     puts "@@DONE $::tcltest::numTests(Total) $::tcltest::numTests(Passed) $::tcltest::numTests(Failed) $::tcltest::numTests(Skipped)"
-    if {$::env(TACO_COVER_SCRIPT) ne ""} { ::taco_cov::dump }
+    if {$::env(TACKY_COVER_SCRIPT) ne ""} { ::tacky_cov::dump }
 }
 close $f
 
-set env(TACO_DIR) $suiteDir
-set env(TACO_VERBOSE) $verbose
-set env(TACO_SKIPS) $skips
-set env(TACO_SERVER) $server
-# TACO_COVER=DIR in the environment: every suite's child records which of
+set env(TACKY_SUITE_DIR) $suiteDir
+set env(TACKY_VERBOSE) $verbose
+set env(TACKY_SKIPS) $skips
+set env(TACKY_SERVER) $server
+# TACKY_COVER=DIR in the environment: every suite's child records which of
 # tacky/'s procedures it called into DIR/<suite>.tsv (tests/cov.tcl; deps.mk
 # `coverage-tcl` reads them).
-set env(TACO_COVER_SCRIPT) [expr {[info exists env(TACO_COVER)] && $env(TACO_COVER) ne ""
+set env(TACKY_COVER_SCRIPT) [expr {[info exists env(TACKY_COVER)] && $env(TACKY_COVER) ne ""
     ? [file join $here cov.tcl] : ""}]
-if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TACO_COVER)] }
+if {$env(TACKY_COVER_SCRIPT) ne ""} { set env(TACKY_COVER) [file normalize $env(TACKY_COVER)] }
 # _build/ext/* holds the Tcl 9 extensions built by deps.mk (sqlite3,
 # omemo, ...; taco cannot load without those two, and media in a
 # build with a native media backend), one directory per extension.
 # tests/client stays on the path in integration mode: the helpers and wait
 # primitives the integration suites share live there.
 #
-# TACO_EXT_DIR names another tree of the same shape to take them from first
+# TACKY_EXT_DIR names another tree of the same shape to take them from first
 # (coverage.mk's coverage-all: the instrumented build), and an extension it has
 # not got still comes from _build/ext/ -- one directory per package, so the
 # list simply leaves out the _build/ext/ copy of anything the other tree has
@@ -172,8 +172,8 @@ proc extPackageDirs {tree} {
 }
 set extDirs {}
 set extNames {}
-if {[info exists env(TACO_EXT_DIR)] && $env(TACO_EXT_DIR) ne ""} {
-    set covTree [file normalize $env(TACO_EXT_DIR)]
+if {[info exists env(TACKY_EXT_DIR)] && $env(TACKY_EXT_DIR) ne ""} {
+    set covTree [file normalize $env(TACKY_EXT_DIR)]
     foreach d [extPackageDirs $covTree] {
         lappend extDirs $d
         lappend extNames [string range $d [string length $covTree]+1 end]
@@ -183,7 +183,7 @@ set buildTree [file join $root _build ext]
 foreach d [extPackageDirs $buildTree] {
     if {[string range $d [string length $buildTree]+1 end] ni $extNames} { lappend extDirs $d }
 }
-set env(TACO_AUTOPATH) [join [list [file join $root tacky] \
+set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
                                   {*}$extDirs \
                                   [file join $here client] \
                                   [file join $here driver] \
@@ -207,10 +207,10 @@ set queue $suites
 proc spawn {suite} {
     global env tclsh childScript tmpRoot
     set name [file tail $suite]
-    set env(TACO_SUITE) $name
-    set env(TACO_TMPDIR) [file join $tmpRoot [file rootname $name]]
-    file delete -force $env(TACO_TMPDIR)
-    file mkdir $env(TACO_TMPDIR)
+    set env(TACKY_SUITE) $name
+    set env(TACKY_TMPDIR) [file join $tmpRoot [file rootname $name]]
+    file delete -force $env(TACKY_TMPDIR)
+    file mkdir $env(TACKY_TMPDIR)
     set ch [open [list | $tclsh $childScript 2>@1] r]
     fconfigure $ch -blocking 0
     return $ch

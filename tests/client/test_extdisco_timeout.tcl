@@ -1,4 +1,4 @@
-# Tests for taco_extdisco (XEP-0215): credentials, expiry and the cache
+# Tests for tacky_extdisco (XEP-0215): credentials, expiry and the cache
 # below; first, a server that never answers resolves
 # the fetch with no ICE servers once the module's own timer runs out, and a
 # late answer is then dropped.
@@ -11,11 +11,11 @@ set extdisco_common [tacky_env -mock conn -taco-client {
     -username user -password pass -resource res
 } -extra-setup {
     c configure -jid user@test.example.com/res
-    set ::ed_savedTimeout $::taco_extdisco::TIMEOUT_MS
-    set ::taco_extdisco::TIMEOUT_MS 30
+    set ::ed_savedTimeout $::tacky_extdisco::TIMEOUT_MS
+    set ::tacky_extdisco::TIMEOUT_MS 30
     set ::ed_got {}
 } -extra-cleanup {
-    set ::taco_extdisco::TIMEOUT_MS $::ed_savedTimeout
+    set ::tacky_extdisco::TIMEOUT_MS $::ed_savedTimeout
     unset -nocomplain ::ed_savedTimeout ::ed_got
 }]
 

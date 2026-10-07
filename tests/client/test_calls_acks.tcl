@@ -1,4 +1,4 @@
-# taco_calls on the answers to its own descriptions: the peer refusing the
+# tacky_calls on the answers to its own descriptions: the peer refusing the
 # session-initiate or the session-accept it sent, and the gathering-state
 # events that carry nothing for the wire. Runs against tacky::mockrtc, as
 # test_calls_media.tcl does.

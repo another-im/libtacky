@@ -7,7 +7,7 @@
 # events, emit, timers gone on destroy, log, and a module loaded on it and
 # reached through it); the rule itself (::tacky::xmpp::fail, error_node,
 # stanza_error); and the client's side of the same interface (iq.tcl's
-# failure rule, taco_client's kind, after/cancel and log).
+# failure rule, tacky_client's kind, after/cancel and log).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -124,8 +124,8 @@ proc answer {{timeout 2000}} {
     return $a
 }
 
-# A module as the parts load them: a snit type taco_NAME taking -client.
-snit::type taco_etest {
+# A module as the parts load them: a snit type tacky_NAME taking -client.
+snit::type tacky_etest {
     option -client
     option -x ""
     constructor args {
@@ -394,7 +394,7 @@ test entity-timers-go-with-destroy {destroy cancels the entity's timers: none is
 
 # -- modules -----------------------------------------------------------------------------------------
 
-test entity-load-a-module {LoadModule makes taco_NAME once with -client the entity and the options; the entity reaches it as a method, `info` its describe; a second load returns it as it is} {*}$common -body {
+test entity-load-a-module {LoadModule makes tacky_NAME once with -client the entity and the options; the entity reaches it as a method, `info` its describe; a second load returns it as it is} {*}$common -body {
     mk
     set ::etest {}
     set m [::tacky::xmpp::component::LoadModule $::H etest -x 7]
@@ -498,14 +498,14 @@ test entity-client-iq-plain-handler-unchanged {a handler that returns normally s
     llength $::iqSent
 } -result {0}
 
-# -- the client's side: taco_client as an entity ------------------------------------------------
+# -- the client's side: tacky_client as an entity ------------------------------------------------
 
 set ccommon [tacky_env -capture-emit 1 -mock conn -taco-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
 
-test entity-client-kind-and-jid {taco_client is the client kind of entity, its -jid the account's} {*}$ccommon -body {
+test entity-client-kind-and-jid {tacky_client is the client kind of entity, its -jid the account's} {*}$ccommon -body {
     list [c kind] [c cget -jid]
 } -result {client user@test.example.com}
 
@@ -521,7 +521,7 @@ test entity-client-after-cancel-and-destroy {the client's after runs its script 
     set before [llength [lmap a [after info] { if {[string match *FireTimer* [lindex [after info $a] 0]]} { set a } else continue }]]
     c destroy
     set after_ [llength [lmap a [after info] { if {[string match *FireTimer* [lindex [after info $a] 0]]} { set a } else continue }]]
-    taco_client c -host test.example.com -port 5222 -username user -password pass -resource res
+    tacky_client c -host test.example.com -port 5222 -username user -password pass -resource res
     list $::fired $before $after_
 } -result {a 1 0}
 

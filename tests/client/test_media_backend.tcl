@@ -1,8 +1,8 @@
-# Backend selection: taco_type's -media-backend names the backend this build
+# Backend selection: tacky_type's -media-backend names the backend this build
 # was made for -- webrtc, datachannel, host, remote, or auto for whichever of
 # webrtc and datachannel the build carries. No default, no stored preference,
 # and no fallback (the user, 2026-10-05: one native backend per build, never
-# both): a backend that will not open is a taco_type that does not
+# both): a backend that will not open is a tacky_type that does not
 # construct. datachannel's implementation in the binding (tacky::media::rtc) is
 # made present here by tests/client/mock_rtc.tcl and absent by the adapter's
 # own flag (`Have`, which Compiled reads), so every case runs on a webrtc
@@ -73,41 +73,41 @@ test media-backend-selection-is-before-clients \
         expr {[::tacky::media backend] ne ""}
     } -result 1
 
-# tacky_env always builds the default taco_type, so these construct their own.
+# tacky_env always builds the default tacky_type, so these construct their own.
 test media-backend-explicit-datachannel {naming datachannel selects it} -setup {
     mb_datachannel 1
 } -body {
-    taco_type create ::taco_mb -transient 1 -media-backend datachannel
-    set got [::taco_mb media backend]
-    ::taco_mb destroy
+    tacky_type create ::tacky_mb -transient 1 -media-backend datachannel
+    set got [::tacky_mb media backend]
+    ::tacky_mb destroy
     set got
 } -cleanup mb_restore -result datachannel
 
-test media-backend-is-required {a taco_type with no backend named does not construct} -body {
-    catch {taco_type create ::taco_mb -transient 1} err
-    catch {::taco_mb destroy}
+test media-backend-is-required {a tacky_type with no backend named does not construct} -body {
+    catch {tacky_type create ::tacky_mb -transient 1} err
+    catch {::tacky_mb destroy}
     set err
 } -match glob -result {*-media-backend is required: webrtc, datachannel, host, remote, auto}
 
 test media-backend-native-alone-is-not-a-choice \
     {-media native says nothing about the backend, so it is still required} -body {
-    catch {taco_type create ::taco_mb -transient 1 -media native} err
-    catch {::taco_mb destroy}
+    catch {tacky_type create ::tacky_mb -transient 1 -media native} err
+    catch {::tacky_mb destroy}
     set err
 } -match glob -result {*-media-backend is required: webrtc, datachannel, host, remote, auto}
 
 test media-backend-remote-spelling {-media remote is -media-backend remote} -body {
-    taco_type create ::taco_mb -transient 1 -media remote
-    set got [::taco_mb media backend]
-    ::taco_mb destroy
+    tacky_type create ::tacky_mb -transient 1 -media remote
+    set got [::tacky_mb media backend]
+    ::tacky_mb destroy
     ::tacky::media close
     tacky_media_reopen
     set got
 } -result remote
 
 test media-backend-unknown-is-an-error {an unknown backend is refused with the list} -body {
-    catch {taco_type create ::taco_mb -transient 1 -media-backend nosuchbackend} err
-    catch {::taco_mb destroy}
+    catch {tacky_type create ::tacky_mb -transient 1 -media-backend nosuchbackend} err
+    catch {::tacky_mb destroy}
     set err
 } -match glob -result {*media backend nosuchbackend would not open: not a media backend (one of webrtc, datachannel, host, remote, auto)}
 
@@ -115,9 +115,9 @@ test media-backend-missing-webrtc-is-an-error-not-a-fallback \
     {webrtc with no library does not construct, though datachannel is there} -setup {
     mb_datachannel 1
 } -body {
-    set rc [catch {taco_type create ::taco_mb -transient 1 \
+    set rc [catch {tacky_type create ::tacky_mb -transient 1 \
         -media-backend webrtc -webrtc-lib /nonexistent/libtackymedia_webrtc.so} err]
-    catch {::taco_mb destroy}
+    catch {::tacky_mb destroy}
     set st [::tacky::media status]
     list $rc [string match {*media backend webrtc would not open: no library at /nonexistent/libtackymedia_webrtc.so} $err] \
         [dict get $st requested] [dict get $st fallback] [dict get $st backend]
@@ -127,8 +127,8 @@ test media-backend-missing-datachannel-is-an-error-not-a-fallback \
     {datachannel with its binding absent does not construct and opens no webrtc} -setup {
     mb_datachannel 0
 } -body {
-    set rc [catch {taco_type create ::taco_mb -transient 1 -media-backend datachannel} err]
-    catch {::taco_mb destroy}
+    set rc [catch {tacky_type create ::tacky_mb -transient 1 -media-backend datachannel} err]
+    catch {::tacky_mb destroy}
     list $rc [string match {*media backend datachannel would not open: its native binding is not in this build} $err] \
         [dict get [::tacky::media status] fallback]
 } -cleanup mb_restore -result {1 1 0}
@@ -136,9 +136,9 @@ test media-backend-missing-datachannel-is-an-error-not-a-fallback \
 test media-backend-bare-webrtc-name-is-the-linkers \
     {a -webrtc-lib with no directory is not probed for but loaded, the dynamic linker searching for it; one it cannot find is the linker's error, and the backend does not open} \
     -constraints nativeMedia -body {
-    set rc [catch {taco_type create ::taco_mb -transient 1 \
+    set rc [catch {tacky_type create ::tacky_mb -transient 1 \
         -media-backend webrtc -webrtc-lib libtackymedia_webrtc_nowhere.so} err]
-    catch {::taco_mb destroy}
+    catch {::tacky_mb destroy}
     list $rc $err
 } -match glob -result {1 {*media backend webrtc would not open: libtackymedia_webrtc_nowhere.so: cannot open shared object file*}}
 
@@ -146,28 +146,28 @@ test media-backend-primary-is-no-fallback \
     {the backend named opens as itself, not as a fallback} -setup {
     mb_datachannel 1
 } -body {
-    taco_type create ::taco_mb -transient 1 -media-backend datachannel
-    set st [::taco_mb media status]
+    tacky_type create ::tacky_mb -transient 1 -media-backend datachannel
+    set st [::tacky_mb media status]
     set got [list [dict get $st backend] [dict get $st requested] [dict get $st fallback]]
-    ::taco_mb destroy
+    ::tacky_mb destroy
     set got
 } -cleanup mb_restore -result {datachannel datachannel 0}
 
 test media-backend-old-names-are-datachannel \
     {the first name, another-rtc and rtc, the old names, open datachannel with one warning per process} -setup {
     mb_datachannel 1
-    set ::taco_media::OldNameWarned 0
+    set ::tacky_media::OldNameWarned 0
 } -body {
     set lines [mb_logging {
-        taco_type create ::taco_mb -transient 1 -media-backend another-rtc
-        set a [list [::taco_mb media backend] [dict get [::taco_mb media status] requested]]
-        ::taco_mb destroy
-        taco_type create ::taco_mb -transient 1 -media-backend rtc
-        set b [::taco_mb media backend]
-        ::taco_mb destroy
-        taco_type create ::taco_mb -transient 1 -media-backend fartc
-        set c [list [::taco_mb media backend] [dict get [::taco_mb media status] requested]]
-        ::taco_mb destroy
+        tacky_type create ::tacky_mb -transient 1 -media-backend another-rtc
+        set a [list [::tacky_mb media backend] [dict get [::tacky_mb media status] requested]]
+        ::tacky_mb destroy
+        tacky_type create ::tacky_mb -transient 1 -media-backend rtc
+        set b [::tacky_mb media backend]
+        ::tacky_mb destroy
+        tacky_type create ::tacky_mb -transient 1 -media-backend fartc
+        set c [list [::tacky_mb media backend] [dict get [::tacky_mb media status] requested]]
+        ::tacky_mb destroy
     }]
     set warned [llength [lsearch -all -glob $lines {*-media-backend * is the old name of datachannel*}]]
     list $a $b $c $warned
@@ -177,9 +177,9 @@ test media-backend-auto-takes-the-named-webrtc-library \
     {auto with -webrtc-lib is webrtc, and that library missing is the error} -setup {
     mb_datachannel 1
 } -body {
-    catch {taco_type create ::taco_mb -transient 1 \
+    catch {tacky_type create ::tacky_mb -transient 1 \
         -media-backend auto -webrtc-lib /nonexistent/libtackymedia_webrtc.so} err
-    catch {::taco_mb destroy}
+    catch {::tacky_mb destroy}
     list [string match {*media backend webrtc would not open: no library at /nonexistent/libtackymedia_webrtc.so} $err] \
         [dict get [::tacky::media status] requested]
 } -cleanup mb_restore -result {1 auto}
@@ -189,10 +189,10 @@ test media-backend-auto-without-webrtc-is-datachannel \
     -constraints noWebrtcBesideExe -setup {
     mb_datachannel 1
 } -body {
-    taco_type create ::taco_mb -transient 1 -media-backend auto
-    set st [::taco_mb media status]
+    tacky_type create ::tacky_mb -transient 1 -media-backend auto
+    set st [::tacky_mb media status]
     set got [list [dict get $st backend] [dict get $st requested] [dict get $st fallback]]
-    ::taco_mb destroy
+    ::tacky_mb destroy
     set got
 } -cleanup mb_restore -result {datachannel auto 0}
 
@@ -201,8 +201,8 @@ test media-backend-auto-with-neither-names-both \
     -constraints noWebrtcBesideExe -setup {
     mb_datachannel 0
 } -body {
-    catch {taco_type create ::taco_mb -transient 1 -media-backend auto} err
-    catch {::taco_mb destroy}
+    catch {tacky_type create ::tacky_mb -transient 1 -media-backend auto} err
+    catch {::tacky_mb destroy}
     set err
 } -cleanup mb_restore -match glob -result "*media backend auto would not open: neither webrtc (no library at $::mb_webrtc_beside) nor datachannel (its native binding is not in this build) is in this build"
 
@@ -247,8 +247,8 @@ test media-backend-mock-over-absent-binding-leaves-it-absent \
 
 test media-backend-failure-emits-nothing {a failed open is an error, not an event} \
     {*}[tacky_env -capture-emit 1] -body {
-        catch {taco_type create ::taco_mb -transient 1 -media-backend nosuchbackend}
-        catch {::taco_mb destroy}
+        catch {tacky_type create ::tacky_mb -transient 1 -media-backend nosuchbackend}
+        catch {::tacky_mb destroy}
         set out {}
         foreach e $::_emitted {
             if {[lindex $e 0] eq "media"} { lappend out $e }
@@ -271,11 +271,11 @@ proc media_pref_env {} {
 test media-backend-old-setting-is-ignored \
     {a media_backend setting left by an older build does not pick the backend} \
     {*}[media_pref_env] -body {
-        taco_type create ::taco_mb -transient 1 -config-dir $::media_pref_dir -media-backend datachannel
-        ::taco_mb setting set -key media_backend -value host
-        ::taco_mb destroy
-        taco_type create ::taco_mb -transient 1 -config-dir $::media_pref_dir -media-backend datachannel
-        set got [::taco_mb media backend]
-        ::taco_mb destroy
+        tacky_type create ::tacky_mb -transient 1 -config-dir $::media_pref_dir -media-backend datachannel
+        ::tacky_mb setting set -key media_backend -value host
+        ::tacky_mb destroy
+        tacky_type create ::tacky_mb -transient 1 -config-dir $::media_pref_dir -media-backend datachannel
+        set got [::tacky_mb media backend]
+        ::tacky_mb destroy
         set got
     } -result datachannel

@@ -1194,12 +1194,12 @@ test-tclemnotify-native:
 ##   Tacky's own client (TRANSFER.md §8), tacky/https over tackytls.
 # On a webrtc build the suites that need a native backend for real run over
 # WEBRTC_SO through the binding (tests/client/helpers.tcl: TACKY_WEBRTC_LIB).
-TACO_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
+TACKY_MEDIA_ENV := $(if $(MEDIA_WEBRTC),TACKY_WEBRTC_LIB=$(abspath $(WEBRTC_SO)))
 # The sign-in's suites run their TLS cases over the stream core's relay
 # (tests/client/session_auth_rig.tcl): built first, named in STREAM_RELAY, and
 # with REQUIRE=1 a suite that cannot find it fails rather than skipping them.
 test-tacky: another-tacky stream-relay
-	cd $(TACKY_DIR) && $(TACO_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
+	cd $(TACKY_DIR) && $(TACKY_MEDIA_ENV) STREAM_RELAY=$(abspath $(STREAM_RELAY)) REQUIRE=$(REQUIRE) \
 		$(TCLSH9) tests/run.tcl -j $(JOBS)
 	cd $(TACKY_DIR) && $(TCLSH9) tests/run.tcl -j $(JOBS) -integration -load-only
 
@@ -1219,7 +1219,7 @@ test-tacky: another-tacky stream-relay
 ## coverage-c: keyring, core, crypto,
 ##   and omemo rebuilt -O0 --coverage into COV_DIR/ext, their own
 ##   suites run against that tree, then gcov per object
-## coverage-tcl: tests/run.tcl with TACO_COVER set: each suite records which
+## coverage-tcl: tests/run.tcl with TACKY_COVER set: each suite records which
 ##   procedures of tacky/ it called (tests/cov.tcl), and a procedure counts once
 ##   any suite called it. Procedure-level, not line-level: Nagelfar's
 ##   instrumenter is not in the image
@@ -1294,7 +1294,7 @@ coverage-tclemnotify:
 
 coverage-tcl: another-tacky
 	rm -rf $(COV_DIR)/tcl && mkdir -p $(COV_DIR)/tcl
-	cd $(TACKY_DIR) && TACO_COVER=$(COV_DIR)/tcl $(TACO_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
+	cd $(TACKY_DIR) && TACKY_COVER=$(COV_DIR)/tcl $(TACKY_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
 
 ## test-tacky-prosody / test-tacky-ejabberd: Tacky's integration suites against
 ##   a real server (tests/integration, backported from legacy-tacky

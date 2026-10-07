@@ -210,7 +210,7 @@ set common {
     -setup {
         rename bareconn _real_bareconn
         rename mock_bareconn bareconn
-        tacky_type create ::tacky -media-backend remote
+        tacky_driver create ::tacky -media-backend remote
         set ::_events {}
         tacky listen register <Form>       {apply {{ev} {lappend ::_events [list <Form> {*}$ev]}}}
         tacky listen register <MediaReady> {apply {{ev} {lappend ::_events [list <MediaReady> {*}$ev]}}}
@@ -240,7 +240,7 @@ test reg-connect-uses-the-taco-connection-options {a registration dials with the
         rename bareconn _real_bareconn
         rename mock_bareconn bareconn
         set ::reg_ca [makeFile "" reg-ca.pem]
-        tacky_type create ::tacky -media-backend remote \
+        tacky_driver create ::tacky -media-backend remote \
             -tls-ca $::reg_ca -connect-host 127.0.0.1 -allow-plain 1
     } \
     -cleanup {
@@ -619,8 +619,8 @@ test reg-pow-headroom-over-our-servers {a 20-digit label, well past the 6 our pu
 test reg-pow-deadline-fails-the-registration {a solve that outlasts the deadline is abandoned with <Error>; nothing is sent} \
     {*}$common \
     -body {
-        set saved $::taco_register_session::PowDeadlineMs
-        set ::taco_register_session::PowDeadlineMs 30
+        set saved $::tacky_register_session::PowDeadlineMs
+        set ::tacky_register_session::PowDeadlineMs 30
         try {
             tacky register connect -host example.com
             $::_mock_conn inject [make_reg_features]
@@ -634,7 +634,7 @@ test reg-pow-deadline-fails-the-registration {a solve that outlasts the deadline
             list [llength [$::_mock_conn get_written]] \
                 [string match {*proof of work was not solved within*registration abandoned*} [lindex $::_events end]]
         } finally {
-            set ::taco_register_session::PowDeadlineMs $saved
+            set ::tacky_register_session::PowDeadlineMs $saved
         }
     } -result {0 1}
 

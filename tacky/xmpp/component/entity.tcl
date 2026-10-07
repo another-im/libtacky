@@ -3,7 +3,7 @@
 # handle, so that the module file a client loads serves a component too.
 #
 # The entity interface (what a shared module may call on $client; the client's
-# taco_client, tacky/xmpp/modules/client.tcl, has the same):
+# tacky_client, tacky/xmpp/modules/client.tcl, has the same):
 #
 #   $E kind                       component (the client says client)
 #   $E cget -jid                  the component's domain
@@ -50,11 +50,11 @@
 #   $E MODULE ...                 a module loaded on this entity, as `$client
 #                                 caps add ..` on a client; `$E MODULE info`
 #                                 is the module's describe, snit keeping
-#                                 `info` for itself (taco_client does the same)
+#                                 `info` for itself (tacky_client does the same)
 #
 # For the parts of component/ (component.tcl's `Calls across files`):
 #
-#   $E load NAME ?-option value ..?   the module taco_NAME, made once with
+#   $E load NAME ?-option value ..?   the module tacky_NAME, made once with
 #                                 -client $E and the options (the file
 #                                 tacky/xmpp/modules/NAME.tcl sourced first
 #                                 when the type is not defined yet); returns
@@ -81,7 +81,7 @@ namespace eval ::tacky::xmpp::component::entity {
     variable Tn 0
 }
 
-if {[info commands ::taco_client_bus] eq ""} {
+if {[info commands ::tacky_client_bus] eq ""} {
     uplevel #0 [list source [file join $::tacky::xmpp::component::entity::ModulesDir bus.tcl]]
 }
 
@@ -149,7 +149,7 @@ snit::type ::tacky::xmpp::component::entity::Entity {
 
     constructor args {
         $self configurelist $args
-        install bus using taco_client_bus $self.bus
+        install bus using tacky_client_bus $self.bus
     }
 
     destructor {
@@ -295,14 +295,14 @@ snit::type ::tacky::xmpp::component::entity::Entity {
             return -code error -errorcode {TACKY COMPONENT ARG} "no such module name: \"$name\""
         }
         if {$name in $Modules} { return $self.$name }
-        if {[info commands ::taco_$name] eq ""} {
+        if {[info commands ::tacky_$name] eq ""} {
             set path [file join $::tacky::xmpp::component::entity::ModulesDir $name.tcl]
             if {![file exists $path]} {
                 return -code error -errorcode {TACKY COMPONENT ARG} "no module $name: $path"
             }
             uplevel #0 [list source $path]
         }
-        ::taco_$name $self.$name -client $self {*}$args
+        ::tacky_$name $self.$name -client $self {*}$args
         lappend Modules $name
         return $self.$name
     }

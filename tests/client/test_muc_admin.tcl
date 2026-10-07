@@ -1,4 +1,4 @@
-# Unit tests for taco_muc: the muc#admin lists, the owner's cancel, room
+# Unit tests for tacky_muc: the muc#admin lists, the owner's cancel, room
 # registration, the reserved nick, declines and in-room status.
 package require tcltest
 namespace import ::tcltest::*

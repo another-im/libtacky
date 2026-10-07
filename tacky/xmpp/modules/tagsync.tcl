@@ -1,4 +1,4 @@
-# taco_tagsync - the PEP sync behind the tags module (tags.tcl), one per
+# tacky_tagsync - the PEP sync behind the tags module (tags.tcl), one per
 # account: the installation's custom tags, synced to the user's other
 # devices through this account's private node
 #
@@ -38,7 +38,7 @@
 #
 # No verbs: `tags` is the face hosts call.
 
-snit::type taco_tagsync {
+snit::type tacky_tagsync {
     option -client -readonly yes
 
     typevariable NS urn:libtacky:tags:0
@@ -139,7 +139,7 @@ snit::type taco_tagsync {
         # the item's id; else the sealed <draft/> of urn:libtacky:drafts:1
         # v0.9.9-alpha4 published, whose context is the node's namespace,
         # read for one release.
-        set enc [::taco::pte::find $itemNode]
+        set enc [::xmpp::client::pte::find $itemNode]
         if {$enc ne ""} {
             if {[catch {$client chatsync pteEnvelope $enc} node]} {
                 jlog inform "tagsync: a tags list on the server was refused: $node"
@@ -147,12 +147,12 @@ snit::type taco_tagsync {
             }
             set context [list $NS [xsearch $itemNode -get @id]]
         } else {
-            set envelopes [xsearch $itemNode draft -ns $::taco::drafts::NS_SEALED]
+            set envelopes [xsearch $itemNode draft -ns $::xmpp::client::drafts::NS_SEALED]
             if {[llength $envelopes] == 0} { return 0 }
             set node [lindex $envelopes 0]
             set context $NS
         }
-        set ts [::taco::drafts::stampOf $node]
+        set ts [::xmpp::client::drafts::stampOf $node]
         if {$ts <= [$Taco tags ts]} { return $ts }
         if {[catch {$client chatsync openSealed $context $ts $node} xml]} {
             # One of chatsync's fixed reasons, never the list.

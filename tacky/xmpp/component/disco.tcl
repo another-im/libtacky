@@ -1,6 +1,6 @@
 # disco.tcl - `tacky::xmpp::component disco H ...`: the component's XEP-0030
 # part (README.md beside this file is the contract), wiring over the shared
-# disco module (tacky/xmpp/modules/disco.tcl, taco_disco), which answers
+# disco module (tacky/xmpp/modules/disco.tcl, tacky_disco), which answers
 # disco#info and disco#items for the component as it does for a client.
 #
 # New loads the module on the handle's entity when the handle is made, with

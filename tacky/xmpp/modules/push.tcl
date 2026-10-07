@@ -1,5 +1,5 @@
 if 0 {
-    taco_push - XEP-0357 Push Notifications, plus a multi-target
+    tacky_push - XEP-0357 Push Notifications, plus a multi-target
     session correlation on top (see ROADMAP-another-tacky.md #13).
 
     Checks disco#info on our own bare JID on every connect (mirrors
@@ -103,7 +103,7 @@ if 0 {
 package require tacky::crypto
 package require tacky::core
 
-snit::type taco_push {
+snit::type tacky_push {
     typevariable NS urn:xmpp:push:0
     typevariable ENVELOPE_LABEL apush-v2
     typevariable PUBLISH_OPTIONS_NS http://jabber.org/protocol/pubsub#publish-options
@@ -253,7 +253,7 @@ snit::type taco_push {
 
     method EnsureEncryptionKeypair {} {
         if {$EncPriv ne ""} { return }
-        lassign [::taco::keypair::ensure $client $STORE_MODULE \
+        lassign [::xmpp::client::keypair::ensure $client $STORE_MODULE \
             $STORE_KEY_PRIV $STORE_KEY_PUB] EncPriv EncPub
     }
 
@@ -513,7 +513,7 @@ snit::type taco_push {
     # however many changes came in it.
     method MuteChanged {args} {
         if {$MuteTimer ne ""} { after cancel $MuteTimer }
-        set ms [taco_setting_get $client push_mute_debounce_ms]
+        set ms [tacky_setting_get $client push_mute_debounce_ms]
         if {![string is entier -strict $ms] || $ms < 0} { set ms $DefaultMuteDebounceMs }
         set MuteTimer [after $ms [mymethod MuteFire]]
     }

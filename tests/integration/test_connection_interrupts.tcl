@@ -1,4 +1,4 @@
-# Backported from legacy-tacky/tests/taco_integration/test_connection_interrupts.tcl
+# Backported from legacy-tacky/tests/tacky_integration/test_connection_interrupts.tcl
 # on 2026-09-18. Names, descriptions, constraints and bodies are the legacy
 # ones. Two changes. Every conn/bareconn is built with {*}[server_args]: the
 # servers the launchers start present a certificate from a CA of their own

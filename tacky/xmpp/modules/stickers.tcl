@@ -1,5 +1,5 @@
 if 0 {
-    taco_stickers - XEP-0449 Stickers, with XEP-0514 Emoji Markup for custom
+    tacky_stickers - XEP-0449 Stickers, with XEP-0514 Emoji Markup for custom
     emoji. Reserved in the wire API at 0.9.9-alpha6 (reserved.tcl); nothing is implemented.
 
     What it will do: a sticker pack is a XEP-0449 pubsub item (urn:xmpp:stickers:0)
@@ -27,7 +27,7 @@ if 0 {
     A stub sends nothing and advertises no disco feature.
 }
 
-snit::type taco_stickers {
+snit::type tacky_stickers {
     option -client -readonly yes
 
     constructor args {
@@ -35,18 +35,18 @@ snit::type taco_stickers {
     }
 
     tackymethod packs {args} {
-        taco_not_implemented "stickers packs" XEP-0449
+        tacky_not_implemented "stickers packs" XEP-0449
     }
 
     tackymethod import_pack {args} {
-        taco_not_implemented "stickers import_pack" XEP-0449
+        tacky_not_implemented "stickers import_pack" XEP-0449
     }
 
     tackymethod remove_pack {args} {
-        taco_not_implemented "stickers remove_pack" XEP-0449
+        tacky_not_implemented "stickers remove_pack" XEP-0449
     }
 
     tackymethod send {args} {
-        taco_not_implemented "stickers send" XEP-0449
+        tacky_not_implemented "stickers send" XEP-0449
     }
 }

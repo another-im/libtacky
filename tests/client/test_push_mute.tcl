@@ -253,7 +253,7 @@ test push-mute-lists-are-capped-at-1000-latest-first \
         set pairs {}
         for {set i 1} {$i <= 1001} {incr i} { lappend pairs [list $i u$i] }
         lappend pairs {0 b} {0 a}
-        set out [::taco_push::Latest $pairs]
+        set out [::tacky_push::Latest $pairs]
         list [llength $out] [lrange $out 0 1] [lindex $out end] \
-            [llength [::taco_push::Latest {{0 b} {0 a} {7 c}}]] [::taco_push::Latest {{0 b} {0 a} {7 c}}]
+            [llength [::tacky_push::Latest {{0 b} {0 a} {7 c}}]] [::tacky_push::Latest {{0 b} {0 a} {7 c}}]
     } -result {1000 {u1001 u1000} u2 3 {c a b}}

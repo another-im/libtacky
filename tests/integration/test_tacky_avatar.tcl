@@ -1,4 +1,4 @@
-# Backported from legacy-tacky/tests/taco_integration/test_tacky_avatar.tcl
+# Backported from legacy-tacky/tests/tacky_integration/test_tacky_avatar.tcl
 # on 2026-09-18 (a near-duplicate subset of test_avatar.tcl, kept in the same
 # scope). The one change: `tacky_init` in setup became `server_tacky`, which
 # makes the front end transient and hands it the test server's certificate

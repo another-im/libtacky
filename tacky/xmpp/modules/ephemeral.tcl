@@ -1,5 +1,5 @@
 if 0 {
-    taco_ephemeral - XEP-0466 Ephemeral Messages. RESERVED: not implemented.
+    tacky_ephemeral - XEP-0466 Ephemeral Messages. RESERVED: not implemented.
 
     The API is reserved at 0.9.9-alpha6 (reserved.tcl); every method answers
     "not implemented: ephemeral <method> (XEP-0466; reserved in the API at
@@ -23,7 +23,7 @@ if 0 {
         message <Expired>         -jid $chat -id $id
 }
 
-snit::type taco_ephemeral {
+snit::type tacky_ephemeral {
     option -client -readonly yes
 
     constructor args {
@@ -31,10 +31,10 @@ snit::type taco_ephemeral {
     }
 
     tackymethod set_timer {args} {
-        taco_not_implemented "ephemeral set_timer" XEP-0466
+        tacky_not_implemented "ephemeral set_timer" XEP-0466
     }
 
     tackymethod get_timer {args} {
-        taco_not_implemented "ephemeral get_timer" XEP-0466
+        tacky_not_implemented "ephemeral get_timer" XEP-0466
     }
 }

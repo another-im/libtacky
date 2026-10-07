@@ -1,4 +1,4 @@
-# taco_captcha - XEP-0158 CAPTCHA challenges that arrive in a message.
+# tacky_captcha - XEP-0158 CAPTCHA challenges that arrive in a message.
 #
 # A room (on a join, or on a first message) or a server holding our stanza
 # asks us to prove we are a person: a <message/> carrying
@@ -48,7 +48,7 @@
 # out a room's challenge that holds our join. An id already pending under
 # another asker is never taken over, however full the table.
 
-snit::type taco_captcha {
+snit::type tacky_captcha {
     variable client
     # id -> {from J known 0|1 form F at MS seq N}: `at` for expiry, `seq`
     # (the order of arrival) for which is the oldest.

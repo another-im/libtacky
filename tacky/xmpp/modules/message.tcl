@@ -58,7 +58,7 @@
 #   <Elsewhere> (bus only, never on the wire) -jid J: another device of
 #               ours wrote in J or displayed it, live
 #
-snit::type taco_message {
+snit::type tacky_message {
     option -client -readonly yes
 
     component messagestore -public messagestore
@@ -189,7 +189,7 @@ snit::type taco_message {
     constructor {args} {
         $self configurelist $args
         set client $options(-client)
-        install messagestore using taco_messagestore $self.messagestore \
+        install messagestore using tacky_messagestore $self.messagestore \
             -store [$client store] -account [$client account_id] -client $client \
             -invitecmd [mymethod InviteContent]
         array set PendingRetry {}
@@ -1008,7 +1008,7 @@ snit::type taco_message {
                 set condition [dict get [stanza_error $stanza] condition]
                 if {$condition eq "unknown"} { set condition delivery }
                 # XEP-0191 3.5: refused because we block the addressee.
-                if {[::taco_blocking::BlockedError $stanza]} { set condition blocked }
+                if {[::tacky_blocking::BlockedError $stanza]} { set condition blocked }
                 $self MarkOutgoingFailed $chatJid $id $condition 1
             }
             return
@@ -1512,7 +1512,7 @@ snit::type taco_message {
 
     # LiveStamp's trusted <delay/> alone, in microseconds and never later
     # than now, or "" when the stanza has none; it changes nothing, so a
-    # module that reads a stanza before this one does (taco_omemo, for the
+    # module that reads a stanza before this one does (tacky_omemo, for the
     # time a device was last heard from) asks the same question.
     method TrustedStamp {chatJid stanza} {
         set now [clock microseconds]
@@ -2029,9 +2029,9 @@ snit::type taco_message {
     #   wire      what goes on the network. OMEMO is the <encrypted/>
     #             payload, XEP-0384's fallback <body/> (FALLBACK_BODY, never
     #             the text), an XEP-0380 marker naming OMEMO and a <store/>
-    #             hint. Encrypting can throw TACO_OMEMO_NOT_READY
+    #             hint. Encrypting can throw TACKY_OMEMO_NOT_READY
     #             (transient - leave pending, retry on <SessionReady>) or
-    #             TACO_OMEMO_TERMINAL (don't retry).
+    #             TACKY_OMEMO_TERMINAL (don't retry).
     #   readable  the cleartext record stored in raw_xml (debug). OMEMO keeps
     #             the real body + EME marker and the fallback; never encrypts,
     #             never throws.
@@ -2071,7 +2071,7 @@ snit::type taco_message {
         set encWire [expr {$omemo && $mode eq "wire"}]
         set foreign [ForeignExtra $extra]
         if {$foreign ne ""} {
-            return -code error -errorcode {TACO_MESSAGE BAD_EXTRA} \
+            return -code error -errorcode {TACKY_MESSAGE BAD_EXTRA} \
                 "BuildMessageStanza: $foreign is not message content"
         }
         # The XEP-0308 correction hint, the XEP-0461 reply pointer and the
@@ -2136,7 +2136,7 @@ snit::type taco_message {
             }
             set encNodes [$client omemo encrypt_message $chatJid $body \
                 [list {*}$inside {*}$extra {*}$pointers]]
-            set profiles [lmap n $encNodes {::taco::omemo::profileOf $n}]
+            set profiles [lmap n $encNodes {::xmpp::client::omemo::profileOf $n}]
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
         }
@@ -2184,13 +2184,13 @@ snit::type taco_message {
                 # does not open (omemo.tcl SynthesisePlain). A message with
                 # no payload -- a heal, a heartbeat, a key transport -- is
                 # omemo.tcl's and has none.
-                j body -body $::taco::omemo::FALLBACK_BODY
+                j body -body $::xmpp::client::omemo::FALLBACK_BODY
                 # XEP-0380: the marker naming the method, OMEMO 2's whenever
                 # the :2 element is there, else 0.3's. Our own reader goes
                 # by the <encrypted/> and never reads the marker beside it
                 # (omemo.tcl ForeignEncryption).
                 j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace \
-                    [::taco::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]]
+                    [::xmpp::client::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]]
                 # XEP-0334: keep it, archive and offline storage alike.
                 j store -ns urn:xmpp:hints
             } else {
@@ -2509,7 +2509,7 @@ snit::type taco_message {
     # 3. Emit <New> so the GUI can display immediately (optimistic).
     # 4. Write stanza to server if one exists.
     #
-    # OMEMO cold-cache path: encrypt throws TACO_OMEMO_NOT_READY,
+    # OMEMO cold-cache path: encrypt throws TACKY_OMEMO_NOT_READY,
     # message persists pending without going on the wire, warming runs
     # in the background, OnOmemoSessionReady drives a retry. Reuses
     # the existing pending-row machinery rather than a separate
@@ -2588,10 +2588,10 @@ snit::type taco_message {
             set stanza [$self BuildMessageStanza wire \
                 $opts(-chat) $wireBody $oid $msgType $toJid $encMode \
                 $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent]
-        } trap TACO_OMEMO_NOT_READY {emsg} {
+        } trap TACKY_OMEMO_NOT_READY {emsg} {
             # Stays pending; warming kicks via encrypt side effect.
             jlog debug "send $opts(-chat): OMEMO not ready ($emsg), parking pending oid=$oid"
-        } trap TACO_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
             set status "failed"
             set failReason "encrypt"
@@ -2660,7 +2660,7 @@ snit::type taco_message {
     # it answers the reserved error and sends nothing. Its row will carry
     # content type `location` {lat lon accuracy text}.
     tackymethod send_location {args} {
-        taco_not_implemented "message send_location" XEP-0080
+        tacky_not_implemented "message send_location" XEP-0080
     }
 
     # A contact card (no XEP; urn:libtacky:contact:0, with the contact's
@@ -2668,7 +2668,7 @@ snit::type taco_message {
     # 0.9.9-alpha6: it answers the reserved error and sends nothing. Its row
     # will carry content type `contact` {jid name}.
     tackymethod send_contact {args} {
-        taco_not_implemented "message send_contact" urn:libtacky:contact:0
+        tacky_not_implemented "message send_contact" urn:libtacky:contact:0
     }
 
     # Attachment send (XEP-0363 + XEP-0066), optimistic + progress:
@@ -2948,7 +2948,7 @@ snit::type taco_message {
     # reaches an OMEMO peer's row (§0.1's note of 2026-09-28).
     typevariable DirectEverywhereForTest 0
     method DirectTarget {chatJid size} {
-        if {[taco_setting_get $client file_transfer_p2p 1] eq "0"} { return "" }
+        if {[tacky_setting_get $client file_transfer_p2p 1] eq "0"} { return "" }
         if {!$DirectEverywhereForTest} { return "" }
         if {[IsMucChatJid $chatJid] || [$self IsSelfChat $chatJid]} { return "" }
         if {[string first @ $chatJid] < 0} { return "" }
@@ -3596,7 +3596,7 @@ snit::type taco_message {
         # it, and quietly putting that text on the wire unencrypted is a
         # decision for whoever wrote it, not for a retry loop. Failed is
         # visible, and retyping it is one gesture away.
-        if {$encMode eq "omemo" && ![::taco::omemo::extension_present]} {
+        if {$encMode eq "omemo" && ![::xmpp::client::omemo::extension_present]} {
             jlog warn "RetrySend $chatJid oid=$oid: stored encrypted, and this                build has no OMEMO; marking failed rather than sending in clear"
             $self MarkOutgoingFailed $chatJid $oid encrypt
             return
@@ -3606,7 +3606,7 @@ snit::type taco_message {
             set stanza [$self BuildMessageStanza wire \
                 $chatJid $body $oid $msgType $toJid $encMode \
                 $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent]
-        } trap TACO_OMEMO_NOT_READY {} {
+        } trap TACKY_OMEMO_NOT_READY {} {
             # Warming still in flight; the row stays pending and waits for
             # the next tick. Warming is bounded by omemo's own per-device
             # deadline, and a row that never gets out is failed by the
@@ -3614,7 +3614,7 @@ snit::type taco_message {
             # attempt counter here.
             jlog debug "RetrySend $chatJid oid=$oid: still NOT_READY, staying pending"
             return
-        } trap TACO_OMEMO_TERMINAL {} {
+        } trap TACKY_OMEMO_TERMINAL {} {
             jlog debug "RetrySend $chatJid oid=$oid: TERMINAL, marking failed"
             $self MarkOutgoingFailed $chatJid $oid encrypt
             return
@@ -4121,10 +4121,10 @@ snit::type taco_message {
         try {
             set stanza [$self BuildMessageStanza wire $chatJid $newBody \
                 $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} {} $thread $threadParent]
-        } trap TACO_OMEMO_NOT_READY {emsg} {
+        } trap TACKY_OMEMO_NOT_READY {emsg} {
             jlog debug "edit $chatJid: OMEMO not ready ($emsg), aborting edit"
             return
-        } trap TACO_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "edit $chatJid: OMEMO terminal ($emsg), aborting edit"
             return
         }
@@ -4239,10 +4239,10 @@ snit::type taco_message {
         try {
             set stanza [$self BuildMessageStanza wire $target $wireBody $oid \
                 $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra]
-        } trap TACO_OMEMO_NOT_READY {emsg} {
+        } trap TACKY_OMEMO_NOT_READY {emsg} {
             # Parked like a send: RetrySend rebuilds the wrapper from the row.
             jlog debug "forward $target: OMEMO not ready ($emsg), parking pending oid=$oid"
-        } trap TACO_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "forward $target: OMEMO terminal ($emsg), marking failed oid=$oid"
             set status failed
             set failReason encrypt
@@ -5469,7 +5469,7 @@ snit::type taco_message {
         # <replace> carries a body and a <retract> may carry a fallback body,
         # either of which would otherwise store as a fresh message). It is
         # read off the node that vouches for it: the stanza itself when that
-        # is cleartext -- the live 1:1 path, which taco_omemo decrypted
+        # is cleartext -- the live 1:1 path, which tacky_omemo decrypted
         # upstream, arrives so -- and for one still sealed, which the MUC and
         # MAM paths hand in as the wire form, the decrypted node: under
         # XEP-0420 the patch lives inside the envelope, and an outer copy is
@@ -6124,7 +6124,7 @@ snit::type taco_message {
         # decrypted. The EME marker (XEP-0380) is a cleartext hint anyone can
         # attach to an unencrypted body, so it must not be read here.
         # (`unreadable:<namespace>`: a message encrypted with a method we
-        # cannot read, which taco_omemo replaced by a notice; no lock.)
+        # cannot read, which tacky_omemo replaced by a notice; no lock.)
         set enc [expr {[dict exists $msgNode decrypted] ? "omemo" : [dict getdef $msgNode unreadable ""]}]
         set senderFp [expr {[dict exists $msgNode sender_fp] \
             ? [dict get $msgNode sender_fp] : ""}]

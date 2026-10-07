@@ -1,4 +1,4 @@
-# Tests for taco_vcard's cached NICKNAME: empty before the own vCard is
+# Tests for tacky_vcard's cached NICKNAME: empty before the own vCard is
 # fetched, read from it once it is, and gone with the connection.
 package require tcltest
 namespace import ::tcltest::*

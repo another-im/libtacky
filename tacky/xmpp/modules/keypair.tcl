@@ -1,7 +1,7 @@
-# ::taco::keypair -- an account's X25519 keypair for one purpose, made once
+# ::xmpp::client::keypair -- an account's X25519 keypair for one purpose, made once
 # and kept in the account's module store.
 #
-#   ::taco::keypair::ensure CLIENT MODULE PRIVKEY PUBKEY -> {priv pub}
+#   ::xmpp::client::keypair::ensure CLIENT MODULE PRIVKEY PUBKEY -> {priv pub}
 #
 # The pair is read from the module_state rows MODULE/PRIVKEY and MODULE/PUBKEY
 # (raw 32-byte values) and, when either is missing, generated with tackycrypto
@@ -10,9 +10,9 @@
 # under chatsync/drafts_*, and neither ever reads the other's.
 package require tacky::crypto
 
-namespace eval ::taco::keypair {}
+namespace eval ::xmpp::client::keypair {}
 
-proc ::taco::keypair::ensure {client module privKey pubKey} {
+proc ::xmpp::client::keypair::ensure {client module privKey pubKey} {
     set store [$client store]
     set acc [$client account_id]
     set priv [$store module_get $acc $module $privKey]

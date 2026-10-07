@@ -1,7 +1,7 @@
 package require sha1
 
 if 0 {
-    taco_avatar - manages XEP-0084 User Avatar support.
+    tacky_avatar - manages XEP-0084 User Avatar support.
 
     Listens for avatar metadata PubSub notifications, auto-fetches
     avatar image data, caches the master image in SQLite, and emits
@@ -12,7 +12,7 @@ if 0 {
     disco#info (pubsub.tcl asks it) is read for
     urn:xmpp:pep-vcard-conversion:0. When the server does
     not advertise it, publish/disable additionally mirrors the PEP
-    avatar into vcard-temp (via taco_vcard) for XEP-0153-only contacts;
+    avatar into vcard-temp (via tacky_vcard) for XEP-0153-only contacts;
     when it does, the server is trusted to do that conversion itself and
     we do not double-publish.
 
@@ -49,7 +49,7 @@ if 0 {
             Payload: -acc <bare-jid> -message <status string>
 }
 
-snit::type taco_avatar {
+snit::type tacky_avatar {
 
     # XEP-0398: when the server advertises this on our own bare JID, it
     # mirrors our PEP avatar into vcard-temp itself, so we don't have to.

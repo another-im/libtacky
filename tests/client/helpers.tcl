@@ -40,7 +40,7 @@ if {[tacky_native_backend] eq "webrtc"} {
 }
 ::tcltest::testConstraint nativeMedia [expr {[tacky_native_backend] ne ""}]
 
-# The media backend a fixture runs on when the suite names none (taco_type
+# The media backend a fixture runs on when the suite names none (tacky_type
 # takes none for granted, ROBOTS.md §10.80): datachannel where it opens --
 # libtackymedia linked into the binding, or tests/client/mock_rtc.tcl
 # installed in its place, which the call suites drive -- else webrtc where
@@ -60,7 +60,7 @@ proc tacky_test_backend {} {
     return remote
 }
 
-# taco_type's options for $backend: webrtc's library is named, as a package
+# tacky_type's options for $backend: webrtc's library is named, as a package
 # names the one beside its executable.
 proc tacky_backend_args {backend} {
     if {$backend eq "webrtc"} {
@@ -97,7 +97,7 @@ proc tacky_fixture_create {type args} {
 # suites' `-modes direct` and the direct/ prefix of every test name stay.
 proc tacky_modes {} {
     return {
-        direct   {tacky_type          {}}
+        direct   {tacky_driver          {}}
     }
 }
 
@@ -173,10 +173,10 @@ proc tacky_test {name desc args} {
 #   -stub-emit 0|1                Drop all emits.
 #   -capture-emit 0|1             Append emits to ::_emitted (list of {module event args}).
 #   -account JID                  `tacky account add -acc JID`; sets ::_client.
-#   -taco-client {opts...}        `taco_client c {*}$opts`.
+#   -taco-client {opts...}        `tacky_client c {*}$opts`.
 #   -bound-jid JID                After client creation, configure bound-jid + fire_ready.
 #   -avatarcache CLASS            `CLASS create avatarcache`; teardown destroys it.
-#   -taco-args LIST               Extra taco_type options for the ::tacky it
+#   -taco-args LIST               Extra tacky_type options for the ::tacky it
 #                                 builds (direct mode), e.g. {-media remote}.
 #   -extra-setup SCRIPT           Appended to setup body (no automatic undo).
 #   -extra-cleanup SCRIPT         Runs before the layer-stack teardown.
@@ -223,7 +223,7 @@ proc tacky_env {args} {
     # namespace (e.g. ::test::omemo_int), oo creates the instance there
     # and downstream snit code that hard-references "tacky" fails.
     lassign [dict get [tacky_modes] $opts(-mode)] modeType
-    # taco_type takes no media backend for granted (ROBOTS.md §10.80): a
+    # tacky_type takes no media backend for granted (ROBOTS.md §10.80): a
     # fixture that names none runs on tacky_test_backend's, chosen when the
     # taco is made (tacky_fixture_create).
     set tacoArgs $opts(-taco-args)
@@ -244,7 +244,7 @@ proc tacky_env {args} {
     # 3 s (LIVENESS.md §5); the suites fire ready and read the query at
     # once, so the fixtures walk at once. The wait has tests of its own in
     # test_message.tcl, which set the knob back for their span.
-    lappend layers [list {set ::taco_message::FirstWalkWaitMs 0} {set ::taco_message::FirstWalkWaitMs 3000}]
+    lappend layers [list {set ::tacky_message::FirstWalkWaitMs 0} {set ::tacky_message::FirstWalkWaitMs 3000}]
 
     if {$opts(-stub-emit)} {
         lappend layers [list \
@@ -276,7 +276,7 @@ proc tacky_env {args} {
     } elseif {$opts(-taco-client) ne ""} {
         set clientRef c
         lappend layers [list \
-            [list taco_client c {*}$opts(-taco-client)] \
+            [list tacky_client c {*}$opts(-taco-client)] \
             {c destroy}]
     }
 

@@ -1,4 +1,4 @@
-# Tests for taco_authorstate (per-chat author display state).
+# Tests for tacky_authorstate (per-chat author display state).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

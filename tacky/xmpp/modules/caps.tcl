@@ -2,7 +2,7 @@ package require sha1
 package require base64
 
 if 0 {
-    taco_caps - XEP-0115 Entity Capabilities support.
+    tacky_caps - XEP-0115 Entity Capabilities support.
 
     Generates the verification string and <c/> element for outgoing
     presence. Processes incoming presence <c/> elements, queries and
@@ -53,7 +53,7 @@ if 0 {
             -> {tzo utc offset_ms} (XEP-0202); without -to our server is asked
 }
 
-snit::type taco_caps {
+snit::type tacky_caps {
     variable client
 
     # What caps registers on the disco module for a client: the identity
@@ -336,7 +336,7 @@ snit::type taco_caps {
     # roster contact and to our own resources, never to a stranger or a
     # room occupant. The OS is never told (§3 leaves it out freely).
     method MayTellVersion {from} {
-        if {![string is false -strict [taco_setting_get $client software_version_private 1]]} {
+        if {![string is false -strict [tacky_setting_get $client software_version_private 1]]} {
             return 0
         }
         $self MayKnowVersion $from
@@ -502,7 +502,7 @@ snit::type taco_caps {
         }]
         set forms [lsort -command {
             apply {{a b} {
-                string compare [::taco_caps::GetFormType $a] [::taco_caps::GetFormType $b]
+                string compare [::tacky_caps::GetFormType $a] [::tacky_caps::GetFormType $b]
             }}
         } $forms]
         foreach form $forms {

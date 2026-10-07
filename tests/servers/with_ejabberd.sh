@@ -224,7 +224,7 @@ modules:
   mod_ping: {}
   mod_private: {}
   # XEP-0357 (ROADMAP-another-tacky.md #13): a real server to confirm
-  # taco_push's disco#info + enable/disable against, not just fakepeer.
+  # tacky_push's disco#info + enable/disable against, not just fakepeer.
   mod_push: {}
   mod_pubsub:
     plugins:

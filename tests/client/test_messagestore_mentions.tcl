@@ -7,8 +7,8 @@ package require tacky::xmpp::client
 
 set ms_common {
     -setup {
-        taco_store create ms_store
-        taco_messagestore create store -store ms_store \
+        tacky_store create ms_store
+        tacky_messagestore create store -store ms_store \
             -account [ms_store account_id juliet@example.com]
     }
     -cleanup {

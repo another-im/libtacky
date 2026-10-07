@@ -31,7 +31,7 @@ set common {
         set ::h [mocksession::last]
     }
     -cleanup {
-        set ::taco_account::CERT_IGNORE_SECONDS [expr {7 * 86400}]
+        set ::tacky_account::CERT_IGNORE_SECONDS [expr {7 * 86400}]
         mocksession::uninstall
         catch {oo::objdefine tacky deletemethod emit}
     }
@@ -126,7 +126,7 @@ tacky_test cert-ignore-ended-asks-again {once the exception has ended the refusa
     -body {
         refuse $::h $::SHA1
         # A week that is already over, so the dial after it is the one past it.
-        set ::taco_account::CERT_IGNORE_SECONDS -10
+        set ::tacky_account::CERT_IGNORE_SECONDS -10
         wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com
         refuse $::h $::SHA1
         set e [lindex [untrusted] end]

@@ -12,7 +12,7 @@
 # `tacky::session` until 2026-10-07.
 #
 # What the session files need to load standalone, checked file by file: no
-# snit type, no call into jlog, redact.tcl or any ::taco:: command. sasl.tcl
+# snit type, no call into jlog, redact.tcl or any ::xmpp::client:: command. sasl.tcl
 # reads JSON (an OAuth discovery document) with tacky::core::json, and
 # stream.tcl and session.tcl reach tacky::crypto and tacky::core, through the
 # session's own requires below; nothing from tcllib. tacky::xmpp (jid.tcl, node.tcl) is required too, for whichever

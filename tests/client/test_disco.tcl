@@ -1,4 +1,4 @@
-# Tests for taco_disco: XEP-0030 disco#info and disco#items on demand, as the
+# Tests for tacky_disco: XEP-0030 disco#info and disco#items on demand, as the
 # front end asks them (`disco info`, `disco items`).
 package require tcltest
 namespace import ::tcltest::*

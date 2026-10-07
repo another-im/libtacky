@@ -1,5 +1,5 @@
-# The backend-neutral media API: the one boundary taco_calls, taco_audio and
-# taco_video talk to. Two in-process backends, one per build, both
+# The backend-neutral media API: the one boundary tacky_calls, tacky_audio and
+# tacky_video talk to. Two in-process backends, one per build, both
 # tacky-media's under the one binding ext/media
 # (tacky/media/media_native.tcl): `webrtc` (libtackymedia_webrtc.so over
 # libwebrtc, wherever libwebrtc is bundled) or `datachannel` (libtackymedia,

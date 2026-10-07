@@ -1,5 +1,5 @@
-# taco_bob - XEP-0231 Bits of Binary, for any entity ($client: a client's
-# taco_client, or a component's entity): the blobs we serve by cid, and, for
+# tacky_bob - XEP-0231 Bits of Binary, for any entity ($client: a client's
+# tacky_client, or a component's entity): the blobs we serve by cid, and, for
 # a client, the ones we keep or fetch of someone else's.
 #
 # Two halves, both over tacky/xmpp/bob.tcl's primitives (::tacky::bob::*),
@@ -50,7 +50,7 @@
 # successful `put`, straight onto disco (already wired by the time a part's
 # New runs, component.tcl's Parts order being disco, bob, adhoc).
 
-snit::type taco_bob {
+snit::type tacky_bob {
     option -client -readonly yes
 
     typevariable NS urn:xmpp:bob

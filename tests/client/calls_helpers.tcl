@@ -1,4 +1,4 @@
-# Helpers shared by the taco_calls test files.
+# Helpers shared by the tacky_calls test files.
 package provide tacky::callshelpers 0.1
 
 # Live per-call state by sid. The snit instance number differs per test,

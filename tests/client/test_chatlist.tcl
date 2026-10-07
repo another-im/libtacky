@@ -1,4 +1,4 @@
-# Tests for taco_chatlist (one flat list of chat entries)
+# Tests for tacky_chatlist (one flat list of chat entries)
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

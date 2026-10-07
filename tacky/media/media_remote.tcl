@@ -327,7 +327,7 @@ proc ::tacky::media::remote::Answer {opts value} {
 # One report from the page for a pc: `localDescription sdp S sdpType T`,
 # `iceCandidate candidate C mid M`, `connectionState state S`, `track track T
 # kind K mid M`, or `error reason R` (fatal: the page could not do its half,
-# and the call ends). The caller (taco_calls) has already matched the sid to
+# and the call ends). The caller (tacky_calls) has already matched the sid to
 # a pc and dropped a report for a call with none; a pc this backend does not
 # hold is stale -- a page answering for a call already torn down -- and is
 # dropped quietly. A candidate with no mid means the audio m-line, the one a

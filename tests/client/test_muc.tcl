@@ -1,4 +1,4 @@
-# Unit tests for taco_muc
+# Unit tests for tacky_muc
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -324,7 +324,7 @@ test muc-occupant-cap {occupants past the cap are dropped, not tracked} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me
-        set ::taco_muc::MaxOccupants 3
+        set ::tacky_muc::MaxOccupants 3
         try {
             for {set i 0} {$i < 6} {incr i} {
                 c.conn feed [muc_presence \
@@ -333,7 +333,7 @@ test muc-occupant-cap {occupants past the cap are dropped, not tracked} \
             }
             llength [c muc occupants -jid room@muc.example.com]
         } finally {
-            set ::taco_muc::MaxOccupants 10000
+            set ::tacky_muc::MaxOccupants 10000
         }
     } -result 3
 
@@ -1400,14 +1400,14 @@ proc muc_self_ping_error {condition {kind cancel}} {
 # Run $script with the self-ping clock at $tick/$idle/$retry ms, restored
 # afterwards whatever the script does.
 proc muc_with_ping_clock {tick idle retry script} {
-    set old [list $::taco_muc::PingTickMs $::taco_muc::PingIdleMs $::taco_muc::PingRetryMs]
-    set ::taco_muc::PingTickMs $tick
-    set ::taco_muc::PingIdleMs $idle
-    set ::taco_muc::PingRetryMs $retry
+    set old [list $::tacky_muc::PingTickMs $::tacky_muc::PingIdleMs $::tacky_muc::PingRetryMs]
+    set ::tacky_muc::PingTickMs $tick
+    set ::tacky_muc::PingIdleMs $idle
+    set ::tacky_muc::PingRetryMs $retry
     try {
         uplevel 1 $script
     } finally {
-        lassign $old ::taco_muc::PingTickMs ::taco_muc::PingIdleMs ::taco_muc::PingRetryMs
+        lassign $old ::tacky_muc::PingTickMs ::tacky_muc::PingIdleMs ::tacky_muc::PingRetryMs
     }
 }
 
@@ -1752,13 +1752,13 @@ test muc-join-refusal-after-join-leaves-the-room-alone \
 
 # XEP-0045 7.2: a room that never answers the join presence.
 proc muc_join_timeout {ms} {
-    set ::taco_muc::JoinTimeoutMs $ms
+    set ::tacky_muc::JoinTimeoutMs $ms
 }
 
 test muc-join-times-out {a join the room never answers fails after the timeout, leaves, and reports remote-server-timeout} \
     {*}$muc_common \
     -body {
-        set old $::taco_muc::JoinTimeoutMs
+        set old $::tacky_muc::JoinTimeoutMs
         muc_join_timeout 20
         set ::got {}
         set ::errev {}
@@ -1778,7 +1778,7 @@ test muc-join-times-out {a join the room never answers fails after the timeout, 
 test muc-join-answered-in-time-does-not-time-out {a join the room answers is not given up later} \
     {*}$muc_common \
     -body {
-        set old $::taco_muc::JoinTimeoutMs
+        set old $::tacky_muc::JoinTimeoutMs
         muc_join_timeout 20
         set ::got {}
         c muc join -jid room@muc.example.com -nick me \
@@ -2189,7 +2189,7 @@ test muc-affiliation-changed-event {<AffiliationChanged> fires on status 101} \
 
 # A room we are in tells its occupants of an affiliation change for someone
 # not in it with a message from its bare JID (what Prosody sends); who reads
-# a members-only room is what it says (taco_omemo), and it was dropped.
+# a members-only room is what it says (tacky_omemo), and it was dropped.
 foreach {::kind ::type} {normal "" groupchat groupchat} {
     test muc-affiliation-notice-for-an-absent-member-$::kind \
         "the room's notice of an absent member's new affiliation fires <AffiliationChanged> ($::kind)" \

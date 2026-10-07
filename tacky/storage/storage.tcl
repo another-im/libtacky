@@ -1,8 +1,8 @@
-# storage.tcl - Tacky's local store: `taco_store` over the sqlite3 Tcl package
+# storage.tcl - Tacky's local store: `tacky_store` over the sqlite3 Tcl package
 # (the file tackystorage.tcl until 2026-10-07).
 #
 # One SQLite (SQLCipher) file per store, opened, keyed and checked here; the
-# modules hold a `taco_store` and call typed methods, or run their own SQL
+# modules hold a `tacky_store` and call typed methods, or run their own SQL
 # through `$store db` (messagestore, backup). A write is a list of ops -- Tcl
 # dicts built by the `::tacky::storage::op_*` procs -- applied in one transaction by
 # `submit`; the sqlite3 package commits before returning, so durability is
@@ -568,14 +568,14 @@ proc ::tacky::storage::Migrate {db path} {
 
 # ---- the store ---------------------------------------------------------------
 
-snit::type taco_store {
+snit::type tacky_store {
     # The sqlite3 command. Empty once closed.
     variable db ""
     # The transient file's path, deleted on destroy; empty for a real store.
     variable Temp ""
 
-    # Opened once per process by taco_type (accounts.db), and once per account
-    # by taco_client (<jid>.aps). -path "" or -transient 1 gives a temp file
+    # Opened once per process by tacky_type (accounts.db), and once per account
+    # by tacky_client (<jid>.aps). -path "" or -transient 1 gives a temp file
     # that vanishes on destroy, which is what the tests and a transient (no
     # config dir) session use.
     option -path -default "" -readonly yes
@@ -591,12 +591,12 @@ snit::type taco_store {
     constructor args {
         $self configurelist $args
         if {$options(-passphrase) ne "" && $options(-rawkey) ne ""} {
-            error "taco_store: -passphrase and -rawkey are exclusive"
+            error "tacky_store: -passphrase and -rawkey are exclusive"
         }
         set keyed [expr {$options(-passphrase) ne "" || $options(-rawkey) ne ""}]
         set path $options(-path)
         if {$options(-transient) || $path eq ""} {
-            if {$keyed} { error "taco_store: a transient store takes no key" }
+            if {$keyed} { error "tacky_store: a transient store takes no key" }
             set Temp [::tacky::storage::TempPath]
             set path $Temp
         } else {

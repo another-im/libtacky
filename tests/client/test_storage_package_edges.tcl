@@ -8,7 +8,7 @@ package require tacky::storage
 
 set store_common {
     -setup {
-        taco_store create S
+        tacky_store create S
         set a [S account_id alice@example.com]
     }
     -cleanup {
@@ -41,7 +41,7 @@ test tackystorage-submit-inside-the-callers-transaction {a submit inside a modul
     } -result {0 {}}
 
 test tackystorage-transient-store-vanishes {a transient store is a private temp file that goes with the handle} -body {
-    taco_store create T -transient 1
+    tacky_store create T -transient 1
     set path [[T db] onecolumn {SELECT file FROM pragma_database_list WHERE name = 'main'}]
     set before [list [file exists $path] [format %o [expr {[file attributes $path -permissions] & 0o777}]]]
     T destroy
@@ -50,7 +50,7 @@ test tackystorage-transient-store-vanishes {a transient store is a private temp 
 
 test tackystorage-closed-store-refuses {a destroyed store's command is gone, and a store refuses after its handle closed} \
     -body {
-        taco_store create T
+        tacky_store create T
         T Close
         list [catch {T account_list} msg opts] [lindex [dict get $opts -errorcode] 3]
     } -cleanup {
@@ -61,18 +61,18 @@ test tackystorage-closed-store-refuses {a destroyed store's command is gone, and
 
 test tackystorage-app-delete-removes-one-key {op_app_delete forgets one key and leaves its neighbours} \
     {*}$store_common -body {
-        S commit [list [::tacky::storage::op_app_put taco_setting theme dark] \
-                       [::tacky::storage::op_app_put taco_setting lang en]]
-        S commit [list [::tacky::storage::op_app_delete taco_setting lang]]
-        list [S app_keys taco_setting] [S app_get taco_setting lang] \
-            [S app_get_bytes taco_setting theme]
+        S commit [list [::tacky::storage::op_app_put tacky_setting theme dark] \
+                       [::tacky::storage::op_app_put tacky_setting lang en]]
+        S commit [list [::tacky::storage::op_app_delete tacky_setting lang]]
+        list [S app_keys tacky_setting] [S app_get tacky_setting lang] \
+            [S app_get_bytes tacky_setting theme]
     } -result {theme {} dark}
 
 test tackystorage-app-delete-of-a-missing-key-is-harmless {deleting a key that was never put commits and changes nothing} \
     {*}$store_common -body {
-        S commit [list [::tacky::storage::op_app_put taco_setting theme dark]]
-        S commit [list [::tacky::storage::op_app_delete taco_setting nope]]
-        S app_keys taco_setting
+        S commit [list [::tacky::storage::op_app_put tacky_setting theme dark]]
+        S commit [list [::tacky::storage::op_app_delete tacky_setting nope]]
+        S app_keys tacky_setting
     } -result {theme}
 
 test tackystorage-app-state-is-bytes {a binary app value comes back byte for byte} \

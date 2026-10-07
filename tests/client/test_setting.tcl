@@ -3,7 +3,7 @@ namespace import ::tcltest::*
 package require tacky::driver
 
 set common {
-    -setup   {tacky_type create ::tacky -media-backend remote}
+    -setup   {tacky_driver create ::tacky -media-backend remote}
     -cleanup {tacky destroy}
 }
 

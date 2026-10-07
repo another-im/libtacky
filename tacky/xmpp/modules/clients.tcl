@@ -1,5 +1,5 @@
 if 0 {
-    taco_clients - XEP-0494 Client Access Management.
+    tacky_clients - XEP-0494 Client Access Management.
 
     Lists the clients that have signed in to our account, or hold a grant
     to, and revokes one. Both are IQs to our own account with no 'to', so
@@ -25,7 +25,7 @@ if 0 {
     XEP's own <password-reset-required/>), once more in Prosody's.
 }
 
-snit::type taco_clients {
+snit::type tacky_clients {
     typevariable NS urn:xmpp:cam:0
     typevariable ProsodyNS xmpp:prosody.im/protocol/manage-clients
 

@@ -1,4 +1,4 @@
-# taco_storage's raw state and Readable (modules/storage.tcl): unlike
+# tacky_storage's raw state and Readable (modules/storage.tcl): unlike
 # `status`, which reports a pending encrypt or decrypt, `state` is only ever
 # plaintext, unlocked or locked -- what file.tcl's at-rest encryption gate
 # reads -- and Readable is true whenever the store is open.
@@ -7,7 +7,7 @@ namespace import ::tcltest::*
 package require tacky::driver
 package require tacky::xmpp::client
 
-# These build taco_type directly; its own `tacky emit` calls need a ::tacky.
+# These build tacky_type directly; its own `tacky emit` calls need a ::tacky.
 proc st_stub_tacky {} {
     catch {rename ::tacky {}}
     proc ::tacky {args} {}
@@ -24,7 +24,7 @@ set persistent {
         st_stub_tacky
         jlog configure -logproc {apply {{opts} {}}}
         lassign [st_dirs] cfg data cache
-        taco_type create ::t -media-backend remote -transient 0 \
+        tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
     }
     -cleanup {
@@ -38,7 +38,7 @@ set persistent {
 test storage-state-plaintext-transient {a transient store is plaintext and readable} \
     -setup {
         st_stub_tacky
-        taco_type create ::t -media-backend remote
+        tacky_type create ::t -media-backend remote
     } -cleanup {
         t destroy
         catch {rename ::tacky {}}

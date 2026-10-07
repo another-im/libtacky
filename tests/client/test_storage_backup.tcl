@@ -19,8 +19,8 @@ proc backuptest_newdirs {} {
     return [list $cfg $data $cache]
 }
 
-# taco_type's `tacky emit` needs a `tacky` command; these tests construct
-# taco_type directly and record what it emits instead.
+# tacky_type's `tacky emit` needs a `tacky` command; these tests construct
+# tacky_type directly and record what it emits instead.
 proc backuptest_stub_tacky {} {
     catch {rename ::tacky {}}
     set ::backuptest_events {}
@@ -35,14 +35,14 @@ proc backuptest_unstub_tacky {} {
 # An install worth backing up: two accounts, a setting, and one per-account
 # store holding a row of ours beside OMEMO rows of both kinds the restore
 # treats differently. The per-account file is written the way client.tcl
-# would write it -- through a taco_store at the account's path, plaintext
+# would write it -- through a tacky_store at the account's path, plaintext
 # while the install is -- rather than by building a client: a real client
 # would hand the OMEMO rows to the ratchet library, and these are not
 # records it can read.
 proc backuptest_populate {t data} {
     $t account add -acc foo@example.com
     $t account add -acc bar@example.com
-    set s [taco_store ::backuptest_src -path [file join $data foo@example.com.aps]]
+    set s [tacky_store ::backuptest_src -path [file join $data foo@example.com.aps]]
     try {
         set acc [$s account_id foo@example.com]
         $s commit [list \
@@ -59,7 +59,7 @@ proc backuptest_populate {t data} {
 # The rows of the restored per-account store, read with the restored
 # install's own key.
 proc backuptest_rows {t data} {
-    set s [taco_store ::backuptest_dst -path [file join $data foo@example.com.aps] \
+    set s [tacky_store ::backuptest_dst -path [file join $data foo@example.com.aps] \
         -rawkey [$t storage rawkey]]
     try {
         set acc [$s account_id foo@example.com]
@@ -89,7 +89,7 @@ test storage-backup-round-trip \
         backuptest_stub_tacky
         lassign [backuptest_newdirs] cfg data cache
         lassign [backuptest_newdirs] cfg2 data2 cache2
-        taco_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
         backuptest_populate ::t $data
         set bak [file join $cfg me.aimbak]
     } -cleanup {
@@ -114,7 +114,7 @@ test storage-backup-round-trip \
             [expr {[dict get $info created] > 1700000000}]
 
         # The other device: a fresh install at its welcome screen.
-        taco_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
         lappend results fresh=[t2 storage status] [t2 account list]
         set r [t2 storage import -path $bak -passphrase "correct horse" -pin 482913]
         lappend results imported=[lsort [dict get $r accounts]]
@@ -129,7 +129,7 @@ test storage-backup-round-trip \
 
         # A relaunch finds it locked, and either slot opens it.
         t2 destroy
-        taco_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
         lappend results relaunch=[t2 storage status]
         lappend results wrong-pin=[catch {t2 storage unlock -pin 000000} err] $err
         t2 storage unlock -pin 482913
@@ -158,7 +158,7 @@ test storage-backup-plain-document \
         backuptest_stub_tacky
         lassign [backuptest_newdirs] cfg data cache
         lassign [backuptest_newdirs] cfg2 data2 cache2
-        taco_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
         backuptest_populate ::t $data
         t account set -acc foo@example.com -password "s3cret pw"
         set doc [file join $cfg me.xml]
@@ -190,14 +190,14 @@ test storage-backup-plain-document \
             [dict get $info encrypted] [dict get $info format] \
             [expr {[dict get $info created] > 1700000000}]
 
-        taco_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
         set r [t2 storage import -path $doc -passphrase "chosen here"]
         lappend results imported=[lsort [dict get $r accounts]]
         lappend results status=[t2 storage status] [dict get [t2 storage lock_info] slots]
         lappend results password=[dict get [t2 account get -acc foo@example.com] password]
         lappend results rows=[backuptest_rows ::t2 $data2]
         t2 destroy
-        taco_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
         t2 storage unlock -passphrase "chosen here"
         lappend results relaunch=[t2 storage status] [lsort [t2 account list]]
         set results
@@ -221,7 +221,7 @@ test storage-backup-from-encrypted-store \
         backuptest_stub_tacky
         lassign [backuptest_newdirs] cfg data cache
         lassign [backuptest_newdirs] cfg2 data2 cache2
-        taco_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
         backuptest_populate ::t $data
         t storage encrypt -passphrase storepass
         set bak [file join $cfg me.aimbak]
@@ -240,7 +240,7 @@ test storage-backup-from-encrypted-store \
         lappend results exists=[catch {t storage export -path $bak -passphrase bk}]
         lappend results empty-passphrase=[catch {t storage export -path $bak.2 -passphrase ""} err] $err
 
-        taco_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
         lappend results store-pass=[catch {t2 storage import -path $bak -passphrase storepass} err] $err
         lappend results still-fresh=[t2 storage status] [t2 account list] \
             [file exists [file join $cfg2 accounts.db.keys]]
@@ -263,7 +263,7 @@ test storage-backup-import-needs-a-fresh-install \
         backuptest_stub_tacky
         lassign [backuptest_newdirs] cfg data cache
         lassign [backuptest_newdirs] cfg2 data2 cache2
-        taco_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
         backuptest_populate ::t $data
         set bak [file join $cfg me.aimbak]
         t storage export -path $bak -passphrase bk
@@ -284,11 +284,11 @@ test storage-backup-import-needs-a-fresh-install \
         t storage encrypt -passphrase x
         lappend results encrypted=[catch {t storage import -path $bak -passphrase bk} err] $err
 
-        taco_type create ::tr -media-backend remote
+        tacky_type create ::tr -media-backend remote
         lappend results transient=[catch {tr storage import -path $bak -passphrase bk} err] $err
         lappend results transient-export=[catch {tr storage export -path $bak.3 -passphrase bk} err] $err
 
-        taco_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
         lappend results truncated=[catch {t2 storage import -path $cut -passphrase bk} err] \
             [string match "*truncated*" $err]
         lappend results junk=[catch {t2 storage inspect_backup -path $junk} err] \

@@ -1,4 +1,4 @@
-# Tests for taco_mam: fulltext field discovery ahead of a search, the
+# Tests for tacky_mam: fulltext field discovery ahead of a search, the
 # cached field name, cancelling a query and the archive metadata request.
 package require tcltest
 namespace import ::tcltest::*

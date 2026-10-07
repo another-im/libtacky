@@ -29,15 +29,15 @@ proc album_messages {} {
 # the test finishes each by calling its -command.
 proc album_stub_uploads {} {
     set ::uploads {}
-    rename ::taco_file::Snit_methodupload ::taco_file::Snit_methodupload.real
-    proc ::taco_file::Snit_methodupload {type selfns win self args} {
+    rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
+    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
         lappend ::uploads $args
     }
 }
 
 proc album_unstub_uploads {} {
-    rename ::taco_file::Snit_methodupload {}
-    rename ::taco_file::Snit_methodupload.real ::taco_file::Snit_methodupload
+    rename ::tacky_file::Snit_methodupload {}
+    rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
 }
 
 proc album_files {} {

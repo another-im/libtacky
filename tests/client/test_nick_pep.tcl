@@ -1,4 +1,4 @@
-# Tests for taco_nick (XEP-0172): fetching a contact's nick, nick
+# Tests for tacky_nick (XEP-0172): fetching a contact's nick, nick
 # notifications, and the pubsub dispatcher letting go of a node.
 package require tcltest
 namespace import ::tcltest::*

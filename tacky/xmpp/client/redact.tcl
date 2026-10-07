@@ -1,5 +1,5 @@
 # The redactions every log and trace goes through: jlog's lines and stanza
-# dumps (log_redact), and the traces taco_bg and taco_call report. Plain
+# dumps (log_redact), and the traces tacky_bg and tacky_call report. Plain
 # text in, text out; nothing here knows a stanza. Sourced by tacky/xmpp/client/client.tcl; the
 # package tacky::redact (lib/libtacky) until 2026-10-07, when the front
 # end's own bgerror that needed it without taco went.

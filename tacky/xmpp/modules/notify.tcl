@@ -1,4 +1,4 @@
-# taco_notify - which arriving message deserves an alert.
+# tacky_notify - which arriving message deserves an alert.
 #
 # The gate is the read watermark, not window focus: a message alerts only
 # while it sits past chat_own_read, and the watermark moving is what cancels
@@ -32,7 +32,7 @@
 #   notify <Notify>   -jid J -timestamp T -nick N -body S -unread C -mention B
 #   notify <Settings> -jid J -muted B -mentions B -until U
 
-snit::type taco_notify {
+snit::type tacky_notify {
     option -client -readonly yes
 
     variable client
@@ -292,7 +292,7 @@ snit::type taco_notify {
 
     method InGrace {} {
         if {$ElsewhereAt == 0} { return 0 }
-        set ms [taco_setting_get $client notify_grace_ms]
+        set ms [tacky_setting_get $client notify_grace_ms]
         if {![string is entier -strict $ms]} { set ms $DefaultGraceMs }
         return [expr {[clock milliseconds] - $ElsewhereAt < $ms}]
     }
@@ -316,7 +316,7 @@ snit::type taco_notify {
     # Nothing older than the account's first connect ever alerts, so the
     # opening archive fetch stays silent.
     method OnReady {args} {
-        if {[taco_setting_get $client notify_floor] ne ""} return
+        if {[tacky_setting_get $client notify_floor] ne ""} return
         catch {
             [$client cget -taco] setting set \
                 -key notify_floor -value [clock microseconds]
@@ -334,11 +334,11 @@ snit::type taco_notify {
     }
 
     method Floor {} {
-        return [taco_setting_get $client notify_floor 0]
+        return [tacky_setting_get $client notify_floor 0]
     }
 
     method Delay {} {
-        set ms [taco_setting_get $client notify_delay_ms]
+        set ms [tacky_setting_get $client notify_delay_ms]
         return [expr {[string is entier -strict $ms] ? $ms : $DefaultDelayMs}]
     }
 

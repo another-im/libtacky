@@ -1,4 +1,4 @@
-# taco_serverinfo - the account's server as a "server info" screen shows it
+# tacky_serverinfo - the account's server as a "server info" screen shows it
 # (Conversations' Server info), and the XML console.
 #
 #   tacky account server_info -acc $acc -command $cb ?-onerror $ecb?
@@ -85,7 +85,7 @@
 #       nothing (refused, not https, an HTTP error, not JSON) keeps the
 #       last status and says why in `error`.
 
-snit::type taco_serverinfo {
+snit::type tacky_serverinfo {
     option -client -readonly yes
 
     variable client
@@ -124,7 +124,7 @@ snit::type taco_serverinfo {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $self backlog [taco_setting_get $client xml_console_backlog 0]
+        $self backlog [tacky_setting_get $client xml_console_backlog 0]
         $client bus subscribe $self search:<Services> [mymethod OnServices]
         $client bus subscribe $self caps:<ServerFeatures> [mymethod OnServerFeatures]
         $client bus subscribe $self conn:<ConnError> [mymethod OnConnFailed]
@@ -300,7 +300,7 @@ snit::type taco_serverinfo {
         set as {}
         if {![catch {$taco account exists -acc $acc} yes] && $yes} { set as [list -acc $acc] }
         set OutageReq "xep0455:$acc:[incr OutageSeq]"
-        set relay [list taco_serverinfo_relay $self]
+        set relay [list tacky_serverinfo_relay $self]
         if {[catch {
             $taco http request -id $OutageReq -method GET -url $url {*}$as \
                 -headers {Accept application/json} -timeout_ms $OUTAGE_TIMEOUT_MS \
@@ -684,7 +684,7 @@ snit::type taco_serverinfo {
 
 # The callback of a status request that may outlive its module (an account
 # removed while the fetch is under way): delivered only while it exists.
-proc taco_serverinfo_relay {obj method args} {
+proc tacky_serverinfo_relay {obj method args} {
     if {[info commands $obj] eq ""} return
     $obj $method {*}$args
 }

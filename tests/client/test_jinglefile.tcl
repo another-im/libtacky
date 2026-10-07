@@ -1,4 +1,4 @@
-# taco_jinglefile (JINGLE-FT.md): two real clients -- juliet (c) and romeo
+# tacky_jinglefile (JINGLE-FT.md): two real clients -- juliet (c) and romeo
 # (d) -- each on a mock conn, this file playing both servers by carrying
 # every stanza one wrote for the other and answering the XEP-0215 fetch.
 # The data channel is tacky::mockrtc: the SDP a real libdatachannel would
@@ -36,7 +36,7 @@ set ::ftt::common [tacky_env -mock conn -capture-emit 1 \
     -extra-setup {
         file delete -force -- $::ftt::root
         foreach who {c d} { foreach dir $::ftt::Dirs($who) { file mkdir $dir } }
-        taco_client d -host montague.lit -port 5222 -username romeo -password pass \
+        tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
             -resource garden -taco ::tacky \
             -data-dir [lindex $::ftt::Dirs(d) 0] -cache-dir [lindex $::ftt::Dirs(d) 1]
         foreach {cl full} [list c $::ftt::JFULL d $::ftt::RFULL] {
@@ -48,7 +48,7 @@ set ::ftt::common [tacky_env -mock conn -capture-emit 1 \
         array set ::ftt::Wire {c {} d {}}
         mockrtc::reset
         catch {tacky setting set -key file_transfer_p2p -value ""}
-        set ::taco_message::DirectEverywhereForTest 1
+        set ::tacky_message::DirectEverywhereForTest 1
         ::ftt::plain
     } -extra-cleanup {
         catch {d destroy}
@@ -330,7 +330,7 @@ test jinglefile-features {the client advertises XEP-0234, the data channel and I
 # which is kept for the day the policy is restored; the cases here switch
 # it off and see the policy as shipped.
 
-proc ::ftt::policy {} { set ::taco_message::DirectEverywhereForTest 0 }
+proc ::ftt::policy {} { set ::tacky_message::DirectEverywhereForTest 0 }
 
 test jinglefile-target-needs-caps {a contact with no resolved caps is not a target} \
     {*}$::ftt::common -body {
@@ -919,8 +919,8 @@ test jinglefile-late-checksum-mismatch-refuses {a checksum after the last byte t
 test jinglefile-no-hash-at-all-is-kept-unverified {a plain file whose sender never gives a hash is kept, marked unverified, once the wait runs out} \
     {*}$::ftt::common -body {
     ::ftt::contacts
-    set saved $::taco_jinglefile::CHECKSUM_WAIT_MS
-    set ::taco_jinglefile::CHECKSUM_WAIT_MS 20
+    set saved $::tacky_jinglefile::CHECKSUM_WAIT_MS
+    set ::tacky_jinglefile::CHECKSUM_WAIT_MS 20
     try {
         set payload [::ftt::bytes 3000]
         set ibb [::ftt::hand_offer ft-none none.bin 3000 {}]
@@ -935,7 +935,7 @@ test jinglefile-no-hash-at-all-is-kept-unverified {a plain file whose sender nev
             [expr {[d file read -url [dict get $att url]] eq $payload}] \
             [dict get [d file describe -url [dict get $att url]] verified] [::ftt::sids d]
     } finally {
-        set ::taco_jinglefile::CHECKSUM_WAIT_MS $saved
+        set ::tacky_jinglefile::CHECKSUM_WAIT_MS $saved
     }
 } -result {verifying {session-accept received session-terminate/success} done//0 received 0 1 0 {}}
 
@@ -958,8 +958,8 @@ test jinglefile-no-hash-at-all-is-kept-at-the-senders-end {a plain file with no 
 } -result {session-accept done/0 received 0 {}}
 
 test jinglefile-checksum-wait-is-short-of-the-senders-grace {the wait for a checksum ends well before a sender like ours gives up on its receipt} -body {
-    expr {$::taco_jinglefile::CHECKSUM_WAIT_MS > 0
-        && 2 * $::taco_jinglefile::CHECKSUM_WAIT_MS <= $::taco_jinglefile::DONE_GRACE_MS}
+    expr {$::tacky_jinglefile::CHECKSUM_WAIT_MS > 0
+        && 2 * $::tacky_jinglefile::CHECKSUM_WAIT_MS <= $::tacky_jinglefile::DONE_GRACE_MS}
 } -result 1
 
 test jinglefile-uncheckable-hash-kept-unverified-at-the-senders-end {a file hashed only in a function we lack is kept unverified when the sender ends the session, no checksum having come} \
@@ -1231,21 +1231,21 @@ set ::ftt::JET_IV  [binary decode hex 0102030405060708090a0b0c]
 
 # Run $body with openKeyTransport (and keyTransport) answering $kt.
 proc ::ftt::with_kt {kt body} {
-    rename ::taco_omemo::Snit_methodopenKeyTransport ::taco_omemo::Snit_methodopenKeyTransport.real
-    rename ::taco_omemo::Snit_methodkeyTransport ::taco_omemo::Snit_methodkeyTransport.real
-    proc ::taco_omemo::Snit_methodopenKeyTransport {type selfns win self encNode peer} \
+    rename ::tacky_omemo::Snit_methodopenKeyTransport ::tacky_omemo::Snit_methodopenKeyTransport.real
+    rename ::tacky_omemo::Snit_methodkeyTransport ::tacky_omemo::Snit_methodkeyTransport.real
+    proc ::tacky_omemo::Snit_methodopenKeyTransport {type selfns win self encNode peer} \
         [list return $kt]
-    proc ::taco_omemo::Snit_methodkeyTransport {type selfns win self peer {len 16}} {
+    proc ::tacky_omemo::Snit_methodkeyTransport {type selfns win self peer {len 16}} {
         return [dict create key $::ftt::JET_KEY iv $::ftt::JET_IV \
             enc [j encrypted -ns eu.siacs.conversations.axolotl]]
     }
     try {
         uplevel 1 $body
     } finally {
-        rename ::taco_omemo::Snit_methodopenKeyTransport {}
-        rename ::taco_omemo::Snit_methodkeyTransport {}
-        rename ::taco_omemo::Snit_methodopenKeyTransport.real ::taco_omemo::Snit_methodopenKeyTransport
-        rename ::taco_omemo::Snit_methodkeyTransport.real ::taco_omemo::Snit_methodkeyTransport
+        rename ::tacky_omemo::Snit_methodopenKeyTransport {}
+        rename ::tacky_omemo::Snit_methodkeyTransport {}
+        rename ::tacky_omemo::Snit_methodopenKeyTransport.real ::tacky_omemo::Snit_methodopenKeyTransport
+        rename ::tacky_omemo::Snit_methodkeyTransport.real ::tacky_omemo::Snit_methodkeyTransport
     }
 }
 
@@ -1906,7 +1906,7 @@ test jinglefile-upload-needed-for-a-host-without-http {a host that cannot upload
     set path [::ftt::write_file pic.png 3000]
     set sid [::ftt::start_send $path]
     # The browser's shape: no transfer backend, so the fallback is the host's.
-    set ::taco_message::HostUploadsForTest 0
+    set ::tacky_message::HostUploadsForTest 0
     try {
         c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id t2 {
             j jingle -ns $::ftt::NS_JINGLE -action session-terminate -sid $sid {
@@ -1915,7 +1915,7 @@ test jinglefile-upload-needed-for-a-host-without-http {a host that cannot upload
         }]
         update
     } finally {
-        set ::taco_message::HostUploadsForTest ""
+        set ::tacky_message::HostUploadsForTest ""
     }
     set needed [lindex [::ftt::events c message <UploadNeeded>] end]
     set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
@@ -1944,7 +1944,7 @@ set ::ftt::remote [tacky_env -mock conn -capture-emit 1 \
         c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
         c omemo set_enabled -jid $::ftt::RBARE -value 0
         catch {tacky setting set -key file_transfer_p2p -value ""}
-        set ::taco_message::DirectEverywhereForTest 1
+        set ::tacky_message::DirectEverywhereForTest 1
     } -extra-cleanup {
         file delete -force -- $::ftt::root
     }]

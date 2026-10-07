@@ -103,7 +103,7 @@ proc conform_host_sink {args} {}
 set ::conform_host_seq 0
 
 # The remote backend's driver is the browser page, reporting through the
-# same entry point taco_calls' four tackymethods use.
+# same entry point tacky_calls' four tackymethods use.
 proc conform_drive_remote {what pc args} {
     switch -- $what {
         localDescription {
@@ -162,7 +162,7 @@ test media-conformance-host {the host backend conforms to tacky::media} -body {
 } -result {}
 
 # The pc the script creates carries none of the remote backend's per-call
-# options, so it is opened the way taco_calls does it: with a sid and an
+# options, so it is opened the way tacky_calls does it: with a sid and an
 # emitter. The conformance script's createPeer and openPreview have no room
 # for them, so the backend is wrapped for the run.
 test media-conformance-remote {the remote backend conforms to tacky::media} -setup {

@@ -93,7 +93,7 @@ namespace eval ::test::fast_int {
         -body {
             variable TEST
             set link [wait_call tacky account link_device -acc $TEST -device-name "Integration phone"]
-            set parsed [::taco_account::LoginUri parse [dict get $link uri]]
+            set parsed [::tacky_account::LoginUri parse [dict get $link uri]]
             list [dict get $link jid] [dict get $link mech] \
                 [expr {[dict get $link token] ne ""}] \
                 [expr {[dict get $link ua] ne [field $TEST user_agent_id]}] \
@@ -159,8 +159,8 @@ namespace eval ::test::fast_int {
             server_tacky
             # A token the server never issued, under the link's id: what a
             # device holds whose token the server has forgotten.
-            set bad [::taco_account::LoginUri build [dict replace \
-                [::taco_account::LoginUri parse [dict get $link uri]] token never-issued]]
+            set bad [::tacky_account::LoginUri build [dict replace \
+                [::tacky_account::LoginUri parse [dict get $link uri]] token never-issued]]
             set jid [wait_call tacky account add_from_uri -uri $bad]
             set ::test::fast_int::autherr {}
             tacky listen -tag fastrelink conn <AuthError> -acc $jid \

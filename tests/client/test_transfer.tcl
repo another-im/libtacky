@@ -191,7 +191,7 @@ test transfer-none-refuses {-transfer none fails every request at once} \
     } -result {1 {no transfer backend} none}
 
 test transfer-bad-backend {an unknown -transfer is refused at construction} -body {
-    catch {tacky_type create ::t2 -media-backend remote -transfer carrier} err
+    catch {tacky_driver create ::t2 -media-backend remote -transfer carrier} err
     catch {::t2 destroy}
     set err
 } -match glob -result {*-transfer must be builtin, host or none*}
@@ -204,7 +204,7 @@ test transfer-json-frames {the event is JSON with numbers and an object, the not
         ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-[pid]]
         file mkdir $::jdir
-        taco_type create ::taco -media-backend remote -transient 1 -transfer host \
+        tacky_type create ::taco -media-backend remote -transient 1 -transfer host \
             -config-dir $::jdir -data-dir $::jdir -cache-dir $::jdir
     } -cleanup {
         catch {::taco destroy}
@@ -511,7 +511,7 @@ test transfer-http-request-json {the same verb through tackyd-json: a typed resu
         ::tacky::wire::install_emit {apply {{json} {lappend ::jsonFrames $json}}}
         set ::jdir [file join [temporaryDirectory] tj-http-[pid]]
         file mkdir $::jdir
-        taco_type create ::taco -media-backend remote -transient 1 -transfer builtin \
+        tacky_type create ::taco -media-backend remote -transient 1 -transfer builtin \
             -config-dir $::jdir -data-dir $::jdir -cache-dir $::jdir
     } -cleanup {
         catch {::taco destroy}

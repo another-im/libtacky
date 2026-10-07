@@ -1,4 +1,4 @@
-# Tests for taco_mam result routing
+# Tests for tacky_mam result routing
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -224,7 +224,7 @@ test mam-query-ids-do-not-collide-across-sessions {a second session mints its ow
     {*}$mam_two_sessions \
     -body {
         c configure -jid user@test.example.com/res
-        taco_client c2 -host test.example.com -port 5222 \
+        tacky_client c2 -host test.example.com -port 5222 \
             -username user -password pass -resource res
         c2 configure -jid user@test.example.com/res
         set ids {}

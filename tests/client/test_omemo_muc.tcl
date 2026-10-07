@@ -1,4 +1,4 @@
-# OMEMO in group chats (XEP-0384 §5.7) under a real taco_client.
+# OMEMO in group chats (XEP-0384 §5.7) under a real tacky_client.
 #
 # Juliet is the client; the room's other members are omemo_test_peers --
 # another client's devices on the same ratchet -- one per device, which
@@ -38,7 +38,7 @@ namespace eval ::t {
 
 # The profile a room is written in (omemo.tcl PROFILES). The tests about
 # rooms rather than about a profile run under it.
-set ::t::P [lindex $::taco::omemo::PROFILES 0]
+set ::t::P [lindex $::xmpp::client::omemo::PROFILES 0]
 
 snit::type omemo_client_probe {
     option -client -default ""
@@ -108,12 +108,12 @@ proc ::t::device {jid dev} {
 # $jid publishes $devs (each a device made by `device`) under profile $p.
 proc ::t::publish {jid p devs} {
     variable H
-    srv put $jid [::taco::omemo::devicesNode $p] current \
-        [::taco::omemo::deviceListToNode $p $devs]
+    srv put $jid [::xmpp::client::omemo::devicesNode $p] current \
+        [::xmpp::client::omemo::deviceListToNode $p $devs]
     foreach dev $devs {
-        srv put $jid [::taco::omemo::bundlesNode $p $dev] \
+        srv put $jid [::xmpp::client::omemo::bundlesNode $p $dev] \
             [expr {$p eq "v2" ? $dev : "current"}] \
-            [::taco::omemo::bundleToNode [$H($jid,$dev) bundle $p]]
+            [::xmpp::client::omemo::bundleToNode [$H($jid,$dev) bundle $p]]
     }
 }
 
@@ -124,9 +124,9 @@ proc ::t::learnJuliet {h p} {
     # Its own list names itself alone, so it encrypts to no other device.
     $h set_device_list $::t::Owner($h) $p [list [$h device_id]]
     $h set_device_list $JBARE $p [list $dev]
-    set bundle [srv item $JBARE [::taco::omemo::bundlesNode $p $dev] \
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $dev] \
                     [expr {$p eq "v2" ? $dev : "current"}]]
-    $h set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle $p]
+    $h set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle $p]
 }
 
 proc ::t::presence {nick real affil {occ ""} {self 0} {type ""} {codes {}}} {
@@ -193,8 +193,8 @@ proc ::t::groupchat {h real nick occ text p {affixFrom ""} {outer {}}} {
     if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
     set n [incr ::t::seq]
     return [j message -from $ROOM/$nick -to $JFULL -type groupchat -id g$n {
-        j #as-is [::taco::omemo::encToNode [dict get $r enc]]
-        j encryption -ns urn:xmpp:eme:0 -namespace [::taco::omemo::ns $p] -name OMEMO
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace [::xmpp::client::omemo::ns $p] -name OMEMO
         j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
         j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
         if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
@@ -225,7 +225,7 @@ proc ::t::sent {} {
 proc ::t::keyed {stanza} {
     set enc [lindex [xsearch $stanza encrypted] 0]
     set out {}
-    foreach k [dict get [::taco::omemo::encFromNode $enc] keys] {
+    foreach k [dict get [::xmpp::client::omemo::encFromNode $enc] keys] {
         lappend out [dict get $k device]
     }
     lsort -integer $out
@@ -235,7 +235,7 @@ proc ::t::keyed {stanza} {
 proc ::t::readAs {h stanza} {
     variable JBARE
     set enc [lindex [xsearch $stanza encrypted] 0]
-    set d [$h decrypt $JBARE [::taco::omemo::encFromNode $enc]]
+    set d [$h decrypt $JBARE [::xmpp::client::omemo::encFromNode $enc]]
     if {[dict get $d status] ne "ok"} { return [dict get $d status] }
     set text [encoding convertfrom utf-8 [dict get $d plaintext]]
     if {[dict get $enc ns] eq "urn:xmpp:omemo:2"} {
@@ -327,7 +327,7 @@ test omemo-muc-switched-off-and-on {a private room can be switched off, and back
 
 # -- Sending ------------------------------------------------------------------
 
-foreach ::p $::taco::omemo::PROFILES {
+foreach ::p $::xmpp::client::omemo::PROFILES {
     test omemo-muc-sends-to-every-device-of-every-member-$::p \
         "a room message is encrypted to each device of each member, and ours ($::p)" \
         {*}$::t::common -body {
@@ -373,9 +373,9 @@ test omemo-muc-room-message-carries-the-fallback-body {an OMEMO room message goe
             [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet]
         c conn feed $echo
         ::t::settle
-        list [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::taco::omemo::FALLBACK_BODY]}] \
+        list [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::xmpp::client::omemo::FALLBACK_BODY]}] \
             [lmap e [xsearch $s encryption -ns urn:xmpp:eme:0] {
-                list [expr {[xsearch $e -get @namespace] eq [::taco::omemo::ns $::t::P]}] [xsearch $e -get @name]
+                list [expr {[xsearch $e -get @namespace] eq [::xmpp::client::omemo::ns $::t::P]}] [xsearch $e -get @name]
             }] \
             [llength [xsearch $s store -ns urn:xmpp:hints]] \
             [string first "fair verona" [::tacky::core::xml::write $s]] \
@@ -410,8 +410,8 @@ test omemo-muc-member-bundle-published-after-its-list-still-gets-the-send {a mem
         ::t::up
         ::t::device $::t::ROMEO 11; ::t::device $::t::MERC 21
         ::t::publish $::t::ROMEO $::t::P {11}
-        srv put $::t::MERC [::taco::omemo::devicesNode $::t::P] current \
-            [::taco::omemo::deviceListToNode $::t::P {21}]
+        srv put $::t::MERC [::xmpp::client::omemo::devicesNode $::t::P] current \
+            [::xmpp::client::omemo::deviceListToNode $::t::P {21}]
         set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member $::t::MERC admin]
         ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
         ::t::publish $::t::MERC $::t::P {21}
@@ -484,7 +484,7 @@ test omemo-muc-new-member-from-presence {an occupant the room makes a member is 
 
 # -- Receiving ----------------------------------------------------------------
 
-foreach ::p $::taco::omemo::PROFILES {
+foreach ::p $::xmpp::client::omemo::PROFILES {
     test omemo-muc-receives-from-an-occupant-$::p \
         "a member's room message is decrypted as the real JID its presence gave ($::p)" \
         {*}$::t::common -body {
@@ -534,7 +534,7 @@ test omemo-muc-occupant-id-mismatch-is-not-decrypted {a message under a nick who
             [dict get [lindex [::t::events <DecryptFailed>] end] -reason]
     } -result {{[OMEMO] Could not decrypt message: the room did not say who sent it} unknown_sender}
 
-foreach ::p $::taco::omemo::PROFILES {
+foreach ::p $::xmpp::client::omemo::PROFILES {
     test omemo-muc-own-reflection-confirms-the-row-$::p \
         "our own message coming back from the room confirms its row and keeps its text ($::p)" \
         {*}$::t::common -body {
@@ -558,8 +558,8 @@ test omemo-muc-our-other-device-is-read {a message our other device wrote to the
         ::t::privateRoom $::t::P
         set h [::t::device $::t::JBARE 77]
         # On our list, as a device of ours is.
-        srv put $::t::JBARE [::taco::omemo::devicesNode $::t::P] current \
-            [::taco::omemo::deviceListToNode $::t::P [list [c omemo device_id] 77]]
+        srv put $::t::JBARE [::xmpp::client::omemo::devicesNode $::t::P] current \
+            [::xmpp::client::omemo::deviceListToNode $::t::P [list [c omemo device_id] 77]]
         c omemo FetchDevicelist $::t::JBARE $::t::P [list apply {args {}}]
         ::t::settle
         ::t::learnJuliet $h $::t::P
@@ -604,7 +604,7 @@ proc ::t::mamPage {msgs} {
     settle
 }
 
-foreach ::p $::taco::omemo::PROFILES {
+foreach ::p $::xmpp::client::omemo::PROFILES {
     test omemo-muc-archive-is-read-by-occupant-id-$::p \
         "the room's archive is decrypted by the occupant-id the room vouched for, never the nick ($::p)" \
         {*}$::t::common -body {
@@ -645,15 +645,15 @@ proc ::t::withholdRomeoV2 {} {
     ::t::publish $::t::ROMEO legacy {11 12}
     c conn feed [j message -from $::t::ROMEO -to $::t::JFULL -type headline {
         j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node [::taco::omemo::devicesNode v2] {
-                j item -id current { j #as-is [::taco::omemo::deviceListToNode v2 {}] }
+            j items -node [::xmpp::client::omemo::devicesNode v2] {
+                j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode v2 {}] }
             }
         }
     }]
     c conn feed [j message -from $::t::ROMEO -to $::t::JFULL -type headline {
         j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node [::taco::omemo::devicesNode legacy] {
-                j item -id current { j #as-is [::taco::omemo::deviceListToNode legacy {11 12}] }
+            j items -node [::xmpp::client::omemo::devicesNode legacy] {
+                j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode legacy {11 12}] }
             }
         }
     }]
@@ -719,14 +719,14 @@ proc ::t::pm {h real nick text p} {
     # The fallback body every OMEMO message carries (XEP-0384 §4.7, what
     # Conversations and Gajim send and what BuildMessageStanza writes).
     return [j message -from $ROOM/$nick -to $JFULL -type chat -id pm[incr ::t::seq] {
-        j body -body $::taco::omemo::FALLBACK_BODY
-        j #as-is [::taco::omemo::encToNode [dict get $r enc]]
+        j body -body $::xmpp::client::omemo::FALLBACK_BODY
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
         j store -ns urn:xmpp:hints
         j x -ns http://jabber.org/protocol/muc#user
     }]
 }
 
-foreach ::p $::taco::omemo::PROFILES {
+foreach ::p $::xmpp::client::omemo::PROFILES {
     test omemo-muc-private-message-is-read-as-the-occupant-$::p \
         "a room's private message is decrypted as the occupant's real JID and filed under room/nick, and nothing is pinned or answered under the room's JID ($::p)" \
         {*}$::t::common -body {
@@ -765,7 +765,7 @@ test omemo-muc-private-message-with-the-fallback-body-is-decrypted-live {a room'
             [lmap r [c message messagestore rows $::t::ROOM/romeo] {dict get $r body}] \
             [::t::events <DecryptFailed>] \
             [expr {[llength [c conn get_written]] > 0}]
-    } -result [list $::taco::omemo::FALLBACK_BODY {psst} {} 1]
+    } -result [list $::xmpp::client::omemo::FALLBACK_BODY {psst} {} 1]
 
 test omemo-muc-private-message-from-an-unnamed-occupant {a private message from an occupant whose real JID the room never gave is a placeholder and a <DecryptFailed>, decrypted as nobody} \
     {*}$::t::common -body {

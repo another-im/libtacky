@@ -2,7 +2,7 @@
 # messaged us, and who isn't on our roster, can find our OMEMO identity
 # through PEP alone.
 #
-# Backported from legacy-tacky/tests/taco_integration on 2026-09-18. Two
+# Backported from legacy-tacky/tests/tacky_integration on 2026-09-18. Two
 # changes, both for the current backend: tacky_env takes
 # `-taco-args [server_args taco]` so the front end trusts the launcher's
 # certificate, and `DoPublishDevicelist L` is now `PublishDevicelist legacy L`

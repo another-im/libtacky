@@ -1,4 +1,4 @@
-# taco_search - finding people: XEP-0030 service discovery on the account's
+# tacky_search - finding people: XEP-0030 service discovery on the account's
 # domain, XEP-0055 Jabber Search against whatever answers it, and the
 # resolution of a typed address to the JID a gateway (XEP-0100) gives it.
 #
@@ -49,7 +49,7 @@
 #   tacky listen search <Services> -acc $acc
 #       -services {...}   the discovered list, after every discovery.
 
-snit::type taco_search {
+snit::type tacky_search {
     variable client
     # The services found on the domain: list of dicts.
     variable Services {}

@@ -1,10 +1,10 @@
-# Unit tests for taco_client_bus
+# Unit tests for tacky_client_bus
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::client
 
 test bus-subscribe-publish {subscribe and publish delivers to subscriber} \
-    -setup { taco_client_bus create testbus } \
+    -setup { tacky_client_bus create testbus } \
     -cleanup { testbus destroy } \
     -body {
         set got {}
@@ -14,7 +14,7 @@ test bus-subscribe-publish {subscribe and publish delivers to subscriber} \
     } -result {-x 1}
 
 test bus-unsubscribe-removes {unsubscribe stops delivery} \
-    -setup { taco_client_bus create testbus } \
+    -setup { tacky_client_bus create testbus } \
     -cleanup { testbus destroy } \
     -body {
         set got {}
@@ -26,7 +26,7 @@ test bus-unsubscribe-removes {unsubscribe stops delivery} \
     } -result {1}
 
 test bus-unsubscribe-by-tag-multiple {unsubscribe removes all events for that tag} \
-    -setup { taco_client_bus create testbus } \
+    -setup { tacky_client_bus create testbus } \
     -cleanup { testbus destroy } \
     -body {
         set got {}
@@ -41,7 +41,7 @@ test bus-unsubscribe-by-tag-multiple {unsubscribe removes all events for that ta
     } -result {A B}
 
 test bus-multiple-subscribers {multiple subscribers on same event both fire} \
-    -setup { taco_client_bus create testbus } \
+    -setup { tacky_client_bus create testbus } \
     -cleanup { testbus destroy } \
     -body {
         set got {}
@@ -52,21 +52,21 @@ test bus-multiple-subscribers {multiple subscribers on same event both fire} \
     } -result {s1 s2}
 
 test bus-publish-no-subscribers {publish with no subscribers is a no-op} \
-    -setup { taco_client_bus create testbus } \
+    -setup { tacky_client_bus create testbus } \
     -cleanup { testbus destroy } \
     -body {
         testbus publish <NoSuchEvent> -data 123
     } -result {}
 
 test bus-unsubscribe-nonexistent {unsubscribe unknown tag is a no-op} \
-    -setup { taco_client_bus create testbus } \
+    -setup { tacky_client_bus create testbus } \
     -cleanup { testbus destroy } \
     -body {
         testbus unsubscribe nosuchtag
     } -result {}
 
 test bus-unsubscribe-preserves-others {unsubscribe one tag preserves other tags on same event} \
-    -setup { taco_client_bus create testbus } \
+    -setup { tacky_client_bus create testbus } \
     -cleanup { testbus destroy } \
     -body {
         set got {}

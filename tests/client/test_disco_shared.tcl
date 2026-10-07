@@ -124,7 +124,7 @@ proc mkent {args} {
     fake_entity ::ent {*}$args
 }
 proc mkdisco {args} {
-    taco_disco ::disco -client ::ent {*}$args
+    tacky_disco ::disco -client ::ent {*}$args
     ::ent attach disco ::disco
 }
 proc cleanup {} {
@@ -333,12 +333,12 @@ test disco-shared-serve-version {serve version tells the name and the version (t
 
 test disco-shared-serve-time {serve time answers tzo and utc from the clock seams, to whom -allow lets, and advertises urn:xmpp:time} {*}$common -body {
     ::disco serve time -allow [list apply {{from} { string match friend@* $from }}]
-    set ::taco_disco::Now 1166551115
-    set ::taco_disco::Zone -0600
+    set ::tacky_disco::Now 1166551115
+    set ::tacky_disco::Zone -0600
     set r [ask urn:xmpp:time time]
     set no [cond [ask urn:xmpp:time time stranger@x/y]]
-    set ::taco_disco::Now ""
-    set ::taco_disco::Zone ""
+    set ::tacky_disco::Now ""
+    set ::tacky_disco::Zone ""
     list [xsearch $r time tzo -get body] [xsearch $r time utc -get body] $no \
         [expr {"urn:xmpp:time" in [feats [info? $D]]}] [::disco served]
 } -result {-06:00 2006-12-19T17:58:35Z {cancel service-unavailable} 1 time}
@@ -387,22 +387,22 @@ test disco-shared-asking-through-the-entity {describe and items ask through the 
 # -- caps over the disco module --------------------------------------------------------
 
 test disco-shared-caps-on-a-component-advertises-nothing-of-its-own {caps on a component registers nothing and serves nothing: its ver hashes exactly what disco answers, node#ver answers it, and a change makes a new ver and retires the old node} {*}$common -body {
-    taco_caps ::caps -client ::ent
+    tacky_caps ::caps -client ::ent
     ::ent attach caps ::caps
     set root [feats [info? $D]]
     set c1 [::caps cNode]
     set ver1 [xsearch $c1 -get @ver]
     set node1 "[xsearch $c1 -get @node]#$ver1"
-    set a [expr {$ver1 eq [taco_caps::HashDiscoQuery [::disco query]]}]
+    set a [expr {$ver1 eq [tacky_caps::HashDiscoQuery [::disco query]]}]
     set b [expr {[xsearch [q [info? $D $node1]] -get @node] eq $node1}]
     ::disco feature urn:new
     set ver2 [xsearch [::caps cNode] -get @ver]
     list $root $a $b [expr {$ver2 ne $ver1}] [cond [info? $D $node1]] \
-        [expr {$ver2 eq [taco_caps::HashDiscoQuery [::disco query]]}] [dict get [::caps own] features]
+        [expr {$ver2 eq [tacky_caps::HashDiscoQuery [::disco query]]}] [dict get [::caps own] features]
 } -result [list [list $INFO $ITEMS] 1 1 1 {cancel item-not-found} 1 [list $INFO $ITEMS urn:new]]
 
 test disco-shared-caps-made-before-disco-on-a-client {on a client caps is made first: its identity, its features and what modules added before disco existed reach the disco module at <DiscoReady>, with ping, version and time served; later additions go straight in and change the ver} -setup {mkent -kind client -jid me@example.test/r -client-name Bot -client-form phone} -cleanup cleanup -body {
-    taco_caps ::caps -client ::ent
+    tacky_caps ::caps -client ::ent
     ::ent attach caps ::caps
     ::caps addFeature urn:early
     mkdisco

@@ -11,8 +11,8 @@ set st_live [tacky_env -mock conn -account $acc]
 # The store under test, as test_messagestore.tcl builds one.
 set st_common {
     -setup {
-        taco_store create st_store
-        taco_messagestore create store -store st_store \
+        tacky_store create st_store
+        tacky_messagestore create store -store st_store \
             -account [st_store account_id juliet@example.com]
     }
     -cleanup {

@@ -1,4 +1,4 @@
-# taco_color - XEP-0392 Consistent Color Generation.
+# tacky_color - XEP-0392 Consistent Color Generation.
 #
 # One colour per identifier, the same in every client of every account, so a
 # contact's initial and a room-mate's nick look alike wherever they are drawn.
@@ -188,7 +188,7 @@ proc color::FromLinear {c} {
 
 # -- the module on taco -------------------------------------------------------
 
-snit::type taco_color {
+snit::type tacky_color {
 
     # The text one request names: exactly one of -text, -jid, -nick.
     proc TextOf {args} {

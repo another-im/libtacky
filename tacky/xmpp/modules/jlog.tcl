@@ -577,7 +577,7 @@ if {[info commands jlog] eq ""} {
 
 # The `log` module: the singleton above reached through the tacky API, so a
 # frontend writes into the same file as the backend.
-snit::type taco_log {
+snit::type tacky_log {
     # taco's own cache dir, so an embedded host's sandbox and -transient's temp
     # root each get the log instead of the real user's.
     option -cache-dir -default "" -readonly yes

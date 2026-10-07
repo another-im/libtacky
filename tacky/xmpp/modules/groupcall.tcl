@@ -1,7 +1,7 @@
 # Group calls: XEP-0272 Multiparty Jingle (Muji) with XEP-0482 call
 # invites. Everyone taking part announces the call in their MUC presence,
 # and every participant holds one Jingle session with every other: a mesh.
-# Those sessions are ordinary taco_calls legs (calls.tcl, "Group-call
+# Those sessions are ordinary tacky_calls legs (calls.tcl, "Group-call
 # legs"); this module decides where the call is held, who calls whom and
 # when, and which payload types are announced. Ported from upstream tacky's
 # groupcall.tcl (e7b5109), with the gaps its review found closed (see
@@ -120,7 +120,7 @@
 # our own legs given up for a crossing initiate, whose ending is no news.
 # Live/Asking/Gen: whether a hosted call is still going (see there).
 
-snit::type taco_groupcall {
+snit::type tacky_groupcall {
     option -client -readonly yes
 
     typevariable NS         urn:xmpp:jingle:muji:0
@@ -432,7 +432,7 @@ snit::type taco_groupcall {
     }
 
     # =========================================================================
-    # taco_calls hook: an inbound session-initiate with <muji room/>
+    # tacky_calls hook: an inbound session-initiate with <muji room/>
     # =========================================================================
 
     # Whether $peer may open a leg of $room's call with this session: our
@@ -846,7 +846,7 @@ snit::type taco_groupcall {
         }
     }
 
-    # The legs are taco_calls' to end when the next stream comes up (or to
+    # The legs are tacky_calls' to end when the next stream comes up (or to
     # keep, if it resumes); only the room state is ours to drop, and nothing
     # goes on the wire. A reconnecting client never sees <Disconnect>, so a
     # fresh stream (<Ready>, never fired on resumption) ends it too: by then
@@ -1504,7 +1504,7 @@ snit::type taco_groupcall {
 
     # <muji> with one <content> per media, in the jingle namespace so Dino
     # reads it (Movim does the same). The content name is the media name,
-    # which is also the leg's m-line label (taco_calls MID / VIDEO_MID):
+    # which is also the leg's m-line label (tacky_calls MID / VIDEO_MID):
     # XEP-0272 §3 matches session contents to conference ones by name.
     method ContentsNode {payloads} {
         return [j muji -ns $NS {

@@ -1,6 +1,6 @@
 # Process-global camera selection. Mirrors audio.tcl: cameras belong to
 # the machine, not an XMPP account, so enumeration and the preferred
-# camera live here on taco_type.
+# camera live here on tacky_type.
 #
 # tacky video enumerate_cameras  ?-command $cb?
 #   ;# $cb receives a list of {name <str> id <str> facing <int>}. Empty on a
@@ -20,7 +20,7 @@
 
 package require tacky::media
 
-snit::type taco_video {
+snit::type tacky_video {
     option -taco -default ""
 
     # Where a synchronous backend's camera list lands, see enumerate_cameras.
@@ -31,7 +31,7 @@ snit::type taco_video {
     }
 
     # Plain method, not tackymethod: asynchronous, for the reasons in
-    # taco_audio's enumerate_devices.
+    # tacky_audio's enumerate_devices.
     method enumerate_cameras {args} {
         set cmd ""
         if {[dict exists $args -command]} { set cmd [dict get $args -command] }

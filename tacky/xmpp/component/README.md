@@ -40,7 +40,7 @@ close's grace (`destroy` below), and the entity, a snit object named
 ## The entity
 
 Each handle has one entity, the object a module of tacky/xmpp/modules/ is
-handed as `-client`. The client's `taco_client` (modules/client.tcl) is the
+handed as `-client`. The client's `tacky_client` (modules/client.tcl) is the
 other kind of entity; a module that calls only what both have is *shared*:
 the same file serves an account's client and a component. The interface
 (entity.tcl's header has it in full):
@@ -276,10 +276,10 @@ from the parts, whose namespace path is it):
                  max_sessions_per_jid | defer_timeout | name | reconnect | backoff
     Entity H -> E                      the handle's entity
     LoadModule H NAME ?-opt value ..? -> the module's command
-                                       the module taco_NAME on the entity,
+                                       the module tacky_NAME on the entity,
                                        made once with -client E and the
                                        options (tacky/xmpp/modules/NAME.tcl
-                                       sourced when taco_NAME is not defined
+                                       sourced when tacky_NAME is not defined
                                        yet); a second call returns it as it is
     Publish H EVENT ?ARG ..?           an event on the entity's bus
     Request H NODE CB MS -> id         send an iq get/set that has its `to`

@@ -176,15 +176,15 @@ test selfchat-upload-slot-asks-personal-storage {an upload in the chat with ones
     } -result {storage.example.com media.example.com}
 
 test selfchat-single-device-is-sealed {a note to oneself from an account with no other device is OMEMO-encrypted: one key, for this device, and no clear body} \
-    {*}$self_env -constraints {[::taco::omemo::extension_present]} -body {
+    {*}$self_env -constraints {[::xmpp::client::omemo::extension_present]} -body {
         self_ready
         # A fresh identity is made once our own lists have answered
         # (omemo.tcl AwaitOwnListsForNewDevice): no node for either here.
-        foreach p $::taco::omemo::PROFILES {
+        foreach p $::xmpp::client::omemo::PROFILES {
             $::_client omemo OnOwnListForNewDevice user@example.com $p {} 1
         }
         set mine [$::_client omemo device_id]
-        foreach p $::taco::omemo::PROFILES {
+        foreach p $::xmpp::client::omemo::PROFILES {
             $::_client omemo ApplyDevicelist user@example.com $p [list $mine]
         }
         set mode [$::_client message OutgoingEncMode user@example.com chat]
@@ -203,15 +203,15 @@ test selfchat-single-device-is-sealed {a note to oneself from an account with no
     } -result {omemo 1 1 0 omemo pending}
 
 test selfchat-unsealable-send-fails-never-clear {a chat switched on whose peer has no OMEMO device cannot be sealed: the row fails with fail_reason encrypt and nothing goes out in clear} \
-    {*}$self_env -constraints {[::taco::omemo::extension_present]} -body {
+    {*}$self_env -constraints {[::xmpp::client::omemo::extension_present]} -body {
         self_ready
         # A fresh identity is made once our own lists have answered
         # (omemo.tcl AwaitOwnListsForNewDevice): no node for either here.
-        foreach p $::taco::omemo::PROFILES {
+        foreach p $::xmpp::client::omemo::PROFILES {
             $::_client omemo OnOwnListForNewDevice user@example.com $p {} 1
         }
         set mine [$::_client omemo device_id]
-        foreach p $::taco::omemo::PROFILES {
+        foreach p $::xmpp::client::omemo::PROFILES {
             $::_client omemo ApplyDevicelist user@example.com $p [list $mine]
             $::_client omemo ApplyDevicelist alice@example.com $p {}
         }

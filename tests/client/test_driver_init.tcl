@@ -1,5 +1,5 @@
 # tacky::driver's one-call boot, tacky_init (tests/driver/driver.tcl).
-# The other suites build tacky_type directly (helpers.tcl), so this is where
+# The other suites build tacky_driver directly (helpers.tcl), so this is where
 # the boot examples/tacky-tk uses is shown to leave a working ::tacky and
 # taco's background-error reporter.
 package require tcltest
@@ -20,10 +20,10 @@ test tackydriver-init-builds-the-in-process-front-end {tacky_init leaves ::tacky
         tacky_init {*}$boot_args
         list [info object class ::tacky] [tacky account list] \
             [tacky account exists -acc nobody@example.com]
-    } -cleanup init_cleanup -result {::tacky_type {} 0}
+    } -cleanup init_cleanup -result {::tacky_driver {} 0}
 
 test tackydriver-init-installs-tacos-bgerror {after tacky_init a background error goes to taco's reporter} \
     -body {
         tacky_init {*}$boot_args
-        string match {*::taco_bg::report*} [info body ::bgerror]
+        string match {*::tacky_bg::report*} [info body ::bgerror]
     } -cleanup init_cleanup -result 1

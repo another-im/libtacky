@@ -1,4 +1,4 @@
-# taco_nick - manages XEP-0172 User Nickname via PEP.
+# tacky_nick - manages XEP-0172 User Nickname via PEP.
 
 # Publishes and receives nicknames via PubSub node
 # http://jabber.org/protocol/nick.  Caches nicknames in SQLite and
@@ -24,7 +24,7 @@
 # is dropped and <Changed> goes out (XEP-0172 publishes an empty
 # <nick/> to clear it).
 
-snit::type taco_nick {
+snit::type tacky_nick {
     typevariable NS http://jabber.org/protocol/nick
     variable client
 
@@ -73,7 +73,7 @@ snit::type taco_nick {
         array set opts $args
         set nick $opts(-nick)
         $client pubsub publishItem $NS [j item {
-            j nick -ns $::taco_nick::NS -body $nick
+            j nick -ns $::tacky_nick::NS -body $nick
         }] {} [mymethod OnPublishResult $nick $opts(-command) $opts(-onerror)]
     }
 
@@ -164,7 +164,7 @@ snit::type taco_nick {
     # none.
     proc NickOf {item} {
         if {$item eq ""} { return "" }
-        string trim [xsearch $item nick -ns $::taco_nick::NS -get body]
+        string trim [xsearch $item nick -ns $::tacky_nick::NS -get body]
     }
 
     # Cache a JID's nick as the PEP item it is: publisher, the nick node, one

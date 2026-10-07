@@ -85,7 +85,7 @@ proc dirSetup {} {
     set ::brokerAsked {}
     set ::brokerDown 0
     jlog configure -logproc {apply {{msg} {}}}
-    taco_type create ::taco -media-backend remote -transient 1 \
+    tacky_type create ::taco -media-backend remote -transient 1 \
         -config-dir $::dirDir -data-dir $::dirDir -cache-dir $::dirDir \
         -directory [list domain $::dir host 127.0.0.1 port [peer port] secret hunter2 \
             broker http://broker.test:8080 token t0ken rate 3 domain-rate 5 global-rate 8 \

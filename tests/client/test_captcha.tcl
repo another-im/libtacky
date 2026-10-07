@@ -1,4 +1,4 @@
-# Tests for taco_captcha: XEP-0158 challenges that arrive in a message, the
+# Tests for tacky_captcha: XEP-0158 challenges that arrive in a message, the
 # <Challenge> the host hears, and the answer it sends back; and who may ask
 # (the stranger rule, MEDIA.md §5.4, which the fixture leaves open and the
 # tests about it close).
@@ -191,15 +191,15 @@ proc captcha_wait {ms} {
 # Join room@conference.example.com with the join timeout at $ms, run
 # $script, and give back {the join's error, the room still known}.
 proc captcha_join_with_timeout {ms script} {
-    set old $::taco_muc::JoinTimeoutMs
-    set ::taco_muc::JoinTimeoutMs $ms
+    set old $::tacky_muc::JoinTimeoutMs
+    set ::tacky_muc::JoinTimeoutMs $ms
     try {
         set ::joinerr {}
         $::_client muc join -jid room@conference.example.com -nick me \
             -onerror [list apply {{e} { set ::joinerr $e }}]
         uplevel 1 $script
     } finally {
-        set ::taco_muc::JoinTimeoutMs $old
+        set ::tacky_muc::JoinTimeoutMs $old
     }
     list $::joinerr [$::_client muc IsKnown room@conference.example.com]
 }

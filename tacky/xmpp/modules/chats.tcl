@@ -17,7 +17,7 @@ if 0 {
         INSERTs into a single event.
 }
 
-snit::type taco_chats {
+snit::type tacky_chats {
     option -client -readonly yes
 
     variable client

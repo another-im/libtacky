@@ -85,7 +85,7 @@ tacky_test link-user-agent-id-is-a-uuid-and-stable {user_agent_id is a version 4
 tacky_test link-uri-build {the URI is xmpp:<jid>?login;token=..;ua=..;mech=..;ws=.. with the values escaped} \
     -modes direct \
     -body {
-        ::taco_account::LoginUri build [dict create jid user@example.com \
+        ::tacky_account::LoginUri build [dict create jid user@example.com \
             token "ab+c/d=" ua $::UA mech HT-SHA-256-NONE ws wss://example.com/ws]
     } -result "xmpp:user%40example.com?login;token=ab%2Bc%2Fd%3D;ua=$UA;mech=HT-SHA-256-NONE;ws=wss%3A%2F%2Fexample.com%2Fws"
 
@@ -95,8 +95,8 @@ tacky_test link-uri-round-trip {parse returns what build was given, ws included 
         set with [dict create jid user@example.com token "ab+c/d=" ua $::UA \
             mech HT-SHA-256-NONE ws wss://example.com/ws]
         set without [dict remove $with ws]
-        set a [::taco_account::LoginUri parse [::taco_account::LoginUri build $with]]
-        set b [::taco_account::LoginUri parse [::taco_account::LoginUri build $without]]
+        set a [::tacky_account::LoginUri parse [::tacky_account::LoginUri build $with]]
+        set b [::tacky_account::LoginUri parse [::tacky_account::LoginUri build $without]]
         list [expr {$a eq $with}] [dict get $b ws] [dict get $b token]
     } -result {1 {} ab+c/d=}
 
@@ -107,7 +107,7 @@ tacky_test link-uri-parse-refuses-other-links {an invitation, junk, and a link m
         foreach uri [list "xmpp:bob@example.org?roster;preauth=T" "https://example.com" \
                           "xmpp:user@example.com?login;ua=$::UA;mech=HT-SHA-256-NONE" \
                           "xmpp:example.com?login;token=t;ua=$::UA;mech=HT-SHA-256-NONE"] {
-            catch {::taco_account::LoginUri parse $uri} msg
+            catch {::tacky_account::LoginUri parse $uri} msg
             lappend out $msg
         }
         set out
@@ -116,14 +116,14 @@ tacky_test link-uri-parse-refuses-other-links {an invitation, junk, and a link m
 tacky_test link-uri-authority-form {xmpp://account/jid?login... names the target in its path} \
     -modes direct \
     -body {
-        dict get [::taco_account::LoginUri parse \
+        dict get [::tacky_account::LoginUri parse \
             "xmpp://me@other.example/user@Example.COM?login;token=t;ua=$::UA;mech=HT-SHA-256-NONE"] jid
     } -result user@example.com
 
 tacky_test link-add-from-uri {add_from_uri stores the four fields, answers the JID, and the account has no password} \
     -modes direct \
     -body {
-        set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+        set uri [::tacky_account::LoginUri build [dict create jid new@example.com \
             token tok ua $::UA mech HT-SHA-256-NONE ws wss://example.com/ws]]
         set jid [wait_call tacky account add_from_uri -uri $uri]
         set d [wait_call tacky account get -acc new@example.com]
@@ -140,7 +140,7 @@ tacky_test link-add-from-uri-rejects-junk {add_from_uri answers -onerror for a U
 tacky_test link-add-from-uri-on-an-account-with-a-password {a link naming an account already here that holds a password replaces its token, but does not repoint the account its stored password signs in to} \
     {*}$common \
     -body {
-        set uri [::taco_account::LoginUri build [dict create jid user@example.com \
+        set uri [::tacky_account::LoginUri build [dict create jid user@example.com \
             token tok ua $::UA mech HT-SHA-256-NONE ws wss://evil.example/ws]]
         set jid [wait_call tacky account add_from_uri -uri $uri]
         set d [wait_call tacky account get -acc user@example.com]
@@ -156,7 +156,7 @@ tacky_test link-add-from-uri-links-an-account-again {a link naming a linked acco
         wait_call tacky account store_fast_token -acc new@example.com -token dead \
             -mechanism HT-SHA-256-EXPR -expiry 2027-01-01T00:00:00Z
         wait_call tacky account fast_token_used -acc new@example.com -token dead -count 7
-        set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+        set uri [::tacky_account::LoginUri build [dict create jid new@example.com \
             token fresh ua $::UA mech HT-SHA-256-NONE ws wss://example.com/ws]]
         set jid [wait_call tacky account add_from_uri -uri $uri]
         set d [wait_call tacky account get -acc new@example.com]
@@ -175,7 +175,7 @@ tacky_test link-add-from-uri-reconnects-an-enabled-account {linking an enabled a
         # An invalidation asked for the old token is the old token's.
         wait_call tacky account invalidate_fast_token -acc new@example.com
         set before [$c cget -fast-token-invalidate]
-        set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+        set uri [::tacky_account::LoginUri build [dict create jid new@example.com \
             token fresh ua $::UA mech HT-SHA-256-NONE ws {}]]
         wait_call tacky account add_from_uri -uri $uri
         list $before [$c cget -fast-token] [$c cget -user-agent-id] [$c cget -fast-token-invalidate]
@@ -186,9 +186,9 @@ tacky_test link-uri-websocket-must-be-wss {a link whose websocket is not wss:// 
     -body {
         set out {}
         foreach ws {ws://example.com/ws https://example.com/ws wss:// WSS://example.com/ws} {
-            set uri [::taco_account::LoginUri build [dict create jid new@example.com \
+            set uri [::tacky_account::LoginUri build [dict create jid new@example.com \
                 token tok ua $::UA mech HT-SHA-256-NONE ws $ws]]
-            lappend out [expr {[catch {::taco_account::LoginUri parse $uri} m] ? $m : [dict get $m ws]}]
+            lappend out [expr {[catch {::tacky_account::LoginUri parse $uri} m] ? $m : [dict get $m ws]}]
         }
         set out
     } -result {{the link's websocket is not wss://} {the link's websocket is not wss://} {the link's websocket is not wss://} WSS://example.com/ws}
@@ -449,7 +449,7 @@ tacky_test link-device-yields-the-uri {the token event ends the session and answ
         mocksession::event $h {type fast_token token T0k+en= mechanism HT-SHA-256-NONE expiry 2027-01-01T00:00:00Z}
         wait_var ::_link_result
         set r $::_link_result
-        set parsed [::taco_account::LoginUri parse [dict get $r uri]]
+        set parsed [::tacky_account::LoginUri parse [dict get $r uri]]
         list [dict get $r jid] [dict get $r token] [expr {[dict get $r ua] eq $ua}] \
             [dict get $r mech] [dict get $r ws] \
             [expr {[dict remove $r uri] eq $parsed}] \
@@ -472,7 +472,7 @@ tacky_test link-device-leaves-the-account-alone {the linked token is the other d
 
 # taco's own -device-name and -client-name are read-only, set by the
 # host at start; the test sets them where snit keeps them.
-proc taco_option {name value} {
+proc tacky_option {name value} {
     set taco [info object namespace ::tacky]::taco
     set [lindex [$taco info vars options] 0]($name) $value
 }
@@ -480,8 +480,8 @@ proc taco_option {name value} {
 tacky_test link-device-names-the-new-device-on-a-named-installation {on an installation with its own device and client name, the link session is the new device's name and still opens} \
     {*}$link_common \
     -body {
-        taco_option -device-name "Ann's desktop"
-        taco_option -client-name "Example (Qt)"
+        tacky_option -device-name "Ann's desktop"
+        tacky_option -client-name "Example (Qt)"
         set h [start_link -device-name "Ann's phone"]
         list [dict get [mocksession::config $h] -device-name] $::_link_error
     } -result {{Ann's phone} {}}
@@ -534,9 +534,9 @@ tacky_test link-device-needs-a-password {an account signed in by token alone can
 tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 reader: its fragment dropped, an unescaped + and = kept, a malformed % refused} \
     -modes direct \
     -body {
-        set a [::taco_account::LoginUri parse "xmpp:user@example.com?login;token=ab+c==;ua=$::UA;mech=HT-SHA-256-NONE#qr"]
+        set a [::tacky_account::LoginUri parse "xmpp:user@example.com?login;token=ab+c==;ua=$::UA;mech=HT-SHA-256-NONE#qr"]
         list [dict get $a token] \
-            [catch {::taco_account::LoginUri parse "xmpp:user@example.com?login;token=%G1;ua=$::UA;mech=HT-SHA-256-NONE"} m] $m
+            [catch {::tacky_account::LoginUri parse "xmpp:user@example.com?login;token=%G1;ua=$::UA;mech=HT-SHA-256-NONE"} m] $m
     } -result {ab+c== 1 {malformed percent-encoding in "%G1"}}
 
 # -- account parse_uri: what a link does (XEP-0445, XEP-0379, the device link) --

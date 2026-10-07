@@ -1,5 +1,5 @@
 if 0 {
-    taco_mucsub - ejabberd's MUC/Sub (urn:xmpp:mucsub:0).
+    tacky_mucsub - ejabberd's MUC/Sub (urn:xmpp:mucsub:0).
 
     A user subscribes to a room and is sent its traffic without being in it:
     no presence, no join, so a phone that sleeps does not leave and rejoin
@@ -55,7 +55,7 @@ if 0 {
     kicked or banned) with `mucsub OnRoomGone $room $reason`.
 }
 
-snit::type taco_mucsub {
+snit::type tacky_mucsub {
     typevariable NS urn:xmpp:mucsub:0
     typevariable NS_EVENT http://jabber.org/protocol/pubsub#event
     typevariable NODE_PREFIX urn:xmpp:mucsub:nodes:

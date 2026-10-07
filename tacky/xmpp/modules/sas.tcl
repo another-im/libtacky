@@ -19,8 +19,8 @@
 package require sha256
 
 # index -> {emoji name}
-namespace eval ::taco_calls {}
-set ::taco_calls::SAS_EMOJI {
+namespace eval ::tacky_calls {}
+set ::tacky_calls::SAS_EMOJI {
     {🐶 Dog} {🐱 Cat} {🦁 Lion} {🐎 Horse} {🦄 Unicorn} {🐷 Pig} {🐘 Elephant} {🐰 Rabbit}
     {🐼 Panda} {🐓 Rooster} {🐧 Penguin} {🐢 Turtle} {🐟 Fish} {🐙 Octopus} {🦋 Butterfly} {🌷 Flower}
     {🌳 Tree} {🌵 Cactus} {🍄 Mushroom} {🌏 Globe} {🌙 Moon} {☁️ Cloud} {🔥 Fire} {🍌 Banana}
@@ -52,9 +52,9 @@ proc calls_sas {args} {
 }
 
 proc calls_sas_emoji {sas} {
-    lmap i $sas { lindex $::taco_calls::SAS_EMOJI $i 0 }
+    lmap i $sas { lindex $::tacky_calls::SAS_EMOJI $i 0 }
 }
 
 proc calls_sas_names {sas} {
-    lmap i $sas { lindex $::taco_calls::SAS_EMOJI $i 1 }
+    lmap i $sas { lindex $::tacky_calls::SAS_EMOJI $i 1 }
 }

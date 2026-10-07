@@ -1,17 +1,17 @@
-# taco_omemo under a real taco_client.
+# tacky_omemo under a real tacky_client.
 #
 # test_omemo.tcl drives the module through `omemo_test_client`, a stand-in that
-# provides the surface taco_omemo uses -- store, account_id, bus, iq, pubsub,
+# provides the surface tacky_omemo uses -- store, account_id, bus, iq, pubsub,
 # caps, emit, write, message, setting, cget -jid -- with the real `iq`,
-# `taco_client_bus`, `taco_store` and `taco_setting` underneath. That was
-# written when `taco_client` could not be constructed under Tcl 9 at all,
+# `tacky_client_bus`, `tacky_store` and `tacky_setting` underneath. That was
+# written when `tacky_client` could not be constructed under Tcl 9 at all,
 # because its constructor wanted the sqlite3 package; Phase 3 removed that on
 # 2026-09-17 and the stand-in stayed, so nothing has ever checked that the
 # module works where it actually runs.
 #
 # What the stand-in cannot tell us, and this file does:
 #
-#   * that `taco_client` installs `taco_omemo` at all, and gives it a store and
+#   * that `tacky_client` installs `tacky_omemo` at all, and gives it a store and
 #     an account id that work;
 #   * that the client's own inbound dispatch routes an `<encrypted/>` message
 #     to the module -- the stand-in has its own two-case `feed`, written from
@@ -53,8 +53,8 @@ snit::type omemo_client_probe {
     method clear {} { $options(-client) conn clear }
 }
 
-# Bring the account up the way a connection does: bind, then ready. taco_client
-# takes its JID from the connection at both, and taco_omemo generates its
+# Bring the account up the way a connection does: bind, then ready. tacky_client
+# takes its JID from the connection at both, and tacky_omemo generates its
 # identity and publishes on <Ready> -- so this is also what starts the module.
 proc ::test::omemoclient::up {} {
     variable JFULL
@@ -79,11 +79,11 @@ proc ::test::omemoclient::settleClient {} {
 # Romeo, an omemo_test_peer: another client's device on the same ratchet.
 proc ::test::omemoclient::romeoOffers {{p legacy}} {
     variable ROMEO; variable RDEV
-    srv put $ROMEO [::taco::omemo::devicesNode $p] current \
-        [::taco::omemo::deviceListToNode $p [list $RDEV]]
-    srv put $ROMEO [::taco::omemo::bundlesNode $p $RDEV] \
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode $p] current \
+        [::xmpp::client::omemo::deviceListToNode $p [list $RDEV]]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $RDEV] \
         [expr {$p eq "v2" ? $RDEV : "current"}] \
-        [::taco::omemo::bundleToNode [$::R bundle $p]]
+        [::xmpp::client::omemo::bundleToNode [$::R bundle $p]]
 }
 
 # Romeo learns juliet's keys from what she published -- so this also checks the
@@ -93,10 +93,10 @@ proc ::test::omemoclient::romeoLearnsJuliet {{p legacy}} {
     set dev [c omemo device_id]
     $::R set_device_list $JBARE $p [list $dev]
     $::R set_device_list $ROMEO $p [list $RDEV]
-    set bundle [srv item $JBARE [::taco::omemo::bundlesNode $p $dev] \
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $dev] \
                     [expr {$p eq "v2" ? $dev : "current"}]]
     if {$bundle eq ""} { error "juliet published no $p bundle" }
-    $::R set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle $p]
+    $::R set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle $p]
 }
 
 # A live <message/> from romeo, as his client sends it. `outer` are nodes put
@@ -125,12 +125,12 @@ proc ::test::omemoclient::romeoSends {text {p legacy} {outer {}} {inner {}} {aff
     }
     set r [$::R encrypt $p [list $JBARE] [encoding convertto utf-8 $pt]]
     if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
-    set enc [::taco::omemo::encToNode [dict get $r enc]]
+    set enc [::xmpp::client::omemo::encToNode [dict get $r enc]]
     return [j message -from $ROMEO/garden -to $JFULL -type chat \
                 -id m[incr ::test::omemoclient::seq] {
         j #as-is $enc
         j encryption -ns urn:xmpp:eme:0 \
-            -namespace [::taco::omemo::ns $p] -name OMEMO
+            -namespace [::xmpp::client::omemo::ns $p] -name OMEMO
         j body -body "I sent you an OMEMO encrypted message but your client\
             doesn't support OMEMO."
         j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemoclient::seq -by $JBARE
@@ -170,7 +170,7 @@ set ::test::omemoclient::common [tacky_env \
         catch {srv destroy}
     }]
 
-test omemo-client-installs-the-module {taco_client gives taco_omemo a working store} \
+test omemo-client-installs-the-module {tacky_client gives tacky_omemo a working store} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         # A device id means the module generated an identity and committed it
@@ -188,9 +188,9 @@ test omemo-client-publishes-both-devicelists {a fresh account announces itself o
         set out {}
         foreach p {legacy v2} {
             set node [srv item $::test::omemoclient::JBARE \
-                          [::taco::omemo::devicesNode $p] current]
+                          [::xmpp::client::omemo::devicesNode $p] current]
             lappend out [expr {$node ne ""
-                && $dev in [::taco::omemo::deviceListFromNode $node]}]
+                && $dev in [::xmpp::client::omemo::deviceListFromNode $node]}]
         }
         set out
     } -result {1 0}
@@ -216,13 +216,13 @@ test omemo-client-encrypts-outbound {we can encrypt to a peer whose bundle the s
         catch {c omemo encrypt $::test::omemoclient::ROMEO warm-up}
         ::test::omemoclient::settleClient
         # `encrypt` hands back the <encrypted/> node the module would put in a
-        # stanza, not a status dict: a refusal is an error with a TACO_OMEMO_*
+        # stanza, not a status dict: a refusal is an error with a TACKY_OMEMO_*
         # code, so getting a node at all is half the assertion.
         set node [c omemo encrypt $::test::omemoclient::ROMEO "good night"]
         # Romeo, holding only his own keys, gets the plaintext back out.
         ::test::omemoclient::romeoLearnsJuliet legacy
         set d [$::R decrypt $::test::omemoclient::JBARE \
-                   [::taco::omemo::encFromNode $node]]
+                   [::xmpp::client::omemo::encFromNode $node]]
         list [dict get $node tag] [dict get $d status] \
              [encoding convertfrom utf-8 [dict get $d plaintext]]
     } -result {encrypted ok {good night}}
@@ -236,7 +236,7 @@ test omemo-client-key-transport-round-trip {a JET key transport: the peer unwrap
         set kt [c omemo keyTransport $::test::omemoclient::ROMEO 16]
         ::test::omemoclient::romeoLearnsJuliet legacy
         set d [$::R decrypt $::test::omemoclient::JBARE \
-                   [::taco::omemo::encFromNode [dict get $kt enc]]]
+                   [::xmpp::client::omemo::encFromNode [dict get $kt enc]]]
         # The file, sealed under the key we hold, opens under the key he
         # unwrapped and the IV the header carried.
         set ct [tacky::omemo::media_encrypt_with [dict get $kt key] [dict get $kt iv] \
@@ -247,7 +247,7 @@ test omemo-client-key-transport-round-trip {a JET key transport: the peer unwrap
              [expr {[dict get $d key] eq [dict get $kt key]}] \
              [xsearch [dict get $kt enc] payload -get body] \
              [encoding convertfrom utf-8 [tacky::omemo::media_decrypt [dict get $d key] \
-                  [dict get [::taco::omemo::encFromNode [dict get $kt enc]] iv] $ct]]
+                  [dict get [::xmpp::client::omemo::encFromNode [dict get $kt enc]] iv] $ct]]
     } -result {encrypted 16 12 ok 1 1 {} {the picture}}
 
 test omemo-client-open-key-transport {a peer's JET key transport opens to its key, iv and sealing device} \
@@ -257,13 +257,13 @@ test omemo-client-open-key-transport {a peer's JET key transport opens to its ke
         ::test::omemoclient::romeoLearnsJuliet legacy
         set kt [$::R key_transport_encrypt legacy \
                     [list $::test::omemoclient::JBARE] 16]
-        set node [::taco::omemo::encToNode [dict get $kt enc]]
+        set node [::xmpp::client::omemo::encToNode [dict get $kt enc]]
         set opened [c omemo openKeyTransport $node $::test::omemoclient::ROMEO]
         set again [c omemo openKeyTransport $node $::test::omemoclient::ROMEO]
         # A message with a body is not a key transport, whatever it opens to.
         set msg [$::R encrypt legacy [list $::test::omemoclient::JBARE] \
                      [encoding convertto utf-8 hi]]
-        set body [c omemo openKeyTransport [::taco::omemo::encToNode [dict get $msg enc]] \
+        set body [c omemo openKeyTransport [::xmpp::client::omemo::encToNode [dict get $msg enc]] \
                       $::test::omemoclient::ROMEO]
         list [dict get $opened status] \
              [expr {[dict get $opened key] eq [dict get $kt key]}] \
@@ -392,7 +392,7 @@ proc ::test::omemoclient::envelope {text from to} {
     }]
 }
 
-foreach ::p $::taco::omemo::PROFILES {
+foreach ::p $::xmpp::client::omemo::PROFILES {
     test omemo-client-received-carbon-$::p "a received carbon of romeo's message to our other resource is decrypted ($::p)" \
         {*}$::test::omemoclient::common -body {
             ::test::omemoclient::up
@@ -412,16 +412,16 @@ foreach ::p $::taco::omemo::PROFILES {
             set me [c omemo device_id]
             # The phone is on our list, as a device of ours is: a key
             # exchange from a device no list names is not read.
-            srv put $::test::omemoclient::JBARE [::taco::omemo::devicesNode $::p] current \
-                [::taco::omemo::deviceListToNode $::p [list $me 777]]
+            srv put $::test::omemoclient::JBARE [::xmpp::client::omemo::devicesNode $::p] current \
+                [::xmpp::client::omemo::deviceListToNode $::p [list $me 777]]
             c omemo FetchDevicelist $::test::omemoclient::JBARE $::p [list apply {args {}}]
             ::test::omemoclient::settleClient
             set J2 [omemo_peer $::test::omemoclient::JBARE 777]
             $J2 set_device_list $::test::omemoclient::JBARE $::p [list 777 $me]
             $J2 set_device_list $::test::omemoclient::ROMEO $::p [list $::test::omemoclient::RDEV]
-            set bundle [srv item $::test::omemoclient::JBARE [::taco::omemo::bundlesNode $::p $me] \
+            set bundle [srv item $::test::omemoclient::JBARE [::xmpp::client::omemo::bundlesNode $::p $me] \
                             [expr {$::p eq "v2" ? $me : "current"}]]
-            $J2 set_bundle $::test::omemoclient::JBARE $me [::taco::omemo::bundleFromNode $bundle $::p]
+            $J2 set_bundle $::test::omemoclient::JBARE $me [::xmpp::client::omemo::bundleFromNode $bundle $::p]
             $J2 set_bundle $::test::omemoclient::ROMEO $::test::omemoclient::RDEV \
                 [$::R bundle $::p]
             set text "sent from the phone"
@@ -431,7 +431,7 @@ foreach ::p $::taco::omemo::PROFILES {
             $J2 destroy
             set inner [j message -from $::test::omemoclient::JBARE/phone -to $::test::omemoclient::ROMEO \
                 -type chat -id phone1 {
-                    j #as-is [::taco::omemo::encToNode [dict get $r enc]]
+                    j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
                     j body -body "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
                 }]
             c conn feed [::test::omemoclient::carbon sent $inner]
@@ -447,13 +447,13 @@ test omemo-client-device_list-event-reaches-the-module \
     {a PEP device_list notification is routed by the real pubsub module} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
-        set node [::taco::omemo::devicesNode legacy]
+        set node [::xmpp::client::omemo::devicesNode legacy]
         c conn feed [j message -from $::test::omemoclient::ROMEO \
                            -to $::test::omemoclient::JFULL -type headline {
             j event -ns http://jabber.org/protocol/pubsub#event {
                 j items -node $node {
                     j item -id current {
-                        j #as-is [::taco::omemo::deviceListToNode legacy \
+                        j #as-is [::xmpp::client::omemo::deviceListToNode legacy \
                                       [list $::test::omemoclient::RDEV]]
                     }
                 }
@@ -522,10 +522,10 @@ test omemo-client-own-pointers-beside-legacy {BuildMessageStanza puts our <repla
             $::test::omemoclient::ROMEO omemo r1 $::test::omemoclient::ROMEO 0 m1]
         ::test::omemoclient::romeoLearnsJuliet legacy
         set d [$::R decrypt $::test::omemoclient::JBARE \
-                   [::taco::omemo::encFromNode [lindex [xsearch $s encrypted] 0]]]
+                   [::xmpp::client::omemo::encFromNode [lindex [xsearch $s encrypted] 0]]]
         list [dict get $d status] [encoding convertfrom utf-8 [dict get $d plaintext]] \
             [xsearch $s replace -get @id] [xsearch $s reply -get @id] \
-            [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::taco::omemo::FALLBACK_BODY]}]
+            [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::xmpp::client::omemo::FALLBACK_BODY]}]
     } -result {ok fixed m1 r1 1}
 
 # The double envelope (the user's ruling of 2026-10-01, reversing 929d098's
@@ -552,12 +552,12 @@ proc ::test::omemoclient::handleOf {dev} {
 proc ::test::omemoclient::romeoLists {legacy v2} {
     variable ROMEO
     foreach p {legacy v2} devs [list $legacy $v2] {
-        srv put $ROMEO [::taco::omemo::devicesNode $p] current \
-            [::taco::omemo::deviceListToNode $p $devs]
+        srv put $ROMEO [::xmpp::client::omemo::devicesNode $p] current \
+            [::xmpp::client::omemo::deviceListToNode $p $devs]
         foreach dev $devs {
-            srv put $ROMEO [::taco::omemo::bundlesNode $p $dev] \
+            srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $dev] \
                 [expr {$p eq "v2" ? $dev : "current"}] \
-                [::taco::omemo::bundleToNode [[handleOf $dev] bundle $p]]
+                [::xmpp::client::omemo::bundleToNode [[handleOf $dev] bundle $p]]
         }
     }
 }
@@ -566,9 +566,9 @@ proc ::test::omemoclient::learnJuliet {h p} {
     variable JBARE
     set dev [c omemo device_id]
     $h set_device_list $JBARE $p [list $dev]
-    set bundle [srv item $JBARE [::taco::omemo::bundlesNode $p $dev] \
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $dev] \
                     [expr {$p eq "v2" ? $dev : "current"}]]
-    $h set_bundle $JBARE $dev [::taco::omemo::bundleFromNode $bundle $p]
+    $h set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle $p]
 }
 # Send $text to romeo with OMEMO on; the stanza written, or "" if none.
 proc ::test::omemoclient::sendRomeo {text} {
@@ -593,16 +593,16 @@ proc ::test::omemoclient::sendRomeo {text} {
 # {ns {rid ...}} per <encrypted/> of a stanza, in wire order.
 proc ::test::omemoclient::shape {s} {
     lmap e [xsearch $s encrypted] {
-        list [::taco::omemo::profileOf $e] \
-            [lsort -integer [lmap k [dict get [::taco::omemo::encFromNode $e] keys] {dict get $k device}]]
+        list [::xmpp::client::omemo::profileOf $e] \
+            [lsort -integer [lmap k [dict get [::xmpp::client::omemo::encFromNode $e] keys] {dict get $k device}]]
     }
 }
 # What device handle $h reads of stanza $s, under its element of profile $p.
 proc ::test::omemoclient::readsAs {h s p} {
     variable JBARE
     foreach e [xsearch $s encrypted] {
-        if {[::taco::omemo::profileOf $e] ne $p} continue
-        set d [$h decrypt $JBARE [::taco::omemo::encFromNode $e]]
+        if {[::xmpp::client::omemo::profileOf $e] ne $p} continue
+        set d [$h decrypt $JBARE [::xmpp::client::omemo::encFromNode $e]]
         if {[dict get $d status] ne "ok"} { return [dict get $d status] }
         set text [encoding convertfrom utf-8 [dict get $d plaintext]]
         if {$p eq "v2"} { return [xsearch [::tacky::core::xml::parse $text] content body -get body] }
@@ -624,7 +624,7 @@ proc ::test::omemoclient::dualFrom {h owner to text from toFull} {
     set l [$h encrypt legacy [list $to] [encoding convertto utf-8 $text]]
     set v [$h encrypt v2 [list $to] [encoding convertto utf-8 [envelope $text $owner $to]]]
     return [j message -from $from -to $toFull -type chat -id d[incr ::test::omemoclient::seq] {
-        foreach r [list $l $v] { j #as-is [::taco::omemo::encToNode [dict get $r enc]] }
+        foreach r [list $l $v] { j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]] }
         j store -ns urn:xmpp:hints
         j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
         j stanza-id -ns urn:xmpp:sid:0 -id sid-d$::test::omemoclient::seq -by $::test::omemoclient::JBARE
@@ -713,7 +713,7 @@ test omemo-client-legacy-only-one-element-and-the-0.3-marker {with :2 off a peer
             [::test::omemoclient::readsAs $::R $s legacy] \
             [::test::omemoclient::readsAs $::test::omemoclient::RH(4343) $s legacy] \
             [lmap e [xsearch $s encryption] {list [xsearch $e -get @namespace] [xsearch $e -get @name]}] \
-            [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::taco::omemo::FALLBACK_BODY]}] \
+            [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::xmpp::client::omemo::FALLBACK_BODY]}] \
             [llength [xsearch $s store -ns urn:xmpp:hints]] \
             [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {1 {one for all} {one for all} {{eu.siacs.conversations.axolotl OMEMO}} 1 1 {{one for all}}}

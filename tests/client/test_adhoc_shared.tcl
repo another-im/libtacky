@@ -1,4 +1,4 @@
-# taco_adhoc's responder (tacky/xmpp/modules/adhoc.tcl) against a minimal fake
+# tacky_adhoc's responder (tacky/xmpp/modules/adhoc.tcl) against a minimal fake
 # entity, no stream: the module is sourced on its own over tacky::xmpp, as a
 # component loads it, and talks only to the entity interface of
 # /data/another-im's shared-modules contract (kind, cget -jid, iq
@@ -58,7 +58,7 @@ snit::type fake_entity {
 
     constructor args {
         $self configurelist $args
-        set adhoc [taco_adhoc $self.adhoc -client $self]
+        set adhoc [tacky_adhoc $self.adhoc -client $self]
     }
     destructor {
         catch {$adhoc destroy}
@@ -349,7 +349,7 @@ test adhoc-shared-session-timeout-runs-on-the-entitys-timer {the session's -sess
     list $ms [dict get $req action] [dict get $req timeout] [dict get $req state] [errOf [out]]
 } -result {1234 cancel 1 waiting {cancel not-allowed session-expired}}
 
-test adhoc-shared-limits-are-the-modules-options {-max-sessions and -max-sessions-per-jid are taco_adhoc options: past them a fresh execute is resource-constraint} {*}$common -body {
+test adhoc-shared-limits-are-the-modules-options {-max-sessions and -max-sessions-per-jid are tacky_adhoc options: past them a fresh execute is resource-constraint} {*}$common -body {
     reset
     E adhoc configure -max-sessions 2 -max-sessions-per-jid 1
     E adhoc command one -name One -command scripted

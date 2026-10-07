@@ -1,7 +1,7 @@
 # One scripted tacky::media conversation, run against any backend.
 #
 # This is what mock_rtc.tcl used to be, moved up a level: instead of recording
-# what taco_calls does to the three extensions, it drives the API itself
+# what tacky_calls does to the three extensions, it drives the API itself
 # through a whole call - caller and callee, audio and video, devices, teardown
 # - and checks the contract in tacky/media/media.tcl holds. Every backend has to
 # pass it: rtc today, webrtc and host later.

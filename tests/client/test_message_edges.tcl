@@ -1,4 +1,4 @@
-# Two corners of taco_message that test_message.tcl leaves out: the observe
+# Two corners of tacky_message that test_message.tcl leaves out: the observe
 # hook (`pull`) that seeds a fresh <Tail> listener, and the plaintext scratch
 # copy a forward of downloaded encrypted media waits on (OnForwardCopy).
 package require tcltest
@@ -90,16 +90,16 @@ test message-forward-copy-uploads-in-the-clear {with the scratch copy in hand th
         set ::uploads {}
         # Record what the file module is asked for instead of discovering an
         # upload service the mock server never answers.
-        rename ::taco_file::Snit_methodupload ::taco_file::Snit_methodupload.real
-        proc ::taco_file::Snit_methodupload {type selfns win self args} {
+        rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
+        proc ::tacky_file::Snit_methodupload {type selfns win self args} {
             lappend ::uploads [dict remove $args -command]
         }
         try {
             $::_client message OnForwardCopy bob@example.com $oid $ts $att \
                 [dict create name "" from alice@example.com date 2 peer "" id ""] "" $tmp
         } finally {
-            rename ::taco_file::Snit_methodupload {}
-            rename ::taco_file::Snit_methodupload.real ::taco_file::Snit_methodupload
+            rename ::tacky_file::Snit_methodupload {}
+            rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
             file delete $tmp
         }
         set u [lindex $::uploads 0]

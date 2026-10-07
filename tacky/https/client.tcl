@@ -567,7 +567,7 @@ proc ::tacky::https::RemoveDots {path} {
 # Whether a parsed URL may be dialled: https anywhere, plain http only to
 # this machine (127.0.0.0/8, ::1, localhost), so nothing leaves it in the
 # clear. The client module http.tcl keeps the same rule and the same words
-# (taco_http_url_refusal) for what a host asks.
+# (tacky_http_url_refusal) for what a host asks.
 proc ::tacky::https::Allowed {u} {
     if {[dict get $u https]} { return 1 }
     set host [string tolower [dict get $u host]]

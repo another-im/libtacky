@@ -1,4 +1,4 @@
-# Tests for taco_bookmarks' fallback store: XEP-0048 bookmarks in XEP-0049
+# Tests for tacky_bookmarks' fallback store: XEP-0048 bookmarks in XEP-0049
 # private XML storage, chosen when the account's server announces neither
 # XEP-0402 nor PEP with publish-options. Which store is used, the fetch on
 # connect, the whole <storage/> written back on every change with what

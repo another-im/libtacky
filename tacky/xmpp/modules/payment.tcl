@@ -1,5 +1,5 @@
 if 0 {
-    taco_payment - XEP-0518 Payment Required. Reserved in the wire API at
+    tacky_payment - XEP-0518 Payment Required. Reserved in the wire API at
     0.9.9-alpha6; nothing is implemented. The XEP is Experimental.
 
     What it will do: a service (a room charging an entry fee, a bot charging
@@ -35,7 +35,7 @@ if 0 {
     A stub sends nothing, holds no stanza and advertises no disco feature.
 }
 
-snit::type taco_payment {
+snit::type tacky_payment {
     option -client -readonly yes
 
     constructor args {
@@ -43,18 +43,18 @@ snit::type taco_payment {
     }
 
     tackymethod invoices {args} {
-        taco_not_implemented "payment invoices" XEP-0518
+        tacky_not_implemented "payment invoices" XEP-0518
     }
 
     tackymethod get_invoice {args} {
-        taco_not_implemented "payment get_invoice" XEP-0518
+        tacky_not_implemented "payment get_invoice" XEP-0518
     }
 
     tackymethod pay {args} {
-        taco_not_implemented "payment pay" XEP-0518
+        tacky_not_implemented "payment pay" XEP-0518
     }
 
     tackymethod dismiss {args} {
-        taco_not_implemented "payment dismiss" XEP-0518
+        tacky_not_implemented "payment dismiss" XEP-0518
     }
 }

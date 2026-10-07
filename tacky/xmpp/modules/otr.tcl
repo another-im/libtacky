@@ -1,5 +1,5 @@
 if 0 {
-    taco_otr - OTR v3 secret chats (XEP-0364, the OTR protocol version 3
+    tacky_otr - OTR v3 secret chats (XEP-0364, the OTR protocol version 3
     with the Socialist Millionaire Protocol). Reserved in the wire API at
     0.9.9-alpha6 (reserved.tcl); nothing is implemented here.
 
@@ -50,7 +50,7 @@ if 0 {
     foreign-encryption notice (omemo.tcl), as before.
 }
 
-snit::type taco_otr {
+snit::type tacky_otr {
     option -client -readonly yes
 
     constructor args {
@@ -58,46 +58,46 @@ snit::type taco_otr {
     }
 
     tackymethod start {args} {
-        taco_not_implemented "otr start" "OTR v3 secret chats"
+        tacky_not_implemented "otr start" "OTR v3 secret chats"
     }
 
     tackymethod end {args} {
-        taco_not_implemented "otr end" "OTR v3 secret chats"
+        tacky_not_implemented "otr end" "OTR v3 secret chats"
     }
 
     tackymethod forget {args} {
-        taco_not_implemented "otr forget" "OTR v3 secret chats"
+        tacky_not_implemented "otr forget" "OTR v3 secret chats"
     }
 
     tackymethod state {args} {
-        taco_not_implemented "otr state" "OTR v3 secret chats"
+        tacky_not_implemented "otr state" "OTR v3 secret chats"
     }
 
     tackymethod fingerprint {args} {
-        taco_not_implemented "otr fingerprint" "OTR v3 secret chats"
+        tacky_not_implemented "otr fingerprint" "OTR v3 secret chats"
     }
 
     tackymethod verify {args} {
-        taco_not_implemented "otr verify" "OTR v3 secret chats"
+        tacky_not_implemented "otr verify" "OTR v3 secret chats"
     }
 
     tackymethod smp_start {args} {
-        taco_not_implemented "otr smp_start" "OTR v3 secret chats"
+        tacky_not_implemented "otr smp_start" "OTR v3 secret chats"
     }
 
     tackymethod smp_answer {args} {
-        taco_not_implemented "otr smp_answer" "OTR v3 secret chats"
+        tacky_not_implemented "otr smp_answer" "OTR v3 secret chats"
     }
 
     tackymethod smp_abort {args} {
-        taco_not_implemented "otr smp_abort" "OTR v3 secret chats"
+        tacky_not_implemented "otr smp_abort" "OTR v3 secret chats"
     }
 
     tackymethod resources {args} {
-        taco_not_implemented "otr resources" "OTR v3 secret chats"
+        tacky_not_implemented "otr resources" "OTR v3 secret chats"
     }
 
     tackymethod pull {args} {
-        taco_not_implemented "otr pull" "OTR v3 secret chats"
+        tacky_not_implemented "otr pull" "OTR v3 secret chats"
     }
 }

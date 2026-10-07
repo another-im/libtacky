@@ -50,7 +50,7 @@ proc ::pte_o::romeoItem {payload {by ""}} {
     $::R set_device_list $JBARE v2 [list [c omemo device_id]]
     $::R set_device_list $ROMEO v2 [list $RDEV]
     set r [$::R encrypt v2 [list $JBARE] [encoding convertto utf-8 [::tacky::core::xml::write $payload]]]
-    ::taco::pte::wrap $by $NS_V2 [::taco::omemo::encToNode [dict get $r enc]]
+    ::xmpp::client::pte::wrap $by $NS_V2 [::xmpp::client::omemo::encToNode [dict get $r enc]]
 }
 
 proc ::pte_o::errcode {script} {
@@ -68,18 +68,18 @@ proc ::pte_o::payload {} {
 test pte-omemo-item-of-another-type-is-refused {decrypt_item reads urn:xmpp:omemo:2 alone, and the inner element must be an OMEMO 2 one} \
     {*}$common -body {
         ::pte_o::up
-        set item [::taco::pte::wrap $::pte_o::ROMEO urn:libtacky:sealed:1 [j sealed -ns urn:libtacky:sealed:1]]
-        set wrongInner [::taco::pte::wrap $::pte_o::ROMEO urn:xmpp:omemo:2 [j encrypted -ns eu.siacs.conversations.axolotl]]
+        set item [::xmpp::client::pte::wrap $::pte_o::ROMEO urn:libtacky:sealed:1 [j sealed -ns urn:libtacky:sealed:1]]
+        set wrongInner [::xmpp::client::pte::wrap $::pte_o::ROMEO urn:xmpp:omemo:2 [j encrypted -ns eu.siacs.conversations.axolotl]]
         list [::pte_o::errcode {c omemo decrypt_item $item $::pte_o::ROMEO}] \
             [::pte_o::errcode {c omemo decrypt_item $wrongInner $::pte_o::ROMEO}] \
             [::pte_o::errcode {c omemo decrypt_item [j encrypted -ns urn:xmpp:pte:0] $::pte_o::ROMEO}]
-    } -result {{TACO_PTE TYPE} {TACO_PTE MALFORMED} {TACO_PTE MALFORMED}}
+    } -result {{TACKY_PTE TYPE} {TACKY_PTE MALFORMED} {TACKY_PTE MALFORMED}}
 
 test pte-omemo-item-naming-another-publisher-is-refused {an item whose by is not the service it came from is refused as such} \
     {*}$common -body {
         ::pte_o::up
         ::pte_o::errcode {c omemo decrypt_item [::pte_o::romeoItem [::pte_o::payload] tybalt@capulet.lit] $::pte_o::ROMEO}
-    } -result {TACO_PTE BY}
+    } -result {TACKY_PTE BY}
 
 test pte-omemo-item-refused-while-v2-is-off {with OMEMO 2 not spoken an item is neither encrypted (never under 0.3) nor opened} \
     {*}$common -body {
@@ -87,5 +87,5 @@ test pte-omemo-item-refused-while-v2-is-off {with OMEMO 2 not spoken an item is 
         set item [::pte_o::romeoItem [::pte_o::payload]]
         list [::pte_o::errcode {c omemo encrypt_item $::pte_o::ROMEO [::pte_o::payload]}] \
             [::pte_o::errcode {c omemo decrypt_item $item $::pte_o::ROMEO}]
-    } -result {{TACO_OMEMO_TERMINAL V2_OFF} {TACO_OMEMO_TERMINAL V2_OFF}}
+    } -result {{TACKY_OMEMO_TERMINAL V2_OFF} {TACKY_OMEMO_TERMINAL V2_OFF}}
 

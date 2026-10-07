@@ -1,4 +1,4 @@
-# Tests for taco_bookmarks: the room actions that go through the bookmark
+# Tests for tacky_bookmarks: the room actions that go through the bookmark
 # (nick, leave, force_join) and the failures of a publish or retract.
 package require tcltest
 namespace import ::tcltest::*

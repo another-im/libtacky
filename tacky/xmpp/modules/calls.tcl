@@ -124,7 +124,7 @@
 # secret: the propose goes to the bare JID, so all of the peer's
 # resources and every server on the path see it.
 #
-# Group-call legs: taco_groupcall (XEP-0272 Muji) runs one session per
+# Group-call legs: tacky_groupcall (XEP-0272 Muji) runs one session per
 # pair of participants through this module. A leg skips JMI -- the room's
 # presence is the ring -- and goes to the participant's real full JID; it
 # carries `group`, the room's bare JID: its session-initiate gets a <muji
@@ -212,7 +212,7 @@
 
 package require tacky::media
 
-snit::type taco_calls {
+snit::type tacky_calls {
     option -client -readonly yes
 
     # The handles we name our own tracks with. They double as the Jingle
@@ -273,7 +273,7 @@ snit::type taco_calls {
             $client caps addFeature $feature
         }
         # Claimed only with a ratchet behind it, as omemo.tcl claims its own.
-        if {[::taco::omemo::extension_present]} {
+        if {[::xmpp::client::omemo::extension_present]} {
             $client caps addFeature $NS_OMEMO_DTLS
         }
     }
@@ -1123,7 +1123,7 @@ snit::type taco_calls {
         if {[$self WantsOmemo $sid]} {
             set peer [jid bare [dict get $call peer]]
             if {[catch {$self SealFingerprints $jingle $peer} sealed err]} {
-                if {[dict get $err -errorcode] eq "TACO_OMEMO_NOT_READY" && $tries > 0} {
+                if {[dict get $err -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
                     after $KEY_WAIT_STEP_MS \
                         [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}]]
                     return
@@ -1190,8 +1190,8 @@ snit::type taco_calls {
     # Every DTLS fingerprint in a jingle node, sealed for $peer: the
     # plaintext <fingerprint xmlns=dtls:0> becomes one in the draft's
     # namespace with the same hash and setup, holding an OMEMO <encrypted/>
-    # whose payload is the fingerprint text. Raises TACO_OMEMO_NOT_READY or
-    # TACO_OMEMO_TERMINAL exactly as `omemo encrypt` does.
+    # whose payload is the fingerprint text. Raises TACKY_OMEMO_NOT_READY or
+    # TACKY_OMEMO_TERMINAL exactly as `omemo encrypt` does.
     method SealFingerprints {jingle peer} {
         return [jingle_seal_fingerprints $client $jingle $peer]
     }
@@ -2875,7 +2875,7 @@ snit::type taco_calls {
     # it out as a screen, and emit <ScreenShare> for either side; the
     # peer's category will be CallRow.category.
     tackymethod set_screen_share {args} {
-        taco_not_implemented "calls set_screen_share" XEP-0507
+        tacky_not_implemented "calls set_screen_share" XEP-0507
     }
 }
 
@@ -2924,7 +2924,7 @@ proc calls_ice_credentials {jingle} {
     set out {}
     foreach c [dict get $jingle children] {
         if {[dict get $c tag] ne "content"} continue
-        set t [xsearch $c transport -ns $::taco_jingle::NS_ICE_UDP -get node]
+        set t [xsearch $c transport -ns $::tacky_jingle::NS_ICE_UDP -get node]
         if {$t eq ""} continue
         lassign [xsearch $t -get {@ufrag @pwd}] ufrag pwd
         if {$ufrag eq "" || $pwd eq ""} continue
@@ -2943,7 +2943,7 @@ proc calls_replace_transports {jingle byName} {
             set fresh [dict get $byName [xsearch $c -get @name]]
             set kids {}
             foreach k [dict get $c children] {
-                if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP} {
+                if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $::tacky_jingle::NS_ICE_UDP} {
                     foreach a {ufrag pwd} {
                         dict set k attrs $a [xsearch $fresh -get @$a]
                     }
@@ -2979,8 +2979,8 @@ proc calls_merge_fingerprints {jingle byName} {
             set fp [expr {[dict exists $byName $name] ? [dict get $byName $name] : $first}]
             set kids {}
             foreach k [dict get $c children] {
-                if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP
-                        && [xsearch $k fingerprint -ns $::taco_jingle::NS_DTLS -get node] eq ""} {
+                if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $::tacky_jingle::NS_ICE_UDP
+                        && [xsearch $k fingerprint -ns $::tacky_jingle::NS_DTLS -get node] eq ""} {
                     dict lappend k children $fp
                 }
                 lappend kids $k
@@ -3014,7 +3014,7 @@ proc calls_first_fingerprint {jingle} {
 # namespaces are the module's typevariables spelled out.
 # =========================================================================
 
-namespace eval ::taco_jingle {
+namespace eval ::tacky_jingle {
     variable NS_ICE_UDP    urn:xmpp:jingle:transports:ice-udp:1
     variable NS_DTLS       urn:xmpp:jingle:apps:dtls:0
     variable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
@@ -3024,8 +3024,8 @@ namespace eval ::taco_jingle {
 # Every DTLS fingerprint in a jingle node, sealed for $peer (a bare JID):
 # the plaintext <fingerprint xmlns=dtls:0> becomes one in the draft's
 # namespace with the same hash and setup, holding an OMEMO <encrypted/>
-# whose payload is the fingerprint text. Raises TACO_OMEMO_NOT_READY or
-# TACO_OMEMO_TERMINAL exactly as `omemo encrypt` does.
+# whose payload is the fingerprint text. Raises TACKY_OMEMO_NOT_READY or
+# TACKY_OMEMO_TERMINAL exactly as `omemo encrypt` does.
 proc jingle_seal_fingerprints {client jingle peer} {
     set out {}
     foreach content [dict get $jingle children] {
@@ -3033,7 +3033,7 @@ proc jingle_seal_fingerprints {client jingle peer} {
             set kids {}
             foreach k [dict get $content children] {
                 if {[dict get $k tag] eq "transport"
-                        && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP} {
+                        && [dict get $k ns] eq $::tacky_jingle::NS_ICE_UDP} {
                     set k [jingle_seal_transport $client $k $peer]
                 }
                 lappend kids $k
@@ -3050,7 +3050,7 @@ proc jingle_seal_transport {client transport peer} {
     set kids {}
     foreach k [dict get $transport children] {
         if {[dict get $k tag] eq "fingerprint"
-                && [dict get $k ns] eq $::taco_jingle::NS_DTLS} {
+                && [dict get $k ns] eq $::tacky_jingle::NS_DTLS} {
             set enc [$client omemo encrypt $peer [dict get $k body]]
             set attrs {}
             foreach a {hash setup} {
@@ -3058,7 +3058,7 @@ proc jingle_seal_transport {client transport peer} {
                     lappend attrs -$a [dict get $k attrs $a]
                 }
             }
-            set k [j fingerprint -ns $::taco_jingle::NS_OMEMO_DTLS {*}$attrs {
+            set k [j fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS {*}$attrs {
                 j #as-is $enc
             }]
         }
@@ -3100,7 +3100,7 @@ proc jingle_open_fingerprints {client jingle peer} {
             set kids {}
             foreach k [dict get $content children] {
                 if {[dict get $k tag] eq "transport"
-                        && [dict get $k ns] eq $::taco_jingle::NS_ICE_UDP} {
+                        && [dict get $k ns] eq $::tacky_jingle::NS_ICE_UDP} {
                     set r [jingle_open_transport $client $k $peer]
                     if {[lindex $r 0] eq "failed"} { return $r }
                     lassign $r - k v
@@ -3122,8 +3122,8 @@ proc jingle_open_fingerprints {client jingle peer} {
 # {ok $transport {device fingerprint trust}} with the plaintext restored,
 # {ok $transport ""} for one that was never sealed, or {failed $reason}.
 proc jingle_open_transport {client transport peer} {
-    set NS_DTLS $::taco_jingle::NS_DTLS
-    set NS_OMEMO_DTLS $::taco_jingle::NS_OMEMO_DTLS
+    set NS_DTLS $::tacky_jingle::NS_DTLS
+    set NS_OMEMO_DTLS $::tacky_jingle::NS_OMEMO_DTLS
     set sealed [xsearch $transport fingerprint -ns $NS_OMEMO_DTLS -get node]
     if {$sealed eq ""
             || [xsearch $transport fingerprint -ns $NS_DTLS -get node] ne ""} {
@@ -3181,7 +3181,7 @@ proc jingle_filter_codecs {jingle} {
             set cc {}
             foreach d [dict get $c children] {
                 if {[dict get $d tag] eq "description"
-                        && [dict get $d ns] eq $::taco_jingle::NS_RTP} {
+                        && [dict get $d ns] eq $::tacky_jingle::NS_RTP} {
                     set media ""
                     if {[dict exists $d attrs media]} {
                         set media [dict get $d attrs media]
@@ -3212,7 +3212,7 @@ proc calls_codecless {jingle filtered} {
         if {[dict get $c tag] ne "content"} continue
         foreach d [dict get $c children] fd [dict get $fc children] {
             if {[dict get $d tag] ne "description"
-                    || [dict get $d ns] ne $::taco_jingle::NS_RTP} continue
+                    || [dict get $d ns] ne $::tacky_jingle::NS_RTP} continue
             set before [llength [lsearch -all -index 1 \
                 [lmap e [dict get $d children] { list x [dict get $e tag] }] payload-type]]
             set after [llength [lsearch -all -index 1 \

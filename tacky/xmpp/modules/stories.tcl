@@ -1,5 +1,5 @@
 if 0 {
-    taco_stories - XEP-0501 Pubsub Stories, over XEP-0472 Pubsub Social
+    tacky_stories - XEP-0501 Pubsub Stories, over XEP-0472 Pubsub Social
     Feed. Reserved in the wire API at 0.9.9-alpha6 (reserved.tcl); nothing is implemented.
 
     What it will do: a story is an item on the account's own PEP stories
@@ -23,7 +23,7 @@ if 0 {
     A stub sends nothing and advertises no disco feature (no +notify).
 }
 
-snit::type taco_stories {
+snit::type tacky_stories {
     option -client -readonly yes
 
     constructor args {
@@ -31,18 +31,18 @@ snit::type taco_stories {
     }
 
     tackymethod publish {args} {
-        taco_not_implemented "stories publish" XEP-0501
+        tacky_not_implemented "stories publish" XEP-0501
     }
 
     tackymethod delete {args} {
-        taco_not_implemented "stories delete" XEP-0501
+        tacky_not_implemented "stories delete" XEP-0501
     }
 
     tackymethod list {args} {
-        taco_not_implemented "stories list" XEP-0501
+        tacky_not_implemented "stories list" XEP-0501
     }
 
     tackymethod mark_viewed {args} {
-        taco_not_implemented "stories mark_viewed" XEP-0501
+        tacky_not_implemented "stories mark_viewed" XEP-0501
     }
 }

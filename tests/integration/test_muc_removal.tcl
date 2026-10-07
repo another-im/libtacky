@@ -1,4 +1,4 @@
-# Backported from legacy-tacky/tests/taco_integration/test_muc_removal.tcl on
+# Backported from legacy-tacky/tests/tacky_integration/test_muc_removal.tcl on
 # 2026-09-18. What changed and why:
 #
 # - `tacky_init` in bringUp became `server_tacky`, which makes the front end

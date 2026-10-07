@@ -1,7 +1,7 @@
 # Helpers for the sealed-drafts suites (chatsync.tcl): a client brought up
 # with an OMEMO identity against omemo_fake_server's PEP, and other devices
 # of the same account played with an omemo_test_peer and a drafts
-# keypair of their own, sealing and opening with ::taco::drafts the way the
+# keypair of their own, sealing and opening with ::xmpp::client::drafts the way the
 # module does: in the form of v0.9.9-alpha3/alpha4 (fromOther, a
 # urn:libtacky:drafts:1 envelope) or as this release's XEP-0477 item
 # (pteFromOther, draftFromOther).
@@ -65,14 +65,14 @@ proc ::drafts_h::other {acc dev} {
     set h [omemo_peer $acc $dev]
     lassign [tacky::crypto::generate_keypair] priv pub
     set devices [list $dev]
-    set node [::drafts_srv item $acc [::taco::omemo::devicesNode legacy] current]
+    set node [::drafts_srv item $acc [::xmpp::client::omemo::devicesNode legacy] current]
     if {$node ne ""} {
-        set devices [concat [::taco::omemo::deviceListFromNode $node] $dev]
+        set devices [concat [::xmpp::client::omemo::deviceListFromNode $node] $dev]
     }
-    ::drafts_srv put $acc [::taco::omemo::devicesNode legacy] current \
-        [::taco::omemo::deviceListToNode legacy $devices]
-    ::drafts_srv put $acc [::taco::omemo::bundlesNode legacy $dev] current \
-        [::taco::omemo::bundleToNode [$h bundle legacy]]
+    ::drafts_srv put $acc [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy $devices]
+    ::drafts_srv put $acc [::xmpp::client::omemo::bundlesNode legacy $dev] current \
+        [::xmpp::client::omemo::bundleToNode [$h bundle legacy]]
     set o [dict create h $h dev $dev priv $priv pub $pub]
     dict set Others $dev $o
     return $o
@@ -85,7 +85,7 @@ proc ::drafts_h::keyItem {acc o {signer ""} {pub ""}} {
     if {$signer eq ""} { set signer [dict get $o h] }
     if {$pub eq ""} { set pub [dict get $o pub] }
     set dev [dict get $o dev]
-    set sig [$signer sign [::taco::drafts::keyMessage $acc $dev $pub]]
+    set sig [$signer sign [::xmpp::client::drafts::keyMessage $acc $dev $pub]]
     return [j key -ns $NS_KEYS -device $dev {
         j pub -body [binary encode base64 $pub]
         j sig -body [binary encode base64 $sig]
@@ -110,7 +110,7 @@ proc ::drafts_h::event {client from node itemId payload} {
 
 # This client's own device: {dev D priv P pub Q}.
 proc ::drafts_h::self {client} {
-    lassign [::taco::keypair::ensure $client chatsync drafts_private_key drafts_public_key] priv pub
+    lassign [::xmpp::client::keypair::ensure $client chatsync drafts_private_key drafts_public_key] priv pub
     return [dict create dev [$client omemo device_id] priv $priv pub $pub]
 }
 
@@ -163,7 +163,7 @@ proc ::drafts_h::stamp {draft} {
 # by $o's OMEMO identity.
 proc ::drafts_h::fromOther {client o chat ts text} {
     set me [self $client]
-    ::taco::drafts::seal $chat $ts $text \
+    ::xmpp::client::drafts::seal $chat $ts $text \
         [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
         [dict get $o h]
 }
@@ -184,7 +184,7 @@ proc ::drafts_h::pteFromOther {client o node itemId ts text {by ""}} {
     variable NS_SEALED1
     set me [self $client]
     if {$by eq ""} { set by [[dict get $o h] account_jid] }
-    ::taco::pte::wrap $by $NS_SEALED1 [::taco::drafts::seal [list $node $itemId] $ts $text \
+    ::xmpp::client::pte::wrap $by $NS_SEALED1 [::xmpp::client::drafts::seal [list $node $itemId] $ts $text \
         [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
         [dict get $o h] $NS_SEALED1]
 }
@@ -214,14 +214,14 @@ proc ::drafts_h::unsigned {draft} {
 proc ::drafts_h::open {what draft o} {
     variable NS_DRAFT
     if {![isPte $draft]} {
-        return [::taco::drafts::open $what [stamp $draft] $draft [dict get $o dev] [dict get $o priv]]
+        return [::xmpp::client::drafts::open $what [stamp $draft] $draft [dict get $o dev] [dict get $o priv]]
     }
     if {[string match urn:* $what]} {
         set context [list $what current]
     } else {
         set context [list $NS_DRAFT $what]
     }
-    set text [::taco::drafts::open $context [stamp $draft] [inner $draft] [dict get $o dev] [dict get $o priv]]
+    set text [::xmpp::client::drafts::open $context [stamp $draft] [inner $draft] [dict get $o dev] [dict get $o priv]]
     if {[lindex $context 0] ne $NS_DRAFT} { return $text }
     return [xsearch [::tacky::core::xml::parse $text] body -get body]
 }

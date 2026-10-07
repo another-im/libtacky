@@ -8,7 +8,7 @@ lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                   {*}[glob -nocomplain -type d [file join $root _build ext *]]
 package require tacky::xmpp::client
 
-# taco_type's `emit` hands events to the tacky::wire transport's global `tacky`
+# tacky_type's `emit` hands events to the tacky::wire transport's global `tacky`
 # command. The transport is not under test here, so record instead of dispatch.
 set ::events {}
 proc tacky {sub args} {
@@ -21,7 +21,7 @@ proc check {name cond} {
 }
 set dir [file join /tmp taco-boot-[pid]]
 file mkdir $dir
-if {[catch {taco_type create ::t -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
+if {[catch {tacky_type create ::t -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
     puts "BOOT FAILED: [string range $e 0 400]"
     puts $::errorInfo
     exit 1
@@ -56,7 +56,7 @@ t destroy
 # Restart against the same directory. This is what a plain sqlite3 handle gave
 # for free and is the first thing a rewrite can silently lose: data that is
 # written but never actually committed looks perfect until the process exits.
-taco_type create ::t2 -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir
+tacky_type create ::t2 -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir
 check "accounts survive a restart" {[t2 account list] eq {alice@example.com}}
 check "settings survive a restart" {[t2 setting get -key theme] eq "dark"}
 check "passwords survive a restart" {[t2 account get -acc alice@example.com -field password] eq "secret"}
@@ -67,13 +67,13 @@ t2 destroy
 # own error code all the way from SQLCipher to Tcl.
 set encdir [file join /tmp taco-boot-enc-[pid]]
 file mkdir $encdir
-set st [taco_store ${encdir}::s -path [file join $encdir a.db] -passphrase "right"]
+set st [tacky_store ${encdir}::s -path [file join $encdir a.db] -passphrase "right"]
 $st commit [list [::tacky::storage::op_app_put setting k v]]
 $st destroy
-set rc [catch {taco_store ${encdir}::s2 -path [file join $encdir a.db] -passphrase "wrong"} e]
+set rc [catch {tacky_store ${encdir}::s2 -path [file join $encdir a.db] -passphrase "wrong"} e]
 check "wrong passphrase is refused" {$rc == 1}
 check "and is named WRONG_KEY, not corruption" {[lindex $::errorCode 3] eq "WRONG_KEY"}
-set st [taco_store ${encdir}::s3 -path [file join $encdir a.db] -passphrase "right"]
+set st [tacky_store ${encdir}::s3 -path [file join $encdir a.db] -passphrase "right"]
 check "right passphrase still opens it" {[$st app_get setting k] eq "v"}
 $st destroy
 file delete -force $encdir

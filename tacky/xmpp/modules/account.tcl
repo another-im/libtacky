@@ -176,7 +176,7 @@
 package require tacky::core
 package require sha256
 
-snit::type taco_account {
+snit::type tacky_account {
     option -store -default ""
     option -taco -default ""
     option -data-dir -default ""
@@ -656,7 +656,7 @@ snit::type taco_account {
     # answer -command with {jid token ua mech ws uri}. A plain method with
     # its own delivery, since the answer comes from a session's events, not
     # from the body: a synchronous error still reaches -onerror through
-    # taco_call, and an asynchronous one goes the way tackymethod's would.
+    # tacky_call, and an asynchronous one goes the way tackymethod's would.
     #
     # The session is a second one beside the account's own, with the
     # password or the OAuth token, a resource of its own and a FRESH user-agent id -- the new
@@ -706,7 +706,7 @@ snit::type taco_account {
 
     # taco's connection options for a session of our own beside the
     # account's (link_device, oauth_begin): the client's name and form are
-    # taco_client's, which conn does not take. The device name in it is
+    # tacky_client's, which conn does not take. The device name in it is
     # the installation's; a link session names the new device after it.
     method ExtraConnOptions {} {
         dict remove [$options(-taco) connOptions] -client-name -client-form
@@ -1009,7 +1009,7 @@ snit::type taco_account {
         }
         foreach k {authorization_endpoint token_endpoint registration_endpoint} {
             if {[dict getdef $m $k ""] eq ""} continue
-            set why [taco_http_url_refusal [dict get $m $k]]
+            set why [tacky_http_url_refusal [dict get $m $k]]
             if {$why ne ""} {
                 error "the authorization server's $k is refused: $why"
             }
@@ -1357,7 +1357,7 @@ snit::type taco_account {
                 }
             }
             roster {
-                set p [::taco_roster::ParseInviteUri $uri]
+                set p [::tacky_roster::ParseInviteUri $uri]
                 dict set out jid [dict get $p jid]
                 dict set out domain [jid domain [dict get $p jid]]
                 dict set out username [jid username [dict get $p jid]]
@@ -1506,7 +1506,7 @@ snit::type taco_account {
 
     # ---- certificates that do not verify (the header's CERTPIN) ----------
     #
-    # The records and their shapes are certtrust.tcl's (::taco_cert), shared
+    # The records and their shapes are certtrust.tcl's (::tacky_cert), shared
     # with the installation's list (setting.tcl) and a registration's
     # (register.tcl). A JID with no account behind it that an in-band
     # registration is dialling (its domain: the certificate comes before the
@@ -1520,7 +1520,7 @@ snit::type taco_account {
         if {$id eq ""} { return {} }
         set out {}
         foreach {host raw} [$options(-store) module_prefix $id certificate] {
-            dict set out $host [::taco_cert::decode $raw]
+            dict set out $host [::tacky_cert::decode $raw]
         }
         return $out
     }
@@ -1530,9 +1530,9 @@ snit::type taco_account {
             [$self Id $jid] certificate $host $rec]]
     }
 
-    # What the session and the HTTPS transfers are given (::taco_cert::overrides).
+    # What the session and the HTTPS transfers are given (::tacky_cert::overrides).
     method TlsOverrides {jid} {
-        return [::taco_cert::overrides [$self CertRecords $jid]]
+        return [::tacky_cert::overrides [$self CertRecords $jid]]
     }
 
     # Whether a certificate method for $jid is a registration's: no account
@@ -1550,10 +1550,10 @@ snit::type taco_account {
     tackymethod certificates {args} {
         set jid [dict get $args -acc]
         if {[$self ForRegistration $jid]} {
-            return [::taco_cert::listing [$options(-taco) register HeldRecords $jid]]
+            return [::tacky_cert::listing [$options(-taco) register HeldRecords $jid]]
         }
         $self Require $jid
-        return [::taco_cert::listing [$self CertRecords $jid]]
+        return [::tacky_cert::listing [$self CertRecords $jid]]
     }
 
     # Pin the certificate a <CertificateUntrusted> named: that one leaf is
@@ -1564,9 +1564,9 @@ snit::type taco_account {
         set jid [dict get $args -acc]
         set reg [$self ForRegistration $jid]
         if {!$reg} { $self Require $jid }
-        set host [::taco_cert::host {*}$args]
-        set fp [::taco_cert::fingerprint {*}$args]
-        set rec [::taco_cert::pinned $fp]
+        set host [::tacky_cert::host {*}$args]
+        set fp [::tacky_cert::fingerprint {*}$args]
+        set rec [::tacky_cert::pinned $fp]
         if {$reg} {
             $options(-taco) register Hold $jid $host $rec
         } else {
@@ -1585,12 +1585,12 @@ snit::type taco_account {
         set jid [dict get $args -acc]
         set reg [$self ForRegistration $jid]
         if {!$reg} { $self Require $jid }
-        set host [::taco_cert::host {*}$args]
+        set host [::tacky_cert::host {*}$args]
         if {$reg} {
-            set rec [::taco_cert::ignored [$options(-taco) register HeldRecords $jid] $host]
+            set rec [::tacky_cert::ignored [$options(-taco) register HeldRecords $jid] $host]
             $options(-taco) register Hold $jid $host $rec
         } else {
-            set rec [::taco_cert::ignored [$self CertRecords $jid] $host]
+            set rec [::tacky_cert::ignored [$self CertRecords $jid] $host]
             $self PutCert $jid $host $rec
             jlog inform "certificate errors ignored for $host until [clock format [dict get $rec ignore_until] -gmt 1]" -acc $jid
             $self CertAnswered $jid
@@ -1608,7 +1608,7 @@ snit::type taco_account {
         set jid [dict get $args -acc]
         set reg [$self ForRegistration $jid]
         if {!$reg} { $self Require $jid }
-        set host [::taco_cert::host {*}$args]
+        set host [::tacky_cert::host {*}$args]
         if {$reg} {
             $options(-taco) register Unhold $jid $host
             return ""
@@ -1638,11 +1638,11 @@ snit::type taco_account {
     # issuer not_before not_after detail). Emits <CertificateUntrusted>
     # unless the same one was just reported.
     method CertificateRejected {jid source report} {
-        set key [::taco_cert::key $source $report]
+        set key [::tacky_cert::key $source $report]
         if {[info exists LastCert($jid)] && $key in $LastCert($jid)} return
         lappend LastCert($jid) $key
         $options(-taco) emit account <CertificateUntrusted> -acc $jid \
-            {*}[::taco_cert::judge [$self CertRecords $jid] $source $report -acc $jid]
+            {*}[::tacky_cert::judge [$self CertRecords $jid] $source $report -acc $jid]
     }
 
     # A new account starts with what the user answered while registering it

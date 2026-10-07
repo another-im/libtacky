@@ -1,5 +1,5 @@
 if 0 {
-    taco_microblog - XEP-0277 Microblogging over XMPP. Reserved in the wire
+    tacky_microblog - XEP-0277 Microblogging over XMPP. Reserved in the wire
     API at 0.9.9-alpha6 (reserved.tcl); nothing is implemented. The XEP is
     Deferred (0.6.5).
 
@@ -44,7 +44,7 @@ if 0 {
     disco feature.
 }
 
-snit::type taco_microblog {
+snit::type tacky_microblog {
     option -client -readonly yes
 
     constructor args {
@@ -52,30 +52,30 @@ snit::type taco_microblog {
     }
 
     tackymethod publish {args} {
-        taco_not_implemented "microblog publish" XEP-0277
+        tacky_not_implemented "microblog publish" XEP-0277
     }
 
     tackymethod retract {args} {
-        taco_not_implemented "microblog retract" XEP-0277
+        tacky_not_implemented "microblog retract" XEP-0277
     }
 
     tackymethod posts {args} {
-        taco_not_implemented "microblog posts" XEP-0277
+        tacky_not_implemented "microblog posts" XEP-0277
     }
 
     tackymethod comments {args} {
-        taco_not_implemented "microblog comments" XEP-0277
+        tacky_not_implemented "microblog comments" XEP-0277
     }
 
     tackymethod comment {args} {
-        taco_not_implemented "microblog comment" XEP-0277
+        tacky_not_implemented "microblog comment" XEP-0277
     }
 
     tackymethod subscribe {args} {
-        taco_not_implemented "microblog subscribe" XEP-0277
+        tacky_not_implemented "microblog subscribe" XEP-0277
     }
 
     tackymethod unsubscribe {args} {
-        taco_not_implemented "microblog unsubscribe" XEP-0277
+        tacky_not_implemented "microblog unsubscribe" XEP-0277
     }
 }

@@ -238,7 +238,7 @@ snit::type mock_conn {
     method inline {args} { return $mockInline }
     method set_inline {list} { set mockInline $list }
 
-    # Mirrors taco_connection pull. `tacky observe` calls it, so a widget that
+    # Mirrors tacky_connection pull. `tacky observe` calls it, so a widget that
     # observes conn cannot be built against the mock without this.
     method pull {args} {
         if {$options(-emit) eq ""} return
@@ -435,13 +435,13 @@ proc mockconn::uninstall {} {
 }
 
 # A fake of the mucsub module (ejabberd's MUC/Sub), for the suites that test
-# what message, muc and chatlist do with a subscription: taco_muc asks the
+# what message, muc and chatlist do with a subscription: tacky_muc asks the
 # module through one door (its Mucsub method), and while the fake is on that
 # door answers from mockmucsub::State instead of the client's module:
 #   rooms   room bare JID -> the nick we subscribed with
 #   gone    the OnRoomGone calls, as {room reason} in order
 # mockmucsub::install turns it on with no subscription (after the taco
-# package is loaded: it redefines a taco_muc method), uninstall off; the
+# package is loaded: it redefines a tacky_muc method), uninstall off; the
 # door then goes to the client's own module, as it does unfaked.
 namespace eval mockmucsub {
     variable Active 0
@@ -456,7 +456,7 @@ proc mockmucsub::install {} {
     set State [dict create rooms {} gone {}]
     set Active 1
     if {$Defined} return
-    snit::method ::taco_muc Mucsub {args} {
+    snit::method ::tacky_muc Mucsub {args} {
         if {!$::mockmucsub::Active} { return [$client mucsub {*}$args] }
         mockmucsub::Answer {*}$args
     }

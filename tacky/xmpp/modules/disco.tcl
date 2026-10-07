@@ -1,5 +1,5 @@
-# taco_disco - XEP-0030 Service Discovery, both halves, for any entity: a
-# client (taco_client) or a component (tacky::xmpp::component's entity). It
+# tacky_disco - XEP-0030 Service Discovery, both halves, for any entity: a
+# client (tacky_client) or a component (tacky::xmpp::component's entity). It
 # uses only the entity interface (kind, cget -jid, iq request/handler/respond,
 # bus, emit, log), so the same file serves both.
 #
@@ -130,7 +130,7 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
     source [file join [file dirname [info script]] rsm.tcl]
 }
 
-snit::type taco_disco {
+snit::type tacky_disco {
     variable client
 
     option -client -readonly yes
@@ -603,7 +603,7 @@ snit::type taco_disco {
     # ND is a node's dict or an entity callback's answer: a key left out
     # reads as empty, and an identity without name or lang has none.
     proc BuildInfo {nd node} {
-        upvar ::taco_disco::NS_INFO NS_INFO
+        upvar ::tacky_disco::NS_INFO NS_INFO
         set ids {}
         foreach id [List $nd identities] {
             lappend ids [dict merge {category "" type "" name "" lang ""} $id]
@@ -628,7 +628,7 @@ snit::type taco_disco {
     }
 
     proc BuildItems {items node} {
-        upvar ::taco_disco::NS_ITEMS NS_ITEMS
+        upvar ::tacky_disco::NS_ITEMS NS_ITEMS
         set nodeAttr {}
         if {$node ne ""} { set nodeAttr [list -node $node] }
         return [j query -ns $NS_ITEMS {*}$nodeAttr {
@@ -739,7 +739,7 @@ snit::type taco_disco {
     # The device's offset from UTC at $secs as XEP-0082's TZD, always signed
     # hours and minutes (+00:00 for UTC itself, the form §3 shows).
     proc Tzo {secs} {
-        upvar ::taco_disco::Zone Zone
+        upvar ::tacky_disco::Zone Zone
         # Not expr's ?: -- it would read +0530 as the number 530.
         set tz :localtime
         if {$Zone ne ""} { set tz $Zone }
@@ -749,7 +749,7 @@ snit::type taco_disco {
 
     # {tzo utc} now: the offset, and UTC as RFC 3339 with no fractions.
     proc TimeNow {} {
-        upvar ::taco_disco::Now Now
+        upvar ::tacky_disco::Now Now
         set secs [expr {$Now eq "" ? [clock seconds] : $Now}]
         return [list [Tzo $secs] \
             [clock format $secs -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]]

@@ -4,11 +4,11 @@
 # it by construction. Run from anywhere:
 #   tclsh9.0 another-tacky/tests/tcl/test_storage_package.tcl
 # The sqlite3 package comes from _build/ext/sqlite3 (deps.mk `sqlite3`); as
-# tests/run.tcl does, TACO_EXT_DIR names another tree of extension
+# tests/run.tcl does, TACKY_EXT_DIR names another tree of extension
 # directories to look in first.
 set root [file normalize [file join [file dirname [info script]] .. ..]]
-if {[info exists env(TACO_EXT_DIR)] && $env(TACO_EXT_DIR) ne ""} {
-    lappend auto_path {*}[glob -nocomplain -type d [file join $env(TACO_EXT_DIR) *]]
+if {[info exists env(TACKY_EXT_DIR)] && $env(TACKY_EXT_DIR) ne ""} {
+    lappend auto_path {*}[glob -nocomplain -type d [file join $env(TACKY_EXT_DIR) *]]
 }
 lappend auto_path [file join $root tacky] {*}[glob -nocomplain -type d [file join $root _build/ext *]]
 package require tacky::storage
@@ -26,7 +26,7 @@ file mkdir $dir
 
 # ---- a transient store -------------------------------------------------------
 
-taco_store create S
+tacky_store create S
 set db [S db]
 check "db is the sqlite3 command" {[info commands $db] ne "" && [$db onecolumn {SELECT 1}] == 1}
 check "a fresh file is at schema v2" {[$db onecolumn {PRAGMA user_version}] == 2}
@@ -114,17 +114,17 @@ check "account_list rows equal account_get rows" {[lindex [S account_list] 0] eq
 
 # ---- app state: arbitrary preferences, text and binary ------------------------
 
-S commit [list [::tacky::storage::op_app_put taco_setting theme dark] \
-               [::tacky::storage::op_app_put taco_setting lang en]]
-check "app_get returns the value" {[S app_get taco_setting theme] eq "dark"}
-check "app_get_bytes is the same" {[S app_get_bytes taco_setting theme] eq "dark"}
-check "app_keys lists in order" {[S app_keys taco_setting] eq {lang theme}}
-check "app_keys filters by literal prefix" {[S app_keys taco_setting th] eq {theme} && [S app_keys taco_setting %] eq {}}
-check "missing app key is empty" {[S app_get taco_setting nope] eq ""}
-S commit [list [::tacky::storage::op_app_delete taco_setting lang]]
-check "delete removes the key" {[S app_keys taco_setting] eq {theme}}
-S commit [list [::tacky::storage::op_app_put taco_setting theme light]]
-check "put replaces" {[S app_get taco_setting theme] eq "light"}
+S commit [list [::tacky::storage::op_app_put tacky_setting theme dark] \
+               [::tacky::storage::op_app_put tacky_setting lang en]]
+check "app_get returns the value" {[S app_get tacky_setting theme] eq "dark"}
+check "app_get_bytes is the same" {[S app_get_bytes tacky_setting theme] eq "dark"}
+check "app_keys lists in order" {[S app_keys tacky_setting] eq {lang theme}}
+check "app_keys filters by literal prefix" {[S app_keys tacky_setting th] eq {theme} && [S app_keys tacky_setting %] eq {}}
+check "missing app key is empty" {[S app_get tacky_setting nope] eq ""}
+S commit [list [::tacky::storage::op_app_delete tacky_setting lang]]
+check "delete removes the key" {[S app_keys tacky_setting] eq {theme}}
+S commit [list [::tacky::storage::op_app_put tacky_setting theme light]]
+check "put replaces" {[S app_get tacky_setting theme] eq "light"}
 check "app values are BLOBs in the file" {[$db onecolumn {SELECT typeof(value) FROM app_state WHERE key = 'theme'}] eq "blob"}
 
 # ---- module state: binary must survive; this is the byte path OMEMO depends on
@@ -243,7 +243,7 @@ check "removing it again is NOT_FOUND" {[failname {S commit [list [::tacky::stor
 set copy [file join $dir copy.db]
 S export_to $copy
 check "export_to writes a plaintext copy, born private" {[file exists $copy] && [format %o [expr {[file attributes $copy -permissions] & 0o777}]] eq "600"}
-taco_store create C -path $copy
+tacky_store create C -path $copy
 check "the copy opens and has the rows" {[C account_find alice@example.com] == 1 && [C module_get $a omemo session/x@y/1] eq $blob}
 C destroy
 check "export_to refuses to overwrite" {[failname {S export_to $copy}] eq "OPEN"}
@@ -254,12 +254,12 @@ check "a transient store's file is gone after destroy" {![file exists $transient
 # ---- a file-backed store: created private, survives a reopen ------------------------
 
 set path [file join $dir a.db]
-taco_store create F -path $path
+tacky_store create F -path $path
 check "a new store file is 0600" {[format %o [expr {[file attributes $path -permissions] & 0o777}]] eq "600"}
 set fa [F account_id alice@example.com]
 F commit [list [::tacky::storage::op_app_put setting theme dark] [::tacky::storage::op_module_put $fa m k $blob]]
 F destroy
-taco_store create F -path $path
+tacky_store create F -path $path
 check "rows survive a reopen" {[F app_get setting theme] eq "dark" && [F module_get $fa m k] eq $blob}
 check "and the version is still 2" {[[F db] onecolumn {PRAGMA user_version}] == 2}
 F destroy
@@ -267,7 +267,7 @@ F destroy
 sqlite3 mk $path
 mk eval {ALTER TABLE accounts DROP COLUMN fast_token_count}
 mk close
-taco_store create F -path $path
+tacky_store create F -path $path
 check "a store without fast_token_count gains it, its rows intact" \
     {[dict get [F account_get $fa] fast_token_count] eq "" && [dict get [F account_get $fa] jid] eq "alice@example.com"
      && [[F db] onecolumn {PRAGMA user_version}] == 2}
@@ -279,7 +279,7 @@ sqlite3 mk $path
 mk eval {ALTER TABLE accounts DROP COLUMN oauth_token; ALTER TABLE accounts DROP COLUMN oauth_client_id;
          ALTER TABLE accounts DROP COLUMN oauth_client_secret}
 mk close
-taco_store create F -path $path
+tacky_store create F -path $path
 F commit [list [::tacky::storage::op_account_settings $fa -oauth_token at -oauth_client_id cid -oauth_client_secret cs]]
 check "a store without the OAuth columns gains them, and they take a token and a client id" \
     {[dict get [F account_get $fa] oauth_token] eq "at" && [dict get [F account_get $fa] oauth_client_id] eq "cid"
@@ -288,15 +288,15 @@ check "a store without the OAuth columns gains them, and they take a token and a
 F commit [list [::tacky::storage::op_account_settings $fa -oauth_token ""]]
 check "  and an empty token clears it" {[dict get [F account_get $fa] oauth_token] eq ""}
 F destroy
-check "a keyed transient store is refused" {[catch {taco_store create T -transient 1 -rawkey [string repeat k 32]}] == 1}
-check "-passphrase and -rawkey are exclusive" {[catch {taco_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}
+check "a keyed transient store is refused" {[catch {tacky_store create T -transient 1 -rawkey [string repeat k 32]}] == 1}
+check "-passphrase and -rawkey are exclusive" {[catch {tacky_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}
 check "neither left a handle" {[info commands T] eq ""}
 
 # ---- v1 -> v2: a store from before the message tables is brought up -----------------
 
 set v1 [file join $dir v1.db]
 file delete -force $v1
-taco_store create F -path $v1
+tacky_store create F -path $v1
 set fa [F account_id alice@example.com]
 [F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($fa, 'b@x', 7, 'kept')}
 F destroy
@@ -306,7 +306,7 @@ mk eval {DROP TABLE message_patch; DROP TABLE message_alias;
          ALTER TABLE chat_message DROP COLUMN mentions;
          ALTER TABLE accounts DROP COLUMN fast_token_count; PRAGMA user_version = 1}
 mk close
-taco_store create F -path $v1
+tacky_store create F -path $v1
 set fdb [F db]
 check "a v1 store opens at v2" {[$fdb onecolumn {PRAGMA user_version}] == 2}
 check "  with the mentions column" {"mentions" in [$fdb eval {SELECT name FROM pragma_table_info('chat_message')}]}
@@ -320,7 +320,7 @@ F destroy
 
 set v2 [file join $dir v2-invites.db]
 file delete -force $v2
-taco_store create F -path $v2
+tacky_store create F -path $v2
 set fa [F account_id alice@example.com]
 [F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($fa, 'b@x', 8, 'kept')}
 F destroy
@@ -331,7 +331,7 @@ mk eval {DROP INDEX chat_message_invite_room;
          ALTER TABLE chat_message DROP COLUMN invite_id;
          ALTER TABLE chat_message DROP COLUMN invite_state}
 mk close
-taco_store create F -path $v2
+tacky_store create F -path $v2
 set fdb [F db]
 check "a v2 store without the invite columns gains them, still at v2" \
     {[$fdb onecolumn {PRAGMA user_version}] == 2
@@ -356,7 +356,7 @@ foreach {label version setup} {
     mk eval $setup
     mk eval "PRAGMA user_version = $version"
     mk close
-    set rc [catch {taco_store create O -path $old} msg opts]
+    set rc [catch {tacky_store create O -path $old} msg opts]
     check "$label is refused" {$rc == 1 && [lindex [dict get $opts -errorcode] 3] eq "SCHEMA"}
     check "  naming the file and the reset" {[string match "*$old*" $msg] && [string match "*predates the schema reset*" $msg]}
     check "  and the file is left as it was" {[info commands O] eq "" && [file exists $old]}
@@ -372,49 +372,49 @@ if {$hasCodec} {
     set enc [file join $dir enc.db]
     set dek [binary format H* [string repeat 0badcafe 8]]
     set other [binary format H* [string repeat deadbeef 8]]
-    taco_store create E -path $enc -rawkey $dek
+    tacky_store create E -path $enc -rawkey $dek
     set ea [E account_id alice@example.com]
     E commit [list [::tacky::storage::op_module_put $ea m k $blob] [::tacky::storage::op_app_put s k v]]
     E destroy
     check "an encrypted file is not readable as plain SQLite" \
         {[catch {sqlite3 rd $enc; rd eval {SELECT count(*) FROM sqlite_master}} m] == 1 && [string match "*not a database*" $m]}
     catch {rd close}
-    check "the wrong key is WRONG_KEY" {[failname {taco_store create E2 -path $enc -rawkey $other}] eq "WRONG_KEY"}
-    check "no key on an encrypted file is WRONG_KEY" {[failname {taco_store create E2 -path $enc}] eq "WRONG_KEY"}
+    check "the wrong key is WRONG_KEY" {[failname {tacky_store create E2 -path $enc -rawkey $other}] eq "WRONG_KEY"}
+    check "no key on an encrypted file is WRONG_KEY" {[failname {tacky_store create E2 -path $enc}] eq "WRONG_KEY"}
     check "a raw key of the wrong length is refused before the file is touched" \
-        {[failname {taco_store create E2 -path $enc -rawkey shortkey}] eq "OPEN"}
+        {[failname {tacky_store create E2 -path $enc -rawkey shortkey}] eq "OPEN"}
     check "the failed opens left no handle" {[info commands E2] eq ""}
-    taco_store create E -path $enc -rawkey $dek
+    tacky_store create E -path $enc -rawkey $dek
     check "the right key opens it with its rows" {[E module_get $ea m k] eq $blob && [E app_get s k] eq "v"}
     # export: encrypted -> plaintext, plaintext -> encrypted under another key
     set plain [file join $dir dec.db]
     E export_to $plain
-    taco_store create P -path $plain
+    tacky_store create P -path $plain
     check "export_to without a key decrypts the copy" {[P module_get $ea m k] eq $blob}
     set reenc [file join $dir reenc.db]
     P export_to $reenc -rawkey $other
     P destroy
     check "export_to -rawkey encrypts the copy under that key" \
-        {[failname {taco_store create R -path $reenc}] eq "WRONG_KEY"
-         && [catch {taco_store create R -path $reenc -rawkey $other}] == 0 && [R module_get $ea m k] eq $blob}
+        {[failname {tacky_store create R -path $reenc}] eq "WRONG_KEY"
+         && [catch {tacky_store create R -path $reenc -rawkey $other}] == 0 && [R module_get $ea m k] eq $blob}
     R destroy
     E destroy
     # a passphrase-keyed legacy file
     set pw [file join $dir pw.db]
-    taco_store create W -path $pw -passphrase "right"
+    tacky_store create W -path $pw -passphrase "right"
     W commit [list [::tacky::storage::op_app_put setting k v]]
     W destroy
-    check "wrong passphrase is refused as WRONG_KEY" {[failname {taco_store create W2 -path $pw -passphrase "wrong"}] eq "WRONG_KEY"}
-    check "an unkeyed open of a passphrase file is WRONG_KEY" {[failname {taco_store create W2 -path $pw}] eq "WRONG_KEY"}
-    taco_store create W -path $pw -passphrase "right"
+    check "wrong passphrase is refused as WRONG_KEY" {[failname {tacky_store create W2 -path $pw -passphrase "wrong"}] eq "WRONG_KEY"}
+    check "an unkeyed open of a passphrase file is WRONG_KEY" {[failname {tacky_store create W2 -path $pw}] eq "WRONG_KEY"}
+    tacky_store create W -path $pw -passphrase "right"
     check "right passphrase still opens it" {[W app_get setting k] eq "v"}
     W destroy
 } else {
     puts "-- sqlite3 has no codec: keyed stores are refused, not written in the clear"
     set enc [file join $dir enc.db]
-    check "a raw key is refused without the codec" {[failname {taco_store create E -path $enc -rawkey [string repeat k 32]}] eq "OPEN"}
+    check "a raw key is refused without the codec" {[failname {tacky_store create E -path $enc -rawkey [string repeat k 32]}] eq "OPEN"}
     check "and no handle is left" {[info commands E] eq ""}
-    taco_store create E -path $enc
+    tacky_store create E -path $enc
     check "export_to -rawkey is refused without the codec" {[failname {E export_to [file join $dir e2.db] -rawkey [string repeat k 32]}] eq "OPEN"}
     check "and the target was not left behind" {![file exists [file join $dir e2.db]]}
     E destroy

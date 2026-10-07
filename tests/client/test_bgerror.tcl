@@ -2,7 +2,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 
-# taco_bg::report is what every boot of taco installs as bgerror (tacky::wire, tacky_init).
+# tacky_bg::report is what every boot of taco installs as bgerror (tacky::wire, tacky_init).
 # Drive it directly: provoking a real background error would need a real bug.
 
 proc _bgLogCapture {record} {
@@ -13,25 +13,25 @@ proc _bgLogCapture {record} {
 proc _bgLogReenter {record} {
     lappend ::_bgLog $record
     set ::errorInfo reenter-trace
-    ::taco_bg::report reenter
+    ::tacky_bg::report reenter
 }
 
 set bgenv [tacky_env -capture-emit 1 -extra-setup {
     set ::_bgLog {}
     set ::_bgSavedLogproc [jlog cget -logproc]
     jlog configure -logproc _bgLogCapture
-    set ::taco_bg::lastEmit {}
-    set ::taco_bg::reporting 0
+    set ::tacky_bg::lastEmit {}
+    set ::tacky_bg::reporting 0
 } -extra-cleanup {
     jlog configure -logproc $::_bgSavedLogproc
-    set ::taco_bg::lastEmit {}
+    set ::tacky_bg::lastEmit {}
     unset -nocomplain ::_bgLog ::_bgSavedLogproc
 }]
 
 test bgerror-logs-and-emits {a background error is logged and handed to the frontend} \
     {*}$bgenv -body {
         set ::errorInfo "boom\n    while executing"
-        ::taco_bg::report boom
+        ::tacky_bg::report boom
         set emit [lindex $::_emitted 0]
         set eargs [lrange $emit 2 end]
         list [llength $::_bgLog] [llength $::_emitted] \
@@ -42,9 +42,9 @@ test bgerror-logs-and-emits {a background error is logged and handed to the fron
 test bgerror-suppresses-a-repeat {a repeat is logged but not emitted twice} \
     {*}$bgenv -body {
         set ::errorInfo boom
-        ::taco_bg::report boom
-        ::taco_bg::report boom
-        ::taco_bg::report other
+        ::tacky_bg::report boom
+        ::tacky_bg::report boom
+        ::tacky_bg::report other
         list [llength $::_bgLog] [llength $::_emitted]
     } -result {3 2}
 
@@ -70,7 +70,7 @@ test bgerror-redacts-a-sensitive-value-wherever-it-is-quoted {the values of -bod
 \"::tacky::wire::dispatch {\[\"account\",\"add\",{\"acc\":\"a@b\",\"password\":\"hunter2-pw\",\"url\":\"aesgcm://h/x#$frag\",\"desc\":\"ok\"},3\]}\"
     invoked from within
 \"j body -body \$text -tag ok\""
-        ::taco_bg::report "expected integer but got \"wherefore art thou\" (got \"ok\")"
+        ::tacky_bg::report "expected integer but got \"wherefore art thou\" (got \"ok\")"
         set eargs [lrange [lindex $::_emitted 0] 2 end]
         set all [list [dict get $eargs -message] [dict get $eargs -errorinfo] $::_bgLog]
         list [regexp {wherefore|hunter2|abab} $all] \
@@ -80,14 +80,14 @@ test bgerror-redacts-a-sensitive-value-wherever-it-is-quoted {the values of -bod
     } -result {0 1 1 1}
 
 # A <MethodError>'s trace may not hold the call's arguments at all (only
-# taco_call's own frame, in its source text), while its message quotes one:
+# tacky_call's own frame, in its source text), while its message quotes one:
 # the values come from the call itself.
-test methoderror-redacts-the-calls-values-from-its-arguments {taco_call blanks a -body value its error message quotes though no frame names it} \
+test methoderror-redacts-the-calls-values-from-its-arguments {tacky_call blanks a -body value its error message quotes though no frame names it} \
     {*}$bgenv -body {
         proc ::_bgCountingTaco {args} {
             error "expected integer but got \"[dict get [lrange $args 2 end] -body]\""
         }
-        taco_call ::_bgCountingTaco message send -acc a@b -chat r@m \
+        tacky_call ::_bgCountingTaco message send -acc a@b -chat r@m \
             -body {to be or not to be} -command {list}
         rename ::_bgCountingTaco {}
         set eargs [lrange [lindex $::_emitted 0] 2 end]
@@ -99,7 +99,7 @@ test bgerror-does-not-recurse {a report raised while reporting is not re-entered
     {*}$bgenv -body {
         jlog configure -logproc _bgLogReenter
         set ::errorInfo boom
-        ::taco_bg::report boom
+        ::tacky_bg::report boom
         list [llength $::_bgLog] [llength $::_emitted]
     } -result {1 1}
 
@@ -113,9 +113,9 @@ test bgerror-reentered-trace-is-redacted-on-stderr {a report raised while report
             lappend auto_path [file join $root tacky] [file join $root tacky stubs] \
                 {*}[glob -nocomplain -type d [file join $root _build/ext *]]
             package require tacky::xmpp::client
-            set ::taco_bg::reporting 1
+            set ::tacky_bg::reporting 1
             set ::errorInfo "boom\n    invoked from within\n\"::taco message send -chat r@m -body SECRET1 -password SECRET2 -url aesgcm://h/x#[string repeat ab 44]\""
-            ::taco_bg::report boom
+            ::tacky_bg::report boom
         }] bg-reenter.tcl]
         set errfile [file join [temporaryDirectory] bg-reenter.err]
     } -body {
@@ -136,12 +136,12 @@ test bgerror-redacts-secrets {-secret/-password/-passphrase values and JSON secr
     while executing
 \"open |\[list {*}\$options(-command) 2>@stderr\] r+\"
     invoked from within
-\"::taco_directory create dir -domain example.org -secret {correct horse battery} -onerror {apply {{e} {puts \"directory failed: \$e\"}}}\"
+\"::tacky_directory create dir -domain example.org -secret {correct horse battery} -onerror {apply {{e} {puts \"directory failed: \$e\"}}}\"
     invoked from within
 \"::taco account add -acc a@b -password hunter2 -command x\"
     (\"after\" script)
 \[\"storage\",\"unlock\",{\"acc\":\"a@b\",\"secret\":\"hunter2\"},3\]"
-        ::taco_bg::report {storage unlock -secret hunter2 failed}
+        ::tacky_bg::report {storage unlock -secret hunter2 failed}
         set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
         set msg [dict get [lrange [lindex $::_emitted 0] 2 end] -message]
         set logged [join $::_bgLog \n]
@@ -165,7 +165,7 @@ test bgerror-redacts-tokens-and-keys {-token, -fast_token, -key and -deviceKey a
 \"::taco storage unlock -key SECRET3 -deviceKey SECRET4\"
     invoked from within
 \"::tacky::wire::dispatch {\[\"storage\",\"unlock\",{\"key\":\"SECRET5\",\"deviceKey\":\"SECRET6\",\"token\":\"SECRET7\"},3\]}\""
-        ::taco_bg::report boom
+        ::tacky_bg::report boom
         set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
         list [regexp {SECRET} $info] [regexp {SECRET} [join $::_bgLog \n]] \
             [string match "*-token <redacted> -fast_token <redacted> -command x*" $info] \
@@ -191,7 +191,7 @@ test bgerror-redacts-oauth-tokens {-oauth_token, -oauth_refresh_token, -oauth-to
 \"TokenAnswer {status 200 body {{\"access_token\":\"OAUTHSECRET4\",\"refresh_token\":\"OAUTHSECRET5\",\"code_verifier\":\"OAUTHSECRET6\",\"client_secret\":\"OAUTHSECRET8\"}}}\"
     invoked from within
 \"::taco account add -acc a@b -oauth_client_secret OAUTHSECRET9 -command x\""
-        ::taco_bg::report boom
+        ::tacky_bg::report boom
         set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
         list [regexp {OAUTHSECRET} $info] [regexp {OAUTHSECRET} [join $::_bgLog \n]] \
             [string match "*-oauth_token <redacted> -oauth_refresh_token <redacted> -command x*" $info] \
@@ -219,7 +219,7 @@ test bgerror-redacts-message-text {-body and -desc values and their JSON keys ar
 \"::tacky::wire::dispatch {\[\"message\",\"send_file\",{\"acc\":\"a@b\",\"desc\":\"SECRET3 \\\"q\\\"\",\"url\":\"aesgcm://h/x#[string repeat ab 44]\"},3\]}\"
     invoked from within
 \"::tacky::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"SECRET4\"},4\]}\""
-        ::taco_bg::report boom
+        ::tacky_bg::report boom
         set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
         list [regexp {SECRET|wherefore|abab} $info] [regexp {SECRET|wherefore|abab} [join $::_bgLog \n]] \
             [string match "*-body <redacted> -command x*" $info] \
@@ -238,7 +238,7 @@ test bgerror-redacts-a-body-with-nested-braces {a -body value holding two levels
         set ::errorInfo "expected integer but got \"$text\"
     invoked from within
 \"::taco message send -acc a@b -chat r@m -body [list $text] -command x\""
-        ::taco_bg::report "expected integer but got \"$text\""
+        ::tacky_bg::report "expected integer but got \"$text\""
         set eargs [lrange [lindex $::_emitted 0] 2 end]
         set info [dict get $eargs -errorinfo]
         list [regexp {SECRETTEXT|if \(x\)} [list [dict get $eargs -message] $info $::_bgLog]] \
@@ -252,7 +252,7 @@ test bgerror-redacts-a-body-with-an-unbalanced-brace {a -body value that list wr
         set ::errorInfo "expected integer but got \"$text\"
     invoked from within
 \"::taco message send -acc a@b -chat r@m -body [list $text] -command x\""
-        ::taco_bg::report "expected integer but got \"$text\""
+        ::tacky_bg::report "expected integer but got \"$text\""
         set eargs [lrange [lindex $::_emitted 0] 2 end]
         set info [dict get $eargs -errorinfo]
         list [regexp {SECRETTEXT|smiley} [list [dict get $eargs -message] $info $::_bgLog]] \
@@ -265,7 +265,7 @@ test bgerror-redacts-a-json-value-as-it-reads {a body a JSON frame carries with 
         set ::errorInfo "expected integer but got \"café SECRETTEXT\"
     invoked from within
 \"::tacky::wire::dispatch {\[\"message\",\"send\",{\"acc\":\"a@b\",\"chat\":\"r@m\",\"body\":\"caf\\u00e9 SECRETTEXT\"},4\]}\""
-        ::taco_bg::report "expected integer but got \"café SECRETTEXT\""
+        ::tacky_bg::report "expected integer but got \"café SECRETTEXT\""
         set eargs [lrange [lindex $::_emitted 0] 2 end]
         set info [dict get $eargs -errorinfo]
         list [regexp {SECRETTEXT|caf} [list [dict get $eargs -message] $info $::_bgLog]] \
@@ -273,14 +273,14 @@ test bgerror-redacts-a-json-value-as-it-reads {a body a JSON frame carries with 
             [dict get $eargs -message]
     } -result {0 1 {expected integer but got "[redacted]"}}
 
-# A synchronous error answered as <MethodError> (taco_call, for a frame whose
+# A synchronous error answered as <MethodError> (tacky_call, for a frame whose
 # -command has no -onerror) carries the call's trace: the password of the
 # call it names must not ride along.
-test methoderror-trace-is-redacted {taco_call's <MethodError> blanks the secrets its -errorinfo and -message name} \
+test methoderror-trace-is-redacted {tacky_call's <MethodError> blanks the secrets its -errorinfo and -message name} \
     {*}$bgenv -body {
         proc ::_bgThrowingTaco {args} { error "cannot add with -password $::_bgPw" }
         set ::_bgPw hunter2
-        taco_call ::_bgThrowingTaco account add -acc a@b -password hunter2 -command {list}
+        tacky_call ::_bgThrowingTaco account add -acc a@b -password hunter2 -command {list}
         rename ::_bgThrowingTaco {}
         set e [lindex $::_emitted 0]
         set eargs [lrange $e 2 end]

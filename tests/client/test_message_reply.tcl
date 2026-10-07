@@ -139,10 +139,10 @@ test message-send-carries-an-origin-id \
 proc reply_under_omemo {p} {
     set ::_enc_seen {}
     set ::_enc_profile $p
-    rename ::taco_omemo::Snit_methodencrypt_message ::taco_omemo::Snit_methodencrypt_message.real
-    proc ::taco_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
+    rename ::tacky_omemo::Snit_methodencrypt_message ::tacky_omemo::Snit_methodencrypt_message.real
+    proc ::tacky_omemo::Snit_methodencrypt_message {type selfns win self chatJid plaintext {extra {}}} {
         set ::_enc_seen [list $plaintext $extra]
-        return [list [j encrypted -ns [::taco::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
+        return [list [j encrypted -ns [::xmpp::client::omemo::ns $::_enc_profile] { j payload -body ZmFrZQ== }]]
     }
     try {
         $::_client omemo set_enabled -jid alice@example.com -value 1
@@ -153,8 +153,8 @@ proc reply_under_omemo {p} {
         tacky message send -acc $::acc -chat alice@example.com -body "hello" -reply_to_ts 1000000
         return [list {*}$::_enc_seen [lindex [$::_client conn get_written] end]]
     } finally {
-        rename ::taco_omemo::Snit_methodencrypt_message {}
-        rename ::taco_omemo::Snit_methodencrypt_message.real ::taco_omemo::Snit_methodencrypt_message
+        rename ::tacky_omemo::Snit_methodencrypt_message {}
+        rename ::tacky_omemo::Snit_methodencrypt_message.real ::tacky_omemo::Snit_methodencrypt_message
     }
 }
 

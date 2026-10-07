@@ -296,7 +296,7 @@ test jlog-set_enabled-rejects-non-boolean {enabling takes only a boolean} \
 # An embedded host names a cache dir taco honours; the log follows it there.
 test log-set_enabled-uses-taco-cache-dir {the module logs into taco's cache dir} \
     -setup {set logdir [makeDirectory jlog-cache]} -body {
-        taco_log create logprobe -cache-dir $logdir
+        tacky_log create logprobe -cache-dir $logdir
         logprobe set_enabled -enabled 1 -dir /should/be/overridden
         string equal [jlog get_file] [file join $logdir tacky.log]
     } -cleanup {
@@ -640,7 +640,7 @@ test log-read-falls-back-to-taco-cache-dir-only {the module reads its own tacky.
         puts $fd "\[old\] from before"
         close $fd
     } -body {
-        taco_log create logprobe -cache-dir $logdir
+        tacky_log create logprobe -cache-dir $logdir
         set r [logprobe read -fallback $other]
         list [string equal [dict get $r path] [file join $logdir tacky.log]] [dict get $r text]
     } -cleanup {

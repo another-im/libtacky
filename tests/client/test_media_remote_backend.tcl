@@ -1,4 +1,4 @@
-# The remote media backend on its own, below taco_calls: the knobs it leaves
+# The remote media backend on its own, below tacky_calls: the knobs it leaves
 # to the page, the questions it answers itself, and the data channel's
 # close. The call flows over it are test_calls_remote.tcl's.
 package require tcltest

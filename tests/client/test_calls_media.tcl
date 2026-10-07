@@ -1,4 +1,4 @@
-# Unit tests for the media half of taco_calls: the backend's events, the SDP
+# Unit tests for the media half of tacky_calls: the backend's events, the SDP
 # that goes out on them, and teardown. Runs against tacky::mockrtc, so no
 # peer connection or audio device is involved.
 package require tcltest

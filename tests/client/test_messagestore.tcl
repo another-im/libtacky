@@ -6,8 +6,8 @@ package require tacky::xmpp::client
 # a client's would; assertions read back through the store's own methods.
 set ms_common {
     -setup {
-        taco_store create ms_store
-        taco_messagestore create store -store ms_store \
+        tacky_store create ms_store
+        tacky_messagestore create store -store ms_store \
             -account [ms_store account_id juliet@example.com]
     }
     -cleanup {
@@ -1144,8 +1144,8 @@ test messagestore-resolvereply-stanza-id {server_id is authoritative; resolves w
 
 test messagestore-resolvereply-origin-id-author {origin_id collision across senders disambiguated by MUC author} \
     -setup {
-        taco_store create ms_store
-        taco_messagestore create store -store ms_store \
+        tacky_store create ms_store
+        tacky_messagestore create store -store ms_store \
             -account [ms_store account_id juliet@example.com]
     } -cleanup {store destroy; ms_store destroy} \
     -body {
@@ -1162,8 +1162,8 @@ test messagestore-resolvereply-origin-id-author {origin_id collision across send
 
 test messagestore-resolvereply-author-mismatch {origin_id match but wrong MUC author resolves to nothing} \
     -setup {
-        taco_store create ms_store
-        taco_messagestore create store -store ms_store \
+        tacky_store create ms_store
+        tacky_messagestore create store -store ms_store \
             -account [ms_store account_id juliet@example.com]
     } -cleanup {store destroy; ms_store destroy} \
     -body {

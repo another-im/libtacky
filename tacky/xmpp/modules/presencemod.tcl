@@ -27,7 +27,7 @@
 #                                            (our own presence was set)
 
 if 0 {
-    taco_presence - tracks 1-1 contact availability per resource:
+    tacky_presence - tracks 1-1 contact availability per resource:
     show/status/priority, XEP-0319 idle time (XEP-0256's from an older
     client), XEP-0115 client details.
 
@@ -84,7 +84,7 @@ if 0 {
     covers every JID.
 }
 
-snit::type taco_presence {
+snit::type tacky_presence {
     variable client
     # bareJid -> dict(resource -> {show status priority idle_since caps_node caps_ver})
     variable Presence -array {}

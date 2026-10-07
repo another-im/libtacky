@@ -134,9 +134,9 @@ test media-host-event-needs-a-pc {an event naming no pc is refused outright} \
 # -- selection --------------------------------------------------------------
 
 test media-host-selected-by-name {-media-backend host opens it} -body {
-    taco_type create ::taco_mh -transient 1 -media-backend host
-    set got [::taco_mh media backend]
-    ::taco_mh destroy
+    tacky_type create ::tacky_mh -transient 1 -media-backend host
+    set got [::tacky_mh media backend]
+    ::tacky_mh destroy
     ::tacky::media close
     tacky_media_reopen
     set got
@@ -144,9 +144,9 @@ test media-host-selected-by-name {-media-backend host opens it} -body {
 
 test media-host-commands-are-events {a command for the app leaves as media <HostCommand>} \
     {*}[tacky_env -capture-emit 1 -extra-setup {
-        taco_type create ::taco_mh -transient 1 -media-backend host
+        tacky_type create ::tacky_mh -transient 1 -media-backend host
     } -extra-cleanup {
-        ::taco_mh destroy
+        ::tacky_mh destroy
         ::tacky::media close
         tacky_media_reopen
     }] -body {

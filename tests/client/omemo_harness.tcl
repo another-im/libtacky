@@ -1,15 +1,15 @@
-# Test harness for taco_omemo: a stand-in client and a stand-in server.
+# Test harness for tacky_omemo: a stand-in client and a stand-in server.
 #
-# taco_omemo talks to its client through a small surface -- store, account_id,
+# tacky_omemo talks to its client through a small surface -- store, account_id,
 # bus, iq, pubsub, caps, emit, write, message, setting, cget -jid -- and this
-# file provides exactly that, with the real `iq`, `taco_client_bus`,
-# `taco_store` and `taco_setting` underneath. It was written because taco_client
+# file provides exactly that, with the real `iq`, `tacky_client_bus`,
+# `tacky_store` and `tacky_setting` underneath. It was written because tacky_client
 # could not be constructed under Tcl 9 at all until Phase 3 removed its sqlite
 # handle (ROBOTS.md §7.4).
 #
 # It stays now that it can (ROBOTS.md §10.25). test_omemo.tcl asserts on one
 # stanza or one event at a time and a whole client underneath would only get in
-# the way. What a stand-in cannot vouch for -- that taco_client installs the
+# the way. What a stand-in cannot vouch for -- that tacky_client installs the
 # module, that the client's own dispatch routes an <encrypted/> message to it,
 # that a PEP event arrives through the real pubsub module, that a decrypted body
 # reaches the message store -- is test_omemo_client.tcl's job, against the real
@@ -60,15 +60,15 @@ snit::type omemo_test_client {
         if {$options(-store) ne ""} {
             set Store $options(-store)
         } else {
-            set Store [taco_store $self.store]
+            set Store [tacky_store $self.store]
         }
         set AccountId [$Store account_id [jid bare $options(-jid)]]
-        install bus using taco_client_bus $self.bus
+        install bus using tacky_client_bus $self.bus
         install iq using iq $self.iq -send-command [mymethod write] \
             -own-jid-command [mymethod cget -jid]
-        install setting using taco_setting $self.setting \
+        install setting using tacky_setting $self.setting \
             -store $Store -account $AccountId -taco $self
-        install omemo using taco_omemo $self.omemo -client $self
+        install omemo using tacky_omemo $self.omemo -client $self
     }
 
     destructor {
@@ -79,7 +79,7 @@ snit::type omemo_test_client {
         if {[info commands $self.store] ne ""} { catch {$self.store destroy} }
     }
 
-    # ---- what taco_client offers a module ----
+    # ---- what tacky_client offers a module ----
     method store {} { return $Store }
     method account_id {} { return $AccountId }
     method write {stanza} { lappend Written $stanza }
@@ -361,10 +361,10 @@ snit::type omemo_test_peer {
         set pks [dict get $b prekeys]
         set pk [lindex $pks [expr {int(rand() * [llength $pks])}]]
         set s [tacky::omemo::ratchet session initiate $Store \
-            -identity [::taco::omemo::raw [dict get $b identity_key]] \
+            -identity [::xmpp::client::omemo::raw [dict get $b identity_key]] \
             -signed_prekey [dict create id [dict get $b signed_pre_key_id] \
-                key [::taco::omemo::raw [dict get $b signed_pre_key]] signature [dict get $b signature]] \
-            -prekey [dict create id [dict get $pk id] key [::taco::omemo::raw [dict get $pk key]]]]
+                key [::xmpp::client::omemo::raw [dict get $b signed_pre_key]] signature [dict get $b signature]] \
+            -prekey [dict create id [dict get $pk id] key [::xmpp::client::omemo::raw [dict get $pk key]]]]
         dict set Sessions [list $jid $dev] $s
         return $s
     }

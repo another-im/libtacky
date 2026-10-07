@@ -148,7 +148,7 @@ proc ::tacky::XmppUri {uri} {
 }
 
 if 0 {
-    taco_roster - manages XMPP roster (contact list).
+    tacky_roster - manages XMPP roster (contact list).
 
     Writes the stanza's own fields to storage (no intermediary item dicts);
     it reads them off the node with xsearch and never sees XML.
@@ -170,7 +170,7 @@ if 0 {
         <Changed> -action remove -jid <jid>         - item removed
 }
 
-snit::type taco_roster {
+snit::type tacky_roster {
     variable client
 
     option -client -readonly yes
@@ -716,6 +716,6 @@ snit::type taco_roster {
     # how long ago it was last online, answering a LastActivity
     # {seconds status}; the contact row's last_seen will be filled from it.
     tackymethod last_activity {args} {
-        taco_not_implemented "roster last_activity" XEP-0012
+        tacky_not_implemented "roster last_activity" XEP-0012
     }
 }

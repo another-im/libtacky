@@ -65,7 +65,7 @@
 # === Storage ===
 #
 # Every operation below is SQL against the account's store, run through the
-# sqlite3 command `taco_store` hands out (`$store db`, LOCALSTORE.md §7). The
+# sqlite3 command `tacky_store` hands out (`$store db`, LOCALSTORE.md §7). The
 # store is one connection per process, so a read here always sees the write
 # before it; a call that reads and then writes on what it read (dedup then
 # insert, compare then update) runs in one `transaction`, so a failure half
@@ -77,8 +77,8 @@
 # optional filter is left out. Every timestamp and count goes through Int so
 # it binds as an INTEGER rather than the text of a number.
 
-snit::type taco_messagestore {
-    # The account's taco_store and its storage account id.
+snit::type tacky_messagestore {
+    # The account's tacky_store and its storage account id.
     option -store -default "" -readonly yes
     option -account -default "" -readonly yes
     # Optional: the client whose bus hears messagestore:<Inserted> after every
@@ -99,7 +99,7 @@ snit::type taco_messagestore {
         $self configurelist $args
         set store $options(-store)
         if {$store eq "" || $options(-account) eq ""} {
-            error "taco_messagestore needs -store and -account"
+            error "tacky_messagestore needs -store and -account"
         }
         set account [Int $options(-account)]
         set db [$store db]
@@ -1190,7 +1190,7 @@ snit::type taco_messagestore {
         return $out
     }
 
-    # --- Point lookups and maintenance (callers: taco_message and friends) ----
+    # --- Point lookups and maintenance (callers: tacky_message and friends) ----
 
     # The stored row at a stamp (any kind), as a plain column dict, or "".
     method rowAt {chatJid ts} {

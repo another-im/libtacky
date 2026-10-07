@@ -148,7 +148,7 @@ set ::FLOOD_JIDS [expr {$::FLOOD_CONTACTS + $::FLOOD_STRANGERS}]
 test presence-flood-bounded {10,000 flapping presences: events bounded by the contacts, the feed by seconds, the last state kept} \
     {*}$flood_common -body {
         set r [flood_run]
-        if {[info exists ::env(TACO_VERBOSE)] && $::env(TACO_VERBOSE)} {
+        if {[info exists ::env(TACKY_VERBOSE)] && $::env(TACKY_VERBOSE)} {
             puts stderr "presence flood: [dict get $r stanzas] stanzas fed in [dict get $r fed_ms] ms;\
             [dict get $r presence] presence <Changed>, [dict get $r items] chatlist <Item>,\
                 [dict get $r caps_iqs] caps queries"

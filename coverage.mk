@@ -22,7 +22,7 @@
 #   tcl/   the procedure record, as coverage-tcl writes it.
 #
 # The same three inputs tools/stats.py coverage reads, so REPORT.md is the one
-# table either way. tests/run.tcl takes the tree from TACO_EXT_DIR, falling
+# table either way. tests/run.tcl takes the tree from TACKY_EXT_DIR, falling
 # back to _build/ext/ for what is not in it.
 
 COV_ALL_TARGET := $(COV_DIR)/target-ext
@@ -86,7 +86,7 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	@# A suite that fails still measures what it ran, and the instrumented
 	@# tree is slower, so a timing test can lose under -j: the run is reported,
 	@# not a gate (test-tacky is the gate).
-	cd $(TACKY_DIR) && TACO_EXT_DIR=$(COV_DIR)/ext TACO_COVER=$(COV_DIR)/tcl \
+	cd $(TACKY_DIR) && TACKY_EXT_DIR=$(COV_DIR)/ext TACKY_COVER=$(COV_DIR)/tcl \
 	    LLVM_PROFILE_FILE=$(COV_ALL_PROF)/tcl-%p-%m.profraw \
 	    $(TCLSH9) tests/run.tcl -j $(JOBS) || echo "coverage-all: some suites failed (above); the report counts what they ran"
 
@@ -146,7 +146,7 @@ coverage-cext-lines:
 #       $(COV_DIR)/ext/sqlite3 from the ordinary build's amalgamation and
 #       tclsqlite.c objects (third-party, not counted) and the provider
 #       compiled --coverage; tests/run.tcl takes it from there through
-#       TACO_EXT_DIR like the other instrumented extensions, so every suite
+#       TACKY_EXT_DIR like the other instrumented extensions, so every suite
 #       that opens a store counts, and its own two run beside them
 #       (test_sqlite3.tcl through SQL, test_provider.c through the table).
 #   embed/tacky.c  the archive's C ABI, through tests/embed_host.c's hooks
@@ -238,7 +238,7 @@ coverage-embed-report:
 # between its build and run this file compiles the binding again,
 # instrumented, against the instrumented libtackymedia, into
 # COV_DIR/ext/media (where the Tcl suites load it from, through
-# TACO_EXT_DIR), runs the binding's suite in coverage-tacky-media-run, and
+# TACKY_EXT_DIR), runs the binding's suite in coverage-tacky-media-run, and
 # gcov's its object into c/media.gcov.txt, a row of ours. coverage-all
 # runs the three around its own: the build after coverage-all-build (which
 # empties COV_DIR/ext and COV_DIR/c), the report before stats.py's, so

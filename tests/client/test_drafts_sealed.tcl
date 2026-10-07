@@ -63,7 +63,7 @@ test drafts-key-is-published-signed-by-the-omemo-identity \
         set pushPub [binary decode base64 [tacky push encryption_public_key_base64 -acc $acc]]
         list [expr {$pub eq [dict get $me pub]}] [expr {[xsearch $item -get @device] == $dev}] \
             [$h verify $acc $dev \
-                [::taco::drafts::keyMessage $acc $dev $pub] $sig] \
+                [::xmpp::client::drafts::keyMessage $acc $dev $pub] $sig] \
             [expr {$pub ne $pushPub}]
     } -result {1 1 ok 1}
 
@@ -109,7 +109,7 @@ test draft-is-signed-by-the-publishing-devices-identity \
         set draft [::drafts_h::stored $acc bob@example.com]
         set me [::drafts_h::self $::_client]
         set h [$::_client omemo handle]
-        lassign [::taco::drafts::signature $acc [list $NS_DRAFT bob@example.com] [::drafts_h::stamp $draft] \
+        lassign [::xmpp::client::drafts::signature $acc [list $NS_DRAFT bob@example.com] [::drafts_h::stamp $draft] \
             [::drafts_h::inner $draft]] by msg sig
         list [expr {$by == [dict get $me dev]}] [string length $sig] \
             [$h verify $acc $by $msg $sig] \
@@ -281,11 +281,11 @@ test draft-signed-by-an-identity-we-do-not-hold-is-refused \
         # Claims to be device 777, whose identity we hold: another key.
         set impostor [omemo_peer $acc 777]
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com \
-            [::taco::drafts::seal bob@example.com $ts "planted" $to $impostor]
+            [::xmpp::client::drafts::seal bob@example.com $ts "planted" $to $impostor]
         # A device id we hold no identity for at all.
         set stranger [omemo_peer $acc 888]
         ::drafts_h::event $::_client $acc $NS_DRAFT carol@example.com \
-            [::taco::drafts::seal carol@example.com $ts "planted" $to $stranger]
+            [::xmpp::client::drafts::seal carol@example.com $ts "planted" $to $stranger]
         $impostor destroy
         $stranger destroy
         list [ds_texts] $::draft_events \
@@ -362,7 +362,7 @@ test draft-sealed-for-other-devices-only-is-left-alone \
         ::drafts_h::up $::_client $acc laptop
         tacky chats draft -acc $acc -jid bob@example.com -text "mine"
         set ts [expr {([clock seconds] + 5) * 1000000}]
-        set draft [::taco::drafts::seal bob@example.com $ts "not for you" \
+        set draft [::xmpp::client::drafts::seal bob@example.com $ts "not for you" \
             [list [list 777 [dict get $other pub]]] [dict get $other h]]
         set ::draft_events {}
         ::drafts_h::event $::_client $acc $NS_DRAFT bob@example.com $draft

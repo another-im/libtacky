@@ -1,4 +1,4 @@
-# taco_chatlist - one flat list of chat entries (roster + bookmarks + chats).
+# tacky_chatlist - one flat list of chat entries (roster + bookmarks + chats).
 #
 # The list is the union of roster contacts, bookmarked rooms, rooms we are
 # subscribed to (ejabberd's MUC/Sub: their messages come without a join),
@@ -50,7 +50,7 @@
 #
 # `callable` is 1 when the peer can take the audio call the calls module
 # places: one of its online resources resolved (XEP-0115) to caps holding
-# every feature in taco_caps::CALL_FEATURES. It is 0 for a room and a MUC
+# every feature in tacky_caps::CALL_FEATURES. It is 0 for a room and a MUC
 # PM, for a contact with nothing online, and while a resource's hash is
 # still being resolved, so a front end that hides the call button on 0
 # withholds it from a text-only client instead of letting
@@ -77,7 +77,7 @@
 #   chatlist <Changed>                         reset (refetch via `get`)
 # Sorting, filtering, and any windowing are the frontend's job.
 
-snit::type taco_chatlist {
+snit::type tacky_chatlist {
     option -client -readonly yes
 
     variable client

@@ -62,7 +62,7 @@ proc bf_restored_key {target secret} {
 # Run `script` with `db` the sqlite3 command of the store at `path`.
 proc bf_with_db {path dek script} {
     set opts [expr {$dek eq "" ? {} : [list -rawkey $dek]}]
-    set s [taco_store %AUTO% -path $path {*}$opts]
+    set s [tacky_store %AUTO% -path $path {*}$opts]
     try {
         set db [$s db]
         uplevel 1 [list set db $db]
@@ -81,7 +81,7 @@ set bf_otrKey [binary format c* {0 1 2 3 127 -128 -56 -2 -1 10 13 0}]
 proc bf_installation {cfg data} {
     global bf_otrKey bf_NS_BOOKMARKS bf_NS_NICK
     set accounts [file join $cfg accounts.db]
-    set s [taco_store %AUTO% -path $accounts]
+    set s [tacky_store %AUTO% -path $accounts]
     set foo [$s account_id foo@example.com]
     set bar [$s account_id bar@example.org]
     $s commit [list \
@@ -94,7 +94,7 @@ proc bf_installation {cfg data} {
     $s destroy
 
     set acctPath [file join $data foo@example.com.aps]
-    set s [taco_store %AUTO% -path $acctPath]
+    set s [tacky_store %AUTO% -path $acctPath]
     set a [$s account_id foo@example.com]
     set db [$s db]
     $db eval {INSERT INTO roster_meta(account_id, version) VALUES ($a, 'v9')}
@@ -164,12 +164,12 @@ proc bf_small_installation {root password} {
     set data [file join $root live data]
     file mkdir $cfg $data
     set accounts [file join $cfg accounts.db]
-    set s [taco_store %AUTO% -path $accounts]
+    set s [tacky_store %AUTO% -path $accounts]
     set a [$s account_id juliet@capulet.lit]
     $s commit [list [::tacky::storage::op_account_settings $a -enabled 1 -password $password]]
     $s destroy
     set acct [file join $data juliet@capulet.lit.aps]
-    set s [taco_store %AUTO% -path $acct]
+    set s [tacky_store %AUTO% -path $acct]
     $s account_id juliet@capulet.lit
     $s destroy
     return [dict create accounts.db $accounts juliet@capulet.lit.aps $acct]
@@ -179,7 +179,7 @@ proc bf_small_installation {root password} {
 proc bf_sealed {root} {
     set files [bf_small_installation $root pw]
     set out [file join $root me.aimbak]
-    taco_backup export $out "correct horse" $files
+    tacky_backup export $out "correct horse" $files
     return [bf_read $out]
 }
 
@@ -215,7 +215,7 @@ proc bf_refusal {script} {
 proc bf_parse_users {text} {
     set ::bf_parsed [dict create]
     set ::bf_host ""
-    ::taco_backup::Walk $text bf_parse_mode bf_parse_node
+    ::tacky_backup::Walk $text bf_parse_mode bf_parse_node
     return $::bf_parsed
 }
 proc bf_parse_mode {path ns local} {
@@ -231,11 +231,11 @@ proc bf_parse_node {path event {node ""}} {
     set depth [llength $path]
     switch -- $event {
         start {
-            if {$depth == 2} { set ::bf_host [::taco_backup::Attr $node jid] }
+            if {$depth == 2} { set ::bf_host [::tacky_backup::Attr $node jid] }
             if {$depth == 3} {
-                set ::bf_user "[::taco_backup::Attr $node name]@$::bf_host"
+                set ::bf_user "[::tacky_backup::Attr $node name]@$::bf_host"
                 dict set ::bf_parsed $::bf_user {}
-                dict set ::bf_parsed password:$::bf_user [::taco_backup::Attr $node password]
+                dict set ::bf_parsed password:$::bf_user [::tacky_backup::Attr $node password]
             }
         }
         node {
@@ -245,29 +245,29 @@ proc bf_parse_node {path event {node ""}} {
     }
 }
 proc bf_child {nodes ns tag} {
-    foreach n $nodes { if {[::taco_backup::Is $n $ns $tag]} { return $n } }
+    foreach n $nodes { if {[::tacky_backup::Is $n $ns $tag]} { return $n } }
     return ""
 }
 proc bf_children {nodes ns tag} {
-    lmap n $nodes { if {![::taco_backup::Is $n $ns $tag]} continue; set n }
+    lmap n $nodes { if {![::tacky_backup::Is $n $ns $tag]} continue; set n }
 }
 
 # -- the codecs ----------------------------------------------------------------
 
 test backup-format-stamp-codec {the stamp codec round-trips and reads the specification's forms} -body {
     set out {}
-    lappend out [::taco_backup::Stamp 0]
-    lappend out [::taco_backup::Stamp 1790164800123456]
-    lappend out [::taco_backup::ParseStamp 2026-09-23T12:00:00.123456Z]
-    lappend out [::taco_backup::ParseStamp 2026-09-23T12:00:00Z]
-    lappend out [::taco_backup::ParseStamp 2026-09-23T14:00:00+02:00]
-    lappend out [::taco_backup::ParseStamp 2026-09-23T12:00:00.5Z]
-    lappend out [::taco_backup::Stamp [::taco_backup::ParseStamp 1469-07-21T00:32:29Z]]
-    lappend out [::taco_backup::ParseStamp yesterday] [::taco_backup::ParseStamp 2026-13-01T00:00:00Z]
-    lappend out [::taco_backup::ParseStamp "2026-09-23T12:00:00.Z"]
+    lappend out [::tacky_backup::Stamp 0]
+    lappend out [::tacky_backup::Stamp 1790164800123456]
+    lappend out [::tacky_backup::ParseStamp 2026-09-23T12:00:00.123456Z]
+    lappend out [::tacky_backup::ParseStamp 2026-09-23T12:00:00Z]
+    lappend out [::tacky_backup::ParseStamp 2026-09-23T14:00:00+02:00]
+    lappend out [::tacky_backup::ParseStamp 2026-09-23T12:00:00.5Z]
+    lappend out [::tacky_backup::Stamp [::tacky_backup::ParseStamp 1469-07-21T00:32:29Z]]
+    lappend out [::tacky_backup::ParseStamp yesterday] [::tacky_backup::ParseStamp 2026-13-01T00:00:00Z]
+    lappend out [::tacky_backup::ParseStamp "2026-09-23T12:00:00.Z"]
     set rt {}
     foreach us {-1 1 951782400000000 4102444800000000 253402300799999999} {
-        lappend rt [expr {[::taco_backup::ParseStamp [::taco_backup::Stamp $us]] == $us}]
+        lappend rt [expr {[::tacky_backup::ParseStamp [::tacky_backup::Stamp $us]] == $us}]
     }
     lappend out $rt
 } -result [list 1970-01-01T00:00:00.000000Z 2026-09-23T12:00:00.123456Z 1790164800123456 \
@@ -286,7 +286,7 @@ test backup-format-plain-export-is-xep-0227 \
     } -body {
         global bf_NS_AIM bf_NS_BOOKMARKS bf_NS_NICK
         set results {}
-        set summary [taco_backup export $out "" $files -format plain -generator libtacky/test]
+        set summary [tacky_backup export $out "" $files -format plain -generator libtacky/test]
         lappend results accounts=[dict get $summary accounts]
         lappend results entries=[lmap e [dict get $summary entries] {dict get $e name}]
         lappend results bytes>500=[expr {[dict get $summary bytes] > 500}]
@@ -298,69 +298,69 @@ test backup-format-plain-export-is-xep-0227 \
         lappend results password=[dict get $users password:foo@example.com]
         set foo [dict get $users foo@example.com]
         set roster [bf_child $foo jabber:iq:roster query]
-        lappend results ver=[::taco_backup::Attr $roster ver]
+        lappend results ver=[::tacky_backup::Attr $roster ver]
         set romeo [lindex [lmap i [dict get $roster children] {
-            if {[::taco_backup::Attr $i jid] ne "romeo@montague.net"} continue; set i}] 0]
-        lappend results romeo=[::taco_backup::Attr $romeo subscription] [::taco_backup::Attr $romeo approved] \
-            [lmap g [dict get $romeo children] {::taco_backup::Text $g}]
+            if {[::tacky_backup::Attr $i jid] ne "romeo@montague.net"} continue; set i}] 0]
+        lappend results romeo=[::tacky_backup::Attr $romeo subscription] [::tacky_backup::Attr $romeo approved] \
+            [lmap g [dict get $romeo children] {::tacky_backup::Text $g}]
         set owner [bf_child $foo http://jabber.org/protocol/pubsub#owner pubsub]
-        lappend results configured=[lmap c [dict get $owner children] {::taco_backup::Attr $c node}]
+        lappend results configured=[lmap c [dict get $owner children] {::tacky_backup::Attr $c node}]
         set items [bf_child $foo http://jabber.org/protocol/pubsub pubsub]
         set bmItems [lindex [lmap i [dict get $items children] {
-            if {[::taco_backup::Attr $i node] ne $bf_NS_BOOKMARKS} continue; set i}] 0]
+            if {[::tacky_backup::Attr $i node] ne $bf_NS_BOOKMARKS} continue; set i}] 0]
         set bm [lindex [dict get $bmItems children] 0]
         set conf [lindex [dict get $bm children] 0]
-        lappend results bookmark=[::taco_backup::Attr $bm id] [::taco_backup::Is $conf $bf_NS_BOOKMARKS conference] \
-            [::taco_backup::Attr $conf name] [::taco_backup::Attr $conf autojoin] \
-            [::taco_backup::Text [::taco_backup::Child $conf $bf_NS_BOOKMARKS nick]] \
-            [expr {[::taco_backup::Child [::taco_backup::Child $conf $bf_NS_BOOKMARKS extensions] urn:example:state state] ne ""}]
+        lappend results bookmark=[::tacky_backup::Attr $bm id] [::tacky_backup::Is $conf $bf_NS_BOOKMARKS conference] \
+            [::tacky_backup::Attr $conf name] [::tacky_backup::Attr $conf autojoin] \
+            [::tacky_backup::Text [::tacky_backup::Child $conf $bf_NS_BOOKMARKS nick]] \
+            [expr {[::tacky_backup::Child [::tacky_backup::Child $conf $bf_NS_BOOKMARKS extensions] urn:example:state state] ne ""}]
         set nickItems [lindex [lmap i [dict get $items children] {
-            if {[::taco_backup::Attr $i node] ne $bf_NS_NICK} continue; set i}] 0]
-        lappend results nick=[::taco_backup::Text [lindex [dict get [lindex [dict get $nickItems children] 0] children] 0]]
+            if {[::tacky_backup::Attr $i node] ne $bf_NS_NICK} continue; set i}] 0]
+        lappend results nick=[::tacky_backup::Text [lindex [dict get [lindex [dict get $nickItems children] 0] children] 0]]
         lappend results device-state=[string match *axolotl* $text] [string match *Romy* $text] \
             [string match *IDENTITY* $text] [string match *HT-SHA-256* $text] [string match *ua-1* $text] \
             [string match *device-bound* $text] [string match "*>cache<*" $text]
         set client [bf_child $foo $bf_NS_AIM client]
-        set opaque [::taco_backup::Child $client $bf_NS_AIM pep-item]
-        lappend results opaque=[::taco_backup::Attr $opaque node] \
-            [binary encode hex [binary decode base64 [::taco_backup::Text $opaque]]]
+        set opaque [::tacky_backup::Child $client $bf_NS_AIM pep-item]
+        lappend results opaque=[::tacky_backup::Attr $opaque node] \
+            [binary encode hex [binary decode base64 [::tacky_backup::Text $opaque]]]
         set archive [bf_child $foo urn:xmpp:pie:0#mam archive]
-        set res [::taco_backup::Children $archive urn:xmpp:mam:2 result]
-        lappend results ids=[lmap r $res {::taco_backup::Attr $r id}]
+        set res [::tacky_backup::Children $archive urn:xmpp:mam:2 result]
+        lappend results ids=[lmap r $res {::tacky_backup::Attr $r id}]
         set addressed 1
         foreach r $res {
-            set fwd [::taco_backup::Child $r urn:xmpp:forward:0 forwarded]
-            set m [::taco_backup::Child $fwd jabber:client message]
-            if {![string match *Z [::taco_backup::Attr [::taco_backup::Child $fwd urn:xmpp:delay delay] stamp]]
-                    || ![::taco_backup::HasAttr $m from] || ![::taco_backup::HasAttr $m to]} { set addressed 0 }
+            set fwd [::tacky_backup::Child $r urn:xmpp:forward:0 forwarded]
+            set m [::tacky_backup::Child $fwd jabber:client message]
+            if {![string match *Z [::tacky_backup::Attr [::tacky_backup::Child $fwd urn:xmpp:delay delay] stamp]]
+                    || ![::tacky_backup::HasAttr $m from] || ![::tacky_backup::HasAttr $m to]} { set addressed 0 }
         }
         lappend results addressed=$addressed
-        set first [::taco_backup::Child [::taco_backup::Child [lindex $res 0] urn:xmpp:forward:0 forwarded] jabber:client message]
-        lappend results first=[::taco_backup::Attr $first from] [::taco_backup::Attr $first to] \
-            [::taco_backup::Attr [::taco_backup::Child $first urn:xmpp:sid:0 stanza-id] by] \
-            [::taco_backup::Attr [::taco_backup::Child [::taco_backup::Child [lindex $res 0] urn:xmpp:forward:0 forwarded] urn:xmpp:delay delay] stamp]
-        set second [::taco_backup::Child [::taco_backup::Child [lindex $res 1] urn:xmpp:forward:0 forwarded] jabber:client message]
-        lappend results second=[::taco_backup::Attr $second from] [::taco_backup::Attr $second to] \
-            [::taco_backup::Text [::taco_backup::Child $second jabber:client body]] \
-            [::taco_backup::Attr [::taco_backup::Child [lindex $res 1] $bf_NS_AIM row] remote-status]
-        set room [::taco_backup::Child [::taco_backup::Child [lindex $res 3] urn:xmpp:forward:0 forwarded] jabber:client message]
-        set roomRow [::taco_backup::Child [lindex $res 3] $bf_NS_AIM row]
-        lappend results room=[::taco_backup::Attr $room type] [::taco_backup::Attr $room to] \
-            [::taco_backup::Attr $roomRow chat] [::taco_backup::Attr $roomRow thread] [::taco_backup::Attr $roomRow thread-parent] \
-            [::taco_backup::HasAttr [::taco_backup::Child [lindex $res 0] $bf_NS_AIM row] thread]
-        lappend results holes=[llength [::taco_backup::Children $archive $bf_NS_AIM hole]]
-        lappend results call=[string match "*duration_ms 61000*" [::taco_backup::Text [::taco_backup::Child $archive $bf_NS_AIM call]]]
-        lappend results forward=[string match *Mercutio* [::taco_backup::Text [::taco_backup::Child [::taco_backup::Child [lindex $res 4] $bf_NS_AIM row] $bf_NS_AIM forward]]]
-        lappend results kept=[lmap m [::taco_backup::Children $client $bf_NS_AIM module-state] {
-            list [::taco_backup::Attr $m module] [::taco_backup::Attr $m key]}]
+        set first [::tacky_backup::Child [::tacky_backup::Child [lindex $res 0] urn:xmpp:forward:0 forwarded] jabber:client message]
+        lappend results first=[::tacky_backup::Attr $first from] [::tacky_backup::Attr $first to] \
+            [::tacky_backup::Attr [::tacky_backup::Child $first urn:xmpp:sid:0 stanza-id] by] \
+            [::tacky_backup::Attr [::tacky_backup::Child [::tacky_backup::Child [lindex $res 0] urn:xmpp:forward:0 forwarded] urn:xmpp:delay delay] stamp]
+        set second [::tacky_backup::Child [::tacky_backup::Child [lindex $res 1] urn:xmpp:forward:0 forwarded] jabber:client message]
+        lappend results second=[::tacky_backup::Attr $second from] [::tacky_backup::Attr $second to] \
+            [::tacky_backup::Text [::tacky_backup::Child $second jabber:client body]] \
+            [::tacky_backup::Attr [::tacky_backup::Child [lindex $res 1] $bf_NS_AIM row] remote-status]
+        set room [::tacky_backup::Child [::tacky_backup::Child [lindex $res 3] urn:xmpp:forward:0 forwarded] jabber:client message]
+        set roomRow [::tacky_backup::Child [lindex $res 3] $bf_NS_AIM row]
+        lappend results room=[::tacky_backup::Attr $room type] [::tacky_backup::Attr $room to] \
+            [::tacky_backup::Attr $roomRow chat] [::tacky_backup::Attr $roomRow thread] [::tacky_backup::Attr $roomRow thread-parent] \
+            [::tacky_backup::HasAttr [::tacky_backup::Child [lindex $res 0] $bf_NS_AIM row] thread]
+        lappend results holes=[llength [::tacky_backup::Children $archive $bf_NS_AIM hole]]
+        lappend results call=[string match "*duration_ms 61000*" [::tacky_backup::Text [::tacky_backup::Child $archive $bf_NS_AIM call]]]
+        lappend results forward=[string match *Mercutio* [::tacky_backup::Text [::tacky_backup::Child [::tacky_backup::Child [lindex $res 4] $bf_NS_AIM row] $bf_NS_AIM forward]]]
+        lappend results kept=[lmap m [::tacky_backup::Children $client $bf_NS_AIM module-state] {
+            list [::tacky_backup::Attr $m module] [::tacky_backup::Attr $m key]}]
         set inst [dict get $users installation]
-        lappend results generator=[::taco_backup::Attr $inst generator] \
-            [expr {[::taco_backup::ParseStamp [::taco_backup::Attr $inst created]] ne ""}] \
-            [::taco_backup::Attr [lindex [dict get $inst children] 0] key]
+        lappend results generator=[::tacky_backup::Attr $inst generator] \
+            [expr {[::tacky_backup::ParseStamp [::tacky_backup::Attr $inst created]] ne ""}] \
+            [::tacky_backup::Attr [lindex [dict get $inst children] 0] key]
         set bare [file join $root nopw.xml]
-        taco_backup export $bare "" $files -format plain -passwords 0
+        tacky_backup export $bare "" $files -format plain -passwords 0
         lappend results nopw=[string match *s3cret* [bf_read $bare]]
-        set h [taco_backup inspect $out]
+        set h [tacky_backup inspect $out]
         lappend results inspect=[dict get $h version] [dict get $h entries] [dict get $h encrypted] \
             [dict get $h format] [expr {[dict get $h created] > 1700000000}]
         set results
@@ -393,15 +393,15 @@ test backup-format-old-otr-rows-stay-behind \
         global bf_otrKey
         set results {}
         set plain [file join $root me.xml]
-        taco_backup export $plain "" $files -format plain
+        tacky_backup export $plain "" $files -format plain
         set text [bf_read $plain]
         lappend results plain=[string match *otr-* $text] \
             [string match "*[binary encode base64 $bf_otrKey]*" $text]
 
         set sealed [file join $root all.aimbak]
-        taco_backup export $sealed "correct horse" $files
+        tacky_backup export $sealed "correct horse" $files
         set target [bf_fresh $root new-all]
-        taco_backup import $sealed "correct horse" {*}$target [list [dict create kind passphrase secret "new pw"]]
+        tacky_backup import $sealed "correct horse" {*}$target [list [dict create kind passphrase secret "new pw"]]
         set dek [bf_restored_key $target [dict create kind passphrase secret "new pw"]]
         bf_with_db [file join [lindex $target 1] foo@example.com.aps] $dek {
             lappend results sealed=[$db onecolumn {SELECT count(*) FROM otr_key}] \
@@ -416,7 +416,7 @@ test backup-format-restores-as-a-new-device \
         lassign [bf_dirs] root cfg data
         set files [bf_installation $cfg $data]
         set out [file join $root me.xml]
-        taco_backup export $out "" $files -format plain -generator libtacky/test
+        tacky_backup export $out "" $files -format plain -generator libtacky/test
     } -cleanup {
         file delete -force $root
     } -body {
@@ -424,7 +424,7 @@ test backup-format-restores-as-a-new-device \
         set results {}
         set target [bf_fresh $root new]
         lassign $target accounts dataDir
-        set summary [taco_backup import $out "ignored for a plain file" {*}$target \
+        set summary [tacky_backup import $out "ignored for a plain file" {*}$target \
             [list [dict create kind passphrase secret "new pw"] [dict create kind pin secret 482913]]]
         lappend results accounts=[dict get $summary accounts]
         lappend results staging-gone=[expr {![file exists [file join [file dirname $accounts] .aimbak-import]]}]
@@ -468,7 +468,7 @@ test backup-format-restores-as-a-new-device \
             lappend results muted=[$db onecolumn {SELECT muted FROM chat_notify WHERE chat_jid = 'play@rooms.example.com?join'}]
         }
         set again [file join $root again.xml]
-        taco_backup export $again "" [dict create accounts.db $accounts foo@example.com.aps $acct] \
+        tacky_backup export $again "" [dict create accounts.db $accounts foo@example.com.aps $acct] \
             -format plain -generator libtacky/test -rawkey $dek
         set strip [list {text} {
             join [lmap l [split $text \n] {
@@ -506,24 +506,24 @@ test backup-format-sealed-needs-its-passphrase-and-notices-every-change \
         file delete -force $root
     } -body {
         set results {}
-        lappend results no-passphrase=[bf_refusal {taco_backup export $out "" $files}] [file exists $out]
-        set summary [taco_backup export $out "correct horse" $files]
+        lappend results no-passphrase=[bf_refusal {tacky_backup export $out "" $files}] [file exists $out]
+        set summary [tacky_backup export $out "correct horse" $files]
         lappend results accounts=[llength [dict get $summary accounts]]
         set bytes [bf_read $out]
         lappend results magic=[string match "AIMBAK2\n*" $bytes] \
             [string match *s3cret* $bytes] [string match *server-data* $bytes]
         set plain [file join $root me.xml]
-        taco_backup export $plain "" $files -format plain
+        tacky_backup export $plain "" $files -format plain
         lappend results smaller=[expr {[string length $bytes] < [file size $plain]}]
-        set h [taco_backup inspect $out]
+        set h [tacky_backup inspect $out]
         lappend results inspect=[dict get $h version] [dict get $h entries] [dict get $h encrypted] [dict get $h format]
 
         set t [bf_fresh $root wrong]
-        lappend results wrong=[lindex [bf_refusal {taco_backup import $out wrong {*}$t}] 0] [bf_is_fresh $t]
+        lappend results wrong=[lindex [bf_refusal {tacky_backup import $out wrong {*}$t}] 0] [bf_is_fresh $t]
         set cut [file join $root cut.aimbak]
         bf_write $cut [string range $bytes 0 end-40]
         set t [bf_fresh $root cut]
-        lappend results cut=[lindex [bf_refusal {taco_backup import $cut "correct horse" {*}$t}] 0] [bf_is_fresh $t]
+        lappend results cut=[lindex [bf_refusal {tacky_backup import $cut "correct horse" {*}$t}] 0] [bf_is_fresh $t]
         set flipped $bytes
         set last [expr {[string length $bytes] - 1}]
         binary scan $flipped @${last}cu b
@@ -531,27 +531,27 @@ test backup-format-sealed-needs-its-passphrase-and-notices-every-change \
         set bad [file join $root bad.aimbak]
         bf_write $bad $flipped
         set t [bf_fresh $root bad]
-        lappend results flipped=[lindex [bf_refusal {taco_backup import $bad "correct horse" {*}$t}] 0] [bf_is_fresh $t]
+        lappend results flipped=[lindex [bf_refusal {tacky_backup import $bad "correct horse" {*}$t}] 0] [bf_is_fresh $t]
         set extra [file join $root extra.aimbak]
         bf_write $extra "${bytes}junk"
         set t [bf_fresh $root extra]
-        lappend results extra=[lindex [bf_refusal {taco_backup import $extra "correct horse" {*}$t}] 0] [bf_is_fresh $t]
+        lappend results extra=[lindex [bf_refusal {tacky_backup import $extra "correct horse" {*}$t}] 0] [bf_is_fresh $t]
 
         set t [bf_fresh $root good]
-        set summary [taco_backup import $out "correct horse" {*}$t [list [dict create kind passphrase secret "correct horse"]]]
+        set summary [tacky_backup import $out "correct horse" {*}$t [list [dict create kind passphrase secret "correct horse"]]]
         lappend results good=[dict get $summary accounts]
         set dek [bf_restored_key $t [dict create kind passphrase secret "correct horse"]]
         bf_with_db [lindex $t 0] $dek {
             lappend results restored-accounts=[$db onecolumn {SELECT count(*) FROM accounts}]
         }
-        lappend results not-empty=[lindex [bf_refusal {taco_backup import $out "correct horse" {*}$t}] 0]
+        lappend results not-empty=[lindex [bf_refusal {tacky_backup import $out "correct horse" {*}$t}] 0]
 
         set junk [file join $root notes.txt]
         bf_write $junk "dear diary"
-        lappend results junk=[bf_refusal {taco_backup inspect $junk}]
+        lappend results junk=[bf_refusal {tacky_backup inspect $junk}]
         set wrongRoot [file join $root other.xml]
         bf_write $wrongRoot "<?xml version='1.0'?><data xmlns='urn:example'/>"
-        lappend results wrong-root=[bf_refusal {taco_backup inspect $wrongRoot}]
+        lappend results wrong-root=[bf_refusal {tacky_backup inspect $wrongRoot}]
 
         # An archive past two chunks: 200 rows of 6400 characters each.
         set bigRoot [file join $root big]
@@ -574,10 +574,10 @@ test backup-format-sealed-needs-its-passphrase-and-notices-every-change \
             }
         }
         set bigOut [file join $bigRoot big.aimbak]
-        taco_backup export $bigOut pw $bigFiles
+        tacky_backup export $bigOut pw $bigFiles
         lappend results big-file=[expr {[file size $bigOut] > 2 * 65536}]
         set t [bf_fresh $root bigtarget]
-        taco_backup import $bigOut pw {*}$t [list [dict create kind passphrase secret pw]]
+        tacky_backup import $bigOut pw {*}$t [list [dict create kind passphrase secret pw]]
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [file join [lindex $t 1] foo@example.com.aps] $dek {
             lappend results big-rows=[$db onecolumn {SELECT count(*) FROM chat_message WHERE server_id LIKE 'big-%'}]
@@ -609,9 +609,9 @@ test backup-format-sealed-header-this-build-cannot-read-says-why \
             set forged [file join $root forged.aimbak]
             bf_write $forged [bf_with_header $bytes $pattern $replacement]
             set t [bf_fresh $root forged]
-            lappend results [list [bf_refusal {taco_backup inspect $forged}] \
-                [bf_refusal {taco_backup import $forged "correct horse" {*}$t}] [bf_is_fresh $t] \
-                [expr {[lindex [bf_refusal {taco_backup inspect $forged}] 1] eq $said}]]
+            lappend results [list [bf_refusal {tacky_backup inspect $forged}] \
+                [bf_refusal {tacky_backup import $forged "correct horse" {*}$t}] [bf_is_fresh $t] \
+                [expr {[lindex [bf_refusal {tacky_backup inspect $forged}] 1] eq $said}]]
             file delete -force [file join $root forged]
         }
         set results
@@ -641,7 +641,7 @@ test backup-format-absurd-argon2-parameters-are-refused-before-deriving \
             set forged [file join $root absurd.aimbak]
             bf_write $forged [bf_with_header $bytes "\"$field\"\\s*:\\s*\\d+" "\"$field\":$value"]
             set t [bf_fresh $root absurd]
-            lassign [bf_refusal {taco_backup import $forged x {*}$t}] code msg
+            lassign [bf_refusal {tacky_backup import $forged x {*}$t}] code msg
             lappend results [list $code [string match "*$refused*" $msg] [bf_is_fresh $t]]
             file delete -force [file join $root absurd]
         }
@@ -662,7 +662,7 @@ test backup-format-sealed-stream-cut-forged-or-mis-framed-is-refused \
             set file [file join $::bf_root $tag.aimbak]
             bf_write $file $forged
             set t [bf_fresh $::bf_root $tag]
-            set r [bf_refusal [list taco_backup import $file "correct horse" {*}$t]]
+            set r [bf_refusal [list tacky_backup import $file "correct horse" {*}$t]]
             list {*}$r [bf_is_fresh $t]
         }]
         set ::bf_root $root
@@ -676,7 +676,7 @@ test backup-format-sealed-stream-cut-forged-or-mis-framed-is-refused \
         set good [file join $root good.aimbak]
         bf_write $good $bytes
         set t [bf_fresh $root good]
-        lappend results good=[dict get [taco_backup import $good "correct horse" {*}$t] accounts]
+        lappend results good=[dict get [tacky_backup import $good "correct horse" {*}$t] accounts]
         set results
     } -result [list \
         {short-nonce=FORMAT {the stream nonce is not 16 bytes} 1} no-chunk=TRUNCATED \
@@ -700,21 +700,21 @@ test backup-format-nesting-past-the-depth-bound-is-refused-not-walked \
             append s "</user></host></server-data>"
         }]
         set deep [file join $root deep.xml]
-        set max $::taco_backup::MaxDepth
+        set max $::tacky_backup::MaxDepth
         bf_write_text $deep [apply $nested [expr {$max - 2}]]
         set t [bf_fresh $root deep]
-        lappend results too-deep=[bf_refusal {taco_backup inspect $deep}] \
-            [lindex [bf_refusal {taco_backup import $deep "" {*}$t}] 0] [bf_is_fresh $t]
+        lappend results too-deep=[bf_refusal {tacky_backup inspect $deep}] \
+            [lindex [bf_refusal {tacky_backup import $deep "" {*}$t}] 0] [bf_is_fresh $t]
         bf_write_text $deep [apply $nested [expr {$max - 3}]]
-        lappend results at-bound=[dict get [taco_backup inspect $deep] entries]
+        lappend results at-bound=[dict get [tacky_backup inspect $deep] entries]
         set texty [file join $root texty.xml]
         bf_write_text $texty [bf_doc "[string repeat {<x>t} 80][string repeat </x> 80]"]
-        lappend results text-between=[string match "*nested more than 64 deep*" [lindex [bf_refusal {taco_backup inspect $texty}] 1]]
+        lappend results text-between=[string match "*nested more than 64 deep*" [lindex [bf_refusal {tacky_backup inspect $texty}] 1]]
         set bomb [file join $root bomb.xml]
         bf_write_text $bomb [apply $nested 40000]
         lappend results bomb-size=[expr {[file size $bomb] > 200000}]
         set before [clock milliseconds]
-        lappend results bomb=[lindex [bf_refusal {taco_backup inspect $bomb}] 0]
+        lappend results bomb=[lindex [bf_refusal {tacky_backup inspect $bomb}] 0]
         lappend results bomb-fast=[expr {[clock milliseconds] - $before < 5000}]
         set results
     } -result [list \
@@ -725,12 +725,12 @@ test backup-format-inflating-past-the-size-bound-is-refused \
     {a gzip member that inflates past the document bound is refused by inspect and import before it is parsed, the bound counted on the inflated bytes} \
     -setup {
         lassign [bf_dirs] root cfg data
-        set saved $::taco_backup::MaxDocument
+        set saved $::tacky_backup::MaxDocument
         # The bound is 256 MiB; proven at 4 MiB so the suite does not write
         # a quarter of a gigabyte to check one comparison.
-        set ::taco_backup::MaxDocument [expr {4 * 1024 * 1024}]
+        set ::tacky_backup::MaxDocument [expr {4 * 1024 * 1024}]
     } -cleanup {
-        set ::taco_backup::MaxDocument $saved
+        set ::tacky_backup::MaxDocument $saved
         file delete -force $root
     } -body {
         set results {}
@@ -739,7 +739,7 @@ test backup-format-inflating-past-the-size-bound-is-refused \
         set head "<server-data xmlns='urn:xmpp:pie:0'>"
         set tail "</server-data>"
         set spaces [string repeat " " 65536]
-        set left [expr {$::taco_backup::MaxDocument + 1 - [string length $head] - [string length $tail]}]
+        set left [expr {$::tacky_backup::MaxDocument + 1 - [string length $head] - [string length $tail]}]
         set out ""
         $s put $head
         while {$left > 0} {
@@ -753,13 +753,13 @@ test backup-format-inflating-past-the-size-bound-is-refused \
         $s close
         bf_write $gz $out
         lappend results small-file=[expr {[file size $gz] < 100000}]
-        lappend results inspect=[bf_refusal {taco_backup inspect $gz}]
+        lappend results inspect=[bf_refusal {tacky_backup inspect $gz}]
         set t [bf_fresh $root inflate]
-        lappend results import=[string match "*larger than*" [lindex [bf_refusal {taco_backup import $gz "" {*}$t}] 1]] [bf_is_fresh $t]
+        lappend results import=[string match "*larger than*" [lindex [bf_refusal {tacky_backup import $gz "" {*}$t}] 1]] [bf_is_fresh $t]
         # A member within the bound is read as the document it holds.
         set ok [file join $root ok.xml.gz]
         bf_write $ok [zlib gzip [bf_utf8 [bf_doc "<host jid='capulet.lit'><user name='juliet'/></host>"]]]
-        lappend results gzipped-document=[dict get [taco_backup inspect $ok] entries]
+        lappend results gzipped-document=[dict get [tacky_backup inspect $ok] entries]
         set results
     } -result [list small-file=1 \
         {inspect=FORMAT {the document is larger than 4 MiB, the most this build reads}} import=1 1 \
@@ -777,20 +777,20 @@ test backup-format-xinclude-refused-foreign-top-elements-skipped \
         set results {}
         set split [file join $root split.xml]
         bf_write_text $split [bf_doc "<note xmlns='urn:example:notes'>hello</note><xi:include xmlns:xi='http://www.w3.org/2001/XInclude' href='capulet.lit.xml'/>"]
-        lappend results top=[bf_refusal {taco_backup inspect $split}]
+        lappend results top=[bf_refusal {tacky_backup inspect $split}]
         set t [bf_fresh $root split]
-        lappend results top-import=[lindex [bf_refusal {taco_backup import $split "" {*}$t}] 0] [bf_is_fresh $t]
+        lappend results top-import=[lindex [bf_refusal {tacky_backup import $split "" {*}$t}] 0] [bf_is_fresh $t]
         set noted [file join $root noted.xml]
         bf_write_text $noted [bf_doc "<note xmlns='urn:example:notes'>hello</note><host jid='capulet.lit'><user name='juliet'/></host>"]
-        lappend results noted=[dict get [taco_backup inspect $noted] entries]
+        lappend results noted=[dict get [tacky_backup inspect $noted] entries]
         set hostSplit [file join $root host-split.xml]
         bf_write_text $hostSplit [bf_doc "<host jid='capulet.lit'><user name='juliet'/><xi:include xmlns:xi='http://www.w3.org/2001/XInclude' href='more.xml'/></host>"]
-        lappend results host=[lindex [bf_refusal {taco_backup inspect $hostSplit}] 1]
+        lappend results host=[lindex [bf_refusal {tacky_backup inspect $hostSplit}] 1]
         # A prefix declared on the root resolves inside a user's element.
         set prefixed [file join $root prefixed.xml]
         bf_write_text $prefixed "<?xml version='1.0'?><server-data xmlns='urn:xmpp:pie:0' xmlns:r='jabber:iq:roster'><host jid='capulet.lit'><user name='juliet'><r:query><r:item jid='romeo@montague.lit' subscription='both'/></r:query></user></host></server-data>"
         set t [bf_fresh $root prefixed]
-        taco_backup import $prefixed "" {*}$t [list [dict create kind passphrase secret pw]]
+        tacky_backup import $prefixed "" {*}$t [list [dict create kind passphrase secret pw]]
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
             lappend results prefixed=[$db eval {SELECT bare_jid, subscription FROM roster}]
@@ -812,17 +812,17 @@ test backup-format-no-user-or-one-user-twice-is-refused \
         set empty [file join $root empty.xml]
         bf_write_text $empty [bf_doc "<host jid='capulet.lit'/>"]
         set t [bf_fresh $root empty]
-        lappend results empty=[bf_refusal {taco_backup import $empty "" {*}$t}] [bf_is_fresh $t]
+        lappend results empty=[bf_refusal {tacky_backup import $empty "" {*}$t}] [bf_is_fresh $t]
         set twice [file join $root twice.xml]
         bf_write_text $twice [bf_doc "<host jid='capulet.lit'><user name='juliet'/></host><host jid='capulet.lit'><user name='juliet'/></host>"]
         set t [bf_fresh $root twice]
-        lappend results twice=[bf_refusal {taco_backup import $twice "" {*}$t}] [bf_is_fresh $t]
+        lappend results twice=[bf_refusal {tacky_backup import $twice "" {*}$t}] [bf_is_fresh $t]
         set noName [file join $root noname.xml]
         bf_write_text $noName [bf_doc "<host jid='capulet.lit'><user/></host>"]
-        lappend results no-name=[bf_refusal {taco_backup inspect $noName}]
+        lappend results no-name=[bf_refusal {tacky_backup inspect $noName}]
         set badJid [file join $root badjid.xml]
         bf_write_text $badJid [bf_doc "<host jid='capulet.lit'><user name='ju@liet'/></host>"]
-        lappend results bad-jid=[bf_refusal {taco_backup inspect $badJid}]
+        lappend results bad-jid=[bf_refusal {tacky_backup inspect $badJid}]
         set results
     } -result [list \
         {empty=FORMAT {the document lists no user}} 1 \
@@ -849,7 +849,7 @@ test backup-format-a-jid-that-is-no-file-name-is-refused \
             set f [file join $root $tag.xml]
             bf_write_text $f [bf_doc $doc]
             set t [bf_fresh $root $tag]
-            lappend results $tag=[bf_refusal {taco_backup import $f "" {*}$t}] [bf_is_fresh $t]
+            lappend results $tag=[bf_refusal {tacky_backup import $f "" {*}$t}] [bf_is_fresh $t]
         }
         set results
     } -result [list \
@@ -871,7 +871,7 @@ test backup-format-archived-row-that-cannot-be-placed-in-time-fails-the-restore 
             set file [file join $root $tag.xml]
             bf_write_text $file [bf_doc "<host jid='capulet.lit'><user name='juliet'><archive xmlns='urn:xmpp:pie:0#mam'>$result</archive></user></host>"]
             set t [bf_fresh $root $tag]
-            lappend results [bf_refusal {taco_backup import $file "" {*}$t}] [bf_is_fresh $t]
+            lappend results [bf_refusal {tacky_backup import $file "" {*}$t}] [bf_is_fresh $t]
         }
         set results
     } -result [list \
@@ -942,7 +942,7 @@ test backup-format-sloppy-document-imports-what-it-can \
     } -body {
         set results {}
         set t [bf_fresh $root restored]
-        set s [taco_backup import $file "" {*}$t [list [dict create kind passphrase secret pw]]]
+        set s [tacky_backup import $file "" {*}$t [list [dict create kind passphrase secret pw]]]
         lappend results accounts=[dict get $s accounts]
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [lindex $t 0] $dek {
@@ -955,7 +955,7 @@ test backup-format-sloppy-document-imports-what-it-can \
                 [$db onecolumn {SELECT payload FROM pep_items WHERE node = 'http://jabber.org/protocol/geoloc'}]]]
             lappend results nodeless=[$db onecolumn {SELECT count(*) FROM pep_items WHERE node = '' OR node = 'http://jabber.org/protocol/nick'}]
             lappend results omemo-pep=[$db onecolumn {SELECT count(*) FROM pep_items WHERE node LIKE 'urn:xmpp:omemo%'}]
-            set stamp [::taco_backup::ParseStamp 2010-07-10T23:08:25Z]
+            set stamp [::tacky_backup::ParseStamp 2010-07-10T23:08:25Z]
             lappend results rows=[$db onecolumn {SELECT count(*) FROM chat_message}] \
                 [expr {[$db onecolumn {SELECT min(timestamp) FROM chat_message}] == $stamp}] \
                 [expr {[$db onecolumn {SELECT max(timestamp) FROM chat_message}] == $stamp + 1}] \
@@ -1045,10 +1045,10 @@ test backup-format-document-from-another-program-imports-as-far-as-the-specifica
     } -body {
         global bf_NS_BOOKMARKS bf_NS_NICK
         set results {}
-        set h [taco_backup inspect $file]
+        set h [tacky_backup inspect $file]
         lappend results inspect=[dict get $h version] [dict get $h entries] [dict get $h encrypted]
         set t [bf_fresh $root restored]
-        set s [taco_backup import $file "" {*}$t [list [dict create kind passphrase secret pw]]]
+        set s [tacky_backup import $file "" {*}$t [list [dict create kind passphrase secret pw]]]
         lappend results accounts=[dict get $s accounts]
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [lindex $t 0] $dek {
@@ -1065,7 +1065,7 @@ test backup-format-document-from-another-program-imports-as-far-as-the-specifica
             lappend results nick=[encoding convertfrom utf-8 [$db onecolumn {SELECT payload FROM pep_items WHERE node = $bf_NS_NICK}]]
             lappend results rows=[$db onecolumn {SELECT count(*) FROM chat_message}]
             lappend results first=[$db eval {SELECT chat_jid, from_jid, from_resource, server_id, own_id, timestamp FROM chat_message WHERE server_id = '2a3b'}] \
-                [expr {[$db onecolumn {SELECT timestamp FROM chat_message WHERE server_id = '2a3b'}] == [::taco_backup::ParseStamp 2010-07-10T23:08:25Z]}]
+                [expr {[$db onecolumn {SELECT timestamp FROM chat_message WHERE server_id = '2a3b'}] == [::tacky_backup::ParseStamp 2010-07-10T23:08:25Z]}]
             lappend results own=[$db eval {SELECT chat_jid, from_jid, own_id, origin_id, server_id FROM chat_message WHERE own_id != ''}]
             lappend results room=[$db eval {SELECT chat_jid, from_jid, server_id, thread, thread_parent FROM chat_message WHERE server_id = 'room-1'}]
             lappend results raw=[string match "<message xmlns='jabber:client'*" [$db onecolumn {SELECT raw_xml FROM chat_message WHERE server_id = '2a3b'}]]
@@ -1110,12 +1110,12 @@ test backup-format-every-facet-of-a-stored-row-survives \
     } -body {
         set results {}
         set out [file join $root me.xml]
-        taco_backup export $out "" $files -format plain
+        tacky_backup export $out "" $files -format plain
         set xml [encoding convertfrom utf-8 [bf_read $out]]
         lappend results quoted=[string match "*password='it&apos;s &quot;quoted&quot;'*" $xml]
         lappend results client-throughout=[string match *jabber:server* $xml]
         set t [bf_fresh $root restored]
-        taco_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [lindex $t 0] $dek {
             lappend results password=[expr {[$db onecolumn {SELECT password FROM accounts}] eq $password}]
@@ -1157,12 +1157,12 @@ test backup-format-bookmarks-travel-as-conferences-and-an-unreadable-one-verbati
     } -body {
         set results {}
         set out [file join $root me.xml]
-        taco_backup export $out "" $files -format plain
+        tacky_backup export $out "" $files -format plain
         set xml [encoding convertfrom utf-8 [bf_read $out]]
         lappend results text=[string match "*<password>s3cret</password>*" $xml] [string match "*bring roses*" $xml]
         lappend results conferences=[regexp -all {<conference} $xml]
         set t [bf_fresh $root restored]
-        taco_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
             set payload [list {room} {
@@ -1196,12 +1196,12 @@ test backup-format-export-of-nothing-or-of-a-store-that-will-not-open-leaves-no-
     } -body {
         set results {}
         set out [file join $root me.xml]
-        lappend results nothing=[bf_refusal {taco_backup export $out "" {} -format plain}] [file exists $out]
+        lappend results nothing=[bf_refusal {tacky_backup export $out "" {} -format plain}] [file exists $out]
         set junk [file join $root accounts.db]
         bf_write $junk [string repeat Z 8192]
         set out [file join $root me.aimbak]
-        lappend results junk=[catch {taco_backup export $out pw [dict create accounts.db $junk]}] [file exists $out] \
+        lappend results junk=[catch {tacky_backup export $out pw [dict create accounts.db $junk]}] [file exists $out] \
             [expr {[bf_read $junk] eq [string repeat Z 8192]}]
-        lappend results exists=[lindex [bf_refusal {taco_backup export $junk pw [dict create accounts.db $junk]}] 0]
+        lappend results exists=[lindex [bf_refusal {tacky_backup export $junk pw [dict create accounts.db $junk]}] 0]
         set results
     } -result [list {nothing=FORMAT {nothing to back up}} 0 junk=1 0 1 exists=IO]

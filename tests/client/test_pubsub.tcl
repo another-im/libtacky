@@ -1,4 +1,4 @@
-# Tests for taco_pubsub (XEP-0060 events, XEP-0163 own PEP service,
+# Tests for tacky_pubsub (XEP-0060 events, XEP-0163 own PEP service,
 # XEP-0223 private publishing): how events reach node handlers, what our own
 # bare JID's disco#info says, and publishing that keeps a node private.
 package require tcltest

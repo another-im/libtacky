@@ -1,4 +1,4 @@
-# taco_jinglefile's clocks and its refusals: an offer nobody answers, a
+# tacky_jinglefile's clocks and its refusals: an offer nobody answers, a
 # transport that never comes up, a receiver that never confirms, the row
 # memory running out, and the session-initiates it answers with an iq
 # error. The same two clients as test_jinglefile.tcl -- juliet (c) and
@@ -38,7 +38,7 @@ set ::fjt::common [tacky_env -mock conn -capture-emit 1 \
     -extra-setup {
         file delete -force -- $::fjt::root
         foreach who {c d} { foreach dir $::fjt::Dirs($who) { file mkdir $dir } }
-        taco_client d -host montague.lit -port 5222 -username romeo -password pass \
+        tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
             -resource garden -taco ::tacky \
             -data-dir [lindex $::fjt::Dirs(d) 0] -cache-dir [lindex $::fjt::Dirs(d) 1]
         foreach {cl full} [list c $::fjt::JFULL d $::fjt::RFULL] {
@@ -51,15 +51,15 @@ set ::fjt::common [tacky_env -mock conn -capture-emit 1 \
         set ::fjt::Drop {}
         mockrtc::reset
         catch {tacky setting set -key file_transfer_p2p -value ""}
-        set ::taco_message::DirectEverywhereForTest 1
+        set ::tacky_message::DirectEverywhereForTest 1
         c omemo set_enabled -jid $::fjt::RBARE -value 0
         d omemo set_enabled -jid $::fjt::JBARE -value 0
         foreach t $::fjt::TIMERS {
-            set ::fjt::Saved($t) [set ::taco_jinglefile::$t]
+            set ::fjt::Saved($t) [set ::tacky_jinglefile::$t]
         }
     } -extra-cleanup {
         foreach t $::fjt::TIMERS {
-            set ::taco_jinglefile::$t $::fjt::Saved($t)
+            set ::tacky_jinglefile::$t $::fjt::Saved($t)
         }
         catch {d destroy}
         file delete -force -- $::fjt::root
@@ -295,7 +295,7 @@ test jinglefile-second-offer-for-a-sid-is-a-conflict \
 test jinglefile-unanswered-offer-is-declined \
     {an offer the user never answers is declined when its time runs out} \
     {*}$::fjt::common -body {
-    set ::taco_jinglefile::OFFER_TTL_MS 20
+    set ::tacky_jinglefile::OFFER_TTL_MS 20
     d conn feed [::fjt::ibb_offer ft-wait]
     set waited [dict get [::fjt::session d ft-wait] state]
     set gone [::fjt::until {[llength [::fjt::sids d]] == 0}]
@@ -307,7 +307,7 @@ test jinglefile-unanswered-offer-is-declined \
 test jinglefile-answered-offer-is-not-expired \
     {an offer declined before its time is not declined a second time when the clock runs out} \
     {*}$::fjt::common -body {
-    set ::taco_jinglefile::OFFER_TTL_MS 30
+    set ::tacky_jinglefile::OFFER_TTL_MS 30
     d conn feed [::fjt::ibb_offer ft-early]
     d jinglefile decline -sid ft-early
     ::fjt::pump
@@ -320,7 +320,7 @@ test jinglefile-answered-offer-is-not-expired \
 test jinglefile-row-memory-runs-out \
     {the row an offer made is found by its sid after the session ends, until its memory runs out} \
     {*}$::fjt::common -body {
-    set ::taco_jinglefile::ROW_MEMORY_MS 40
+    set ::tacky_jinglefile::ROW_MEMORY_MS 40
     d conn feed [::fjt::ibb_offer ft-row]
     d jinglefile decline -sid ft-row
     set kept [llength [d jinglefile RowForSid ft-row]]
@@ -334,7 +334,7 @@ test jinglefile-accepted-offer-with-no-transport-fails \
     {an accepted offer whose transport never opens fails with connectivity-error} \
     {*}$::fjt::common -body {
     ::fjt::contacts
-    set ::taco_jinglefile::CONNECT_TIMEOUT_MS 20
+    set ::tacky_jinglefile::CONNECT_TIMEOUT_MS 20
     # The offer was hand-made, so juliet holds no session to open IBB on:
     # romeo's accept is kept from her and nothing ever opens.
     set ::fjt::Drop {apply {{src s} { expr {$src eq "d"} }}}
@@ -354,7 +354,7 @@ test jinglefile-sender-unconfirmed-without-a-receipt \
     {*}$::fjt::common -body {
     ::fjt::contacts
     ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC $::fjt::NS_IBB]
-    set ::taco_jinglefile::DONE_GRACE_MS 500
+    set ::tacky_jinglefile::DONE_GRACE_MS 500
     set path [::fjt::write_file pic.png 20000]
     c message send_file -chat $::fjt::RBARE -path $path
     ::fjt::pump
@@ -391,7 +391,7 @@ test jinglefile-stalled-receive-fails \
     {*}$::fjt::common -body {
     ::fjt::contacts
     ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC]
-    set ::taco_jinglefile::STALL_TIMEOUT_MS 40
+    set ::tacky_jinglefile::STALL_TIMEOUT_MS 40
     set path [::fjt::write_file pic.png 20000]
     c message send_file -chat $::fjt::RBARE -path $path
     ::fjt::pump
@@ -418,8 +418,8 @@ test jinglefile-destroyed-module-leaves-no-timer-behind \
     {the module destroyed with an offer pending leaves neither the offer's clock nor the row memory to fire into a command that is gone} \
     {*}$::fjt::common -body {
     ::fjt::contacts
-    set ::taco_jinglefile::OFFER_TTL_MS 30
-    set ::taco_jinglefile::ROW_MEMORY_MS 30
+    set ::tacky_jinglefile::OFFER_TTL_MS 30
+    set ::tacky_jinglefile::ROW_MEMORY_MS 30
     # Over the autofetch cap, so the offer waits for the user.
     d conn feed [::fjt::ibb_offer ft-gone {
         j file {

@@ -156,7 +156,7 @@ test caps-own-identity-in-hash {the form changes the caps hash our presence carr
     set b [j query -ns http://jabber.org/protocol/disco#info {
         j identity -category client -type phone -name {Example (Qt)}
     }]
-    expr {[taco_caps::HashDiscoQuery $a] ne [taco_caps::HashDiscoQuery $b]}
+    expr {[tacky_caps::HashDiscoQuery $a] ne [tacky_caps::HashDiscoQuery $b]}
 } -result 1
 
 test caps-disco-identity {a resolved hash reports the client identity, not the first} {*}$caps_common -body {
@@ -267,7 +267,7 @@ test caps-hash-is-a-proc {the hash needs no instance: a caller without a caps mo
         j identity -category client -type pc
         j feature -var urn:xmpp:jingle:1
     }]
-    expr {[::taco_caps::HashDiscoQuery $queryNode] eq [c.caps HashDiscoQuery $queryNode]}
+    expr {[::tacky_caps::HashDiscoQuery $queryNode] eq [c.caps HashDiscoQuery $queryNode]}
 } -result 1
 
 # -- §5.4's checks: what cannot be trusted is not cached --------------------
@@ -352,7 +352,7 @@ test caps-non-sha1-ver-is-not-asked {a ver under a hash this client cannot check
 } -result {}
 
 test caps-cache-is-bounded {past MaxCached verification strings the oldest are evicted rather than the cache growing} {*}$caps_common -body {
-    set ::taco_caps::MaxCached 3
+    set ::tacky_caps::MaxCached 3
     try {
         foreach i {1 2 3 4 5} {
             set q [j query -ns http://jabber.org/protocol/disco#info {
@@ -362,7 +362,7 @@ test caps-cache-is-bounded {past MaxCached verification strings the oldest are e
         }
         expr {[llength [[c store] module_prefix [c account_id] caps]] / 2 <= 3}
     } finally {
-        set ::taco_caps::MaxCached 500
+        set ::tacky_caps::MaxCached 500
     }
 } -result 1
 
@@ -541,7 +541,7 @@ test caps-form-type-with-several-values-is-not-cached {a FORM_TYPE field with mo
     }]
     set ver [c.caps HashDiscoQuery $q]
     caps_resolve $ver $q
-    list [::taco_caps::Malformed $q] [c.caps discoFor $ver]
+    list [::tacky_caps::Malformed $q] [c.caps discoFor $ver]
 } -result {{a FORM_TYPE with several values} {}}
 
 test caps-hash-mismatch-is-not-cached {an answer that does not hash to the ver the presence named is not stored under it} {*}$caps_common -body {
@@ -583,14 +583,14 @@ set caps_t0 1166551115
 # Ask our time from $from with the clock at caps_t0 in $zone;
 # {type service-unavailable? tzo utc}.
 proc caps_time_asked {from {zone +0000}} {
-    set ::taco_disco::Now $::caps_t0
-    set ::taco_disco::Zone $zone
+    set ::tacky_disco::Now $::caps_t0
+    set ::tacky_disco::Zone $zone
     $::_client.conn clear
     set a {}
     if {$from ne ""} { set a [list -from $from] }
     $::_client.conn feed [j iq -type get {*}$a -id t1 { j time -ns urn:xmpp:time }]
-    set ::taco_disco::Now ""
-    set ::taco_disco::Zone ""
+    set ::tacky_disco::Now ""
+    set ::tacky_disco::Zone ""
     set r [lindex [$::_client.conn get_written] end]
     list [xsearch $r -get @type] [llength [xsearch $r error service-unavailable]] \
         [xsearch $r time tzo -get body] [xsearch $r time utc -get body]
@@ -598,28 +598,28 @@ proc caps_time_asked {from {zone +0000}} {
 
 test caps-time-tzo-formats-both-signs-zero-and-half-hours {the offset is always signed hours and minutes: west, east, a half-hour zone either side, a 45-minute one, and UTC as +00:00} -body {
     set out [lmap zone {-0600 +0100 +0530 -0330 +0545 +0000 :UTC} {
-        set ::taco_disco::Zone $zone
-        ::taco_disco::Tzo $::caps_t0
+        set ::tacky_disco::Zone $zone
+        ::tacky_disco::Tzo $::caps_t0
     }]
-    set ::taco_disco::Zone ""
+    set ::tacky_disco::Zone ""
     set out
 } -result {-06:00 +01:00 +05:30 -03:30 +05:45 +00:00 +00:00}
 
 test caps-time-tzo-follows-the-device-zone {with no zone patched in, the offset is the device's own at that instant} -body {
     set z [clock format $::caps_t0 -format %z]
-    expr {[::taco_disco::Tzo $::caps_t0] eq "[string range $z 0 2]:[string range $z 3 4]"}
+    expr {[::tacky_disco::Tzo $::caps_t0] eq "[string range $z 0 2]:[string range $z 3 4]"}
 } -result 1
 
 test caps-time-utc-has-no-fraction-and-ignores-the-zone {the utc is RFC 3339 in UTC with whole seconds, whatever the device's zone} -body {
-    set ::taco_disco::Now $::caps_t0
+    set ::tacky_disco::Now $::caps_t0
     set out {}
     foreach zone {-0600 +0530} {
-        set ::taco_disco::Zone $zone
-        lappend out [::taco_disco::TimeNow]
+        set ::tacky_disco::Zone $zone
+        lappend out [::tacky_disco::TimeNow]
     }
-    set ::taco_disco::Now ""
-    set ::taco_disco::Zone ""
-    lappend out [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} [lindex [::taco_disco::TimeNow] 1]]
+    set ::tacky_disco::Now ""
+    set ::tacky_disco::Zone ""
+    lappend out [regexp {^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$} [lindex [::tacky_disco::TimeNow] 1]]
 } -result {{-06:00 2006-12-19T17:58:35Z} {+05:30 2006-12-19T17:58:35Z} 1}
 
 test caps-time-is-advertised {urn:xmpp:time is in our disco#info features} {*}$caps_common -body {
@@ -746,7 +746,7 @@ test caps-time-through-the-wire {a caps/time frame reaches the account's caps, t
         ::tacky::wire::install_emit {apply {{json} {lappend ::ctFrames $json}}}
         set ::ctdir [file join [temporaryDirectory] ct-[pid]]
         file mkdir $::ctdir
-        taco_type create ::taco -media-backend remote -transient 1 \
+        tacky_type create ::taco -media-backend remote -transient 1 \
             -config-dir $::ctdir -data-dir $::ctdir -cache-dir $::ctdir
         ::taco account add -acc u@example.com
         [::taco client u@example.com] iq configure \
@@ -786,7 +786,7 @@ proc caps_flood_query {i} {
 }
 # (As text: the hash comes back a byte array, which SQLite would take for a
 # BLOB key.)
-proc caps_flood_ver {i} { string trimright "[taco_caps::HashDiscoQuery [caps_flood_query $i]] " }
+proc caps_flood_ver {i} { string trimright "[tacky_caps::HashDiscoQuery [caps_flood_query $i]] " }
 
 # Present client X$i from $from.
 proc caps_flood_presence {i {from ""}} {
@@ -930,7 +930,7 @@ test caps-flood-repeated-presence-costs-no-lookup {a flood that names the same u
 } -result 20
 
 test caps-flood-cache-holds-the-newest {after a flood with every query answered, the cache holds the newest MaxCached vers, evicted one by one rather than emptied} {*}$caps_common -body {
-    set ::taco_caps::MaxCached 10
+    set ::tacky_caps::MaxCached 10
     try {
         c.conn clear
         set sizes {}
@@ -944,12 +944,12 @@ test caps-flood-cache-holds-the-newest {after a flood with every query answered,
             [expr {[lsort $keys] eq [lsort [lmap i {21 22 23 24 25 26 27 28 29 30} { caps_flood_ver $i }]]}] \
             [c.caps discoFor [caps_flood_ver 20]] [dict get [c.caps discoFor [caps_flood_ver 30]] name]
     } finally {
-        set ::taco_caps::MaxCached 500
+        set ::tacky_caps::MaxCached 500
     }
 } -result {10 1 {} X30}
 
 test caps-cache-evicts-least-recently-used {a ver read since it was stored outlives one stored after it but never read} {*}$caps_common -body {
-    set ::taco_caps::MaxCached 3
+    set ::tacky_caps::MaxCached 3
     try {
         foreach i {1 2 3} {
             caps_resolve [caps_flood_ver $i] [caps_flood_query $i]
@@ -958,12 +958,12 @@ test caps-cache-evicts-least-recently-used {a ver read since it was stored outli
         caps_resolve [caps_flood_ver 4] [caps_flood_query 4]
         lmap i {1 2 3 4} { expr {[c.caps discoFor [caps_flood_ver $i]] ne ""} }
     } finally {
-        set ::taco_caps::MaxCached 500
+        set ::tacky_caps::MaxCached 500
     }
 } -result {1 0 1 1}
 
 test caps-cache-order-survives-a-restart {rows stored before the module started are evicted by when they were stored} {*}$caps_common -body {
-    set ::taco_caps::MaxCached 3
+    set ::tacky_caps::MaxCached 3
     try {
         set a [c account_id]
         set ops {}
@@ -975,7 +975,7 @@ test caps-cache-order-survives-a-restart {rows stored before the module started 
         caps_resolve [caps_flood_ver 4] [caps_flood_query 4]
         lmap i {1 2 3 4} { expr {[c.caps discoFor [caps_flood_ver $i]] ne ""} }
     } finally {
-        set ::taco_caps::MaxCached 500
+        set ::tacky_caps::MaxCached 500
     }
 } -result {1 0 1 1}
 

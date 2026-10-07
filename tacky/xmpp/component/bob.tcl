@@ -1,6 +1,6 @@
 # bob.tcl - `tacky::xmpp::component bob H ...`: the component's XEP-0231
 # Bits of Binary part, wiring over the shared bob module
-# (tacky/xmpp/modules/bob.tcl, taco_bob), which serves blobs by cid for the
+# (tacky/xmpp/modules/bob.tcl, tacky_bob), which serves blobs by cid for the
 # component as it does for a client.
 #
 # New loads the module on the handle's entity when the handle is made, so a

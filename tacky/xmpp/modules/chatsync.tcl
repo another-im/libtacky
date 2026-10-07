@@ -1,4 +1,4 @@
-# taco_chatsync - what a chat's other devices should know: the mute policy,
+# tacky_chatsync - what a chat's other devices should know: the mute policy,
 # the pinned messages and the draft, synced through private PEP nodes
 # (NOTIFY.md 1-3), and the seal those nodes (and tagsync.tcl's tags list)
 # are encrypted under.
@@ -21,7 +21,7 @@
 # account's own devices read it (the server and anyone it shows the node
 # to do not), and signed so only one of them can have written it.
 #
-#   Sealing (::taco::drafts::seal): a fresh 32-byte content key and 12-byte
+#   Sealing (::xmpp::client::drafts::seal): a fresh 32-byte content key and 12-byte
 #   IV; the plaintext (UTF-8) under AES-256-GCM, the associated data
 #     "urn:libtacky:sealed:1" 0x00 <node> 0x00 <item id> 0x00 <stamp in
 #     microseconds, decimal>
@@ -30,7 +30,7 @@
 #   drafts-keys:0, below) with tackycrypto box_seal (the push envelope:
 #   X25519, HKDF-SHA256, AES-256-GCM) under the label
 #   "urn:libtacky:sealed:1 key"; and the whole signed by this device's OMEMO
-#   identity (omemo sign) over (::taco::drafts::sigMessage)
+#   identity (omemo sign) over (::xmpp::client::drafts::sigMessage)
 #     "urn:libtacky:sealed:1" 0x00 <account bare JID> 0x00
 #       <signing device id, 4 bytes big-endian> <node> 0x00 <item id> 0x00
 #       <stamp in microseconds, decimal> 0x00
@@ -142,7 +142,7 @@
 #     sig is the device's OMEMO identity key over
 #       "urn:libtacky:drafts-keys:0" 0x00 <account bare JID> 0x00
 #         <device id, 4 bytes big-endian> <pub>
-#     (::taco::drafts::keyMessage), so the server cannot slip a key of its
+#     (::xmpp::client::drafts::keyMessage), so the server cannot slip a key of its
 #     own in: a key is sealed to only when that signature verifies under the
 #     identity OMEMO holds for that device of ours (omemo verify) and
 #     OMEMO would encrypt to that device (trusted, or undecided under blind
@@ -193,7 +193,7 @@
 #   chats <PinnedMessages> -jid J -pins L  (L as pinned_messages answers)
 #   (mute changes arrive as notify <Settings>, NOTIFY.md 2)
 
-snit::type taco_chatsync {
+snit::type tacky_chatsync {
     option -client -readonly yes
 
     typevariable NS_MUTE  urn:libtacky:mute:0
@@ -604,7 +604,7 @@ snit::type taco_chatsync {
     # envelope that was refused or does not open here, which changes
     # nothing (logged with one fixed reason, never the content).
     method StatePayloadIn {node itemNode tag what} {
-        set enc [::taco::pte::find $itemNode]
+        set enc [::xmpp::client::pte::find $itemNode]
         if {$enc eq ""} {
             return [list apply [lindex [xsearch $itemNode $tag -ns $node] 0]]
         }
@@ -825,7 +825,7 @@ snit::type taco_chatsync {
         # urn:libtacky:drafts:1 (v0.9.9-alpha3 and alpha4), read for one
         # release: the context is {node chat} for the one, the chat for
         # the other.
-        set enc [::taco::pte::find $itemNode]
+        set enc [::xmpp::client::pte::find $itemNode]
         if {$enc ne ""} {
             if {[catch {$self pteEnvelope $enc} draftNode]} {
                 jlog inform "chatsync: draft for $jid refused: $draftNode"
@@ -844,7 +844,7 @@ snit::type taco_chatsync {
             set draftNode [lindex $drafts 0]
             set context $jid
         }
-        set ts [::taco::drafts::stampOf $draftNode]
+        set ts [::xmpp::client::drafts::stampOf $draftNode]
         # Ours when not older: an equal stamp is our own publish coming back.
         if {[dict exists $Drafts $jid] && [dict get $Drafts $jid ts] >= $ts} return
         # Not newer than our own clear: the echo of a draft we have since
@@ -916,8 +916,8 @@ snit::type taco_chatsync {
 
     method SealPte {node itemId ts text recipients} {
         set h [$self OmemoHandle]
-        return [::taco::pte::wrap [jid bare [$h account_jid]] $NS_SEALED1 \
-            [::taco::drafts::seal [list $node $itemId] $ts $text $recipients $h $NS_SEALED1]]
+        return [::xmpp::client::pte::wrap [jid bare [$h account_jid]] $NS_SEALED1 \
+            [::xmpp::client::drafts::seal [list $node $itemId] $ts $text $recipients $h $NS_SEALED1]]
     }
 
     # The <sealed/> inside a PTE element of one of our nodes, once the
@@ -927,7 +927,7 @@ snit::type taco_chatsync {
     # REFUSED}). A mechanism this node is not read under -- an OMEMO 2
     # item, which a device can open only once -- is refused the same way.
     method pteEnvelope {encNode} {
-        if {[catch {::taco::pte::unwrap $encNode} w]} {
+        if {[catch {::xmpp::client::pte::unwrap $encNode} w]} {
             return -code error -errorcode {CHATSYNC REFUSED} "malformed PTE element: $w"
         }
         set me [jid norm [jid bare [$client cget -jid]]]
@@ -951,7 +951,7 @@ snit::type taco_chatsync {
     # otherwise, never the text.
     method openPte {node itemId encNode} {
         set sealed [$self pteEnvelope $encNode]
-        set ts [::taco::drafts::stampOf $sealed]
+        set ts [::xmpp::client::drafts::stampOf $sealed]
         return [list $ts [$self openSealed [list $node $itemId] $ts $sealed]]
     }
 
@@ -989,7 +989,7 @@ snit::type taco_chatsync {
     # {priv pub}: this device's drafts key, made on first use.
     method DraftKeypair {} {
         if {$KeyPair eq ""} {
-            set KeyPair [::taco::keypair::ensure $client chatsync \
+            set KeyPair [::xmpp::client::keypair::ensure $client chatsync \
                 drafts_private_key drafts_public_key]
         }
         return $KeyPair
@@ -1007,7 +1007,7 @@ snit::type taco_chatsync {
         set out [list [list $own [lindex [$self DraftKeypair] 1]]]
         dict for {dev entry} $DraftKeys {
             if {$dev == $own} continue
-            set msg [::taco::drafts::keyMessage $acc $dev [dict get $entry pub]]
+            set msg [::xmpp::client::drafts::keyMessage $acc $dev [dict get $entry pub]]
             if {[catch {$h verify $acc $dev \
                     $msg [dict get $entry sig]} verdict] || $verdict ne "ok"} continue
             if {![OwnDeviceTrusted $h $acc $dev]} continue
@@ -1040,7 +1040,7 @@ snit::type taco_chatsync {
     # naming one fixed reason otherwise, never the text.
     method VerifyDraft {h context ts draftNode} {
         set acc [$h account_jid]
-        lassign [::taco::drafts::signature $acc $context $ts $draftNode] dev msg sig
+        lassign [::xmpp::client::drafts::signature $acc $context $ts $draftNode] dev msg sig
         if {[catch {$h verify $acc $dev $msg $sig} verdict]
                 || $verdict ne "ok"} {
             error "the signature does not verify under a device of ours"
@@ -1054,7 +1054,7 @@ snit::type taco_chatsync {
     # The text of a sealed draft, opened with this device's key; an error
     # when there is no key for this device or the item does not open.
     method OpenDraft {h context ts draftNode} {
-        ::taco::drafts::open $context $ts $draftNode [$h device_id] \
+        ::xmpp::client::drafts::open $context $ts $draftNode [$h device_id] \
             [lindex [$self DraftKeypair] 0]
     }
 
@@ -1089,7 +1089,7 @@ snit::type taco_chatsync {
     method ApplyKeyItem {itemNode} {
         set id [xsearch $itemNode -get @id]
         set keyNode [lindex [xsearch $itemNode key -ns $NS_KEYS] 0]
-        if {$keyNode eq "" || ![::taco::drafts::isDeviceId $id]
+        if {$keyNode eq "" || ![::xmpp::client::drafts::isDeviceId $id]
                 || [xsearch $keyNode -get @device] ne $id} return
         if {[catch {
             set pub [binary decode base64 -strict [xsearch $keyNode pub -get body]]
@@ -1113,9 +1113,9 @@ snit::type taco_chatsync {
         if {[dict exists $DraftKeys $dev]} {
             set have [dict get $DraftKeys $dev]
             if {[dict get $have pub] eq $pub && [$h verify $acc $dev \
-                    [::taco::drafts::keyMessage $acc $dev $pub] [dict get $have sig]] eq "ok"} return
+                    [::xmpp::client::drafts::keyMessage $acc $dev $pub] [dict get $have sig]] eq "ok"} return
         }
-        set sig [$h sign [::taco::drafts::keyMessage $acc $dev $pub]]
+        set sig [$h sign [::xmpp::client::drafts::keyMessage $acc $dev $pub]]
         dict set DraftKeys $dev [dict create pub $pub sig $sig]
         $client pubsub publishPrivate $NS_KEYS [j item -id $dev {
             j key -ns $NS_KEYS -device $dev {
@@ -1134,7 +1134,7 @@ snit::type taco_chatsync {
     # or it never will be); a timeout leaves it for the next publish.
     method OwnKeyDevices {} {
         set raw [[$client store] module_get_text [$client account_id] chatsync drafts_key_devices]
-        lmap d $raw { if {![::taco::drafts::isDeviceId $d]} continue; set d }
+        lmap d $raw { if {![::xmpp::client::drafts::isDeviceId $d]} continue; set d }
     }
 
     method SaveOwnKeyDevices {devs} {
@@ -1194,7 +1194,7 @@ snit::type taco_chatsync {
 #       the id it was sealed for.
 # The namespace leads the associated data, the signed message and the key
 # label, so an envelope of one kind can never be read as the other.
-namespace eval ::taco::drafts {
+namespace eval ::xmpp::client::drafts {
     variable NS_SEALED urn:libtacky:drafts:1
     variable NS_SEALED1 urn:libtacky:sealed:1
     variable NS_KEYS urn:libtacky:drafts-keys:0
@@ -1203,13 +1203,13 @@ namespace eval ::taco::drafts {
 }
 
 # What a device's OMEMO identity signs to vouch for its drafts key.
-proc ::taco::drafts::keyMessage {acc dev pub} {
+proc ::xmpp::client::drafts::keyMessage {acc dev pub} {
     variable NS_KEYS
     return [binary format a*ca*cIa* $NS_KEYS 0 [encoding convertto utf-8 $acc] 0 $dev $pub]
 }
 
 # The envelope namespace of a sealed node, or an error for any other node.
-proc ::taco::drafts::kindOf {node} {
+proc ::xmpp::client::drafts::kindOf {node} {
     variable NS_SEALED
     variable NS_SEALED1
     set ns [expr {[dict exists $node ns] ? [dict get $node ns] : ""}]
@@ -1220,7 +1220,7 @@ proc ::taco::drafts::kindOf {node} {
 # The context as the associated data and the signature carry it: under
 # drafts:1 the chat (or node namespace) in UTF-8; under sealed:1 the node
 # namespace, 0x00, the item id.
-proc ::taco::drafts::contextBytes {ns context} {
+proc ::xmpp::client::drafts::contextBytes {ns context} {
     variable NS_SEALED
     if {$ns eq $NS_SEALED} { return [encoding convertto utf-8 $context] }
     if {[llength $context] != 2} { error "the context is {node itemId}" }
@@ -1228,14 +1228,14 @@ proc ::taco::drafts::contextBytes {ns context} {
     return [binary format a*ca* [encoding convertto utf-8 $node] 0 [encoding convertto utf-8 $id]]
 }
 
-proc ::taco::drafts::label {ns} {
+proc ::xmpp::client::drafts::label {ns} {
     variable NS_SEALED
     variable LABEL
     variable LABEL1
     expr {$ns eq $NS_SEALED ? $LABEL : $LABEL1}
 }
 
-proc ::taco::drafts::aad {context ts {ns ""}} {
+proc ::xmpp::client::drafts::aad {context ts {ns ""}} {
     variable NS_SEALED
     if {$ns eq ""} { set ns $NS_SEALED }
     return [binary format a*ca*ca* $ns 0 [contextBytes $ns $context] 0 $ts]
@@ -1246,7 +1246,7 @@ proc ::taco::drafts::aad {context ts {ns ""}} {
 # item carries (the IV, the ciphertext, each recipient's id and sealed key
 # in order), each variable part with its length in front so no two inputs
 # read the same. $keys: {rid wrapped} per <key/>, raw bytes.
-proc ::taco::drafts::sigMessage {acc dev context ts iv ct keys {ns ""}} {
+proc ::xmpp::client::drafts::sigMessage {acc dev context ts iv ct keys {ns ""}} {
     variable NS_SEALED
     if {$ns eq ""} { set ns $NS_SEALED }
     set parts [list \
@@ -1261,13 +1261,13 @@ proc ::taco::drafts::sigMessage {acc dev context ts iv ct keys {ns ""}} {
 }
 
 # A device id as the keys and sig elements carry it.
-proc ::taco::drafts::isDeviceId {id} {
+proc ::xmpp::client::drafts::isDeviceId {id} {
     expr {[regexp {^[1-9][0-9]{0,9}$} $id] && $id <= 0x7fffffff}
 }
 
 # The microsecond stamp a sealed envelope carries (ts, whole seconds in
 # RFC 3339, and usec), 0 when it has none.
-proc ::taco::drafts::stampOf {node} {
+proc ::xmpp::client::drafts::stampOf {node} {
     set stamp [xsearch $node -get @ts]
     if {$stamp eq "" || [catch {
         clock scan $stamp -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1
@@ -1284,7 +1284,7 @@ proc ::taco::drafts::stampOf {node} {
 # answers account_jid, device_id and sign): a <draft/> of
 # urn:libtacky:drafts:1 by default (what the tests play older devices
 # with), a <sealed/> of urn:libtacky:sealed:1 when $ns says so.
-proc ::taco::drafts::seal {context ts text recipients h {ns ""}} {
+proc ::xmpp::client::drafts::seal {context ts text recipients h {ns ""}} {
     variable NS_SEALED
     if {$ns eq ""} { set ns $NS_SEALED }
     set label [label $ns]
@@ -1317,7 +1317,7 @@ proc ::taco::drafts::seal {context ts text recipients h {ns ""}} {
 # a few fixed reasons, when the item carries no signature or a malformed
 # one. Whether the signature holds is for the caller, with the identity it
 # has.
-proc ::taco::drafts::signature {acc context ts draftNode} {
+proc ::xmpp::client::drafts::signature {acc context ts draftNode} {
     set ns [kindOf $draftNode]
     set sigNode [lindex [xsearch $draftNode sig] 0]
     if {$sigNode eq ""} { error "not signed" }
@@ -1342,7 +1342,7 @@ proc ::taco::drafts::signature {acc context ts draftNode} {
 
 # The text of a sealed envelope for device $dev holding the drafts private
 # key $priv; an error when no key is for $dev or anything fails to open.
-proc ::taco::drafts::open {context ts draftNode dev priv} {
+proc ::xmpp::client::drafts::open {context ts draftNode dev priv} {
     set ns [kindOf $draftNode]
     set wrapped ""
     xsearch $draftNode key -script keyNode {

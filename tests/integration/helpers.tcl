@@ -1,6 +1,6 @@
 # Helpers shared by the integration suites: the ones that dial a real server.
 #
-# Backported from legacy-tacky/tests/taco_integration (2026-09-18). The
+# Backported from legacy-tacky/tests/tacky_integration (2026-09-18). The
 # servers come from tests/servers/with_prosody.sh and with_ejabberd.sh, which
 # put the server's name in XMPP_SERVER and the PEM of the certificate they
 # generated for it in SPOOF_SSL_CERT; tests/run.tcl -integration turns the
@@ -66,7 +66,7 @@ proc server_media_backend {} {
 # Create the `tacky` front end for a suite: transient (no store on disk
 # between runs), dialling the launcher's address and trusting its
 # certificate, with taco's bgerror (tacky_init) so a background error fails a test
-# instead of vanishing. Any further taco_type options are passed through.
+# instead of vanishing. Any further tacky_type options are passed through.
 proc server_tacky {args} {
     # The media backend is the embedder's to name: `auto`, handed this
     # build's libtackymedia_webrtc.so when it has one, so a webrtc build

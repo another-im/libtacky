@@ -1,4 +1,4 @@
-# Tests for taco_clients (XEP-0494 Client Access Management)
+# Tests for tacky_clients (XEP-0494 Client Access Management)
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

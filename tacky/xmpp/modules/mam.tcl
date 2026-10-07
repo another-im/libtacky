@@ -22,7 +22,7 @@ if 0 {
     For DM archives on user's server, omit -to (or pass -with $contactJid).
 }
 
-snit::type taco_mam {
+snit::type tacky_mam {
     option -client -readonly yes
 
     variable client
@@ -557,7 +557,7 @@ snit::type taco_mam {
             complete $complete \
             first $first \
             last $last]
-        # Fires AFTER the callback so consumers (e.g. taco_omemo's
+        # Fires AFTER the callback so consumers (e.g. tacky_omemo's
         # post-MAM flush) see whatever state the callback's per-result
         # processing left behind. One emit per query — including the
         # initial catchup query — so omemo's mamHadOmemo / Postponed
