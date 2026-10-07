@@ -19,10 +19,13 @@ is dropped there: if it does not build from source it is not reproducible.
 `tacky::xmpp::client` requires `sqlite3`, `tacky::core` (the keyring's
 commands through `tacky::core::keyring`), `tacky::omemo` and `tacky::crypto`
 at load time (tacky/core/storage.tcl; the client's storage.tcl,
-connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and the HTTP engine
-`tacky::core::net::http` (Tcl, `tacky/core/net/http.tcl`) dials with
+connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and the HTTP library
+`tacky::http` (Tcl, `tacky/http/`), which dials with
 `tacky::core::net::socket::connect` and wraps https with
-`tacky::core::net::tls::import`; `tacky::media::rtc`
+`tacky::core::net::tls::import` by default (a pluggable `-tls`); see
+`tacky/http/README.md`. (The interim engine `tacky::core::net::http`,
+`tacky/core/net/http.tcl`, is the stepping stone the library replaces.)
+`tacky::media::rtc`
 is loaded by the native media backends only (`webrtc` or `datachannel`; a
 build with neither has no `_build/ext/media/` at all). They are built under
 `_build/ext/` rather than into `tacky/` because Tcl scans one level of

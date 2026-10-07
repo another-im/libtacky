@@ -176,11 +176,13 @@ quote, the backslash and the controls, and U+0000 and a lone surrogate as
 
 ## tacky::core::net: sockets and TLS
 
-`::tacky::core::net` has three children: `socket` (net.c) and `tls`
-(tls.c) from this extension, and `http`, the HTTP engine
-`tacky::core::net::http` (`tacky/core/net/http.tcl`, Tcl, at package load),
-which dials with `socket::connect` and, for https, wraps the socket with
-`tls::import`.
+`::tacky::core::net` has two children, both bound here: `socket` (net.c)
+and `tls` (tls.c). HTTP is not a child of `net`: it is the separate Tcl
+library `tacky::http` (`tacky/http/`), which dials with `socket::connect`
+and, for https, wraps the socket with `tls::import` by default (a
+pluggable `-tls`); see `tacky/http/README.md`. The interim engine
+`tacky::core::net::http` (`tacky/core/net/http.tcl`) was briefly a third
+child of `net` and is the stepping stone the library replaces.
 
 ### tacky::core::net::socket: the connect
 
@@ -229,7 +231,9 @@ poll that fails and a cancel refused.
 TLS as a stacked channel over any byte channel, in the manner of `zlib
 push`, with the XMPP connection's roots and the user's accepted
 certificates (`-pin`, `-ignore-until`; CERTPIN): the https of the HTTP
-engine `tacky::core::net::http` (`tacky/core/net/http.tcl`, HTTP-TCL.md §2).
+library `tacky::http` (`tacky/http/`; the interim engine
+`tacky::core::net::http`, `tacky/core/net/http.tcl`, until it is
+replaced -- see `tacky/http/README.md`).
 `socket` is `::socket` and then `import`, what `http::register
 https 443 tacky::core::net::tls::socket` calls. Non-blocking mode and the readable
 and writable events work as on a socket; a TLS failure is a channel error with

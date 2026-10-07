@@ -46,6 +46,11 @@ and none of rustls, tungstenite or hickory.
   `_root` / `_free` / `tacky_xml_write` / `tacky_xml_bytes_free`, the XML a
   stanza carries (an OMEMO envelope, a bookmark's extensions) to the
   element view and back, under the stream reader's bounds.
+- **JSON** (`src/ffi/json.rs`, the same header): `tacky_json_parse` /
+  `_root` / `_free`, JSON text parsed by the crate's serde_json into the
+  same kind of plain-C-struct view (`tacky_json_node_t`) the element view
+  uses, so a host needs no parser of its own; writing stays the host's
+  (quoting a string is all it takes).
 - **Keyring** (`src/ffi/keyring.rs`): `tacky_keyring_call(method, json) ->
   json`, one stateless call, no handle; the methods (`exists`, `new`,
   `info`, `unwrap`, `set_slot`, `clear_slot`, `set_autolock`,
