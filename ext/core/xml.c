@@ -9,6 +9,13 @@
  *                                        bounds
  *   tacky::core::xml::write NODE     -> text   the other way
  *
+ * TEXT is a string; or a byte array with no string form (what `encoding
+ * convertto`, a decryption or a binary read hands over), which is taken as
+ * UTF-8, the bytes going to the parser as they are. Until 2026-10-07 such a
+ * byte array was read through its string form, each byte one character
+ * (Latin-1), and non-ASCII text came out mangled; a byte array that also
+ * has a string form is still read as that string.
+ *
  * A node is the {tag ns attrs children body tail} dict tacky/xmpp's node.tcl
  * defines; it crosses as the element view, read and built by view.c, with
  * no text between (until 2026-10-07 it crossed as JSON, through
@@ -20,7 +27,7 @@
  * XML or a node the core refuses, PANIC (4), OTHER for a code this file
  * does not know -- the codes these calls had before 2026-10-07, kept for
  * the scripts that match them. A node that is not one (no tag, attrs not a dict, children
- * not a list, deeper than view.h's guard) is Tcl's error, as it always was.
+ * not a list, deeper or larger than view.h's guards) is Tcl's error, as it always was.
  *
  * Its own extension until 2026-10-07, then the package `tackyxml` beside
  * `tackycore` from the same Init, with the commands ::tacky::xml::* and the
@@ -37,6 +44,10 @@
 #include "view.h"
 
 #define PKG "tacky::core"
+
+/* Tcl 9 registers no "bytearray" type to look up: its pointer is taken
+ * from a byte array made at init. */
+static const Tcl_ObjType *byteArrayType;
 
 static int
 xml_fail(Tcl_Interp *interp, int rc)
@@ -62,7 +73,12 @@ XmlParseCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "xml");
-    text = Tcl_GetStringFromObj(objv[1], &textLen);
+    if (objv[1]->bytes == NULL && byteArrayType != NULL && objv[1]->typePtr == byteArrayType) {
+        text = (const char *) Tcl_GetBytesFromObj(interp, objv[1], &textLen);
+        if (text == NULL) return TCL_ERROR;
+    } else {
+        text = Tcl_GetStringFromObj(objv[1], &textLen);
+    }
     rc = tacky_xml_parse((const uint8_t *) text, (size_t) textLen, &doc);
     if (rc != TACKY_STREAM_OK) return xml_fail(interp, rc);
     root = tacky_xml_root(doc);
@@ -93,6 +109,11 @@ XmlWriteCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 int
 tackyxml_init(Tcl_Interp *interp)
 {
+    if (byteArrayType == NULL) {
+        Tcl_Obj *b = Tcl_NewByteArrayObj(NULL, 0);
+        byteArrayType = b->typePtr;
+        Tcl_DecrRefCount(b);
+    }
     Tcl_CreateObjCommand2(interp, "::tacky::core::xml::parse", XmlParseCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::xml::write", XmlWriteCmd, NULL, NULL);
     return TCL_OK;

@@ -441,7 +441,7 @@ set nk $::nconn
 srv_send $nk "<stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>"
 interp delete $kid
 pump 200
-check "deleting an interpreter with live streams (one connected) is clean" {![interp exists $kid]}
+check "deleting an interpreter with live streams (one connected) deletes it" {![interp exists $kid]}
 check "the peer sees the connection go" {[wait_for "\[info exists ::srv_eof($nk)\]"]}
 check "and this interpreter's streams are unaffected" {[set h [tacky::core::stream new -command {on_ev z}]] ne "" && [dict get [tacky::core::stream stats $h] bytes_in] == 0}
 tacky::core::stream destroy $h

@@ -88,8 +88,23 @@ check "an attribute spelled xml:lang in a hand-built node is the xml namespace" 
 set deep {tag leaf ns urn:x}
 for {set i 0} {$i < 210} {incr i} { set deep [list tag n ns urn:x children [list $deep]] }
 check "a tree too deep to write is refused before the core sees it" {[errmsg {tacky::core::xml::write $deep}] eq "stanza tree too deep"}
+set shared {tag y ns urn:x}
+for {set i 0} {$i < 40} {incr i} { set shared [list tag x ns urn:x children [list $shared $shared]] }
+set t0 [clock milliseconds]
+set m [errmsg {tacky::core::xml::write $shared}]
+check "a tree of shared values, 2^40 elements in a few kilobytes, is refused at once, before the core sees it" {$m eq "stanza tree too large" && [clock milliseconds] - $t0 < 2000 && [errname {tacky::core::xml::write $shared}] eq "TCL"}
 check "attrs that are not a dict are a Tcl error" {[errname {tacky::core::xml::write {tag x attrs {a}}}] eq "TCL"}
 check "children that are not a list are a Tcl error" {[errname [list tacky::core::xml::write [list tag x children "\{"]]] eq "TCL"}
+
+# A byte array with no string form (what `encoding convertto` or a
+# decryption hands over) is UTF-8: its bytes go to the parser as they are.
+puts "-- bytes in"
+set bytes [encoding convertto utf-8 "<x xmlns='urn:x' a='\u00e9'>caf\u00e9 \U0001F600</x>"]
+set fromBytes [tacky::core::xml::parse $bytes]
+check "a byte array of UTF-8 parses as the text it encodes, not one character a byte" {[dict get $fromBytes body] eq "caf\u00e9 \U0001F600" && [dict get $fromBytes attrs a] eq "\u00e9"}
+check "and gives the node the same text does" {$fromBytes eq [tacky::core::xml::parse "<x xmlns='urn:x' a='\u00e9'>caf\u00e9 \U0001F600</x>"]}
+set junk [binary format a* "<x xmlns='urn:x'>\xff</x>"]
+check "bytes that are not UTF-8 are ARG" {[errname {tacky::core::xml::parse $junk}] eq "ARG"}
 
 # The view both ways: what a node dict says survives view.c's walk into the
 # core's view, the writer, the reader and the walk back out.

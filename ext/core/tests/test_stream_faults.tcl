@@ -26,7 +26,7 @@ proc faulted {spec script} {
 puts "-- new"
 check "a stream that cannot be made is PANIC" {[faulted tacky_stream_new=1 {tacky::core::stream new -command list}] eq {TACKY tacky::core -6 PANIC}}
 set h [tacky::core::stream new -command list]
-check "and nothing of it is left: the next new is a handle, and answers" {[regexp {^tackystream\d+$} $h] && [dict get [tacky::core::stream stats $h] bytes_in] == 0}
+check "and the next new still makes a handle that answers" {[regexp {^tackystream\d+$} $h] && [dict get [tacky::core::stream stats $h] bytes_in] == 0}
 
 puts "-- connect"
 set cfg {domain example.test endpoint tcp host 127.0.0.1 port 1 tls none}
