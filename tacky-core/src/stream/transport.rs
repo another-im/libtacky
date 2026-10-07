@@ -511,6 +511,14 @@ pub fn dial_addresses(
 /// closed). It was one address after another, the whole step each, so a
 /// broken IPv6 route cost every AAAA address ten seconds before the first
 /// IPv4 attempt. `stop` is asked between the waits.
+///
+/// A losing attempt is not cut when another wins or `stop` fires: std's
+/// `connect_timeout` hands out no socket until it returns, so the thread
+/// and its half-open socket last until that attempt's own bound (`step`
+/// at most, what was left of it when the attempt began). Ending them at
+/// once needs a non-blocking connect of our own, polled by one thread
+/// (libc on Unix, WinSock on Windows): a redesign of this function, not
+/// done (N2 of the alpha7 core audit). The bound holds either way.
 fn try_each(
     host: &str,
     port: u16,
@@ -858,8 +866,15 @@ impl Transport {
                 // difference nobody notices until a private CA works on one
                 // port and not the other.
                 let uri = request.uri().clone();
+                // An IPv6 literal is bracketed in a URL and `Uri::host`
+                // keeps the brackets ("[2001:db8::1]"), which neither the
+                // address parse nor getaddrinfo takes, and which is no
+                // server name for the TLS either: bare for the dial, the
+                // name verified and the link (N1 of the alpha7 core
+                // audit); the Host header keeps the URL's own spelling.
                 let host = uri
                     .host()
+                    .map(crate::net::socket::bare_host)
                     .ok_or_else(|| Error::io(format!("websocket url has no host: {url}")))?;
                 let secure = match uri.scheme_str() {
                     Some("wss") => true,
@@ -889,12 +904,19 @@ impl Transport {
                 tcp.set_read_timeout(Some(step))?;
                 tcp.set_write_timeout(Some(step))?;
                 let guard = StepGuard::new(&tcp, std::time::Instant::now() + step);
-                let connector = if secure {
-                    tungstenite::Connector::Rustls(tls_config_flagged(trust, &verdicts)?)
+                // TLS wrapped here rather than by tungstenite, which would
+                // take the server name from the URL as written, brackets
+                // and all.
+                let stream = if secure {
+                    let name = ServerName::try_from(host.to_owned())
+                        .map_err(|e| Error::tls(format!("bad server name {host:?}: {e}")))?;
+                    let conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
+                        .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
+                    tungstenite::stream::MaybeTlsStream::Rustls(StreamOwned::new(conn, tcp))
                 } else {
-                    tungstenite::Connector::Plain
+                    tungstenite::stream::MaybeTlsStream::Plain(tcp)
                 };
-                let shaken = tungstenite::client_tls_with_config(request, tcp, Some(ws_config()), Some(connector));
+                let shaken = tungstenite::client::client_with_config(request, stream, Some(ws_config()));
                 let timed_out = guard.finish();
                 let (ws, _) = shaken.map_err(|e| match e {
                     // A timed-out read or write is WouldBlock to
@@ -1810,6 +1832,63 @@ mod cov_tests {
         assert!(l.tls_version.is_empty() && l.cipher.is_empty(), "{l:?}");
         assert!(t.tls_exporter().is_none());
         assert!(t.tls12_exporter().is_none() && t.tls_server_end_point().is_none());
+        t.shutdown();
+        h.join().unwrap();
+    }
+
+    /// N1 of the alpha7 core audit: a `ws://` or `wss://` URL naming an
+    /// IPv6 literal is dialled at that address (the URL's brackets went to
+    /// the resolver, which took them for no name at all: CLOSED resolve),
+    /// verified for it, and named bare in the link. Skipped where the
+    /// machine has no IPv6 loopback.
+    #[test]
+    fn a_websocket_url_with_an_ipv6_literal_is_dialled_and_verified_bare() {
+        let Ok(l) = TcpListener::bind("[::1]:0") else {
+            eprintln!("no IPv6 loopback here: skipped");
+            return;
+        };
+        let port = l.local_addr().unwrap().port();
+        // A certificate for the address itself, trusted as a root.
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.subject_alt_names = vec![rcgen::SanType::IpAddress("::1".parse().unwrap())];
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        let cfg = std::sync::Arc::new(
+            rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![cert.der().clone()],
+                    rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+                )
+                .unwrap(),
+        );
+        let h = std::thread::spawn(move || {
+            for secure in [false, true] {
+                let (s, _) = l.accept().unwrap();
+                let answer = |_req: &tungstenite::handshake::server::Request,
+                              mut res: tungstenite::handshake::server::Response| {
+                    res.headers_mut().insert("Sec-WebSocket-Protocol", tungstenite::http::HeaderValue::from_static("xmpp"));
+                    Ok(res)
+                };
+                if secure {
+                    let tls = rustls::StreamOwned::new(rustls::ServerConnection::new(cfg.clone()).unwrap(), s);
+                    let mut ws = tungstenite::accept_hdr(tls, answer).unwrap();
+                    let _ = ws.read();
+                } else {
+                    let mut ws = tungstenite::accept_hdr(s, answer).unwrap();
+                    let _ = ws.read();
+                }
+            }
+        });
+        let t = ws_client(&format!("ws://[::1]:{port}/xmpp-websocket"));
+        assert_eq!((t.link().host.as_str(), t.link().port), ("::1", port));
+        t.shutdown();
+        let trust = TlsTrust { extra_roots: vec![cert.der().to_vec()], ..Default::default() };
+        let url = format!("wss://[::1]:{port}/xmpp-websocket");
+        let t = Transport::connect(&Candidate::WebSocket { url }, "localhost", &trust, &|_| ())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(t.is_encrypted());
+        assert_eq!(t.link().host, "::1");
         t.shutdown();
         h.join().unwrap();
     }

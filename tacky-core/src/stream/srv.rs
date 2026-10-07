@@ -44,6 +44,17 @@ use hickory_resolver::error::ResolveResult;
 
 use super::transport::Candidate;
 
+/// The most targets a domain's SRV records are dialled at: the first 16 in
+/// the order of RFC 2782 (priority, then the weighted shuffle), the rest
+/// dropped. An answer may carry some 2,000 records over TCP, and each
+/// target is up to two connect steps (about 20 s at the default step), so
+/// a spoofed or hostile set held the connect for hours, one target after
+/// another. Real deployments publish a handful (a primary and a backup or
+/// two, under each of the two names); 16 keeps every one of them, a
+/// whole best priority group of any real size included, and bounds the
+/// walk to some five minutes at its worst (N3 of the alpha7 core audit).
+pub const MAX_SRV_CANDIDATES: usize = 16;
+
 /// One SRV record, as either query answered it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SrvRecord {
@@ -130,6 +141,8 @@ pub fn order(mut records: Vec<SrvRecord>, random: &mut impl FnMut(u32) -> u32) -
 /// * None otherwise (no records, both lookups failing, `.` under
 ///   `_xmpps-client` alone, records on port 0): the fallback, the domain
 ///   itself on 5222 with STARTTLS.
+///
+/// At most [`MAX_SRV_CANDIDATES`] of them, the first in order.
 pub fn candidates(
     domain: &str,
     lookup: &mut impl FnMut(&str) -> Result<Vec<SrvRecord>, String>,
@@ -156,6 +169,7 @@ pub fn candidates(
     }
     order(records, random)
         .into_iter()
+        .take(MAX_SRV_CANDIDATES)
         .map(|r| {
             let host = r.target.trim_end_matches('.').to_owned();
             if r.direct_tls {
@@ -298,6 +312,24 @@ mod tests {
         let mut zero = |_bound: u32| 0;
         let ordered = order(vec![rec(1, 50, 1, "a."), rec(1, 0, 1, "z.")], &mut zero);
         assert_eq!(ordered.first().map(|r| r.target.as_str()), Some("z."));
+    }
+
+    /// A set of hundreds of records (a spoofed answer, a hostile zone) is
+    /// dialled at its first MAX_SRV_CANDIDATES only, in order: the best
+    /// priorities are what is kept.
+    #[test]
+    fn a_huge_record_set_is_cut_to_the_first_candidates_in_order() {
+        let mut lookup = |name: &str| -> Result<Vec<SrvRecord>, String> {
+            if name.starts_with("_xmpps") {
+                return Ok(Vec::new());
+            }
+            Ok((0..2000u16).rev().map(|i| rec(i, 0, 5222, &format!("t{i}.example.com."))).collect())
+        };
+        let mut zero = |_bound: u32| 0;
+        let eps = candidates("example.com", &mut lookup, &mut zero);
+        assert_eq!(eps.len(), MAX_SRV_CANDIDATES);
+        let want: Vec<String> = (0..MAX_SRV_CANDIDATES).map(|i| format!("starttls t{i}.example.com:5222")).collect();
+        assert_eq!(targets(&eps), want);
     }
 
     /// The two names are one set: a direct-TLS record at a better priority
