@@ -5,6 +5,15 @@ if 0 {
     $client iq handler get|set $ns $command
     $client iq request -payload $payload -command $command -to $jid
     $client iq respond -for $stanza -payload [j query -ns ...]
+
+    A request handler that fails answers by the rule of tacky/xmpp/fail.tcl,
+    which the component's router shares: an error raised by
+    ::tacky::xmpp::fail (errorcode TACKY XMPP FAIL ...) is answered with that
+    stanza error and goes no further; any other error is answered
+    internal-server-error and then raised on to feed's caller, as it was
+    before the rule (2026-10-07), so the bug still reaches the log and the
+    background error handler. A handler that answered the request itself
+    before it threw is not answered twice.
 }
 
 snit::type iq {
@@ -70,6 +79,11 @@ snit::type iq {
     variable Live 0
     variable HeldSince ""
 
+    # {from id answered} of the request whose handler is running, so that a
+    # handler that answered before it threw is not answered again (respond
+    # sets answered when it answers that request).
+    variable Current ""
+
     constructor args {
         $self configurelist $args
     }
@@ -89,7 +103,16 @@ snit::type iq {
             "get" -
             "set" {
                 if {[info exists RequestHandlers($type_,$ns)]} {
-                    {*}$RequestHandlers($type_,$ns) $stanza
+                    set saved $Current
+                    set Current [list $from $id 0]
+                    set code [catch {{*}$RequestHandlers($type_,$ns) $stanza} msg opts]
+                    set answered [lindex $Current 2]
+                    set Current $saved
+                    if {$code == 1} {
+                        $self Failed $stanza $answered $msg $opts
+                    } elseif {$code != 0} {
+                        return -options $opts $msg
+                    }
                 } else {
                     # RFC 6120 8.4: a request for a namespace nobody here
                     # handles is answered service-unavailable (not
@@ -148,6 +171,28 @@ snit::type iq {
                 }
             }
         }
+    }
+
+    # A request handler threw (see the header): answer with the condition
+    # ::tacky::xmpp::fail raised, or internal-server-error and raise on.
+    method Failed {stanza answered msg opts} {
+        if {[::tacky::xmpp::fail::is $opts]} {
+            if {$answered} return
+            lassign [::tacky::xmpp::fail::args $opts] cond etype text app
+            if {[catch {
+                ::tacky::xmpp::fail::error_node $cond -type $etype -text $text -app $app
+            } err]} {
+                jlog warn "iq handler failed with an unusable condition: $err" -stanza $stanza
+                set err [::tacky::xmpp::fail::error_node internal-server-error]
+            }
+            $self respond -for $stanza -type error -payload $err
+            return
+        }
+        if {!$answered} {
+            $self respond -for $stanza -type error \
+                -payload [::tacky::xmpp::fail::error_node internal-server-error]
+        }
+        return -options $opts $msg
     }
 
     # The ResponseHandlers key for an answer from $jid to $id: localpart and
@@ -301,6 +346,9 @@ snit::type iq {
         array set opts $args
 
         lassign [xsearch $opts(-for) -get {@from @id}] from id
+        if {$Current ne "" && [lrange $Current 0 1] eq [list $from $id]} {
+            lset Current 2 1
+        }
         if {$from ne ""} {
             set params(-to) $from
         }

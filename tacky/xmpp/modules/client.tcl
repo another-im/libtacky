@@ -146,11 +146,68 @@ snit::type taco_client {
     # devices got or sent, which is the one to answer it (IsCarbon).
     variable CarbonKind ""
 
+    # The timers of `after` (the entity interface): n -> after id.
+    variable Timers -array {}
+    variable TimerSeq 0
+
     # Storage roots for modules that write files (see appdirs)
     option -data-dir -default "" -readonly yes
     option -cache-dir -default "" -readonly yes
 
     method connect {} { $conn connect }
+
+    # -- the entity interface ---------------------------------------------------
+    # What a module shared with tacky::xmpp::component may call on its
+    # -client (tacky/xmpp/component/entity.tcl's header has the list): this
+    # object is the client's entity, the component's entity the other kind.
+    # write, iq, bus, emit and cget -jid are above and below; these four are
+    # the rest. The bus carries <Ready>, <Disconnect>, <Message> STANZA and
+    # <Presence> STANZA (OnStanza) and MODULE:EVENT for every emit.
+
+    method kind {} { return client }
+
+    # A timer the client owns: SCRIPT runs once at global level after MS ms
+    # (an error in it is logged), unless cancelled; destroy cancels every
+    # one left.
+    method after {ms script} {
+        set n [incr TimerSeq]
+        set Timers($n) [after $ms [mymethod FireTimer $n $script]]
+        return clientafter$n
+    }
+
+    method cancel {token} {
+        if {![regexp {^clientafter([0-9]+)$} $token -> n]} return
+        if {![info exists Timers($n)]} return
+        after cancel $Timers($n)
+        unset Timers($n)
+    }
+
+    method FireTimer {n script} {
+        unset -nocomplain Timers($n)
+        if {[catch {uplevel #0 $script} err]} {
+            jlog error "a timer of the client failed: $err" -obj $self
+        }
+    }
+
+    # LEVEL debug, info, warn or error, through jlog.
+    method log {level text} {
+        switch -- $level {
+            debug - info - error {}
+            warn { set level warning }
+            default {
+                return -code error "log: level must be debug, info, warn or error, not \"$level\""
+            }
+        }
+        jlog log $level $text -obj $self
+    }
+
+    # A bus event of the client's own whose subscribers' errors are logged:
+    # what a shared module does with a stanza never stops the chain.
+    method PublishStanza {event stanza} {
+        if {[catch {$bus publish $event $stanza} err]} {
+            jlog error "a subscriber of $event failed: $err" -obj $self
+        }
+    }
 
     constructor args {
         # Install conn first so delegated options (-host, -port, etc.) have a target
@@ -534,12 +591,17 @@ snit::type taco_client {
                 if {$unwrapped ne ""} { set stanza $unwrapped }
                 set CarbonKind $kind
                 try {
+                    # The entity's <Message>: every message as it came in
+                    # (a carbon unwrapped, IsCarbon saying which), before
+                    # the client's own chain.
+                    $self PublishStanza <Message> $stanza
                     $self MessageChain $stanza
                 } finally {
                     set CarbonKind ""
                 }
             }
             presence {
+                $self PublishStanza <Presence> $stanza
                 $caps OnPresence $stanza
                 set type_ [xsearch $stanza -get @type]
                 if {$type_ in {subscribe subscribed unsubscribe unsubscribed}} {
@@ -616,6 +678,10 @@ snit::type taco_client {
         foreach mod $_modules {
             catch {$self.$mod destroy}
         }
+        # The entity's timers, after the modules that may have cancelled
+        # theirs in their destructors.
+        foreach n [array names Timers] { after cancel $Timers($n) }
+        array unset Timers
         catch {$bus destroy}
         catch {$conn destroy}
         catch {$iq destroy}

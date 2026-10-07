@@ -435,3 +435,92 @@ test entity-stanza-error-reads-an-answer {stanza_error gives the condition (in t
     list [::tacky::xmpp::stanza_error $a] [dict get [::tacky::xmpp::stanza_error $b] condition] \
         [dict get [::tacky::xmpp::stanza_error $c] condition]
 } -result {{condition resource-constraint type wait text later} gone unknown}
+
+# -- the client's side: iq.tcl's failure rule -----------------------------------------------------
+
+proc iqSent {stanza} { lappend ::iqSent $stanza }
+set iqcommon {-setup {
+    set ::iqSent {}
+    iq .iq -send-command iqSent -own-jid-command {return user@example.org/res}
+} -cleanup {
+    .iq destroy
+}}
+
+test entity-client-iq-fail-answers-its-condition {a client handler raising ::tacky::xmpp::fail is answered with that error and raises nothing further} {*}$iqcommon -body {
+    .iq handler get urn:test:e {apply {{st} { ::tacky::xmpp::fail item-not-found -text gone -app [j nope -ns urn:test:app] }}}
+    set code [catch {.iq feed [j iq -type get -id 1 -from peer@example.org/r { j q -ns urn:test:e }]}]
+    set r [lindex $::iqSent 0]
+    set err [lindex [dict get $r children] 0]
+    list $code [llength $::iqSent] [xsearch $r -get {@type @id @to}] [condition $r] \
+        [dict get [::tacky::xmpp::stanza_error $r] text] [dict get [lindex [dict get $err children] end] tag]
+} -result {0 1 {error 1 peer@example.org/r} {cancel item-not-found} gone nope}
+
+test entity-client-iq-throw-is-internal-server-error-and-raised {another throw is answered internal-server-error and still raised to feed's caller, as before the rule} {*}$iqcommon -body {
+    .iq handler get urn:test:e {apply {{st} { error "client boom" }}}
+    set code [catch {.iq feed [j iq -type get -id 2 -from peer@example.org { j q -ns urn:test:e }]} msg]
+    list $code $msg [llength $::iqSent] [condition [lindex $::iqSent 0]]
+} -result {1 {client boom} 1 {cancel internal-server-error}}
+
+test entity-client-iq-answered-then-threw-is-not-answered-twice {a client handler that responded and then failed sends one answer, its own} {*}$iqcommon -body {
+    .iq handler get urn:test:e {apply {{st} { .iq respond -for $st; ::tacky::xmpp::fail conflict }}}
+    .iq handler set urn:test:e {apply {{st} { .iq respond -for $st; error late }}}
+    .iq feed [j iq -type get -id 3 -from peer@example.org { j q -ns urn:test:e }]
+    catch {.iq feed [j iq -type set -id 4 -from peer@example.org { j q -ns urn:test:e }]}
+    lmap s $::iqSent { xsearch $s -get @type }
+} -result {result result}
+
+test entity-client-iq-plain-handler-unchanged {a handler that returns normally sends nothing of the rule's} {*}$iqcommon -body {
+    .iq handler get urn:test:e {apply {{st} { return ok }}}
+    .iq feed [j iq -type get -id 5 -from peer@example.org { j q -ns urn:test:e }]
+    llength $::iqSent
+} -result {0}
+
+# -- the client's side: taco_client as an entity ------------------------------------------------
+
+set ccommon [tacky_env -capture-emit 1 -mock conn -taco-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+test entity-client-kind-and-jid {taco_client is the client kind of entity, its -jid the account's} {*}$ccommon -body {
+    list [c kind] [c cget -jid]
+} -result {client user@test.example.com}
+
+test entity-client-after-cancel-and-destroy {the client's after runs its script once, cancel stops one, an error in one is logged not raised, and destroy cancels the rest} {*}$ccommon -body {
+    set ::fired {}
+    c after 10 {lappend ::fired a}
+    set t [c after 10 {lappend ::fired b}]
+    c after 10 {error "client timer boom"}
+    c cancel $t
+    c cancel bogus
+    settle 80
+    c after 60000 {lappend ::fired late}
+    set before [llength [lmap a [after info] { if {[string match *FireTimer* [lindex [after info $a] 0]]} { set a } else continue }]]
+    c destroy
+    set after_ [llength [lmap a [after info] { if {[string match *FireTimer* [lindex [after info $a] 0]]} { set a } else continue }]]
+    taco_client c -host test.example.com -port 5222 -username user -password pass -resource res
+    list $::fired $before $after_
+} -result {a 1 0}
+
+test entity-client-log {log takes debug info warn error and refuses the rest} {*}$ccommon -body {
+    list [catch {c log debug "a debug line"}] [catch {c log warn "a warning"}] [catch {c log loud x}]
+} -result {0 0 1}
+
+test entity-client-bus-message-and-presence {the client's bus has <Message> (a carbon unwrapped) and <Presence> for inbound stanzas, a subscriber's error logged and the chain going on} {*}$ccommon -body {
+    set ::bus {}
+    c bus subscribe t <Message> {apply {{n} { lappend ::bus m:[dict get $n attrs id]:[c IsCarbon] }}}
+    c bus subscribe t <Presence> {apply {{n} { lappend ::bus p:[dict get $n attrs from] }}}
+    c bus subscribe u <Message> {apply {{n} { error "sub boom" }}}
+    c.conn configure -bound-jid user@test.example.com/res
+    c.conn fire_ready 0
+    c.conn feed [j message -from peer@example.org/r -to user@test.example.com/res -id m1 { j body -body hi }]
+    c.conn feed [j message -from user@test.example.com -to user@test.example.com/res -id wrap {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -from user@test.example.com/other -to peer@example.org -id m2 { j body -body yo }
+            }
+        }
+    }]
+    c.conn feed [j presence -from peer@example.org/r -to user@test.example.com/res]
+    set ::bus
+} -result {m:m1: m:m2:sent p:peer@example.org/r}
