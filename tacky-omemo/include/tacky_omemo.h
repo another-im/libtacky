@@ -1,9 +1,9 @@
 /*
- * tacky_ratchet.h - C ABI of the OMEMO ratchet.
+ * tacky_omemo.h - C ABI of the OMEMO ratchet.
  *
  * A device's keys (the store), a session per peer device, and the payload
  * cipher of OMEMO 0.3 (XEP-0384, eu.siacs.conversations.axolotl),
- * implemented in Rust (tacky-ratchet). What the Tcl glue calls, and
+ * implemented in Rust (tacky-omemo). What the Tcl glue calls, and
  * nothing of XMPP: the caller publishes the bundle, carries the bytes in
  * stanzas, keeps the store's and the sessions' bytes, and decides whom to
  * trust.
@@ -11,17 +11,17 @@
  * Conventions, tacky_crypto.h's, for every function below:
  *   - Bytes are passed as a pointer and a length. A NULL pointer with a
  *     length of 0 is the empty string; a NULL pointer with a length above 0
- *     is TACKY_RATCHET_E_NULL. Fixed-size arguments (a key, a signature) are
+ *     is TACKY_OMEMO_E_NULL. Fixed-size arguments (a key, a signature) are
  *     read or written for exactly the size their declaration shows.
  *   - Nothing allocates on the caller's behalf but the handles: results of a
  *     length only the call knows take `out`, its capacity `out_cap` and a
  *     `size_t *out_len`. The length of the result is stored in `*out_len` on
- *     success, and on TACKY_RATCHET_E_LENGTH from a too small `out_cap` too,
+ *     success, and on TACKY_OMEMO_E_LENGTH from a too small `out_cap` too,
  *     with nothing written to `out`. A caller may pass `out_cap` 0 (and `out`
  *     NULL) to learn the size, then allocate and call again: a call refused
  *     for want of room changes nothing, not even the session it would have
  *     advanced or the pre-key it would have consumed.
- *   - Statuses are 0 for success or a negative TACKY_RATCHET_E_* code. A
+ *   - Statuses are 0 for success or a negative TACKY_OMEMO_E_* code. A
  *     failed call writes nothing and changes no handle: a message refused
  *     leaves the session and the store as they were.
  *   - Handles come from a _new, _from_bytes, _initiate or _accept and go to
@@ -32,8 +32,8 @@
  *     (refill, rotate, accept, decrypt of a pre-key message) and a session
  *     after every encrypt and decrypt, from _to_bytes.
  */
-#ifndef TACKY_RATCHET_H
-#define TACKY_RATCHET_H
+#ifndef TACKY_OMEMO_H
+#define TACKY_OMEMO_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -43,59 +43,59 @@ extern "C" {
 #endif
 
 /* The operating system gave no random bytes. */
-#define TACKY_RATCHET_E_RANDOM   (-1)
+#define TACKY_OMEMO_E_RANDOM   (-1)
 /* Bytes that are not the message, record or key they claim to be: a wrong
  * version byte, a protobuf that does not parse, a key of the wrong length
  * or not on the curve. A malformed message is dropped. */
-#define TACKY_RATCHET_E_ENCODING (-2)
+#define TACKY_OMEMO_E_ENCODING (-2)
 /* A check failed: a MAC, a GCM tag, a signature, or a key agreement that
  * came out all zero. Forged, corrupted, or from a session the peer no
  * longer has. */
-#define TACKY_RATCHET_E_CRYPTO   (-3)
+#define TACKY_OMEMO_E_CRYPTO   (-3)
 /* The ratchet cannot take this step: a pre-key message naming a pre-key the
  * store no longer has, a message unwrapped before, a counter too far ahead.
  * Also an internal failure (a Rust panic, caught before it reaches the
  * caller). The session may need starting over. */
-#define TACKY_RATCHET_E_STATE    (-4)
+#define TACKY_OMEMO_E_STATE    (-4)
 /* A NULL pointer where a handle, a key or a place for a result was
  * expected. */
-#define TACKY_RATCHET_E_NULL     (-5)
+#define TACKY_OMEMO_E_NULL     (-5)
 /* An `out_cap` too small for the result. */
-#define TACKY_RATCHET_E_LENGTH   (-6)
+#define TACKY_OMEMO_E_LENGTH   (-6)
 
 /* A device's keys: the identity, the signed pre-key (and the one before it,
  * kept through one rotation), and the one-time pre-keys. */
-typedef struct tacky_ratchet_store tacky_ratchet_store_t;
+typedef struct tacky_omemo_store tacky_omemo_store_t;
 
 /* The ratchet with one peer device. OMEMO 0.3 alone for now: OMEMO 2 will
  * come as a profile argument to _initiate, _accept and _from_bytes, the
  * handle staying this one type. */
-typedef struct tacky_ratchet_session tacky_ratchet_session_t;
+typedef struct tacky_omemo_session tacky_omemo_session_t;
 
 /* A one-time pre-key as the bundle publishes it. Ids are never 0. */
-typedef struct tacky_ratchet_prekey {
+typedef struct tacky_omemo_prekey {
     uint32_t id;
     uint8_t key[32];
-} tacky_ratchet_prekey_t;
+} tacky_omemo_prekey_t;
 
 /* A new device: a fresh identity, signed pre-key and 100 pre-keys, into
  * `*out`. */
-int tacky_ratchet_store_new(tacky_ratchet_store_t **out);
+int tacky_omemo_store_new(tacky_omemo_store_t **out);
 
-/* A store from what tacky_ratchet_store_to_bytes gave, into `*out`;
- * TACKY_RATCHET_E_ENCODING for anything else. */
-int tacky_ratchet_store_from_bytes(const uint8_t *data, size_t len,
-                                   tacky_ratchet_store_t **out);
+/* A store from what tacky_omemo_store_to_bytes gave, into `*out`;
+ * TACKY_OMEMO_E_ENCODING for anything else. */
+int tacky_omemo_store_from_bytes(const uint8_t *data, size_t len,
+                                   tacky_omemo_store_t **out);
 
 /* The store as bytes to keep, by the out_cap convention. The secrets are in
  * them: they are stored as the keys they are. */
-int tacky_ratchet_store_to_bytes(const tacky_ratchet_store_t *store,
+int tacky_omemo_store_to_bytes(const tacky_omemo_store_t *store,
                                  uint8_t *out, size_t out_cap, size_t *out_len);
 
-void tacky_ratchet_store_free(tacky_ratchet_store_t *store);
+void tacky_omemo_store_free(tacky_omemo_store_t *store);
 
 /* The identity public key: raw, without the 0x05 the bundle's XML carries. */
-int tacky_ratchet_store_identity(const tacky_ratchet_store_t *store,
+int tacky_omemo_store_identity(const tacky_omemo_store_t *store,
                                  uint8_t out[32]);
 
 /* The bundle to publish, but for the identity: the signed pre-key's id,
@@ -103,40 +103,40 @@ int tacky_ratchet_store_identity(const tacky_ratchet_store_t *store,
  * convention (counted in entries, at most 100). Keys are raw, as above; the
  * signature is over the key with its 0x05, as every OMEMO 0.3 client signs.
  * The signed pre-key is written only when the list is. */
-int tacky_ratchet_store_bundle(const tacky_ratchet_store_t *store,
+int tacky_omemo_store_bundle(const tacky_omemo_store_t *store,
                                uint32_t *signed_prekey_id,
                                uint8_t signed_prekey[32],
                                uint8_t signature[64],
-                               tacky_ratchet_prekey_t *prekeys,
+                               tacky_omemo_prekey_t *prekeys,
                                size_t prekeys_cap, size_t *prekeys_len);
 
 /* Generate pre-keys until there are 100 again, after pre-key messages
  * consumed some; how many were made goes to `*made` (republish the bundle
- * when it is not 0). Ids are never reused. On TACKY_RATCHET_E_RANDOM the
+ * when it is not 0). Ids are never reused. On TACKY_OMEMO_E_RANDOM the
  * store keeps the ones made so far. */
-int tacky_ratchet_store_refill_prekeys(tacky_ratchet_store_t *store, size_t *made);
+int tacky_omemo_store_refill_prekeys(tacky_omemo_store_t *store, size_t *made);
 
 /* A new signed pre-key; the current one is kept as the previous, for
  * pre-key messages made against the bundle before, and the one before that
  * is forgotten. */
-int tacky_ratchet_store_rotate_signed_prekey(tacky_ratchet_store_t *store);
+int tacky_omemo_store_rotate_signed_prekey(tacky_omemo_store_t *store);
 
 /* The fingerprint of a raw identity key, as clients show it: 64 lowercase
  * hex digits, not NUL-terminated. */
-int tacky_ratchet_fingerprint(const uint8_t identity[32], char out[64]);
+int tacky_omemo_fingerprint(const uint8_t identity[32], char out[64]);
 
 /* Sign `message` with the store's identity key, as the signed pre-key is
  * signed (XEdDSA, libsignal's form): for what the host signs as this device
  * beyond the ratchet, XEP-0384's Sig(IK, data). */
-int tacky_ratchet_store_sign(const tacky_ratchet_store_t *store,
+int tacky_omemo_store_sign(const tacky_omemo_store_t *store,
                              const uint8_t *message, size_t len,
                              uint8_t signature[64]);
 
-/* Check a signature tacky_ratchet_store_sign (or any OMEMO 0.3 client) made
+/* Check a signature tacky_omemo_store_sign (or any OMEMO 0.3 client) made
  * over `message` under a raw identity key: 0 when it verifies,
- * TACKY_RATCHET_E_CRYPTO when it does not, TACKY_RATCHET_E_ENCODING when
+ * TACKY_OMEMO_E_CRYPTO when it does not, TACKY_OMEMO_E_ENCODING when
  * the key is not a point. */
-int tacky_ratchet_verify(const uint8_t identity[32],
+int tacky_omemo_verify(const uint8_t identity[32],
                          const uint8_t *message, size_t len,
                          const uint8_t signature[64]);
 
@@ -144,32 +144,32 @@ int tacky_ratchet_verify(const uint8_t identity[32],
  * `*out`: its identity key, its signed pre-key's id, key and signature, and
  * one of its one-time pre-keys picked at random, or `prekey` NULL when the
  * bundle has none (`prekey_id` is then ignored). Keys raw. The signature is
- * verified under the identity: TACKY_RATCHET_E_CRYPTO when it does not.
+ * verified under the identity: TACKY_OMEMO_E_CRYPTO when it does not.
  * Messages from the session are pre-key messages until the peer answers. */
-int tacky_ratchet_session_initiate(const tacky_ratchet_store_t *store,
+int tacky_omemo_session_initiate(const tacky_omemo_store_t *store,
                                    const uint8_t identity[32],
                                    uint32_t signed_prekey_id,
                                    const uint8_t signed_prekey[32],
                                    const uint8_t signature[64],
                                    uint32_t prekey_id, const uint8_t prekey[32],
-                                   tacky_ratchet_session_t **out);
+                                   tacky_omemo_session_t **out);
 
 /* Start a session as the responder from a pre-key message (prekey='true')
  * from a device we have no session with, into `*out`; the key material it
  * carries goes to `key` by the out_cap convention, and the id of the
  * one-time pre-key it consumed from the store to `*used_prekey` (0 when it
  * used none). Persist the store, refill it and republish the bundle. */
-int tacky_ratchet_session_accept(tacky_ratchet_store_t *store,
+int tacky_omemo_session_accept(tacky_omemo_store_t *store,
                                  const uint8_t *message, size_t len,
-                                 tacky_ratchet_session_t **out,
+                                 tacky_omemo_session_t **out,
                                  uint8_t *key, size_t key_cap, size_t *key_len,
                                  uint32_t *used_prekey);
 
 /* Wrap `key` (a payload's key material, or nothing for a heartbeat) for the
  * peer: the bytes of the <key> element by the out_cap convention, and in
  * `*prekey` 1 when they are a pre-key message (prekey='true'), else 0. */
-int tacky_ratchet_session_encrypt_key(tacky_ratchet_session_t *session,
-                                      const tacky_ratchet_store_t *store,
+int tacky_omemo_session_encrypt_key(tacky_omemo_session_t *session,
+                                      const tacky_omemo_store_t *store,
                                       const uint8_t *key, size_t key_len,
                                       uint8_t *out, size_t out_cap, size_t *out_len,
                                       int *prekey);
@@ -180,8 +180,8 @@ int tacky_ratchet_session_encrypt_key(tacky_ratchet_session_t *session,
  * <payload>). A pre-key message the session was accepted from is taken as
  * a repeat; one with another base key is the peer starting over, and the
  * session is accepted from it anew. `*used_prekey` is as for _accept. */
-int tacky_ratchet_session_decrypt_key(tacky_ratchet_session_t *session,
-                                      tacky_ratchet_store_t *store,
+int tacky_omemo_session_decrypt_key(tacky_omemo_session_t *session,
+                                      tacky_omemo_store_t *store,
                                       const uint8_t *message, size_t len,
                                       int prekey,
                                       uint8_t *key, size_t key_cap, size_t *key_len,
@@ -190,38 +190,38 @@ int tacky_ratchet_session_decrypt_key(tacky_ratchet_session_t *session,
 /* 1 when 53 messages have been unwrapped since the session last wrapped one:
  * send the peer a heartbeat, an empty encrypt_key in a message without
  * <payload>. 0 otherwise, and for NULL. */
-int tacky_ratchet_session_wants_heartbeat(const tacky_ratchet_session_t *session);
+int tacky_omemo_session_wants_heartbeat(const tacky_omemo_session_t *session);
 
 /* The peer's identity key, raw, for trust and the fingerprint. */
-int tacky_ratchet_session_remote_identity(const tacky_ratchet_session_t *session,
+int tacky_omemo_session_remote_identity(const tacky_omemo_session_t *session,
                                           uint8_t out[32]);
 
 /* The session as bytes to keep, by the out_cap convention; secrets in them,
  * as in the store's. */
-int tacky_ratchet_session_to_bytes(const tacky_ratchet_session_t *session,
+int tacky_omemo_session_to_bytes(const tacky_omemo_session_t *session,
                                    uint8_t *out, size_t out_cap, size_t *out_len);
 
-/* A session from what tacky_ratchet_session_to_bytes gave, into `*out`;
- * TACKY_RATCHET_E_ENCODING for anything else. */
-int tacky_ratchet_session_from_bytes(const uint8_t *data, size_t len,
-                                     tacky_ratchet_session_t **out);
+/* A session from what tacky_omemo_session_to_bytes gave, into `*out`;
+ * TACKY_OMEMO_E_ENCODING for anything else. */
+int tacky_omemo_session_from_bytes(const uint8_t *data, size_t len,
+                                     tacky_omemo_session_t **out);
 
-void tacky_ratchet_session_free(tacky_ratchet_session_t *session);
+void tacky_omemo_session_free(tacky_omemo_session_t *session);
 
 /* Seal a message body for <payload>: AES-128-GCM under a fresh key and IV.
  * The ciphertext, as long as the plaintext, by the out_cap convention; the
  * IV for <iv>; and the 32 bytes of key material (key and tag) to wrap for
- * every device with tacky_ratchet_session_encrypt_key. */
-int tacky_ratchet_payload_seal(const uint8_t *plaintext, size_t len,
+ * every device with tacky_omemo_session_encrypt_key. */
+int tacky_omemo_payload_seal(const uint8_t *plaintext, size_t len,
                                uint8_t iv[12], uint8_t key_material[32],
                                uint8_t *out, size_t out_cap, size_t *out_len);
 
 /* Open a <payload> with the key material a session unwrapped: 32 bytes (key
  * and tag), or 16 (the key alone, the tag then the ciphertext's last 16
  * bytes, from clients before 2018), and an IV of 12 bytes or 16. The
- * plaintext by the out_cap convention; TACKY_RATCHET_E_ENCODING for other
- * lengths, TACKY_RATCHET_E_CRYPTO when the tag does not verify. */
-int tacky_ratchet_payload_open(const uint8_t *key_material, size_t key_len,
+ * plaintext by the out_cap convention; TACKY_OMEMO_E_ENCODING for other
+ * lengths, TACKY_OMEMO_E_CRYPTO when the tag does not verify. */
+int tacky_omemo_payload_open(const uint8_t *key_material, size_t key_len,
                                const uint8_t *iv, size_t iv_len,
                                const uint8_t *ciphertext, size_t len,
                                uint8_t *out, size_t out_cap, size_t *out_len);
@@ -230,4 +230,4 @@ int tacky_ratchet_payload_open(const uint8_t *key_material, size_t key_len,
 }
 #endif
 
-#endif /* TACKY_RATCHET_H */
+#endif /* TACKY_OMEMO_H */

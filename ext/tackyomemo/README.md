@@ -1,7 +1,7 @@
 # tackyomemo
 
-The Tcl 9 extension over `tacky-ratchet`: one command per function of
-its C ABI (`include/tacky_ratchet.h`), converting arguments and results and
+The Tcl 9 extension over `tacky-omemo`: one command per function of
+its C ABI (`include/tacky_omemo.h`), converting arguments and results and
 nothing more. The ratchet does the cryptography of OMEMO 0.3
 (`eu.siacs.conversations.axolotl`); everything else, device lists, bundles in
 XML, trust, which session belongs to which device, the stanzas and what is
@@ -85,7 +85,7 @@ as they were.
 ## Errors
 
 A refusal from the ratchet is a Tcl error with `-errorcode {ATCL tackyomemo
-CODE NAME}`, CODE the ABI's status and NAME its `TACKY_RATCHET_E_*` without
+CODE NAME}`, CODE the ABI's status and NAME its `TACKY_OMEMO_E_*` without
 the prefix; scripts match on NAME (`lindex $::errorCode 3`):
 
 | NAME | CODE | when |
@@ -105,7 +105,7 @@ not an integer, a boolean or bytes) are Tcl's own errors.
 ## Building and testing
 
 `make tackyomemo` builds `_build/ext/tackyomemo/tackyomemo.so` from
-`tackyomemo.c` and the crate's `libtacky_ratchet.a`; `make test-tackyomemo`
+`tackyomemo.c` and the crate's `libtacky_omemo.a`; `make test-tackyomemo`
 runs `tests/test_tackyomemo.tcl` and the fault half
 `tests/test_tackyomemo_faults.tcl` under `../common/tests/fault_shim.c`. In
 the build image (`docker/run.sh`), like everything else.

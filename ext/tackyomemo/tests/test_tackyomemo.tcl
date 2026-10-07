@@ -1,7 +1,7 @@
 # Test of the tackyomemo extension under tclsh 9: the ratchet of
-# tacky-ratchet through the Tcl commands alone. Plain asserts like
+# tacky-omemo through the Tcl commands alone. Plain asserts like
 # the sibling suites. What the ratchet does with the bytes is the crate's
-# own suites' business (tacky-ratchet/tests); this one holds the
+# own suites' business (tacky-omemo/tests); this one holds the
 # glue: every command, what each converts, every refusal the ratchet makes
 # from real input, and a whole conversation between two devices.
 #

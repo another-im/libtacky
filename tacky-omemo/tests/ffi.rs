@@ -1,0 +1,357 @@
+//! The C ABI called as C calls it: raw pointers, NULL where C would pass
+//! NULL, and status codes. A whole exchange between two devices through the
+//! ABI alone, and every code the header documents; what the ratchet does
+//! with the bytes is the modules' business and is tested there.
+
+use std::collections::BTreeSet;
+use std::ffi::c_int;
+use std::process::Command;
+use std::ptr::{null, null_mut};
+
+use tacky_omemo::Legacy;
+use tacky_omemo::ffi::*;
+use tacky_omemo::session::Session;
+use tacky_omemo::store::Store;
+
+type Omemo = Session<Legacy>;
+
+/// A result fetched as C fetches one: asked for with no room, to learn its
+/// length, then with room. That the first call changed nothing is what lets
+/// the second succeed: an advanced session would refuse a message twice.
+fn fetch(mut call: impl FnMut(*mut u8, usize, *mut usize) -> c_int) -> Result<Vec<u8>, c_int> {
+    let mut len = usize::MAX;
+    match call(null_mut(), 0, &mut len) {
+        0 => return Ok(Vec::new()),
+        TACKY_OMEMO_E_LENGTH => {}
+        error => return Err(error),
+    }
+    let mut out = vec![0; len];
+    match call(out.as_mut_ptr(), len, &mut len) {
+        0 => Ok(out),
+        error => Err(error),
+    }
+}
+
+fn new_store() -> *mut Store {
+    let mut store = null_mut();
+    assert_eq!(unsafe { tacky_omemo_store_new(&mut store) }, 0);
+    store
+}
+
+fn identity(store: *const Store) -> [u8; 32] {
+    let mut key = [0; 32];
+    assert_eq!(unsafe { tacky_omemo_store_identity(store, &mut key) }, 0);
+    key
+}
+
+/// The bundle's signed pre-key id, key and signature, and its pre-keys.
+fn bundle(store: *const Store) -> (u32, [u8; 32], [u8; 64], Vec<Prekey>) {
+    let (mut id, mut key, mut signature) = (0, [0; 32], [0; 64]);
+    let mut prekeys = vec![Prekey { id: 0, key: [0; 32] }; 100];
+    let mut len = 0;
+    let rc = unsafe { tacky_omemo_store_bundle(store, &mut id, &mut key, &mut signature, prekeys.as_mut_ptr(), 100, &mut len) };
+    assert_eq!(rc, 0);
+    prekeys.truncate(len);
+    (id, key, signature, prekeys)
+}
+
+fn initiate(store: *const Store, peer: *const Store) -> *mut Omemo {
+    let (id, key, signature, prekeys) = bundle(peer);
+    let mut session = null_mut();
+    let rc = unsafe { tacky_omemo_session_initiate(store, &identity(peer), id, &key, &signature, prekeys[0].id, &prekeys[0].key, &mut session) };
+    assert_eq!(rc, 0);
+    session
+}
+
+fn encrypt(session: *mut Omemo, store: *const Store, key: &[u8]) -> (Vec<u8>, c_int) {
+    let mut prekey = -1;
+    let bytes = fetch(|out, cap, len| unsafe { tacky_omemo_session_encrypt_key(session, store, key.as_ptr(), key.len(), out, cap, len, &mut prekey) });
+    (bytes.unwrap(), prekey)
+}
+
+fn decrypt(session: *mut Omemo, store: *mut Store, message: &[u8], prekey: c_int) -> Result<Vec<u8>, c_int> {
+    let mut used = u32::MAX;
+    let key = fetch(|out, cap, len| unsafe { tacky_omemo_session_decrypt_key(session, store, message.as_ptr(), message.len(), prekey, out, cap, len, &mut used) })?;
+    assert_eq!(used, 0, "only an accept consumes a pre-key here");
+    Ok(key)
+}
+
+fn store_bytes(store: *const Store) -> Vec<u8> {
+    fetch(|out, cap, len| unsafe { tacky_omemo_store_to_bytes(store, out, cap, len) }).unwrap()
+}
+
+fn session_bytes(session: *const Omemo) -> Vec<u8> {
+    fetch(|out, cap, len| unsafe { tacky_omemo_session_to_bytes(session, out, cap, len) }).unwrap()
+}
+
+/// Alice and Bob, through the ABI alone: a bundle, a pre-key message and its
+/// payload, the pre-key consumed and refilled, replies, both persisted and
+/// restored.
+#[test]
+fn alice_and_bob_talk_through_the_abi() {
+    let (alice, bob) = (new_store(), new_store());
+    let a = initiate(alice, bob);
+    let prekey_id = bundle(bob).3[0].id;
+
+    let text = b"Goldberg-Variationen, BWV 988";
+    let (mut iv, mut material) = ([0; 12], [0; 32]);
+    let payload = fetch(|out, cap, len| unsafe { tacky_omemo_payload_seal(text.as_ptr(), text.len(), &mut iv, &mut material, out, cap, len) }).unwrap();
+    let (message, prekey) = encrypt(a, alice, &material);
+    assert_eq!(prekey, 1);
+
+    let mut b = null_mut();
+    let mut used = 0;
+    let key = fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, message.as_ptr(), message.len(), &mut b, out, cap, len, &mut used) });
+    assert_eq!((key.as_deref(), used), (Ok(&material[..]), prekey_id));
+    let plain = fetch(|out, cap, len| unsafe { tacky_omemo_payload_open(material.as_ptr(), 32, iv.as_ptr(), 12, payload.as_ptr(), payload.len(), out, cap, len) });
+    assert_eq!(plain.unwrap(), text);
+
+    let mut made = 0;
+    assert_eq!(unsafe { tacky_omemo_store_refill_prekeys(bob, &mut made) }, 0);
+    assert_eq!(made, 1);
+    assert!(bundle(bob).3.iter().all(|prekey| prekey.id != prekey_id));
+
+    let mut remote = [0; 32];
+    assert_eq!(unsafe { tacky_omemo_session_remote_identity(b, &mut remote) }, 0);
+    assert_eq!(remote, identity(alice));
+
+    let (reply, prekey) = encrypt(b, bob, b"reply");
+    assert_eq!(prekey, 0);
+    assert_eq!(decrypt(a, alice, &reply, 0).unwrap(), b"reply");
+    let (next, prekey) = encrypt(a, alice, b"no longer a pre-key message");
+    assert_eq!(prekey, 0);
+
+    // Everything put away and taken out again.
+    let mut restored = [null_mut(); 2];
+    let mut stores = [null_mut(); 2];
+    unsafe {
+        for (i, (session, store)) in [(a, alice), (b, bob)].into_iter().enumerate() {
+            let (session_bytes, store_bytes) = (session_bytes(session), store_bytes(store));
+            assert_eq!(tacky_omemo_session_from_bytes(session_bytes.as_ptr(), session_bytes.len(), &mut restored[i]), 0);
+            assert_eq!(tacky_omemo_store_from_bytes(store_bytes.as_ptr(), store_bytes.len(), &mut stores[i]), 0);
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+    }
+    let ([a, b], [alice, bob]) = (restored, stores);
+    assert_eq!(decrypt(b, bob, &next, 0).unwrap(), b"no longer a pre-key message");
+    let (heartbeat, _) = encrypt(b, bob, &[]);
+    assert_eq!(decrypt(a, alice, &heartbeat, 0).unwrap(), b"");
+    unsafe {
+        for (session, store) in [(a, alice), (b, bob)] {
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+    }
+}
+
+#[test]
+fn stores_refuse_null_and_what_they_did_not_write() {
+    let store = new_store();
+    let bytes = store_bytes(store);
+    let mut out = null_mut();
+    let mut len = 0;
+    let (mut id, mut key, mut signature, mut made, mut fingerprint) = (7, [0; 32], [0; 64], 0, [0; 64]);
+    let mut prekeys = vec![Prekey { id: 0, key: [0; 32] }; 99];
+    unsafe {
+        assert_eq!(tacky_omemo_store_new(null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_from_bytes(b"\xff".as_ptr(), 1, &mut out), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_store_from_bytes(null(), 0, &mut out), TACKY_OMEMO_E_ENCODING, "the empty record");
+        assert_eq!(tacky_omemo_store_from_bytes(null(), 1, &mut out), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_from_bytes(bytes.as_ptr(), bytes.len(), null_mut()), TACKY_OMEMO_E_NULL);
+        assert!(out.is_null());
+        assert_eq!(tacky_omemo_store_to_bytes(null(), null_mut(), 0, &mut len), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_to_bytes(store, null_mut(), 0, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_to_bytes(store, null_mut(), bytes.len(), &mut len), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_identity(store, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_identity(null(), &mut key), TACKY_OMEMO_E_NULL);
+
+        // One entry short: the length comes back, nothing else is written.
+        let rc = tacky_omemo_store_bundle(store, &mut id, &mut key, &mut signature, prekeys.as_mut_ptr(), 99, &mut len);
+        assert_eq!((rc, len, id, prekeys[0].id), (TACKY_OMEMO_E_LENGTH, 100, 7, 0));
+        let rc = tacky_omemo_store_bundle(store, null_mut(), &mut key, &mut signature, prekeys.as_mut_ptr(), 99, &mut len);
+        assert_eq!(rc, TACKY_OMEMO_E_NULL);
+
+        assert_eq!(tacky_omemo_store_refill_prekeys(store, &mut made), 0);
+        assert_eq!(made, 0);
+        assert_eq!(tacky_omemo_store_refill_prekeys(store, null_mut()), TACKY_OMEMO_E_NULL);
+        let (before, ..) = bundle(store);
+        assert_eq!(tacky_omemo_store_rotate_signed_prekey(store), 0);
+        assert_ne!(bundle(store).0, before);
+        assert_eq!(tacky_omemo_store_rotate_signed_prekey(null_mut()), TACKY_OMEMO_E_NULL);
+
+        let identity = identity(store);
+        assert_eq!(tacky_omemo_fingerprint(&identity, &mut fingerprint), 0);
+        let hex: String = identity.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(fingerprint, hex.as_bytes());
+        assert_eq!(tacky_omemo_fingerprint(null(), &mut fingerprint), TACKY_OMEMO_E_NULL);
+
+        // Signatures by the identity, beyond the ratchet's own.
+        let message = b"Sig(IK, data)";
+        assert_eq!(tacky_omemo_store_sign(store, message.as_ptr(), message.len(), &mut signature), 0);
+        assert_eq!(tacky_omemo_verify(&identity, message.as_ptr(), message.len(), &signature), 0);
+        assert_eq!(tacky_omemo_verify(&identity, message.as_ptr(), message.len() - 1, &signature), TACKY_OMEMO_E_CRYPTO);
+        assert_eq!(tacky_omemo_verify(&[0xff; 32], message.as_ptr(), message.len(), &signature), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_store_sign(store, null(), 1, &mut signature), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_verify(&identity, message.as_ptr(), message.len(), null()), TACKY_OMEMO_E_NULL);
+
+        tacky_omemo_store_free(store);
+        tacky_omemo_store_free(null_mut());
+    }
+}
+
+#[test]
+fn initiate_checks_the_bundle() {
+    let (alice, bob) = (new_store(), new_store());
+    let (id, key, mut signature, _) = bundle(bob);
+    let peer = identity(bob);
+    let mut session = null_mut();
+    unsafe {
+        // A bundle without pre-keys is still a bundle.
+        assert_eq!(tacky_omemo_session_initiate(alice, &peer, id, &key, &signature, 0, null(), &mut session), 0);
+        tacky_omemo_session_free(session);
+        session = null_mut();
+        assert_eq!(tacky_omemo_session_initiate(alice, null(), id, &key, &signature, 0, null(), &mut session), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_initiate(alice, &peer, id, &key, &signature, 0, null(), null_mut()), TACKY_OMEMO_E_NULL);
+        signature[0] ^= 1;
+        assert_eq!(tacky_omemo_session_initiate(alice, &peer, id, &key, &signature, 0, null(), &mut session), TACKY_OMEMO_E_CRYPTO);
+        assert!(session.is_null());
+        tacky_omemo_store_free(alice);
+        tacky_omemo_store_free(bob);
+    }
+}
+
+#[test]
+fn accept_and_decrypt_refuse_and_change_nothing() {
+    let (alice, bob) = (new_store(), new_store());
+    let a = initiate(alice, bob);
+    let (first, _) = encrypt(a, alice, b"first");
+    let mut b = null_mut();
+    let (mut key, mut len, mut used) = ([0; 32], 0, 0);
+    unsafe {
+        let mut accept = |message: &[u8], out: *mut *mut Omemo, used: *mut u32| {
+            tacky_omemo_session_accept(bob, message.as_ptr(), message.len(), out, key.as_mut_ptr(), 32, &mut len, used)
+        };
+        assert_eq!(accept(b"\x33", &mut b, &mut used), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(accept(&first, null_mut(), &mut used), TACKY_OMEMO_E_NULL);
+        assert_eq!(accept(&first, &mut b, null_mut()), TACKY_OMEMO_E_NULL);
+        let mut tampered = first.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        let store = store_bytes(bob);
+        assert_eq!(accept(&tampered, &mut b, &mut used), TACKY_OMEMO_E_CRYPTO);
+        assert_eq!(store_bytes(bob), store, "the pre-key is still there");
+        assert!(b.is_null());
+        assert_eq!(accept(&first, &mut b, &mut used), 0);
+        let mut again = null_mut();
+        assert_eq!(accept(&first, &mut again, &mut used), TACKY_OMEMO_E_STATE, "the pre-key is gone");
+    }
+
+    // Bob has not answered: Alice's messages are still pre-key messages.
+    let (second, _) = encrypt(a, alice, b"second");
+    let session = session_bytes(b);
+    let mut tampered = second.clone();
+    *tampered.last_mut().unwrap() ^= 1;
+    assert_eq!(decrypt(b, bob, &tampered, 1), Err(TACKY_OMEMO_E_CRYPTO));
+    assert_eq!(decrypt(b, bob, &second, 0), Err(TACKY_OMEMO_E_ENCODING), "read as a plain message");
+    assert_eq!(session_bytes(b), session);
+    assert_eq!(decrypt(b, bob, &second, 1).unwrap(), b"second");
+    assert_eq!(decrypt(b, bob, &second, 1), Err(TACKY_OMEMO_E_STATE), "unwrapped before");
+    unsafe {
+        assert_eq!(tacky_omemo_session_decrypt_key(b, bob, second.as_ptr(), second.len(), 0, key.as_mut_ptr(), 32, &mut len, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_decrypt_key(b, null_mut(), second.as_ptr(), second.len(), 0, key.as_mut_ptr(), 32, &mut len, &mut used), TACKY_OMEMO_E_NULL);
+        for (session, store) in [(a, alice), (b, bob)] {
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+    }
+}
+
+#[test]
+fn sessions_refuse_null_and_what_they_did_not_write() {
+    let (alice, bob) = (new_store(), new_store());
+    let a = initiate(alice, bob);
+    let bytes = session_bytes(a);
+    let (mut out, mut len, mut prekey, mut key) = (null_mut(), 0, 0, [0; 32]);
+    unsafe {
+        assert_eq!(tacky_omemo_session_encrypt_key(a, alice, b"k".as_ptr(), 1, null_mut(), 0, &mut len, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_encrypt_key(null_mut(), alice, b"k".as_ptr(), 1, null_mut(), 0, &mut len, &mut prekey), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_remote_identity(a, null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_remote_identity(null(), &mut key), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_to_bytes(null(), null_mut(), 0, &mut len), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_from_bytes(b"\xff".as_ptr(), 1, &mut out), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_session_from_bytes(bytes.as_ptr(), bytes.len(), null_mut()), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_session_from_bytes(null(), 1, &mut out), TACKY_OMEMO_E_NULL);
+        assert!(out.is_null());
+        assert_eq!(tacky_omemo_session_wants_heartbeat(null()), 0);
+        tacky_omemo_session_free(null_mut());
+    }
+
+    // A heartbeat falls due after 53 unanswered messages.
+    let (first, _) = encrypt(a, alice, b"first");
+    let mut b = null_mut();
+    let mut used = 0;
+    fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, first.as_ptr(), first.len(), &mut b, out, cap, len, &mut used) }).unwrap();
+    let (reply, _) = encrypt(b, bob, b"reply");
+    decrypt(a, alice, &reply, 0).unwrap();
+    for _ in 0..53 {
+        assert_eq!(unsafe { tacky_omemo_session_wants_heartbeat(b) }, 0);
+        let (message, _) = encrypt(a, alice, b"ping");
+        decrypt(b, bob, &message, 0).unwrap();
+    }
+    assert_eq!(unsafe { tacky_omemo_session_wants_heartbeat(b) }, 1);
+    unsafe {
+        for (session, store) in [(a, alice), (b, bob)] {
+            tacky_omemo_session_free(session);
+            tacky_omemo_store_free(store);
+        }
+    }
+}
+
+#[test]
+fn payloads_refuse_null_and_wrong_lengths() {
+    let text = b"Kunst der Fuge";
+    let (mut iv, mut material, mut out, mut len) = ([0; 12], [0; 32], [0u8; 32], 0);
+    unsafe {
+        let seal = |iv: *mut [u8; 12], material: *mut [u8; 32], out: *mut u8, cap, len: &mut usize| {
+            tacky_omemo_payload_seal(text.as_ptr(), text.len(), iv, material, out, cap, len)
+        };
+        assert_eq!(seal(null_mut(), &mut material, out.as_mut_ptr(), 32, &mut len), TACKY_OMEMO_E_NULL);
+        assert_eq!(seal(&mut iv, null_mut(), out.as_mut_ptr(), 32, &mut len), TACKY_OMEMO_E_NULL);
+        assert_eq!(seal(&mut iv, &mut material, out.as_mut_ptr(), 13, &mut len), TACKY_OMEMO_E_LENGTH);
+        assert_eq!((len, iv, material), (14, [0; 12], [0; 32]), "only the length is written");
+        assert_eq!(seal(&mut iv, &mut material, out.as_mut_ptr(), 32, &mut len), 0);
+
+        let open = |material: &[u8], iv: &[u8], ciphertext: *const u8| {
+            let mut plain = [0; 14];
+            let mut len = 0;
+            tacky_omemo_payload_open(material.as_ptr(), material.len(), iv.as_ptr(), iv.len(), ciphertext, 14, plain.as_mut_ptr(), 14, &mut len)
+        };
+        assert_eq!(open(&material, &iv, out.as_ptr()), 0);
+        assert_eq!(open(&material[..31], &iv, out.as_ptr()), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(open(&material, &iv[..11], out.as_ptr()), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(open(&material, &iv, null()), TACKY_OMEMO_E_NULL);
+        material[31] ^= 1;
+        assert_eq!(open(&material, &iv, out.as_ptr()), TACKY_OMEMO_E_CRYPTO);
+    }
+}
+
+#[test]
+fn header_and_source_name_the_same_functions() {
+    let ident = |c: char| !(c.is_ascii_alphanumeric() || c == '_');
+    let source = include_str!("../src/ffi.rs");
+    let defined: BTreeSet<&str> = source.split("#[unsafe(no_mangle)]").skip(1).filter_map(|s| s.split_once(" fn ")?.1.split('(').next()).collect();
+    let header = include_str!("../include/tacky_omemo.h");
+    let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
+    let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
+    assert_eq!(defined.len(), 22);
+    assert_eq!(defined, declared);
+}
+
+#[test]
+fn header_compiles_as_c() {
+    let header = concat!(env!("CARGO_MANIFEST_DIR"), "/include/tacky_omemo.h");
+    match Command::new("cc").args(["-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-x", "c", header]).status() {
+        Ok(status) => assert!(status.success(), "the header does not compile"),
+        Err(_) => eprintln!("no cc on PATH: the header's syntax is left unchecked"),
+    }
+}

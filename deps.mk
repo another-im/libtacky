@@ -4,7 +4,7 @@
 # (LibreSSL, from a pinned tarball), tacky-crypto (the Rust crate that is
 # replacing it), the sqlite3 Tcl package (SQLCipher, from a pinned tarball,
 # over tacky-crypto), the Rust FFI archive (the keyring and session crates),
-# the OMEMO ratchet's archive (tacky-ratchet), the one native media backend
+# the OMEMO ratchet's archive (tacky-omemo), the one native media backend
 # MEDIA_BACKEND names (tacky-media's libtackymedia_webrtc or
 # libtackymedia, under the one binding ext/tackymedia), and the shared Tcl 9
 # extensions in _build/ext/ that the test suites load into the machine's own
@@ -30,7 +30,7 @@
 # 2026-10-07: LibreSSL leaves the tree). tacky-crypto (
 # Rust over the RustCrypto crates, a C ABI) is what the tackycrypto package
 # (ext/tackycrypto), the sqlite3 package's SQLCipher
-# (ext/sqlite3/sqlcipher_tacky.c) and the OMEMO ratchet (tacky-ratchet)
+# (ext/sqlite3/sqlcipher_tacky.c) and the OMEMO ratchet (tacky-omemo)
 # run on since then. LibreSSL, built here for every build alike since no
 # distribution we build on packages it, is left to tacky-media's
 # libdatachannel, built against it for DTLS-SRTP (TACKY_MEDIA_MAKE hands it
@@ -322,7 +322,7 @@ rust:
 ## tacky-crypto: the crypto crate's static library, release -> $(TACKY_CRYPTO_A)
 ##   What the tackycrypto package and SQLCipher's provider link. The OMEMO
 ##   ratchet takes the same crate by path and builds it into its own archive
-##   (RATCHET_A below), so it does not depend on this one.
+##   (TACKY_OMEMO_A below), so it does not depend on this one.
 tacky-crypto: $(TACKY_CRYPTO_A)
 
 $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
@@ -646,38 +646,38 @@ $(TACKYCRYPTO_OBJ): $(EXT_SRC)/tackycrypto/tackycrypto.c $(TACKY_CRYPTO_DIR)/inc
 $(EXT_DIR)/tackycrypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
 	$(call tackycrypto-link,$@,)
 
-## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-ratchet -> _build/ext/tackyomemo/
+## tackyomemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/tackyomemo/
 ##   One command per function of the ratchet's C ABI (ext/tackyomemo/README.md);
 ##   OMEMO above the ratchet is lib/taco/modules/omemo.tcl. The crate is linked
 ##   in statically: no handle crosses to another extension, so the reason the
 ##   others share libtacky_core.so does not apply.
 tackyomemo: $(EXT_DIR)/tackyomemo/tackyomemo.so
 
-# tacky-ratchet is a workspace root of its own (tacky-ratchet/
+# tacky-omemo is a workspace root of its own (tacky-omemo/
 # Cargo.toml), with tacky-crypto beside it by path, which cargo builds along
 # into the same archive; hence its own manifest, lock and target tree. Always
 # release: a debug ratchet is slow enough to matter to the suites, and there
 # is no debug build of it anyone steps through from here.
-RATCHET_DIR        := $(TACKY_DIR)/tacky-ratchet
-RATCHET_TARGET_DIR ?= $(CARGO_TARGET_DIR)-ratchet
-override RATCHET_TARGET_DIR := $(abspath $(RATCHET_TARGET_DIR))
-RATCHET_A          := $(RATCHET_TARGET_DIR)/release/libtacky_ratchet.a
-RATCHET_SRCS       := $(wildcard $(RATCHET_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
-                      $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+TACKY_OMEMO_DIR        := $(TACKY_DIR)/tacky-omemo
+TACKY_OMEMO_TARGET_DIR ?= $(CARGO_TARGET_DIR)-ratchet
+override TACKY_OMEMO_TARGET_DIR := $(abspath $(TACKY_OMEMO_TARGET_DIR))
+TACKY_OMEMO_A          := $(TACKY_OMEMO_TARGET_DIR)/release/libtacky_omemo.a
+TACKY_OMEMO_SRCS       := $(wildcard $(TACKY_OMEMO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+                      $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
-$(RATCHET_A): $(RATCHET_SRCS)
-	CARGO_TARGET_DIR=$(RATCHET_TARGET_DIR) $(CARGO) build --manifest-path $(RATCHET_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+$(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS)
+	CARGO_TARGET_DIR=$(TACKY_OMEMO_TARGET_DIR) $(CARGO) build --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
 	touch $@
 
 # The version script exports the init and the ABI and hides the crate's
 # Rust runtime. The ABI stays exported, and called through the PLT, so the
 # fault shim preloaded under test-tackyomemo answers it; the soname is how
 # the shim finds the real functions in an object Tcl loaded RTLD_LOCAL.
-$(EXT_DIR)/tackyomemo/tackyomemo.so: $(EXT_SRC)/tackyomemo/tackyomemo.c $(RATCHET_DIR)/include/tacky_ratchet.h $(EXT_COMMON)/another_tcl.h $(RATCHET_A)
+$(EXT_DIR)/tackyomemo/tackyomemo.so: $(EXT_SRC)/tackyomemo/tackyomemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON)/another_tcl.h $(TACKY_OMEMO_A)
 	mkdir -p $(EXT_DIR)/tackyomemo
-	printf '{ global: Tackyomemo_Init; tacky_ratchet_*; local: *; };\n' > $(EXT_DIR)/tackyomemo/exports.map
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(RATCHET_DIR)/include -o $@ $(EXT_SRC)/tackyomemo/tackyomemo.c \
-	    $(RATCHET_A) $(TCL9_STUB) -lpthread -ldl -lm \
+	printf '{ global: Tackyomemo_Init; tacky_omemo_*; local: *; };\n' > $(EXT_DIR)/tackyomemo/exports.map
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@ $(EXT_SRC)/tackyomemo/tackyomemo.c \
+	    $(TACKY_OMEMO_A) $(TCL9_STUB) -lpthread -ldl -lm \
 	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/tackyomemo/exports.map
 	printf 'package ifneeded tackyomemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
 	    > $(EXT_DIR)/tackyomemo/pkgIndex.tcl
@@ -912,7 +912,7 @@ test-tackykeyring: tackykeyring sqlite3 tackyomemo $(FAULT_SHIM)
 FAULT_SHIM ?= $(TACKY_DIR)/_build/fault/libtackyfault.so
 FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
-$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(RATCHET_DIR)/include/tacky_ratchet.h
+$(FAULT_SHIM): $(EXT_COMMON)/tests/fault_shim.c $(FFI_DIR)/include/tacky_stream.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h
 	mkdir -p $(dir $@)
 	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
 
@@ -1261,8 +1261,8 @@ check-headers: check-cbindgen
 ##   included (a README may point to the bindings). What is Tcl lives in
 ##   ext/ and lib/. The submodules (.gitmodules) are other repositories,
 ##   under their own rules; nothing else is left out (tacky-media/webrtc has
-##   no Tcl since the media merge, and native/tacky-omemo went with the
-##   ratchet).
+##   no Tcl since the media merge, and the old C OMEMO glue over libomemo-c
+##   went with the ratchet's arrival).
 check-native-neutral:
 	@cd $(TACKY_DIR) && \
 	 prune=$$(for d in $$(sed -n 's/^[[:space:]]*path = //p' .gitmodules); do \
@@ -1323,7 +1323,7 @@ docs: gen-api doc stats doap
 ##   pinned third_party/ clones. `floor-distclean` drops those too.
 floor-clean:
 	$(CARGO) clean $(CARGO_WS) 2>/dev/null || true
-	rm -rf $(RATCHET_TARGET_DIR)
+	rm -rf $(TACKY_OMEMO_TARGET_DIR)
 	rm -rf $(TACKY_MEDIA_BUILD)
 	@# Every extension directory, not only today's names: one a removed
 	@# extension left behind stays on the suites' auto_path otherwise

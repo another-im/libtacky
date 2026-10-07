@@ -42,7 +42,7 @@
 #   LibreSSL          libssl.a libcrypto.a libtls.a       cmake, MinGW toolchain file
 #   Rust FFI          libtacky_core.a                     cargo --target x86_64-pc-windows-gnu
 #   tacky-crypto      libtacky_crypto.a                   cargo --target x86_64-pc-windows-gnu
-#   OMEMO ratchet     libtacky_ratchet.a                  the same, its own workspace (with tacky-crypto)
+#   OMEMO ratchet     libtacky_omemo.a                  the same, its own workspace (with tacky-crypto)
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22; see docs/DEPLOY.md) takes every path below the way `android-lib`
@@ -114,7 +114,7 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-RATCHET_DIR    := $(TACKY_DIR)/tacky-ratchet
+TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -151,13 +151,13 @@ W_RUST_FFI := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/$(W_RUST_PROFILE)/libtacky_co
 W_TACKY_CRYPTO := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_crypto.a
 # The OMEMO ratchet (with tacky-crypto), a workspace of its own: its own
 # target dir too, always release.
-W_RATCHET_TARGET_DIR ?= $(W_OUT)/target-ratchet
-W_RATCHET := $(W_RATCHET_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_ratchet.a
+W_OMEMO_TARGET_DIR ?= $(W_OUT)/target-ratchet
+W_OMEMO := $(W_OMEMO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_omemo.a
 
-WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_RATCHET)
+WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO) $(W_OMEMO)
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win rust-ffi-win ratchet-win libtacky-win
+        libressl-win rust-ffi-win omemo-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -169,7 +169,7 @@ help:
 	@echo "  windows-deps        LibreSSL and the Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also rust-ffi-win,"
-	@echo "  ratchet-win         ratchet-win"
+	@echo "  omemo-win         omemo-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -303,15 +303,15 @@ $(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_D
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(W_TACKY_CRYPTO_DIR)/Cargo.toml \
 	    --release --lib --target $(RUST_TRIPLE)
 
-# The OMEMO ratchet: tacky-ratchet with tacky-crypto by path, pure Rust.
-ratchet-win: $(W_RATCHET)
+# The OMEMO ratchet: tacky-omemo with tacky-crypto by path, pure Rust.
+omemo-win: $(W_OMEMO)
 
-$(W_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw
+$(W_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+              $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
-	env $(W_CARGO_ENV) CARGO_TARGET_DIR=$(W_RATCHET_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
-	    --manifest-path $(RATCHET_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+	env $(W_CARGO_ENV) CARGO_TARGET_DIR=$(W_OMEMO_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's win-lib, handed everything above under
@@ -349,7 +349,7 @@ libtacky-win: windows-deps
 	    WIN_PREFIX=$(W_PREFIX) \
 	    WIN_RUST_FFI=$(W_RUST_FFI) \
 	    WIN_CRYPTO_A=$(W_TACKY_CRYPTO) \
-	    WIN_RATCHET_A=$(W_RATCHET) \
+	    WIN_OMEMO_A=$(W_OMEMO) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

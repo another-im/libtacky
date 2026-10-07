@@ -7,7 +7,7 @@
 //! |---|---|
 //! | [`stream`] | the stream core: one connection per handle, the SRV and XEP-0156 lookups, the candidate walk, STARTTLS, direct TLS and WebSocket, the certificate verdicts with the host's pins and exceptions, the channel bindings, and the bounded XML reader and writer; over an I/O thread with `net`, over the page's WebSocket in the browser |
 //! | [`view`] | the element view of tacky_stream.h: an element as plain C structs both ways, the certificate report and the trust overrides |
-//! | [`ffi`] | the C ABI every host links: `tacky_stream_*` and `tacky_xml_*` (include/tacky_stream.h), `tacky_keyring_*` over tacky-keyring, and a sans-io TLS client (`tacky_tls_*`) for a host that owns its socket and runs its own HTTP over it; no crypto: OMEMO is tacky-ratchet, the push envelope and hashcash the host's over tacky-crypto |
+//! | [`ffi`] | the C ABI every host links: `tacky_stream_*` and `tacky_xml_*` (include/tacky_stream.h), `tacky_keyring_*` over tacky-keyring, and a sans-io TLS client (`tacky_tls_*`) for a host that owns its socket and runs its own HTTP over it; no crypto: OMEMO is tacky-omemo, the push envelope and hashcash the host's over tacky-crypto |
 //!
 //! Everything an element *means* -- authentication, binding, stream
 //! management, every stanza -- is the host's. This crate is the one library

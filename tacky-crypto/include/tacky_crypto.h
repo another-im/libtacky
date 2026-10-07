@@ -5,8 +5,9 @@
  * GCM, X25519 and the Ed25519 to X25519 conversion, implemented in Rust
  * (tacky-crypto) over the RustCrypto crates. It replaced libcrypto
  * for the host's binding of the push envelope and its SQLCipher provider,
- * and was written for tacky-omemo's libomemo-c provider too, which went
- * with native/tacky-omemo; tacky-ratchet runs on it.
+ * and was written for native/tacky-omemo's libomemo-c provider too (a
+ * different, deleted crate that once held this name), which went with it;
+ * tacky-omemo runs on it now.
  *
  * Conventions, for every function below:
  *   - Bytes are passed as a pointer and a length. A NULL pointer with a

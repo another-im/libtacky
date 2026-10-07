@@ -44,7 +44,7 @@
 #   Rust FFI          libtacky_core.a           cargo --target aarch64-apple-ios[-sim],
 #                                               --features bundled-roots (see below)
 #   tacky-crypto      libtacky_crypto.a         cargo --target aarch64-apple-ios[-sim]
-#   OMEMO ratchet     libtacky_ratchet.a        cargo, its own workspace (with tacky-crypto)
+#   OMEMO ratchet     libtacky_omemo.a        cargo, its own workspace (with tacky-crypto)
 #
 # The store is none of these: it is the sqlite3 Tcl package (LOCALSTORE.md
 # §2), SQLCipher over tacky-crypto, which the Makefile's ios-lib
@@ -87,7 +87,7 @@ IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 # C library, the Tcl extensions and the Cargo workspace (with the FFI crate
 # this build takes) are its submodules.
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-RATCHET_DIR    := $(TACKY_DIR)/tacky-ratchet
+TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -119,7 +119,7 @@ sdkroot = $(shell xcrun --sdk $(1) --show-sdk-path 2>/dev/null)
 prefix_of = $(I_OUT)/$(1)/prefix
 rust_ffi_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_core.a
 tacky_crypto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_crypto.a
-ratchet_of = $(I_OUT)/target-ratchet/$(call rust_triple,$(1))/release/libtacky_ratchet.a
+omemo_of = $(I_OUT)/target-ratchet/$(call rust_triple,$(1))/release/libtacky_omemo.a
 
 # cmake for one slice. CMAKE_SYSTEM_NAME=iOS makes cmake pick the SDK by
 # CMAKE_OSX_SYSROOT and target it; the try-compile type is a static library
@@ -135,7 +135,7 @@ openssl_flags = -DOPENSSL_ROOT_DIR=$(call prefix_of,$(1)) -DOPENSSL_USE_STATIC_L
     -DOPENSSL_SSL_LIBRARY=$(call prefix_of,$(1))/lib/libssl.a
 
 ALL_ARCHIVES := $(foreach s,$(IOS_SDKS),$(call prefix_of,$(s))/lib/libssl.a \
-    $(call rust_ffi_of,$(s)) $(call tacky_crypto_of,$(s)) $(call ratchet_of,$(s)))
+    $(call rust_ffi_of,$(s)) $(call tacky_crypto_of,$(s)) $(call omemo_of,$(s)))
 
 .PHONY: help check-xcode ios-deps libtacky-ios xcframework ios-check clean-ios FORCE
 FORCE:
@@ -220,21 +220,21 @@ $(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
 
 # The OMEMO ratchet for the slice: pure Rust, nothing to point at the SDK
 # but what cc-rs would read, and nothing of the LibreSSL above.
-$(call ratchet_of,$(1)): $(RATCHET_SRCS)
+$(call omemo_of,$(1)): $(TACKY_OMEMO_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target-ratchet \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
-	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(RATCHET_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
 # libtacky's archive for the slice. FORCE: this file cannot see the Tcl
 # scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
 # own passes are incremental (android.mk's libtacky-android does the same).
-$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(call ratchet_of,$(1)) $(SQLCIPHER_TAR) FORCE
+$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(call omemo_of,$(1)) $(SQLCIPHER_TAR) FORCE
 	$$(MAKE) -C $(TACKY_DIR) ios-lib IOS_LIB_OUT=$(IOS_LIB_OUT) \
 	    IOS_SDK=$(1) IOS_MIN=$(IOS_MIN) \
 	    IOS_PREFIX=$(call prefix_of,$(1)) \
 	    IOS_RUST_FFI=$(call rust_ffi_of,$(1)) \
 	    IOS_CRYPTO_A=$(call tacky_crypto_of,$(1)) \
-	    IOS_RATCHET_A=$(call ratchet_of,$(1)) \
+	    IOS_OMEMO_A=$(call omemo_of,$(1)) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH)
 endef
@@ -244,8 +244,8 @@ RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
              $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                $(TACKY_DIR)/tacky-crypto/Cargo.toml $(TACKY_DIR)/tacky-crypto/Cargo.lock
-RATCHET_SRCS := $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-                $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+                $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
 $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))
 

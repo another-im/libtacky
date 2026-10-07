@@ -34,7 +34,7 @@
 
 #include "../../../tacky-core/include/tacky_stream.h"
 #include "../../../tacky-core/include/tacky_ffi.h"
-#include "../../../tacky-ratchet/include/tacky_ratchet.h"
+#include "../../../tacky-omemo/include/tacky_omemo.h"
 
 /* 1 with *code set when TACKY_FAULT names `name`. */
 static int
@@ -165,29 +165,29 @@ tacky_tls_eof(TackyTls *t)
 }
 
 int
-tacky_ratchet_store_new(tacky_ratchet_store_t **out)
+tacky_omemo_store_new(tacky_omemo_store_t **out)
 {
     int code;
-    REAL(tacky_ratchet_store_new);
+    REAL(tacky_omemo_store_new);
     if (fault(__func__, &code)) return code;
     return real(out);
 }
 
 int
-tacky_ratchet_session_remote_identity(const tacky_ratchet_session_t *session, uint8_t out[32])
+tacky_omemo_session_remote_identity(const tacky_omemo_session_t *session, uint8_t out[32])
 {
     int code;
-    REAL(tacky_ratchet_session_remote_identity);
+    REAL(tacky_omemo_session_remote_identity);
     if (fault(__func__, &code)) return code;
     return real(session, out);
 }
 
 int
-tacky_ratchet_payload_seal(const uint8_t *plaintext, size_t len, uint8_t iv[12], uint8_t key_material[32],
+tacky_omemo_payload_seal(const uint8_t *plaintext, size_t len, uint8_t iv[12], uint8_t key_material[32],
                            uint8_t *out, size_t out_cap, size_t *out_len)
 {
     int code;
-    REAL(tacky_ratchet_payload_seal);
+    REAL(tacky_omemo_payload_seal);
     if (fault(__func__, &code)) return code;
     return real(plaintext, len, iv, key_material, out, out_cap, out_len);
 }

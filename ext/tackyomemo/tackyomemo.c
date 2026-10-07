@@ -1,6 +1,6 @@
 /*
  * tackyomemo.c - the `tackyomemo` Tcl 9 extension: the OMEMO ratchet of
- * tacky-ratchet through its C ABI (tacky_ratchet.h), one command per
+ * tacky-omemo through its C ABI (tacky_omemo.h), one command per
  * function.
  *
  *   tacky::ratchet store new | from_bytes BYTES               -> STORE
@@ -35,7 +35,7 @@
  * of that size.
  *
  * Errors raise with -errorcode {ATCL tackyomemo <code> <NAME>}, the ABI's
- * status and its TACKY_RATCHET_E_* name without the prefix (RANDOM,
+ * status and its TACKY_OMEMO_E_* name without the prefix (RANDOM,
  * ENCODING, CRYPTO, STATE, NULL, LENGTH; OTHER for a code this file does
  * not know), and BAD_HANDLE for a handle this interpreter does not have.
  *
@@ -45,7 +45,7 @@
 #include <stdio.h>
 
 #include "another_tcl.h"
-#include "tacky_ratchet.h"
+#include "tacky_omemo.h"
 
 #define PKG "tackyomemo"
 #define PKG_VERSION "0.2"
@@ -54,12 +54,12 @@ static const char *
 code_name(int rc)
 {
     switch (rc) {
-    case TACKY_RATCHET_E_RANDOM:   return "RANDOM";
-    case TACKY_RATCHET_E_ENCODING: return "ENCODING";
-    case TACKY_RATCHET_E_CRYPTO:   return "CRYPTO";
-    case TACKY_RATCHET_E_STATE:    return "STATE";
-    case TACKY_RATCHET_E_NULL:     return "NULL";
-    case TACKY_RATCHET_E_LENGTH:   return "LENGTH";
+    case TACKY_OMEMO_E_RANDOM:   return "RANDOM";
+    case TACKY_OMEMO_E_ENCODING: return "ENCODING";
+    case TACKY_OMEMO_E_CRYPTO:   return "CRYPTO";
+    case TACKY_OMEMO_E_STATE:    return "STATE";
+    case TACKY_OMEMO_E_NULL:     return "NULL";
+    case TACKY_OMEMO_E_LENGTH:   return "LENGTH";
     default:                       return "OTHER";
     }
 }
@@ -69,12 +69,12 @@ static const char *
 code_text(int rc)
 {
     switch (rc) {
-    case TACKY_RATCHET_E_RANDOM:   return "the operating system gave no random bytes";
-    case TACKY_RATCHET_E_ENCODING: return "not the message, record or key it claims to be";
-    case TACKY_RATCHET_E_CRYPTO:   return "a MAC, tag or signature did not verify";
-    case TACKY_RATCHET_E_STATE:    return "the ratchet cannot take this step";
-    case TACKY_RATCHET_E_NULL:     return "a NULL where the ratchet wanted a pointer";
-    case TACKY_RATCHET_E_LENGTH:   return "a result larger than its buffer";
+    case TACKY_OMEMO_E_RANDOM:   return "the operating system gave no random bytes";
+    case TACKY_OMEMO_E_ENCODING: return "not the message, record or key it claims to be";
+    case TACKY_OMEMO_E_CRYPTO:   return "a MAC, tag or signature did not verify";
+    case TACKY_OMEMO_E_STATE:    return "the ratchet cannot take this step";
+    case TACKY_OMEMO_E_NULL:     return "a NULL where the ratchet wanted a pointer";
+    case TACKY_OMEMO_E_LENGTH:   return "a result larger than its buffer";
     default:                       return "a status the binding does not know";
     }
 }
@@ -94,13 +94,13 @@ fail(Tcl_Interp *interp, Tcl_Obj *const objv[], int rc)
 static int
 bad_value(Tcl_Interp *interp, const char *what)
 {
-    return atcl_error(interp, PKG, TACKY_RATCHET_E_ENCODING, "ENCODING", what);
+    return atcl_error(interp, PKG, TACKY_OMEMO_E_ENCODING, "ENCODING", what);
 }
 
 /* ---- handles ------------------------------------------------------------- */
 
-static void store_close(void *p)   { tacky_ratchet_store_free((tacky_ratchet_store_t *) p); }
-static void session_close(void *p) { tacky_ratchet_session_free((tacky_ratchet_session_t *) p); }
+static void store_close(void *p)   { tacky_omemo_store_free((tacky_omemo_store_t *) p); }
+static void session_close(void *p) { tacky_omemo_session_free((tacky_omemo_session_t *) p); }
 
 static atcl_handles *
 stores(Tcl_Interp *interp)
@@ -116,16 +116,16 @@ sessions(Tcl_Interp *interp)
 
 /* The pointer a handle names; NULL with BAD_HANDLE raised when this
  * interpreter has no such store (or session). */
-static tacky_ratchet_store_t *
+static tacky_omemo_store_t *
 store_arg(Tcl_Interp *interp, Tcl_Obj *name)
 {
-    return (tacky_ratchet_store_t *) atcl_handle_get(interp, stores(interp), name, PKG);
+    return (tacky_omemo_store_t *) atcl_handle_get(interp, stores(interp), name, PKG);
 }
 
-static tacky_ratchet_session_t *
+static tacky_omemo_session_t *
 session_arg(Tcl_Interp *interp, Tcl_Obj *name)
 {
-    return (tacky_ratchet_session_t *) atcl_handle_get(interp, sessions(interp), name, PKG);
+    return (tacky_omemo_session_t *) atcl_handle_get(interp, sessions(interp), name, PKG);
 }
 
 /* ---- values in and out --------------------------------------------------- */
@@ -217,11 +217,11 @@ pair_dict(const char *k1, Tcl_Obj *v1, const char *k2, Tcl_Obj *v2)
 static int
 StoreNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store = NULL;
+    tacky_omemo_store_t *store = NULL;
     int rc;
     (void) cd;
     if (objc != 1) return atcl_wrong_args(interp, 1, objv, "");
-    rc = tacky_ratchet_store_new(&store);
+    rc = tacky_omemo_store_new(&store);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(stores(interp), store));
     return TCL_OK;
@@ -231,14 +231,14 @@ StoreNewCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 static int
 StoreFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store = NULL;
+    tacky_omemo_store_t *store = NULL;
     const unsigned char *bytes;
     Tcl_Size len;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "bytes");
     if ((bytes = atcl_bytes(interp, objv[1], &len)) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_store_from_bytes(bytes, (size_t) len, &store);
+    rc = tacky_omemo_store_from_bytes(bytes, (size_t) len, &store);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(stores(interp), store));
     return TCL_OK;
@@ -248,15 +248,15 @@ StoreFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
 static int
 StoreToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     Tcl_Obj *out = NULL;
     size_t len = 0;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_store_to_bytes(store, NULL, 0, &len);
-    if (rc == TACKY_RATCHET_E_LENGTH) rc = tacky_ratchet_store_to_bytes(store, room(&out, len), len, &len);
+    rc = tacky_omemo_store_to_bytes(store, NULL, 0, &len);
+    if (rc == TACKY_OMEMO_E_LENGTH) rc = tacky_omemo_store_to_bytes(store, room(&out, len), len, &len);
     if (rc != 0) return fail_fetch(interp, objv, rc, out);
     Tcl_SetObjResult(interp, fetched(out, len));
     return TCL_OK;
@@ -266,12 +266,12 @@ StoreToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv
 static int
 StoreFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     atcl_handle_take(stores(interp), objv[1]);
-    tacky_ratchet_store_free(store);
+    tacky_omemo_store_free(store);
     return TCL_OK;
 }
 
@@ -279,13 +279,13 @@ StoreFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 static int
 StoreIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     uint8_t key[32];
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_store_identity(store, key);
+    rc = tacky_omemo_store_identity(store, key);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_bytes(key, sizeof key));
     return TCL_OK;
@@ -296,21 +296,21 @@ StoreIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 static int
 StoreBundleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     uint8_t identity[32], spk[32], signature[64];
     uint32_t spk_id = 0;
-    tacky_ratchet_prekey_t *prekeys = NULL;
+    tacky_omemo_prekey_t *prekeys = NULL;
     size_t n = 0, i;
     Tcl_Obj *list, *signed_prekey, *bundle;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_store_identity(store, identity);
-    if (rc == 0) rc = tacky_ratchet_store_bundle(store, &spk_id, spk, signature, NULL, 0, &n);
-    if (rc == TACKY_RATCHET_E_LENGTH) {
-        prekeys = (tacky_ratchet_prekey_t *) Tcl_Alloc(n * sizeof *prekeys);
-        rc = tacky_ratchet_store_bundle(store, &spk_id, spk, signature, prekeys, n, &n);
+    rc = tacky_omemo_store_identity(store, identity);
+    if (rc == 0) rc = tacky_omemo_store_bundle(store, &spk_id, spk, signature, NULL, 0, &n);
+    if (rc == TACKY_OMEMO_E_LENGTH) {
+        prekeys = (tacky_omemo_prekey_t *) Tcl_Alloc(n * sizeof *prekeys);
+        rc = tacky_omemo_store_bundle(store, &spk_id, spk, signature, prekeys, n, &n);
     }
     if (rc != 0) {
         Tcl_Free((char *) prekeys);
@@ -335,13 +335,13 @@ StoreBundleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
 static int
 StoreRefillCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     size_t made = 0;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_store_refill_prekeys(store, &made);
+    rc = tacky_omemo_store_refill_prekeys(store, &made);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, Tcl_NewWideIntObj((Tcl_WideInt) made));
     return TCL_OK;
@@ -351,12 +351,12 @@ StoreRefillCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
 static int
 StoreRotateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_store_rotate_signed_prekey(store);
+    rc = tacky_omemo_store_rotate_signed_prekey(store);
     if (rc != 0) return fail(interp, objv, rc);
     return TCL_OK;
 }
@@ -371,7 +371,7 @@ FingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "key");
     if ((key = fixed_bytes(interp, objv[1], 32, "an identity key")) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_fingerprint(key, hex);
+    rc = tacky_omemo_fingerprint(key, hex);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_text(hex, sizeof hex));
     return TCL_OK;
@@ -381,7 +381,7 @@ FingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
 static int
 StoreSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     const unsigned char *message;
     Tcl_Size len;
     uint8_t signature[64];
@@ -390,7 +390,7 @@ StoreSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "store bytes");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[2], &len)) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_store_sign(store, message, (size_t) len, signature);
+    rc = tacky_omemo_store_sign(store, message, (size_t) len, signature);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_bytes(signature, sizeof signature));
     return TCL_OK;
@@ -409,8 +409,8 @@ VerifyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if ((key = fixed_bytes(interp, objv[1], 32, "an identity key")) == NULL
         || (message = atcl_bytes(interp, objv[2], &len)) == NULL
         || (signature = fixed_bytes(interp, objv[3], 64, "a signature")) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_verify(key, message, (size_t) len, signature);
-    if (rc != 0 && rc != TACKY_RATCHET_E_CRYPTO) return fail(interp, objv, rc);
+    rc = tacky_omemo_verify(key, message, (size_t) len, signature);
+    if (rc != 0 && rc != TACKY_OMEMO_E_CRYPTO) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, Tcl_NewBooleanObj(rc == 0));
     return TCL_OK;
 }
@@ -422,12 +422,12 @@ VerifyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 static int
 SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
+    tacky_omemo_store_t *store;
     static const char *const options[] = {"-identity", "-signed_prekey", "-prekey", NULL};
     Tcl_Obj *given[3] = {NULL, NULL, NULL};
     const unsigned char *identity, *spk, *signature, *prekey = NULL;
     uint32_t spk_id, prekey_id = 0;
-    tacky_ratchet_session_t *session = NULL;
+    tacky_omemo_session_t *session = NULL;
     Tcl_Obj *v;
     Tcl_Size i;
     int which, rc;
@@ -456,7 +456,7 @@ SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
         if ((v = field(interp, given[2], "-prekey", "key")) == NULL
             || (prekey = fixed_bytes(interp, v, 32, "-prekey's key")) == NULL) return TCL_ERROR;
     }
-    rc = tacky_ratchet_session_initiate(store, identity, spk_id, spk, signature, prekey_id, prekey, &session);
+    rc = tacky_omemo_session_initiate(store, identity, spk_id, spk, signature, prekey_id, prekey, &session);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(sessions(interp), session));
     return TCL_OK;
@@ -467,8 +467,8 @@ SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
 static int
 SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
-    tacky_ratchet_session_t *session = NULL;
+    tacky_omemo_store_t *store;
+    tacky_omemo_session_t *session = NULL;
     const unsigned char *message;
     Tcl_Size mlen;
     Tcl_Obj *key = NULL, *result;
@@ -479,9 +479,9 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     if (objc != 3) return atcl_wrong_args(interp, 1, objv, "store bytes");
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[2], &mlen)) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_session_accept(store, message, (size_t) mlen, &session, NULL, 0, &len, &used);
-    if (rc == TACKY_RATCHET_E_LENGTH) {
-        rc = tacky_ratchet_session_accept(store, message, (size_t) mlen, &session, room(&key, len), len, &len, &used);
+    rc = tacky_omemo_session_accept(store, message, (size_t) mlen, &session, NULL, 0, &len, &used);
+    if (rc == TACKY_OMEMO_E_LENGTH) {
+        rc = tacky_omemo_session_accept(store, message, (size_t) mlen, &session, room(&key, len), len, &len, &used);
     }
     if (rc != 0) return fail_fetch(interp, objv, rc, key);
     result = pair_dict("session", atcl_handle_new(sessions(interp), session), "key_material", fetched(key, len));
@@ -494,8 +494,8 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
 static int
 SessionEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
-    tacky_ratchet_session_t *session;
+    tacky_omemo_store_t *store;
+    tacky_omemo_session_t *session;
     const unsigned char *material;
     Tcl_Size mlen;
     Tcl_Obj *out = NULL;
@@ -506,9 +506,9 @@ SessionEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
     if ((material = atcl_bytes(interp, objv[3], &mlen)) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_session_encrypt_key(session, store, material, (size_t) mlen, NULL, 0, &len, &prekey);
-    if (rc == TACKY_RATCHET_E_LENGTH) {
-        rc = tacky_ratchet_session_encrypt_key(session, store, material, (size_t) mlen, room(&out, len), len, &len, &prekey);
+    rc = tacky_omemo_session_encrypt_key(session, store, material, (size_t) mlen, NULL, 0, &len, &prekey);
+    if (rc == TACKY_OMEMO_E_LENGTH) {
+        rc = tacky_omemo_session_encrypt_key(session, store, material, (size_t) mlen, room(&out, len), len, &len, &prekey);
     }
     if (rc != 0) return fail_fetch(interp, objv, rc, out);
     Tcl_SetObjResult(interp, pair_dict("bytes", fetched(out, len), "prekey", Tcl_NewBooleanObj(prekey)));
@@ -520,8 +520,8 @@ SessionEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
 static int
 SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_store_t *store;
-    tacky_ratchet_session_t *session;
+    tacky_omemo_store_t *store;
+    tacky_omemo_session_t *session;
     const unsigned char *message;
     Tcl_Size mlen;
     Tcl_Obj *key = NULL;
@@ -534,9 +534,9 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[3], &mlen)) == NULL) return TCL_ERROR;
     if (Tcl_GetBooleanFromObj(interp, objv[4], &prekey) != TCL_OK) return TCL_ERROR;
-    rc = tacky_ratchet_session_decrypt_key(session, store, message, (size_t) mlen, prekey, NULL, 0, &len, &used);
-    if (rc == TACKY_RATCHET_E_LENGTH) {
-        rc = tacky_ratchet_session_decrypt_key(session, store, message, (size_t) mlen, prekey, room(&key, len), len, &len, &used);
+    rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, NULL, 0, &len, &used);
+    if (rc == TACKY_OMEMO_E_LENGTH) {
+        rc = tacky_omemo_session_decrypt_key(session, store, message, (size_t) mlen, prekey, room(&key, len), len, &len, &used);
     }
     if (rc != 0) return fail_fetch(interp, objv, rc, key);
     Tcl_SetObjResult(interp, pair_dict("key_material", fetched(key, len), "used_prekey", Tcl_NewWideIntObj(used)));
@@ -547,11 +547,11 @@ SessionDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
 static int
 SessionHeartbeatCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_session_t *session;
+    tacky_omemo_session_t *session;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(tacky_ratchet_session_wants_heartbeat(session)));
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(tacky_omemo_session_wants_heartbeat(session)));
     return TCL_OK;
 }
 
@@ -559,13 +559,13 @@ SessionHeartbeatCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
 static int
 SessionRemoteIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_session_t *session;
+    tacky_omemo_session_t *session;
     uint8_t key[32];
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_session_remote_identity(session, key);
+    rc = tacky_omemo_session_remote_identity(session, key);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_bytes(key, sizeof key));
     return TCL_OK;
@@ -575,15 +575,15 @@ SessionRemoteIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *c
 static int
 SessionToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_session_t *session;
+    tacky_omemo_session_t *session;
     Tcl_Obj *out = NULL;
     size_t len = 0;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_session_to_bytes(session, NULL, 0, &len);
-    if (rc == TACKY_RATCHET_E_LENGTH) rc = tacky_ratchet_session_to_bytes(session, room(&out, len), len, &len);
+    rc = tacky_omemo_session_to_bytes(session, NULL, 0, &len);
+    if (rc == TACKY_OMEMO_E_LENGTH) rc = tacky_omemo_session_to_bytes(session, room(&out, len), len, &len);
     if (rc != 0) return fail_fetch(interp, objv, rc, out);
     Tcl_SetObjResult(interp, fetched(out, len));
     return TCL_OK;
@@ -593,14 +593,14 @@ SessionToBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
 static int
 SessionFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_session_t *session = NULL;
+    tacky_omemo_session_t *session = NULL;
     const unsigned char *bytes;
     Tcl_Size len;
     int rc;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "bytes");
     if ((bytes = atcl_bytes(interp, objv[1], &len)) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_session_from_bytes(bytes, (size_t) len, &session);
+    rc = tacky_omemo_session_from_bytes(bytes, (size_t) len, &session);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(sessions(interp), session));
     return TCL_OK;
@@ -610,12 +610,12 @@ SessionFromBytesCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
 static int
 SessionFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    tacky_ratchet_session_t *session;
+    tacky_omemo_session_t *session;
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
     if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     atcl_handle_take(sessions(interp), objv[1]);
-    tacky_ratchet_session_free(session);
+    tacky_omemo_session_free(session);
     return TCL_OK;
 }
 
@@ -643,8 +643,8 @@ PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     (void) cd;
     if (objc != 2) return atcl_wrong_args(interp, 1, objv, "plaintext");
     if ((plain = atcl_bytes(interp, objv[1], &plen)) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_payload_seal(plain, (size_t) plen, iv, material, NULL, 0, &len);
-    if (rc == TACKY_RATCHET_E_LENGTH) rc = tacky_ratchet_payload_seal(plain, (size_t) plen, iv, material, room(&out, len), len, &len);
+    rc = tacky_omemo_payload_seal(plain, (size_t) plen, iv, material, NULL, 0, &len);
+    if (rc == TACKY_OMEMO_E_LENGTH) rc = tacky_omemo_payload_seal(plain, (size_t) plen, iv, material, room(&out, len), len, &len);
     if (rc != 0) {
         wipe(material, sizeof material);
         return fail_fetch(interp, objv, rc, out);
@@ -670,9 +670,9 @@ PayloadOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     if ((material = atcl_bytes(interp, objv[1], &mlen)) == NULL
         || (iv = atcl_bytes(interp, objv[2], &ivlen)) == NULL
         || (ciphertext = atcl_bytes(interp, objv[3], &clen)) == NULL) return TCL_ERROR;
-    rc = tacky_ratchet_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, NULL, 0, &len);
-    if (rc == TACKY_RATCHET_E_LENGTH) {
-        rc = tacky_ratchet_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, room(&out, len), len, &len);
+    rc = tacky_omemo_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, NULL, 0, &len);
+    if (rc == TACKY_OMEMO_E_LENGTH) {
+        rc = tacky_omemo_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, room(&out, len), len, &len);
     }
     if (rc != 0) return fail_fetch(interp, objv, rc, out);
     Tcl_SetObjResult(interp, fetched(out, len));

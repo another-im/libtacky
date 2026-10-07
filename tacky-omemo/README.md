@@ -1,11 +1,11 @@
-# tacky-ratchet
+# tacky-omemo
 
 The OMEMO ratchet (XEP-0384) as one Rust crate with a C ABI: X3DH, the Double
 Ratchet, XEdDSA, the wire framing and the payload cipher of OMEMO 0.3
 (`eu.siacs.conversations.axolotl`). It was written from scratch after
 mierenhoop's picomemo, keeping libsignal's wire behaviour, and replaced
 libomemo-c and the C of `native/tacky-omemo` on 2026-10-07. The only C left
-is the Tcl glue over `include/tacky_ratchet.h`, `ext/tackyomemo`; the rest
+is the Tcl glue over `include/tacky_omemo.h`, `ext/tackyomemo`; the rest
 of OMEMO is `lib/taco/modules/omemo.tcl`.
 
 It covers what a device needs to take part in OMEMO and nothing of XMPP. The
@@ -25,7 +25,7 @@ here stores, fetches or trusts anything.
 | `src/store.rs` | `Store`: identity, signed pre-key and the one before it, 100 one-time pre-keys, `Bundle`, `to_bytes` |
 | `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` |
 | `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together |
-| `src/ffi.rs`, `include/tacky_ratchet.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
+| `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |
 | `tests/interop.rs` | the picomemo oracle (feature `oracle`) |
 | `tests/picomemo/` | picomemo, vendored, and `shim.c`, the sizes of its structs |
@@ -69,7 +69,7 @@ This crate is its own workspace root, like tacky-crypto. Run it in the build
 image:
 
 ```sh
-docker/run.sh sh -c 'cd /src/tacky-ratchet && \
+docker/run.sh sh -c 'cd /src/tacky-omemo && \
     CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target-ratchet \
     cargo test --offline --locked --features oracle'
 ```

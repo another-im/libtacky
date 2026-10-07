@@ -29,7 +29,7 @@ Dates are when a decision was made; check `git log` for what landed since.
    ├── tackykeyring ─ tacky-keyring (Rust): the key vault
    ├── sqlite3 (SQLCipher) ─ lib/tackystorage: one encrypted store per account
    ├── tackytls ─ lib/tackyhttp: HTTP uploads and downloads
-   ├── tackyomemo ─ tacky-ratchet (Rust): the OMEMO ratchet; device lists,
+   ├── tackyomemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    └── tacky::media: webrtc | datachannel | host | remote backend for calls
 ```
@@ -102,7 +102,7 @@ failures for the host for 7 days.
   `include/tacky_stream.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
   `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
   X25519) the tackycrypto package, SQLCipher and the ratchet run on.
-  `tacky-ratchet`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
+  `tacky-omemo`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `lib/taco/modules/omemo.tcl`.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
@@ -200,13 +200,14 @@ come: the keyring's JSON boundary (`tackykeyring::call METHOD JSON`)
 becomes a typed C ABI on its own branch, and tcllib's json leaves the
 archive.
 
-**OMEMO (2026-10-07).** The ratchet is Rust, `tacky-ratchet`: X3DH,
+**OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
 tacky-crypto, with a C ABI bound by `ext/tackyomemo`. Everything else (device
 lists, bundles, trust, stanzas) is `lib/taco/modules/omemo.tcl`.
-libomemo-c and the old C tacky-omemo are deleted; upgrading from them means
-a new OMEMO identity. picomemo is not a dependency: it is the vendored test
-oracle under `tacky-ratchet/tests/picomemo`, built only by
+libomemo-c and the old C OMEMO glue over it (native/tacky-omemo, a
+different, deleted crate that once held this name) are deleted; upgrading
+from them means a new OMEMO identity. picomemo is not a dependency: it is
+the vendored test oracle under `tacky-omemo/tests/picomemo`, built only by
 `cargo test --features oracle` (ask before removing it). Only the legacy
 profile is spoken (`omemo.tcl`'s `PROFILES {legacy}`); OMEMO 2
 (`urn:xmpp:omemo:2`) is designed for, including both profiles live under

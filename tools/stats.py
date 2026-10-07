@@ -62,7 +62,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Lines of code
 
 SKIP = re.compile(
-    r'(^|/)third_party/|(^|/)speexdsp/|(^|/)miniaudio\.h$|(^|/)Cargo\.lock$|^tacky-ratchet/tests/picomemo/'
+    r'(^|/)third_party/|(^|/)speexdsp/|(^|/)miniaudio\.h$|(^|/)Cargo\.lock$|^tacky-omemo/tests/picomemo/'
     r'|(^|/)package-lock\.json$|(^|/)LICENSE[^/]*$|(^|/)COPYING[^/]*$')
 
 GENERATED = {
@@ -224,7 +224,7 @@ def file_counts(root):
 # (component, language, what it is, the path prefixes of its code). A file
 # belongs to the first component one of whose prefixes it starts with, and
 # its test lines with it: tacky-core/tests/, ext/sqlite3/tests/,
-# tacky-ratchet/tests/, a Rust #[cfg(test)] module. The component cell
+# tacky-omemo/tests/, a Rust #[cfg(test)] module. The component cell
 # is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
     # Before `lib/taco`: the first matching prefix wins.
@@ -264,7 +264,7 @@ COMPONENTS = [
      ('lib/tackymedia/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyomemo`', 'C, Tcl',
      'the Tcl bindings of tacky-core (the stream, the XML fragments, the TLS channel), tacky-keyring '
-     'and tacky-ratchet, and the header and fault shim they share',
+     'and tacky-omemo, and the header and fault shim they share',
      # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common and the three
      ('ext/', 'lib/tackykeyring/')),
     ('`tacky-core`', 'Rust',
@@ -274,9 +274,9 @@ COMPONENTS = [
     ('`tacky-keyring`', 'Rust',
      'the key vault: Argon2id, XChaCha20-Poly1305',
      ('tacky-keyring/',)),
-    ('`tacky-ratchet`', 'Rust',
+    ('`tacky-omemo`', 'Rust',
      'the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI',
-     ('tacky-ratchet/',)),
+     ('tacky-omemo/',)),
     # tacky-media's parts; its build files (Makefile, webrtc.mk, the
     # CMake projects, docker/, tools/) are everything else's.
     ('`tacky-media/include`, `src`', 'C',
@@ -501,7 +501,7 @@ FAMILIES = [
     ('Rust: tacky-core', re.compile(r'^tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^tacky-keyring/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-crypto', re.compile(r'^tacky-crypto/.*\.rs$'), RUST_CASE),
-    ('Rust: tacky-ratchet', re.compile(r'^tacky-ratchet/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-omemo', re.compile(r'^tacky-omemo/.*\.rs$'), RUST_CASE),
     ('Tcl extensions (ext/*)',
      re.compile(r'^ext/[^/]+/tests/.*\.tcl$'),
      TCL_CASE),

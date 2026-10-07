@@ -13,7 +13,7 @@
  *                    packages tackyxml (tacky::xml, the carried stanzas'
  *                    XML) and tackytls (TLS as a stacked channel, for
  *                    lib/tackyhttp) from the same Init (ext/tackycore)
- *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-ratchet (ext/tackyomemo)
+ *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/tackyomemo)
  *   X(Tackycrypto)     the tackycrypto package, hashes and ciphers over
  *                    tacky-crypto (ext/tackycrypto)
  *   X(Tackymedia)    tackymedia::rtc, the media binding with no

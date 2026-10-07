@@ -1,4 +1,4 @@
-//! tacky-ratchet held against picomemo (tests/picomemo, vendored), an
+//! tacky-omemo held against picomemo (tests/picomemo, vendored), an
 //! independent OMEMO 0.3 ratchet on an independent curve (HACL*): whatever
 //! one side wraps, signs or seals, the other must unwrap, verify or open,
 //! byte for byte. picomemo's symmetric driver is supplied here from
@@ -13,9 +13,9 @@ use std::slice;
 
 use tacky_crypto::aes::{self, Mode};
 use tacky_crypto::hash::{self, Hash};
-use tacky_ratchet::session::{HEARTBEAT_AFTER, PeerBundle, Session};
-use tacky_ratchet::store::Store;
-use tacky_ratchet::{KeyPair, Legacy, payload, wire, xeddsa};
+use tacky_omemo::session::{HEARTBEAT_AFTER, PeerBundle, Session};
+use tacky_omemo::store::Store;
+use tacky_omemo::{KeyPair, Legacy, payload, wire, xeddsa};
 
 /// omemo.h's structs and functions, as compiled without OMEMO2.
 #[allow(dead_code, non_camel_case_types)]
@@ -222,7 +222,7 @@ impl Pico {
     }
 
     /// Start the session from our device's bundle and its first pre-key.
-    fn initiate(&mut self, bundle: &tacky_ratchet::store::Bundle) -> c_int {
+    fn initiate(&mut self, bundle: &tacky_omemo::store::Bundle) -> c_int {
         let (spk_id, spk, sig) = bundle.signed_prekey;
         let (pk_id, pk) = bundle.prekeys[0];
         let [ik, spk, pk] = [bundle.identity, spk, pk].map(|key| serialized(&key));

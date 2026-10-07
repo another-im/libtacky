@@ -3,7 +3,7 @@
 # docker-windows`, which runs it through docker/run.sh windows):
 #
 #   1. platforms/windows.mk libtacky-win: LibreSSL and the tacky-core and
-#      tacky-ratchet staticlibs cross-built with MinGW-w64, then the
+#      tacky-omemo staticlibs cross-built with MinGW-w64, then the
 #      Makefile's win-lib -> dist/libtacky-win.a (no a/v: Windows is
 #      webrtc-only since 2026-10-05)
 #   2. tacky-media's win-webrtc: libtackymedia_webrtc, the libwebrtc

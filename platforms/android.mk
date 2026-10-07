@@ -30,7 +30,7 @@
 # WHAT IS HERE: the same backend the desktop archive carries. LibreSSL, the
 # Rust FFI archive (tacky-core: the keyring and the stream core), tacky-crypto's
 # (what the tackycrypto package and SQLCipher's provider call) and the OMEMO
-# ratchet's (tacky-ratchet with its own tacky-crypto). The store itself is the
+# ratchet's (tacky-omemo with its own tacky-crypto). The store itself is the
 # sqlite3 Tcl package, which the Makefile's android-lib compiles from the
 # shared amalgamation (see SQLCIPHER_BUILD below).
 #
@@ -91,7 +91,7 @@ A_PREFIX    := $(A_OUT)/prefix
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-RATCHET_DIR    := $(TACKY_DIR)/tacky-ratchet
+TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -127,10 +127,10 @@ A_RUST_FFI := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/$(A_RUST_PROFILE)/libtacky
 A_TACKY_CRYPTO := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_crypto.a
 # The OMEMO ratchet (with tacky-crypto), a workspace of its own: its own
 # target dir too, always release.
-A_RATCHET_TARGET_DIR ?= $(A_OUT)/target-ratchet
-A_RATCHET := $(A_RATCHET_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_ratchet.a
+A_OMEMO_TARGET_DIR ?= $(A_OUT)/target-ratchet
+A_OMEMO := $(A_OMEMO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_omemo.a
 
-ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_RATCHET)
+ANDROID_ARCHIVES := $(A_SSL) $(A_CRYPTO) $(A_RUST_FFI) $(A_TACKY_CRYPTO) $(A_OMEMO)
 
 .PHONY: help android-deps libtacky-android clean-android check-ndk
 .DEFAULT_GOAL := help
@@ -227,10 +227,10 @@ $(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs) $(A_TACKY_CRYPTO_D
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(A_TACKY_CRYPTO_DIR)/Cargo.toml \
 	    --release --lib --target $(ANDROID_TRIPLE)
 
-$(A_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
-	env $(A_CARGO_ENV) CARGO_TARGET_DIR=$(A_RATCHET_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
-	    --manifest-path $(RATCHET_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+$(A_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+              $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
+	env $(A_CARGO_ENV) CARGO_TARGET_DIR=$(A_OMEMO_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_OMEMO_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
 # ---------------------------------------------------------------------------
 # The archive itself: libtacky's android-lib, handed everything above.
@@ -254,7 +254,7 @@ libtacky-android: android-deps
 	    ANDROID_PREFIX=$(A_PREFIX) \
 	    ANDROID_RUST_FFI=$(A_RUST_FFI) \
 	    ANDROID_CRYPTO_A=$(A_TACKY_CRYPTO) \
-	    ANDROID_RATCHET_A=$(A_RATCHET) \
+	    ANDROID_OMEMO_A=$(A_OMEMO) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)
