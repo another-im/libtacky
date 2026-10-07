@@ -48,6 +48,16 @@ HTTP_PORT_HOST="${XMPP_HTTP_PORT:-5280}"
 export XMPP_HTTP_PORT="$HTTP_PORT_HOST"
 # The address the suites dial for DOMAIN (helpers.tcl: server_args).
 export XMPP_CONNECT_HOST=127.0.0.1
+# The XEP-0114 external component listener (lib/xmpp/component's integration
+# suite; helpers.tcl: server_component): XMPP_COMPONENT_PORT, else 5347,
+# on the loopback only, accepting COMPONENT_DOMAIN with
+# XMPP_COMPONENT_SECRET. Rigs side by side take their own port (5347 and
+# 6347, say). The secret is a fixed test string with no shell or Lua/YAML
+# metacharacters, since it is written into both servers' configurations.
+COMPONENT_PORT_HOST="${XMPP_COMPONENT_PORT:-5347}"
+export XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST"
+export XMPP_COMPONENT_SECRET="tacky-component-secret"
+COMPONENT_DOMAIN="component.${DOMAIN}"
 
 USERS=(
   "test:testpass"
@@ -171,6 +181,12 @@ lib_wait_for_ready() {
   done
 }
 
+# 0 when something accepts a TCP connection on 127.0.0.1:$1 (the readiness
+# checks: the client port, and the component port beside it).
+lib_port_open() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
 # Create test user accounts.
 # $1 = container name, $2 = register function name.
 # The register function is called as: $register_fn $username $domain $password
@@ -190,7 +206,7 @@ lib_create_users() {
 lib_banner() {
   local display_name="$1"
   echo ""
-  echo ">>> ${display_name} ready (${DOMAIN} at ${XMPP_CONNECT_HOST}:${PORT_HOST}, SPOOF_SSL_CERT=${SPOOF_SSL_CERT})"
+  echo ">>> ${display_name} ready (${DOMAIN} at ${XMPP_CONNECT_HOST}:${PORT_HOST}, component ${COMPONENT_DOMAIN} at ${XMPP_CONNECT_HOST}:${COMPONENT_PORT_HOST}, SPOOF_SSL_CERT=${SPOOF_SSL_CERT})"
   echo ""
 }
 

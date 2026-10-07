@@ -76,8 +76,8 @@ set -- "${args[@]+"${args[@]}"}"
 
 _check_ready() {
   "$CTR" exec "${CONTAINER_NAME}" prosodyctl about >/dev/null 2>&1 \
-    && (exec 3<>"/dev/tcp/127.0.0.1/${PORT_HOST}") 2>/dev/null \
-    && exec 3<&- 3>&-
+    && lib_port_open "${PORT_HOST}" \
+    && lib_port_open "${COMPONENT_PORT_HOST}"
 }
 
 _register_user() {
@@ -135,6 +135,11 @@ c2s_ports = { ${PORT_HOST} }
 -- beside this one on the same host network (both would take 5269).
 s2s_ports = { }
 
+-- XEP-0114 external components (lib/xmpp/component's integration suite), on the
+-- loopback only, like HTTP below; the one component is declared at the end.
+component_ports = { ${COMPONENT_PORT_HOST} }
+component_interfaces = { "127.0.0.1" }
+
 -- HTTP for the OAuth endpoints (see the header): plain, on the host's
 -- loopback, and every Host header served as the test domain.
 http_ports = { ${HTTP_PORT_HOST} }
@@ -174,6 +179,11 @@ VirtualHost "${DOMAIN}"
 Component "conference.${DOMAIN}" "muc"
     restrict_room_creation = false
     muc_room_default_public = true
+
+-- An external component (no module name: mod_component), for
+-- lib/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
+Component "${COMPONENT_DOMAIN}"
+    component_secret = "${XMPP_COMPONENT_SECRET}"
 EOF
 
 # ─── Start & wait ────────────────────────────────────────────────────────────

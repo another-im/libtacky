@@ -1298,7 +1298,8 @@ coverage-tcl: another-tacky
 ##   container (podman or docker; CONTAINER_ENGINE picks), needs no root, and
 ##   tears everything down after. XMPP_PORT puts the server's client port
 ##   elsewhere than 5222 (the suites and the bot follow), so a second run, or a
-##   server already on 5222, need not collide; BOT_READY_TIMEOUT (60 s) is how
+##   server already on 5222, need not collide; XMPP_HTTP_PORT (5280) and
+##   XMPP_COMPONENT_PORT (5347, the XEP-0114 listener) likewise; BOT_READY_TIMEOUT (60 s) is how
 ##   long the bot is given to come online. The in-process peers remain the method; this
 ##   is the check against a server's own idiosyncrasies that no fixture can
 ##   stand in for (ROBOTS.md 8). Both runs also start the OMEMO echo bot

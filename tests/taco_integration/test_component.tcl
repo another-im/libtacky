@@ -1,0 +1,311 @@
+# The XEP-0114 component host (lib/xmpp/component, tacky::xmpp::component)
+# against a real server: the rig's external component listener
+# (tests/servers/_lib.sh: component.example.local on XMPP_COMPONENT_PORT with
+# XMPP_COMPONENT_SECRET; helpers.tcl: server_component) takes the component,
+# and a rig user talks to it through the server -- disco#info answered from
+# the registered identity, a two-stage ad-hoc command run with lib/taco's
+# adhoc client, a message echoed back with the roles swapped -- while the
+# component asks the server something of its own. A wrong secret is refused
+# by the server and the component stops (error fatal 1, no second dial).
+#
+# One component serves the whole suite: it is connected on the first test
+# that needs it and destroyed at the end of the file, so no test's teardown
+# races the next one's handshake for the domain (a server that still holds
+# the old stream would refuse the new one with conflict).
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tackydriver
+package require taco
+package require tacky::xmpp::component
+
+namespace eval ::test::component_int {
+
+    variable HOST "example.local"
+    variable TIMEOUT 10000
+
+    variable ROMEO "romeo@example.local"
+    # The component's JID the user talks to, and the command it offers.
+    variable BOT "bot@component.example.local"
+    variable NODE "urn:tacky:test:greet"
+
+    # The suite's component: its handle ("" until the first test brings it
+    # up), and every event it has emitted, in order.
+    variable C ""
+    variable Events {}
+
+    variable _awaitCounter 0
+
+    # -- the component side -----------------------------------------------------
+
+    proc onEvent {h ev} {
+        variable Events
+        lappend Events [list $h $ev]
+        set [namespace current]::tick 1
+    }
+
+    # The next event of TYPE from handle H after index FROM, or "" within
+    # the suite's budget; sets the caller's `at` to the index after it.
+    proc nextEvent {h type from {timeout ""}} {
+        variable Events
+        variable TIMEOUT
+        if {$timeout eq ""} { set timeout $TIMEOUT }
+        set end [expr {[clock milliseconds] + $timeout}]
+        while 1 {
+            for {set i $from} {$i < [llength $Events]} {incr i} {
+                lassign [lindex $Events $i] eh ev
+                if {$eh eq $h && [dict get $ev type] eq $type} {
+                    uplevel 1 [list set at [expr {$i + 1}]]
+                    return $ev
+                }
+            }
+            set left [expr {$end - [clock milliseconds]}]
+            if {$left <= 0} { return "" }
+            set tid [after [expr {min($left, 50)}] [list set [namespace current]::tick 0]]
+            vwait [namespace current]::tick
+            after cancel $tid
+        }
+    }
+
+    # The two-stage greeting: a form asking for a name, then a note with
+    # the greeting. The first stage's state comes back with the second, which
+    # refuses to greet without it.
+    proc greet {h req} {
+        if {[dict get $req action] eq "cancel"} {
+            return [dict create status canceled]
+        }
+        if {[dict get $req first]} {
+            set form [dict create type form title "Greeting" instructions "Who are you?" \
+                fields [list [dict create var name type text-single label "Your name" \
+                    required 1 desc "" value {}]]]
+            return [dict create status executing form $form actions {complete} \
+                default complete notes {} state asked]
+        }
+        if {[dict get $req state] ne "asked"} {
+            tacky::xmpp::component fail bad-request -text "the first stage's state did not come back"
+        }
+        set values [dict get $req values]
+        set name [expr {[dict exists $values name] ? [lindex [dict get $values name] 0] : ""}]
+        return [dict create status completed form "" \
+            notes [list [dict create type info text "Hello, $name"]] state done]
+    }
+
+    # A message to the component comes back from the address it was sent
+    # to, to its sender, with the same body.
+    proc echo {h node} {
+        set from [dict get $node attrs from]
+        set to [dict get $node attrs to]
+        set body [xsearch $node body -get body]
+        if {$body eq ""} return
+        tacky::xmpp::component send $h [j message -to $from -from $to -type chat \
+            -id echo-[clock microseconds] { j body -body "echo: $body" }]
+    }
+
+    proc componentUp {} {
+        variable C
+        variable Events
+        variable NODE
+        if {$C ne "" && [dict get [tacky::xmpp::component status $C] ready]} return
+        if {$C eq ""} {
+            set c [server_component]
+            set C [tacky::xmpp::component new -domain [dict get $c domain] \
+                -secret [dict get $c secret] -host [server_address] -port [dict get $c port] \
+                -name "Tacky test component" -backoff {500} \
+                -command [namespace current]::onEvent]
+            tacky::xmpp::component disco $C identity component generic -name "Tacky test component"
+            tacky::xmpp::component adhoc $C command $NODE -name "Greet me" \
+                -command [namespace current]::greet
+            tacky::xmpp::component handle $C message [namespace current]::echo
+        }
+        set from [llength $Events]
+        tacky::xmpp::component connect $C
+        if {[nextEvent $C ready $from] eq ""} {
+            error "the component never became ready: [lrange $Events $from end]"
+        }
+    }
+
+    proc componentDown {} {
+        variable C
+        if {$C eq ""} return
+        catch {tacky::xmpp::component destroy $C}
+        set C ""
+    }
+
+    # -- the user side ------------------------------------------------------------
+
+    proc bringUp {} {
+        variable HOST
+        variable ROMEO
+        componentUp
+        server_tacky
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        tacky account enable -acc $ROMEO
+        wait_events {
+            {conn <State> -acc romeo@example.local -state connected}
+            {message <CatchupDone> -acc romeo@example.local}
+        }
+    }
+
+    proc cleanup {} {
+        catch {tacky destroy}
+    }
+
+    # Call one of the client's callback commands (`-command`/`-onerror`)
+    # and wait for whichever answers; {ok VALUE} or {error TEXT}.
+    proc ask {script} {
+        variable TIMEOUT
+        set var [namespace current]::_ask_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        set ok [list apply {{var args} { set $var [list ok [lindex $args 0]] }} $var]
+        set err [list apply {{var args} { set $var [list error [lindex $args 0]] }} $var]
+        uplevel 1 [string map [list %OK [list $ok] %ERR [list $err]] $script]
+        wait_var $var $TIMEOUT
+        set r [set $var]
+        unset $var
+        return $r
+    }
+
+    proc awaitEvent {args} {
+        variable TIMEOUT
+        set script [lindex $args end]
+        set listenerArgs [lrange $args 0 end-1]
+        set var [namespace current]::_await_[incr [namespace current]::_awaitCounter]
+        set $var ""
+        set tag [tacky listen {*}$listenerArgs [list apply {{var argsL} {
+            set $var $argsL
+        }} $var]]
+        uplevel 1 $script
+        try {
+            wait_var $var $TIMEOUT
+        } on error {msg} {
+            tacky unlisten $tag
+            error "awaitEvent timeout waiting for [lrange $listenerArgs 0 1]: $msg"
+        }
+        tacky unlisten $tag
+        return [set $var]
+    }
+
+    set common {
+        -constraints withServer
+        -setup { ::test::component_int::bringUp }
+        -cleanup { ::test::component_int::cleanup }
+    }
+
+    test component-int-the-component-is-ready-as-its-domain \
+        {the component is ready on the rig's listener as component.example.local, and its server is example.local} \
+        {*}$common \
+        -body {
+            variable C
+            set st [tacky::xmpp::component status $C]
+            list [dict get $st state] [dict get $st ready] [dict get $st domain] [dict get $st server]
+        } -result {connected 1 component.example.local example.local}
+
+    test component-int-a-user-discovers-the-registered-identity \
+        {a user's disco#info to component.example.local, routed by the server, is answered with the identity the component registered} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            lassign [ask {
+                [tacky client $ROMEO] disco info -jid component.example.local -command %OK -onerror %ERR
+            }] how info
+            if {$how ne "ok"} { error "disco#info was refused: $info" }
+            set ids [lmap i [dict get $info identities] {
+                list [dict get $i category] [dict get $i type] [dict get $i name]
+            }]
+            list $ids [expr {"http://jabber.org/protocol/disco#info" in [dict get $info features]}] \
+                [expr {"http://jabber.org/protocol/commands" in [dict get $info features]}]
+        } -result {{{component generic {Tacky test component}}} 1 1}
+
+    test component-int-a-user-runs-a-two-stage-command \
+        {a user lists the component's commands and runs the two-stage one through lib/taco's adhoc client: a form, then the greeting with the name the form carried} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable NODE
+            lassign [ask {
+                [tacky client $ROMEO] adhoc list -jid component.example.local -command %OK -onerror %ERR
+            }] how list
+            if {$how ne "ok"} { error "the command list was refused: $list" }
+            set listed [lmap c $list { list [dict get $c node] [dict get $c name] }]
+            lassign [ask {
+                [tacky client $ROMEO] adhoc execute -jid component.example.local -node $NODE \
+                    -command %OK -onerror %ERR
+            }] how first
+            if {$how ne "ok"} { error "the first stage was refused: $first" }
+            set fields [lmap f [dict get [dict get $first form] fields] { dict get $f var }]
+            lassign [ask {
+                [tacky client $ROMEO] adhoc execute -jid component.example.local -node $NODE \
+                    -sessionid [dict get $first sessionid] -action complete \
+                    -values {name Romeo} -command %OK -onerror %ERR
+            }] how last
+            if {$how ne "ok"} { error "the second stage was refused: $last" }
+            list $listed [dict get $first status] $fields [dict get $first actions] \
+                [dict get $last status] [lmap n [dict get $last notes] { dict get $n text }] \
+                [expr {[dict get $last sessionid] eq [dict get $first sessionid]}]
+        } -result {{{urn:tacky:test:greet {Greet me}}} executing name complete completed {{Hello, Romeo}} 1}
+
+    test component-int-a-message-is-echoed-back-to-the-user \
+        {a message from a user to bot@component.example.local reaches the component, which answers from that address, and the answer arrives at the user} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable BOT
+            set body "ping [clock microseconds]"
+            set ev [awaitEvent message <New> -acc $ROMEO -jid $BOT {
+                [tacky client $ROMEO] conn writeImmediate [j message -to $BOT -type chat \
+                    -id m[clock microseconds] { j body -body $body }]
+            }]
+            list [dict get $ev -jid] [expr {[::test::helpers::msgText [dict get $ev -message]] eq "echo: $body"}]
+        } -result {bot@component.example.local 1}
+
+    test component-int-the-component-asks-the-server \
+        {a request from the component to the server domain (disco#info) is answered with a result} \
+        {*}$common \
+        -body {
+            variable C
+            variable TIMEOUT
+            set var [namespace current]::_req
+            set $var ""
+            tacky::xmpp::component request $C [j iq -type get -to example.local {
+                j query -ns http://jabber.org/protocol/disco#info
+            }] -command [list apply {{var r} { set $var $r }} $var]
+            wait_var $var $TIMEOUT
+            set r [set $var]
+            list [dict get $r ok] [xsearch [dict get $r node] -get @from] \
+                [expr {[llength [xsearch [dict get $r node] query identity]] > 0}]
+        } -result {1 example.local 1}
+
+    test component-int-a-wrong-secret-is-fatal-and-not-redialled \
+        {the server refuses a component with the wrong secret: error fatal 1 with not-authorized, then disconnected, and no second dial} \
+        -constraints withServer \
+        -body {
+            variable Events
+            set c [server_component]
+            set bad [tacky::xmpp::component new -domain [dict get $c domain] \
+                -secret not-the-secret -host [server_address] -port [dict get $c port] \
+                -backoff {200} -command [namespace current]::onEvent]
+            try {
+                set from [llength $Events]
+                tacky::xmpp::component connect $bad
+                set e [nextEvent $bad error $from]
+                set d [nextEvent $bad disconnected $from]
+                # Five backoffs' worth: a redial would say connecting again.
+                set pause [namespace current]::_pause
+                set $pause 0
+                after 1000 [list set $pause 1]
+                vwait $pause
+                set dials 0
+                foreach x [lrange $Events $from end] {
+                    lassign $x h ev
+                    if {$h eq $bad && [dict get $ev type] eq "state"
+                        && [dict get $ev state] eq "connecting"} { incr dials }
+                }
+                list [dict get $e fatal] [dict get $e condition] [expr {$d ne ""}] $dials \
+                    [dict get [tacky::xmpp::component status $bad] state]
+            } finally {
+                tacky::xmpp::component destroy $bad
+            }
+        } -result {1 not-authorized 1 1 disconnected}
+
+    componentDown
+}

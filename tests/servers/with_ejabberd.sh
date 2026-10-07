@@ -51,7 +51,9 @@ export XMPP_SERVER="ejabberd"
 _check_ready() {
   local status
   status=$(timeout 20 "$CTR" exec "${CONTAINER_NAME}" ejabberdctl status 2>/dev/null) || return 1
-  [[ $status == *"is running in that node"* ]]
+  [[ $status == *"is running in that node"* ]] \
+    && lib_port_open "${PORT_HOST}" \
+    && lib_port_open "${COMPONENT_PORT_HOST}"
 }
 
 _register_user() {
@@ -110,6 +112,17 @@ listen:
       /api: mod_http_api
       /bosh: mod_bosh
       /oauth: ejabberd_oauth
+  -
+    # XEP-0114 external components (lib/xmpp/component's integration suite),
+    # on the loopback only: the one component the rig accepts, with the
+    # secret _lib.sh exports.
+    port: ${COMPONENT_PORT_HOST}
+    ip: "127.0.0.1"
+    module: ejabberd_service
+    access: all
+    hosts:
+      "${COMPONENT_DOMAIN}":
+        password: "${XMPP_COMPONENT_SECRET}"
 
 s2s_use_starttls: optional
 

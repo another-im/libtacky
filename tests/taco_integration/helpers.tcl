@@ -24,6 +24,10 @@ namespace eval ::test::server {
     # And its HTTP port (XMPP_HTTP_PORT: Prosody's OAuth endpoints), 5280.
     variable HTTP_PORT [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne "" ? $::env(XMPP_HTTP_PORT) : 5280}]
     variable DOMAIN example.local
+    # The XEP-0114 component listener (_lib.sh exports XMPP_COMPONENT_PORT
+    # and XMPP_COMPONENT_SECRET), 5347 and the rig's fixed secret when unset.
+    variable COMPONENT_PORT [expr {[info exists ::env(XMPP_COMPONENT_PORT)] && $::env(XMPP_COMPONENT_PORT) ne "" ? $::env(XMPP_COMPONENT_PORT) : 5347}]
+    variable COMPONENT_SECRET [expr {[info exists ::env(XMPP_COMPONENT_SECRET)] && $::env(XMPP_COMPONENT_SECRET) ne "" ? $::env(XMPP_COMPONENT_SECRET) : "tacky-component-secret"}]
 }
 
 # The binding (tackymedia::rtc) is built with libtackymedia linked in.
@@ -111,6 +115,16 @@ proc server_address {} {
     set host [server_connect_host]
     if {$host ne ""} { return $host }
     return $::test::server::HOST
+}
+
+# The rig's external component, as a dict {domain D port P secret S}: the
+# domain the server accepts a component for (component.<domain>), the
+# listener's port and the handshake secret. The address to dial is
+# server_address.
+proc server_component {} {
+    return [dict create domain component.$::test::server::DOMAIN \
+        port $::test::server::COMPONENT_PORT \
+        secret $::test::server::COMPONENT_SECRET]
 }
 
 # What the launcher's environment says about reaching the server: `-tls-ca
