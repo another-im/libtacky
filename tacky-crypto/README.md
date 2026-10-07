@@ -33,11 +33,21 @@ into the `sqlite3` package alongside SQLCipher's own amalgamation.
 | `src/ffi.rs`, `include/tacky_crypto.h` | the same face for C: `tacky_crypto_*`, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, every code provoked, the header compiled with `-Werror` |
 | `tests/consumers.rs` | the three consumers' constructions rebuilt from the primitives |
+| `tests/wipe.rs` | key material zeroed before its memory is freed: an allocator that scans every freed block for a known key's state |
 
 Nothing here implements a primitive: `aes`, `aes-gcm`, `cbc`, `ctr`, `hmac`,
 `sha1`, `sha2`, `sha3`, `hkdf`, `pbkdf2`, `x25519-dalek`, `curve25519-dalek` and
 `getrandom` do, all pure Rust, constant-time where it matters, with hardware
 AES where the target has it.
+
+Key material is zeroed when the state holding it is dropped (review of
+2026-10-07, S2): the cipher crates by their `zeroize` features (`aes`, `cbc`,
+`ctr`, `aes-gcm`, and `ghash` and `polyval` for the GHASH key), the digest,
+HMAC and HKDF states by `src/hash.rs`'s `Wiped`, since `hmac` 0.12, the SHA
+crates and `hkdf` 0.12 have no such feature. What stays out of reach is the
+crates' own stack temporaries (HMAC's finishing copy of its outer state,
+HKDF's per-block clone, PBKDF2's keyed HMAC for the whole derivation); the
+heap, where a freed block keeps its bytes until reused, is clean.
 
 ## Building and testing
 

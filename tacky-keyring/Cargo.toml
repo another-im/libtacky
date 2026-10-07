@@ -30,9 +30,10 @@ zeroize = "1"
 [features]
 ## The short test suite's key derivation: Argon2id at 8 MiB and one pass
 ## instead of 64 MiB and three, so the suites that derive dozens of keys take
-## seconds rather than minutes in a debug build. Test-only: a release build
-## with it on fails to compile (src/keyring.rs), and nothing but the test
-## targets enables it. What is written under either is read under both, since
+## seconds rather than minutes in a debug build. Test-only: a release or
+## optimised build with it on fails (build.rs, whatever the profile's debug
+## assertions; src/keyring.rs's compile_error! besides), and nothing but the
+## test targets enables it. What is written under either is read under both, since
 ## every slot records its parameters.
 fast-kdf = []
 

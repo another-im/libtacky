@@ -10,7 +10,7 @@ use std::fmt;
 
 use hmac::Mac;
 use sha1::Sha1;
-use sha2::digest::{FixedOutput, Update};
+use sha2::digest::{FixedOutputReset, Update};
 use sha2::{Sha256, Sha512};
 use sha3::{Sha3_256, Sha3_512};
 
@@ -53,13 +53,45 @@ trait Streaming: Send {
     fn finish(self: Box<Self>) -> Vec<u8>;
 }
 
-impl<T: Update + FixedOutput + Send> Streaming for T {
+impl<T: Update + FixedOutputReset + Send> Streaming for Wiped<T> {
     fn update(&mut self, data: &[u8]) {
-        Update::update(self, data);
+        Update::update(&mut self.0, data);
     }
 
-    fn finish(self: Box<Self>) -> Vec<u8> {
-        self.finalize_fixed().to_vec()
+    /// Finished in place (`FixedOutputReset`), so the state is never moved
+    /// out of the box that [`Wiped`] zeroes when it is dropped here.
+    fn finish(mut self: Box<Self>) -> Vec<u8> {
+        self.0.finalize_fixed_reset().to_vec()
+    }
+}
+
+/// A RustCrypto state zeroed when it is dropped (review of 2026-10-07, S2).
+///
+/// An HMAC's state is the compression state of its key xor ipad and xor
+/// opad, which computes the MAC as well as the key does; HKDF's is the PRK's
+/// HMAC state. hmac 0.12, sha1, sha2, sha3 and hkdf 0.12 have no `zeroize`
+/// feature, so the states are wiped here, as the whole flat value: they are
+/// arrays of words and counters with no pointer and no drop glue (checked at
+/// compile time below), so zero bytes are all there is to them and nothing
+/// reads them afterwards. What this cannot reach is inside the crates: the
+/// copies they make on the stack while finishing (HMAC's outer hash clones
+/// the opad state, HKDF's expand clones the PRK state per block, PBKDF2 keys
+/// an HMAC on the stack for the whole derivation) and a state's move into
+/// its box when it is built. Those are stack, which the next call
+/// overwrites; the heap, where a freed block stays as it was until reused,
+/// is what this wipes.
+struct Wiped<T>(T);
+
+impl<T> Drop for Wiped<T> {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        const { assert!(!std::mem::needs_drop::<T>(), "a wiped state is flat: no drop glue to run on its zeroes") };
+        // SAFETY: `self.0` is a live, exclusively borrowed T, so the pointer
+        // is valid and aligned for a write of size_of::<T>() bytes. T holds
+        // no pointer or reference (the RustCrypto states above) and has no
+        // drop glue (the assertion), so overwriting it leaks nothing and
+        // nothing observes the zeroes before the memory is freed.
+        unsafe { zeroize::zeroize_flat_type(&mut self.0) }
     }
 }
 
@@ -103,12 +135,14 @@ pub struct Digest(Running);
 impl Digest {
     /// Start a digest.
     pub fn new(hash: Hash) -> Self {
+        // Wiped too: a digest of a secret (SCRAM's salted password, a
+        // passphrase hashed by a caller) holds that secret's last block.
         let state: Box<dyn Streaming> = match hash {
-            Hash::Sha1 => Box::new(Sha1::default()),
-            Hash::Sha256 => Box::new(Sha256::default()),
-            Hash::Sha512 => Box::new(Sha512::default()),
-            Hash::Sha3_256 => Box::new(Sha3_256::default()),
-            Hash::Sha3_512 => Box::new(Sha3_512::default()),
+            Hash::Sha1 => Box::new(Wiped(Sha1::default())),
+            Hash::Sha256 => Box::new(Wiped(Sha256::default())),
+            Hash::Sha512 => Box::new(Wiped(Sha512::default())),
+            Hash::Sha3_256 => Box::new(Wiped(Sha3_256::default())),
+            Hash::Sha3_512 => Box::new(Wiped(Sha3_512::default())),
         };
         Digest(Running { hash, state })
     }
@@ -144,11 +178,11 @@ impl Hmac {
         // shorter one, so no length is refused.
         const ANY_KEY: &str = "HMAC takes a key of any length";
         let state: Box<dyn Streaming> = match hash {
-            Hash::Sha1 => Box::new(hmac::Hmac::<Sha1>::new_from_slice(key).expect(ANY_KEY)),
-            Hash::Sha256 => Box::new(hmac::Hmac::<Sha256>::new_from_slice(key).expect(ANY_KEY)),
-            Hash::Sha512 => Box::new(hmac::Hmac::<Sha512>::new_from_slice(key).expect(ANY_KEY)),
-            Hash::Sha3_256 => Box::new(hmac::Hmac::<Sha3_256>::new_from_slice(key).expect(ANY_KEY)),
-            Hash::Sha3_512 => Box::new(hmac::Hmac::<Sha3_512>::new_from_slice(key).expect(ANY_KEY)),
+            Hash::Sha1 => Box::new(Wiped(hmac::Hmac::<Sha1>::new_from_slice(key).expect(ANY_KEY))),
+            Hash::Sha256 => Box::new(Wiped(hmac::Hmac::<Sha256>::new_from_slice(key).expect(ANY_KEY))),
+            Hash::Sha512 => Box::new(Wiped(hmac::Hmac::<Sha512>::new_from_slice(key).expect(ANY_KEY))),
+            Hash::Sha3_256 => Box::new(Wiped(hmac::Hmac::<Sha3_256>::new_from_slice(key).expect(ANY_KEY))),
+            Hash::Sha3_512 => Box::new(Wiped(hmac::Hmac::<Sha3_512>::new_from_slice(key).expect(ANY_KEY))),
         };
         Hmac(Running { hash, state })
     }
@@ -171,13 +205,17 @@ pub fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) -> Resu
     // HMAC pads an empty key with zeros to the block size, exactly as it does
     // the RFC's 32 zero bytes, so tackycrypto's explicit zero salt and an empty
     // one give the same key; `None` is the crate's spelling of that default.
-    hkdf::Hkdf::<Sha256>::new((!salt.is_empty()).then_some(salt), ikm)
-        .expand(info, out)
-        .map_err(|_| Error::Length)
+    // The PRK's HMAC state, wiped when the derivation is done.
+    let prk = Wiped(hkdf::Hkdf::<Sha256>::new((!salt.is_empty()).then_some(salt), ikm));
+    prk.0.expand(info, out).map_err(|_| Error::Length)
 }
 
 /// PBKDF2-HMAC (RFC 8018) of `password` under `salt` for `rounds`
 /// iterations, filling `out`. SQLCipher's key derivation.
+///
+/// The crate keys its HMAC with `password` on the stack for the whole
+/// derivation and does not wipe it ([`Wiped`] says why that is out of reach);
+/// `out` is the caller's to wipe.
 ///
 /// RFC 8018 requires a positive count, and the `pbkdf2` crate would quietly
 /// run one iteration for 0; a count of 0 is a mistake in the caller's
@@ -411,6 +449,24 @@ mod tests {
             let mut out = vec![0; expected.len() / 2];
             pbkdf2(hash, password, b"salt", rounds, &mut out).unwrap();
             assert_eq!(out, hex(expected), "{hash:?} {rounds}");
+        }
+    }
+
+    /// RFC 6070 §2's two cases with inputs of their own: a 25-byte output,
+    /// two blocks of PBKDF2 with the second cut short, from a 24-byte
+    /// password and a 36-byte salt; and a password and a salt with a NUL
+    /// inside, which must reach HMAC whole (the third case, c = 16777216,
+    /// is left out for its time).
+    #[test]
+    fn pbkdf2_rfc6070_long_and_nul_inputs() {
+        let cases: [(&[u8], &[u8], &str); 2] = [
+            (b"passwordPASSWORDpassword", b"saltSALTsaltSALTsaltSALTsaltSALTsalt", "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038"),
+            (b"pass\0word", b"sa\0lt", "56fa6aa75548099dcc37d7f03425e0c3"),
+        ];
+        for (password, salt, expected) in cases {
+            let mut out = vec![0; expected.len() / 2];
+            pbkdf2(Hash::Sha1, password, salt, 4096, &mut out).unwrap();
+            assert_eq!(out, hex(expected), "{password:?}");
         }
     }
 

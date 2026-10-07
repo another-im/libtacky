@@ -5,7 +5,7 @@
 //! Every pointer is checked before it becomes a slice, every result lands in
 //! a caller's buffer, and no panic crosses the boundary: the one wrapper
 //! every function goes through catches it and answers
-//! [`TACKY_CRYPTO_E_INVALID`].
+//! [`TACKY_CRYPTO_E_INTERNAL`].
 #![allow(unsafe_code)]
 // The signatures are C's, argument for argument; bundling them into structs
 // would only move the count into the header.
@@ -26,12 +26,17 @@ pub const TACKY_CRYPTO_E_RANDOM: c_int = -1;
 /// A key, IV, input or output length the primitive does not take, or an
 /// output buffer too small for the result.
 pub const TACKY_CRYPTO_E_LENGTH: c_int = -2;
-/// Padding, a tag or a key did not verify, or a panic was caught.
+/// Padding, a tag or a key did not verify.
 pub const TACKY_CRYPTO_E_INVALID: c_int = -3;
 /// A null pointer where bytes were expected.
 pub const TACKY_CRYPTO_E_NULL: c_int = -4;
 /// A hash or mode number the header does not define.
 pub const TACKY_CRYPTO_E_ARG: c_int = -5;
+/// A panic below the boundary, caught there. Its own code since 2026-10-07
+/// (review of tacky-crypto and tacky-keyring, nit 2): it was
+/// [`TACKY_CRYPTO_E_INVALID`], so a bug read to SQLCipher and the ratchet
+/// as a forgery or bad padding.
+pub const TACKY_CRYPTO_E_INTERNAL: c_int = -6;
 
 /// [`Hash::Sha1`].
 pub const TACKY_CRYPTO_SHA1: c_int = 1;
@@ -95,7 +100,7 @@ fn guarded<T>(on_panic: T, f: impl FnOnce() -> T) -> T {
 
 /// The status of a function body, as the header's codes.
 fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
-    guarded(TACKY_CRYPTO_E_INVALID, || f().map_or_else(|code| code, |()| 0))
+    guarded(TACKY_CRYPTO_E_INTERNAL, || f().map_or_else(|code| code, |()| 0))
 }
 
 /// `len` bytes at `ptr`; a null pointer is the empty slice when `len` is 0.
@@ -183,8 +188,8 @@ unsafe fn feed<T>(ctx: *mut Stream<T>, data: *const u8, len: usize, update: fn(&
     let Some(ctx) = (unsafe { ctx.as_mut() }) else { return };
     // The state is taken out for the call, so a panic leaves the code in
     // its place rather than a half-updated digest.
-    let state = mem::replace(&mut ctx.0, Err(TACKY_CRYPTO_E_INVALID));
-    ctx.0 = guarded(Err(TACKY_CRYPTO_E_INVALID), || {
+    let state = mem::replace(&mut ctx.0, Err(TACKY_CRYPTO_E_INTERNAL));
+    ctx.0 = guarded(Err(TACKY_CRYPTO_E_INTERNAL), || {
         let mut state = state?;
         // SAFETY: passed on from this function's contract.
         update(&mut state, unsafe { bytes(data, len) }?);
@@ -437,19 +442,21 @@ pub unsafe extern "C" fn tacky_crypto_aes_gcm_open(key: *const u8, key_len: usiz
     unsafe { aead(aes::gcm_open, key, key_len, nonce, nonce_len, aad, aad_len, data, len, out, out_cap, out_len) }
 }
 
-/// The X25519 public key of a secret; nothing happens on a null pointer.
+/// The X25519 public key of a secret, or `E_NULL` with nothing written.
+/// It returned nothing until 2026-10-07 (review of tacky-crypto and
+/// tacky-keyring, nit 1), so a caller could not tell a NULL from a key.
 ///
 /// # Safety
 /// As the header states for `tacky_crypto_x25519_public`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tacky_crypto_x25519_public(secret: *const u8, out: *mut u8) {
+pub unsafe extern "C" fn tacky_crypto_x25519_public(secret: *const u8, out: *mut u8) -> c_int {
     run(|| {
         // SAFETY: the header asks for 32 readable bytes at `secret`.
         let public = curve::x25519_public(unsafe { array(secret) }?);
         // SAFETY: the header asks for 32 writable bytes at `out`.
         unsafe { bytes_mut(out, 32) }?.copy_from_slice(&public);
         Ok(())
-    });
+    })
 }
 
 /// X25519 key agreement.
@@ -519,7 +526,11 @@ mod tests {
 
     #[test]
     fn a_panic_is_reported_not_unwound() {
-        assert_eq!(run(|| panic!("below the boundary")), TACKY_CRYPTO_E_INVALID);
+        assert_eq!(run(|| panic!("below the boundary")), TACKY_CRYPTO_E_INTERNAL);
+        // A streaming context whose update panicked holds the same code.
+        let mut ctx = Stream::<Vec<u8>>(Ok(Vec::new()));
+        unsafe { feed(&mut ctx, [1u8].as_ptr(), 1, |_, _| panic!("in an update")) };
+        assert_eq!(ctx.0, Err(TACKY_CRYPTO_E_INTERNAL));
     }
 
     #[test]

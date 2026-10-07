@@ -58,7 +58,7 @@ set rc [catch {tacky::crypto::box_open anotherim-fpush-encrypted-v1 $fixedPriv [
 check "a too-short envelope is an error" {$rc == 1}
 check "errorcode names ARG" {[lindex $::errorCode 3] eq "ARG"}
 
-set badVersion [replace_byte $fixedEnvelope 0 2]
+set badVersion [replace_byte $fixedEnvelope 0 3]
 set rc [catch {tacky::crypto::box_open anotherim-fpush-encrypted-v1 $fixedPriv $badVersion} msg]
 check "an unsupported version is an error" {$rc == 1}
 check "errorcode names ARG for a bad version" {[lindex $::errorCode 3] eq "ARG"}
@@ -200,6 +200,58 @@ foreach {what label} {"an empty label" "" "a label of 256 bytes" {[string repeat
 }
 set rc [catch {tacky::crypto::box_seal drafts-v1 $bPub} msg]
 check "box_seal wants three arguments" {$rc == 1 && [string match "wrong # args*" $msg]}
+
+# -- the envelope binds both public keys (version 2), and reads version 1 ----
+# Review of tacky-crypto, S1: X25519 ignores bit 255 of u and reads u + p as
+# u, so a version 1 envelope (the label alone as HKDF info) had re-encoded
+# twins that opened to the same plaintext. box_seal writes version 2, whose
+# info adds the ephemeral and the recipient's public keys; box_open refuses
+# a non-canonical ephemeral key in either version.
+# The byte string with byte AT xor MASK.
+proc flip_bit {bytes at mask} {
+    binary scan $bytes c* v
+    lset v $at [expr {([lindex $v $at] ^ $mask) & 0xff}]
+    return [binary format c* $v]
+}
+# HKDF-SHA256 (RFC 5869) under 32 zero bytes of salt, 32 bytes out: one
+# extract and one expand block, built from hmac to seal a version 1
+# envelope here, as only the push server does.
+proc hkdf32 {ikm info} {
+    set prk [tacky::crypto::hmac sha-256 [string repeat \x00 32] $ikm]
+    return [tacky::crypto::hmac sha-256 $prk "$info\x01"]
+}
+# A version 1 envelope to bPub whose ephemeral key is the u given: for u = 9,
+# the base point, X25519(bPriv, 9) is bPub, so the shared secret is known
+# here without an ephemeral secret.
+proc v1_envelope {label ephU shared plain} {
+    set nonce [tacky::crypto::random 12]
+    set sealed [tacky::crypto::aead_seal [hkdf32 $shared $label] $nonce $label $plain]
+    set n [expr {[string length $sealed] - 16}]
+    return "\x01$ephU$nonce[string range $sealed $n end][string range $sealed 0 [expr {$n - 1}]]"
+}
+set sealed [tacky::crypto::box_seal drafts-v1 $bPub "bound"]
+check "box_seal writes envelope version 2" {[string index $sealed 0] eq "\x02"}
+set rc [catch {tacky::crypto::box_open drafts-v1 $bPriv [flip_bit $sealed 32 0x80]} msg]
+check "a version 2 envelope with bit 255 of its ephemeral key set is refused" \
+    {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set rc [catch {tacky::crypto::box_open drafts-v1 $bPriv "\x01[string range $sealed 1 end]"} msg]
+check "a version 2 envelope relabelled version 1 does not open" \
+    {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
+set nine "\x09[string repeat \x00 31]"
+set old [v1_envelope drafts-v1 $nine $bPub "sealed before the change"]
+check "a version 1 envelope still opens" \
+    {[tacky::crypto::box_open drafts-v1 $bPriv $old] eq "sealed before the change"}
+set rc [catch {tacky::crypto::box_open drafts-v1 $bPriv [flip_bit $old 32 0x80]} msg]
+check "a version 1 envelope with bit 255 of its ephemeral key set is refused" \
+    {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO" && $msg eq "the ephemeral key is not canonical"}
+# 9 + p = 2^255 - 10: the same point as 9, in an encoding X25519 never writes.
+set ninePlusP "\xf6[string repeat \xff 30]\x7f"
+set rc [catch {tacky::crypto::box_open drafts-v1 $bPriv "\x01$ninePlusP[string range $old 33 end]"} msg]
+check "a version 1 envelope whose ephemeral u is re-encoded as u + p is refused" \
+    {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO" && $msg eq "the ephemeral key is not canonical"}
+set rc [catch {tacky::crypto::box_open drafts-v1 $bPriv "\x03[string range $sealed 1 end]"} msg]
+check "an envelope of version 3 is an ARG error naming it" \
+    {$rc == 1 && [lindex $::errorCode 3] eq "ARG" && $msg eq "unsupported envelope version 3"}
 
 # -- aead_seal / aead_open: AES-256-GCM, the GCM paper's test case 16 ---------
 set gKey [binary decode hex feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308]

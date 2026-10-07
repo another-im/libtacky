@@ -1,13 +1,21 @@
 # The sqlite3 package (ext/sqlite3: SQLCipher over tacky-crypto) under the
 # machine's tclsh. Plain asserts, the shape of the other extension suites.
-# Usage: tclsh9.0 test_sqlite3.tcl /path/to/_build/ext/sqlite3 ?/path/to/sqlcipher-src?
-# The SQLCipher tree (deps.mk passes SQLCIPHER_SRC) holds the reference
-# databases the known-answer section opens; without it that section skips.
+# Usage: tclsh9.0 test_sqlite3.tcl ?-allow-skip? /path/to/_build/ext/sqlite3 ?/path/to/sqlcipher-src?
+# The SQLCipher tree (deps.mk passes SQLCIPHER_SRC, the tarball it fetches
+# and unpacks under _build/sqlcipher/) holds the reference databases the
+# known-answer section opens. Without it that section fails the suite: those
+# databases are the only proof that a file stock SQLCipher wrote opens here,
+# and a gate that forgot the argument used to pass with one line of output
+# (review of tacky-crypto and tacky-keyring, 2026-10-07, S7). -allow-skip
+# makes it a skip instead, counted in the summary line.
+set allowSkip [expr {"-allow-skip" in $argv}]
+set argv [lsearch -all -inline -not -exact $argv -allow-skip]
 lappend auto_path [lindex $argv 0]
 set sqlcipherSrc [lindex $argv 1]
 
 set fails 0
 set passes 0
+set skips 0
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name"; incr ::passes } else { puts "FAIL $name"; incr ::fails }
 }
@@ -249,7 +257,14 @@ db close
 # agree with OpenSSL's byte for byte, or page 1 is "not a database".
 set res [file join $sqlcipherSrc sqlcipher-resources]
 if {$sqlcipherSrc eq "" || ![file isdirectory $res]} {
-    puts "skip the reference databases: no SQLCipher tree given (argument 2)"
+    set why [expr {$sqlcipherSrc eq "" ? "no SQLCipher tree given (argument 2)" : "no sqlcipher-resources/ under $sqlcipherSrc"}]
+    if {$allowSkip} {
+        puts "SKIP the reference databases: $why (-allow-skip)"
+        incr skips
+    } else {
+        puts "FAIL the reference databases: $why; -allow-skip runs the suite without them"
+        incr fails
+    }
 } else {
     # Copies: cipher_migrate rewrites its file, and the tarball stays as fetched.
     proc ref {name} {
@@ -313,6 +328,19 @@ if {$sqlcipherSrc eq "" || ![file isdirectory $res]} {
     db close
 }
 
+# The suite itself, run again without the tree: it must fail rather than
+# skip, and with -allow-skip pass with the skip counted. Only from a run
+# that has the tree, so the children do not recurse.
+if {$sqlcipherSrc ne ""} {
+    set me [info script]
+    set rc [catch {exec [info nameofexecutable] $me [lindex $argv 0] 2>@1} out]
+    check "without the SQLCipher tree the suite fails, naming the section" \
+        {$rc == 1 && [string match "*FAIL the reference databases: no SQLCipher tree given*" $out]}
+    set rc [catch {exec [info nameofexecutable] $me -allow-skip [lindex $argv 0] 2>@1} out]
+    check "... and with -allow-skip passes, the skip counted" \
+        {$rc == 0 && [regexp {sqlite3: \d+ passed, 0 failed, 1 skipped} $out]}
+}
+
 file delete -force $dir
-puts "sqlite3: $passes passed, $fails failed"
+puts "sqlite3: $passes passed, $fails failed, $skips skipped"
 exit [expr {$fails > 0}]
