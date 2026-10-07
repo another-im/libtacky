@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""native/tacky-core/include/tacky_stream.h against the Rust it declares.
+"""tacky-core/include/tacky_stream.h against the Rust it declares.
 
     python3 tools/check-core-header.py [HEADER [RUST_DIR [PREFIX]]]
 
@@ -8,7 +8,7 @@ check-headers`; tacky_stream.h, the stream core's ABI (tacky_stream_*) and
 the fragment API (tacky_xml_*), is written by hand, because its modules are
 kept out of cbindgen's header (the `cbindgen:ignore` on them), and ext/
 and every host compile against the header, not the Rust. This reads every
-matching `extern "C" fn` under native/tacky-core/src and every matching
+matching `extern "C" fn` under tacky-core/src and every matching
 prototype in the header, maps the Rust types to the C ones cbindgen would
 write for them (with usize_is_size_t, as tacky_ffi.h is configured), and
 fails on a function one side has and the other lacks, or on a parameter or
@@ -145,8 +145,8 @@ def header_functions(header):
 
 
 def main():
-    header = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'native/tacky-core/include/tacky_stream.h')
-    rust_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'native/tacky-core/src')
+    header = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'tacky-core/include/tacky_stream.h')
+    rust_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, 'tacky-core/src')
     global PREFIX
     if len(sys.argv) > 3:
         PREFIX = sys.argv[3]
@@ -174,7 +174,7 @@ def main():
     if bad:
         for b in bad:
             print('check-core-header: ' + b, file=sys.stderr)
-        print('check-core-header: %s does not match native/tacky-core/src' % rel, file=sys.stderr)
+        print('check-core-header: %s does not match tacky-core/src' % rel, file=sys.stderr)
         return 1
     print('%s matches the Rust (%d functions)' % (rel, len(c)))
     return 0

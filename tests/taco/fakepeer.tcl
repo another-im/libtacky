@@ -198,7 +198,7 @@ snit::type fakepeer {
     option -oauth-tokens -default {}
     option -bind-as -default ""
     option -refuse-bind -default ""
-    # Behind the stream core's relay (native/tacky-core/examples/
+    # Behind the stream core's relay (tacky-core/examples/
     # stream_relay.rs --peer): each connection starts with the relay's line
     # naming the channel, whose bytes become -bindings and -tls.
     option -relay -default 0

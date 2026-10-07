@@ -1,6 +1,6 @@
 # The native media backends: tacky::media over tackymedia::rtc
 # (ext/tackymedia), libtacky's one binding of the media library's C ABI
-# (native/tacky-media/include/tacky_media.h). The header is the contract of
+# (tacky-media/include/tacky_media.h). The header is the contract of
 # media.tcl in C, so each verb below is one command of the binding with the
 # caller's options as they came, and the binding's events are already in the
 # shape ::tacky::media::emit takes. What a backend does -- the m-lines, the

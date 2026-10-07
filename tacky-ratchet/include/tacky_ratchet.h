@@ -3,7 +3,7 @@
  *
  * A device's keys (the store), a session per peer device, and the payload
  * cipher of OMEMO 0.3 (XEP-0384, eu.siacs.conversations.axolotl),
- * implemented in Rust (native/tacky-ratchet). What the Tcl glue calls, and
+ * implemented in Rust (tacky-ratchet). What the Tcl glue calls, and
  * nothing of XMPP: the caller publishes the bundle, carries the bytes in
  * stanzas, keeps the store's and the sessions' bytes, and decides whom to
  * trust.

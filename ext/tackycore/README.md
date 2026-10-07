@@ -1,6 +1,6 @@
 # ext/tackycore -- the Tcl 9 binding of tacky-core
 
-One stubs-linked extension over the C ABI of `native/tacky-core`
+One stubs-linked extension over the C ABI of `tacky-core`
 (`tacky_stream.h`, and `tacky_ffi.h`, which includes it), with three
 packages
 from its one Init, `Tackycore_Init`: a `package require` of any of them

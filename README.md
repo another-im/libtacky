@@ -60,7 +60,7 @@ Status, per specification:
 - 🔵 **MOSTLY**: implemented and its tests pass, but not verified by hand against real servers and clients.
 - 🟢 **DONE**: verified and stabilised. Only a maintainer sets this, by hand.
 
-The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02 and, with the coverage push, on 2026-10-05. OMEMO 2 (`urn:xmpp:omemo:2`) is not spoken in this release: the ratchet (`native/tacky-ratchet`) has the OMEMO 0.3 profile alone and `lib/taco/modules/omemo.tcl` keeps OMEMO 2's place in its records only, so OMEMO is 0.3 alone, both ways, and the rows below say so.
+The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-02 and, with the coverage push, on 2026-10-05. OMEMO 2 (`urn:xmpp:omemo:2`) is not spoken in this release: the ratchet (`tacky-ratchet`) has the OMEMO 0.3 profile alone and `lib/taco/modules/omemo.tcl` keeps OMEMO 2's place in its records only, so OMEMO is 0.3 alone, both ways, and the rows below say so.
 
 | Spec | Description | Status |
 |---|---|---|
@@ -158,7 +158,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 | XEP-0377 | **Spam Reporting.** `blocking report` with a reason (spam, abuse), text and stanza ids: reserved in the API at 0.9.9-alpha6 (the methods exist and answer "not implemented"). | 🔴 TODO |
 | XEP-0379 | **Pre-Authenticated Subscription.** CSPRNG invite tokens with expiry, strict `xmpp:` URI decoding, auto-approve and reciprocate (by pre-approval when offered). | 🔵 MOSTLY |
 | XEP-0380 | **Explicit Message Encryption.** A message encrypted with something this client cannot read (OpenPGP, OTR, an unknown method) is stored as a notice naming it; the hint is never trusted for the lock state. Every OMEMO message with a payload carries the hint naming the profile sent (0.3, the only one this release sends). | 🔵 MOSTLY |
-| XEP-0384 | **OMEMO.** OMEMO 0.3 (`eu.siacs.conversations.axolotl`) in 1:1 chats, members-only non-anonymous rooms (failing closed when a member cannot be reached), room PMs, carbons and MAM; every message with a payload carries the spec's fallback body, an EME hint and `<store/>`; a 1:1 chat with no choice of the user's is encrypted when the peer announces OMEMO (or ever did here, so a server cannot downgrade it) and plaintext when every list is known empty, an explicit choice always winning (`omemo chat_state`, `<ChatState>`); BTBV/manual trust, devices' last seen, healing, heartbeats, pre-key refill, own devices pruned when their bundle is gone or after 90 idle days (time offline not counted). A new device publishes its bundle before listing itself; a peer's device list failing with a transient error and a bundle not there yet are asked for again; a message arriving before this device has an identity becomes a placeholder. OMEMO 2, the protocol the current XEP-0384 defines, is not implemented: its code over libomemo-c went with that library when OMEMO moved to the Rust ratchet (`native/tacky-ratchet`, 2026-10-07), the records keep a profile per session and per device for it, and a `:2` message reads as one not keyed for this device. An install from before that move comes up with a new OMEMO identity and device id, since the old library's records are not migrated. A profile from 0.9.9-alpha1 is to be wiped on upgrade; `omemo own_devices` lists the identities our account has published under either version, and `wipe_own_device` / `wipe_own_devices` remove them from the server, OMEMO 2's included. Our own device list failing with a transient error is asked for again and never republished with this device alone; a device-list event carrying no list is read back from the server; a reply to a fetch from before a reconnect (a refused resume included) is ignored; a bounced (type=error) message is never decrypted. | 🟡 WIP |
+| XEP-0384 | **OMEMO.** OMEMO 0.3 (`eu.siacs.conversations.axolotl`) in 1:1 chats, members-only non-anonymous rooms (failing closed when a member cannot be reached), room PMs, carbons and MAM; every message with a payload carries the spec's fallback body, an EME hint and `<store/>`; a 1:1 chat with no choice of the user's is encrypted when the peer announces OMEMO (or ever did here, so a server cannot downgrade it) and plaintext when every list is known empty, an explicit choice always winning (`omemo chat_state`, `<ChatState>`); BTBV/manual trust, devices' last seen, healing, heartbeats, pre-key refill, own devices pruned when their bundle is gone or after 90 idle days (time offline not counted). A new device publishes its bundle before listing itself; a peer's device list failing with a transient error and a bundle not there yet are asked for again; a message arriving before this device has an identity becomes a placeholder. OMEMO 2, the protocol the current XEP-0384 defines, is not implemented: its code over libomemo-c went with that library when OMEMO moved to the Rust ratchet (`tacky-ratchet`, 2026-10-07), the records keep a profile per session and per device for it, and a `:2` message reads as one not keyed for this device. An install from before that move comes up with a new OMEMO identity and device id, since the old library's records are not migrated. A profile from 0.9.9-alpha1 is to be wiped on upgrade; `omemo own_devices` lists the identities our account has published under either version, and `wipe_own_device` / `wipe_own_devices` remove them from the server, OMEMO 2's included. Our own device list failing with a transient error is asked for again and never republished with this device alone; a device-list event carrying no list is read back from the server; a reply to a fetch from before a reconnect (a refused resume included) is ignored; a bounced (type=error) message is never decrypted. | 🟡 WIP |
 | XEP-0385 | **SIMS.** Media metadata, thumbnail and sources beside OOB; preferred on receipt; the advertised hash checked on download. Voice and video notes are told by a `<length/>`, sent only for them. | 🔵 MOSTLY |
 | XEP-0386 | **Bind 2.** Inline bind with `<tag/>`, SM and carbons enabled inline; roster versioning kept on such a session. | 🔵 MOSTLY |
 | XEP-0388 | **SASL2.** authenticate/challenge/success with user-agent and inline features; RFC 6120 fallback. | 🔵 MOSTLY |
@@ -294,7 +294,7 @@ make all test REQUIRE=1           # the gate
 ```
 
 Calls run on one native media backend per build, never both, both of them
-`native/tacky-media`'s implementations of one C ABI, `tacky_media.h`, under
+`tacky-media`'s implementations of one C ABI, `tacky_media.h`, under
 one Tcl binding of it, `ext/tackymedia`: `MEDIA_BACKEND` is `webrtc` (the
 default: `libtackymedia_webrtc.so` over a pinned prebuilt libwebrtc, beside
 the archive and opened by path; what Android, iOS and Windows always use),
@@ -302,7 +302,7 @@ the archive and opened by path; what Android, iOS and Windows always use),
 `MEDIA_BACKEND` and `-media-backend` still read as datachannel for one release; libtackymedia, libdatachannel
 with Opus and VP8 in process, for a build without libwebrtc: `make all test
 MEDIA_BACKEND=datachannel`, with the submodule
-`native/tacky-media/third_party/libdatachannel` checked out) or `none` (the
+`tacky-media/third_party/libdatachannel` checked out) or `none` (the
 host's or the page's stack only). deps.mk has the details; a host names it
 at run time with `-media-backend webrtc|datachannel|host|remote|auto`.
 
@@ -323,7 +323,7 @@ them). `HOST=1` runs a target on the host anyway.
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make tackyd-json` | `dist/tackyd-json`, the daemon: `libtacky.a` behind length-prefixed JSON on stdin/stdout |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
-| `make media`, `make webrtc`, `make tacky-media` | the native media backend `MEDIA_BACKEND` names, from `native/tacky-media`, with the binding `ext/tackymedia` in `_build/ext/tackymedia/`: `webrtc` (default; `dist/libtackymedia_webrtc.so`) or `datachannel` (libtackymedia beside the binding); `none` for a build without one |
+| `make media`, `make webrtc`, `make tacky-media` | the native media backend `MEDIA_BACKEND` names, from `tacky-media`, with the binding `ext/tackymedia` in `_build/ext/tackymedia/`: `webrtc` (default; `dist/libtackymedia_webrtc.so`) or `datachannel` (libtackymedia beside the binding); `none` for a build without one |
 | `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `check-api`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |

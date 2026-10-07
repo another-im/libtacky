@@ -70,7 +70,7 @@ one exception is the browser tab: its worker has no sockets (`-transfer
 none`) and the page keeps its own fetch, under the browser's TLS and trust.
 
 **Media.** Calls are Jingle in Tcl; the media engine is the backend the
-host names (`-media-backend`): one of native/tacky-media's two
+host names (`-media-backend`): one of tacky-media's two
 implementations of `tacky_media.h` under the one binding `ext/tackymedia`
 -- libwebrtc as `libtackymedia_webrtc.so`, opened by path (`webrtc`), or
 libdatachannel with rtc-ma/rtc-mv as the linked libtackymedia
@@ -97,12 +97,12 @@ failures for the host for 7 days.
   are Tcl.
 - `lib/taco/session/*.tcl`: the XMPP session (stream, SASL, bind, FAST, SM,
   CSI, liveness, console); its README is the contract with connection.tcl.
-- `native/tacky-core/src`: the stream core (`stream/`: resolve, connect,
+- `tacky-core/src`: the stream core (`stream/`: resolve, connect,
   TLS, the XML reader), the element view, the C ABI (`ffi/`, headers
   `include/tacky_stream.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
-  `native/tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
+  `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
   X25519) the tackycrypto package, SQLCipher and the ratchet run on.
-  `native/tacky-ratchet`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
+  `tacky-ratchet`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `lib/taco/modules/omemo.tcl`.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
@@ -200,13 +200,13 @@ come: the keyring's JSON boundary (`tackykeyring::call METHOD JSON`)
 becomes a typed C ABI on its own branch, and tcllib's json leaves the
 archive.
 
-**OMEMO (2026-10-07).** The ratchet is Rust, `native/tacky-ratchet`: X3DH,
+**OMEMO (2026-10-07).** The ratchet is Rust, `tacky-ratchet`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
 tacky-crypto, with a C ABI bound by `ext/tackyomemo`. Everything else (device
 lists, bundles, trust, stanzas) is `lib/taco/modules/omemo.tcl`.
 libomemo-c and the old C tacky-omemo are deleted; upgrading from them means
 a new OMEMO identity. picomemo is not a dependency: it is the vendored test
-oracle under `native/tacky-ratchet/tests/picomemo`, built only by
+oracle under `tacky-ratchet/tests/picomemo`, built only by
 `cargo test --features oracle` (ask before removing it). Only the legacy
 profile is spoken (`omemo.tcl`'s `PROFILES {legacy}`); OMEMO 2
 (`urn:xmpp:omemo:2`) is designed for, including both profiles live under
@@ -214,23 +214,23 @@ one identity key, but postponed. The reserved `autotrust` module
 (XEP-0450) was folded into `omemo auto_trust`, `omemo set_auto_trust` and
 `omemo <TrustSynced>`.
 
-**Crypto (2026-10-07).** `native/tacky-crypto` (RustCrypto: digests, HMAC,
+**Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
 replaced LibreSSL for the `tackycrypto` package (`ext/tackycrypto`),
 SQLCipher's provider and the ratchet. LibreSSL stays only for
 libdatachannel's DTLS, built and patched privately inside
-`native/tacky-media`; rustls has no DTLS. New crypto goes on tacky-crypto,
+`tacky-media`; rustls has no DTLS. New crypto goes on tacky-crypto,
 never on libcrypto calls. The bar for crypto code is 100 % line coverage.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
-as `native/tacky-media`: two implementations of one C ABI,
+as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt
 libwebrtc, opened by path; `datachannel` is libtackymedia over
 libdatachannel, rtc-ma (audio) and rtc-mv (video). One per build
 (`MEDIA_BACKEND`); `ext/tackymedia` binds the header once for both. The
 old names (another-rtc, fartc) are read as aliases for one release only.
 libdatachannel's ICE URL parser cannot read bracketed IPv6; the fix is a
-local patch under `native/tacky-media/patches/`, with no upstream PR (the
+local patch under `tacky-media/patches/`, with no upstream PR (the
 user's ruling). Re-check it when the submodule pin moves.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
@@ -409,7 +409,7 @@ the media backend and the shared extensions under `_build/ext/`
 linked in). The archive also carries LibreSSL's libssl and libcrypto for
 the media stack's DTLS. The webrtc backend's libwebrtc is fetched by
 checksum into `_build/webrtc/<release>`; the datachannel one builds from the
-submodule `native/tacky-media/third_party/libdatachannel`. A suite whose
+submodule `tacky-media/third_party/libdatachannel`. A suite whose
 prerequisite is missing prints `skip:` and passes; `REQUIRE=1` makes it
 fail. `make floor-clean` keeps fetched sources, `floor-distclean` drops
 them.

@@ -44,7 +44,7 @@
 # (the Makefile's android-lib). From 2026-09-22 until then this file also
 # cross-built a static libdatachannel with libjuice, libsrtp2 and libusrsctp
 # and unpacked Opus and libvpx for the rtc, rtcma and rtcmv bindings; that
-# stack is native/tacky-media's now and none of it is built for Android.
+# stack is tacky-media's now and none of it is built for Android.
 # The browser build (anotherim-js/worker) has no native media either.
 
 ANDROID_API    ?= 30
@@ -91,7 +91,7 @@ A_PREFIX    := $(A_OUT)/prefix
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-RATCHET_DIR    := $(TACKY_DIR)/native/tacky-ratchet
+RATCHET_DIR    := $(TACKY_DIR)/tacky-ratchet
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -205,7 +205,7 @@ CARGO_LOCKED ?= --locked
 # cargo entirely after a source change -- the archive then links with
 # whatever it held, and the first symptom is an undefined symbol from a
 # module that was added upstream.
-A_RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
+A_RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                    -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
                $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
@@ -220,15 +220,15 @@ $(A_RUST_FFI): $(A_RUST_SRCS)
 	    $(if $(filter release,$(A_RUST_PROFILE)),--release,) \
 	    --target $(ANDROID_TRIPLE) -p tacky-core
 
-# tacky-crypto: a workspace of its own (native/tacky-crypto/Cargo.toml), so
+# tacky-crypto: a workspace of its own (tacky-crypto/Cargo.toml), so
 # its manifest is named; pure Rust, so nothing but the linker is needed.
-A_TACKY_CRYPTO_DIR := $(TACKY_DIR)/native/tacky-crypto
+A_TACKY_CRYPTO_DIR := $(TACKY_DIR)/tacky-crypto
 $(A_TACKY_CRYPTO): $(wildcard $(A_TACKY_CRYPTO_DIR)/src/*.rs) $(A_TACKY_CRYPTO_DIR)/Cargo.toml $(A_TACKY_CRYPTO_DIR)/Cargo.lock
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(A_TACKY_CRYPTO_DIR)/Cargo.toml \
 	    --release --lib --target $(ANDROID_TRIPLE)
 
-$(A_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
+$(A_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 	env $(A_CARGO_ENV) CARGO_TARGET_DIR=$(A_RATCHET_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(RATCHET_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 

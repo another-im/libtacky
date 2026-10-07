@@ -108,17 +108,17 @@ CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypt
 
 EXT       := $(TACKY_DIR)/ext
 EXT_COMMON := $(EXT)/common
-FFI       := $(TACKY_DIR)/native/tacky-core
-KEYRING   := $(TACKY_DIR)/native/tacky-keyring
-RATCHET   := $(TACKY_DIR)/native/tacky-ratchet
+FFI       := $(TACKY_DIR)/tacky-core
+KEYRING   := $(TACKY_DIR)/tacky-keyring
+RATCHET   := $(TACKY_DIR)/tacky-ratchet
 TACKYCRYPTO := $(TACKY_DIR)/ext/tackycrypto
-CRYPTO_RS := $(TACKY_DIR)/native/tacky-crypto
+CRYPTO_RS := $(TACKY_DIR)/tacky-crypto
 NOTIFY    := $(TACKY_DIR)/embed
 RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
              $(FFI)/Cargo.toml $(KEYRING)/Cargo.toml \
              $(TACKY_DIR)/Cargo.toml $(TACKY_DIR)/Cargo.lock
-RATCHET_SRCS := $(shell find $(RATCHET)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-                $(RATCHET)/Cargo.toml $(RATCHET)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
+RATCHET_SRCS := $(shell find $(RATCHET)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+                $(RATCHET)/Cargo.toml $(RATCHET)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
 # Tcl, from the tarball tcl.mk downloads, extracted and configured here:
 # that tree carries the native build's objects, and a second architecture's

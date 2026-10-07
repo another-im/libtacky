@@ -1,6 +1,6 @@
 /*
  * tackyomemo.c - the `tackyomemo` Tcl 9 extension: the OMEMO ratchet of
- * native/tacky-ratchet through its C ABI (tacky_ratchet.h), one command per
+ * tacky-ratchet through its C ABI (tacky_ratchet.h), one command per
  * function.
  *
  *   tacky::ratchet store new | from_bytes BYTES               -> STORE

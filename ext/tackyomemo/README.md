@@ -1,6 +1,6 @@
 # tackyomemo
 
-The Tcl 9 extension over `native/tacky-ratchet`: one command per function of
+The Tcl 9 extension over `tacky-ratchet`: one command per function of
 its C ABI (`include/tacky_ratchet.h`), converting arguments and results and
 nothing more. The ratchet does the cryptography of OMEMO 0.3
 (`eu.siacs.conversations.axolotl`); everything else, device lists, bundles in

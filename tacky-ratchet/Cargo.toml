@@ -6,7 +6,7 @@
 # picomemo;
 # C remains only as the Tcl glue over this crate's C ABI.
 #
-# Its own workspace root, like native/tacky-crypto: deps.mk builds it by its
+# Its own workspace root, like tacky-crypto: deps.mk builds it by its
 # manifest into a target tree of its own. Its only cryptography is tacky-crypto's, plus curve25519-dalek
 # for the Edwards arithmetic XEdDSA needs.
 [workspace]

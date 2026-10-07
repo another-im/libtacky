@@ -1,6 +1,6 @@
 //! Curve25519: X25519 key agreement and the Ed25519 to X25519 conversion.
 //!
-//! The ratchet's own curve arithmetic and XEdDSA are native/tacky-ratchet's
+//! The ratchet's own curve arithmetic and XEdDSA are tacky-ratchet's
 //! (over curve25519-dalek); what the tree needs beside it is a key pair and an
 //! agreement for tackycrypto's envelopes and the one conversion tacky-omemo did
 //! by hand until it was deleted (an Ed25519 public key, as OMEMO 2 publishes

@@ -2,7 +2,7 @@
 # dependencies cross-built, then the Makefile's win-lib merges them.
 #
 #   make docker-windows                           from the host: this file and
-#                                                 native/tacky-media's win-webrtc
+#                                                 tacky-media's win-webrtc
 #                                                 in docker/windows.Dockerfile
 #   make -f platforms/windows.mk windows-deps     every archive libtacky-win.a will merge
 #   make -f platforms/windows.mk verify-windows   that each one is PE/COFF x86-64, with sizes
@@ -22,11 +22,11 @@
 #
 # Webrtc-only since 2026-10-05 (the user: "when the webrtc is available
 # (android, ios, windows etc) we use webrtc"): media on Windows is
-# libtackymedia_webrtc.dll, native/tacky-media's `win-webrtc` (clang-cl over
+# libtackymedia_webrtc.dll, tacky-media's `win-webrtc` (clang-cl over
 # the MSVC CRT), beside the executable under the `webrtc` backend. The static
 # libdatachannel and the opus/libvpx sources this file built for the
 # archive's rtc, rtcma and rtcmv bindings went with that stack to the
-# native/tacky-media, and the archive carries no a/v (the Makefile's win-lib
+# tacky-media, and the archive carries no a/v (the Makefile's win-lib
 # compiles the shim with -DTACKY_WITHOUT_AV).
 #
 # WHY A FILE OF ITS OWN, rather than targets in build.mk -- the reason
@@ -49,7 +49,7 @@
 # takes android.mk's, compiles the Tcl extensions against the MinGW Tcl
 # tcl.mk builds, and merges the lot into
 # another-tacky/dist/libtacky-win.a. Nothing in this file runs libtacky's
-# make. The webrtc media DLL is native/tacky-media's `win-webrtc`, a different
+# make. The webrtc media DLL is tacky-media's `win-webrtc`, a different
 # toolchain altogether (clang-cl over the MSVC CRT), and is not merged either.
 #
 # The Rust FFI archive is tacky-core's: the keyring and the stream core (its
@@ -114,7 +114,7 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 # The floor is under libtacky since 2026-09-24 (ROBOTS.md §10.103): the
 # C library, the Tcl extensions and the Cargo workspace are its submodules.
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-RATCHET_DIR    := $(TACKY_DIR)/native/tacky-ratchet
+RATCHET_DIR    := $(TACKY_DIR)/tacky-ratchet
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -241,7 +241,7 @@ $(W_SSL) $(W_CRYPTO) $(W_TLS) &: $(LIBRESSL_TAR) $(wildcard $(TACKY_DIR)/patches
 # The default feature set (net): the stream core over its I/O thread. The
 # `net` feature -- the blocking I/O thread per connection -- was written to
 # Unix (eventfd + poll) and did not compile for this target until its wakeup
-# and wait (native/tacky-core/src/stream/wakeup.rs) got a Windows form: a
+# and wait (tacky-core/src/stream/wakeup.rs) got a Windows form: a
 # loopback socket pair and WSAPoll from windows-sys, the crate the lockfile
 # already carried for rustls-native-certs. The recipe checks the result
 # defines `tacky_stream_new` -- the stream's module exists only under `net`
@@ -268,7 +268,7 @@ CARGO_LOCKED ?= --locked
 # this archive rolls up (tacky-core, tacky-keyring) re-runs cargo
 # (android.mk explains the failure mode without them: an archive that
 # quietly keeps what it held).
-W_RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
+W_RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                    -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
                $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
 
@@ -294,9 +294,9 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 	  echo "  net feature) is missing from the archive. W_RUST_FEATURES=$(W_RUST_FEATURES)"; \
 	  exit 1; }
 
-# tacky-crypto: a workspace of its own (native/tacky-crypto/Cargo.toml), so
+# tacky-crypto: a workspace of its own (tacky-crypto/Cargo.toml), so
 # its manifest is named; pure Rust, so the linker is all it needs.
-W_TACKY_CRYPTO_DIR := $(TACKY_DIR)/native/tacky-crypto
+W_TACKY_CRYPTO_DIR := $(TACKY_DIR)/tacky-crypto
 $(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_DIR)/Cargo.toml $(W_TACKY_CRYPTO_DIR)/Cargo.lock | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
@@ -306,8 +306,8 @@ $(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_D
 # The OMEMO ratchet: tacky-ratchet with tacky-crypto by path, pure Rust.
 ratchet-win: $(W_RATCHET)
 
-$(W_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml | check-mingw
+$(W_RATCHET): $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+              $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
 	env $(W_CARGO_ENV) CARGO_TARGET_DIR=$(W_RATCHET_TARGET_DIR) $(CARGO) build $(CARGO_LOCKED) \

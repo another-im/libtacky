@@ -2,7 +2,7 @@
 //!
 //! Three C parts of libtacky called a libcrypto, and this crate was written
 //! for them (2026-10-07): the two last call it now, and the first went with
-//! native/tacky-omemo the same day, when OMEMO moved to native/tacky-ratchet,
+//! native/tacky-omemo the same day, when OMEMO moved to tacky-ratchet,
 //! which runs on this crate too:
 //!
 //! - tacky-omemo's provider for libomemo-c (native/tacky-omemo/src/crypto.c,

@@ -16,11 +16,11 @@
 # taco_type's -media-backend is how it is passed, exactly one, required:
 #
 #   webrtc   libwebrtc in process: libtackymedia_webrtc beside the
-#            executable, or where -webrtc-lib says (native/tacky-media
+#            executable, or where -webrtc-lib says (tacky-media
 #            builds it), opened by path under the binding tackymedia::rtc.
 #            The backend wherever libwebrtc is bundled (Android, iOS,
 #            Windows, the desktop packages).
-#   datachannel    native/tacky-media's other stack in process (libtackymedia:
+#   datachannel    tacky-media's other stack in process (libtackymedia:
 #            libdatachannel with rtc-ma and rtc-mv, linked into the binding
 #            tackymedia::rtc), for a build that bundles no libwebrtc.
 #   host     the embedding app's own stack (lib/tackymedia/media_host.tcl).

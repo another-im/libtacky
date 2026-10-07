@@ -1,6 +1,6 @@
 # Test of the tacky::stream commands of the tackycore extension under tclsh 9:
-# the binding of the stream core (native/tacky-core/include/tacky_stream.h),
-# not the core under it, whose own suites are native/tacky-core's. Plain
+# the binding of the stream core (tacky-core/include/tacky_stream.h),
+# not the core under it, whose own suites are tacky-core's. Plain
 # asserts like the sibling suites.
 #
 # Two peers. A plain Tcl socket server in this interpreter's event loop,
@@ -447,7 +447,7 @@ check "and this interpreter's streams are unaffected" {[set h [tacky::stream new
 tacky::stream destroy $h
 
 # =============================================================================
-# Over the relay (native/tacky-core/examples/stream_relay.rs, whose header
+# Over the relay (tacky-core/examples/stream_relay.rs, whose header
 # has its command line): TLS, the WebSocket framing, and what only a TLS
 # connection has. Each relay listens on its own port and ends with its stdin.
 if {$relay eq ""} {

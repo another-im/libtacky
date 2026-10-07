@@ -1,6 +1,6 @@
 # stream.tcl - one connection of a session, over one tacky::stream.
 #
-# The stream core (native/tacky-core, bound as tacky::stream) resolves,
+# The stream core (tacky-core, bound as tacky::stream) resolves,
 # connects, does TLS and turns the connection into elements; this file is
 # what the session does with one dial of it: making the handle and naming
 # where it goes, opening the XML stream with the right header, checking the

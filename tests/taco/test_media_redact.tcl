@@ -1,5 +1,5 @@
 # What the media layer keeps out of the log: lib/tackymedia's redact, as
-# native/tacky-media's ar_redact does it for the engines' lines (an ICE pwd,
+# tacky-media's ar_redact does it for the engines' lines (an ICE pwd,
 # a password or credential, a ufrag beside a pwd, a STUN or TURN URL's
 # user:pass@), applied to every error event's reason a backend emits and to
 # every engine line the native adapter hands jlog.

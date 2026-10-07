@@ -2,7 +2,7 @@
 
 | directory | what |
 |---|---|
-| `native/` | the libraries: Rust crates, the OMEMO ratchet, media |
+| `tacky-*/` | the libraries: Rust crates, the OMEMO ratchet, media |
 | `ext/` | their Tcl bindings |
 | `lib/` | the Tcl packages; `lib/taco/modules/` is most of the client, `lib/taco/session/` the XMPP session |
 | `embed/` | the C API a host links |
@@ -35,6 +35,6 @@ Never edit these by hand; `make docs` rewrites them all.
 
 - `HANDBOOK.md`
 - `lib/tackywire/methods.tcl`
-- `native/tacky-core/include/tacky_ffi.h`
+- `tacky-core/include/tacky_ffi.h`
 - the README's tables
 - `schema/tacky.doap`

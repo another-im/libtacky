@@ -5,7 +5,7 @@
 # replacing it), the sqlite3 Tcl package (SQLCipher, from a pinned tarball,
 # over tacky-crypto), the Rust FFI archive (the keyring and session crates),
 # the OMEMO ratchet's archive (tacky-ratchet), the one native media backend
-# MEDIA_BACKEND names (native/tacky-media's libtackymedia_webrtc or
+# MEDIA_BACKEND names (tacky-media's libtackymedia_webrtc or
 # libtackymedia, under the one binding ext/tackymedia), and the shared Tcl 9
 # extensions in _build/ext/ that the test suites load into the machine's own
 # tclsh. Plus those suites.
@@ -27,12 +27,12 @@
 # the clients' Flatpak manifests, DEPLOY.md) are unchanged.
 #
 # Two crypto libraries while the one replaces the other (the user's plan of
-# 2026-10-07: LibreSSL leaves the tree). tacky-crypto (native/tacky-crypto,
+# 2026-10-07: LibreSSL leaves the tree). tacky-crypto (
 # Rust over the RustCrypto crates, a C ABI) is what the tackycrypto package
 # (ext/tackycrypto), the sqlite3 package's SQLCipher
-# (ext/sqlite3/sqlcipher_tacky.c) and the OMEMO ratchet (native/tacky-ratchet)
+# (ext/sqlite3/sqlcipher_tacky.c) and the OMEMO ratchet (tacky-ratchet)
 # run on since then. LibreSSL, built here for every build alike since no
-# distribution we build on packages it, is left to native/tacky-media's
+# distribution we build on packages it, is left to tacky-media's
 # libdatachannel, built against it for DTLS-SRTP (TACKY_MEDIA_MAKE hands it
 # the prefix). The
 # XMPP stream's TLS is rustls inside
@@ -46,7 +46,7 @@ TACKY_DIR     ?= .
 # MEDIA_BACKEND: the one native media backend this build carries, never two
 # (lib/taco/modules/media.tcl: one per build, no fallback between them):
 #
-#   webrtc   libwebrtc: native/tacky-media's libtackymedia_webrtc.so (its
+#   webrtc   libwebrtc: tacky-media's libtackymedia_webrtc.so (its
 #            webrtc.mk: tacky_media.h over a pinned prebuilt libwebrtc) in
 #            dist/ beside the archive, loaded by path rather than linked
 #            (`make webrtc`), under the binding ext/tackymedia built with no
@@ -54,7 +54,7 @@ TACKY_DIR     ?= .
 #            and what every build that bundles libwebrtc uses: Android, iOS
 #            and Windows are webrtc-only (platforms/*.mk), the desktop
 #            packages ship the library.
-#   datachannel  native/tacky-media's in-process stack, for a build without
+#   datachannel  tacky-media's in-process stack, for a build without
 #            libwebrtc (optional): its `make install` puts libtackymedia
 #            (tacky_media.h's library, over libdatachannel, rtc-ma and rtc-mv)
 #            and the libdatachannel it links into TACKY_MEDIA_BUILD/stage,
@@ -106,16 +106,16 @@ endif
 MEDIA_DATACHANNEL := $(filter datachannel,$(MEDIA_BACKEND))
 MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 
-# The media library: native/tacky-media, both implementations of its one
+# The media library: tacky-media, both implementations of its one
 # header include/tacky_media.h with their own Makefile, which this file
 # calls (TACKY_MEDIA_MAKE below; its README says what each goal does).
 # libtackymedia's libdatachannel is the submodule
-# native/tacky-media/third_party/libdatachannel, with submodules of its own:
+# tacky-media/third_party/libdatachannel, with submodules of its own:
 # a datachannel build checks it out (tacky-media-checkout), a webrtc one
 # needs none of it for `media`.
-TACKY_MEDIA_DIR   := $(abspath $(TACKY_DIR)/native/tacky-media)
+TACKY_MEDIA_DIR   := $(abspath $(TACKY_DIR)/tacky-media)
 # (under TACKY_DIR, as git names it)
-TACKY_MEDIA_LIBDC := native/tacky-media/third_party/libdatachannel
+TACKY_MEDIA_LIBDC := tacky-media/third_party/libdatachannel
 # Its build tree and its downloads (Opus and libvpx, fetched by checksum)
 # under this tree's build root, as every other dependency's are, so a
 # container run never meets a host one (docker/in-image.sh moves the tree
@@ -147,14 +147,14 @@ CARGO_WS      := --manifest-path $(CARGO_MANIFEST) $(CARGO_LOCKED)
 # another-xmpp-ffi until then) is the C ABI every host links, one Rust
 # library: libtacky_core.a and libtacky_core.so. The XMPP session was the
 # crate tacky-xmpp until 2026-10-07; it is Tcl's now (lib/taco/session).
-TACKY_KEYRING_DIR := $(TACKY_DIR)/native/tacky-keyring
-TACKY_CORE_DIR    := $(TACKY_DIR)/native/tacky-core
+TACKY_KEYRING_DIR := $(TACKY_DIR)/tacky-keyring
+TACKY_CORE_DIR    := $(TACKY_DIR)/tacky-core
 FFI_DIR           := $(TACKY_CORE_DIR)
 # tacky-crypto is a workspace of its own (its Cargo.toml says why), so its
 # cargo calls name its manifest; it builds into the same CARGO_TARGET_DIR,
 # always in release whatever CARGO_PROFILE says: SQLCipher runs 256,000
 # rounds of PBKDF2 on every passphrase open, a second in a debug build.
-TACKY_CRYPTO_DIR  := $(TACKY_DIR)/native/tacky-crypto
+TACKY_CRYPTO_DIR  := $(TACKY_DIR)/tacky-crypto
 TACKY_CRYPTO_WS   := --manifest-path $(TACKY_CRYPTO_DIR)/Cargo.toml $(CARGO_LOCKED)
 # Tcl extensions of our own (ROBOTS.md §7.1; ARCHITECTURE.md §9 for where
 # each lives since 2026-09-29), all stubs-linked:
@@ -166,7 +166,7 @@ TACKY_CRYPTO_WS   := --manifest-path $(TACKY_CRYPTO_DIR)/Cargo.toml $(CARGO_LOCK
 #   ext/sqlite3       the `sqlite3` Tcl package itself: SQLCipher's
 #                     amalgamation and tclsqlite.c from the pinned tarball,
 #                     with our tacky-crypto provider (LOCALSTORE.md §2);
-#   ext/tackymedia    tackymedia::rtc, the binding of native/tacky-media's C
+#   ext/tackymedia    tackymedia::rtc, the binding of tacky-media's C
 #                     ABI (tacky_media.h), for either backend (`media`), and
 #                     tackymedia::view, the Tk viewer of a frame stream
 #                     (datachannel's).
@@ -336,7 +336,7 @@ $(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/
 .PHONY: media tacky-media tacky-media-checkout tacky-media-testnull webrtc
 media: $(if $(MEDIA_DATACHANNEL),tacky-media) $(if $(MEDIA_WEBRTC),webrtc)
 
-# native/tacky-media's make with what its interface takes (its README,
+# tacky-media's make with what its interface takes (its README,
 # "From libtacky"): its build tree and downloads, the LibreSSL prefix it
 # builds libdatachannel's DTLS against, where the libwebrtc prebuilt is
 # (WEBRTC_RELEASE is its own, read in that make), and the parallelism. A
@@ -373,7 +373,7 @@ tacky-media-checkout:
 
 ## tacky-media: the binding tackymedia::rtc (ext/tackymedia/tackymedia.c)
 ##   into _build/ext/tackymedia (MEDIA_BACKEND=datachannel's `media`):
-##   native/tacky-media's `install` first, through its own make, against the
+##   tacky-media's `install` first, through its own make, against the
 ##   tree's LibreSSL (its make decides what of that is up to date); the
 ##   binding is linked against the libtackymedia it staged, which lands
 ##   beside it with its libdatachannel (RUNPATH $ORIGIN, so the directory
@@ -406,7 +406,7 @@ endef
 # (src/tacky_media.c with src/common.c, the part of the header both
 # implementations share), linked with rtc-ma's null backend
 # (librtcma_testnull.a, which the shipped library never carries) so audio
-# opens and plays with no sound card, as native/tacky-media's own
+# opens and plays with no sound card, as tacky-media's own
 # test_tacky_media does. The binding loads it by path (`open -lib`), which
 # is what makes it the suite of that path too. -Bsymbolic: its calls of its
 # own tacky_media_* functions stay inside it rather than binding to the
@@ -423,7 +423,7 @@ tacky-media-testnull: tacky-media
 	    -L$(TACKY_MEDIA_PREFIX)/lib -ldatachannel -lpthread -ldl -lm \
 	    -Wl,-Bsymbolic -Wl,--exclude-libs,ALL '-Wl,-rpath,$(TACKY_MEDIA_PREFIX)/lib'
 
-## webrtc: MEDIA_BACKEND=webrtc's `media`: native/tacky-media's webrtc lane
+## webrtc: MEDIA_BACKEND=webrtc's `media`: tacky-media's webrtc lane
 ##   (its webrtc.mk: the pinned libwebrtc prebuilt, Chromium's clang and the
 ##   libc++ sources fetched by checksum into WEBRTC_DIR/<release>, staged,
 ##   webrtc/ built), its library copied to WEBRTC_SO and described
@@ -536,7 +536,7 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 ## tackykeyring: the `tackykeyring` Tcl 9 extension over tacky-keyring -> _build/ext/tackykeyring/
 ##   The keyring's C ABI (tacky_keyring_call: one stateless JSON call per
 ##   method, LOCALSTORE.md §3) as a Tcl command. See ext/tackykeyring/
-##   tackykeyring.c and native/tacky-core/src/ffi/keyring.rs. Replaces
+##   tackykeyring.c and tacky-core/src/ffi/keyring.rs. Replaces
 ##   tackystorage (2026-09-29): the store itself is the sqlite3 package.
 ##
 ##   The Rust-backed extensions (tackykeyring, tackycore) link ONE shared copy of the FFI
@@ -576,7 +576,7 @@ $(EXT_DIR)/tackykeyring/tackykeyring.so: $(EXT_SRC)/tackykeyring/tackykeyring.c 
 
 ## tls-test-server: the HTTPS peer of the tackytls and tackyhttp suites (the
 ##   latter is tests/taco/test_tackyhttp.tcl, lib/tackyhttp's)
-##   (native/tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
+##   (tacky-core/examples/tls_test_server.rs) -> $(TLS_TEST_SERVER). Run as
 ##   `tls-test-server --cert PEM`: it writes its certificate to PEM, prints
 ##   `port N`, and exits when its stdin ends.
 TLS_TEST_SERVER := $(RUST_TARGET)/examples/tls-test-server
@@ -584,7 +584,7 @@ tls-test-server:
 	$(CARGO) build $(CARGO_WS) $(CARGO_FLAGS) -p tacky-core --example tls-test-server
 
 ## stream-relay: the stream core's TLS and WebSocket relay
-##   (native/tacky-core/examples/stream_relay.rs) -> $(STREAM_RELAY): the
+##   (tacky-core/examples/stream_relay.rs) -> $(STREAM_RELAY): the
 ##   server end of the tacky::stream suites (`--echo`) and the TLS in front of
 ##   the Tcl peer (`--peer HOST:PORT`). Run as `stream-relay --mode
 ##   plain|starttls|direct|ws|wss (--echo | --peer HOST:PORT) [--cert PEM]`:
@@ -606,7 +606,7 @@ stream-relay:
 ##   were extensions of their own until 2026-10-07. The C ABI (tacky_stream_*,
 ##   tacky_xml_*, tacky_tls_*) is in the same shared Rust library as
 ##   tackykeyring (RUNPATH $ORIGIN/../tackykeyring), headers
-##   native/tacky-core/include/tacky_stream.h and tacky_ffi.h.
+##   tacky-core/include/tacky_stream.h and tacky_ffi.h.
 TACKYCORE_SRCS := $(addprefix $(EXT_SRC)/tackycore/,tackycore.c tackyxml.c tackytls.c view.c)
 tackycore: $(EXT_DIR)/tackycore/tackycore.so
 
@@ -653,17 +653,17 @@ $(EXT_DIR)/tackycrypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
 ##   others share libtacky_core.so does not apply.
 tackyomemo: $(EXT_DIR)/tackyomemo/tackyomemo.so
 
-# tacky-ratchet is a workspace root of its own (native/tacky-ratchet/
+# tacky-ratchet is a workspace root of its own (tacky-ratchet/
 # Cargo.toml), with tacky-crypto beside it by path, which cargo builds along
 # into the same archive; hence its own manifest, lock and target tree. Always
 # release: a debug ratchet is slow enough to matter to the suites, and there
 # is no debug build of it anyone steps through from here.
-RATCHET_DIR        := $(TACKY_DIR)/native/tacky-ratchet
+RATCHET_DIR        := $(TACKY_DIR)/tacky-ratchet
 RATCHET_TARGET_DIR ?= $(CARGO_TARGET_DIR)-ratchet
 override RATCHET_TARGET_DIR := $(abspath $(RATCHET_TARGET_DIR))
 RATCHET_A          := $(RATCHET_TARGET_DIR)/release/libtacky_ratchet.a
-RATCHET_SRCS       := $(wildcard $(RATCHET_DIR)/src/*.rs $(TACKY_DIR)/native/tacky-crypto/src/*.rs) \
-                      $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
+RATCHET_SRCS       := $(wildcard $(RATCHET_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+                      $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
 $(RATCHET_A): $(RATCHET_SRCS)
 	CARGO_TARGET_DIR=$(RATCHET_TARGET_DIR) $(CARGO) build --manifest-path $(RATCHET_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
@@ -821,7 +821,7 @@ test-rust:
 test-rust-full:
 	$(CARGO) test $(CARGO_WS) --workspace
 
-## test-media: MEDIA_BACKEND=tacky-media's suites -- native/tacky-media's
+## test-media: MEDIA_BACKEND=tacky-media's suites -- tacky-media's
 ##   `make test` (its C ctest programs, against the same build tree: the
 ##   engines on rtc-ma's null backend and rtc-mv's test camera,
 ##   libtackymedia's loopback and the header's contract), then the
@@ -841,7 +841,7 @@ test-media: tacky-media tacky-media-testnull
 	    $(TACKYMEDIA_SRC)/tests/test_view.tcl $(TACKYMEDIA_DIR),\
 	    @echo "test-media: the Tk viewer's suite needs tackymedia::view built (Tk's headers) and xvfb-run")
 
-## test-media-webrtc: MEDIA_BACKEND=webrtc's suites -- native/tacky-media's
+## test-media-webrtc: MEDIA_BACKEND=webrtc's suites -- tacky-media's
 ##   test-webrtc: webrtc/'s C++ unit tests (the camera fan-out, the
 ##   microphone gain, the receive budget), then test_contract_webrtc and
 ##   test_tacky_media_shared_webrtc, the header's contract program that
@@ -1210,7 +1210,7 @@ test-tackyd-json: tackyd-json
 test-lib:
 	$(MAKE) -C $(TACKY_DIR) test-embed-host $(TACKY_MAKE_FLAGS) $(TACKY_FLAGS)
 
-## headers: regenerate native/tacky-core/include/tacky_ffi.h with cbindgen
+## headers: regenerate tacky-core/include/tacky_ffi.h with cbindgen
 ##   The C ABI header is derived from the Rust doc comments and signatures,
 ##   never edited. ext/*/*.h only forward to it. cbindgen is handed the
 ##   workspace directory and the crate's name.
@@ -1255,31 +1255,32 @@ check-headers: check-cbindgen
 	 $(CC) -std=c11 -Wall -Wextra -Wpedantic -Werror -fsyntax-only -I$(FFI_DIR)/include -x c - && \
 	 echo "tacky_ffi.h and tacky_stream.h compile as C11 with -Werror"
 
-## check-native-neutral: nothing under native/ knows Tcl: no file includes
-##   tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no Rust, C or TOML
-##   source names a path under ext/ or lib/, comments included (a README may
-##   point to the bindings). What is Tcl lives in ext/ and lib/. The
-##   submodules (.gitmodules) are other repositories, under their own rules;
-##   nothing else is left out (native/tacky-media/webrtc has no Tcl since the
-##   media merge, and native/tacky-omemo went with the ratchet).
+## check-native-neutral: nothing under a tacky-*/ directory knows Tcl: no
+##   file includes tcl.h or tk.h or names a Tcl_ or Tk_ identifier, and no
+##   Rust, C or TOML source names a path under ext/ or lib/, comments
+##   included (a README may point to the bindings). What is Tcl lives in
+##   ext/ and lib/. The submodules (.gitmodules) are other repositories,
+##   under their own rules; nothing else is left out (tacky-media/webrtc has
+##   no Tcl since the media merge, and native/tacky-omemo went with the
+##   ratchet).
 check-native-neutral:
 	@cd $(TACKY_DIR) && \
 	 prune=$$(for d in $$(sed -n 's/^[[:space:]]*path = //p' .gitmodules); do \
 	          printf -- '-path %s -prune -o ' "$$d"; done); \
-	 files=$$(find native $$prune -type f -print); \
+	 files=$$(find $$(ls -d tacky-*/ | sed 's:/$$::') $$prune -type f -print); \
 	 hits=$$( { printf '%s\n' $$files | xargs -r grep -InE '#[[:space:]]*include[[:space:]]*[<"]([^>"]*/)?(tcl|tk)\.h[>"]|\b(Tcl|Tk)_[A-Za-z]'; \
 	           printf '%s\n' $$files | grep -E '\.(rs|c|h|cc|cpp|hpp|toml)$$' | \
 	             xargs -r grep -InE '(^|[^A-Za-z0-9_./-])(\.\./)*(ext|lib)/[A-Za-z_]'; } ); \
 	 if [ -n "$$hits" ]; then printf '%s\n' "$$hits"; \
-	     echo "check-native-neutral: native/ must not know Tcl (tcl.h, Tcl_*, or a path into ext/ or lib/)" >&2; exit 1; fi; \
-	 echo "check-native-neutral: nothing under native/ knows Tcl"
+	     echo "check-native-neutral: a tacky-*/ directory must not know Tcl (tcl.h, Tcl_*, or a path into ext/ or lib/)" >&2; exit 1; fi; \
+	 echo "check-native-neutral: nothing under a tacky-*/ directory knows Tcl"
 
 ## doc: API documentation for the two Rust crates (rustdoc, all features)
 ##   Warnings are errors: a broken intra-doc link or an undocumented public
 ##   item fails the build. Entry points afterwards, under CARGO_TARGET_DIR:
 ##     doc/tacky_keyring/index.html
 ##     doc/tacky_core/index.html
-##   The C side of the FFI is native/tacky-core/include/tacky_ffi.h,
+##   The C side of the FFI is tacky-core/include/tacky_ffi.h,
 ##   generated from the same doc comments; `doc` checks it is current.
 doc: check-headers
 	RUSTDOCFLAGS="-D warnings" $(CARGO) doc $(CARGO_WS) --workspace --no-deps --all-features
@@ -1314,7 +1315,7 @@ docs: gen-api doc stats doap
 
 
 ## floor-clean: remove what the floor builds, keep what it fetched
-##   Cargo's target trees (the workspace's and the ratchet's), the native/tacky-media build tree, every extension in
+##   Cargo's target trees (the workspace's and the ratchet's), the tacky-media build tree, every extension in
 ##   _build/ext/, libtacky.a and dist/ (the engine with it), the LibreSSL
 ##   build, the SQLCipher tree and objects, and the zipfs image. Kept: tcl.mk's
 ##   Tcl toolchain and its downloaded sources under _build/{local,deps} (a long

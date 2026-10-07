@@ -69,7 +69,7 @@ This crate is its own workspace root, like tacky-crypto. Run it in the build
 image:
 
 ```sh
-docker/run.sh sh -c 'cd /src/native/tacky-ratchet && \
+docker/run.sh sh -c 'cd /src/tacky-ratchet && \
     CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target-ratchet \
     cargo test --offline --locked --features oracle'
 ```

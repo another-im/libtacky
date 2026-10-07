@@ -1,6 +1,6 @@
 # taco_omemo - OMEMO (XEP-0384) for one account.
 #
-# The ratchet is native/tacky-ratchet, reached through `tackyomemo` 0.2
+# The ratchet is tacky-ratchet, reached through `tackyomemo` 0.2
 # (ext/tackyomemo): X3DH, the Double Ratchet, XEdDSA and the payload cipher
 # of OMEMO 0.3, one command per function and nothing of XMPP. Everything
 # else is here: device lists and bundles, which device is trusted and which

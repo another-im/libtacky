@@ -12,7 +12,7 @@ the same handful of functions it called in libcrypto.
 | SQLCipher's provider (`ext/sqlite3/sqlcipher_tacky.c`), moved 2026-10-07 | LibreSSL EVP, PKCS5_PBKDF2_HMAC | HMAC and PBKDF2 over SHA-1, SHA-256 and SHA-512; AES-256-CBC without padding over whole pages |
 
 The ratchet itself, the Curve25519 arithmetic it runs on and XEdDSA moved
-out of libomemo-c into `native/tacky-ratchet`, which stands on this crate;
+out of libomemo-c into `tacky-ratchet`, which stands on this crate;
 the provider row above is history, kept for the vectors `tests/consumers.rs`
 still reproduces.
 
@@ -42,7 +42,7 @@ of the three backend crates. `deps.mk` names this manifest (`TACKY_CRYPTO_WS`):
 runs the suite below. Alone, in the build image:
 
 ```sh
-docker/run.sh bash -c 'cd /src/native/tacky-crypto && \
+docker/run.sh bash -c 'cd /src/tacky-crypto && \
     CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target-crypto \
     cargo test --offline'
 ```

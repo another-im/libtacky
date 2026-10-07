@@ -79,7 +79,7 @@ test_a_datachannel_build_builds_datachannel_alone() {
 
 test_the_datachannel_build_installs_libtackymedia_with_the_tree_s_libressl_then_links_the_binding() {
     # The sub-make installs libtackymedia with the tree's LibreSSL prefix and
-    # no Tcl (native/tacky-media is C alone), into its stage; the one
+    # no Tcl (tacky-media is C alone), into its stage; the one
     # binding, ext/tackymedia, is compiled against the staged tacky_media.h
     # with the machine's Tcl stub library and linked against the staged
     # library, into _build/ext/tackymedia beside it. A dry run (make -n)
@@ -105,7 +105,7 @@ test_the_datachannel_build_installs_libtackymedia_with_the_tree_s_libressl_then_
 }
 
 test_a_webrtc_build_builds_the_webrtc_lane_and_a_binding_that_links_none() {
-    # native/tacky-media's webrtc and webrtc-verify through its own make,
+    # tacky-media's webrtc and webrtc-verify through its own make,
     # the prebuilt under the tree's _build/webrtc/<its release>; the library
     # copied to WEBRTC_SO; the binding compiled with no implementation
     # linked in. A dry run, over a stand-in for the media Makefile (make -n
@@ -127,7 +127,7 @@ test_a_webrtc_build_builds_the_webrtc_lane_and_a_binding_that_links_none() {
 test_a_datachannel_build_without_the_checkout_names_the_command() {
     out=$($MAKE -s -f deps.mk MEDIA_BACKEND=datachannel TACKY_DIR="$tmp/no-checkout" tacky-media-checkout 2>&1) && {
         echo "a missing libdatachannel checkout passed"; return 1; }
-    case $out in *"git submodule update --init --recursive native/tacky-media/third_party/libdatachannel"*) ;;
+    case $out in *"git submodule update --init --recursive tacky-media/third_party/libdatachannel"*) ;;
         *) echo "no command named: $out"; return 1 ;; esac
 }
 
@@ -206,15 +206,15 @@ test_the_stream_header_check_passes_on_the_checked_in_header() {
 
 test_the_stream_header_check_fails_on_a_parameter_the_rust_lacks() {
     sed 's/int tacky_stream_close(tacky_stream_t \*s, int polite);/int tacky_stream_close(tacky_stream_t *s, int polite, int extra);/' \
-        native/tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
-    cmp -s "$tmp/tacky_stream.h" native/tacky-core/include/tacky_stream.h && { echo "the edit did not apply"; return 1; }
-    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" native/tacky-core/src >/dev/null 2>&1; then
+        tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
+    cmp -s "$tmp/tacky_stream.h" tacky-core/include/tacky_stream.h && { echo "the edit did not apply"; return 1; }
+    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" tacky-core/src >/dev/null 2>&1; then
         echo "a parameter the Rust lacks passed"; return 1; fi
 }
 
 test_the_stream_header_check_fails_on_a_function_the_header_lacks() {
-    grep -v 'tacky_stream_last_error(void);' native/tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
-    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" native/tacky-core/src >/dev/null 2>&1; then
+    grep -v 'tacky_stream_last_error(void);' tacky-core/include/tacky_stream.h > "$tmp/tacky_stream.h"
+    if python3 tools/check-core-header.py "$tmp/tacky_stream.h" tacky-core/src >/dev/null 2>&1; then
         echo "a missing prototype passed"; return 1; fi
 }
 

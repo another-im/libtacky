@@ -57,7 +57,7 @@ and none of rustls, tungstenite or hickory.
 - **No crypto.** The stateless routines the crate carried until 2026-09-29
   (`axcrypto_*`: the push envelope, the X25519 keypair, the hashcash) went
   when tacky-core took the ABI in (the user's ruling: no crypto module under
-  the core); they are the host's, over native/tacky-crypto in libtacky.
+  the core); they are the host's, over tacky-crypto in libtacky.
 - **Errors** are integer codes; `tacky_stream_last_error()` (the same slot
   as `tacky_tls_last_error()` and `tacky_keyring_last_error()`) holds the
   message for the calling thread. A Rust panic below the ABI is caught at

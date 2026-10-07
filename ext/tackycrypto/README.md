@@ -1,6 +1,6 @@
 # tackycrypto
 
-The Tcl 9 binding of tacky-crypto (`native/tacky-crypto`): bytes-in,
+The Tcl 9 binding of tacky-crypto (`tacky-crypto`): bytes-in,
 bytes-out crypto calls as the package `tackycrypto`, the name and the commands
 it had over LibreSSL's libcrypto until 2026-10-07. No handles, no state, no
 JSON: a Tcl byte array is the whole marshalling layer.

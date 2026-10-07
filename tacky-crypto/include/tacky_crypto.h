@@ -3,10 +3,10 @@
  *
  * Digests (SHA-1, SHA-2, SHA-3), HMAC, HKDF, PBKDF2, AES in CBC, CTR and
  * GCM, X25519 and the Ed25519 to X25519 conversion, implemented in Rust
- * (native/tacky-crypto) over the RustCrypto crates. It replaced libcrypto
+ * (tacky-crypto) over the RustCrypto crates. It replaced libcrypto
  * for the host's binding of the push envelope and its SQLCipher provider,
  * and was written for tacky-omemo's libomemo-c provider too, which went
- * with native/tacky-omemo; native/tacky-ratchet runs on it.
+ * with native/tacky-omemo; tacky-ratchet runs on it.
  *
  * Conventions, for every function below:
  *   - Bytes are passed as a pointer and a length. A NULL pointer with a

@@ -482,7 +482,7 @@ that reaches `ExternalProject` sub-builds.
 plog, json). A fresh clone:
 
 ```sh
-git -C <libtacky> submodule update --init --recursive --depth 1 native/tacky-media/third_party/libdatachannel
+git -C <libtacky> submodule update --init --recursive --depth 1 tacky-media/third_party/libdatachannel
 ```
 
 The build never writes into it: `make` hard-links it into

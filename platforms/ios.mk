@@ -36,7 +36,7 @@
 # the app starts tacky with `-media-backend host`, the one backend an iOS
 # build has (ROBOTS.md §10.82; anotherim-swift/TACKY-MIGRATION.md) -- so
 # none of the in-process stack (libdatachannel, rtc-ma, rtc-mv, Opus and
-# libvpx: native/tacky-media's libtackymedia) is built, and the archive
+# libvpx: tacky-media's libtackymedia) is built, and the archive
 # carries no C++. Android and Windows are webrtc-only the same way since
 # then (platforms/android.mk, platforms/windows.mk).
 #
@@ -87,7 +87,7 @@ IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 # C library, the Tcl extensions and the Cargo workspace (with the FFI crate
 # this build takes) are its submodules.
 CARGO_MANIFEST := $(TACKY_DIR)/Cargo.toml
-RATCHET_DIR    := $(TACKY_DIR)/native/tacky-ratchet
+RATCHET_DIR    := $(TACKY_DIR)/tacky-ratchet
 
 LIBRESSL_VER    ?= 4.3.2
 LIBRESSL_SHA256 ?= edf01aee24c65d69e6a9efcb9d44bcda682ff9d4f3bbbd95e794e1dfa90847b5
@@ -215,7 +215,7 @@ $(call rust_ffi_of,$(1)): $(RUST_SRCS)
 $(call tacky_crypto_of,$(1)): $(CRYPTO_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
-	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_DIR)/native/tacky-crypto/Cargo.toml \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_DIR)/tacky-crypto/Cargo.toml \
 	    --release --lib --target $(call rust_triple,$(1))
 
 # The OMEMO ratchet for the slice: pure Rust, nothing to point at the SDK
@@ -239,13 +239,13 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_
 	    TCLSH9=$(HOST_TCLSH)
 endef
 
-RUST_SRCS := $(shell find $(TACKY_DIR)/native/tacky-core $(TACKY_DIR)/native/tacky-keyring \
+RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                  -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
              $(CARGO_MANIFEST) $(TACKY_DIR)/Cargo.lock
-CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/native/tacky-crypto/src/*.rs) \
-               $(TACKY_DIR)/native/tacky-crypto/Cargo.toml $(TACKY_DIR)/native/tacky-crypto/Cargo.lock
-RATCHET_SRCS := $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/native/tacky-crypto/src -name '*.rs' 2>/dev/null) \
-                $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/native/tacky-crypto/Cargo.toml
+CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+               $(TACKY_DIR)/tacky-crypto/Cargo.toml $(TACKY_DIR)/tacky-crypto/Cargo.lock
+RATCHET_SRCS := $(shell find $(RATCHET_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
+                $(RATCHET_DIR)/Cargo.toml $(RATCHET_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 
 $(foreach s,$(IOS_SDKS),$(eval $(call slice,$(s))))
 

@@ -1,4 +1,4 @@
-/* SQLCipher's crypto provider over tacky-crypto (native/tacky-crypto).
+/* SQLCipher's crypto provider over tacky-crypto (tacky-crypto).
  *
  * SQLCipher leaves a door for a provider of one's own: built with
  * -DSQLCIPHER_CRYPTO_CUSTOM=<fn> (deps.mk's SQLCIPHER_CFLAGS sets it, for

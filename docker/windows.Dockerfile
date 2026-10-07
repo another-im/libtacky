@@ -1,5 +1,5 @@
 # libtacky's Windows x64 cross-build image: what platforms/windows.mk
-# (dist/libtacky-win.a, MinGW-w64) and native/tacky-media's win-webrtc
+# (dist/libtacky-win.a, MinGW-w64) and tacky-media's win-webrtc
 # (dist/libtackymedia_webrtc-win.dll, Chromium's clang-cl over the MSVC CRT) need,
 # and nothing of the clients. Driven by docker/run.sh windows (the tag is
 # libtacky-build:windows) and docker/in-image-windows.sh; anotherim-js's
@@ -30,7 +30,7 @@
 #   xwin                 lays the MSVC CRT and Windows SDK down for the webrtc
 #                        DLL, at build time and into the build tree (licensed
 #                        material, never baked into the image;
-#                        native/tacky-media/webrtc.mk says more)
+#                        tacky-media/webrtc.mk says more)
 #
 # No OpenSSL: the crypto library is LibreSSL, built from its tarball by
 # windows.mk. Everything is pinned: the base by digest, the userspace by the

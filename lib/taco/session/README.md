@@ -1,6 +1,6 @@
 # lib/taco/session: the XMPP session in Tcl
 
-The session is Tcl, the stream is Rust. Rust (native/tacky-core, the stream
+The session is Tcl, the stream is Rust. Rust (tacky-core, the stream
 core) turns a secured connection into elements and back: resolving (SRV,
 host-meta), connecting (TCP, STARTTLS, direct TLS, WebSocket), TLS (rustls,
 pins and exceptions inside the verifier, channel-binding bytes), the bounded

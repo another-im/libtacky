@@ -1,6 +1,6 @@
 /*
  * tackymedia.c - Tcl 9 extension: libtacky's one native media binding, over
- * the media library's C ABI (native/tacky-media/include/tacky_media.h).
+ * the media library's C ABI (tacky-media/include/tacky_media.h).
  *
  * The header is the C form of the tacky::media contract
  * (lib/tackymedia/media.tcl), so this file only converts: Tcl values to C

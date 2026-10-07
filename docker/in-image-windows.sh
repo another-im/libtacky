@@ -6,7 +6,7 @@
 #      tacky-ratchet staticlibs cross-built with MinGW-w64, then the
 #      Makefile's win-lib -> dist/libtacky-win.a (no a/v: Windows is
 #      webrtc-only since 2026-10-05)
-#   2. native/tacky-media's win-webrtc: libtackymedia_webrtc, the libwebrtc
+#   2. tacky-media's win-webrtc: libtackymedia_webrtc, the libwebrtc
 #      implementation of the media header, clang-cl over the MSVC CRT that
 #      xwin lays down -> dist/libtackymedia_webrtc-win.dll
 #
@@ -51,8 +51,8 @@ if [ "$goal" != webrtc ]; then
     [ "$goal" = lib ] && { ls -l dist/libtacky-win.a; exit 0; }
 fi
 
-echo "==> the webrtc media library (native/tacky-media win-webrtc)"
-make -C native/tacky-media win-webrtc JOBS="$J" BUILD_DIR="$W/tacky-media" DL_DIR="$W/dl" \
+echo "==> the webrtc media library (tacky-media win-webrtc)"
+make -C tacky-media win-webrtc JOBS="$J" BUILD_DIR="$W/tacky-media" DL_DIR="$W/dl" \
     'WEBRTC_PREBUILT='"$W"'/webrtc/$(WEBRTC_RELEASE)'
 dll=dist/libtackymedia_webrtc-win.dll
 mkdir -p dist

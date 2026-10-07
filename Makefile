@@ -81,7 +81,7 @@ APP_EXCLUDE  := tests dist tackydriver
 # crate, and the Rust core; on a webrtc build the media binding
 # ext/tackymedia with no implementation linked in, which opens
 # libtackymedia_webrtc.so beside the archive by path (below). No media
-# library itself: both are native/tacky-media's (deps.mk, MEDIA_BACKEND). No
+# library itself: both are tacky-media's (deps.mk, MEDIA_BACKEND). No
 # XML parser:
 # tacky-core's stream core parses and writes the stream, and the carried elements go
 # through tacky::xml (the tackyxml package of ext/tackycore);
@@ -391,7 +391,7 @@ host-swift:
 
 ## docker-windows: from the host, what a Windows host links and ships --
 ##   dist/libtacky-win.a (platforms/windows.mk: MinGW-w64) and
-##   dist/libtackymedia_webrtc-win.dll (native/tacky-media's win-webrtc:
+##   dist/libtackymedia_webrtc-win.dll (tacky-media's win-webrtc:
 ##   clang-cl, the MSVC CRT from xwin) -- in libtacky's Windows image
 ##   (docker/windows.Dockerfile), every tree under _build/windows
 .PHONY: docker-windows
@@ -400,10 +400,10 @@ docker-windows:
 
 ## webrtc-android: libtackymedia_webrtc.so for arm64-v8a, stripped, as
 ##   dist/libtackymedia_webrtc-android.so with libwebrtc's own Java half as
-##   dist/webrtc-android.jar (native/tacky-media's webrtc-android; an NDK r29
+##   dist/webrtc-android.jar (tacky-media's webrtc-android; an NDK r29
 ##   mounted into the image and named by ANDROID_NDK, as that goal says)
 ## webrtc-macos: libtackymedia_webrtc.dylib as dist/, on a Mac with Xcode's
-##   command line tools (native/tacky-media's webrtc-macos)
+##   command line tools (tacky-media's webrtc-macos)
 .PHONY: webrtc-android webrtc-macos
 webrtc-android:
 	$(TACKY_MEDIA_MAKE) webrtc-android

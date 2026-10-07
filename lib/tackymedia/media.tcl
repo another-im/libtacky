@@ -1,11 +1,11 @@
 # The backend-neutral media API: the one boundary taco_calls, taco_audio and
 # taco_video talk to. Two in-process backends, one per build, both
-# native/tacky-media's under the one binding ext/tackymedia
+# tacky-media's under the one binding ext/tackymedia
 # (lib/tackymedia/media_native.tcl): `webrtc` (libtackymedia_webrtc.so over
 # libwebrtc, wherever libwebrtc is bundled) or `datachannel` (libtackymedia,
 # libdatachannel + rtc-ma + rtc-mv, for a build without it). `host` (media
 # owned by the embedding app) and `remote` (the browser page's) plug in the
-# same way. The media library's C ABI, native/tacky-media/include/
+# same way. The media library's C ABI, tacky-media/include/
 # tacky_media.h, is this file's contract in C.
 #
 # Shape is RTCPeerConnection's: peer connections, tracks, local/remote
@@ -441,7 +441,7 @@ proc ::tacky::media::emit {pc type args} {
 }
 
 # $text with what would let a reader of the log into a call put out of
-# sight, as native/tacky-media's ar_redact does for the engines' own lines:
+# sight, as tacky-media's ar_redact does for the engines' own lines:
 # the value of an ICE password (a=ice-pwd:, ice_pwd=, "icePwd":), a password
 # or a credential, of an ICE ufrag where a password is on the line too, the
 # ufrag and pwd of a candidate as libwebrtc logs it (Cand[...:<ufrag>:<pwd>:

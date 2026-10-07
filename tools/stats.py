@@ -62,11 +62,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Lines of code
 
 SKIP = re.compile(
-    r'(^|/)third_party/|(^|/)speexdsp/|(^|/)miniaudio\.h$|(^|/)Cargo\.lock$|^native/tacky-ratchet/tests/picomemo/'
+    r'(^|/)third_party/|(^|/)speexdsp/|(^|/)miniaudio\.h$|(^|/)Cargo\.lock$|^tacky-ratchet/tests/picomemo/'
     r'|(^|/)package-lock\.json$|(^|/)LICENSE[^/]*$|(^|/)COPYING[^/]*$')
 
 GENERATED = {
-    'native/tacky-core/include/tacky_ffi.h',
+    'tacky-core/include/tacky_ffi.h',
     'lib/tackywire/methods.tcl',
 }
 
@@ -223,8 +223,8 @@ def file_counts(root):
 
 # (component, language, what it is, the path prefixes of its code). A file
 # belongs to the first component one of whose prefixes it starts with, and
-# its test lines with it: native/tacky-core/tests/, ext/sqlite3/tests/,
-# native/tacky-ratchet/tests/, a Rust #[cfg(test)] module. The component cell
+# its test lines with it: tacky-core/tests/, ext/sqlite3/tests/,
+# tacky-ratchet/tests/, a Rust #[cfg(test)] module. The component cell
 # is also the key the last coverage figures are read back by (readme()).
 COMPONENTS = [
     # Before `lib/taco`: the first matching prefix wins.
@@ -248,13 +248,13 @@ COMPONENTS = [
      'JIDs (RFC 7622) and the stanza node, and taco driven in process for the test suites and the Tk example',
      ('lib/xmpp/', 'lib/tackydriver/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
-    ('`ext/tackycrypto`, `native/tacky-crypto`', 'C, Rust',
+    ('`ext/tackycrypto`, `tacky-crypto`', 'C, Rust',
      "the crypto the store and the `tackycrypto` package run on: SHA-1/2/3, HMAC, HKDF, PBKDF2, "
      "AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates with a C ABI, and the Tcl binding "
      "(the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2)",
-     ('ext/tackycrypto/', 'native/tacky-crypto/')),
+     ('ext/tackycrypto/', 'tacky-crypto/')),
     ('`ext/tackymedia`', 'C, Tcl',
-     "the native media backends' Tcl 9 binding: `tackymedia::rtc` over native/tacky-media's C ABI "
+     "the native media backends' Tcl 9 binding: `tackymedia::rtc` over tacky-media's C ABI "
      "(`tacky_media.h`, either implementation, linked or loaded by path), and the Tk viewer "
      "of a frame stream `tackymedia::view`",
      ('ext/tackymedia/',)),
@@ -267,31 +267,31 @@ COMPONENTS = [
      'and tacky-ratchet, and the header and fault shim they share',
      # after ext/sqlite3, ext/tackycrypto and ext/tackymedia above: ext/common and the three
      ('ext/', 'lib/tackykeyring/')),
-    ('`native/tacky-core`', 'Rust',
+    ('`tacky-core`', 'Rust',
      'the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the '
      'certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI',
-     ('native/tacky-core/',)),
-    ('`native/tacky-keyring`', 'Rust',
+     ('tacky-core/',)),
+    ('`tacky-keyring`', 'Rust',
      'the key vault: Argon2id, XChaCha20-Poly1305',
-     ('native/tacky-keyring/',)),
-    ('`native/tacky-ratchet`', 'Rust',
+     ('tacky-keyring/',)),
+    ('`tacky-ratchet`', 'Rust',
      'the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3, with a C ABI',
-     ('native/tacky-ratchet/',)),
-    # native/tacky-media's parts; its build files (Makefile, webrtc.mk, the
+     ('tacky-ratchet/',)),
+    # tacky-media's parts; its build files (Makefile, webrtc.mk, the
     # CMake projects, docker/, tools/) are everything else's.
-    ('`native/tacky-media/include`, `src`', 'C',
+    ('`tacky-media/include`, `src`', 'C',
      "libtackymedia: the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma "
      'and rtc-mv; its tests hold both implementations to the header',
-     ('native/tacky-media/include/', 'native/tacky-media/src/', 'native/tacky-media/tests/')),
-    ('`native/tacky-media/rtc-ma`', 'C',
+     ('tacky-media/include/', 'tacky-media/src/', 'tacky-media/tests/')),
+    ('`tacky-media/rtc-ma`', 'C',
      'the audio engine: miniaudio devices, Opus, the jitter buffer, RTP',
-     ('native/tacky-media/rtc-ma/',)),
-    ('`native/tacky-media/rtc-mv`', 'C',
+     ('tacky-media/rtc-ma/',)),
+    ('`tacky-media/rtc-mv`', 'C',
      'the video engine: V4L2 and test cameras, VP8 over libvpx, RTP, frame streams',
-     ('native/tacky-media/rtc-mv/',)),
-    ('`native/tacky-media/webrtc`', 'C++, C',
+     ('tacky-media/rtc-mv/',)),
+    ('`tacky-media/webrtc`', 'C++, C',
      'libtackymedia_webrtc: the same C API over libwebrtc, with its frame stream writer',
-     ('native/tacky-media/webrtc/',)),
+     ('tacky-media/webrtc/',)),
     ('`embed/`', 'C, Tcl',
      '`tacky.h`: the three functions a host links against, the daemon `tackyd.c` that hosts them on stdin/stdout, the image builder `tclimage.tcl`, and the browser host\'s event notifier (`tclemnotify.c`, compiled into the wasm binary)',
      ('embed/',)),
@@ -300,7 +300,7 @@ COMPONENTS = [
 # and tests/'s runner (run.tcl, cov.tcl), build check and
 # server scripts.
 REST = ('everything else', 'Tcl, Python, sh, make, CMake',
-        'examples/, tools/, the test runner and server scripts, the build files (native/tacky-media\'s '
+        'examples/, tools/, the test runner and server scripts, the build files (tacky-media\'s '
         'among them); not in the total')
 
 # The shared tests/ tree, before the prefixes: first match wins. tests/taco/
@@ -498,16 +498,16 @@ FAMILIES = [
     ('Tacky unit suites (tests/taco, tests/tcl)', re.compile(r'^tests/(taco|tcl)/test_[^/]+\.tcl$'), TCL_CASE),
     ('Tacky integration suites (tests/taco_integration, need a server)',
      re.compile(r'^tests/taco_integration/test_[^/]+\.tcl$'), TCL_CASE),
-    ('Rust: tacky-core', re.compile(r'^native/tacky-core/.*\.rs$'), RUST_CASE),
-    ('Rust: tacky-keyring', re.compile(r'^native/tacky-keyring/.*\.rs$'), RUST_CASE),
-    ('Rust: tacky-crypto', re.compile(r'^native/tacky-crypto/.*\.rs$'), RUST_CASE),
-    ('Rust: tacky-ratchet', re.compile(r'^native/tacky-ratchet/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-core', re.compile(r'^tacky-core/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-keyring', re.compile(r'^tacky-keyring/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-crypto', re.compile(r'^tacky-crypto/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-ratchet', re.compile(r'^tacky-ratchet/.*\.rs$'), RUST_CASE),
     ('Tcl extensions (ext/*)',
      re.compile(r'^ext/[^/]+/tests/.*\.tcl$'),
      TCL_CASE),
     ('C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs)',
-     re.compile(r'^native/tacky-media/(rtc-m[av]/)?tests/.*\.c$'), C_CASE),
-    ('C++: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
+     re.compile(r'^tacky-media/(rtc-m[av]/)?tests/.*\.c$'), C_CASE),
+    ('C++: tacky-media: webrtc (ctest programs)', re.compile(r'^tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
 ]
 
 
@@ -546,9 +546,9 @@ def tests_markdown(root):
 # Coverage
 
 CRATES = [  # (name, path prefix relative to ROOT)
-    ('tacky-keyring', 'native/tacky-keyring/src/'),
-    ('tacky-core (ffi)', 'native/tacky-core/src/ffi/'),
-    ('tacky-core', 'native/tacky-core/src/'),
+    ('tacky-keyring', 'tacky-keyring/src/'),
+    ('tacky-core (ffi)', 'tacky-core/src/ffi/'),
+    ('tacky-core', 'tacky-core/src/'),
 ]
 
 
@@ -607,7 +607,7 @@ def c_rows(cov):
             src, p, n = m.group(1), float(m.group(2)), int(m.group(3))
             # The extensions' own sources: ext/<name>/, the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
-            # libraries under them. native/tacky-media's rtc-ma, rtc-mv and
+            # libraries under them. tacky-media's rtc-ma, rtc-mv and
             # libtackymedia (src/tacky_media.c, the tree tacky_media) come
             # from its own `make coverage` (coverage.mk's
             # coverage-tacky-media) as c/<tree>.gcov.txt, named by their
@@ -617,7 +617,7 @@ def c_rows(cov):
             if ext in TACKY_MEDIA_TREES:
                 lib = '|src' if ext == 'tacky_media' else ''
                 m2 = re.search(r'(?:^|/)((?:rtc-m[av]/src%s)/[^/]+\.c)$' % lib, src)
-                prefix = 'native/tacky-media/'
+                prefix = 'tacky-media/'
             else:
                 m2 = re.search(r'(?:^|/)((?:ext/[^/]+|embed)/[^/]+\.c)$', src)
             if not m2:

@@ -232,12 +232,12 @@ coverage-embed-report:
 # ---- the datachannel backend's C (MEDIA_BACKEND=datachannel) ------------
 #
 # The in-process media stack's own C -- rtc-ma (audio), rtc-mv (video) and
-# libtackymedia -- is counted by native/tacky-media's own make (`make
+# libtackymedia -- is counted by tacky-media's own make (`make
 # coverage COV_DIR=<dir>`, its three steps callable apart): coverage-build
 # makes the instrumented trees under COV_DIR/media, coverage-run runs its
 # ctest suites there, coverage-report writes
 # COV_DIR/c/{rtcma,rtcmv,tacky_media}.gcov.txt, the rows tools/stats.py reads
-# as native/tacky-media's parts. For the binding over its header (ext/tackymedia)
+# as tacky-media's parts. For the binding over its header (ext/tackymedia)
 # between its build and run this file compiles the binding again,
 # instrumented, against the instrumented libtackymedia, into
 # COV_DIR/ext/tackymedia (where the Tcl suites load it from, through
