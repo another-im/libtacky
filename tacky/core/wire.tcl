@@ -701,21 +701,6 @@ proc callback_key {k} {
           || [string match *Callback $k]}
 }
 
-# The required arguments for which "" is a value, not "not given": the
-# schema's doc gives the empty value a meaning (the default device, a draft
-# or a setting cleared, a vote withdrawn), or a host sends it as one (a room
-# subject cleared, a candidate whose page had no sdpMid). Every other
-# required argument sent as "" is refused as missing.
-variable empty_ok {
-    audio/set_preferred_device {id}
-    calls/local_candidate {mid}
-    chats/draft {text}
-    muc/subject {body}
-    polls/vote {choices}
-    setting/set {value}
-    video/set_preferred_camera {id}
-}
-
 # Why a frame's (module, method, args) may not be dispatched, or "".
 proc refusal {module method d} {
     variable admitted
@@ -732,24 +717,29 @@ proc refusal {module method d} {
     }
     # The schema's required arguments and the types it can check
     # (methods.tcl), so a method never meets an argument it cannot read.
-    # A JSON null never gets here (dispatch drops a null member, so a
-    # required one is missing); "" counts as missing too, but for the
-    # arguments whose schema doc gives the empty value a meaning.
+    # A JSON null never gets here: dispatch drops a null member (unnull),
+    # so a required one is missing and an optional one not given. "" is a
+    # value (a draft's text, a setting's, a room subject cleared, [] and {}
+    # as Tcl reads them).
     variable required
     variable argtypes
-    variable empty_ok
     foreach a [dict getdef $required $module/$method {}] {
-        if {![dict exists $d $a]
-                || ([dict get $d $a] eq "" && $a ni [dict getdef $empty_ok $module/$method {}])} {
+        if {![dict exists $d $a]} {
             return "$module $method: missing argument \"$a\""
         }
     }
     dict for {a type} [dict getdef $argtypes $module/$method {}] {
         if {![dict exists $d $a]} continue
         set v [dict get $d $a]
-        # "" means "not given" (a required one was refused above, or takes
-        # it), so an optional one skips the check.
-        if {$v eq ""} continue
+        # "" is the empty list or object, a value of its type; for a scalar
+        # it is no number or boolean, so a required one is missing and an
+        # optional one skips the check, as hosts send it for "not given".
+        if {$v eq "" && $type in {int double bool}} {
+            if {$a in [dict getdef $required $module/$method {}]} {
+                return "$module $method: missing argument \"$a\""
+            }
+            continue
+        }
         switch -- $type {
             int       { set ok [string is entier -strict $v] }
             double    { set ok [string is double -strict $v] }

@@ -632,15 +632,15 @@ every session closes with a stream footer, then exit 0.
 refuses, with an error reply on the token (or a Tcl error, which becomes
 `error <MethodError>`, without one): an unknown module or method, a
 callback-shaped key (`command`, `onerror`, `progress`, `*callback`), a
-missing required argument (`null` and `""` count as missing, but for the
-few whose empty value means something, wire.tcl's `empty_ok`: a draft's
-text, a setting's value, a room subject, a device id), and a value
+missing required argument (one sent as `null` is missing), and a value
 that is not of its type where the schema's type can be checked (int,
-double, bool, list, a list of ints or of objects, dict; for an optional
-argument `""` skips the check). An argument sent as `null` is not given:
-dispatch parses with `json::parse -null`, so it tells a JSON null from the
-string "null", and drops the member; a null inside an argument's value is
-still the word `null`. The required and typed
+double, bool, list, a list of ints or of objects, dict). An argument sent
+as `null` is not given: dispatch parses with `json::parse -null`, so it
+tells a JSON null from the string "null", and drops the member; a null
+inside an argument's value is still the word `null`. `""` is a value (a
+draft's text, a setting's, a room subject cleared; `[]` and `{}` read as
+it too, the empty list and object), but for an int, double or bool, where
+it is missing when required and skips the check when optional. The required and typed
 arguments are generated into `tacky/core/methods.tcl`. Other unknown
 arguments pass through. `base64` arguments are
 decoded to bytes before dispatch; `bool` takes `true`/`false`, `1`/`0` and

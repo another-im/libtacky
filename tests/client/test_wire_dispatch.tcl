@@ -137,13 +137,12 @@ test dispatch-null-or-empty-stands-for-an-optional-argument-left-out \
         llength $::dwCalls
     } -result 2
 
-test dispatch-a-required-string-sent-null-or-empty-is-refused-on-the-token \
-    {change_password with a null or "" password is answered with an error and never reaches the account (it set the password to "null")} \
+test dispatch-a-required-argument-sent-null-is-refused-on-the-token \
+    {change_password with a null password is answered with an error and never reaches the account (it set the password to "null")} \
     {*}$dw -body {
         ::tacky::core::wire::dispatch {["account","change_password",{"acc":"a@b","password":null},1]}
-        ::tacky::core::wire::dispatch {["account","change_password",{"acc":"a@b","password":""},2]}
         list $::dwCalls {*}$::dwFrames
-    } -result {{} {["error",1,"account change_password: missing argument \"password\""]} {["error",2,"account change_password: missing argument \"password\""]}}
+    } -result {{} {["error",1,"account change_password: missing argument \"password\""]}}
 
 test dispatch-the-string-null-is-a-value \
     {a JSON string "null" is the four letters, told from a JSON null: a password may be them} \
@@ -166,14 +165,23 @@ test dispatch-a-null-inside-a-value-stays-the-word \
         dict get [lrange [lindex $::dwCalls 0] 2 end] -filter
     } -result {muted null accounts null}
 
-test dispatch-an-empty-value-the-schema-gives-a-meaning-is-a-value \
-    {a draft's empty text retracts it, a setting's clears it, a room's subject is cleared: "" is not refused there} \
+test dispatch-an-empty-string-is-a-value \
+    {"" is never taken for null: a draft's empty text retracts it, a setting's clears it, a room's subject is cleared, and an optional "" reaches the method as given} \
     {*}$dw -body {
         ::tacky::core::wire::dispatch {["chats","draft",{"acc":"a@b","jid":"c@d","text":""}]}
         ::tacky::core::wire::dispatch {["setting","set",{"key":"k","value":""}]}
         ::tacky::core::wire::dispatch {["muc","subject",{"acc":"a@b","jid":"r@m","body":""}]}
-        lmap c $::dwCalls { lrange $c 0 1 }
-    } -result {{chats draft} {setting set} {muc subject}}
+        ::tacky::core::wire::dispatch {["roster","item",{"acc":"a@b","jid":"c@d","name":""}]}
+        lmap c $::dwCalls { lrange $c 0 [expr {[lindex $c 0] eq "roster" ? 7 : 1}] }
+    } -result {{chats draft} {setting set} {muc subject} {roster item -acc a@b -jid c@d -name {}}}
+
+test dispatch-a-required-empty-list-or-object-is-a-value \
+    {polls vote with "choices":[] (a vote withdrawn) and tags set with "filter":{} reach the method: the empty list and object are values of their type, not missing} \
+    {*}$dw -body {
+        ::tacky::core::wire::dispatch {["polls","vote",{"acc":"a@b","jid":"c@d","id":"p1","choices":[]},1]}
+        ::tacky::core::wire::dispatch {["tags","set",{"name":"W","filter":{}}]}
+        list [lmap c $::dwCalls { lrange $c 0 1 }] {*}$::dwFrames
+    } -result {{{polls vote} {tags set}} {["result",1,"ok"]}}
 
 test dispatch-a-schema-method-reaches-backend-with-dashed-args-and-the-token-wired \
     {a listed method goes on to tacky_call with its keys as options and the token's -command answering} \
