@@ -1,11 +1,20 @@
 /*
- * rtcmv_tk.c - ::another_rtc::video::view::* : blit an rtc-mv frame stream into a Tk
- * photo image.
+ * view.c - Tcl 9 extension tackymedia::view: blit a video frame stream into
+ * a Tk photo image.
  *
- * A separate package from rtcmv_tcl.c (own Anotherrtcview_Init / "rtcmv_tk")
- * so the base ::another_rtc::video:: package stays Tk-free for non-GUI consumers
- * (tackyd-json, the embed lib, quack_qml/Android). Only tacky's
- * own Tk GUI links this one.
+ *   tacky::media::view::open NAME PHOTO   -> handle
+ *   tacky::media::view::close HANDLE
+ *
+ * NAME is a videoChannel event's `channel` name ({kind stream name NAME}):
+ * the stream an implementation of another_rtc.h writes in its frame
+ * directory, in rtc-mv's wire format (rtc-mv/include/rtcmv.h), which every
+ * implementation writes. Reading it takes rtc-mv's reader alone
+ * (rtcmv_stream_connect and the rtcmv_frame_reader_* functions out of
+ * librtcmv.a), not the binding: the viewer works on any stream whoever wrote
+ * it. A package apart from tackymedia::rtc so that one stays Tk-free for
+ * the hosts without a GUI (tackyd-json, the embedded library); only a Tk
+ * client loads this. It was another_rtc::view, ext/another_rtc/video, until
+ * the bindings over the engines gave way to tackymedia::rtc.
  *
  * The stream is a Tcl channel with a readable handler: whenever bytes
  * arrive they go through the frame reader, and the newest completed
@@ -14,9 +23,9 @@
  * No timer, no GPU surface (would need something like Togl).
  */
 
-#include "rtcmv_tk.h"
 #include "rtcmv.h"
 
+#include <tcl.h>
 #include <tk.h>
 
 #include <stdint.h>
@@ -28,15 +37,10 @@
 #include <unistd.h>
 #endif
 
-#ifndef RTCMV_TK_PACKAGE_NAME
-#define RTCMV_TK_PACKAGE_NAME "another_rtc::view"
-#endif
-#ifndef RTCMV_TK_PACKAGE_VERSION
-#define RTCMV_TK_PACKAGE_VERSION "0.1.0"
-#endif
+#define PKG "tackymedia::view"
+#define PKG_VERSION "0.1"
 
-/* -- handle registry (mirrors rtcmv_tcl.c's, kept separate: different
- *    translation unit, and this one only ever runs on the Tk thread) -- */
+/* -- handle registry (only ever used on the Tk thread) -- */
 
 #define READ_CHUNK (256 * 1024)
 
@@ -74,7 +78,7 @@ static View *LookupView(Tcl_Interp *interp, Tcl_Obj *o) {
     View *v = he ? (View *)Tcl_GetHashValue(he) : NULL;
     if (!v) {
         Tcl_SetObjResult(interp, Tcl_ObjPrintf("invalid view handle: %d", id));
-        Tcl_SetErrorCode(interp, "RTCMV", "invalid-handle", (char *)NULL);
+        Tcl_SetErrorCode(interp, "TACKYMEDIA", "invalid-handle", (char *)NULL);
     }
     return v;
 }
@@ -166,7 +170,7 @@ static void OnReadable(void *cd, int mask) {
     if (planes) Blit(v, planes, &m);
 }
 
-/* -- ::another_rtc::video::view::open name photoName ------------------------------- */
+/* -- tacky::media::view::open name photoName ---------------------- */
 
 static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
     (void)cd;
@@ -176,7 +180,7 @@ static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const 
     if (h == -1) {
         Tcl_SetObjResult(interp, Tcl_ObjPrintf("could not connect to stream: %s",
                                                Tcl_GetString(objv[1])));
-        Tcl_SetErrorCode(interp, "RTCMV", "failure", (char *)NULL);
+        Tcl_SetErrorCode(interp, "TACKYMEDIA", "failure", (char *)NULL);
         return TCL_ERROR;
     }
     Tcl_Channel chan = Tcl_MakeFileChannel((void *)h, TCL_READABLE);
@@ -187,7 +191,7 @@ static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const 
         close((int)h);
 #endif
         Tcl_SetObjResult(interp, Tcl_NewStringObj("could not wrap stream in a channel", -1));
-        Tcl_SetErrorCode(interp, "RTCMV", "failure", (char *)NULL);
+        Tcl_SetErrorCode(interp, "TACKYMEDIA", "failure", (char *)NULL);
         return TCL_ERROR;
     }
     Tcl_RegisterChannel(NULL, chan);
@@ -260,12 +264,18 @@ static void RtcmvViewInterpDeleted(void *cd, Tcl_Interp *interp) {
 typedef struct { const char *name; Tcl_ObjCmdProc *proc; } Command;
 
 static const Command kCommands[] = {
-    { "::another_rtc::video::view::open",    Cmd_view_open },
-    { "::another_rtc::video::view::close",   Cmd_view_close },
+    { "::tacky::media::view::open",    Cmd_view_open },
+    { "::tacky::media::view::close",   Cmd_view_close },
     { NULL, NULL }
 };
 
-int Anotherrtcview_Init(Tcl_Interp *interp) {
+#ifdef _WIN32
+#define VIEW_EXPORT __declspec(dllexport)
+#else
+#define VIEW_EXPORT __attribute__((visibility("default")))
+#endif
+
+VIEW_EXPORT int Tackymediaview_Init(Tcl_Interp *interp) {
 #ifdef USE_TCL_STUBS
     if (Tcl_InitStubs(interp, "9.0", 0) == NULL) return TCL_ERROR;
 #endif
@@ -274,10 +284,10 @@ int Anotherrtcview_Init(Tcl_Interp *interp) {
 #endif
     EnsureRegistry();
     Tcl_CallWhenDeleted(interp, RtcmvViewInterpDeleted, NULL);
-    Tcl_CreateNamespace(interp, "::another_rtc::video::view", NULL, NULL);
+    Tcl_CreateNamespace(interp, "::tacky::media::view", NULL, NULL);
     for (const Command *c = kCommands; c->name; c++)
         Tcl_CreateObjCommand(interp, c->name, c->proc, NULL, NULL);
-    if (Tcl_PkgProvide(interp, RTCMV_TK_PACKAGE_NAME, RTCMV_TK_PACKAGE_VERSION) != TCL_OK)
+    if (Tcl_PkgProvide(interp, PKG, PKG_VERSION) != TCL_OK)
         return TCL_ERROR;
     return TCL_OK;
 }

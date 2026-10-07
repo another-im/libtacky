@@ -14,13 +14,13 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::another_rtc
+package require tackymedia::native
 package require tacky::omemoharness
 
 # Loopback candidates only (media_rtc.tcl, BindAddress): this host's IPv6
 # host candidates make libjuice fail a session now and then, which is the
 # HTTP fallback's job in life but not this suite's.
-set ::tacky::media::another_rtc::BindAddress 127.0.0.1
+set ::tacky::media::native::BindAddress 127.0.0.1
 
 namespace eval ::frt {
     variable JBARE juliet@capulet.lit
@@ -56,7 +56,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     # libdatachannel's own log, kept in memory and written out by frt_check
     # under FRT_RTC_DUMP: the why of a transport failure.
     set ::frt_rtclog {}
-    ::another_rtc::rtc::set-log-level debug {apply {{rc level msg} {
+    ::tacky::media::native::set-log-level libdatachannel debug {apply {{rc level msg} {
         lappend ::frt_rtclog "[clock format [clock seconds] -format %T] $level $msg"
     }}}
     catch {tacky setting set -key file_transfer_p2p -value ""}
@@ -75,7 +75,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -taco-client [list \
     set ::frt_log {}
     set ::frt_wire {}
 } -extra-cleanup {
-    ::another_rtc::rtc::set-log-level warning
+    ::tacky::media::native::set-log-level libdatachannel none
     c2 destroy
     ::frt_pep destroy
     file delete -force -- $::frt::root

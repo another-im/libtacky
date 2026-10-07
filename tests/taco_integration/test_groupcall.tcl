@@ -1,7 +1,7 @@
 # Ported from upstream tacky's tests/taco_integration/test_groupcall.tcl (e7b5109) on
 # 2026-10-02: libtacky's snake_case verbs (muc is_joined, get_config,
-# set_config, groupcall set_video/in_call), its audio stand-ins under
-# ::another_rtc::audio, server_tacky for tacky_init, the
+# set_config, groupcall set_video/in_call), its audio stand-ins (now over
+# the binding's audio calls, tackymedia::rtc), server_tacky for tacky_init, the
 # hidden room read with IsHidden, a call invite's content type call_invite,
 # and a hosted call's members admitted as members, not owners. Without a
 # server every test skips on withServer.
@@ -50,45 +50,36 @@ namespace eval ::test::groupcall_int {
     variable Proxy {}
     variable Resumed
 
-    variable _rtcmaHandleSeq 0
-    variable _rtcmaMuted     0
+    variable _audioMuted 0
 
     # -- Audio stubs (as test_calls.tcl) ------------------------------------
 
-    proc muteRtcma {} {
-        variable _rtcmaMuted
-        if {$_rtcmaMuted} return
-        foreach cmd {::another_rtc::audio::player::new ::another_rtc::audio::capturer::new} {
-            if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
-            proc $cmd args { return [incr ::test::groupcall_int::_rtcmaHandleSeq] }
+    # another-rtc: the binding's audio calls become no-ops, so libanother_rtc
+    # opens no device; the pc, DTLS and ICE stay real. A no-op on webrtc,
+    # which has no such commands and runs on its dummy audio device instead
+    # (server_tacky).
+    proc muteAudio {} {
+        variable _audioMuted
+        if {$_audioMuted} return
+        foreach cmd {attach-audio set-audio-device set-audio-volume} {
+            set cmd ::tacky::media::rtc::$cmd
+            if {[info commands $cmd] eq ""} continue
+            rename $cmd ${cmd}__real
+            proc $cmd args { return }
         }
-        foreach cmd {
-            ::another_rtc::audio::player::start    ::another_rtc::audio::player::attach
-            ::another_rtc::audio::player::detach   ::another_rtc::audio::player::destroy
-            ::another_rtc::audio::capturer::start  ::another_rtc::audio::capturer::attach
-            ::another_rtc::audio::capturer::detach ::another_rtc::audio::capturer::destroy
-        } {
-            if {[info commands $cmd] ne ""} { rename $cmd ${cmd}__real }
-            proc $cmd args { return 0 }
-        }
-        set _rtcmaMuted 1
+        set _audioMuted 1
     }
 
-    proc unmuteRtcma {} {
-        variable _rtcmaMuted
-        if {!$_rtcmaMuted} return
-        foreach cmd {
-            ::another_rtc::audio::player::new      ::another_rtc::audio::player::start
-            ::another_rtc::audio::player::attach   ::another_rtc::audio::player::detach
-            ::another_rtc::audio::player::destroy
-            ::another_rtc::audio::capturer::new    ::another_rtc::audio::capturer::start
-            ::another_rtc::audio::capturer::attach ::another_rtc::audio::capturer::detach
-            ::another_rtc::audio::capturer::destroy
-        } {
-            catch {rename $cmd ""}
-            catch {rename ${cmd}__real $cmd}
+    proc unmuteAudio {} {
+        variable _audioMuted
+        if {!$_audioMuted} return
+        foreach cmd {attach-audio set-audio-device set-audio-volume} {
+            set cmd ::tacky::media::rtc::$cmd
+            if {[info commands ${cmd}__real] eq ""} continue
+            rename $cmd ""
+            rename ${cmd}__real $cmd
         }
-        set _rtcmaMuted 0
+        set _audioMuted 0
     }
 
     # -- Waiting -------------------------------------------------------------
@@ -305,16 +296,16 @@ namespace eval ::test::groupcall_int {
         array unset Resumed
         variable Dir
         array unset Dir
-        muteRtcma
+        muteAudio
         server_tacky
         # On another-rtc, loopback candidates only, as test_jinglefile_rtc.tcl
         # does: this host's IPv6 host candidates make libjuice fail a leg
         # now and then ("media path failed (ICE/DTLS)"), which is not what
         # these test. webrtc gathers its own and needs no such hint, and
-        # since 241c90db a webrtc build does not load the adapter at all, so
+        # a webrtc build does not load the adapter at all, so
         # the hint is set only where its namespace is.
-        if {[namespace exists ::tacky::media::another_rtc]} {
-            set ::tacky::media::another_rtc::BindAddress 127.0.0.1
+        if {[namespace exists ::tacky::media::native]} {
+            set ::tacky::media::native::BindAddress 127.0.0.1
         }
         # No mod_external_services on the rig: ICE runs on host candidates.
         foreach {acc pass} $PASS {
@@ -358,10 +349,10 @@ namespace eval ::test::groupcall_int {
         variable Proxy
         dict for {acc p} $Proxy { catch {$p destroy} }
         set Proxy {}
-        if {[namespace exists ::tacky::media::another_rtc]} {
-            set ::tacky::media::another_rtc::BindAddress ""
+        if {[namespace exists ::tacky::media::native]} {
+            set ::tacky::media::native::BindAddress ""
         }
-        unmuteRtcma
+        unmuteAudio
     }
 
     # A second session of $acc (another device of the same account), outside

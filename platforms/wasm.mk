@@ -394,9 +394,8 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	for m in $(TCLLIB_MODULES); do cp -r $(TCLLIB_DIR)/modules/$$m $(@D)/tcl/tcllib/$$m; done
 	cp -r $(TACKY_DIR)/lib $(@D)/tcl/tacky
 	# The browser runs on `remote`: nothing of the another-rtc backend's Tcl
-	# half (its adapter, lib/stubs' stand-ins for its natives) goes in.
-	rm -f $(@D)/tcl/tacky/tackymedia/media_another_rtc.tcl $(@D)/tcl/tacky/stubs/another_rtc_rtc.tcl \
-	    $(@D)/tcl/tacky/stubs/another_rtc_audio.tcl $(@D)/tcl/tacky/stubs/another_rtc_video.tcl
+	# half (its adapter over the native binding) goes in.
+	rm -f $(@D)/tcl/tacky/tackymedia/media_native.tcl
 	cp $(EMBED_TCL) $(@D)/tcl/bin/
 	touch $@
 

@@ -2596,11 +2596,11 @@ What `make` produces, bottom up:
 - **the media backend**: `MEDIA_BACKEND=webrtc` (the default) builds
   `dist/libtacky_webrtc.so`, the libwebrtc wrapper over a pinned prebuilt
   that is fetched by checksum (`platforms/webrtc.mk`), loaded at run time
-  beside the archive. `MEDIA_BACKEND=another-rtc` builds instead the three
-  Tcl extensions of `ext/another_rtc` (`another_rtc::rtc`, `::audio`,
-  `::video`) into `_build/ext/another_rtc/{rtc,audio,video}` over the
-  another-rtc repository's engines and libdatachannel, from the submodule
-  `native/tacky-media/another-rtc`, which no clone checks out until asked
+  beside the archive. `MEDIA_BACKEND=another-rtc` builds instead the
+  another-rtc repository's libanother_rtc (libdatachannel, rtc-ma and rtc-mv
+  behind its C ABI, `another_rtc.h`) and the one Tcl binding of that header,
+  `ext/tackymedia` (`tackymedia::rtc`), into `_build/ext/tackymedia`, from the
+  submodule `native/tacky-media/another-rtc`, which no clone checks out until asked
   (`git submodule update --init --checkout --recursive
   native/tacky-media/another-rtc`). One backend per build, never both;
   `none` leaves media to the host or the page.

@@ -24,14 +24,9 @@ namespace eval ::test::server {
     variable DOMAIN example.local
 }
 
-# The another-rtc backend's natives are the real extensions, not the lib/stubs
-# stand-ins (version 0.0).
+# The another-rtc backend's binding (tackymedia::rtc) is built.
 proc server_another_rtc {} {
-    foreach pkg {another_rtc::rtc another_rtc::audio
-                 another_rtc::video} {
-        if {[catch {package require $pkg} v] || $v eq "0.0"} { return 0 }
-    }
-    return 1
+    return [expr {![catch {package require tackymedia::rtc}]}]
 }
 ::tcltest::testConstraint anotherRtc [server_another_rtc]
 
@@ -49,7 +44,7 @@ proc server_webrtc_lib {} {
 }
 
 # The real media stack this build runs calls on: webrtc when its library is
-# built (MEDIA_BACKEND=webrtc, the default), another-rtc when its natives are real
+# built (MEDIA_BACKEND=webrtc, the default), another-rtc when its binding is built
 # (MEDIA_BACKEND=another-rtc), else remote, which needs nothing native and carries
 # no call's media. The call suites need a real one (`realMedia`) and test
 # the backend-agnostic tacky::media contract over it, so they run on

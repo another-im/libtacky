@@ -3,6 +3,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::callshelpers
+package require tacky::mockrtc
 
 set calls_env [tacky_env -mock conn -capture-emit 1 -taco-client {
     -host test.example.com -port 5222
@@ -91,7 +92,7 @@ test calls-status-is-the-media-layers {calls status reports what calls run on: t
         set st [c.calls status]
         set open [::tacky::media backend]
         # The open backend is whichever the fixture opened (another-rtc when its
-        # natives or the mock are there, else remote): what matters is that
+        # binding or the mock is there, else remote): what matters is that
         # status names it open.
         list [lsort [dict keys $st]] \
             [expr {[dict get $st media] eq [::tacky::media status]}] \
@@ -633,47 +634,61 @@ test calls-list-two-calls {nothing caps this at one, and each call keeps its own
 
 test calls-filter-codecs-audio {non-opus payload-types are stripped from audio, other children kept} \
     {*}$calls_env -body {
-        # The another-rtc backend's codecs (opus, VP8) are the filter under test;
+        # The another-rtc backend's codecs (opus, VP8) are the filter under test,
+        # over the mock binding so a build without the real one runs it too;
         # the fixture may be on remote, which has no opinion.
+        mockrtc::install
         ::tacky::media close; ::tacky::media open another-rtc
-        set jingle [j jingle -ns urn:xmpp:jingle:1 {
-            j content -creator initiator -name audio {
-                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
-                    j payload-type -id 111 -name opus -clockrate 48000
-                    j payload-type -id 0 -name PCMU -clockrate 8000
-                    j payload-type -id 101 -name telephone-event -clockrate 8000
-                    j rtcp-mux -ns urn:xmpp:jingle:apps:rtp:1
+        try {
+            set jingle [j jingle -ns urn:xmpp:jingle:1 {
+                j content -creator initiator -name audio {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                        j payload-type -id 111 -name opus -clockrate 48000
+                        j payload-type -id 0 -name PCMU -clockrate 8000
+                        j payload-type -id 101 -name telephone-event -clockrate 8000
+                        j rtcp-mux -ns urn:xmpp:jingle:apps:rtp:1
+                    }
                 }
-            }
-        }]
-        set filtered [c.calls FilterCodecs $jingle]
-        set desc [xsearch $filtered content description \
-            -ns urn:xmpp:jingle:apps:rtp:1 -get node]
-        list \
-            [xsearch $desc payload-type -gather @name] \
-            [llength [xsearch $desc rtcp-mux -gather node]]
+            }]
+            set filtered [c.calls FilterCodecs $jingle]
+            set desc [xsearch $filtered content description \
+                -ns urn:xmpp:jingle:apps:rtp:1 -get node]
+            list \
+                [xsearch $desc payload-type -gather @name] \
+                [llength [xsearch $desc rtcp-mux -gather node]]
+        } finally {
+            ::tacky::media close
+            mockrtc::uninstall
+        }
     } -result {opus 1}
 
 test calls-filter-codecs-video {video keeps VP8, drops H264/VP9/rtx} \
     {*}$calls_env -body {
-        # The another-rtc backend's codecs (opus, VP8) are the filter under test;
+        # The another-rtc backend's codecs (opus, VP8) are the filter under test,
+        # over the mock binding so a build without the real one runs it too;
         # the fixture may be on remote, which has no opinion.
+        mockrtc::install
         ::tacky::media close; ::tacky::media open another-rtc
-        set jingle [j jingle -ns urn:xmpp:jingle:1 {
-            j content -creator initiator -name video {
-                j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
-                    j payload-type -id 96 -name VP8 -clockrate 90000
-                    j payload-type -id 98 -name VP9 -clockrate 90000
-                    j payload-type -id 102 -name H264 -clockrate 90000
-                    j payload-type -id 97 -name rtx -clockrate 90000
-                    j rtcp-mux -ns urn:xmpp:jingle:apps:rtp:1
+        try {
+            set jingle [j jingle -ns urn:xmpp:jingle:1 {
+                j content -creator initiator -name video {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
+                        j payload-type -id 96 -name VP8 -clockrate 90000
+                        j payload-type -id 98 -name VP9 -clockrate 90000
+                        j payload-type -id 102 -name H264 -clockrate 90000
+                        j payload-type -id 97 -name rtx -clockrate 90000
+                        j rtcp-mux -ns urn:xmpp:jingle:apps:rtp:1
+                    }
                 }
-            }
-        }]
-        set filtered [c.calls FilterCodecs $jingle]
-        set desc [xsearch $filtered content description \
-            -ns urn:xmpp:jingle:apps:rtp:1 -get node]
-        xsearch $desc payload-type -gather @name
+            }]
+            set filtered [c.calls FilterCodecs $jingle]
+            set desc [xsearch $filtered content description \
+                -ns urn:xmpp:jingle:apps:rtp:1 -get node]
+            xsearch $desc payload-type -gather @name
+        } finally {
+            ::tacky::media close
+            mockrtc::uninstall
+        }
     } -result {VP8}
 
 # -- The remote engine's reports do not count here --
@@ -866,19 +881,7 @@ test calls-features-follow-the-backend {calls claim RTP, audio, JMI, DTLS and IC
             [lsort [calls_features {audioCalls 1 videoCalls 1 dataChannel 0}]]
     } -result {urn:xmpp:jingle:1 {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle-message:0 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:transports:ice-udp:1} {urn:xmpp:jingle-message:0 urn:xmpp:jingle:1 urn:xmpp:jingle:apps:dtls:0 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio urn:xmpp:jingle:apps:rtp:video urn:xmpp:jingle:transports:ice-udp:1}}
 
-test calls-stub-backend-advertises-no-call \
-    {over the lib/stubs stand-ins (the natives refusing) the another-rtc backend claims no call, so neither does calls} \
-    -body {
-        set saved {}
-        foreach ns {rtc audio video} {
-            set v ::another_rtc::${ns}::stub
-            lappend saved $v [expr {[info exists $v] ? [set $v] : ""}]
-            set $v 1
-        }
-        try {
-            set caps [::tacky::media::another_rtc::Capabilities]
-            list [dict get $caps audioCalls] [dict get $caps videoCalls] [calls_features $caps]
-        } finally {
-            foreach {v old} $saved { if {$old eq ""} { unset -nocomplain $v } else { set $v $old } }
-        }
-    } -result {0 0 urn:xmpp:jingle:1}
+# A build without the binding has no another-rtc backend at all (`Compiled`
+# 0, test_media_backend.tcl), so there is no backend claiming no call to
+# test here; calls-features-follow-the-backend above is what calls does with
+# capabilities that carry none.

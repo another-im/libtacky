@@ -3,35 +3,30 @@
 # webrtc and another-rtc the build carries. No default, no stored preference,
 # and no fallback (the user, 2026-10-05: one native backend per build, never
 # both): a backend that will not open is a taco_type that does not
-# construct. The another-rtc natives are made present or absent here by their
-# lib/stubs flag (`stub`, which Compiled reads), so every case runs on a
-# webrtc build too; the ones that need them for real are under `anotherRtc`.
+# construct. The another-rtc binding (tackymedia::rtc) is made present here by
+# tests/taco/mock_rtc.tcl and absent by the adapter's own flag (`Have`, which
+# Compiled reads), so every case runs on a webrtc build too; the ones that
+# need it for real are under `anotherRtc`.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
 
-# Make the another-rtc natives count as there (1: tests/taco/mock_rtc.tcl in
-# their place) or not (0: their lib/stubs flag set), and put back what they
-# were.
+# Make the another-rtc binding count as there (1: tests/taco/mock_rtc.tcl in
+# its place) or not (0: the adapter told it did not load, as in a build made
+# for webrtc), and put back what it was.
 package require tacky::mockrtc
 proc mb_another_rtc {present} {
-    set ::mb_saved {}
+    set ::mb_saved $::tacky::media::native::Have
     if {$present} { mockrtc::install; return }
-    foreach ns {rtc audio video} {
-        set v ::another_rtc::${ns}::stub
-        if {[info exists $v]} { dict set ::mb_saved $v [set $v] } else { dict set ::mb_saved $v "" }
-        set $v 1
-    }
+    set ::tacky::media::native::Have 0
 }
 proc mb_restore {} {
     mockrtc::uninstall
-    dict for {v was} $::mb_saved {
-        if {$was eq ""} { unset -nocomplain $v } else { set $v $was }
-    }
-    set ::mb_saved {}
+    if {$::mb_saved ne ""} { set ::tacky::media::native::Have $::mb_saved }
+    set ::mb_saved ""
 }
-set ::mb_saved {}
+set ::mb_saved ""
 
 # The log lines a construction writes.
 proc mb_log {record} { lappend ::mb_lines [dict get $record -text] }
@@ -128,12 +123,12 @@ test media-backend-missing-webrtc-is-an-error-not-a-fallback \
 } -cleanup mb_restore -result {1 1 webrtc 0 {}}
 
 test media-backend-missing-another-rtc-is-an-error-not-a-fallback \
-    {another-rtc with its natives absent does not construct and opens no webrtc} -setup {
+    {another-rtc with its binding absent does not construct and opens no webrtc} -setup {
     mb_another_rtc 0
 } -body {
     set rc [catch {taco_type create ::taco_mb -transient 1 -media-backend another-rtc} err]
     catch {::taco_mb destroy}
-    list $rc [string match {*media backend another-rtc would not open: its native extensions are not in this build} $err] \
+    list $rc [string match {*media backend another-rtc would not open: its native binding is not in this build} $err] \
         [dict get [::tacky::media status] fallback]
 } -cleanup mb_restore -result {1 1 0}
 
@@ -207,7 +202,7 @@ test media-backend-auto-with-neither-names-both \
     catch {taco_type create ::taco_mb -transient 1 -media-backend auto} err
     catch {::taco_mb destroy}
     set err
-} -cleanup mb_restore -match glob -result "*media backend auto would not open: neither webrtc (no library at $::mb_webrtc_beside) nor another-rtc (its native extensions are not in this build) is in this build"
+} -cleanup mb_restore -match glob -result "*media backend auto would not open: neither webrtc (no library at $::mb_webrtc_beside) nor another-rtc (its native binding is not in this build) is in this build"
 
 test media-backend-backends-lists-the-build \
     {backends names the open backend as open} \
@@ -216,11 +211,37 @@ test media-backend-backends-lists-the-build \
     } -result open
 
 test media-backend-backends-leaves-out-absent-natives \
-    {another-rtc on the lib/stubs stand-ins is not in this build} -setup {
+    {another-rtc without its binding is not in this build} -setup {
     mb_another_rtc 0
 } -body {
     dict exists [::tacky::media backends] another-rtc
 } -cleanup mb_restore -result 0
+
+# What test_tackymedia_stubs.tcl asked of the lib/stubs stand-ins until they
+# went (2026-10-07): a build without the binding loads the adapter and names
+# the absence up front -- Compiled 0, `init` refusing with the reason -- and
+# the mock put over it and taken off leaves it absent again.
+test media-backend-adapter-without-binding-says-so \
+    {the adapter over no binding is not compiled in, and init refuses another-rtc with the reason} -setup {
+    mb_another_rtc 0
+    set ::mb_was [::tacky::media backend]
+} -body {
+    set rc [catch {::tacky::media init -backend another-rtc} err]
+    list [::tacky::media::native::Compiled] $rc $err
+} -cleanup {
+    mb_restore
+    if {[::tacky::media backend] eq "" && $::mb_was ne ""} { ::tacky::media open $::mb_was }
+} -result {0 1 {its native binding is not in this build}}
+
+test media-backend-mock-over-absent-binding-leaves-it-absent \
+    {tests/taco/mock_rtc.tcl put over a missing binding counts it present, and taken off leaves it missing} -setup {
+    mb_another_rtc 0
+} -body {
+    mockrtc::install
+    set during [::tacky::media::native::Compiled]
+    mockrtc::uninstall
+    list $during [::tacky::media::native::Compiled]
+} -cleanup mb_restore -result {1 0}
 
 test media-backend-failure-emits-nothing {a failed open is an error, not an event} \
     {*}[tacky_env -capture-emit 1] -body {

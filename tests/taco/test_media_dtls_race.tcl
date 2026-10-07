@@ -12,7 +12,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::another_rtc
+package require tackymedia::native
 
 
 namespace eval ::dr {
@@ -53,15 +53,15 @@ test media-dtls-pairs-connected-at-once-all-connect \
         set ::dr_was [::tacky::media backend]
         ::tacky::media close
         ::tacky::media open another-rtc
-        set ::dr_bind [expr {[info exists ::tacky::media::another_rtc::BindAddress] ? $::tacky::media::another_rtc::BindAddress : ""}]
-        set ::tacky::media::another_rtc::BindAddress 127.0.0.1
+        set ::dr_bind [expr {[info exists ::tacky::media::native::BindAddress] ? $::tacky::media::native::BindAddress : ""}]
+        set ::tacky::media::native::BindAddress 127.0.0.1
         array unset ::dr::State
     } -cleanup {
         for {set i 0} {$i < $::dr::PAIRS} {incr i} {
             catch {::tacky::media closePeer dra$i}
             catch {::tacky::media closePeer drb$i}
         }
-        set ::tacky::media::another_rtc::BindAddress $::dr_bind
+        set ::tacky::media::native::BindAddress $::dr_bind
         ::tacky::media close
         if {$::dr_was ne ""} { ::tacky::media open $::dr_was }
     } -body {

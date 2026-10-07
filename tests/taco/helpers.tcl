@@ -20,44 +20,35 @@ package require tacky::testwait
 ::tcltest::testConstraint omemoV2 [expr {!!$::taco::omemo::V2_ENABLED}]
 ::tcltest::testConstraint omemoLegacyOnly [expr {!$::taco::omemo::V2_ENABLED}]
 
-# The another-rtc media backend's natives (the another-rtc repository's rtc, rtcma
-# and rtcmv, packages another_rtc::{rtc,audio,video}) are the
-# real extensions rather than the lib/stubs stand-ins (version 0.0): a
-# MEDIA_BACKEND=another-rtc build. A suite that needs them for real -- a peer
-# connection, a device, a data channel over loopback -- runs under the
-# `anotherRtc` constraint and is skipped on a webrtc build, where none of them
-# is built (deps.mk, MEDIA_BACKEND).
+# The another-rtc media backend's binding (tackymedia::rtc, ext/tackymedia,
+# over libanother_rtc) is built: a MEDIA_BACKEND=another-rtc build. A suite
+# that needs it for real -- a peer connection, a device, a data channel over
+# loopback -- runs under the `anotherRtc` constraint and is skipped on a
+# webrtc build, where it is not built (deps.mk, MEDIA_BACKEND).
 proc tacky_another_rtc_real {} {
-    # taco loads the adapter, and with it the natives, only when another-rtc
-    # is asked for; asked here before any taco is made, so loaded to answer.
-    catch {package require tackymedia::another_rtc}
-    foreach pkg {another_rtc::rtc another_rtc::audio
-                 another_rtc::video} {
-        if {[catch {package present $pkg} v] || $v eq "0.0"} { return 0 }
-    }
-    return 1
+    return [expr {![catch {package require tackymedia::rtc}]}]
 }
 ::tcltest::testConstraint anotherRtc [tacky_another_rtc_real]
 
 # The media backend a fixture runs on when the suite names none (taco_type
 # takes none for granted, ROBOTS.md §10.80): another-rtc where it opens -- its
-# natives real, or tests/taco/mock_rtc.tcl installed in their place, which
+# binding real, or tests/taco/mock_rtc.tcl installed in its place, which
 # the call suites drive -- and otherwise remote, which opens on every build
 # and needs nothing native (the page's backend: its commands leave as
 # events). Asked when the taco is made, so a suite that installs the mock
 # after building its tacky_env still gets another-rtc. -real 1 asks for the
-# real natives only: a taco in another thread (the threaded front end) sees
+# real binding only: a taco in another thread (the threaded front end) sees
 # none of this interpreter's mock.
 proc tacky_test_backend {{real 0}} {
     # taco requires the another-rtc adapter only when that backend is asked
     # for (its loader, lib/taco/modules/media.tcl); the question here is
     # whether to ask, so the adapter is loaded to answer it -- over the
-    # real natives, mock_rtc.tcl's, or lib/stubs' stand-ins.
-    catch {package require tackymedia::another_rtc}
+    # real binding or mock_rtc.tcl's.
+    catch {package require tackymedia::native}
     if {$real} {
         return [expr {[tacky_another_rtc_real] ? "another-rtc" : "remote"}]
     }
-    if {![catch {::tacky::media::another_rtc::Compiled} c] && $c} { return another-rtc }
+    if {![catch {::tacky::media::native::Compiled} c] && $c} { return another-rtc }
     return remote
 }
 

@@ -19,15 +19,15 @@
 #            where -webrtc-lib says (platforms/webrtc.mk builds it). The
 #            backend wherever libwebrtc is bundled (Android, iOS, Windows,
 #            the desktop packages).
-#   another-rtc    the another-rtc repository's stack in process (libdatachannel with
-#            rtc-ma and rtc-mv: the packages another_rtc::{rtc,
-#            audio,video}), for a build that bundles no libwebrtc.
+#   another-rtc    the another-rtc repository's stack in process (libanother_rtc:
+#            libdatachannel with rtc-ma and rtc-mv, under the binding
+#            tackymedia::rtc), for a build that bundles no libwebrtc.
 #   host     the embedding app's own stack (lib/tackymedia/media_host.tcl).
 #   remote   the browser page's (lib/tackymedia/media_remote.tcl).
 #   auto     webrtc when -webrtc-lib names a library or the one beside the
-#            executable loads, else another-rtc when its natives load (`package
-#            require another_rtc::rtc` finds the real extension,
-#            not the lib/stubs stand-in), else an error naming both.
+#            executable loads, else another-rtc when its binding loads (`package
+#            require tackymedia::rtc` finds the extension), else an error
+#            naming both.
 #
 # The another-rtc backend's earlier names -- its first name until the
 # repository was renamed (OLD_NAMES), `datachannel` before 2026-10-05 and
@@ -230,29 +230,29 @@ snit::type taco_media {
         return
     }
 
-    # The another-rtc backend is its adapter (tackymedia::another_rtc) over
-    # another-rtc's natives, required only when that backend is asked for
-    # (or `auto` gets that far): a build of the other backend never loads
-    # it, and a package built for webrtc does not carry it. In the build
-    # when the adapter is there and its natives are the real extensions
-    # rather than lib/stubs' stand-ins.
+    # The another-rtc backend is the native backends' adapter
+    # (tackymedia::native) over the binding tackymedia::rtc, required only
+    # when that backend is asked for (or `auto` gets that far): a build of
+    # the other backend never loads it, and a package built for webrtc does
+    # not carry it. In the build when the adapter is there and its binding
+    # loads.
     method ProbeAnotherRtc {} {
-        if {[package versions tackymedia::another_rtc] eq ""
-                && [catch {package present tackymedia::another_rtc}]} {
+        if {[package versions tackymedia::native] eq ""
+                && [catch {package present tackymedia::native}]} {
             return "not in this build"
         }
-        if {[catch {package require tackymedia::another_rtc} err]} {
+        if {[catch {package require tackymedia::native} err]} {
             return "would not load: $err"
         }
-        if {![::tacky::media::another_rtc::Compiled]} {
-            return "its native extensions are not in this build"
+        if {![::tacky::media::native::Compiled]} {
+            return "its native binding is not in this build"
         }
         return ""
     }
 
     method LoadAnotherRtc {} {
-        package require tackymedia::another_rtc
-        # The native log levels set before the extensions were there.
+        package require tackymedia::native
+        # The native log levels set before the binding was there.
         catch {jlog applynative -source libdatachannel}
         catch {jlog applynative -source rtcma}
         catch {jlog applynative -source rtcmv}

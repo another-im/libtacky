@@ -69,7 +69,7 @@ test jlog-no-logproc-avoids-stdout {a logger with no sink writes to stderr, not 
     -setup {
         set root [file normalize [file join [file dirname [info script]] .. ..]]
         set child [makeFile [subst -nocommands {
-            lappend auto_path [file join $root lib] [file join $root lib stubs] \
+            lappend auto_path [file join $root lib] \
                 {*}[glob -nocomplain -type d [file join $root _build/ext *]]
             package require taco
             jlog_type create t -defaultlevel debug
@@ -307,7 +307,10 @@ test log-set_enabled-uses-taco-cache-dir {the module logs into taco's cache dir}
 
 # -- native loggers --------------------------------------------------------
 #
-# calls.tcl hard-requires rtc and rtcma, so these drive the real commands.
+# libdatachannel, rtcma and rtcmv are the another-rtc backend's engines, one
+# sink split by the adapter (tackymedia::native); a source whose command is
+# not there keeps its level for later, so only the refiltering test needs the
+# real binding.
 
 set native {
     -setup {jlog_probe}
@@ -341,6 +344,7 @@ test jlog-set_native_level-none-turns-off {none reads back as off} \
 
 test jlog-set_native_level-stops-jlog-refiltering {the library's own filter is the only one} \
     -constraints anotherRtc {*}$native -body {
+        package require tackymedia::native
         jprobe set_native_level -source rtcma -level debug
         jprobe getLevel ::rtcma
     } -result verbose

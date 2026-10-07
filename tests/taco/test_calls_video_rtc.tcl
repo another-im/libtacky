@@ -22,7 +22,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tackymedia
-package require tackymedia::another_rtc
+package require tackymedia::native
 package require tacky::omemoharness
 
 # rtc-mv's synthetic camera. Read by rtcmv when a sender opens the default
@@ -49,14 +49,14 @@ set vc_env [tacky_env -mock conn -capture-emit 1 -taco-client {
     omemo_fake_server ::vc_pep
     set ::vc_log {}
     set ::vc_mvlog {}
-    ::another_rtc::video::set-log-level info {apply {{rc level msg} { lappend ::vc_mvlog "$level $msg" }}}
+    ::tacky::media::native::set-log-level rtcmv info {apply {{rc level msg} { lappend ::vc_mvlog "$level $msg" }}}
     # Both accounts finish coming up -- each fetches, then publishes, its
     # OMEMO device list and bundles -- before a call announces a device the
     # other side will look for. A peer whose list is not published yet has,
     # correctly, no keys to seal a fingerprint for.
     vc_settle
     set ::vc_log {}
-} -extra-cleanup {::another_rtc::video::set-log-level warning; c2 destroy; ::vc_pep destroy}]
+} -extra-cleanup {::tacky::media::native::set-log-level rtcmv none; c2 destroy; ::vc_pep destroy}]
 
 # -- The two servers -----------------------------------------------------
 

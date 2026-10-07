@@ -3,7 +3,7 @@
 # every stanza one wrote for the other and answering the XEP-0215 fetch.
 # The data channel is tacky::mockrtc: the SDP a real libdatachannel would
 # produce for a data-only pc is fed as the local description, the bytes a
-# sender hands `send-message` are read back and fired into the receiver's
+# sender hands `send-data` are read back and fired into the receiver's
 # channel. The IBB path runs with nothing mocked at all.
 package require tcltest
 namespace import ::tcltest::*
@@ -224,12 +224,18 @@ proc ::ftt::sids {who} { return [dict keys [$who jinglefile sessions]] }
 
 proc ::ftt::session {who sid} { return [dict get [$who jinglefile sessions] $sid] }
 
-# The mock pc and data channel of a session on $who.
+# The pc of a session on $who, as the mock binding records it.
 proc ::ftt::pc {who sid} {
-    return [::tacky::media::another_rtc::pc-id [dict get [::ftt::session $who $sid] pc]]
+    return [dict get [::ftt::session $who $sid] pc]
 }
-proc ::ftt::dc {who sid} {
-    return [set ::tacky::media::another_rtc::Dc([dict get [::ftt::session $who $sid] pc])]
+# The binding addresses a data pc's one channel by the pc.
+proc ::ftt::dc {who sid} { return [::ftt::pc $who $sid] }
+
+# The channel of pc $pc opens, as libanother_rtc reports it: dataChannel
+# open, then the one dataLow that releases a sender that waited for it.
+proc ::ftt::opened {pc} {
+    mockrtc::fire $pc dataChannel state open label file
+    mockrtc::fire $pc dataLow
 }
 
 # What libdatachannel writes for a data-only pc.
@@ -284,7 +290,7 @@ proc ::ftt::start_send {path {chat ""}} {
     ::ftt::pump
     set sid [lindex [::ftt::sids c] 0]
     if {$sid eq ""} { error "no session started" }
-    mockrtc::fire [::ftt::pc c $sid] local-description [::ftt::sdp offer] offer
+    mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
     ::ftt::pump
     return $sid
 }
@@ -292,15 +298,15 @@ proc ::ftt::start_send {path {chat ""}} {
 # The receiver's half once its pc exists: fire the local answer, hand it a
 # channel, open both channels, move the bytes across.
 proc ::ftt::connect_and_stream {sid} {
-    mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp answer] answer
+    mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
     ::ftt::pump
-    set ddc [mockrtc::peerChannel [::ftt::pc d $sid]]
-    mockrtc::fireDc $ddc open
+    set ddc [::ftt::pc d $sid]
+    ::ftt::opened $ddc
     set cdc [::ftt::dc c $sid]
-    mockrtc::fireDc $cdc open
+    ::ftt::opened $cdc
     update
     foreach chunk [mockrtc::sent $cdc] {
-        mockrtc::fireDc $ddc message $chunk
+        mockrtc::fire $ddc dataMessage bytes $chunk
         update
     }
     ::ftt::pump
@@ -534,20 +540,20 @@ test jinglefile-ice-failure-replaces-with-ibb {ICE failing as the initiator asks
     set path [::ftt::write_file pic.png 3000]
     set sid [::ftt::start_send $path]
     set firstPc [::ftt::pc c $sid]
-    mockrtc::fire $firstPc state-change failed
+    mockrtc::fire $firstPc connectionState state failed
     ::ftt::pump
     # The one retry: a fresh pc, its offer as a transport-replace carrying a
     # wrapped ice-udp transport, which romeo answers with transport-accept.
     set secondPc [::ftt::pc c $sid]
-    mockrtc::fire $secondPc local-description [::ftt::sdp offer] offer
+    mockrtc::fire $secondPc localDescription sdp [::ftt::sdp offer] sdpType offer
     ::ftt::pump
     set dcReplace [lindex [::ftt::jingles c transport-replace] 0]
     set dcReplaced [llength [xsearch $dcReplace content transport -ns $::ftt::NS_DC]]
-    mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp answer] answer
+    mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
     ::ftt::pump
     set dcAccepts [llength [::ftt::jingles d transport-accept]]
     # The retry fails too: now IBB.
-    mockrtc::fire $secondPc state-change failed
+    mockrtc::fire $secondPc connectionState state failed
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
     set replace [lindex [::ftt::jingles c transport-replace] 1]
     set ibb [xsearch $replace content transport -ns $::ftt::NS_IBB -get node]
@@ -557,7 +563,14 @@ test jinglefile-ice-failure-replaces-with-ibb {ICE failing as the initiator asks
     set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
     set stored [d file describe -url [dict get $datt url]]
     set same [expr {[::ftt::read_file [dict get $stored localpath]] eq [::ftt::read_file $path]}]
-    list retry=$dcReplaced/$dcAccepts/[expr {$secondPc != $firstPc}] \
+    # A fresh pc: the binding was asked for one again after the first was
+    # closed (the handle names the session, so the name may repeat).
+    set ops [lmap e [mockrtc::log] {
+        if {[lindex $e 1] ne $secondPc} continue
+        lindex $e 0
+    }]
+    set fresh [expr {[lsearch -exact $ops close-peer] < [lsearch -exact -start 1 $ops create-peer]}]
+    list retry=$dcReplaced/$dcAccepts/$fresh \
         initiates=[llength [::ftt::jingles c session-initiate]] \
         [xsearch $ibb -get @block-size] [expr {[xsearch $ibb -get @sid] ne ""}] \
         [expr {$accept ne ""}] same=$same \
@@ -577,24 +590,24 @@ test jinglefile-ibb-after-some-bytes-starts-the-file-over {a transfer replaced b
     try {
         set path [::ftt::write_file pic.png 100000]
         set sid [::ftt::start_send $path]
-        mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp answer] answer
+        mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
         ::ftt::pump
-        set ddc [mockrtc::peerChannel [::ftt::pc d $sid]]
-        mockrtc::fireDc $ddc open
+        set ddc [::ftt::pc d $sid]
+        ::ftt::opened $ddc
         set cdc [::ftt::dc c $sid]
-        mockrtc::fireDc $cdc open
+        ::ftt::opened $cdc
         update
         # The first chunks land on romeo, then the peer connection dies
         # under the channel: juliet moves the session to IBB and sends the
         # whole file again from its start.
         foreach chunk [lrange [mockrtc::sent $cdc] 0 1] {
-            mockrtc::fireDc $ddc message $chunk
+            mockrtc::fire $ddc dataMessage bytes $chunk
             update
         }
         ::ftt::pump
         set crossed [dict get [::ftt::session d $sid] received]
         set held [expr {[dict get [::ftt::session c $sid] sent] < 100000}]
-        mockrtc::fire [::ftt::pc c $sid] state-change failed
+        mockrtc::fire [::ftt::pc c $sid] connectionState state failed
         ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
     } finally {
         set ::tacky::media::DATA_WINDOW $window
@@ -1090,11 +1103,11 @@ test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-ac
     # The initiate's pc fails before romeo's answer: the one retry goes
     # out, and the answer to the first pc arrives while it is in flight.
     set firstPc [::ftt::pc c $sid]
-    mockrtc::fire $firstPc state-change failed
+    mockrtc::fire $firstPc connectionState state failed
     ::ftt::pump
     set state [dict get [::ftt::session c $sid] state]
     set secondPc [dict get [::ftt::session c $sid] pc]
-    set applied [llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]]
+    set applied [llength [mockrtc::calls set-remote-description]]
     c conn clear
     c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id acc-x {
         j jingle -ns $::ftt::NS_JINGLE -action session-accept -sid $sid -responder $::ftt::RFULL {
@@ -1114,7 +1127,7 @@ test jinglefile-accept-crossing-the-replace-is-taken-for-its-range {a session-ac
     set s [::ftt::session c $sid]
     list $state $answer [dict get $s state] [dict get $s range_offset] \
         [expr {[dict get $s pc] eq $secondPc}] \
-        applied=[expr {[llength [mockrtc::calls ::another_rtc::rtc::pc::set-remote-description]] - $applied}]
+        applied=[expr {[llength [mockrtc::calls set-remote-description]] - $applied}]
 } -result {replacing result replacing 2000 1 applied=0}
 
 test jinglefile-transport-reject-of-the-retry-ends-the-transfer {romeo refusing the initiator's transport-replace is acked and ends the transfer with failed-transport; a transport-reject with no replace pending is out of order} \
@@ -1139,7 +1152,7 @@ test jinglefile-transport-reject-of-the-retry-ends-the-transfer {romeo refusing 
     set before [dict get [::ftt::session c $sid] state]
     # The pc fails: the one retry goes out as a transport-replace, which
     # romeo refuses.
-    mockrtc::fire [::ftt::pc c $sid] state-change failed
+    mockrtc::fire [::ftt::pc c $sid] connectionState state failed
     ::ftt::pump
     set replacing [dict get [::ftt::session c $sid] state]
     c conn clear
@@ -1356,7 +1369,7 @@ test jinglefile-offer-carries-the-thumbnail {the host's thumbnail rides in the o
         -thumb-width 160 -thumb-height 90
     ::ftt::pump
     set sid [lindex [::ftt::sids c] 0]
-    mockrtc::fire [::ftt::pc c $sid] local-description [::ftt::sdp offer] offer
+    mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
     ::ftt::pump
     set jg [lindex [::ftt::jingles c session-initiate] 0]
     set t [xsearch $jg content description file thumbnail -ns urn:xmpp:thumbs:1 -get node]
@@ -1585,17 +1598,17 @@ test jinglefile-request-direct-over-the-data-channel {a request over the data ch
     d file request_direct -chat $::ftt::JBARE -timestamp $ts
     ::ftt::pump
     set sid [lindex [::ftt::sids d] 0]
-    mockrtc::fire [::ftt::pc d $sid] local-description [::ftt::sdp offer] offer
+    mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
     ::ftt::pump
-    mockrtc::fire [::ftt::pc c $sid] local-description [::ftt::sdp answer] answer
+    mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
     ::ftt::pump
-    set cdc [mockrtc::peerChannel [::ftt::pc c $sid]]
+    set cdc [::ftt::pc c $sid]
     set ddc [::ftt::dc d $sid]
-    mockrtc::fireDc $ddc open
-    mockrtc::fireDc $cdc open
+    ::ftt::opened $ddc
+    ::ftt::opened $cdc
     update
     foreach chunk [mockrtc::sent $cdc] {
-        mockrtc::fireDc $ddc message $chunk
+        mockrtc::fire $ddc dataMessage bytes $chunk
         update
     }
     ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}

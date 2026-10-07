@@ -1,14 +1,14 @@
 # Device and camera enumeration asked without a callback: an in-process
 # backend answers in the same frame, and the list comes back as the
-# method's result. Runs on rtc over tacky::mockrtc, whose extensions report
-# one mic, one output and one camera.
+# method's result. Runs on another-rtc over tacky::mockrtc, whose binding
+# reports one mic, one output and one camera.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::mockrtc
 
-# Installed before the fixture opens rtc, so the backend counts rtc-ma and
-# rtc-mv as present and declares the device capabilities.
+# Installed before the fixture opens another-rtc, so the backend counts its
+# binding as present and declares the device capabilities.
 mockrtc::install
 
 set enum_env [tacky_env -stub-emit 1]
@@ -22,11 +22,11 @@ test audio-enumerate-returns-the-devices \
     } -result {mic1 out1}
 
 test audio-enumerate-asks-the-extension-once \
-    {one enumeration is one question to rtc-ma} \
+    {one enumeration is one question to the binding} \
     {*}$enum_env -body {
         mockrtc::reset
         tacky audio enumerate_devices
-        llength [mockrtc::calls ::another_rtc::audio::enumerate-devices]
+        llength [mockrtc::calls enumerate-audio-devices]
     } -result 1
 
 test video-enumerate-returns-the-cameras \

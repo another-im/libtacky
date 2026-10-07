@@ -77,28 +77,30 @@ test_an_another_rtc_build_builds_another_rtc_alone() {
         echo "an another-rtc build runs the webrtc suite"; return 1; fi
 }
 
-test_the_another_rtc_build_makes_its_engines_with_the_tree_s_libressl_then_the_bindings_with_the_tree_s_tcl() {
-    # The sub-make for the engines takes the tree's LibreSSL prefix and no
-    # Tcl (another-rtc is C alone since its v0.2), and the bindings' cmake
-    # configure (ext/another_rtc) is handed the machine's Tcl stub library,
-    # the engines' tree and the install prefix _build/ext. A dry run (make -n)
+test_the_another_rtc_build_installs_libanother_rtc_with_the_tree_s_libressl_then_links_the_binding() {
+    # The sub-make installs libanother_rtc with the tree's LibreSSL prefix and
+    # no Tcl (another-rtc is C alone since its v0.2), into its stage; the one
+    # binding, ext/tackymedia, is compiled against the staged another_rtc.h
+    # with the machine's Tcl stub library and linked against the staged
+    # library, into _build/ext/tackymedia beside it. A dry run (make -n)
     # prints the recipe; the checkout check needs a Makefile to find.
-    n=$tmp/another-rtc-fake; mkdir -p "$n"; printf 'engines libdatachannel:\n' > "$n/Makefile"
+    n=$tmp/another-rtc-fake; mkdir -p "$n"; printf 'install:\n' > "$n/Makefile"
     out=$($MAKE -n -s -f deps.mk MEDIA_BACKEND=another-rtc ANOTHER_RTC_DIR="$n" \
         LIBRESSL_BUILD="$tmp/ssl" -o "$tmp/ssl/prefix/lib/libssl.a" TCL9_STUB=/x/libtclstub.a JOBS=3 another-rtc 2>&1) || {
         echo "another-rtc failed: $out"; return 1; }
     sub=$(printf '%s\n' "$out" | grep -E "^make -C $n ")
     case $sub in
-        *"LIBRESSL_PREFIX=$tmp/ssl/prefix"*"JOBS=3"*"engines libdatachannel"*) ;;
-        *) echo "the engines were not asked for as the interface says: $out"; return 1 ;;
+        *"LIBRESSL_PREFIX=$tmp/ssl/prefix"*"JOBS=3"*"install PREFIX=$root/_build/another-rtc/stage"*) ;;
+        *) echo "libanother_rtc was not installed as the interface says: $out"; return 1 ;;
     esac
     case $sub in
-        *TCL*) echo "the sub-make still names Tcl: $sub"; return 1 ;;
+        *TCL*) echo "the sub-make names Tcl: $sub"; return 1 ;;
     esac
-    cfg=$(printf '%s\n' "$out" | grep -E "^cmake -S ./ext/another_rtc ")
-    for want in "-DTCL_STUB_LIBRARY=/x/libtclstub.a" "-DCMAKE_INSTALL_PREFIX=$root/_build/ext" \
-                "-DANOTHER_RTC_RTCMA_TREE=$root/_build/another-rtc/rtcma" "-DANOTHER_RTC_DIR=$n"; do
-        case $cfg in *"$want"*) ;; *) echo "the bindings' configure lacks $want: $cfg"; return 1 ;; esac
+    # The compile is one recipe line continued over three.
+    cc=$(printf '%s\n' "$out" | sed -e ':a' -e '/\\$/N; s/\\\n//; ta' | grep -E "tackymedia\.c")
+    for want in "-I$root/_build/another-rtc/stage/include" "-o ./_build/ext/tackymedia/tackymedia.so" \
+                "-L$root/_build/another-rtc/stage/lib -lanother_rtc" "/x/libtclstub.a" '$ORIGIN'; do
+        case $cc in *"$want"*) ;; *) echo "the binding's compile lacks $want: $cc"; return 1 ;; esac
     done
 }
 

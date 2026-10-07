@@ -23,18 +23,18 @@ breaking changes may still be made before 1.0.0 proper. Licence GPL-3.0 (`LICENS
 | `lib/tackyhttp`, `ext/tackytls` | Tcl, C | HTTP/1.1 over libtacky's TLS channel | 1,474 | 1,687 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackystorage`, `ext/sqlite3` | Tcl, C | the store: SQLCipher through the `sqlite3` package | 1,148 | 968 | Tcl 100.0 % procs · C 100.0 % lines |
 | `lib/tackywire` | Tcl | the wire: dispatch through the schema's allow-list, replies, events | 686 | 236 | Tcl 100.0 % procs |
-| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,309 | 67,228 | Tcl 99.9 % procs |
+| `lib/taco` | Tcl 9 | the client: accounts, roster, messages, MUC, OMEMO, calls, files; one module per area | 37,314 | 67,086 | Tcl 99.9 % procs |
 | `ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml` | C, Tcl | the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share | 2,318 | 1,776 | Tcl 100.0 % procs · C 100.0 % lines |
-| `ext/another_rtc` | C, Tcl | the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel (`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2 | 2,661 | 1,167 | -- |
+| `ext/tackymedia` | C, Tcl | the another-rtc backend's Tcl 9 binding: `tackymedia::rtc` over another-rtc's C ABI (`another_rtc.h`, any implementation of it, linked or loaded by path), and the Tk viewer of a frame stream `tackymedia::view` | 1,298 | 529 | -- |
 | `ext/tclcrypto`, `ext/tclemnotify` | C | the push envelope, the browser's event notifier | 3 | 0 | -- |
-| `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend | 791 | 442 | -- |
+| `embed/` | C, Rust, Tcl | `tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend | 783 | 442 | -- |
 | `native/tacky-core` | Rust | the runner, the backend dispatcher, sans-io TLS and the C ABI | 2,981 | 2,161 | Rust 99.6 % lines |
 | `native/tacky-keyring` | Rust | the key vault: Argon2id, XChaCha20-Poly1305 | 581 | 576 | Rust 99.9 % lines |
-| `native/tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and `remote` backends share | 5,205 | 3,131 | Tcl 100.0 % procs |
+| `native/tacky-media` | C, C++, Tcl | call media: one native backend per build, `webrtc` (libwebrtc, loaded at run time; the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and `remote` backends share | 4,551 | 2,803 | Tcl 100.0 % procs |
 | `native/tacky-omemo` | C | OMEMO 0.3 and `urn:xmpp:omemo:2` over libomemo-c, and its Tcl binding | 5,680 | 5,811 | C 99.5 % lines |
 | `native/tacky-xmpp` | Rust | the sans-io XMPP session: SASL2, Bind 2, FAST, SCRAM, stream management, rustls, SRV, WebSocket | 9,302 | 12,185 | Rust 99.3 % lines |
-| everything else | Tcl, Python, sh, make | examples/, tools/, the test runner and server scripts, the build files; not in the total | 9,058 | 1,502 | -- |
-| **total** (without *everything else*) | Tcl 42,812 · C/C++ 14,601 · Rust 12,909 | | **71,068** | **97,643** | Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines |
+| everything else | Tcl, Python, sh, make | examples/, tools/, the test runner and server scripts, the build files; not in the total | 9,042 | 1,496 | -- |
+| **total** (without *everything else*) | Tcl 41,756 · C/C++ 13,770 · Rust 12,909 | | **69,048** | **96,535** | Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines |
 
 *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise the component (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of lib/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-05 at commit `b26d42f1`.
 <!-- /stats:architecture -->
@@ -250,7 +250,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no row above is DONE.
 
 <!-- stats:summary -->
-71,068 lines of code and 97,643 lines of tests (the table under Architecture), 4,947 of them the integration suites run against a real server; 5,874 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05 at commit `b26d42f1`).
+69,048 lines of code and 96,535 lines of tests (the table under Architecture), 4,911 of them the integration suites run against a real server; 5,808 test cases defined (below). Coverage: Tcl 99.9 % procs · Rust 99.4 % lines · C 99.7 % lines (the `make coverage-all` run on 2026-10-05 at commit `b26d42f1`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -261,15 +261,15 @@ defines, per suite family:
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/taco, tests/tcl) | 153 | 4302 |
+| Tacky unit suites (tests/taco, tests/tcl) | 151 | 4280 |
 | Tacky integration suites (tests/taco_integration, need a server) | 21 | 142 |
 | Rust: tacky-xmpp | 38 | 509 |
 | Rust: tacky-core | 19 | 89 |
 | Rust: tacky-keyring | 4 | 32 |
-| Tcl extensions (ext/*, ext/another_rtc/*, native/tacky-omemo/tcl) | 19 | 790 |
+| Tcl extensions (ext/*, native/tacky-omemo/tcl) | 15 | 746 |
 | C: tacky-omemo (ctest programs) | 6 | 7 |
 | C: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **263** | **5874** |
+| **total** | **257** | **5808** |
 <!-- /stats:tests -->
 
 ## How to use it
@@ -292,8 +292,9 @@ for one release; the another-rtc repository's in-process stack,
 libdatachannel with Opus and VP8, for a build without libwebrtc: its engines
 from the submodule `native/tacky-media/another-rtc/`, which no clone checks
 out until `git submodule update --init --checkout --recursive
-native/tacky-media/another-rtc`, and the Tcl bindings over them from
-`ext/another_rtc`, then `make all test MEDIA_BACKEND=another-rtc`)
+native/tacky-media/another-rtc`, and the one Tcl binding of its C ABI,
+`another_rtc.h`, from `ext/tackymedia`, then `make all test
+MEDIA_BACKEND=another-rtc`)
 or `none` (the host's or the page's stack only). deps.mk has the details; a
 host names it at run time with `-media-backend webrtc|another-rtc|host|remote|auto`.
 
@@ -313,7 +314,7 @@ them). `HOST=1` runs a target on the host anyway.
 |---|---|
 | `make`, `make dist` | build everything; `dist/libtacky.a` |
 | `make floor` | every extension a machine's own Tcl can load (`_build/ext/`), the Rust crates, OMEMO, the one media backend |
-| `make media`, `make webrtc`, `make another-rtc` | the native media backend `MEDIA_BACKEND` names: `webrtc` (default; `dist/libtacky_webrtc.so`) or `another-rtc` (`ext/another_rtc`'s three extensions over the submodule `native/tacky-media/another-rtc/`, checked out on demand, into `_build/ext/another_rtc/`); `none` for a build without one |
+| `make media`, `make webrtc`, `make another-rtc` | the native media backend `MEDIA_BACKEND` names: `webrtc` (default; `dist/libtacky_webrtc.so`) or `another-rtc` (libanother_rtc from the submodule `native/tacky-media/another-rtc/`, checked out on demand, and its binding `ext/tackymedia`, into `_build/ext/tackymedia/`); `none` for a build without one |
 | `make test` | every suite that needs no server (`floor-test`: Rust, the extensions, Tacky's own 4,000-odd Tcl tests, `test-build`, `test-stats`, `check-api`) |
 | `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container, with the OMEMO bot; `make test-integration` against one already running |
 | `make coverage-all` | the whole-tree coverage run (`_build/cov/REPORT.md`; `make stats` then writes the README's numbers) |

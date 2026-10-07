@@ -1,0 +1,187 @@
+# The native media backends: tacky::media over tackymedia::rtc
+# (ext/tackymedia), libtacky's one binding of another-rtc's C ABI
+# (another_rtc.h, the submodule native/tacky-media/another-rtc). The header
+# is the contract of media.tcl in C, so each verb below is one command of the
+# binding with the caller's options as they came, and the binding's events
+# are already in the shape ::tacky::media::emit takes. What a backend does --
+# the m-lines, the device fallback, the data channel's pacing, the teardown
+# order -- is the implementation's, in C, and its own suites prove it.
+#
+# Registered here:
+#
+#   another-rtc  libanother_rtc (libdatachannel, rtc-ma, rtc-mv), the
+#                implementation the binding is linked against
+#
+# libtacky's libwebrtc wrapper is being ported to the same header as
+# libanother_rtc_webrtc.so. Once that library exists it registers here as
+# `webrtc`, the same verbs over the same binding, opened with `-lib <path>`
+# (taco's -webrtc-lib names it, as it names libtacky_webrtc.so today):
+#
+#   ::tacky::media register webrtc ::tacky::media::native::Op
+#
+# with taco's loader passing -lib in webrtc's open options.
+#
+# Until 2026-10-07 the another-rtc backend was assembled here in Tcl over three
+# bindings of the engines and of libdatachannel (media_another_rtc.tcl over
+# another_rtc::{rtc,audio,video}); libanother_rtc is that file ported to C.
+
+package provide tackymedia::native 0.1
+package require tackymedia
+
+namespace eval ::tacky::media::native {
+    # The binding is in this build when its package loads: a build made for
+    # webrtc, or the browser's, has none, and the backend then says so
+    # (`Compiled`) instead of failing at open.
+    variable Have [expr {![catch {package require tackymedia::rtc}]}]
+    variable B ""           ;# the open backend's handle
+    # When set, every pc gathers ICE on this local address only (libjuice's
+    # bind address): the loopback suites set 127.0.0.1, since on a host
+    # whose IPv6 addresses do not reach themselves libjuice otherwise fails
+    # a session within a few tens of ms now and then.
+    variable BindAddress ""
+    variable LogLevels      ;# jlog's source -> {level command}
+    array set LogLevels {}
+}
+
+::tacky::media register another-rtc ::tacky::media::native::Op
+
+proc ::tacky::media::native::Op {op args} {
+    return [$op {*}$args]
+}
+
+# In this build at all (`tacky::media backends` asks).
+proc ::tacky::media::native::Compiled {} {
+    variable Have
+    return $Have
+}
+
+# -frame-dir: where the video frame streams listen; -lib: the library that
+# implements another_rtc.h, when it is not the one the binding was linked
+# against.
+proc ::tacky::media::native::Open {args} {
+    variable B
+    set B [::tacky::media::rtc::open -command ::tacky::media::emit {*}$args]
+    return
+}
+
+proc ::tacky::media::native::Close {} {
+    variable B
+    if {$B eq ""} return
+    ::tacky::media::rtc::close $B
+    set B ""
+    return
+}
+
+proc ::tacky::media::native::Capabilities {} {
+    variable B
+    return [::tacky::media::rtc::capabilities $B]
+}
+
+proc ::tacky::media::native::Codecs {} {
+    variable B
+    return [::tacky::media::rtc::codecs $B]
+}
+
+proc ::tacky::media::native::PayloadTypes {} {
+    variable B
+    return [::tacky::media::rtc::payload-types $B]
+}
+
+# The options the header has; the rest (media_remote.tcl's) are another
+# backend's and are ignored, as media.tcl says.
+proc ::tacky::media::native::CreatePeer {h args} {
+    variable B
+    variable BindAddress
+    set opts [dict filter $args key -ice-servers -data]
+    if {$BindAddress ne ""} { dict set opts -bind-address $BindAddress }
+    ::tacky::media::rtc::create-peer $B $h {*}$opts
+    return
+}
+
+proc ::tacky::media::native::OpenPreview {name args} {
+    variable B
+    ::tacky::media::rtc::open-preview $B $name {*}[dict filter $args key -device-id]
+    return
+}
+
+proc ::tacky::media::native::EnumerateAudioDevices {args} {
+    variable B
+    uplevel #0 [list {*}[dict get $args -command] \
+        [::tacky::media::rtc::enumerate-audio-devices $B]]
+    return
+}
+
+proc ::tacky::media::native::EnumerateCameras {args} {
+    variable B
+    uplevel #0 [list {*}[dict get $args -command] \
+        [::tacky::media::rtc::enumerate-cameras $B]]
+    return
+}
+
+# The verbs whose arguments the binding takes as they come.
+foreach {verb command} {
+    ClosePeer             close-peer
+    AddTrack              add-track
+    SetLocalDescription   set-local-description
+    SetRemoteDescription  set-remote-description
+    AddRemoteCandidate    add-remote-candidate
+    OpenDataChannel       open-data-channel
+    SendData              send-data
+    CloseData             close-data
+    AttachAudio           attach-audio
+    SetAudioDevice        set-audio-device
+    SetAudioVolume        set-audio-volume
+    AttachVideoSender     attach-video-sender
+    AttachVideoReceiver   attach-video-receiver
+    SetVideoEnabled       set-video-enabled
+    SetVideoDevice        set-video-device
+    ClosePreview          close-preview
+} {
+    proc ::tacky::media::native::$verb {args} [format {
+        variable B
+        ::tacky::media::rtc::%s $B {*}$args
+        return
+    } $command]
+}
+unset verb command
+
+# jlog's native log sources (lib/taco/modules/jlog.tcl). The implementation
+# has one sink and one level for all of its engines, its lines prefixed with
+# the engine's name ("rtc: " libdatachannel, "rtcma: ", "rtcmv: ", and
+# "another-rtc: " the library's own, heard as libdatachannel's), so the
+# sink runs at the most verbose level any source asks for and each line goes
+# to its source's command when that source wants its level.
+proc ::tacky::media::native::set-log-level {source level {command ""}} {
+    variable LogLevels
+    variable Have
+    if {!$Have} { error "tackymedia::rtc is not available in this build" }
+    if {$level eq "none" || $command eq ""} {
+        unset -nocomplain LogLevels($source)
+    } else {
+        set LogLevels($source) [list $level $command]
+    }
+    set order {none fatal error warning info debug verbose}
+    set most none
+    foreach {src want} [array get LogLevels] {
+        set l [lindex $want 0]
+        if {[lsearch $order $l] > [lsearch $order $most]} { set most $l }
+    }
+    ::tacky::media::rtc::log-level $most [namespace code Log]
+    return
+}
+
+proc ::tacky::media::native::Log {level line} {
+    variable LogLevels
+    switch -glob -- $line {
+        "rtcma: *" { set source rtcma }
+        "rtcmv: *" { set source rtcmv }
+        default    { set source libdatachannel }
+    }
+    if {![info exists LogLevels($source)]} return
+    lassign $LogLevels($source) want command
+    set order {none fatal error warning info debug verbose}
+    if {[lsearch $order $level] > [lsearch $order $want]} return
+    # jlog's callback takes an id first, the engines' handle once; there is
+    # none now.
+    {*}$command 0 $level $line
+}

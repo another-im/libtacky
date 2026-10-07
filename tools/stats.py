@@ -83,7 +83,7 @@ PARTS = [
     # Before ext/: first match wins.
     ('tclcrypto', ('ext/tclcrypto/',)),
     ('tclemnotify', ('ext/tclemnotify/',)),
-    ("ext/another_rtc (the another-rtc backend's Tcl bindings)", ('ext/another_rtc/',)),
+    ("ext/tackymedia (the another-rtc backend's Tcl binding)", ('ext/tackymedia/',)),
     ('ext/ (the Tcl bindings)', ('ext/',)),
     ('embed/', ('embed/',)),
     ('tools/', ('tools/',)),
@@ -100,8 +100,6 @@ GENERATED = {
     'tests/taco/qt_surface.tcl',
     'tests/taco/ios_surface.tcl',
     'lib/tackywire/methods.tcl',
-    'ext/another_rtc/rtc/rtc_generated.c',
-    'ext/another_rtc/rtc/rtc_generated.h',
 }
 
 TESTS = re.compile(r'(^|/)tests?/')
@@ -319,11 +317,11 @@ COMPONENTS = [
      'JIDs (RFC 7622), the stanza node, length-prefixed framing, the boot procedures a host calls',
      ('lib/jid/', 'lib/xmppnode/', 'lib/lenpipe/', 'lib/libtacky/')),
     # Before the `ext/` catch-all below: the first matching prefix wins.
-    ('`ext/another_rtc`', 'C, Tcl',
-     "the another-rtc backend's Tcl 9 bindings: `another_rtc::rtc` over libdatachannel "
-     "(`rtc/gen.tcl` writes most of it from its header), `another_rtc::audio` and `another_rtc::video` "
-     "over rtc-ma and rtc-mv, the Tk viewer `another_rtc::view`; another-rtc's own ext/ until its v0.2",
-     ('ext/another_rtc/',)),
+    ('`ext/tackymedia`', 'C, Tcl',
+     "the another-rtc backend's Tcl 9 binding: `tackymedia::rtc` over another-rtc's C ABI "
+     "(`another_rtc.h`, any implementation of it, linked or loaded by path), and the Tk viewer "
+     "of a frame stream `tackymedia::view`",
+     ('ext/tackymedia/',)),
     ('`ext/tackycore`, `ext/tackykeyring`, `ext/tackyxml`', 'C, Tcl',
      'the Tcl bindings of tacky-core and tacky-keyring, the XML boundary, and the JSON helpers they share',
      # after ext/sqlite3 and ext/tackytls above: ext/common and the three
@@ -351,13 +349,13 @@ COMPONENTS = [
      'the wrapper and its frame stream are here) or `another-rtc` (the in-process stack, the '
      'another-rtc repository, as the submodule native/tacky-media/another-rtc/), under the `tacky::media` contract the `host` and '
      '`remote` backends share',
-     ('native/tacky-media/', 'lib/tackymedia/', 'lib/stubs/another_rtc_')),
+     ('native/tacky-media/', 'lib/tackymedia/')),
     ('`embed/`', 'C, Rust, Tcl',
      '`tacky.h`: the three functions a host links against, a Rust binding of them, and the entry script of the embedded backend',
      ('embed/',)),
 ]
 # Whatever no component claims: examples/, tools/, the build files,
-# lib/stubs' index, and tests/'s runner (run.tcl, cov.tcl), build check and
+# and tests/'s runner (run.tcl, cov.tcl), build check and
 # server scripts.
 REST = ('everything else', 'Tcl, Python, sh, make',
         'examples/, tools/, the test runner and server scripts, the build files; not in the total')
@@ -559,8 +557,8 @@ FAMILIES = [
     ('Rust: tacky-xmpp', re.compile(r'^native/tacky-xmpp/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-core', re.compile(r'^native/tacky-core/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-keyring', re.compile(r'^native/tacky-keyring/.*\.rs$'), RUST_CASE),
-    ('Tcl extensions (ext/*, ext/another_rtc/*, native/tacky-omemo/tcl)',
-     re.compile(r'^(ext/another_rtc/[^/]+|ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
+    ('Tcl extensions (ext/*, native/tacky-omemo/tcl)',
+     re.compile(r'^(ext/[^/]+|native/tacky-omemo/tcl)/tests/.*\.tcl$'),
      TCL_CASE),
     ('C: tacky-omemo (ctest programs)', re.compile(r'^native/tacky-omemo/tests/.*\.c$'), C_CASE),
     ('C: tacky-media: webrtc (ctest programs)', re.compile(r'^native/tacky-media/webrtc/tests/.*\.(c|cc|cpp)$'), C_CASE),
@@ -667,20 +665,22 @@ def c_rows(cov):
             # (native/tacky-omemo/src/, coverage.mk's coverage-omemo), the embedding's
             # embed/ (coverage.mk's coverage-embed); not the headers of the
             # libraries under them. The another-rtc backend's rtc-ma, rtc-mv,
-            # their Tcl bindings under its ext/ and its C library
-            # (src/another_rtc.c, the tree another_rtc) come from another-rtc's
-            # own `make coverage` (coverage.mk's coverage-another-rtc) as
-            # c/<tree>.gcov.txt (c/media-<tree>.gcov.txt before its v0.1),
-            # their sources under an another-rtc checkout (rtc-ma's
-            # src/speexdsp/ is vendored); its own ext/ is checked for first,
-            # since the pattern for ours would read it as ours.
+            # the Tcl bindings under its ext/ before its v0.2 and its C
+            # library (src/another_rtc.c, the tree another_rtc) come from
+            # another-rtc's own `make coverage` (coverage.mk's
+            # coverage-another-rtc) as c/<tree>.gcov.txt
+            # (c/media-<tree>.gcov.txt before its v0.1), their sources under
+            # an another-rtc checkout (rtc-ma's src/speexdsp/ is vendored);
+            # its own ext/ is checked for first, since the pattern for ours
+            # would read it as ours. Our binding over it, ext/tackymedia, is
+            # c/tackymedia.gcov.txt, one of ours.
             prefix = ''
             if ext in ANOTHER_RTC_TREES or ext.startswith('media-'):
                 lib = '|src' if ext.endswith('another_rtc') else ''
                 m2 = re.search(r'(?:^|/)((?:rtc-m[av]/(?:src|tcl)|ext/(?:rtcma|rtcmv|rtc/tcl)|tcl/tcl%s)/[^/]+\.c)$' % lib, src)
                 prefix = 'another-rtc/'
             else:
-                m2 = re.search(r'(?:^|/)((?:ext/another_rtc/[^/]+|ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
+                m2 = re.search(r'(?:^|/)((?:ext/[^/]+|native/tacky-omemo/tcl|native/tacky-omemo/src|embed)/[^/]+\.c)$', src)
             if not m2:
                 continue
             covered = round(p * n / 100.0)

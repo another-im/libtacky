@@ -295,53 +295,53 @@ endif
 # libanother_rtc -- was counted here (coverage-media) until it moved to the
 # another-rtc repository on 2026-10-05. another-rtc's own make counts it now
 # (`make coverage COV_DIR=<dir>`, its three steps callable apart):
-# coverage-build makes the instrumented engine trees under COV_DIR/media,
+# coverage-build makes the instrumented trees under COV_DIR/media,
 # coverage-run runs its ctest suites there, coverage-report writes
 # COV_DIR/c/{rtcma,rtcmv,another_rtc}.gcov.txt, the rows tools/stats.py reads
-# as another-rtc's. The Tcl bindings over the engines are ours again since
-# another-rtc's v0.2 (ext/another_rtc), so between its build and run this
-# file configures that CMake project a second time, instrumented, against the
-# instrumented engine trees, into COV_DIR/ext/another_rtc (where the Tcl
-# suites load them from, through TACO_EXT_DIR), runs the bindings' own ctest
-# suites in coverage-another-rtc-run, and gcov's their objects into
-# c/another_rtc-tcl.gcov.txt, a row of ours. coverage-all runs the three
-# around its own: the build after coverage-all-build (which empties
-# COV_DIR/ext and COV_DIR/c), the report before stats.py's, so REPORT.md
-# carries the C media rows and the bindings'. A webrtc build has none to
-# count (the libwebrtc wrapper is C++ outside this coverage, as before).
+# as another-rtc's. The binding over its header is ours (ext/tackymedia), so
+# between its build and run this file compiles the binding again,
+# instrumented, against the instrumented libanother_rtc, into
+# COV_DIR/ext/tackymedia (where the Tcl suites load it from, through
+# TACO_EXT_DIR), runs the binding's suite in coverage-another-rtc-run, and
+# gcov's its object into c/tackymedia.gcov.txt, a row of ours. coverage-all
+# runs the three around its own: the build after coverage-all-build (which
+# empties COV_DIR/ext and COV_DIR/c), the report before stats.py's, so
+# REPORT.md carries the C media rows and the binding's. A webrtc build has
+# none to count (the libwebrtc wrapper is C++ outside this coverage, as
+# before). Until 2026-10-07 the rows of ours were the three bindings over the
+# engines, ext/another_rtc, c/another_rtc-tcl.gcov.txt.
 ANOTHER_RTC_COV_MAKE = $(ANOTHER_RTC_MAKE) COV_DIR=$(COV_DIR)
-COV_ANOTHER_RTC_TCL  := $(COV_DIR)/another_rtc-tcl
+COV_TACKYMEDIA       := $(COV_DIR)/ext/tackymedia
 
 .PHONY: coverage-another-rtc coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
 coverage-another-rtc: coverage-another-rtc-build coverage-another-rtc-run coverage-another-rtc-report
 coverage-another-rtc-build: $(if $(MEDIA_ANOTHER_RTC),another-rtc-checkout) $(LIBRESSL_LIB)
 ifneq (,$(MEDIA_ANOTHER_RTC))
 	$(ANOTHER_RTC_COV_MAKE) coverage-build
-	rm -rf $(COV_ANOTHER_RTC_TCL) $(COV_DIR)/ext/another_rtc
-	$(call another_rtc_tcl_configure,$(COV_ANOTHER_RTC_TCL),$(COV_DIR)/ext,$(COV_DIR)/media/rtcma,$(COV_DIR)/media/rtcmv,\
-	    '-DCMAKE_C_FLAGS=-O0 -g --coverage' -DCMAKE_MODULE_LINKER_FLAGS=--coverage)
-	$(NINJA) -C $(COV_ANOTHER_RTC_TCL) -j $(JOBS)
-	$(CMAKE) --install $(COV_ANOTHER_RTC_TCL)
-	find $(COV_ANOTHER_RTC_TCL) -name '*.gcda' -delete
+	rm -rf $(COV_TACKYMEDIA)
+	mkdir -p $(COV_TACKYMEDIA)
+	cp -a $(COV_DIR)/media/another_rtc/libanother_rtc.so* $(ANOTHER_RTC_PREFIX)/lib/libdatachannel.so* $(COV_TACKYMEDIA)/
+	cd $(COV_TACKYMEDIA) && $(CC) $(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS)) -shared \
+	    -I$(ANOTHER_RTC_DIR)/include -o tackymedia.so $(abspath $(TACKYMEDIA_SRC))/tackymedia.c \
+	    -L. -lanother_rtc -ldl $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
+	$(call tackymedia_pkgindex,$(COV_TACKYMEDIA))
 else
 	@echo "coverage-another-rtc: MEDIA_BACKEND is $(MEDIA_BACKEND), not another-rtc: no C media rows"
 endif
-coverage-another-rtc-run: coverage-another-rtc-build
+coverage-another-rtc-run: coverage-another-rtc-build $(if $(MEDIA_ANOTHER_RTC),another-rtc-testnull)
 ifneq (,$(MEDIA_ANOTHER_RTC))
 	$(ANOTHER_RTC_COV_MAKE) coverage-run
-	$(if $(XVFB_RUN),$(XVFB_RUN) -a) $(CTEST) --test-dir $(COV_ANOTHER_RTC_TCL) -LE audible --output-on-failure -j $(JOBS) \
-	    || echo "coverage-another-rtc: some binding suites failed (above); the report counts what they ran"
+	RTCMV_CAMERA=test TACKYMEDIA_TESTNULL=$(ANOTHER_RTC_TESTNULL) \
+	    $(TCLSH9) $(abspath $(TACKYMEDIA_SRC))/tests/test_tackymedia.tcl $(COV_TACKYMEDIA) \
+	    || echo "coverage-another-rtc: the binding's suite failed (above); the report counts what it ran"
 else
 	@:
 endif
 coverage-another-rtc-report: coverage-another-rtc-run
 ifneq (,$(MEDIA_ANOTHER_RTC))
 	$(ANOTHER_RTC_COV_MAKE) coverage-report
-	@# gcov from the source directory, so the files are named ext/another_rtc/...
 	mkdir -p $(COV_DIR)/c
-	( cd $(TACKY_DIR) && find $(COV_ANOTHER_RTC_TCL) -name '*.gcda' -not -path '*testnull*' | sort | xargs $(GCOV) -p ) \
-	    > $(COV_DIR)/c/another_rtc-tcl.gcov.txt 2>&1 || true
-	rm -f $(TACKY_DIR)/*.gcov
+	( cd $(COV_TACKYMEDIA) && $(GCOV) *.gcda ) > $(COV_DIR)/c/tackymedia.gcov.txt 2>&1 || true
 else
 	@:
 endif

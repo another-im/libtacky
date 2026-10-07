@@ -2,7 +2,7 @@
 # the user's XMPP server on demand. The calls module triggers a fetch
 # right before it needs a peer connection (caller: on <proceed>, callee:
 # on session-initiate) so whatever the server advertises feeds straight
-# into ::another_rtc::rtc::pc::new -ice-servers. No fallback: if the server doesn't
+# into tacky::media createPeer -ice-servers. No fallback: if the server doesn't
 # support extdisco, calls run with host candidates only (LAN-reachable
 # peers will still connect; everything else needs the server admin to
 # wire up a TURN service).

@@ -157,9 +157,8 @@ set env(TACO_COVER_SCRIPT) [expr {[info exists env(TACO_COVER)] && $env(TACO_COV
     ? [file join $here cov.tcl] : ""}]
 if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TACO_COVER)] }
 # _build/ext/* holds the Tcl 9 extensions built by deps.mk (sqlite3,
-# tackyomemo, ...; taco cannot load without those two), and
-# _build/ext/another_rtc/* the another-rtc backend's three (an another-rtc
-# build), one directory per package either way.
+# tackyomemo, ...; taco cannot load without those two, and tackymedia in an
+# another-rtc build), one directory per extension.
 # tests/taco stays on the path in integration mode: the helpers and wait
 # primitives the integration suites share live there.
 #
@@ -167,14 +166,9 @@ if {$env(TACO_COVER_SCRIPT) ne ""} { set env(TACO_COVER) [file normalize $env(TA
 # (coverage.mk's coverage-all: the instrumented build), and an extension it has
 # not got still comes from _build/ext/ -- one directory per package, so the
 # list simply leaves out the _build/ext/ copy of anything the other tree has
-# (by its path under the tree: another_rtc/rtc and the like).
+# (by its name under the tree).
 proc extPackageDirs {tree} {
-    set dirs {}
-    foreach d [lsort [glob -nocomplain -type d [file join $tree *] [file join $tree another_rtc *]]] {
-        if {[file tail $d] eq "another_rtc"} continue
-        lappend dirs $d
-    }
-    return $dirs
+    return [lsort [glob -nocomplain -type d [file join $tree *]]]
 }
 set extDirs {}
 set extNames {}
@@ -190,7 +184,6 @@ foreach d [extPackageDirs $buildTree] {
     if {[string range $d [string length $buildTree]+1 end] ni $extNames} { lappend extDirs $d }
 }
 set env(TACO_AUTOPATH) [join [list [file join $root lib] \
-                                  [file join $root lib stubs] \
                                   {*}$extDirs \
                                   [file join $here taco] \
                                   $suiteDir] "

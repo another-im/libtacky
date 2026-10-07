@@ -16,8 +16,7 @@ is dropped there: if it does not build from source it is not reproducible.
 | `tackytls/` | `tackytls` | `make tackytls` | TLS as a Tcl stacked channel over `native/tacky-core`'s sans-io rustls (`tacky_tls_*`) |
 | `tclcrypto/` | `tclcrypto` | `make tclcrypto` | LibreSSL's libcrypto (standalone: its own Makefile, README and tests) |
 | `tclemnotify/` | `tclemnotify` | the wasm build (`platforms/wasm.mk`) | the browser's event notifier (standalone, like tclcrypto) |
-
-| `another_rtc/` | `another_rtc::rtc`, `another_rtc::audio`, `another_rtc::video` (and `another_rtc::view`) | `make another-rtc` (a `MEDIA_BACKEND=another-rtc` build) | the another-rtc repository's libdatachannel, rtc-ma (Opus bundled) and rtc-mv (libvpx bundled), from the submodule `native/tacky-media/another-rtc` (pinned to its v0.3.0), built by its own make first; the bindings are `another_rtc/{rtc,audio,video}/` here, one CMake project (`another_rtc/README.md`), into `_build/ext/another_rtc/{rtc,audio,video}/` |
+| `tackymedia/` | `tackymedia::rtc` (and `tackymedia::view`) | `make another-rtc` (a `MEDIA_BACKEND=another-rtc` build) | another-rtc's C ABI, `another_rtc.h`: libanother_rtc (libdatachannel, rtc-ma and rtc-mv) from the submodule `native/tacky-media/another-rtc` (pinned to its v0.3.0), installed by its own make first, or any library implementing the header, loaded by path (`open -lib`); `tackymedia.c` is the binding (its header comment lists the commands), `view.c` the Tk viewer of a frame stream, built where Tk's headers are and linked with rtc-mv's stream reader |
 
 One more extension is built from outside this directory into the same
 `_build/ext/`: `tackyomemo` from `native/tacky-omemo/tcl` (`make tackyomemo`,
@@ -26,10 +25,10 @@ with libomemo-c and LibreSSL's libcrypto linked in).
 `taco` requires `sqlite3`, `tackykeyring`, `tackycore`, `tackyxml`,
 `tackyomemo` and `tclcrypto` at load time (tackystorage.tcl, storage.tcl,
 connection.tcl, omemo.tcl, transfer.tcl, push.tcl), and `tackyhttp` (Tcl,
-lib/tackyhttp) loads `tackytls` at its first https request; the a/v three
-are loaded by the `another-rtc` media backend only (a webrtc build has none
-of them: its backend is `dist/libtacky_webrtc.so`; a webrtc build's tree has
-no `_build/ext/another_rtc/` at all). They are built under
+lib/tackyhttp) loads `tackytls` at its first https request; `tackymedia::rtc`
+is loaded by the `another-rtc` media backend only (a webrtc build has none:
+its backend is `dist/libtacky_webrtc.so`; a webrtc build's tree has no
+`_build/ext/tackymedia/` at all). They are built under
 `_build/ext/` rather than into `lib/` because Tcl scans one level of
 subdirectories of every `auto_path` entry, and `lib/` is the script tree
 tcl.mk bundles; the shared objects are the development form of what tcl.mk
@@ -39,7 +38,7 @@ checkout.
 
 To use them:
 
-    lappend auto_path {*}[glob -type d _build/ext/* _build/ext/another_rtc/*]
+    lappend auto_path {*}[glob -type d _build/ext/*]
     package require sqlite3; package require tackyomemo      ;# tclsh9.0
 
 `tests/run.tcl` does exactly that for the `tests/taco/` and
@@ -47,6 +46,6 @@ To use them:
 `test-tackycore` run the `tests/tcl/*.tcl` ones; each extension's own suite
 is under its `tests/` (`make test-<name>`).
 
-`libdatachannel.so` lives beside `rtc.so`, and the three a/v extensions
-carry an `$ORIGIN`-relative RUNPATH (`audio`/`video`: `$ORIGIN/../rtc`), so
-`_build/ext/another_rtc/` can move as a unit.
+`libanother_rtc.so.1` and the `libdatachannel.so` it links live beside
+`tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/tackymedia/` can
+move as a unit.

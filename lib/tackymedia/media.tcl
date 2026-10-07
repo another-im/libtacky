@@ -1,9 +1,11 @@
 # The backend-neutral media API: the one boundary taco_calls, taco_audio and
 # taco_video talk to. Two in-process backends, one per build: `webrtc`
 # (libtacky_webrtc.so over libwebrtc, wherever libwebrtc is bundled) or
-# `another-rtc` (the another-rtc repository's libdatachannel + rtc-ma + rtc-mv, for a
-# build without it; lib/tackymedia/media_another_rtc.tcl). `host` (media owned by
-# the embedding app) and `remote` (the browser page's) plug in the same way.
+# `another-rtc` (the another-rtc repository's libanother_rtc, libdatachannel +
+# rtc-ma + rtc-mv, for a build without it, under the binding ext/tackymedia;
+# lib/tackymedia/media_native.tcl). `host` (media owned by the embedding app)
+# and `remote` (the browser page's) plug in the same way. another-rtc's C ABI,
+# include/another_rtc.h, is this file's contract in C.
 #
 # Shape is RTCPeerConnection's: peer connections, tracks, local/remote
 # descriptions, candidates, state. Every command is asynchronous - none
@@ -22,6 +24,7 @@
 #   track             track <handle> kind audio|video mid <m>
 #   videoChannel      track <h> direction incoming|preview mid <m> channel <desc>
 #   deviceFallback    kind capture|playback|camera id <requested> reason <t>
+#   deviceLost        kind capture|playback id <open> reason <t>
 #   error             op <command> reason <text> fatal 0|1
 #
 # An event may be delivered before the command that caused it returns, so
@@ -38,7 +41,10 @@
 # not know opens its default instead and reports `deviceFallback`; it never
 # fails a call over a stale preference. An audio side no device can serve is
 # an advisory `error op attachAudio kind capture|playback fatal 0`; the pc
-# stays usable and setAudioDevice for that kind opens it.
+# stays usable and setAudioDevice for that kind opens it. A device that stops
+# by itself mid-call (a headset unplugged) is `deviceLost`, its id "" for the
+# default; the side stays attached and silent until setAudioDevice for that
+# kind brings it back.
 #
 # Capabilities (`tacky::media capabilities` -> flag -> 0|1) let callers skip
 # what a backend cannot do:
@@ -64,8 +70,7 @@
 #                 one camera every pc's sender shares (so it comes with
 #                 sharedCapture)
 #   audioCalls    the backend can carry an audio call: a sendrecv audio
-#                 track to and from the peer (the lib/stubs stand-ins, the
-#                 browser build's another-rtc natives, cannot)
+#                 track to and from the peer
 #   videoCalls    and a video one
 #   iceRestart    a pc that is up takes a second setRemoteDescription(offer)
 #                 carrying new ICE credentials and answers it (the peer's
@@ -222,8 +227,8 @@ proc ::tacky::media::loader {name probe load} {
 }
 
 # Is $name in this build? A registered backend is unless it says otherwise
-# (the another-rtc adapter answers `Compiled` 0 over the lib/stubs stand-ins
-# of its natives); a loader's backend is when its probe finds nothing wrong.
+# (the another-rtc adapter answers `Compiled` 0 in a build without its
+# binding); a loader's backend is when its probe finds nothing wrong.
 # Returns "" or the reason it is not.
 proc ::tacky::media::Missing {name} {
     variable Backends
@@ -232,7 +237,7 @@ proc ::tacky::media::Missing {name} {
         set cmd [dict get $Backends $name]
         if {[catch {{*}$cmd Compiled} compiled]} { return "" }
         if {$compiled} { return "" }
-        return "its native extensions are not in this build"
+        return "its native binding is not in this build"
     }
     if {[dict exists $Loaders $name]} {
         if {[catch {{*}[lindex [dict get $Loaders $name] 0]} why]} { return $why }

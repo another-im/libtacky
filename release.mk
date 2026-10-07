@@ -11,8 +11,9 @@
 #                        and, on a MEDIA_BACKEND=webrtc build (the default,
 #                        whose `media` builds it), lib/libtacky_webrtc.so,
 #                        the webrtc media backend the archive loads beside
-#                        itself; an another-rtc build's extensions are another-rtc's
-#                        release, not this one's
+#                        itself; an another-rtc build's binding
+#                        (_build/ext/tackymedia, with libanother_rtc) is
+#                        not in it
 #   tackyd-json-<ver>-linux-x86_64      the daemon, one static executable
 #   libtacky-<ver>-wasm.tar.gz          the backend for the browser, as
 #                        platforms/wasm.mk builds it (dist/wasm): lib/ (Tcl,

@@ -72,7 +72,8 @@ APP_EXCLUDE  := tests dist
 # over tacky-omemo, tclcrypto over LibreSSL, and the Rust core. No media
 # natives: the webrtc backend is a library of its own beside the archive
 # (platforms/webrtc.mk), and the another-rtc one is the another-rtc repository's
-# shared extensions (deps.mk, MEDIA_BACKEND), so every archive is built with
+# library under the shared binding ext/tackymedia (deps.mk, MEDIA_BACKEND), so
+# every archive is built with
 # -DTACKY_WITHOUT_AV (below). No XML parser:
 # tacky-xmpp parses and writes the stream, and the carried elements go
 # through tacky::xml (tackyxml); tests/taco/xmlpeer.tcl, which plays the
@@ -92,14 +93,13 @@ TCLLIB_INCLUDE := snit base64 json control sha1 md5 uuid
 TACKY_DIR ?= .
 include $(TACKY_DIR)/deps.mk
 
-# The another-rtc backend's Tcl half -- its adapter and the lib/stubs
-# stand-ins for its natives -- goes into an image only when the build
-# carries that backend (MEDIA_BACKEND): a webrtc build, or one with none,
-# has nothing of another-rtc in it. taco requires the adapter only when
-# another-rtc is asked for (lib/taco/modules/media.tcl, its loader), and
-# both indexes register a file only when it is there.
-ANOTHER_RTC_TCL := media_another_rtc.tcl another_rtc_rtc.tcl another_rtc_audio.tcl another_rtc_video.tcl
-APP_EXCLUDE += $(if $(MEDIA_ANOTHER_RTC),,$(ANOTHER_RTC_TCL))
+# The another-rtc backend's Tcl half -- its adapter over the binding
+# tackymedia::rtc -- goes into an image only when the build carries that
+# backend (MEDIA_BACKEND): a webrtc build, or one with none, has nothing of
+# another-rtc in it. taco requires the adapter only when another-rtc is asked
+# for (lib/taco/modules/media.tcl, its loader), and the index registers the
+# file only when it is there.
+APP_EXCLUDE += $(if $(MEDIA_ANOTHER_RTC),,media_native.tcl)
 
 # The top-level make runs its own recipes in parallel too, JOBS at a time
 # (deps.mk: every thread but one), unless the caller named -j itself. Before
@@ -220,12 +220,12 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # No media natives in the archive (2026-10-05). Until then the a/v
 # extensions (rtc, rtcma, rtcmv over a static libdatachannel, Opus and
 # libvpx) were built here as static packages and merged when MEDIA_BACKENDS
-# named datachannel; that stack is the another-rtc repository now, built as its
-# shared extensions (deps.mk, MEDIA_BACKEND), so the shims are always
-# compiled with -DTACKY_WITHOUT_AV, as iOS's always
-# were: `package require another_rtc::rtc` in the image then
-# finds another-rtc's shared extension when the host puts it on auto_path, or
-# the stub in lib/stubs. The webrtc backend is a library of its own either
+# named datachannel; that stack is the another-rtc repository now, under the
+# shared binding ext/tackymedia (deps.mk, MEDIA_BACKEND), so the shims are
+# always compiled with -DTACKY_WITHOUT_AV, as iOS's always were: `package
+# require tackymedia::rtc` in the image then finds the shared extension when
+# the host puts it on auto_path, or nothing, and the another-rtc backend says
+# it is not in the build. The webrtc backend is a library of its own either
 # way (platforms/webrtc.mk).
 EMBED_CFLAGS += -DTACKY_WITHOUT_AV
 

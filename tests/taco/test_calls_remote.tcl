@@ -1,9 +1,10 @@
 # Unit tests for the `remote` media backend behind taco_calls: `-media remote`,
 # where the peer connection lives on the far end of the JSON pipe (a browser
 # page) and this module trades it SDP and candidate strings
-# (lib/media/media_remote.tcl). No mock rtc is installed on purpose: the
-# refusing stubs are live, so any path that still reached ::another_rtc::rtc::* or
-# ::another_rtc::audio::* would throw and fail the test.
+# (lib/media/media_remote.tcl). No mock rtc is installed on purpose: any
+# path that still reached the native binding (::tacky::media::rtc::*, absent
+# from a webrtc build and opened by no backend here) would throw and fail the
+# test.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
