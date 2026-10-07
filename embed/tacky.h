@@ -1,7 +1,7 @@
 /*
  * tacky.h - C ABI for driving the tacky XMPP backend as a linked library.
  *
- * The library runs a Tcl interpreter (the backend + the tackywire JSON
+ * The library runs a Tcl interpreter (the backend and the tackywire JSON
  * contract) on a dedicated backend thread. The host talks to it purely in JSON:
  *
  *   - tacky_send()  feeds a request  ["module","method",{args}]        (or +token)
@@ -38,24 +38,24 @@ typedef void (*tacky_emit_fn)(void *ud, const char *json, size_t len);
  * terminated array of C strings forwarded to its constructor (may be NULL
  * for none). Returns as soon as requests can be queued; the backend
  * initializes asynchronously and processes queued requests, in order, once it
- * is up. Returns NULL only on immediate failure (allocation, thread spawn).
+ * is up. Returns NULL only if the backend thread cannot be started.
  * If initialization fails, the backend emits
  * ["event","backend","Dead",{"error":...}] and goes dead: no replies ever
  * arrive, and the handle must still be passed to tacky_destroy(). */
 tacky *tacky_create(const char *const *backend_args,
                     tacky_emit_fn emit, void *ud);
 
-/* Queue a JSON request onto the backend thread. `json` is UTF-8, `len` bytes;
- * the bytes are copied, so the caller keeps ownership. */
+/* Queue a JSON request onto the backend thread. `json` is UTF-8, `len` bytes
+ * (an invalid sequence reaches the backend as U+FFFD); the bytes are copied,
+ * so the caller keeps ownership. */
 void tacky_send(tacky *t, const char *json, size_t len);
 
-/* Tear down: destroy the backend, stop its event loop, join the thread, and
- * free the handle. No callback fires after this returns, and none is still
- * running when it does: the backend is given a bounded time (two seconds
- * unless the library was built with another TACKY_REAP_MS) to finish its
- * destructor; one that takes longer is left to finish on its own with the
- * callback disarmed and its handle leaked, so `ud` may be freed the moment
- * this returns either way. */
+/* Tear down: stop the backend (its destructor runs on the backend thread)
+ * and free the handle. Waits for the backend to finish, up to a bound (two
+ * seconds unless the library was built with another TACKY_REAP_MS); a
+ * backend that takes longer is left to finish on its own, with the callback
+ * disarmed and its handle leaked. Either way no callback is running when
+ * this returns and none fires afterwards, so `ud` may be freed at once. */
 void tacky_destroy(tacky *t);
 
 #ifdef __cplusplus

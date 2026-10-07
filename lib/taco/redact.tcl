@@ -1,9 +1,8 @@
-package provide tacky::redact 0.1
-
-# The redactions every log and trace goes through, on both sides of the
-# wire: taco's (jlog, taco_bg) and the front end's own (libtacky's
-# bgerror), which runs in an interpreter that never loads taco. Plain
-# text in, text out; nothing here knows a stanza.
+# The redactions every log and trace goes through: jlog's lines and stanza
+# dumps (log_redact), and the traces taco_bg and taco_call report. Plain
+# text in, text out; nothing here knows a stanza. Sourced by taco.tcl; the
+# package tacky::redact (lib/libtacky) until 2026-10-07, when the front
+# end's own bgerror that needed it without taco went.
 namespace eval ::tacky::redact {
     # errorInfo prints the failing commands with their arguments; a method
     # handed a password, a PIN or a secret carries it as

@@ -1,9 +1,8 @@
-# libtacky is the GUI-side event router: it defines the three backend classes
-# and creates the global `tacky` object that every taco module emits through.
-# The trim dropped it as "GUI-side only", which was wrong twice over -- taco
-# itself calls `tacky emit`, and most test suites require it via helpers.tcl.
+# tackydriver drives taco in this interpreter: the global `tacky` object every
+# taco module emits through, which the test suites (helpers.tcl) and
+# examples/tacky-tk build with it.
 # Run from anywhere:
-#   tclsh9.0 another-tacky/tests/tcl/test_libtacky.tcl
+#   tclsh9.0 tests/tcl/test_tackydriver.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, tackykeyring, tackyomemo, rtc, rtcma);
 # taco needs the first three to load.
@@ -13,19 +12,13 @@ set fails 0
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} { puts "ok   $name" } else { puts "FAIL $name"; incr ::fails }
 }
-if {[catch {package require libtacky} e]} { puts "FAIL load: $e"; exit 1 }
-check "libtacky loads" {[package present libtacky] eq "0.1"}
-foreach c {tacky_type tacky_threaded_type} {
-    check "$c defined" {[info commands ::$c] ne ""}
-}
-foreach p {tacky_init tacky_init_threaded tacky_split_debug} {
-    check "$p defined" {[info procs ::$p] ne ""}
-}
-lassign [tacky_split_debug {-debug-level 3 -config-dir /tmp/x}] dbg rest
-check "split_debug separates flags" {$dbg eq {-debug-level 3} && $rest eq {-config-dir /tmp/x}}
+if {[catch {package require tackydriver} e]} { puts "FAIL load: $e"; exit 1 }
+check "tackydriver loads" {[package present tackydriver] eq "0.1"}
+check "tacky_type defined" {[info commands ::tacky_type] ne ""}
+check "tacky_init defined" {[info procs ::tacky_init] ne ""}
 
 # The real thing: tacky_init builds the global router over a live taco backend.
-set dir [file join /tmp libtacky-test-[pid]]
+set dir [file join /tmp tackydriver-test-[pid]]
 file mkdir $dir
 if {[catch {tacky_init -media-backend remote -config-dir $dir -data-dir $dir -cache-dir $dir} e]} {
     puts "FAIL tacky_init: [string range $e 0 200]"

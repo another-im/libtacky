@@ -7,11 +7,14 @@ how a XEP is added. The handbook of the API a host speaks is
 ## Architecture
 
 ```
- host (anotherim-js worker / Tauri shell / anotherim-swift / tackyd-json / tacky-tk)
+ host (Tauri shell / anotherim-swift / tackyd-json, over libtacky.a;
+       the anotherim-js worker, over platforms/wasm.mk's build)
    │  JSON frames   ["module","method",{args},token]  →
    │                ["result"|"error",token,…]  ["event","module","Name",{…}]  ←
    ▼
- embed/tacky.c ── one backend thread with its own Tcl interpreter
+ embed/tacky.c ── one backend thread with its own Tcl interpreter: every
+   │              extension's *_Init (embed/extensions.h), then
+   │              ::tacky::wire::boot with the host's sink
    ▼
  lib/tackywire   dispatch: only methods in the schema (lib/tackywire/methods.tcl,
    │             generated); arguments typed; replies and events jsonified
@@ -90,7 +93,9 @@ failures for the host for 7 days.
   `native/tacky-ratchet`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `lib/taco/modules/omemo.tcl`.
 - `ext/*`: the C Tcl bindings for the Rust crates, SQLCipher and TLS.
-  `embed/`: the host-facing C API.
+  `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
+  hosts it on stdin/stdout, and `tclimage.tcl`, which zips `lib/` into the
+  archive.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators; `docs/API.md` (tables) and `HANDBOOK.md` (the handbook: the
   signatures from the schema, the prose from `docs/`) come from it.

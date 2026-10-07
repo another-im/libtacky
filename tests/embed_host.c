@@ -1,80 +1,81 @@
 /*
- * embed_host.c - the C ABI's own test (embed/tacky.h), a host app in C:
- * dist/libtacky.a links and answers a request end-to-end with no Qt and no
- * launcher. Runs the create -> account list -> destroy cycle several times
- * to catch per-create global-state bugs, the create -> send -> destroy
- * churn, and the reap's disarm: a backend whose destroy outlasts
- * tacky_destroy's wait must not call the host's emit callback after
- * tacky_destroy returned (review 2026-09-28 M3). Then the paths a host meets
- * when things go wrong: a NULL handle, requests that are not JSON or name
- * nothing, a backend whose script fails at boot (the Dead event, a request
- * to it, its destroy) and a stop event whose script fails.
+ * embed_host.c - the C ABI's own test (embed/tacky.h): a host in C linking
+ * libtacky.a, as the Tauri shells and anotherim-swift do.
  *
- * Built and run by `make test-embed-host` (deps.mk's `test-lib` calls it),
- * which links this against the archive with its own copy of embed/tacky.c
- * compiled with TACKY_TEST_HOOKS: the stall case needs a
- * `-test-stop-script` the archive's shim does not take. By hand, from the
- * libtacky root:
- *   cc -pthread -DTACKY_TEST_HOOKS -I embed -I _build/local/include \
- *      -c -o _build/embed_host_shim.o embed/tacky.c
- *   c++ -pthread -I embed -o _build/embed_host tests/embed_host.c \
- *       _build/embed_host_shim.o dist/libtacky.a -ldl -lz -lm -lrt
- * (the object's tacky_* definitions come first, so the archive's shim member
- * is never pulled in).
+ * Built and run twice by the Makefile's test-embed-host (deps.mk's
+ * test-lib): embed_host links the archive alone, so tacky.h is served by the
+ * archive's own shim; embed_host_hooks is this file compiled with
+ * TACKY_TEST_HOOKS and linked with a shim compiled the same way, and adds
+ * the cases that need the stop event's script. Both are linked with
+ * -Wl,--wrap=Tcl_CreateThread, so a case can make the thread fail to start
+ * or hold tacky_create until the backend has emitted.
+ *
+ * The init failure cases come first and take the process's zipfs mount in
+ * hand: the image is mounted once per process, so this test mounts it itself
+ * (the shim's mount then fails), and swaps zips of its own in at
+ * //zipfs:/app (Tcl_Init and the boot then find what the case wants).
  */
+#define _GNU_SOURCE  /* memmem */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+#include <tcl.h>
 
 #include "tacky.h"
 
-/* The shim's TACKY_TEST_HOOKS counter (embed/tacky.c). */
-int tacky_test_dropped(tacky *t);
+#define MAX_REPLIES 1024
 
 struct ctx {
     pthread_mutex_t lock;
     pthread_cond_t  cond;
-    int             got;      /* saw the result for token 1 */
-    int             late;     /* saw the test's Late event (before destroy) */
-    int             dead;     /* tacky_destroy has returned: no emit may come */
-    int             after;    /* emits that came anyway */
-    int             quiet;    /* print nothing per emit */
-    int             err3;     /* saw the error reply for token 3 */
-    int             wrongargs;/* the stop script saw tacky_native_emit's usage error */
-    int             dead_ev;  /* saw backend <Dead> */
-    char            dead_json[8192]; /* ... and its bytes */
-    int             surrogate;/* saw the test's Surrogate event */
-    char            surrogate_json[256]; /* ... and its bytes */
-    size_t          surrogate_len;
+    int  returned;           /* tacky_create has returned */
+    int  early;              /* an emit came before it had */
+    int  destroyed;          /* tacky_destroy has returned: no emit may come */
+    int  after;              /* emits that came anyway */
+    int  emits;
+    int  replies[MAX_REPLIES];  /* tokens of results and errors, in arrival order */
+    int  nreplies;
+    char frame[16][512];     /* the frame answering token n, for n < 16 */
+    int  dead_ev;
+    char dead[8192];         /* the Dead event */
+    int  late, wrongargs;    /* the hook cases' events */
+    char surrogate[256];
+    size_t surrogate_len;
 };
 
-/* Fires on the backend thread; copy nothing lasting, just check + signal. */
+/* Fires on the backend thread: record and signal, nothing more. */
 static void on_emit(void *ud, const char *json, size_t len) {
     struct ctx *c = (struct ctx *)ud;
-    if (!c->quiet) printf("  emit: %.*s\n", (int)len, json);
+    int tok;
+
     pthread_mutex_lock(&c->lock);
-    if (c->dead) {
+    c->emits++;
+    if (!c->returned) c->early = 1;
+    if (c->destroyed) {
         c->after++;
         fprintf(stderr, "FAIL: emit after tacky_destroy returned: %.*s\n", (int)len, json);
     }
-    if (strncmp(json, "[\"result\",1,", 12) == 0) c->got = 1;
-    if (strstr(json, "\"Late\"") != NULL) c->late = 1;
-    if (strncmp(json, "[\"error\",3,", 11) == 0) c->err3 = 1;
-    if (strstr(json, "\"WrongArgs\"") != NULL) c->wrongargs = 1;
-    if (strstr(json, "\"Surrogate\"") != NULL && len < sizeof c->surrogate_json) {
-        memcpy(c->surrogate_json, json, len);
-        c->surrogate_len = len;
-        c->surrogate = 1;
+    if ((sscanf(json, "[\"result\",%d,", &tok) == 1 || sscanf(json, "[\"error\",%d,", &tok) == 1)
+        && c->nreplies < MAX_REPLIES) {
+        c->replies[c->nreplies++] = tok;
+        if (tok >= 0 && tok < 16) snprintf(c->frame[tok], sizeof c->frame[tok], "%.*s", (int)len, json);
     }
     if (strncmp(json, "[\"event\",\"backend\",\"Dead\",", 26) == 0) {
-        snprintf(c->dead_json, sizeof c->dead_json, "%.*s", (int)len, json);
+        snprintf(c->dead, sizeof c->dead, "%.*s", (int)len, json);
         c->dead_ev = 1;
     }
-    pthread_cond_signal(&c->cond);
+    if (strstr(json, "\"Late\"")) c->late = 1;
+    if (strstr(json, "\"WrongArgs\"")) c->wrongargs = 1;
+    if (strstr(json, "\"Surrogate\"") && len < sizeof c->surrogate) {
+        memcpy(c->surrogate, json, len);
+        c->surrogate_len = len;
+    }
+    pthread_cond_broadcast(&c->cond);
     pthread_mutex_unlock(&c->lock);
 }
 
@@ -90,368 +91,369 @@ static double now_ms(void) {
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
-/* Wait until `*flag` is set or `ms` have passed. */
-static int wait_flag(struct ctx *c, int *flag, int ms) {
+static int seen(struct ctx *c, int tok) {
+    for (int i = 0; i < c->nreplies; i++) {
+        if (c->replies[i] == tok) return 1;
+    }
+    return 0;
+}
+
+/* Wait until `*flag` is set (flag != NULL) or token `tok` is answered, for
+ * at most `ms`. */
+static int wait_for(struct ctx *c, int *flag, int tok, int ms) {
     struct timespec deadline;
+    int rc = 0, got;
+
     clock_gettime(CLOCK_REALTIME, &deadline);
     deadline.tv_sec += ms / 1000;
     deadline.tv_nsec += (long)(ms % 1000) * 1000000L;
     if (deadline.tv_nsec >= 1000000000L) { deadline.tv_sec++; deadline.tv_nsec -= 1000000000L; }
     pthread_mutex_lock(&c->lock);
-    int rc = 0;
-    while (!*flag && rc == 0) rc = pthread_cond_timedwait(&c->cond, &c->lock, &deadline);
-    int got = *flag;
+    while (!(got = flag ? *flag : seen(c, tok)) && rc == 0) {
+        rc = pthread_cond_timedwait(&c->cond, &c->lock, &deadline);
+    }
     pthread_mutex_unlock(&c->lock);
     return got;
 }
 
-static char g_dir[128];
+/* ---- Tcl_CreateThread, wrapped (-Wl,--wrap) ---- */
 
-/* Set when main has run every cycle. A backend that calls `exit` ends this
- * process with status 0 from under the host -- which would read as a pass;
- * the handler turns an exit before the end into a failure. */
-static int g_finished;
-static void exit_guard(void) {
-    if (!g_finished) {
-        fprintf(stderr, "FAIL: the process exited from under the host (a backend `exit`?)\n");
-        fflush(stderr);
-        _exit(3);
-    }
+int __real_Tcl_CreateThread(Tcl_ThreadId *, Tcl_ThreadCreateProc *, void *, TCL_HASH_TYPE, int);
+
+static int g_fail_thread;     /* the next backend thread does not start */
+static struct ctx *g_hold;    /* tacky_create returns only once this ctx has an emit */
+
+int __wrap_Tcl_CreateThread(Tcl_ThreadId *id, Tcl_ThreadCreateProc *proc, void *cd,
+                            TCL_HASH_TYPE stack, int flags) {
+    int rc;
+
+    if (g_fail_thread) return TCL_ERROR;
+    rc = __real_Tcl_CreateThread(id, proc, cd, stack, flags);
+    if (g_hold) wait_for(g_hold, &g_hold->emits, 0, 20000);
+    return rc;
 }
 
-/* taco's constructor arguments: a transient profile under a directory of
- * this run's own, the in-process rtc media backend (statically linked), as
- * examples/tackyd-json/test.tcl passes to the daemon. */
-static const char *base_args[] = {
-    "-transient", "1", "-media-backend", "remote",
-    "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
-    NULL
-};
+/* ---- the host side of a case ---- */
 
-/* One create -> account list -> destroy cycle. Returns 1 on success. */
-static int one_cycle(int n) {
-    struct ctx c;
-    ctx_init(&c);
+static char g_dir[128], g_dir2[160];
 
-    printf("cycle %d: create\n", n);
-    tacky *t = tacky_create(base_args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
+/* A NULL-terminated argv: taco's options for a transient profile under
+ * `dir`, after `extra` (NULL-terminated, may be NULL). Valid until the
+ * next call; tacky_create copies it. */
+static const char **make_args(const char *dir, const char *const *extra) {
+    static const char *argv[32];
+    int n = 0;
 
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, req, strlen(req));
-    int got = wait_flag(&c, &c.got, 20000);
+    for (; extra && *extra; extra++) argv[n++] = *extra;
+    const char *base[] = { "-transient", "1", "-media-backend", "remote",
+                           "-data-dir", dir, "-cache-dir", dir, "-config-dir", dir, NULL };
+    for (int i = 0; base[i]; i++) argv[n++] = base[i];
+    argv[n] = NULL;
+    return argv;
+}
 
-    double t0 = now_ms();
+static tacky *start(struct ctx *c, const char *const *argv) {
+    tacky *t = tacky_create(argv, on_emit, c);
+    pthread_mutex_lock(&c->lock);
+    c->returned = 1;
+    pthread_mutex_unlock(&c->lock);
+    return t;
+}
+
+static void send_str(tacky *t, const char *json) {
+    tacky_send(t, json, strlen(json));
+}
+
+/* Destroy and mark the ctx: every emit from now on is a failure. Returns
+ * how long tacky_destroy took, in ms. */
+static double stop(struct ctx *c, tacky *t) {
+    double t0 = now_ms(), took;
+
     tacky_destroy(t);
-    double took = now_ms() - t0;
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    pthread_mutex_unlock(&c.lock);
+    took = now_ms() - t0;
+    pthread_mutex_lock(&c->lock);
+    c->destroyed = 1;
+    pthread_mutex_unlock(&c->lock);
+    return took;
+}
 
-    if (!got) {
-        fprintf(stderr, "cycle %d: FAIL timed out waiting for the reply\n", n);
-        return 0;
+#define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "FAIL: " __VA_ARGS__); fprintf(stderr, "\n"); return 0; } } while (0)
+
+/* ---- init failures, one per stage ---- */
+
+extern const unsigned char _binary_scripts_zip_start[];
+extern const unsigned char _binary_scripts_zip_end[];
+
+static int mount_image(void) {
+    return TclZipfs_MountBuffer(NULL, _binary_scripts_zip_start,
+                                (size_t)(_binary_scripts_zip_end - _binary_scripts_zip_start),
+                                "//zipfs:/app", 0) == TCL_OK;
+}
+
+/* Put at //zipfs:/app, instead of what is there, a zip of g_dir/<name>
+ * holding `file` with `content`. */
+static int swap_in(const char *name, const char *file, const char *content) {
+    char dir[256], path[384], script[1024];
+    Tcl_Interp *interp;
+    FILE *f;
+    int ok;
+
+    snprintf(dir, sizeof dir, "%s/%s", g_dir, name);
+    snprintf(path, sizeof path, "%s/%s", dir, file);
+    snprintf(script, sizeof script, "file mkdir [file dirname {%s}]", path);
+    interp = Tcl_CreateInterp();
+    ok = Tcl_Eval(interp, script) == TCL_OK && (f = fopen(path, "w")) != NULL;
+    if (ok) {
+        fputs(content, f);
+        fclose(f);
+        snprintf(script, sizeof script,
+                 "zipfs unmount //zipfs:/app; zipfs mkzip {%s.zip} {%s} {%s}; zipfs mount {%s.zip} //zipfs:/app",
+                 dir, dir, dir, dir);
+        ok = Tcl_Eval(interp, script) == TCL_OK;
     }
-    /* A destroy that hit the reap bound would mean the backend did not
-     * finish its destructor: not this test's stall, a real one. */
-    if (took >= 1900) {
-        fprintf(stderr, "cycle %d: FAIL tacky_destroy took %.0f ms\n", n, took);
-        return 0;
-    }
-    printf("cycle %d: ok (destroy %.0f ms)\n", n, took);
+    if (!ok) fprintf(stderr, "swap_in %s: %s\n", name, Tcl_GetStringResult(interp));
+    Tcl_DeleteInterp(interp);
+    return ok;
+}
+
+/* One backend that dies at boot: its Dead event names `stage`, a request
+ * to it is never answered, and its destroy is prompt. */
+static int dies_at(const char *stage, const char *const *argv, struct ctx *c) {
+    char head[128];
+    tacky *t = start(c, argv);
+    double took;
+
+    CHECK(t, "%s: tacky_create returned NULL", stage);
+    CHECK(wait_for(c, &c->dead_ev, 0, 20000), "%s: no Dead event", stage);
+    send_str(t, "[\"account\",\"list\",{},1]");
+    usleep(300000);
+    took = stop(c, t);
+    printf("  dead: %.200s\n", c->dead);
+    snprintf(head, sizeof head, "[\"event\",\"backend\",\"Dead\",{\"error\":\"%s failed: ", stage);
+    CHECK(strncmp(c->dead, head, strlen(head)) == 0, "the Dead event does not name %s", stage);
+    CHECK(strcmp(c->dead + strlen(c->dead) - 3, "\"}]") == 0, "%s: the Dead event is not closed", stage);
+    CHECK(!seen(c, 1), "%s: a dead backend answered", stage);
+    CHECK(took < 1900, "%s: destroying a dead backend took %.0f ms", stage, took);
     return 1;
 }
 
-/* create -> send -> destroy with no wait: teardown while the backend may
- * still be initializing must not hang or crash. */
-static int churn_cycle(int n) {
+static int init_failures(void) {
+    struct ctx c;
+    static const char *const bad_option[] = { "-no-such\t\"opt\\ion", "1", NULL };
+
+    printf("init failures\n");
+
+    /* Held until the backend has emitted, so the Dead event comes while
+     * tacky_create has not returned: the callback must be armed by then. */
+    ctx_init(&c);
+    CHECK(mount_image(), "the test could not mount the image itself");
+    g_hold = &c;
+    if (!dies_at("TclZipfs_MountBuffer", make_args(g_dir, NULL), &c)) return 0;
+    g_hold = NULL;
+    CHECK(c.early, "the Dead event did not come before tacky_create returned");
+    CHECK(strstr(c.dead, "already mounted"), "the mount failed for another reason");
+
+    /* The shim mounts it this time; taco's constructor refuses the option,
+     * whose name carries each character the Dead event escapes by hand. */
+    CHECK(TclZipfs_Unmount(NULL, "//zipfs:/app") == TCL_OK, "unmount");
+    ctx_init(&c);
+    if (!dies_at("::tacky::wire::boot", make_args(g_dir, bad_option), &c)) return 0;
+    CHECK(strstr(c.dead, "-no-such\\u0009\\\"opt\\\\ion"), "the error is not escaped as JSON");
+
+    ctx_init(&c);
+    CHECK(swap_in("no-library", "README", "no tcl_library here\n"), "swap");
+    if (!dies_at("Tcl_Init", make_args(g_dir, NULL), &c)) return 0;
+
+    ctx_init(&c);
+    CHECK(swap_in("no-tackywire", "tcl_library/init.tcl", "# usable, and nothing else\n"), "swap");
+    if (!dies_at("package require tackywire", make_args(g_dir, NULL), &c)) return 0;
+
+    CHECK(TclZipfs_Unmount(NULL, "//zipfs:/app") == TCL_OK && mount_image(), "the image back");
+
+    g_fail_thread = 1;
+    tacky *t = tacky_create(make_args(g_dir, NULL), on_emit, &c);
+    g_fail_thread = 0;
+    CHECK(t == NULL, "tacky_create returned a handle with no thread behind it");
+    printf("init failures: ok\n");
+    return 1;
+}
+
+/* ---- the backend at work ---- */
+
+/* create -> account list -> destroy, several times: per-create global
+ * state (the mount, the thread's notifier) must not leak into the next. */
+static int cycles(void) {
+    for (int n = 1; n <= 3; n++) {
+        struct ctx c;
+        ctx_init(&c);
+        tacky *t = start(&c, make_args(g_dir, NULL));
+        CHECK(t, "tacky_create returned NULL");
+        send_str(t, "[\"account\",\"list\",{},1]");
+        int got = wait_for(&c, NULL, 1, 20000);
+        double took = stop(&c, t);
+        CHECK(got, "cycle %d: no reply", n);
+        CHECK(took < 1900, "cycle %d: tacky_destroy took %.0f ms", n, took);
+        printf("cycle %d: ok (destroy %.0f ms)\n", n, took);
+    }
+    return 1;
+}
+
+/* Two live backends: two threads, one image, each answering its own host. */
+static int two_handles(void) {
+    struct ctx a, b;
+    ctx_init(&a);
+    ctx_init(&b);
+    tacky *ta = start(&a, make_args(g_dir, NULL));
+    const char *const *argv_b = make_args(g_dir2, NULL);
+    tacky *tb = start(&b, argv_b);
+
+    CHECK(ta && tb, "tacky_create returned NULL");
+    send_str(ta, "[\"account\",\"list\",{},1]");
+    send_str(tb, "[\"account\",\"list\",{},2]");
+    int got = wait_for(&a, NULL, 1, 20000) && wait_for(&b, NULL, 2, 20000);
+    stop(&a, ta);
+    stop(&b, tb);
+    CHECK(got, "both backends did not answer");
+    CHECK(!seen(&a, 2) && !seen(&b, 1), "a reply reached the other host");
+    printf("two handles: ok\n");
+    return 1;
+}
+
+/* tacky_send from several threads at once: every request is answered, and
+ * each thread's in the order it sent them. */
+#define SENDERS 4
+#define PER_SENDER 50
+
+struct sender { tacky *t; int id; };
+
+static void *send_many(void *arg) {
+    struct sender *s = (struct sender *)arg;
+    char req[64];
+    for (int k = 0; k < PER_SENDER; k++) {
+        snprintf(req, sizeof req, "[\"account\",\"list\",{},%d]", 100 * (s->id + 1) + k);
+        send_str(s->t, req);
+    }
+    return NULL;
+}
+
+static int fifo(void) {
+    struct ctx c;
+    pthread_t th[SENDERS];
+    struct sender s[SENDERS];
+
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, NULL));
+    CHECK(t, "tacky_create returned NULL");
+    for (int i = 0; i < SENDERS; i++) {
+        s[i] = (struct sender){ t, i };
+        pthread_create(&th[i], NULL, send_many, &s[i]);
+    }
+    for (int i = 0; i < SENDERS; i++) pthread_join(th[i], NULL);
+    int got = 1;
+    for (int i = 0; i < SENDERS && got; i++) got = wait_for(&c, NULL, 100 * (i + 1) + PER_SENDER - 1, 20000);
+    stop(&c, t);
+    CHECK(got && c.nreplies == SENDERS * PER_SENDER, "%d of %d replies", c.nreplies, SENDERS * PER_SENDER);
+    for (int i = 0; i < SENDERS; i++) {
+        int next = 100 * (i + 1);
+        for (int r = 0; r < c.nreplies; r++) {
+            if (c.replies[r] / 100 != i + 1) continue;
+            CHECK(c.replies[r] == next, "sender %d: reply %d came where %d was due", i, c.replies[r], next);
+            next++;
+        }
+    }
+    printf("fifo: ok (%d senders x %d)\n", SENDERS, PER_SENDER);
+    return 1;
+}
+
+/* create -> send -> destroy with no wait: the destroy may come while the
+ * backend is still booting, and whatever it emits after must find the
+ * callback disarmed. */
+static int churn(void) {
     struct ctx c;
     ctx_init(&c);
-
-    printf("cycle %d: create+destroy churn\n", n);
-    tacky *t = tacky_create(base_args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, req, strlen(req));
-    tacky_destroy(t);
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    pthread_mutex_unlock(&c.lock);
-    /* The backend's init may still be running (destroy is queued behind it,
-     * and reap gives up after its bound): whatever it emits afterwards --
-     * the reply, a Dead -- must find the callback disarmed. */
+    tacky *t = start(&c, make_args(g_dir, NULL));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    stop(&c, t);
     usleep(1500000);
-    if (c.after) {
-        fprintf(stderr, "cycle %d: FAIL %d emit(s) after destroy\n", n, c.after);
-        return 0;
-    }
-    printf("cycle %d: ok\n", n);
+    CHECK(!c.after, "%d emit(s) after destroy", c.after);
+    printf("churn: ok\n");
     return 1;
 }
 
-/* A destroy that outlasts the reap's wait, emitting on the way: the stop
- * script sleeps 3 s (past the 2 s bound) and then emits a Late event, as a
- * client destructor's presence clear or a background error would during a
- * `taco destroy` held up by a network. tacky_destroy must return at the
- * bound, and the emit that follows must reach nothing -- the ctx here is
- * marked dead the moment destroy returns, and any call after that is the
- * host use-after-free M3 described. Needs the TACKY_TEST_HOOKS shim. */
-static int stall_cycle(int n) {
-    static struct ctx c;   /* outlives the leaked backend: an unfixed emit is caught, not a crash */
+/* Requests the backend cannot take -- not JSON (bgerror), a module that
+ * does not exist (an error reply), bytes that are not UTF-8 (U+FFFD) --
+ * and the loop goes on answering. */
+static int bad_requests(void) {
+    struct ctx c;
     ctx_init(&c);
-    c.quiet = 1;
+    tacky *t = start(&c, make_args(g_dir, NULL));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "this is not json {[");
+    send_str(t, "[\"nosuch\",\"method\",{},3]");
+    send_str(t, "[\"setting\",\"set\",{\"key\":\"embed_host\",\"value\":\"a\xff" "b\"}]");
+    send_str(t, "[\"setting\",\"get\",{\"key\":\"embed_host\"},4]");
+    int got = wait_for(&c, NULL, 3, 20000) && wait_for(&c, NULL, 4, 20000);
+    stop(&c, t);
+    CHECK(got, "the loop stopped answering after a bad request");
+    CHECK(strncmp(c.frame[3], "[\"error\",3,", 11) == 0, "no error for the unknown module: %s", c.frame[3]);
+    CHECK(strstr(c.frame[4], "a\xEF\xBF\xBD" "b"), "the invalid byte is not U+FFFD: %s", c.frame[4]);
+    printf("bad requests: ok\n");
+    return 1;
+}
 
-    const char *args[] = {
-        "-test-stop-script",
-        "after 3000; tacky_native_emit {[\"event\",\"test\",\"Late\",{}]}",
-        "-transient", "1", "-media-backend", "remote",
-        "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
-        NULL
-    };
-    printf("cycle %d: destroy with a stalled backend, then a late emit\n", n);
-    tacky *t = tacky_create(args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, req, strlen(req));
-    if (!wait_flag(&c, &c.got, 20000)) {
-        fprintf(stderr, "cycle %d: FAIL timed out waiting for the reply\n", n);
-        return 0;
-    }
+#ifdef TACKY_TEST_HOOKS
+/* ---- the cases that need the stop event's script ---- */
 
-    double t0 = now_ms();
-    tacky_destroy(t);
-    double took = now_ms() - t0;
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    pthread_mutex_unlock(&c.lock);
-    printf("  tacky_destroy returned after %.0f ms\n", took);
-    if (took < 1900 || took > 2900) {
-        fprintf(stderr, "cycle %d: FAIL expected the 2 s reap bound, got %.0f ms\n", n, took);
-        return 0;
-    }
-    if (c.late) {
-        fprintf(stderr, "cycle %d: FAIL the Late event came before destroy returned: no stall\n", n);
-        return 0;
-    }
-    /* The backend emits at 3 s and finishes its destroy after; give it well
-     * past that (this process must not exit under a live interpreter). */
-    usleep(3500000);
+/* A destroy that outlasts the reap bound and emits on its way out, as a
+ * `taco destroy` held up by a network would: tacky_destroy returns at the
+ * bound, and the late emit reaches nothing. */
+static int stall(void) {
+    static struct ctx c;  /* outlives the leaked backend */
+    static const char *const hook[] = {
+        "-test-stop-script", "after 3000; tacky_native_emit {[\"event\",\"test\",\"Late\",{}]}", NULL };
+
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    double took = stop(&c, t);
+    CHECK(took >= 1900 && took <= 2900, "expected the 2 s reap bound, got %.0f ms", took);
+    usleep(3500000);  /* past the late emit, and the backend's own end */
     pthread_mutex_lock(&c.lock);
     int after = c.after, late = c.late;
     pthread_mutex_unlock(&c.lock);
-    if (after || late) {
-        fprintf(stderr, "cycle %d: FAIL %d emit(s) reached the host after destroy\n", n, after);
-        return 0;
-    }
-    printf("cycle %d: ok (no emit after destroy)\n", n);
+    CHECK(!after && !late, "%d emit(s) reached the host after destroy", after);
+    printf("stall: ok (destroy %.0f ms)\n", took);
     return 1;
 }
 
-/* Requests the backend cannot take: bytes that are not JSON (::tacky::wire::dispatch
- * throws, DispatchEventProc hands it to bgerror) and a tokened call of a
- * module that does not exist (answered with an error). Neither may stop the
- * loop: a good request after them is still answered. */
-static int bad_request_cycle(int n) {
+/* The stop script calls tacky_native_emit wrong (the command's own usage
+ * error) and then fails: reported, and `taco destroy` runs regardless. */
+static int failing_stop_script(void) {
     struct ctx c;
-    ctx_init(&c);
-
-    printf("cycle %d: requests that are not JSON or name nothing\n", n);
-    tacky *t = tacky_create(base_args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
-    const char *junk = "this is not json {[";
-    const char *nosuch = "[\"nosuch\",\"method\",{},3]";
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, junk, strlen(junk));
-    tacky_send(t, nosuch, strlen(nosuch));
-    tacky_send(t, req, strlen(req));
-    int got = wait_flag(&c, &c.got, 20000);
-    int err3 = wait_flag(&c, &c.err3, 5000);
-    tacky_destroy(t);
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    pthread_mutex_unlock(&c.lock);
-    if (!err3) {
-        fprintf(stderr, "cycle %d: FAIL no error reply for the unknown module\n", n);
-        return 0;
-    }
-    if (!got) {
-        fprintf(stderr, "cycle %d: FAIL the loop stopped answering after a bad request\n", n);
-        return 0;
-    }
-    printf("cycle %d: ok\n", n);
-    return 1;
-}
-
-/* ["tackyd","shutdown",{}] is the daemon's way out (it exits its process);
- * inside the host's process that would end the host. The embedded backend
- * answers it with an error instead, and the host is still here to ask the
- * next question and to destroy the backend itself. */
-static int shutdown_refused_cycle(int n) {
-    struct ctx c;
-    ctx_init(&c);
-
-    printf("cycle %d: tackyd shutdown is refused, not an exit\n", n);
-    tacky *t = tacky_create(base_args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
-    const char *bye = "[\"tackyd\",\"shutdown\",{},3]";
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, bye, strlen(bye));
-    int err3 = wait_flag(&c, &c.err3, 20000);
-    tacky_send(t, req, strlen(req));
-    int got = wait_flag(&c, &c.got, 20000);
-    tacky_destroy(t);
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    pthread_mutex_unlock(&c.lock);
-    if (!err3) {
-        fprintf(stderr, "cycle %d: FAIL no error reply for tackyd shutdown\n", n);
-        return 0;
-    }
-    if (!got) {
-        fprintf(stderr, "cycle %d: FAIL the backend stopped answering after tackyd shutdown\n", n);
-        return 0;
-    }
-    printf("cycle %d: ok\n", n);
-    return 1;
-}
-
-/* A backend whose script fails at boot: taco's constructor refuses an
- * option, BackendInit fails at tacky_embed_init and the host gets
- * ["event","backend","Dead",{"error":...}] with the message escaped by hand
- * -- the option's name carries a quote, a backslash and a tab so each of the
- * escapes is taken. A request to the dead backend is never answered, and
- * the handle is still destroyed (tacky.h), at once. The backend thread
- * outlives the Dead event until that destroy and drops the request itself:
- * it used to exit at once, leaving the request's event (and the destroy's)
- * queued to a thread id no notifier served any more, or served by another
- * Tcl thread that had been given the same id. */
-static int boot_failure_cycle(int n) {
-    struct ctx c;
-    ctx_init(&c);
-    const char *args[] = {
-        "-no-such\t\"opt\\ion", "1",
-        "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
-        NULL
-    };
-
-    printf("cycle %d: a backend that fails at boot\n", n);
-    tacky *t = tacky_create(args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
-    if (!wait_flag(&c, &c.dead_ev, 20000)) {
-        fprintf(stderr, "cycle %d: FAIL no backend Dead event\n", n);
-        tacky_destroy(t);
-        return 0;
-    }
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, req, strlen(req));
-    int got = wait_flag(&c, &c.got, 500);
-    int dropped = 0;
-    for (int i = 0; i < 100 && !(dropped = tacky_test_dropped(t)); i++) usleep(10000);
-    double t0 = now_ms();
-    tacky_destroy(t);
-    double took = now_ms() - t0;
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    pthread_mutex_unlock(&c.lock);
-
-    printf("  dead: %s\n", c.dead_json);
-    const char *head = "[\"event\",\"backend\",\"Dead\",{\"error\":\"tacky_embed_init failed: ";
-    if (strncmp(c.dead_json, head, strlen(head)) != 0) {
-        fprintf(stderr, "cycle %d: FAIL the Dead event does not name the failed stage\n", n);
-        return 0;
-    }
-    if (!strstr(c.dead_json, "-no-such\\u0009\\\"opt\\\\ion") || strcmp(c.dead_json + strlen(c.dead_json) - 3, "\"}]") != 0) {
-        fprintf(stderr, "cycle %d: FAIL the error is not escaped as JSON\n", n);
-        return 0;
-    }
-    if (got) {
-        fprintf(stderr, "cycle %d: FAIL a dead backend answered\n", n);
-        return 0;
-    }
-    if (dropped != 1) {
-        fprintf(stderr, "cycle %d: FAIL the dead backend's thread did not take the request (%d dropped)\n", n, dropped);
-        return 0;
-    }
-    if (took >= 1900) {
-        fprintf(stderr, "cycle %d: FAIL destroying a dead backend took %.0f ms\n", n, took);
-        return 0;
-    }
-    printf("cycle %d: ok (destroy %.0f ms)\n", n, took);
-    return 1;
-}
-
-/* The stop event's script (TACKY_TEST_HOOKS) calls tacky_native_emit wrong
- * -- its usage error is the command's own -- and then fails: the failure is
- * reported on stderr and `taco destroy` runs regardless, inside the reap's
- * bound. The WrongArgs event is emitted from the stop script, before
- * tacky_destroy returns, so it has to arrive. */
-static int stop_script_cycle(int n) {
-    struct ctx c;
-    ctx_init(&c);
-    const char *args[] = {
+    static const char *const hook[] = {
         "-test-stop-script",
         "if {[catch {tacky_native_emit} m] && [string match {wrong # args*} $m]} {"
         " tacky_native_emit {[\"event\",\"test\",\"WrongArgs\",{}]} }; error {stop script boom}",
-        "-transient", "1", "-media-backend", "remote",
-        "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
-        NULL
-    };
+        NULL };
 
-    printf("cycle %d: a stop script that misuses the emit command and fails\n", n);
-    tacky *t = tacky_create(args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, req, strlen(req));
-    if (!wait_flag(&c, &c.got, 20000)) {
-        fprintf(stderr, "cycle %d: FAIL timed out waiting for the reply\n", n);
-        tacky_destroy(t);
-        return 0;
-    }
-    double t0 = now_ms();
-    tacky_destroy(t);
-    double took = now_ms() - t0;
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    int wrongargs = c.wrongargs;
-    pthread_mutex_unlock(&c.lock);
-    if (!wrongargs) {
-        fprintf(stderr, "cycle %d: FAIL tacky_native_emit with no argument was not an error\n", n);
-        return 0;
-    }
-    if (took >= 1900) {
-        fprintf(stderr, "cycle %d: FAIL a failing stop script held destroy for %.0f ms\n", n, took);
-        return 0;
-    }
-    printf("cycle %d: ok (destroy %.0f ms)\n", n, took);
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    double took = stop(&c, t);
+    CHECK(c.wrongargs, "tacky_native_emit with no argument was not an error");
+    CHECK(took < 1900, "a failing stop script held destroy for %.0f ms", took);
+    printf("failing stop script: ok\n");
     return 1;
 }
 
-/* Whether bytes are well-formed UTF-8 (RFC 3629: no surrogates, no
- * overlongs, nothing past U+10FFFF). */
+/* Whether bytes are well-formed UTF-8 (RFC 3629). */
 static int valid_utf8(const unsigned char *p, size_t n) {
-    size_t i = 0;
-    while (i < n) {
+    for (size_t i = 0; i < n;) {
         unsigned char b = p[i];
         size_t k;
         unsigned cp;
@@ -472,85 +474,63 @@ static int valid_utf8(const unsigned char *p, size_t n) {
     return 1;
 }
 
-/* What the backend emits is UTF-8 whatever its string holds: a frame with
- * a lone surrogate (which Tcl's internal encoding keeps as ED A0 80) used
- * to reach the host in that form, and every host's strict decoder refused
- * the frame. The stop script emits one; the host must get U+FFFD in its
- * place. */
-static int surrogate_cycle(int n) {
+/* An emitted string holding a lone surrogate (Tcl keeps it as ED A0 80)
+ * reaches the host as UTF-8, with U+FFFD in its place. */
+static int surrogate(void) {
     struct ctx c;
-    ctx_init(&c);
-    const char *args[] = {
+    static const char *const hook[] = {
         "-test-stop-script",
-        "tacky_native_emit [format {[\"event\",\"test\",\"Surrogate\",{\"s\":\"a%cb\"}]} 0xD800]",
-        "-transient", "1", "-media-backend", "remote",
-        "-data-dir", g_dir, "-cache-dir", g_dir, "-config-dir", g_dir,
-        NULL
-    };
+        "tacky_native_emit [format {[\"event\",\"test\",\"Surrogate\",{\"s\":\"a%cb\"}]} 0xD800]", NULL };
 
-    printf("cycle %d: an emitted frame holding a lone surrogate\n", n);
-    tacky *t = tacky_create(args, on_emit, &c);
-    if (!t) {
-        fprintf(stderr, "cycle %d: FAIL tacky_create returned NULL\n", n);
-        return 0;
-    }
-    const char *req = "[\"account\",\"list\",{},1]";
-    tacky_send(t, req, strlen(req));
-    if (!wait_flag(&c, &c.got, 20000)) {
-        fprintf(stderr, "cycle %d: FAIL timed out waiting for the reply\n", n);
-        tacky_destroy(t);
-        return 0;
-    }
-    tacky_destroy(t);
-    pthread_mutex_lock(&c.lock);
-    c.dead = 1;
-    pthread_mutex_unlock(&c.lock);
-    if (!c.surrogate) {
-        fprintf(stderr, "cycle %d: FAIL no Surrogate event\n", n);
-        return 0;
-    }
-    if (!valid_utf8((const unsigned char *)c.surrogate_json, c.surrogate_len)) {
-        fprintf(stderr, "cycle %d: FAIL the frame is not UTF-8\n", n);
-        return 0;
-    }
-    int replaced = 0;
-    for (size_t i = 0; i + 5 <= c.surrogate_len && !replaced; i++) {
-        replaced = memcmp(c.surrogate_json + i, "a\xEF\xBF\xBD" "b", 5) == 0;
-    }
-    if (!replaced) {
-        fprintf(stderr, "cycle %d: FAIL the surrogate is not U+FFFD\n", n);
-        return 0;
-    }
-    printf("cycle %d: ok\n", n);
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    stop(&c, t);
+    CHECK(c.surrogate_len, "no Surrogate event");
+    CHECK(valid_utf8((const unsigned char *)c.surrogate, c.surrogate_len), "the frame is not UTF-8");
+    CHECK(memmem(c.surrogate, c.surrogate_len, "a\xEF\xBF\xBD" "b", 5), "the surrogate is not U+FFFD");
+    printf("surrogate: ok\n");
     return 1;
+}
+#endif
+
+/* A backend that calls `exit` would end this process with status 0 from
+ * under the host, which would read as a pass. */
+static int g_finished;
+static void exit_guard(void) {
+    if (!g_finished) {
+        fprintf(stderr, "FAIL: the process exited from under the host (a backend `exit`?)\n");
+        _exit(3);
+    }
 }
 
 int main(void) {
+    char cmd[192];
+    int ok;
+
     snprintf(g_dir, sizeof g_dir, "/tmp/embed_host-%ld", (long)getpid());
-    if (mkdir(g_dir, 0700) != 0) {
+    snprintf(g_dir2, sizeof g_dir2, "%s/second", g_dir);
+    if (mkdir(g_dir, 0700) != 0 || mkdir(g_dir2, 0700) != 0) {
         perror("mkdir");
         return 1;
     }
     atexit(exit_guard);
-    /* A NULL handle is a no-op for both calls (tacky_create's NULL). */
+    Tcl_FindExecutable(NULL);
+
+    /* A NULL handle is a no-op for both. */
     tacky_send(NULL, "[]", 2);
     tacky_destroy(NULL);
-    int ok = 1;
-    for (int i = 1; i <= 3 && ok; i++) ok = one_cycle(i);
-    if (ok) ok = churn_cycle(4);
-    if (ok) ok = stall_cycle(5);
-    if (ok) ok = bad_request_cycle(6);
-    if (ok) ok = shutdown_refused_cycle(9);
-    if (ok) ok = boot_failure_cycle(7);
-    if (ok) ok = stop_script_cycle(8);
-    if (ok) ok = surrogate_cycle(10);
-    {
-        char cmd[192];
-        snprintf(cmd, sizeof cmd, "rm -rf %s", g_dir);
-        if (system(cmd) != 0) fprintf(stderr, "  (could not remove %s)\n", g_dir);
-    }
+
+    ok = init_failures() && cycles() && two_handles() && fifo() && churn() && bad_requests();
+#ifdef TACKY_TEST_HOOKS
+    ok = ok && stall() && failing_stop_script() && surrogate();
+#endif
+    snprintf(cmd, sizeof cmd, "rm -rf %s", g_dir);
+    if (system(cmd) != 0) fprintf(stderr, "  (could not remove %s)\n", g_dir);
     g_finished = 1;
     if (!ok) return 1;
-    printf("PASS: all cycles ok\n");
+    printf("PASS: all cases ok\n");
     return 0;
 }

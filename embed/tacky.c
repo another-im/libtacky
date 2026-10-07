@@ -1,161 +1,81 @@
 /*
- * tacky.c - libtacky shim: runs the tacky/taco Tcl backend on a private thread
- * and exposes the JSON contract over a small C ABI (see tacky.h).
+ * tacky.c - libtacky's C ABI (tacky.h): the backend's Tcl interpreter on a
+ * thread of its own, fed JSON requests and emitting JSON back.
  *
- * Layout of the two threads:
- *   - caller thread: tacky_create / tacky_send / tacky_destroy
- *   - backend thread: owns the Tcl_Interp, runs the event loop, and is the only
- *     thread that ever touches the interpreter. Requests cross over as queued
- *     Tcl_Events (Tcl_ThreadQueueEvent); replies/events cross back out through
- *     the emit callback, which therefore fires on THIS backend thread.
- *
- * The Tcl side is the same tackywire JSON contract the tackyd-json daemon
- * speaks; embed/tacky-embed.tcl just swaps the transport ends: it calls the C
- * command `tacky_native_emit {json}` to emit, and is fed requests by our
- * calling `::tacky::wire::dispatch {json}`.
+ * The backend thread owns the interpreter and is the only thread that
+ * touches it. tacky_send and tacky_destroy reach it as Tcl events queued to
+ * that thread (Tcl_ThreadQueueEvent); the Tcl side emits through the command
+ * tacky_native_emit, which calls the host's callback on the backend thread.
+ * Requests go to ::tacky::wire::dispatch and the backend comes up through
+ * ::tacky::wire::boot: the JSON contract is lib/tackywire's, this file only
+ * carries it across the thread boundary.
  */
 #include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <tcl.h>
 
 #include "tacky.h"
-#include "static_pkgs.h"
+#include "extensions.h"
 
-/* Our own extensions, merged into libtacky.a beside the interpreter's (ROBOTS.md §7.5).
- * Registered the same lazy, process-global way; lib/<pkg>/pkgIndex.tcl in the
- * bundled tree resolves `package require` through `load {} <Name>`. */
-extern int Sqlite3_Init(Tcl_Interp *);
-extern int Tackykeyring_Init(Tcl_Interp *);
-extern int Tackycore_Init(Tcl_Interp *);
-extern int Tackyomemo_Init(Tcl_Interp *);
-extern int Tclcrypto_Init(Tcl_Interp *);
-/* The native media binding (ext/tackymedia), static: in the desktop archive
- * of a webrtc build, with no implementation linked in (it opens
- * libtackymedia_webrtc by path). Every other archive defines
- * TACKY_WITHOUT_AV (the Makefile says why): `package require tackymedia::rtc`
- * then finds the shared extension when the host puts it on auto_path, or
- * nothing, and the backend says it is not in the build. */
-#ifndef TACKY_WITHOUT_AV
-extern int Tackymedia_Init(Tcl_Interp *);
-#endif
+#define DECLARE_INIT(name) extern int name##_Init(Tcl_Interp *);
+TACKY_EXTENSIONS(DECLARE_INIT)
 
-/* The bundled script tree, parked in .rodata by the `lib` build target
- * (ld -r -b binary scripts.zip + objcopy). Mounted read-only, no copy. */
+/* The script tree as a zip, parked in .rodata by tcl.mk (ld -b binary)
+ * and mounted from there without a copy. */
 extern const unsigned char _binary_scripts_zip_start[];
 extern const unsigned char _binary_scripts_zip_end[];
 
-/* How long tacky_destroy waits for the backend to finish `taco destroy` and
- * report done before it gives up, leaks *c and returns with the emit callback
- * disarmed (reap). A host may set its own at compile time. */
+/* How long tacky_destroy waits for the backend to finish `taco destroy`
+ * before it returns without it (reap). */
 #ifndef TACKY_REAP_MS
 #define TACKY_REAP_MS 2000
 #endif
 
 struct tacky {
-    Tcl_ThreadId  tid;      /* backend thread */
-    Tcl_Interp   *interp;   /* backend-thread-owned */
-    /* The emit callback and its user data, read and called under `lock`
-     * (EmitCmd, emit_dead) and cleared under it by reap when the wait gives
-     * up: after tacky_destroy returns the host has freed `ud`, and a backend
-     * still winding down must find nothing to call (review 2026-09-28 M3). */
-    tacky_emit_fn emit;
-    void         *ud;
-    char        **args;     /* NULL-terminated copy of backend_args */
-    char         *err;      /* init failure message for the <Dead> event */
-    Tcl_Encoding  utf8;     /* backend-thread-owned: what EmitCmd converts to */
+    Tcl_ThreadId  tid;
+    Tcl_DString   boot;       /* ::tacky::wire::boot tacky_native_emit {*}backend_args */
 #ifdef TACKY_TEST_HOOKS
-    char         *test_stop;  /* Tcl run by the stop event before `taco destroy` */
-    int           dropped;    /* requests a dead backend dropped (under lock) */
+    Tcl_DString   testStop;   /* Tcl the stop event runs before `taco destroy` */
 #endif
 
-    /* create()/teardown handshake (lock+cond guard ready, then done), and
-     * the guard of every emit: the callback runs with it held, so no emit is
-     * in flight when reap disarms. The callback may not re-enter tacky
-     * (tacky.h), so holding it through the call cannot deadlock. */
+    /* Backend thread only. */
+    Tcl_Interp   *interp;     /* NULL once the backend is dead */
+    Tcl_Encoding  utf8;
+    int           stop;       /* the stop event ran: leave the loop */
+
+    /* Guarded by lock. Every emit runs with it held, so once reap has
+     * cleared emit no call into the host is in flight or still to come; the
+     * callback may not re-enter tacky (tacky.h), so holding it through the
+     * call cannot deadlock. */
     Tcl_Mutex     lock;
     Tcl_Condition cond;
-    int           ready;    /* backend thread registered its notifier */
-
-    int           stop;     /* backend-only: set by the stop event */
-    int           done;     /* backend loop exited + interp deleted; safe to free */
+    tacky_emit_fn emit;
+    void         *ud;
+    int           ready;      /* the backend thread can take events */
+    int           done;       /* the backend thread is finished with *t */
 };
 
-/* ---- events crossing into the backend thread ---- */
+/* ---- emitting, on the backend thread ---- */
 
-typedef struct {
-    Tcl_Event     header;
-    tacky *t;
-    size_t        len;
-    char          json[1];  /* flexible; allocated with len+1 trailing bytes */
-} DispatchEvent;
+/* Tcl's internal string form is not UTF-8 (a lone surrogate is ED A0 80
+ * there, which no host's decoder takes); converted with the replace profile
+ * it reaches the host as U+FFFD. */
+static void Emit(tacky *t, const char *s, Tcl_Size len) {
+    Tcl_DString ds;
 
-typedef struct {
-    Tcl_Event     header;
-    tacky *t;
-} StopEvent;
-
-static int DispatchEventProc(Tcl_Event *evPtr, int flags) {
-    (void)flags;
-    DispatchEvent *ev = (DispatchEvent *)evPtr;
-    Tcl_Interp *interp = ev->t->interp;
-    Tcl_Obj *objv[2];
-
-    if (!interp) {
-        /* A dead backend (init failed, <Dead> sent): never answered. */
-#ifdef TACKY_TEST_HOOKS
-        Tcl_MutexLock(&ev->t->lock);
-        ev->t->dropped++;
-        Tcl_MutexUnlock(&ev->t->lock);
-#endif
-        return 1;
+    Tcl_UtfToExternalDStringEx(NULL, t->utf8, s, len, TCL_ENCODING_PROFILE_REPLACE, &ds, NULL);
+    Tcl_MutexLock(&t->lock);
+    if (t->emit) {
+        t->emit(t->ud, Tcl_DStringValue(&ds), (size_t)Tcl_DStringLength(&ds));
     }
-
-    objv[0] = Tcl_NewStringObj("::tacky::wire::dispatch", -1);
-    objv[1] = Tcl_NewStringObj(ev->json, (Tcl_Size)ev->len);
-    Tcl_IncrRefCount(objv[0]);
-    Tcl_IncrRefCount(objv[1]);
-    if (Tcl_EvalObjv(interp, 2, objv, TCL_EVAL_GLOBAL) != TCL_OK) {
-        /* A malformed request must not kill the loop - route to bgerror. */
-        Tcl_BackgroundException(interp, TCL_ERROR);
-    }
-    Tcl_DecrRefCount(objv[0]);
-    Tcl_DecrRefCount(objv[1]);
-    return 1;  /* handled; the notifier frees evPtr */
+    Tcl_MutexUnlock(&t->lock);
+    Tcl_DStringFree(&ds);
 }
 
-static int StopEventProc(Tcl_Event *evPtr, int flags) {
-    (void)flags;
-    StopEvent *ev = (StopEvent *)evPtr;
-    if (!ev->t->interp) {
-        /* Dead: nothing to destroy, only the loop to end. */
-        ev->t->stop = 1;
-        return 1;
-    }
-#ifdef TACKY_TEST_HOOKS
-    /* The embed host test's stand-in for a destroy that takes longer than reap waits
-     * and emits on the way (a client destructor's presence clear, a
-     * background error): tests/embed_host.c hands a script that sleeps past
-     * TACKY_REAP_MS and then emits. Compiled into tests/embed_host.c's own
-     * copy of this file only; the archive's shim has no such path. */
-    if (ev->t->test_stop) {
-        if (Tcl_Eval(ev->t->interp, ev->t->test_stop) != TCL_OK) {
-            fprintf(stderr, "tacky: test stop script failed: %s\n",
-                    Tcl_GetStringResult(ev->t->interp));
-        }
-    }
-#endif
-    Tcl_Eval(ev->t->interp, "catch {taco destroy}");
-    ev->t->stop = 1;
-    return 1;
-}
-
-/* ---- the C command the Tcl side calls to emit a message out ---- */
-
+/* tacky_native_emit json: what lib/tackywire's sink calls with one message. */
 static int EmitCmd(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]) {
-    tacky *c = (tacky *)cd;
     Tcl_Size len;
     const char *s;
 
@@ -164,366 +84,290 @@ static int EmitCmd(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const objv[]
         return TCL_ERROR;
     }
     s = Tcl_GetStringFromObj(objv[1], &len);
-    /* That is Tcl's internal encoding, not UTF-8: a lone UTF-16 surrogate
-     * (a \ud800 escape that reached a string) is ED A0 80 there, which no
-     * host's UTF-8 decoder takes -- Rust's from_utf8 in the Tauri shell,
-     * QString::fromUtf8, Swift's String(validating:). Converted to real
-     * UTF-8 with the replace profile, it arrives as U+FFFD. */
-    Tcl_DString ds;
-    Tcl_DStringInit(&ds);
-    if (c->utf8 && Tcl_UtfToExternalDStringEx(NULL, c->utf8, s, len, TCL_ENCODING_PROFILE_REPLACE,
-                                              &ds, NULL) == TCL_OK) {
-        s = Tcl_DStringValue(&ds);
-        len = Tcl_DStringLength(&ds);
-    }
-    /* Under the lock through the call: reap disarms under the same lock, so
-     * an emit either completes before tacky_destroy returns or finds nothing
-     * to call (never the host's freed `ud`). */
-    Tcl_MutexLock(&c->lock);
-    if (c->emit) {
-        c->emit(c->ud, s, (size_t)len);
-    }
-    Tcl_MutexUnlock(&c->lock);
-    Tcl_DStringFree(&ds);
+    Emit((tacky *)cd, s, len);
     return TCL_OK;
 }
 
-/* ---- backend thread ---- */
+/* ["event","backend","Dead",{"error":"<stage> failed: <why>"}], escaped by
+ * hand: the interpreter that failed is not trusted to build it. */
+static void EmitDead(tacky *t, const char *stage) {
+    const char *why = Tcl_GetStringResult(t->interp);
+    Tcl_DString msg, json;
+    const char *p;
+    char esc[8];
 
-static int fail(tacky *c, const char *stage) {
-    const char *msg = Tcl_GetStringResult(c->interp);
-    size_t n = strlen(stage) + strlen(msg) + 16;
-
-    fprintf(stderr, "tacky: %s failed: %s\n", stage, msg);
-    free(c->err);
-    c->err = (char *)malloc(n);
-    if (c->err) {
-        snprintf(c->err, n, "%s failed: %s", stage, msg);
-    }
-    return TCL_ERROR;
-}
-
-/* Emit ["event","backend","Dead",{"error":"..."}] when init failed. The
- * message is JSON-escaped by hand; the interp may already be unusable. */
-static void emit_dead(tacky *c) {
-    const char *msg = c->err ? c->err : "backend init failed";
-    size_t n = strlen(msg), w, i;
-    char *buf;
-
-    buf = (char *)malloc(n * 6 + 64);
-    if (!buf) return;
-    w = (size_t)sprintf(buf, "[\"event\",\"backend\",\"Dead\",{\"error\":\"");
-    for (i = 0; i < n; i++) {
-        unsigned char ch = (unsigned char)msg[i];
-        if (ch == '"' || ch == '\\') {
-            buf[w++] = '\\';
-            buf[w++] = (char)ch;
-        } else if (ch < 0x20) {
-            w += (size_t)sprintf(buf + w, "\\u%04x", ch);
+    fprintf(stderr, "tacky: %s failed: %s\n", stage, why);
+    Tcl_DStringInit(&msg);
+    Tcl_DStringAppend(&msg, stage, -1);
+    Tcl_DStringAppend(&msg, " failed: ", -1);
+    Tcl_DStringAppend(&msg, why, -1);
+    Tcl_DStringInit(&json);
+    Tcl_DStringAppend(&json, "[\"event\",\"backend\",\"Dead\",{\"error\":\"", -1);
+    for (p = Tcl_DStringValue(&msg); *p; p++) {
+        if (*p == '"' || *p == '\\') Tcl_DStringAppend(&json, "\\", 1);
+        if ((unsigned char)*p < 0x20) {
+            snprintf(esc, sizeof esc, "\\u%04x", (unsigned char)*p);
+            Tcl_DStringAppend(&json, esc, 6);
         } else {
-            buf[w++] = (char)ch;
+            Tcl_DStringAppend(&json, p, 1);
         }
     }
-    w += (size_t)sprintf(buf + w, "\"}]");
-    /* As EmitCmd: a tacky_destroy that gave up waiting on a slow, failing
-     * BackendInit has disarmed this by the time it fires. */
-    Tcl_MutexLock(&c->lock);
-    if (c->emit) {
-        c->emit(c->ud, buf, w);
-    }
-    Tcl_MutexUnlock(&c->lock);
-    free(buf);
+    Tcl_DStringAppend(&json, "\"}]", 3);
+    Emit(t, Tcl_DStringValue(&json), Tcl_DStringLength(&json));
+    Tcl_DStringFree(&json);
+    Tcl_DStringFree(&msg);
 }
 
-/* Process-global guard for the shared //zipfs:/app mount (see BackendInit).
- * A static Tcl_Mutex is self-initialising on first Tcl_MutexLock. */
-static Tcl_Mutex g_mount_lock;
-static int       g_mounted = 0;
+/* ---- events queued to the backend thread ---- */
 
-/* Bring up the interpreter and construct taco. Returns TCL_OK on success. */
-static int BackendInit(tacky *c) {
-    Tcl_Interp *interp = Tcl_CreateInterp();
-    size_t ziplen = (size_t)(_binary_scripts_zip_end - _binary_scripts_zip_start);
-    Tcl_Obj **objv;
-    Tcl_Size n, i, rc;
+typedef struct {
+    Tcl_Event header;
+    tacky    *t;
+    size_t    len;
+    char      json[];  /* len bytes, not terminated */
+} DispatchEvent;
 
-    c->interp = interp;
-    /* NULL, not `interp`: a non-NULL interp makes Tcl_StaticLibrary run every
-     * init proc immediately (before Tcl_Init/mount). NULL registers them
-     * process-globally and lazily, so `load {} <Name>` resolves on demand -
-     * matching how the launcher (embed/launcher.c) registers them. */
-    Tacky_RegisterBundledPackages(NULL);
-    /* The sqlite3 package (SQLCipher over tacky-crypto, ext/sqlite3) and the
-     * keyring binding: the store is Tcl's since 2026-09-29 (LOCALSTORE.md). */
-    Tcl_StaticLibrary(NULL, "Sqlite3",   Sqlite3_Init,   NULL);
-    Tcl_StaticLibrary(NULL, "Tackykeyring", Tackykeyring_Init, NULL);
-    /* The binding of tacky-core: `tackycore`, `tackyxml` and `tackytls`
-     * (TLS as a stacked channel, what lib/tackyhttp loads at its first
-     * https request) from one Init. */
-    Tcl_StaticLibrary(NULL, "Tackycore", Tackycore_Init, NULL);
-    Tcl_StaticLibrary(NULL, "Tackyomemo",   Tackyomemo_Init,   NULL);
-    /* tclcrypto, ext/tackycrypto over tacky-crypto. */
-    Tcl_StaticLibrary(NULL, "Tclcrypto", Tclcrypto_Init, NULL);
-#ifndef TACKY_WITHOUT_AV
-    /* The media binding, from the same source the shared _build/ext/ build
-     * uses (see the extern above). */
-    Tcl_StaticLibrary(NULL, "Tackymedia", Tackymedia_Init, NULL);
+typedef struct {
+    Tcl_Event header;
+    tacky    *t;
+} StopEvent;
+
+static int DispatchEventProc(Tcl_Event *evPtr, int flags) {
+    DispatchEvent *ev = (DispatchEvent *)evPtr;
+    tacky *t = ev->t;
+    Tcl_DString ds;
+    Tcl_Obj *cmd[2];
+
+    (void)flags;
+    if (!t->interp) {
+        return 1;  /* dead: no request is answered (tacky.h) */
+    }
+    /* The host's bytes are UTF-8; invalid sequences become U+FFFD. */
+    Tcl_ExternalToUtfDStringEx(NULL, t->utf8, ev->json, (Tcl_Size)ev->len,
+                               TCL_ENCODING_PROFILE_REPLACE, &ds, NULL);
+    cmd[0] = Tcl_NewStringObj("::tacky::wire::dispatch", -1);
+    cmd[1] = Tcl_NewStringObj(Tcl_DStringValue(&ds), Tcl_DStringLength(&ds));
+    Tcl_DStringFree(&ds);
+    Tcl_IncrRefCount(cmd[0]);
+    Tcl_IncrRefCount(cmd[1]);
+    /* A request it cannot take (not JSON, say) goes to bgerror, and so to
+     * the log; the loop keeps serving the next one. */
+    if (Tcl_EvalObjv(t->interp, 2, cmd, TCL_EVAL_GLOBAL) != TCL_OK) {
+        Tcl_BackgroundException(t->interp, TCL_ERROR);
+    }
+    Tcl_DecrRefCount(cmd[0]);
+    Tcl_DecrRefCount(cmd[1]);
+    return 1;
+}
+
+static int StopEventProc(Tcl_Event *evPtr, int flags) {
+    tacky *t = ((StopEvent *)evPtr)->t;
+
+    (void)flags;
+    if (t->interp) {
+#ifdef TACKY_TEST_HOOKS
+        /* tests/embed_host.c: a destroy that outlasts the reap bound and
+         * emits on its way out, or misuses the emit command. */
+        if (Tcl_EvalEx(t->interp, Tcl_DStringValue(&t->testStop), -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+            fprintf(stderr, "tacky: test stop script failed: %s\n", Tcl_GetStringResult(t->interp));
+        }
 #endif
-
-    /* Mount the script tree before Tcl_Init so init.tcl loads from the zip.
-     * The zipfs mount is process-global (shared across interps), not per-interp,
-     * so mount exactly once: a second tacky_create in the same process (restart,
-     * or more than one instance) would otherwise fail with "already mounted". The
-     * guard is under a global mutex; the mount outlives any single interp. */
-    Tcl_MutexLock(&g_mount_lock);
-    if (!g_mounted) {
-        if (TclZipfs_MountBuffer(interp, _binary_scripts_zip_start, ziplen,
-                                 "//zipfs:/app", 0) != TCL_OK) {
-            Tcl_MutexUnlock(&g_mount_lock);
-            return fail(c, "TclZipfs_MountBuffer");
-        }
-        g_mounted = 1;
+        Tcl_EvalEx(t->interp, "catch {taco destroy}", -1, TCL_EVAL_GLOBAL);
     }
-    Tcl_MutexUnlock(&g_mount_lock);
-    Tcl_SetVar2Ex(interp, "tcl_library", NULL,
-                  Tcl_NewStringObj("//zipfs:/app/tcl_library", -1), TCL_GLOBAL_ONLY);
-    if (Tcl_Init(interp) != TCL_OK) {
-        return fail(c, "Tcl_Init");
-    }
-
-    /* Must exist before taco is constructed: the constructor may emit for
-     * already-known accounts, and `tacky emit` funnels through this command. */
-    c->utf8 = Tcl_GetEncoding(NULL, "utf-8");
-    Tcl_CreateObjCommand(interp, "tacky_native_emit", EmitCmd, c, NULL);
-
-    if (Tcl_EvalFile(interp, "//zipfs:/app/embed/tacky-embed.tcl") != TCL_OK) {
-        return fail(c, "source tacky-embed.tcl");
-    }
-
-    /* tacky_embed_init {*}$args  -> taco_type create taco {*}$args */
-    for (n = 0; c->args && c->args[n]; n++) { /* count */ }
-    objv = (Tcl_Obj **)Tcl_Alloc(sizeof(Tcl_Obj *) * (size_t)(n + 1));
-    objv[0] = Tcl_NewStringObj("tacky_embed_init", -1);
-    for (i = 0; i < n; i++) {
-        objv[i + 1] = Tcl_NewStringObj(c->args[i], -1);
-    }
-    for (i = 0; i <= n; i++) { Tcl_IncrRefCount(objv[i]); }
-    rc = Tcl_EvalObjv(interp, n + 1, objv, TCL_EVAL_GLOBAL);
-    for (i = 0; i <= n; i++) { Tcl_DecrRefCount(objv[i]); }
-    Tcl_Free((char *)objv);
-
-    return (rc == TCL_OK) ? TCL_OK : fail(c, "tacky_embed_init");
+    t->stop = 1;
+    return 1;
 }
 
-static Tcl_ThreadCreateType BackendThreadProc(void *cd) {
-    tacky *c = (tacky *)cd;
-    int rc;
+/* ---- the backend thread ---- */
 
-    /* Register this thread's notifier before signalling ready: until it is
-     * registered, Tcl_ThreadQueueEvent to this thread silently drops the
-     * event. Idempotent - Tcl_CreateInterp would do the same later. */
+/* zipfs mounts are process-wide: the first backend mounts the image, and
+ * every later one, alongside it or after a destroy, finds it there. A
+ * failed mount is tried again by the next backend. */
+static Tcl_Mutex mountLock;
+static int mounted;
+
+static int MountImage(Tcl_Interp *interp) {
+    int rc = TCL_OK;
+
+    Tcl_MutexLock(&mountLock);
+    if (!mounted) {
+        rc = TclZipfs_MountBuffer(interp, _binary_scripts_zip_start,
+                                  (size_t)(_binary_scripts_zip_end - _binary_scripts_zip_start),
+                                  "//zipfs:/app", 0);
+        mounted = (rc == TCL_OK);
+    }
+    Tcl_MutexUnlock(&mountLock);
+    return rc;
+}
+
+/* Bring the backend up. Returns NULL, or the stage that failed with the
+ * reason in the interpreter's result. */
+static const char *BackendInit(tacky *t) {
+    Tcl_Interp *interp = t->interp = Tcl_CreateInterp();
+
+    if (MountImage(interp) != TCL_OK) return "TclZipfs_MountBuffer";
+    Tcl_SetVar2(interp, "tcl_library", NULL, "//zipfs:/app/tcl_library", TCL_GLOBAL_ONLY);
+    if (Tcl_Init(interp) != TCL_OK) return "Tcl_Init";
+    /* Each provides its package, so the image needs no index for them. */
+#define INIT(name) if (name##_Init(interp) != TCL_OK) return #name "_Init";
+    TACKY_EXTENSIONS(INIT)
+#undef INIT
+    /* Before the boot: taco's constructor emits for the accounts it knows. */
+    Tcl_CreateObjCommand(interp, "tacky_native_emit", EmitCmd, t, NULL);
+    if (Tcl_EvalEx(interp, "package require tackywire", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        return "package require tackywire";
+    }
+    /* A list, so each argument is one word whatever it holds. */
+    if (Tcl_EvalEx(interp, Tcl_DStringValue(&t->boot), -1, TCL_EVAL_GLOBAL) != TCL_OK) {
+        return "::tacky::wire::boot";
+    }
+    return NULL;
+}
+
+static Tcl_ThreadCreateType BackendThread(void *cd) {
+    tacky *t = (tacky *)cd;
+    const char *failed;
+
+    /* This thread's notifier, before ready: an event queued to a thread
+     * that has none is dropped. */
     Tcl_InitSubsystems();
+    t->utf8 = Tcl_GetEncoding(NULL, "utf-8");
+    Tcl_MutexLock(&t->lock);
+    t->ready = 1;
+    Tcl_ConditionNotify(&t->cond);
+    Tcl_MutexUnlock(&t->lock);
 
-    Tcl_MutexLock(&c->lock);
-    c->ready = 1;
-    Tcl_ConditionNotify(&c->cond);
-    Tcl_MutexUnlock(&c->lock);
-
-    /* tacky_create has returned; requests queue on this thread's event queue
-     * during init and drain in order once the loop starts. */
-    rc = BackendInit(c);
-    if (rc == TCL_OK) {
-        while (!c->stop) {
-            Tcl_DoOneEvent(TCL_ALL_EVENTS);
-        }
-    } else {
-        emit_dead(c);
-        /* Dead, but the thread lives until tacky_destroy's stop event: the
-         * host may still tacky_send, and must tacky_destroy (tacky.h), and
-         * both queue events to this thread's id. Exiting here left them to
-         * a thread id that no longer had a notifier -- or, once the id was
-         * reused, to another Tcl thread of the process, which then ran our
-         * event procs against a deleted interp or a reaped *c. The events
-         * run here instead and find no interp (DispatchEventProc drops the
-         * request, StopEventProc ends the loop). */
-        if (c->interp) {
-            Tcl_DeleteInterp(c->interp);
-            c->interp = NULL;
-        }
-        while (!c->stop) {
-            Tcl_DoOneEvent(TCL_ALL_EVENTS);
-        }
+    /* Requests queued meanwhile wait in this thread's queue and run in
+     * order once the loop starts. */
+    failed = BackendInit(t);
+    if (failed) {
+        EmitDead(t, failed);
+        Tcl_DeleteInterp(t->interp);
+        t->interp = NULL;
     }
-    if (c->interp) {
-        Tcl_DeleteInterp(c->interp);
-        c->interp = NULL;
+    /* Dead or alive, the thread serves its queue until the stop event: the
+     * host may still send and must still destroy, and an event queued to a
+     * thread that has exited would be run by whichever Tcl thread is given
+     * its id next, against a handle that is gone. */
+    while (!t->stop) {
+        Tcl_DoOneEvent(TCL_ALL_EVENTS);
     }
-    if (c->utf8) {
-        Tcl_FreeEncoding(c->utf8);
-        c->utf8 = NULL;
+    if (t->interp) {
+        Tcl_DeleteInterp(t->interp);
     }
+    Tcl_FreeEncoding(t->utf8);
 
-    /* Final act: report completion so the reaper (tacky_destroy / a failed
-     * tacky_create) can release *c. Raised under the lock, like ready, so once
-     * the reaper observes done and re-acquires the lock it knows this thread has
-     * stopped touching *c and the lock/cond - the detached-thread stand-in for a
-     * join. After the unlock below nothing here dereferences *c again. */
-    Tcl_MutexLock(&c->lock);
-    c->done = 1;
-    Tcl_ConditionNotify(&c->cond);
-    Tcl_MutexUnlock(&c->lock);
+    /* The thread is detached; done, raised under the lock, is the join:
+     * after this unlock nothing here touches *t, which reap may free. */
+    Tcl_MutexLock(&t->lock);
+    t->done = 1;
+    Tcl_ConditionNotify(&t->cond);
+    Tcl_MutexUnlock(&t->lock);
 
-    /* Release this thread's Tcl thread-specific data (notifier registration,
-     * encodings, ...) before it exits. Without this, each create/destroy cycle
-     * leaks per-thread notifier state and, after a few cycles, a fresh backend
-     * thread's Tcl_DoOneEvent stops servicing queued events (replies never fire).
-     * Must be the last Tcl call on this thread; it touches only this thread's
-     * data, not *c, so it is safe even if reap() has already freed the handle. */
+    /* Release this thread's Tcl data (its notifier, encodings): without it
+     * every create/destroy leaks a notifier, and after a few a new backend's
+     * loop stops being woken by queued events. */
     Tcl_FinalizeThread();
     TCL_THREAD_CREATE_RETURN;
 }
 
+/* ---- the ABI ---- */
+
+static void FreeHandle(tacky *t) {
+    Tcl_DStringFree(&t->boot);
 #ifdef TACKY_TEST_HOOKS
-/* tests/embed_host.c: how many requests a dead backend has dropped. */
-int tacky_test_dropped(tacky *c) {
-    int n;
-    Tcl_MutexLock(&c->lock);
-    n = c->dropped;
-    Tcl_MutexUnlock(&c->lock);
-    return n;
-}
+    Tcl_DStringFree(&t->testStop);
 #endif
-
-/* ---- public ABI ---- */
-
-static void free_args(char **args) {
-    if (!args) return;
-    for (size_t i = 0; args[i]; i++) free(args[i]);
-    free(args);
+    Tcl_Free(t);
 }
 
-/* Reclaim *c once the backend thread is finished with it - the replacement for
- * Tcl_JoinThread (whose thread-handle wait wedged under wine). The backend
- * raises c->done under c->lock as its last act; observing it under the lock
- * guarantees the thread has stopped touching *c and the lock/cond, so we can
- * finalize and free them. The thread is detached, so there is no handle to
- * join - the OS reaps it on return. Bounded wait: if the backend has not
- * reported done after TACKY_REAP_MS (a destroy waiting on a network, a
- * wedged interp), leak *c rather than free it under a live thread -- and
- * disarm the emit callback first, under the lock, so that whatever the
- * backend still emits on its way out (a destructor's presence clear, a
- * background error, Dead after a slow failing init) finds no callback and
- * no `ud`: the host frees both the moment tacky_destroy returns. The lock
- * is held through every emit, so none is in flight when this returns. */
-static void reap(tacky *c) {
-    int done, waited_ms = 0;
+/* Wait for the backend to report done and free the handle; or, after
+ * TACKY_REAP_MS (a destroy held up by a network, a wedged interpreter),
+ * disarm the callback and leak the handle rather than free it under a
+ * thread that still runs. Whatever that thread emits later finds no
+ * callback: the host frees `ud` as soon as tacky_destroy returns. */
+static void Reap(tacky *t) {
+    int done, waited = 0;
 
-    Tcl_MutexLock(&c->lock);
-    while (!c->done && waited_ms < TACKY_REAP_MS) {
-        Tcl_Time t = { 0, 100000 };   /* wait in 100 ms slices */
-        Tcl_ConditionWait(&c->cond, &c->lock, &t);
-        waited_ms += 100;
+    Tcl_MutexLock(&t->lock);
+    while (!t->done && waited < TACKY_REAP_MS) {
+        Tcl_Time slice = { 0, 100000 };
+        Tcl_ConditionWait(&t->cond, &t->lock, &slice);
+        waited += 100;
     }
-    done = c->done;
+    done = t->done;
     if (!done) {
-        c->emit = NULL;
-        c->ud = NULL;
+        t->emit = NULL;
+        t->ud = NULL;
     }
-    Tcl_MutexUnlock(&c->lock);
-
-    if (!done) return;   /* backend still running; leaking beats a use-after-free */
-
-    Tcl_MutexFinalize(&c->lock);
-    Tcl_ConditionFinalize(&c->cond);
-    free_args(c->args);
-    free(c->err);
-#ifdef TACKY_TEST_HOOKS
-    free(c->test_stop);
-#endif
-    free(c);
+    Tcl_MutexUnlock(&t->lock);
+    if (done) {
+        Tcl_MutexFinalize(&t->lock);
+        Tcl_ConditionFinalize(&t->cond);
+        FreeHandle(t);
+    }
 }
 
-tacky *tacky_create(const char *const *backend_args,
-                           tacky_emit_fn emit, void *ud) {
-    tacky *c;
-    size_t n = 0, i;
+tacky *tacky_create(const char *const *backend_args, tacky_emit_fn emit, void *ud) {
+    tacky *t;
 
-    /* Initialise the Tcl library (notifier, threads, encodings) before the
-     * first Tcl_CreateThread / mutex call. Idempotent; safe to repeat. */
+    /* Tcl's process-wide setup (notifier, threads, encodings) before its
+     * first allocation, thread or mutex. Idempotent. Tcl_Alloc panics
+     * rather than return NULL, as every allocation of the backend's does. */
     Tcl_FindExecutable(NULL);
 
-    c = (tacky *)calloc(1, sizeof *c);
-    if (!c) return NULL;
-    c->emit = emit;
-    c->ud = ud;
-
-    if (backend_args) { while (backend_args[n]) n++; }
-    c->args = (char **)calloc(n + 1, sizeof(char *));
-    if (!c->args) { free(c); return NULL; }
-    {
-        size_t k = 0;
-        for (i = 0; i < n; i++) {
+    t = (tacky *)Tcl_Alloc(sizeof *t);
+    memset(t, 0, sizeof *t);
+    t->emit = emit;
+    t->ud = ud;
+    Tcl_DStringInit(&t->boot);
+    Tcl_DStringAppendElement(&t->boot, "::tacky::wire::boot");
+    Tcl_DStringAppendElement(&t->boot, "tacky_native_emit");
 #ifdef TACKY_TEST_HOOKS
-            /* `-test-stop-script <tcl>`: taken out of the backend's args and
-             * run by the stop event (StopEventProc). */
-            if (strcmp(backend_args[i], "-test-stop-script") == 0 && i + 1 < n) {
-                free(c->test_stop);
-                c->test_stop = strdup(backend_args[i + 1]);
-                i++;
-                continue;
-            }
+    Tcl_DStringInit(&t->testStop);
 #endif
-            c->args[k] = strdup(backend_args[i]);
-            if (!c->args[k]) { free_args(c->args); free(c); return NULL; }
-            k++;
+    for (size_t i = 0; backend_args && backend_args[i]; i++) {
+#ifdef TACKY_TEST_HOOKS
+        if (strcmp(backend_args[i], "-test-stop-script") == 0 && backend_args[i + 1]) {
+            Tcl_DStringAppend(&t->testStop, backend_args[++i], -1);
+            continue;
         }
+#endif
+        Tcl_DStringAppendElement(&t->boot, backend_args[i]);
     }
 
-    /* Detached (NOFLAGS), not joinable: teardown synchronises on c->done via
-     * reap() instead of Tcl_JoinThread, so nothing waits on the thread handle. */
-    if (Tcl_CreateThread(&c->tid, BackendThreadProc, c,
-                         TCL_THREAD_STACK_DEFAULT, TCL_THREAD_NOFLAGS) != TCL_OK) {
-        free_args(c->args); free(c);
+    /* Detached: Reap synchronises on done instead of joining. */
+    if (Tcl_CreateThread(&t->tid, BackendThread, t, TCL_THREAD_STACK_DEFAULT, TCL_THREAD_NOFLAGS) != TCL_OK) {
+        FreeHandle(t);
         return NULL;
     }
-
-    /* Near-instant: only until the backend thread can queue requests. Init
-     * itself runs on after this returns; failure arrives as backend <Dead>. */
-    Tcl_MutexLock(&c->lock);
-    while (!c->ready) { Tcl_ConditionWait(&c->cond, &c->lock, NULL); }
-    Tcl_MutexUnlock(&c->lock);
-
-    return c;
+    Tcl_MutexLock(&t->lock);
+    while (!t->ready) {
+        Tcl_ConditionWait(&t->cond, &t->lock, NULL);
+    }
+    Tcl_MutexUnlock(&t->lock);
+    return t;
 }
 
-void tacky_send(tacky *c, const char *json, size_t len) {
+void tacky_send(tacky *t, const char *json, size_t len) {
     DispatchEvent *ev;
-    if (!c) return;
 
-    ev = (DispatchEvent *)Tcl_Alloc(offsetof(DispatchEvent, json) + len + 1);
+    if (!t) return;
+    ev = (DispatchEvent *)Tcl_Alloc(sizeof *ev + len);
     ev->header.proc = DispatchEventProc;
-    ev->header.nextPtr = NULL;
-    ev->t = c;
+    ev->t = t;
     ev->len = len;
     memcpy(ev->json, json, len);
-    ev->json[len] = '\0';
-
-    Tcl_ThreadQueueEvent(c->tid, (Tcl_Event *)ev, TCL_QUEUE_TAIL);
-    Tcl_ThreadAlert(c->tid);
+    Tcl_ThreadQueueEvent(t->tid, &ev->header, TCL_QUEUE_TAIL | TCL_QUEUE_ALERT_IF_EMPTY);
 }
 
-void tacky_destroy(tacky *c) {
+void tacky_destroy(tacky *t) {
     StopEvent *ev;
-    if (!c) return;
 
+    if (!t) return;
     ev = (StopEvent *)Tcl_Alloc(sizeof *ev);
     ev->header.proc = StopEventProc;
-    ev->header.nextPtr = NULL;
-    ev->t = c;
-    Tcl_ThreadQueueEvent(c->tid, (Tcl_Event *)ev, TCL_QUEUE_TAIL);
-    Tcl_ThreadAlert(c->tid);
-
-    /* Wait for the backend to run the stop event, delete its interp and report
-     * done, then finalize and free *c. Replaces Tcl_JoinThread. */
-    reap(c);
+    ev->t = t;
+    Tcl_ThreadQueueEvent(t->tid, &ev->header, TCL_QUEUE_TAIL | TCL_QUEUE_ALERT_IF_EMPTY);
+    Reap(t);
 }

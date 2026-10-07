@@ -27,10 +27,9 @@ What `make` produces, bottom up:
 - **the archive** (`make dist`): `dist/libtacky.a`, the interpreter with
   the script tree as a zipfs image, every extension linked statically, the
   Rust core, tacky-crypto, the OMEMO ratchet, and LibreSSL's libssl and
-  libcrypto for the media stack's DTLS;
-  `embed/tacky.h` is its ABI. Beside it
-  `dist/tackyd-json`, the one-file daemon, and `dist/tacky-tk`, the Tk
-  example as one file (`make tacky-tk`).
+  libcrypto for the media stack's DTLS; `embed/tacky.h` is its ABI. `make
+  tackyd-json` adds `dist/tackyd-json`, the daemon: a small C host of the
+  archive (`embed/tackyd.c`) speaking the wire on stdin/stdout.
 - **the media backend**: both implementations of one C ABI,
   `tacky_media.h`, live in `native/tacky-media` (its own Makefile and
   `webrtc.mk`, which deps.mk calls), under one Tcl binding of that header,

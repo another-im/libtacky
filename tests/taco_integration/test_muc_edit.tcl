@@ -10,7 +10,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
-package require libtacky
+package require tackydriver
 package require taco
 
 # End-to-end regression for the XEP-0308 MUC correction id (the bug where an

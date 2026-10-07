@@ -63,7 +63,7 @@ test jlog-set_level-rejects-unknown-for-subtree {a bad level is refused for an o
         jprobe setLevel ::a dbeug
     } -returnCodes error -match glob -result {unknown log level "dbeug"*}
 
-# stdout is the daemon's wire (tackyd-json's lenpipe). In a child, to tell the
+# stdout is the daemon's wire (tackyd-json's length-prefixed frames). In a child, to tell the
 # two channels apart.
 test jlog-no-logproc-avoids-stdout {a logger with no sink writes to stderr, not stdout} \
     -setup {

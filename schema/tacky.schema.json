@@ -8759,22 +8759,6 @@
         }
       }
     },
-    "tackyd": {
-      "doc": "The daemon itself (tackyd-json only).",
-      "scope": "process",
-      "tcl": ["lib/tackywire/tackywire.tcl"],
-      "methods": {
-        "shutdown": {
-          "kind": "request",
-          "doc": "Close every session politely and exit.",
-          "since": "0.18.0-alpha1",
-          "hosts": [],
-          "args": {},
-          "reply": "string"
-        }
-      },
-      "events": {}
-    },
     "tags": {
       "doc": "The chat list's tags (Telegram's folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:libtacky:tags:0, sealed to the account's own devices and signed as drafts are (tagsync.tcl, chatsync.tcl), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
       "scope": "process",

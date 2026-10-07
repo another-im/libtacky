@@ -3,8 +3,7 @@
 What a frame ["module","method",{args},token?] reaches is decided in three
 places, and this module reads all three the way they route:
 
-  lib/tackywire/tackywire.tcl      `::tacky::wire::dispatch`: ["tackyd","shutdown"] is
-                                   answered there; everything else becomes
+  lib/tackywire/tackywire.tcl      `::tacky::wire::dispatch`: every frame becomes
                                    `taco_call ::taco <module> <method> -k v ...`
   lib/taco/taco.tcl                taco_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
@@ -172,8 +171,6 @@ class TclTree:
             self.sources[path] = src
             for tname, body in type_bodies(src).items():
                 self.types[tname] = TclType(tname, path, body)
-        self.dispatch_path = os.path.join(tacky_dir, 'lib', 'tackywire',
-                                          'tackywire.tcl')
         self.modules = self._route()
 
     def rel(self, path):
@@ -274,13 +271,6 @@ class TclTree:
                     out[(mod, verb)] = dict(tinfo, scope='process', owners=['taco_transfer'],
                                             path=self.rel(self.types['taco_transfer'].path),
                                             delegate=target)
-        # tackywire answers this one itself.
-        disp = open(self.dispatch_path, encoding='utf-8').read()
-        if '$module eq "tackyd" && $method eq "shutdown"' in disp:
-            out[('tackyd', 'shutdown')] = {
-                'macro': 'dispatch', 'args': [], 'answers': True, 'forwards': [],
-                'comment': '', 'text': '', 'scope': 'process',
-                'owners': ['::tacky::wire::dispatch'], 'path': self.rel(self.dispatch_path)}
         self._resolve_forwards(out)
         return out
 

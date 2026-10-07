@@ -1,23 +1,16 @@
-# dist/tackyd-json boots and answers the JSON protocol.
+# dist/tackyd-json boots, answers the JSON protocol and stops on EOF.
 #
 #   tclsh9.0 examples/tackyd-json/test.tcl ?path-to-tackyd-json?
 #
-# The other embedding's smoke test. a Qt client links libtacky.a and is
-# covered by its own ctest; a GTK client spawns this binary instead, so
-# nothing in the Tcl suite ever touches it -- it is a another-zippy bootstrap, not a
-# checkout, and tests/run.tcl deliberately runs against the tree.
+# The daemon is embed/tackyd.c, a plain C host of tacky.h linking
+# libtacky.a, speaking length-prefixed frames on stdin/stdout. The Tcl suites
+# drive taco from a checkout and never touch the archive, so this is the one
+# check that the binary a GTK client spawns actually comes up: that every
+# extension it needs is registered, that its image carries the scripts, and
+# that it frames replies the way a host reads them. The Makefile saying
+# "dist/tackyd-json ready" proves none of that.
 #
-# That gap is not theoretical. The binary built for the first time on
-# 2026-09-18 and could not boot: another-zippy's `app` target registers only another-zippy's
-# own static packages, so the store's extension (tackystorage then; sqlite3 and
-# tackykeyring since 2026-09-29), the XML boundary, tackyomemo, rtc and rtcma were
-# announced by the bundled pkgIndex files and linked into nothing. `package
-# require rtcma` died at taco's first `source`. What that costs is invisible
-# from here -- the Makefile said "dist/tackyd-json ready" either way -- so the
-# check is the binary answering for itself.
-#
-# Frames are length-prefixed, `<decimal-byte-length>\n<utf8-json>`, not
-# newline-delimited: bare JSON gets a confusing lenpipe error.
+# Frames are `<decimal-byte-length>\n<utf8-json>`, not newline-delimited.
 
 set here [file normalize [file dirname [info script]]]
 # examples/tackyd-json/ -> the repository root
@@ -62,7 +55,7 @@ fileevent $pipe readable {
 
 # One of each kind the protocol has: a request that answers from the store, a
 # notify with no reply, a request whose answer proves the store took the write,
-# and one that reaches a statically-linked C extension (rtcma) rather than Tcl.
+# and one answered from a callback rather than a return (the media backend's).
 send {["storage","status",{},1]}
 send {["account","add",{"acc":"alice@example.com","password":"s"}]}
 send {["account","list",{},2]}
@@ -90,10 +83,23 @@ proc waited {} {
 }
 while {$::done eq "" && ![waited]} { vwait ::frames }
 after cancel $timer
-catch {close $pipe}
+
+# The daemon's stop is EOF on stdin: taco destroyed, every session closed
+# politely, exit status 0. The reader above sees the EOF and says so.
+set answered [expr {$::done eq ""}]
+if {$answered} {
+    chan close $pipe write
+    set timer [after 15000 {set ::done "still running 15 s after EOF on stdin"}]
+    vwait ::done
+    after cancel $timer
+}
+fconfigure $pipe -blocking 1
+set exitError [expr {[catch {close $pipe} exitMsg] ? $exitMsg : ""}]
 file delete -force $dir
 
 set fails 0
+# The replies carry U+FFFD; a container's stdout need not be UTF-8.
+fconfigure stdout -encoding utf-8
 proc check {name cond} {
     if {[uplevel 1 [list expr $cond]]} {
         puts "ok   $name"
@@ -112,8 +118,8 @@ proc reply {token} {
     return {}
 }
 
-check "the daemon started and answered" {$::done eq ""}
-if {$::done ne ""} {
+check "the daemon started and answered" {$answered}
+if {!$answered} {
     puts "     $::done"
     puts "     frames seen: $::frames"
     exit 1
@@ -123,10 +129,11 @@ check "the account it was told to add comes back" \
     {[lindex [reply 2] 1] eq {["alice@example.com"]}}
 check "adding an account emitted <Added>" \
     {[lsearch -glob $::frames {*"event","account","Added"*}] >= 0}
-# The daemon runs on `remote`, whose devices are the page's: the answer has
-# both sides, empty, in the shape every backend gives.
-check "audio devices answer with both sides" \
-    {[lindex [reply 3] 0] eq "result" && [string match {*"playback"*} [lindex [reply 3] 1]]}
+# The remote backend (--media-backend remote) leaves devices to the page and
+# answers empty lists, through the callback a tokened request carries: an
+# answer proves a method that replies late still reaches its token.
+check "the remote media backend answers the device query with empty lists" \
+    {[lindex [reply 3] 0] eq "result" && [string match {*"playback":\[\]*} [lindex [reply 3] 1]]}
 
 check "message media answers an empty typed page" {[lindex [reply 4] 1] eq {[]}}
 check "message media_counts answers every kind at zero" \
@@ -135,10 +142,13 @@ check "message media_counts answers every kind at zero" \
 
 check "a lone surrogate comes back as U+FFFD beside the real character" \
     {[lindex [reply 6] 1] eq "\"\ufffd-\u00e9\""}
+check "EOF on stdin ends the daemon with status 0" \
+    {$::done eq "the daemon exited" && $exitError eq ""}
 
 if {$fails} {
     puts "FAILED: $fails"
     foreach t {1 2 3 4 5 6} { puts "     reply $t: [string range [reply $t] 0 300]" }
+    puts "     after EOF: $::done $exitError"
     exit 1
 }
 puts "tackyd-json smoke: all checks passed"

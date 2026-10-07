@@ -178,6 +178,11 @@ test_the_daemon_suite_builds_the_daemon_first() {
         echo "test-tackyd-json does not depend on tackyd-json"; return 1; }
 }
 
+test_the_daemon_is_a_host_of_the_shipped_archive() {
+    database | grep -Eq '^dist/tackyd-json: .*/tackyd\.o dist/libtacky\.a$' || {
+        echo "dist/tackyd-json is not embed/tackyd.c linked with dist/libtacky.a"; return 1; }
+}
+
 test_a_skipped_suite_passes_and_fails_under_require() {
     out=$($MAKE -s test-media-webrtc WEBRTC_SO=/nonexistent/libtackymedia_webrtc.so 2>&1) || {
         echo "the skip failed without REQUIRE: $out"; return 1; }

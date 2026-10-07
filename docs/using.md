@@ -3,37 +3,13 @@
 Three ways to run the backend. All of them speak the same requests and
 events, so the rest of this document applies whichever you pick.
 
-### JSON subprocess
-
-`dist/tackyd-json` (built by `make`; from a checkout,
-`tclsh9.0 examples/tackyd-json/tackyd-json.tcl`) reads JSON from stdin and
-writes JSON to stdout, each message length-prefixed (`lib/lenpipe`):
-
-    <byte_count>\n<payload>
-
-The payload is UTF-8 and the count is bytes, not characters. Read:
-`len = readline()`, `data = read(len)`, decode UTF-8; repeat. Write:
-`body = payload.encode("utf-8")`, then `write(str(len(body)) + "\n" + body)`;
-flush. A count that is not a decimal number means the stream is out of step
-(a writer that counted characters) and nothing after it can be framed again,
-so the reader stops as at EOF.
-
-    msg='["account", "list", {}, 1]'
-    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json; echo
-
-EOF on stdin, or `["tackyd", "shutdown", {}]`, ends the daemon politely:
-every session closes with a stream footer first. The daemon takes the
-backend's options as `--name value` arguments (`--transient 0`,
-`--data-dir`, `--debug-level`, ...; the names are the constructor's below
-without the dash doubled).
-
 ### C library
 
-`make` builds `libtacky.a`, one archive with the Tcl interpreter, the script
-tree and every native piece inside, so link order does not matter; it holds
-C++ (the webrtc backend is loaded at run time, but the archive's own C++
-runtime is needed), so link the host with `g++` or `clang++`. The ABI is
-`embed/tacky.h`, three functions:
+`make` builds `dist/libtacky.a`, one archive with the Tcl interpreter, the
+script tree and every native piece inside, so link order does not matter;
+it holds C++ (the webrtc backend is loaded at run time, but the archive's
+own C++ runtime is needed), so link the host with `g++` or `clang++`. The
+ABI is `embed/tacky.h`, three functions:
 
     tacky *tacky_create(const char *const *backend_args, tacky_emit_fn emit, void *ud);
     void   tacky_send(tacky *t, const char *json, size_t len);
@@ -55,16 +31,43 @@ runtime is needed), so link the host with `g++` or `clang++`. The ABI is
 - `tacky_destroy` stops the backend, joins the thread and frees the handle.
   No callback fires after it returns, so `ud` may be freed then.
 
-`embed/rust` wraps the same three functions for a Rust host;
-`make host-swift` wraps them for Swift (`TackyWire.swift`, generated from
-the schema like `api.ts` for the web client).
+`make host-swift` wraps the same three functions for Swift
+(`TackyWire.swift`, generated from the schema like `api.ts` for the web
+client).
+
+### JSON subprocess
+
+`make tackyd-json` builds `dist/tackyd-json` (`make` alone does not): a
+small C program (`embed/tackyd.c`) that links `libtacky.a` and moves
+frames between its stdin and stdout and the three functions above. Each
+message is length-prefixed:
+
+    <byte_count>\n<payload>
+
+The payload is UTF-8 and the count is bytes, not characters. Read:
+`len = readline()`, `data = read(len)`, decode UTF-8; repeat. Write:
+`body = payload.encode("utf-8")`, then `write(str(len(body)) + "\n" + body)`;
+flush. A count that is not a decimal number means the stream is out of step
+(a writer that counted characters) and nothing after it can be framed again,
+so the daemon says so on stderr and exits.
+
+    msg='["account", "list", {}, 1]'
+    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json; echo
+
+EOF on stdin, SIGTERM or SIGINT ends the daemon politely: every session
+closes with a stream footer first, then it exits 0. The daemon takes the
+backend's options as arguments, `--name value` or `-name value`
+(`--transient 0`, `--data-dir`, `--debug-level`, ...; the names are the
+constructor's below). Logs go to stderr or `--debug-file`, never to stdout,
+which is the wire.
 
 ### Tcl, in process
 
-A Tcl host (`examples/tacky-tk`) loads `package require libtacky` and runs
-the backend in its own thread of the same process:
+A Tcl program loads `package require tackydriver` and runs taco in its own
+interpreter, on the same thread; the test suites and the reference Tk client
+(`examples/tacky-tk`, run with `wish9.0` from a checkout) do:
 
-    tacky_threaded_type create tacky {*}$backendArgs   ;# or tacky_type, same thread
+    tacky_init {*}$backendArgs      ;# ::tacky over a new taco
     tacky listen  ?-tag T? module <Event> ?-field value ...? command
     tacky observe ?-tag T? module <Event> ?-field value ...? command
     tacky unlisten T
@@ -75,8 +78,9 @@ the backend in its own thread of the same process:
 plus the current value at once, for the events a module can `pull`.
 Tcl keys take a `-` and event names take `<>`; the JSON wire carries both
 bare. A reply goes to `-command`, an error to `-onerror`, else to the
-`error <MethodError>` event. The GUI never loads `taco` itself: the
-backend's modules live in the other thread.
+`error <MethodError>` event. Nothing here crosses the wire, so the
+schema's allow-list does not apply: this is a way to develop and test
+against taco, not to ship a client.
 
 ## Storage layout
 

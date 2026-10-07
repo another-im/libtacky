@@ -25,7 +25,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
-package require libtacky
+package require tackydriver
 package require taco
 
 # End-to-end cover for being put out of a room by a real server, and for what

@@ -40,6 +40,7 @@
 #                                   script library), tcl/tcllib/<module> (the
 #                                   modules TCLLIB_MODULES names),
 #                                   tcl/tacky (lib/), tcl/bin/tacky-embed.tcl
+#                                   (the worker's entry, written here: see OUT_FS)
 #   WASM_OUT/VERSION                the checkout's commit and the pins
 #
 # Link order does not matter (wasm-ld resolves archives lazily), and the
@@ -116,7 +117,6 @@ RATCHET   := $(TACKY_DIR)/native/tacky-ratchet
 TACKYCRYPTO := $(TACKY_DIR)/ext/tackycrypto
 CRYPTO_RS := $(TACKY_DIR)/native/tacky-crypto
 NOTIFY    := $(TACKY_DIR)/embed
-EMBED_TCL := $(TACKY_DIR)/embed/tacky-embed.tcl
 RUST_SRCS := $(shell find $(FFI)/src $(XMPP)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
              $(FFI)/Cargo.toml $(XMPP)/Cargo.toml $(KEYRING)/Cargo.toml \
              $(TACKY_DIR)/Cargo.toml $(TACKY_DIR)/Cargo.lock
@@ -169,7 +169,7 @@ OUT_LIBS := $(WASM_OUT)/lib/libtcl9.0.a $(WASM_OUT)/lib/libtacky-wasm.a $(WASM_O
             $(WASM_OUT)/lib/libcrypto.a $(WASM_OUT)/lib/libtacky_core.a $(WASM_OUT)/lib/libtacky_crypto.a
 OUT_HDRS := $(WASM_OUT)/include/.stamp
 OUT_FS   := $(WASM_OUT)/fs/.stamp
-STAGED_SRCS := $(shell find $(TACKY_DIR)/lib -type f 2>/dev/null) $(EMBED_TCL)
+STAGED_SRCS := $(shell find $(TACKY_DIR)/lib -type f 2>/dev/null)
 
 # Emscripten's cache, where its sysroot and ports live (zlib, for Tcl).
 # Debian's emscripten keeps a prebuilt, read-only and frozen one under
@@ -398,7 +398,14 @@ $(OUT_FS): $(TCL_SRC)/unix/configure $(TCLLIB_DIR) $(STAGED_SRCS)
 	# The browser runs on `remote`: nothing of the datachannel backend's Tcl
 	# half (its adapter over the native binding) goes in.
 	rm -f $(@D)/tcl/tacky/tackymedia/media_native.tcl
-	cp $(EMBED_TCL) $(@D)/tcl/bin/
+	# The entry the worker sources before it calls tacky_embed_init: the
+	# name and path it has always had, so anotherim-js needs no change; the
+	# boot is the one libtacky.a runs (lib/tackywire, ::tacky::wire::boot).
+	printf '%s\n' \
+	    '# Written by platforms/wasm.mk: the worker boots the backend as libtacky.a does.' \
+	    'package require tackywire' \
+	    'proc tacky_embed_init {args} { ::tacky::wire::boot tacky_native_emit {*}$$args }' \
+	    > $(@D)/tcl/bin/tacky-embed.tcl
 	touch $@
 
 $(WASM_OUT)/VERSION: $(OUT_LIBS) $(OUT_FS)

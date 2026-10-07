@@ -59,7 +59,7 @@ proc server_media_backend {} {
 
 # Create the `tacky` front end for a suite: transient (no store on disk
 # between runs), dialling the launcher's address and trusting its
-# certificate, with `installBgerror` so a background error fails a test
+# certificate, with taco's bgerror (tacky_init) so a background error fails a test
 # instead of vanishing. Any further taco_type options are passed through.
 proc server_tacky {args} {
     # The media backend is the embedder's to name: `auto`, handed this

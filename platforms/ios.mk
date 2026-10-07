@@ -10,7 +10,7 @@
 # (as its android.mk, windows.mk and webrtc.mk are over theirs), and
 # anotherim-swift's own Makefile runs it into that client's build/backend
 # (its `backend`), where its project.yml links the package from. iOS runs calls on
-# the host backend, so the archive carries no a/v natives (TACKY_WITHOUT_AV).
+# the host backend, so the archive carries no a/v natives.
 #
 # ios.mk - the backend's dependencies cross-built for iOS, the archive per
 # slice, the xcframework the Swift client links, and the client itself.

@@ -1,8 +1,10 @@
 # libtacky -- the Tcl client library, bundled by tcl.mk into libtacky.a.
 #
-# anotherim-desktop links that archive: it holds a static Tcl interpreter, every Tcl
-# extension, and this script tree as an embedded zipfs image. `embed/tacky.c` is
-# the shim that mounts the image and exposes the three-function C ABI.
+# The hosts link that archive -- the anotherim-js Tauri shells, anotherim-swift
+# and this repository's daemon dist/tackyd-json: it holds a static Tcl
+# interpreter, every Tcl extension, and this script tree as an embedded zipfs
+# image. `embed/tacky.c` is the shim that mounts the image and exposes the
+# three-function C ABI of embed/tacky.h.
 
 # ---------------------------------------------------------------------------
 # Where make runs. Every target runs in this repository's build image, through
@@ -58,15 +60,16 @@ else
 LIB_NAME     := tacky
 LIB_SHIM_SRC := embed/tacky.c
 
-# Only the script tree goes into the image, and the embedded backend's entry
-# script beside the C that runs it (embed/tacky.c evaluates it from the image;
-# the rest of `embed/` is compiled, not bundled). `tests/` is a development
-# artefact; the shared extensions are built under _build/ext/, outside SOURCES.
-SOURCES      := lib embed/tacky-embed.tcl
-APP_EXCLUDE  := tests dist
+# Only the script tree goes into the image: embed/tacky.c boots the backend
+# through lib/tackywire. `tests/` is a development artefact, and so is
+# lib/tackydriver, the in-process driver the suites and the Tk example run
+# from a checkout; the shared extensions are built under _build/ext/,
+# outside SOURCES.
+SOURCES      := lib
+APP_EXCLUDE  := tests dist tackydriver
 
-# What the interpreter carries besides Tcl itself (tcl.mk): Thread and the
-# tcllib modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
+# What the interpreter carries besides Tcl itself (tcl.mk): the tcllib
+# modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
 # package (SQLCipher, ext/sqlite3, since 2026-09-29) and tclcrypto
@@ -115,7 +118,7 @@ endif
 
 # The interpreter, the image and the archive merge (tcl.mk, this tree's own
 # since 2026-09-29; another-zippy before). It defines BUILDDIR, PREFIX,
-# DEPSDIR, TCLSH, WISH, the launchers, the `lib` target and $(tclimage).
+# DEPSDIR, TCLSH, the `lib` target and $(tclimage).
 include $(TACKY_DIR)/tcl.mk
 
 # tcl.mk has no default goal; this repository's is the archive and the
@@ -132,12 +135,12 @@ include $(TACKY_DIR)/tcl.mk
 # what it links: the Rust staticlibs (the core with keyring and session;
 # tacky-crypto's, what tclcrypto and SQLCipher's provider call; the OMEMO
 # ratchet with its own tacky-crypto), the sqlite3 package (SQLCipher), and the
-# static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- anotherim-desktop's CMake
-# links only dl, z, m, rt and pthread beside the archive. There is no libzstd.a
+# static LibreSSL deps.mk builds (`libressl`; SYSLIB_DIR names its lib/) -- a
+# host links only dl, z, m, rt and pthread beside the archive. There is no libzstd.a
 # any more: it rode along only because Debian's libcrypto.a was built with
 # zstd certificate compression, and LibreSSL has none.
-# embed/tacky.c registers each with Tcl_StaticLibrary, and lib/<pkg>/pkgIndex.tcl
-# (guarded to the zipfs mount) says `load {} <Name>`.
+# embed/extensions.h lists them, and embed/tacky.c calls each one's _Init on
+# every backend interpreter.
 #
 # Where each piece is comes from deps.mk (its CARGO_TARGET_DIR, CARGO_PROFILE,
 # RATCHET_TARGET_DIR and LIBRESSL_BUILD, all `?=`), so a caller
@@ -212,7 +215,7 @@ EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackyk
 # compiled with no implementation linked in (-DTACKYMEDIA_NO_LINKED), which
 # needs nothing but libdl and opens libtackymedia_webrtc.so by path, beside
 # the executable where the packages put it (the webrtc backend's loader,
-# lib/taco/modules/media.tcl); the shims register it (embed/tacky.c). Any
+# lib/taco/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c calls its Init. Any
 # other build compiles them with -DTACKY_WITHOUT_AV, as iOS's always were:
 # a datachannel build's binding links libtackymedia and libdatachannel,
 # shared, so a bundled host on that backend loads the shared extension, and
@@ -228,9 +231,8 @@ else
 EMBED_CFLAGS += -DTACKY_WITHOUT_AV
 endif
 
-# Everything the two embeddings merge, named once. `lib` puts it in the archive
-# through EXTRA_LIBS, and the launchers tackyd-json and tacky-tk are linked
-# with it, because a daemon that cannot open a store is not a daemon.
+# Everything the archive merges besides the interpreter, named once; `lib`
+# takes it through EXTRA_LIBS.
 TACKY_STATIC_LIBS := $(abspath $(EXT_STATIC_LIBS)) \
                   $(abspath $(RUST_FFI_A)) $(abspath $(CRYPTO_A)) $(abspath $(RATCHET_LIB_A)) \
                   $(abspath $(SYSLIB_DIR))/libssl.a $(abspath $(SYSLIB_DIR))/libcrypto.a
@@ -246,8 +248,8 @@ EXTRA_LIBS := $(TACKY_STATIC_LIBS)
 # here only moves a missing one to a clearer failure.
 $(LIBOUT): $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS)
 
-# anotherim-desktop looks for <TACKY_ROOT>/dist/libtacky.a; tcl.mk writes it at the
-# project root. A file rule, so the copy -- and the mtime the clients' builds
+# The hosts' builds look for <TACKY_ROOT>/dist/libtacky.a; tcl.mk writes it at
+# the project root. A file rule, so the copy -- and the mtime the clients' builds
 # relink on -- moves only when the archive did.
 .PHONY: dist
 dist: dist/lib$(LIB_NAME).a
@@ -260,34 +262,52 @@ dist/lib$(LIB_NAME).a: $(LIBOUT)
 # ---------------------------------------------------------------------------
 # The C ABI's test: tests/embed_host.c against the archive (deps.mk's
 # `test-lib` is the gate's name for it; this rule is the one that knows the
-# archive's Tcl headers and the shim's flags). The
-# driver links its own copy of embed/tacky.c, compiled with TACKY_TEST_HOOKS
-# so the stop event takes a script that stalls `taco destroy` past the reap
-# bound (the 2026-09-28 M3 case); the object comes before the archive on the
-# link line, so the archive's shim member is never pulled in. Skips when the
-# archive is not built: a host Tcl cannot stand in for the interpreter the
-# archive carries.
-EMBED_HOST      := $(BUILDDIR)/embed_host
-EMBED_HOST_SHIM := $(BUILDDIR)/embed_host_shim.o
-EMBED_HOST_OBJ  := $(BUILDDIR)/embed_host.o
+# archive's Tcl headers). Two links of the one source:
+#
+#   embed_host        the archive alone, so tacky.h is served by the archive's
+#                     own shim member, as every host has it;
+#   embed_host_hooks  the same cycles and the ones that need the stop script
+#                     (`-test-stop-script`: a destroy that outlasts the reap
+#                     bound, a failing stop script, a lone surrogate emitted),
+#                     against embed/tacky.c compiled with -DTACKY_TEST_HOOKS.
+#                     That object comes first on the link line, so the
+#                     archive's shim member is never pulled in; the archive
+#                     and the release are never built with the flag.
+#
+# Both wrap Tcl_CreateThread (-Wl,--wrap) so a case can hold tacky_create
+# until the backend has emitted. The archive is built first if it is not.
+EMBED_HOST            := $(BUILDDIR)/embed_host
+EMBED_HOST_HOOKS      := $(BUILDDIR)/embed_host_hooks
+EMBED_HOST_OBJ        := $(BUILDDIR)/embed_host.o
+EMBED_HOST_HOOKS_OBJ  := $(BUILDDIR)/embed_host_hooks.o
+EMBED_HOST_HOOKS_SHIM := $(BUILDDIR)/embed_host_hooks_shim.o
+EMBED_HOST_CFLAGS      = $(TCL_CFLAGS) -pthread -O0 -g -Wall -Wextra -Iembed
+EMBED_HOST_LDFLAGS     = -pthread -Wl,--wrap=Tcl_CreateThread $(TCL_SYSLIBS) -lrt
 
-$(EMBED_HOST_SHIM): embed/tacky.c embed/tacky.h embed/static_pkgs.h
+$(EMBED_HOST_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) $(TCL_CFLAGS) $(EMBED_CFLAGS) \
-	    -DTACKY_TEST_HOOKS -O1 -g -Wall -Wextra -c -o $@ embed/tacky.c
-
-$(EMBED_HOST_OBJ): tests/embed_host.c embed/tacky.h
+	$(CC) $(EMBED_HOST_CFLAGS) -c -o $@ tests/embed_host.c
+$(EMBED_HOST_HOOKS_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH)
 	mkdir -p $(@D)
-	$(CC) -pthread -O1 -g -Wall -Wextra -Iembed -c -o $@ tests/embed_host.c
+	$(CC) $(EMBED_HOST_CFLAGS) -DTACKY_TEST_HOOKS -c -o $@ tests/embed_host.c
+$(EMBED_HOST_HOOKS_SHIM): embed/tacky.c embed/tacky.h embed/extensions.h $(TCLSH)
+	mkdir -p $(@D)
+	$(CC) $(TCL_CFLAGS) $(EMBED_CFLAGS) -DTACKY_TEST_HOOKS -O0 -g -Wall -Wextra -c -o $@ embed/tacky.c
 
-$(EMBED_HOST): $(EMBED_HOST_OBJ) $(EMBED_HOST_SHIM) dist/lib$(LIB_NAME).a
-	$(CXX) -pthread -o $@ $(EMBED_HOST_OBJ) $(EMBED_HOST_SHIM) dist/lib$(LIB_NAME).a \
-	    $(TCL_SYSLIBS) -lrt
+$(EMBED_HOST): $(EMBED_HOST_OBJ) $(LIBOUT)
+	$(CXX) -o $@ $(EMBED_HOST_OBJ) $(LIBOUT) $(EMBED_HOST_LDFLAGS)
+$(EMBED_HOST_HOOKS): $(EMBED_HOST_HOOKS_OBJ) $(EMBED_HOST_HOOKS_SHIM) $(LIBOUT)
+	$(CXX) -o $@ $(EMBED_HOST_HOOKS_OBJ) $(EMBED_HOST_HOOKS_SHIM) $(LIBOUT) $(EMBED_HOST_LDFLAGS)
 
 .PHONY: test-embed-host
-test-embed-host:
-	@test -f dist/lib$(LIB_NAME).a || $(call skip,dist/lib$(LIB_NAME).a is not built (make dist)); \
-	 $(MAKE) $(EMBED_HOST) && timeout 300 $(EMBED_HOST)
+test-embed-host: $(EMBED_HOST) $(EMBED_HOST_HOOKS)
+	timeout 300 $(EMBED_HOST)
+	timeout 300 $(EMBED_HOST_HOOKS)
+
+# deps.mk's test-lib runs the above in a make of its own; the archive is
+# brought up to date here first, so that make and this one (test-tackyd-json
+# links the same archive) never rewrite it at the same time.
+test-lib: dist/lib$(LIB_NAME).a
 
 # ---------------------------------------------------------------------------
 # What a clone of this repository builds and tests (README.md, "From this
@@ -309,9 +329,13 @@ help:
 ##   from every suite, REPORT.md under COV_DIR); coverage.mk's own header has the
 ##   variables. It is `make -f deps.mk -f coverage.mk coverage-all`, which coverage.mk
 ##   is written for (its embed half runs this Makefile with coverage.mk again), so
-##   it is not included here.
+##   it is not included here. COV_TACKY_FLAGS hands that half this make's trees,
+##   so embed/tacky.c and embed/tackyd.c are measured too.
+COV_TACKY_FLAGS ?= BUILDDIR=$(BUILDDIR) DEPSDIR=$(DEPSDIR) CARGO_TARGET_DIR=$(CARGO_TARGET_DIR) \
+    CARGO_PROFILE=$(CARGO_PROFILE) OMEMO_BUILD=$(OMEMO_BUILD) LIBOMEMO_BUILD=$(LIBOMEMO_BUILD) \
+    LIBRESSL_BUILD=$(LIBRESSL_BUILD)
 coverage-all:
-	$(MAKE) -f $(TACKY_DIR)/deps.mk -f $(TACKY_DIR)/coverage.mk coverage-all
+	$(MAKE) -f $(TACKY_DIR)/deps.mk -f $(TACKY_DIR)/coverage.mk coverage-all COV_TACKY_FLAGS='$(COV_TACKY_FLAGS)'
 
 ## wasm: the backend for the browser, dist/wasm (platforms/wasm.mk: Tcl,
 ##   our packages, the ratchet, libcrypto and the Rust core for
@@ -372,70 +396,30 @@ webrtc-macos:
 	cp -f $(TACKY_MEDIA_BUILD)/webrtc-macos/libtackymedia_webrtc.dylib dist/
 
 # ---------------------------------------------------------------------------
-# tackyd-json: the standalone daemon, the *other* way a client reaches taco.
-#
-# anotherim-desktop links libtacky.a and runs the interpreter in-process.
-# anotherim-gtk spawns this binary and speaks the same JSON protocol over its
-# stdin/stdout pipes. Same backend, same wire format, different embedding.
-#
-# Its source is examples/tackyd-json (the user, 2026-09-29: the two example
-# hosts live under examples/); lib/tackywire, the JSON wire package it
-# shares with the archive's entry embed/tacky-embed.tcl, stays in lib/.
-#
-# tcl.mk links the launchers (embed/launcher.c as tclsh, and as wish for
-# tacky-tk below) with the same archives the `lib` merge takes, plus what is
-# named here: embed/tackyd_static.c, which registers our extensions from a
-# constructor (the file says why it has to exist), and the C++ runtime
-# (-lstdc++, which libdatachannel wanted when the archive carried it, left
-# as it was). The image is then appended with
-# $(tclimage).
+# tackyd-json: the backend as a daemon, JSON frames on stdin and stdout
+# (embed/tackyd.c says how), for a host that spawns a process rather than
+# link the archive. It is a host of tacky.h like the others and links the
+# archive the release ships, so its suite (test-tackyd-json) is a test of
+# the shipped shim as well. Stripped, with the symbols in a .debug sidecar
+# beside it (STRIP=0 keeps them in).
+STRIP       ?= 1
+TACKYD      := dist/tackyd-json
+TACKYD_OBJ  := $(BUILDDIR)/tackyd.o
+
 .PHONY: tackyd-json
-tackyd-json: dist/tackyd-json
+tackyd-json: $(TACKYD)
 
-TACKYD_STATIC_OBJ := $(BUILDDIR)/tackyd_static.o
+$(TACKYD_OBJ): embed/tackyd.c embed/tacky.h
+	mkdir -p $(@D)
+	$(CC) -O2 -g -Wall -Wextra $(EMBED_CFLAGS) -c -o $@ embed/tackyd.c
 
-$(TACKYD_STATIC_OBJ): embed/tackyd_static.c $(TCLSH)
-	@mkdir -p $(dir $@)
-	$(CC) -c -o $@ $(TCL_CFLAGS) $(EMBED_CFLAGS) $<
-
-APP_OBJS    := $(abspath $(TACKYD_STATIC_OBJ))
-APP_LDFLAGS := -lstdc++
-# Everything a launcher links is its prerequisite (tcl.mk cannot know this
-# list): a clone that has built nothing yet gets the crates
-# and LibreSSL built rather than a missing-header error, and a rebuilt
-# archive relinks the launcher.
-$(LAUNCHER_TCLSH) $(LAUNCHER_WISH): $(TACKYD_STATIC_OBJ) $(EXT_STATIC_LIBS) $(TACKY_STATIC_LIBS)
-
-TACKYD_JSON_FILES := $(shell find examples/tackyd-json -type f 2>/dev/null)
-
-dist/tackyd-json: $(LAUNCHER_TCLSH) $(TCL_STAMPS) $(TCLIMAGE) $(SCRIPT_FILES) $(TACKYD_JSON_FILES)
-	@mkdir -p dist
-	$(call tclimage,$@,$(LAUNCHER_TCLSH),0,lib examples/tackyd-json,examples/tackyd-json/tackyd-json.tcl,$(APP_EXCLUDE) test.tcl README.md)
-	$(call copy-debug,$(LAUNCHER_TCLSH),$@)
-	@echo "dist/tackyd-json ready"
-
-# ---------------------------------------------------------------------------
-# tacky-tk: the reference client (examples/tacky-tk) as one static executable, the
-# way upstream tacky shipped its own -- the wish launcher with Tk built in,
-# the script tree and the example bundled as the zipfs image, and the same
-# static packages the daemon registers (embed/tackyd_static.c: a
-# `package require tackykeyring` in the bundle resolves to the linked-in
-# archive, not to _build/ext/, which the example's auto_path glob finds empty
-# inside the image). Nothing on the machine that runs it but X11.
-#
-# The example's `[info script]` is //zipfs:/app/examples/tacky-tk/tacky-tk.tcl, so
-# its `.. ..` root is the image's root and `lib/` is found as from a checkout.
-# Its tests, test.tcl and README stay out of the image.
-.PHONY: tacky-tk
-tacky-tk: dist/tacky-tk
-
-TK_EXAMPLE_FILES := $(shell find examples -type f -not -path '*/.git/*' 2>/dev/null)
-
-dist/tacky-tk: $(LAUNCHER_WISH) $(TCL_STAMPS) $(TCLIMAGE) $(SCRIPT_FILES) $(TK_EXAMPLE_FILES)
-	@mkdir -p dist
-	$(call tclimage,$@,$(LAUNCHER_WISH),1,lib examples,examples/tacky-tk/tacky-tk.tcl,$(APP_EXCLUDE) test.tcl README.md)
-	$(call copy-debug,$(LAUNCHER_WISH),$@)
-	@echo "dist/tacky-tk ready"
+$(TACKYD): $(TACKYD_OBJ) dist/lib$(LIB_NAME).a
+	mkdir -p $(@D)
+	$(CXX) -o $@ $(TACKYD_OBJ) dist/lib$(LIB_NAME).a -pthread $(TCL_SYSLIBS) -lrt $(SIZE_LDFLAGS)
+ifeq ($(STRIP),1)
+	objcopy --only-keep-debug $@ $@.debug && strip -s $@ && objcopy --add-gnu-debuglink=$@.debug $@
+endif
+	@echo "$@ ready"
 
 # ---------------------------------------------------------------------------
 # Android arm64 (README.md: the apk's backend archive).
@@ -730,8 +714,8 @@ ios-lib:
 # our extensions against its headers, then the merge with
 # them all named through EXTRA_LIBS. tcl.mk's Windows target is the shared
 # `lib` rules with the MinGW binutils; it builds Tcl from win/ out of tree
-# with a *host* tclsh as its build tool, and merges the thread package and a
-# libz of its own beside the core (natively Tcl's make install provides both).
+# with a *host* tclsh as its build tool, and merges a libz of its own beside
+# the core (natively Tcl's install provides it).
 #
 # What Windows shares with Android: the dependency set and where it comes
 # from (platforms/windows.mk builds LibreSSL and the Rust FFI, tacky-crypto
@@ -753,8 +737,8 @@ ios-lib:
 # * What the archive reaches for outside the MinGW CRT is import libraries -- ws2_32, iphlpapi, bcrypt, crypt32,
 #   netapi32, userenv, ncrypt, winpthread, ssp and ntdll (the Rust std's Nt*
 #   file and pipe calls; the one the first link proof added) -- and naming
-#   them is the client's business (anotherim-desktop/CMakeLists.txt's WIN32
-#   block); an archive records no such thing.
+#   them is the host's business (the Tauri shell's Windows link); an archive
+#   records no such thing.
 # * The transfers' HTTP client is Tcl (lib/tackyhttp, in the image) over
 #   tackytls (in the archive), as on every other target; which backend a
 #   Windows host picks is TRANSFER.md §3's.

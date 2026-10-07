@@ -1,5 +1,5 @@
-# ::tacky::wire::dispatch (tackywire.tcl), the one entry both JSON hosts
-# (tackyd-json's stdin, the embedded backend's tacky_send) hand a frame to:
+# ::tacky::wire::dispatch (tackywire.tcl), the one entry every JSON host
+# (tacky_send in libtacky.a, the browser worker's queue) hands a frame to:
 # what a frame may reach, and what the reply frame looks like. taco itself is
 # a recording stub here -- what is under test is what dispatch lets through
 # to it and what it answers on the token.
@@ -104,13 +104,13 @@ test dispatch-storage-info-and-destroy-stay-reachable \
     } -result {{storage info} {storage destroy}}
 
 test dispatch-every-admitted-method-is-a-schema-method \
-    {the generated table admits tackyd shutdown and no internal verb} \
+    {the generated table admits no internal verb, and no daemon verb since the daemon stops on EOF} \
     -body {
         set t $::tacky::wire::methods
-        list [expr {"shutdown" in [dict get $t tackyd]}] \
+        list [dict exists $t tackyd] \
             [expr {"request" in [dict get $t http]}] \
             [dict exists $t transfer] [expr {"p2p_open" in [dict get $t file]}]
-    } -result {1 1 0 0}
+    } -result {0 1 0 0}
 
 # -- the reply frame -----------------------------------------------------------
 

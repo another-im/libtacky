@@ -1,7 +1,8 @@
-# tackywire's argv handling: the directory role's secrets (the component
-# password, the broker token) come in through a file or the environment and
-# never have to be on the command line, where every user of the host reads
-# them (lib/tackywire/tackywire.tcl, ::tacky::wire::fill_secrets).
+# tackywire's argv handling and boot: the directory role's secrets (the
+# component password, the broker token) come in through a file or the
+# environment and never have to be on the command line, where every user of
+# the host reads them (::tacky::wire::fill_secrets); ::tacky::wire::boot is
+# what every host calls to bring taco up behind its sink.
 package require tcltest
 namespace import ::tcltest::*
 package require taco
@@ -76,6 +77,41 @@ test tackyd-2.1 {loading tackywire installs the bgerror that logs: a real backgr
     jlog configure -logproc $saved
     set ::taco_bg::lastEmit {}
 } -result {1 1}
+
+# taco_type stands in for the real one: what boot hands it, and that the
+# sink already answers when the constructor emits.
+proc bootSetup {} {
+    clearEnv
+    set ::bootFrames {}
+    rename ::taco_type ::bootRealTacoType
+    proc ::taco_type {create name args} {
+        set ::bootCreated [list $create $name $args]
+        tacky emit account <Added> -acc a@b
+    }
+}
+proc bootCleanup {} {
+    rename ::taco_type {}
+    rename ::bootRealTacoType ::taco_type
+    clearEnv
+}
+proc bootSink {msg} { lappend ::bootFrames $msg }
+
+test tackyd-3.1 {boot creates taco with the taco options, the debug flags taken off and the secret filled} -setup bootSetup -body {
+    set ::env(TACKYD_DIRECTORY_SECRET) from-env
+    ::tacky::wire::boot bootSink --transient 1 --debug-level [jlog cget -defaultlevel] \
+        -directory {domain people.test}
+    list $::bootCreated [info exists ::env(TACKYD_DIRECTORY_SECRET)]
+} -cleanup bootCleanup -result {{create ::taco {-transient 1 -directory {domain people.test secret from-env}}} 0}
+
+test tackyd-3.2 {boot installs the sink before taco exists, so the constructor's events reach the host} -setup bootSetup -body {
+    ::tacky::wire::boot bootSink -transient 1
+    set ::bootFrames
+} -cleanup bootCleanup -result {{["event","account","Added",{"acc":"a@b"}]}}
+
+test tackyd-3.3 {a secret file boot cannot read stops it before taco is created} -setup bootSetup -body {
+    set ::bootCreated none
+    list [catch {::tacky::wire::boot bootSink -directory-secret-file /nonexistent/secret} err] $err $::bootCreated
+} -cleanup bootCleanup -match glob -result {1 {-directory-secret-file /nonexistent/secret: *} none}
 
 removeFile tackyd-secret.txt
 removeFile tackyd-token.txt

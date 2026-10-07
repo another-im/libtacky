@@ -11,7 +11,6 @@ libtacky.a
 *.debug
 tacky
 /tackyd-json
-/tacky-tk
 # tests/run.tcl's per-process child script, named by pid so two runners in
 # one checkout do not share it.
 tests/.run-one.tcl

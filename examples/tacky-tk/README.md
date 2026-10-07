@@ -1,8 +1,8 @@
 # tacky-tk: the reference client
 
 Tacky in a Tk window, in one file, as small as a working chat client can
-be. It exists to be read: every client built on libtacky (a Qt desktop, a
-web page, a Swift app) drives the same library through the same methods
+be. It exists to be read: every client built on libtacky (a Tauri desktop
+shell, a web page, a Swift app) drives the same library through the same methods
 and events, and this one does it in Tacky's own language with nothing in
 the way. It shows the accounts, the chat list and a conversation, and sends
 text. Calls, files, rooms, OMEMO and settings are each a method away in the
@@ -25,28 +25,19 @@ The profile is `~/.config/libtacky/tacky-tk` (taco's `-app-name`), with the
 data and cache roots beside it, so it never shares an account list with
 another product on the machine.
 
-## One executable
+## Where it runs
 
-```sh
-make tacky-tk        # -> dist/tacky-tk
-./dist/tacky-tk      # on any x86-64 Linux with X11; -transient works the same
-```
-
-The same recipe the daemon uses (`tackyd-json` in the root Makefile), with
-another-zippy's wish launcher instead of its tclsh: Tk built from source
-into the binary, `lib/` and this example as the zipfs image, the static
-packages `embed/tackyd_static.c` registers. Inside the image the example's
-`_build/ext/` glob finds nothing and `package require sqlite3` (and
-`tackykeyring`) resolves to the linked-in archive, which is why the file needs no change to be run
-either way. From the superproject: `make -f build.mk tacky-tk` in the
-linux container (`docker/run.sh linux`), which is where the shipped one is
-built.
+Only from a checkout, under the machine's own `wish9.0`: it loads
+`lib/tackydriver` and the rest of `lib/` from the tree beside it and the C
+extensions from `_build/ext/`. There is no one-file build of it; the
+backend ships as `dist/libtacky.a` for hosts that link it and as
+`dist/tackyd-json` for hosts that spawn it, and neither carries Tk.
 
 ## What it shows
 
-1. **Boot.** `package require libtacky`, then `tacky_init` with the four
-   options a host has to settle: whether stores live on disk, which
-   product owns the profile, what the client calls itself on the wire, and
+1. **Boot.** `package require tackydriver` (`lib/tackydriver`), then
+   `tacky_init` with the four options a host has to settle: whether stores
+   live on disk, which product owns the profile, what the client calls itself on the wire, and
    which media backend calls run on (`auto`: webrtc or datachannel, whichever the
    build carries; `remote` when it carries neither, since this client draws no calls).
    From here on `tacky` is the library.
@@ -78,9 +69,9 @@ a word. `unlisten T` drops every listener and pending answer tagged `T`,
 which is how the client changes account or chat cleanly.
 
 In this interpreter a method without `-command` answers in place (the read
-watermark uses that); with `-command` the same code also works when Tacky
-runs in a thread (`tacky_init_threaded` in `lib/libtacky/tacky.tcl`); a
-separate process is the JSON daemon's (`examples/tackyd-json`).
+watermark uses that); with `-command` the answer comes through the same
+callback tokens a host over the JSON contract gets (`lib/tackywire`), so
+the code reads the same either way.
 
 ## The test
 
