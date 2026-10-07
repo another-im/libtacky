@@ -87,9 +87,15 @@ proc ::tacky::session::bind::Request {S offer} {
     variable NS_CSI
     set inline [Child $offer inline $NS_SASL2]
     set bind2 [Child $inline bind $NS_BIND2]
-    Set $S bind [dict create carbons 0 csi 0 bound {} id ""]
-    if {$bind2 eq ""} { return "" }
+    # What a bound or resumed session has, standing in for the features no
+    # server sends after such a <success/>: the bind's inline list, and
+    # XEP-0198 when the offer's own <inline/> has <sm/> -- that one with or
+    # without Bind 2, since an inline resume needs none.
     set features [OfferedInline $offer]
+    set bound $features
+    if {[Child $inline sm $NS_SM] ne "" && $NS_SM ni $bound} { lappend bound $NS_SM }
+    Set $S bind [dict create carbons 0 csi 0 bound $bound id ""]
+    if {$bind2 eq ""} { return "" }
     set kids [list [E tag $NS_BIND2 {} {} [Software $S]]]
     if {$NS_SM in $features} {
         if {[sm::Resumable $S]} {
@@ -115,12 +121,6 @@ proc ::tacky::session::bind::Request {S offer} {
             Dset $S bind csi 1
         }
     }
-    # What a bound session has, standing in for the features no server sends
-    # after a <success/> that binds: the bind's inline list, and XEP-0198
-    # when the offer's own <inline/> has <sm/>.
-    set bound $features
-    if {[Child $inline sm $NS_SM] ne "" && $NS_SM ni $bound} { lappend bound $NS_SM }
-    Dset $S bind bound $bound
     Dset $S auth bind2 1
     return [E bind $NS_BIND2 {} $kids]
 }

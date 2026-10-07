@@ -348,15 +348,21 @@ proc ::tacky::session::sasl::Mechanisms {S features} {
     if {$offer ne ""} {
         set offered [Offered $offer mechanism $NS_SASL2]
     } else {
-        set offered [Offered [Child $features mechanisms $NS_SASL] mechanism $NS_SASL]
+        set offered [Offered [Child $features mechanisms $NS_SASL] mechanism $NS_SASL 0]
     }
     if {[catch {Pick $S $offered [CbTypes $features]} pick]} { return [list error $pick] }
     return [dict get $pick mech]
 }
 
-proc ::tacky::session::sasl::Offered {node tag ns} {
+# The mechanisms an offer lists: SASL2's trimmed, RFC 6120's as the server
+# wrote them, as the Rust session read each -- XEP-0474's hash is over these
+# bytes, so a server that pads its names is hashed as it padded them.
+proc ::tacky::session::sasl::Offered {node tag ns {trim 1}} {
     set out {}
-    foreach m [Children $node $tag $ns] { lappend out [string trim [dict get $m body]] }
+    foreach m [Children $node $tag $ns] {
+        set b [dict get $m body]
+        lappend out [expr {$trim ? [string trim $b] : $b}]
+    }
     return $out
 }
 
@@ -420,7 +426,7 @@ proc ::tacky::session::sasl::Begin {S features} {
     set mechs [Child $features mechanisms $NS_SASL]
     if {$mechs eq ""} { return 0 }
     stream::Phase $S sasl
-    Start $S [Offered $mechs mechanism $NS_SASL]
+    Start $S [Offered $mechs mechanism $NS_SASL 0]
     return 1
 }
 
@@ -991,9 +997,20 @@ proc ::tacky::session::sasl::Success2 {S node} {
         # on the same stream (XEP-0388 §2.6.1), and the RFC 6120 bind (or
         # the resume the offer had no room for) takes it from there. A
         # refused inline resume is reported all the same.
+        # A <resume/> that went inline and got no answer was refused all
+        # the same: the server signed in without resuming, and the session
+        # it held is gone (stream.rs's on_sasl2_success). Its id must not go
+        # out again in an RFC 6120 <resume/> behind the features.
         set failed [Child $node failed $NS_SM]
+        if {$failed eq "" && [sm::ResumeSent $S]} {
+            set failed [E failed $NS_SM]
+        }
         if {$failed ne ""} { sm::Inline $S $failed }
     }
+    # A sign-in Ready refused (a foreign bound JID) ended the connection:
+    # the token in its <success/> is dropped with it, as the Rust session's
+    # queued event was, and never reaches the host after its auth_error.
+    if {![Get $S conn]} return
     if {$token ne ""} {
         fast::Issued $S $token
     } else {

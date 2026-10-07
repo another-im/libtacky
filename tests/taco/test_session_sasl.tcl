@@ -1082,3 +1082,48 @@ test relay-exception-gets-only-plus {over the relay with its certificate untrust
     arig::unrelay
     catch {::arig::rpeer destroy}
 } -result {1 -1 1 tls-exporter}
+
+# -- the review of 2026-10-07 ------------------------------------------------------------
+
+test sasl2-unanswered-inline-resume-is-refused {an inline <resume/> answered by a <success/> that neither resumes nor binds, with no <failed/>, is refused all the same: the id is dropped and the features behind get a bind, never a second <resume/> (stream.rs on_sasl2_success, `asked`)} -body {
+    arig::new
+    ::tacky::session::Dset $::arig::S sm id sid-1
+    ::tacky::session::Dset $::arig::S sm durable_h 3
+    arig::open
+    feats "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism><inline><sm xmlns='$NS_SM'/></inline></authentication>"
+    set a [lindex [out] 0]
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test</authorization-identifier></success>"
+    feats "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/><sm xmlns='$NS_SM'/>"
+    list [attr [child $a resume $NS_SM] previd] [shape [out]] [st resumable]
+} -result {sid-1 iq 0}
+
+test sasl2-token-dropped-when-ready-refuses-the-jid {a <success/> binding a foreign JID and carrying a token: the auth error ends it, and no fast_token follows it} -body {
+    arig::new
+    arig::open
+    feats [sasl2 1]
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>victim@other.test/abc</authorization-identifier>\
+        <bound xmlns='$NS_BIND2'/><token xmlns='$NS_FAST' token='tok-x' expiry='2036-01-01T00:00:00Z'/></success>"
+    types
+} -result {auth_error}
+
+test sasl2-inline-sm-without-bind2-is-provisional {an offer with inline <sm/> and no Bind 2: a resumed <success/> leaves XEP-0198 among the provisional features} -body {
+    arig::new
+    ::tacky::session::Dset $::arig::S sm id sid-1
+    arig::open
+    feats "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism><inline><sm xmlns='$NS_SM'/></inline></authentication>"
+    out
+    el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier>\
+        <resumed xmlns='$NS_SM' previd='sid-1' h='0'/></success>"
+    set r [lindex [of [notable] ready] 0]
+    list [dict get $r resumed] [dict get $r features] [::tacky::session::Get $::arig::S provisional]
+} -result {1 urn:xmpp:sm:3 1}
+
+test ssdp-hash-over-the-names-as-written {RFC 6120 mechanism names go into XEP-0474's hash as the server wrote them, padding and all, as the Rust session read them} -body {
+    arig::new
+    arig::open
+    feats "<mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>SCRAM-SHA-256</mechanism><mechanism> PLAIN </mechanism></mechanisms>"
+    set a [lindex [out] 0]
+    set h [binary encode base64 [fpeer::SsdpHash SCRAM-SHA-256 [list SCRAM-SHA-256 " PLAIN "] absent]]
+    el [challenge $a $NS_SASL 4096 ",h=$h"]
+    list [attr $a mechanism] [shape [out]] [types]
+} -result {SCRAM-SHA-256 response {}}
