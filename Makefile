@@ -66,7 +66,7 @@ LIB_NAME     := tacky
 LIB_SHIM_SRC := embed/tacky.c
 
 # Only the script tree goes into the image: embed/tacky.c boots the backend
-# through tacky/wire. `tests/` is a development artefact, and so is
+# through tacky/core/wire.tcl. `tests/` is a development artefact, and so is
 # tests/driver, the in-process driver the suites and the Tk example run
 # from a checkout; the shared extensions are built under _build/ext/,
 # outside SOURCES.
@@ -77,7 +77,7 @@ APP_EXCLUDE  := tests dist
 # modules below (tclwuffs left on 2026-09-29, the user's ruling: Tacky
 # decodes no images, thumbnails are the hosts'). Everything else in the
 # archive is ours and is merged below: the extensions in ext/, the sqlite3
-# package (SQLCipher, ext/sqlite3, since 2026-09-29) and crypto
+# package (SQLCipher, since 2026-09-29; its suites in ext/core/tests) and crypto
 # (ext/crypto), both over tacky-crypto, omemo over the tacky-omemo
 # crate, and the Rust core; on a webrtc build the media binding
 # ext/media with no implementation linked in, which opens
@@ -167,11 +167,6 @@ EXT_STATIC_DIR := $(BUILDDIR)/ext-static
 EXT_CFLAGS     := $(TCL_CFLAGS) -DUSE_TCL_STUBS -O2 -fPIC \
                   -fvisibility=hidden -Wall -Wextra
 
-$(EXT_STATIC_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c $(EXT_SRC)/keyring/keyring.h $(EXT_COMMON_H) $(TCLSH)
-	mkdir -p $(@D)
-	$(CC) $(EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackykeyring.o
-
 # sqlite3: the SQLCipher amalgamation, its tclsqlite.c and our tacky-crypto
 # provider (deps.mk: SQLCIPHER_AMALG, SQLITE3_PROVIDER, SQLCIPHER_CFLAGS), the
 # same three objects the shared _build/ext/sqlite3/sqlite3.so is made of, as an
@@ -197,15 +192,18 @@ $(SQLCIPHER_AMALG): $(TCLSH)
 endif
 
 # core: the binding of tacky-core, the package tacky::core (the core's
-# commands, the XML boundary, the TLS channel) over the same Rust archive.
-$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(EXT_SRC)/core/core.h $(EXT_SRC)/core/view.h $(EXT_COMMON_H) $(TCLSH)
+# commands, the XML boundary, JSON, the keyring and the profile lock, the TLS
+# channel) over the same Rust archive.
+$(EXT_STATIC_DIR)/libtackycore.a: $(TACKYCORE_SRCS) $(TACKYCORE_HDRS) $(EXT_COMMON_H) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
+	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(CC) $(EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
+	    $(@D)/tackytls.o $(@D)/view.o
 
 # omemo: the ratchet's commands (tacky::omemo::ratchet), over the crate's own
 # archive, merged below beside the core's.
@@ -219,7 +217,7 @@ $(EXT_STATIC_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c $(TACKY_CRYPTO_DI
 	$(CC) $(EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(AR) rcs $@ $(@D)/tackycrypto.o
 
-EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a $(EXT_STATIC_DIR)/libtackykeyring.a \
+EXT_STATIC_LIBS := $(EXT_STATIC_DIR)/libsqlite3tcl.a \
                    $(EXT_STATIC_DIR)/libtackycore.a $(EXT_STATIC_DIR)/libtackyomemo.a \
                    $(EXT_STATIC_DIR)/libtackycrypto.a
 
@@ -547,13 +545,8 @@ ANDROID_OMEMO_A  ?= $(abspath _build/android/deps/target/aarch64-linux-android/r
 A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
-A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackykeyring.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
+A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
               $(A_EXT_DIR)/libtackycrypto.a
-
-$(A_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c
-	mkdir -p $(@D)
-	$(A_CC) $(A_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -570,9 +563,11 @@ $(A_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
+	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(A_CC) $(A_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
+	    $(@D)/tackytls.o $(@D)/view.o
 
 $(A_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
@@ -688,13 +683,8 @@ IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_
 I_EXT_CFLAGS := $(I_CFLAGS) -I$(I_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
-I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackykeyring.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
+I_EXT_LIBS := $(I_EXT_DIR)/libsqlite3tcl.a $(I_EXT_DIR)/libtackycore.a $(I_EXT_DIR)/libtackyomemo.a \
               $(I_EXT_DIR)/libtackycrypto.a
-
-$(I_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c
-	mkdir -p $(@D)
-	$(I_CC) $(I_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -711,9 +701,11 @@ $(I_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
+	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(I_CC) $(I_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(I_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
+	    $(@D)/tackytls.o $(@D)/view.o
 
 $(I_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)
@@ -803,7 +795,7 @@ ios-lib:
 #   file and pipe calls; the one the first link proof added) -- and naming
 #   them is the host's business (the Tauri shell's Windows link); an archive
 #   records no such thing.
-# * The transfers' HTTP client is Tcl (tacky/https, in the image) over
+# * The transfers' HTTP client is Tcl (tacky/net, in the image) over
 #   tacky::core::tls (in the archive), as on every other target; which backend a
 #   Windows host picks is TRANSFER.md §3's.
 #
@@ -852,13 +844,8 @@ WIN_OMEMO_A    ?= $(WIN_DEPS_OUT)/target/x86_64-pc-windows-gnu/release/libtacky_
 W_EXT_CFLAGS := -I$(W_ZPREFIX)/include -DUSE_TCL_STUBS -DSTATIC_BUILD \
                 -O2 -fvisibility=hidden -Wall -Wextra
 
-W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackykeyring.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
+W_EXT_LIBS := $(W_EXT_DIR)/libsqlite3tcl.a $(W_EXT_DIR)/libtackycore.a $(W_EXT_DIR)/libtackyomemo.a \
               $(W_EXT_DIR)/libtackycrypto.a
-
-$(W_EXT_DIR)/libtackykeyring.a: $(EXT_SRC)/keyring/keyring.c
-	mkdir -p $(@D)
-	$(W_CC) $(W_EXT_CFLAGS) -I$(EXT_SRC)/keyring -c -o $(@D)/tackykeyring.o $<
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackykeyring.o
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -875,9 +862,11 @@ $(W_EXT_DIR)/libtackycore.a: $(TACKYCORE_SRCS)
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackycore.o $(EXT_SRC)/core/core.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyxml.o $(EXT_SRC)/core/xml.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackyjson.o $(EXT_SRC)/core/json.c
+	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackykeyring.o $(EXT_SRC)/core/keyring.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/tackytls.o $(EXT_SRC)/core/tls.c
 	$(W_CC) $(W_EXT_CFLAGS) -c -o $(@D)/view.o $(EXT_SRC)/core/view.c
-	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackytls.o $(@D)/view.o
+	rm -f $@ && $(W_AR) rcs $@ $(@D)/tackycore.o $(@D)/tackyxml.o $(@D)/tackyjson.o $(@D)/tackykeyring.o \
+	    $(@D)/tackytls.o $(@D)/view.o
 
 $(W_EXT_DIR)/libtackyomemo.a: $(EXT_SRC)/omemo/omemo.c
 	mkdir -p $(@D)

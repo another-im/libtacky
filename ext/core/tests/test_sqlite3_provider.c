@@ -17,7 +17,7 @@
  * lives there) and libtacky_crypto.a, by deps.mk's test-sqlite3 and
  * coverage.mk's coverage-embed:
  *
- *     cc -I<sqlcipher-src> -I<tacky-crypto>/include -o test_provider test_provider.c \
+ *     cc -I<sqlcipher-src> -I<tacky-crypto>/include -o test_sqlite3_provider test_sqlite3_provider.c \
  *        sqlcipher_tacky.o sqlite3.o libtacky_crypto.a -lpthread -lm -ldl \
  *        -Wl,--wrap=tacky_crypto_random,--wrap=tacky_crypto_hmac_new,--wrap=tacky_crypto_hmac_finish \
  *        -Wl,--wrap=tacky_crypto_pbkdf2,--wrap=tacky_crypto_aes_encrypt,--wrap=tacky_crypto_aes_decrypt

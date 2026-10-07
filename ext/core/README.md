@@ -7,25 +7,30 @@ are `{TACKY tacky::core <code> <NAME>}`. Until 2026-10-07 it provided three
 packages, `tackycore`, `tackyxml` and `tackytls` (the last two extensions
 of their own until earlier that day), with the commands `tacky::stream`,
 `tacky::xml::*` and `tacky::tls::*` and errorcodes `{ATCL <package> ...}`;
-the codes and names are unchanged.
+the codes and names are unchanged. The keyring was the extension
+`tacky::keyring::native` (`ext/keyring/`, `tackykeyring.so`,
+`Tackykeyring_Init`, `make keyring`) until the core/net regrouping later that
+day; it is `keyring.c` here now and provides no package of its own.
 
 | file | commands | over |
 |---|---|---|
 | `core.c` | `tacky::core::stream new/connect/open/send/close/binding/info/stats/destroy/now` | the stream core (`tacky_stream_*`), each handle an event source of its thread |
 | `xml.c` | `tacky::core::xml::parse`, `tacky::core::xml::write` | the XML fragments (`tacky_xml_*`) |
 | `json.c` | `tacky::core::json::parse`, `tacky::core::json::string/object/array` | JSON read through the crate's serde_json (`tacky_json_*`), written by quoting |
+| `keyring.c` | `tacky::core::keyring::native::call`, `::lock_profile`, `::unlock_profile` | the keyring (`tacky_keyring_call`, one stateless JSON call per method) and the profile lock (a kernel advisory lock on the profile directory's `.lock`) |
 | `tls.c` | `tacky::core::tls::import/socket/handshake/status` | the sans-io TLS object (`tacky_tls_*`) |
-| `view.c` | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the other three |
+| `view.c` | -- | the element view to and from a node dict, the certificate report, link and counters as dicts, for the others |
 
 `deps.mk`'s `core` (`make core`) builds `_build/ext/core/`:
-`tackycore.so`, linked against the one `libtacky_core.so` beside
-tackykeyring.so (RUNPATH `$ORIGIN/../keyring`), and a `pkgIndex.tcl`
+`tackycore.so`, linked against `libtacky_core.so`, the crate's cdylib,
+copied beside it (RUNPATH `$ORIGIN`; one shared copy of the Rust library
+for whatever in the process links it), and a `pkgIndex.tcl`
 that names `tacky::core`, loaded as `Tackycore`. In
-`libtacky.a` it is one static library, `libtackycore.a` of five objects,
+`libtacky.a` it is one static library, `libtackycore.a` of six objects,
 registered by `embed/tacky.c` directly (`embed/extensions.h`'s
 `TACKY_EXTENSIONS` list), so `package require` finds it already provided
 with no index at all. The browser build (`platforms/wasm.mk`) compiles
-`core.c`, `xml.c`, `json.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
+`core.c`, `xml.c`, `json.c`, `keyring.c` and `view.c` with `-DTACKY_WITHOUT_TLS`, which
 means only "no `tacky::core::tls`": the browser's core has no sans-io TLS object
 (the page's WebSocket does the TLS), so `tls.c` is left out, while
 `tacky::core::stream` is there as everywhere, over the browser's stream core
@@ -34,15 +39,42 @@ element view both ways. Until 2026-10-07 the extension also carried the
 Rust session's frame commands, over the same delivery; the Tcl session
 (`tacky/xmpp/session/`) took their place.
 
-`make test-core` runs the four suites under `tests/`, each followed
+`make test-core` runs the five suites under `tests/`, each followed
 by its fault suite under `tests/c/fault_shim.c` (what no input makes
-the FFI say), then Tacky's `tests/tcl/test_session.tcl`. Each suite is a
-plain script that takes the extension's directory:
+the FFI say), then Tacky's `tests/tcl/test_session.tcl` and the store's
+suites (`test_storage_package.tcl`, `test_boot.tcl`,
+`test_profile_lock.tcl`, `test_driver.tcl`; `test-keyring`'s until
+2026-10-07). Each suite is a plain script that takes the extension's
+directory:
 
-    tclsh9.0 tests/test_stream.tcl _build/ext/core ?<relay>?
-    tclsh9.0 tests/test_xml.tcl    _build/ext/core
-    tclsh9.0 tests/test_json.tcl   _build/ext/core
-    tclsh9.0 tests/test_tls.tcl    _build/ext/core <tls-test-server>
+    tclsh9.0 tests/test_stream.tcl  _build/ext/core ?<relay>?
+    tclsh9.0 tests/test_xml.tcl     _build/ext/core
+    tclsh9.0 tests/test_json.tcl    _build/ext/core
+    tclsh9.0 tests/test_keyring.tcl _build/ext/core
+    tclsh9.0 tests/test_tls.tcl     _build/ext/core <tls-test-server>
+
+`tests/` also holds the `sqlite3` package's suites (`ext/sqlite3/tests/`
+until 2026-10-07), which `make test-sqlite3` runs against
+`_build/ext/sqlite3/`: `test_sqlite3.tcl` through SQL, with the reference
+databases in `fixtures/`, and `test_sqlite3_provider.c`, SQLCipher's
+crypto provider called through its table.
+
+## tacky::core::keyring::native: the keyring and the profile lock
+
+    tacky::core::keyring::native::call METHOD JSON          -> JSON
+    tacky::core::keyring::native::lock_profile DIR ?LABEL?  -> handle (tackykeyringlockN)
+    tacky::core::keyring::native::unlock_profile HANDLE
+
+`call` is the whole binding to the keyring: `tacky_keyring_call(method,
+json_in, &json_out)`, the `.keys` file, Argon2id, XChaCha20-Poly1305 and
+random bytes, one stateless call per method; the typing (dicts in and out,
+base64 for bytes) is the Tcl package `tacky::core::keyring`'s. Its errors are
+`{TACKY tacky::core::keyring::native <code> <NAME>}`: ARG, IO, WRONG_SECRET,
+TAMPERED, PANIC, OTHER. `lock_profile` takes a kernel advisory lock on the
+profile directory's `.lock` and stamps it with the label and pid; a second
+holder is LOCK_HELD naming the first, any other failure LOCK_IO;
+`unlock_profile` releases it, and an interpreter's deletion releases what it
+held.
 
 ## tacky::core::stream: the stream
 
@@ -144,7 +176,7 @@ quote, the backslash and the controls, and U+0000 and a lone surrogate as
 TLS as a stacked channel over any byte channel, in the manner of `zlib
 push`, with the XMPP connection's roots and the user's accepted
 certificates (`-pin`, `-ignore-until`; CERTPIN): the transport of
-tacky/https's https (HTTP-TCL.md §2), which loads it at its first https
+tacky/net's https (HTTP-TCL.md §2), which loads it at its first https
 request. `socket` is `::socket` and then `import`, what `http::register
 https 443 tacky::core::tls::socket` calls. Non-blocking mode and the readable
 and writable events work as on a socket; a TLS failure is a channel error with

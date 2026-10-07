@@ -8,13 +8,11 @@
 # -cafile. The plain-TCP peers (one that hangs up, one that answers
 # garbage) run in this interpreter's event loop.
 #
-# Usage: tclsh9.0 test_tls.tcl /path/to/_build/ext/core /path/to/tls-test-server ?/path/to/_build/ext/keyring?
-#   The keyring directory defaults to the sibling of the core one;
-#   the shared Rust library lives there.
+# Usage: tclsh9.0 test_tls.tcl /path/to/_build/ext/core /path/to/tls-test-server
+#   The shared Rust library, libtacky_core.so, lives beside tackycore.so.
 set extdir [file normalize [lindex $argv 0]]
 set server [file normalize [lindex $argv 1]]
-set apsdir [expr {[llength $argv] > 2 ? [lindex $argv 2] : [file join [file dirname $extdir] keyring]}]
-lappend auto_path $extdir $apsdir
+lappend auto_path $extdir
 package require tacky::core
 
 set fails 0
@@ -212,7 +210,7 @@ while {![set done [tacky::core::tls::handshake $c]] && $n < 500} { incr n; after
 check "a non-blocking handshake: 0 while running, then 1" {$done == 1 && $n > 0}
 close $c
 
-# The shape tacky/https uses: its own connect, import on the connected
+# The shape tacky/net uses: its own connect, import on the connected
 # socket, and tacky::core::tls::handshake called on each readable event until it
 # answers 1; only then the request.
 array unset ::got

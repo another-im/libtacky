@@ -9,12 +9,13 @@
 #include "../../tacky-core/include/tacky_core.h"
 #include "../../tacky-core/include/tacky_ffi.h"
 
-/* The XML, JSON and TLS parts of `tacky::core` (xml.c, json.c, tls.c):
- * their commands, created from Tackycore_Init. A build
+/* The XML, JSON, keyring and TLS parts of `tacky::core` (xml.c, json.c,
+ * keyring.c, tls.c): their commands, created from Tackycore_Init. A build
  * whose core has no TLS object (the browser's: tacky-core without `net`)
  * defines TACKY_WITHOUT_TLS and leaves tls.c out. */
 int tackyxml_init(Tcl_Interp *interp);
 int tackyjson_init(Tcl_Interp *interp);
+int tackykeyring_init(Tcl_Interp *interp);
 #ifndef TACKY_WITHOUT_TLS
 int tackytls_init(Tcl_Interp *interp);
 #endif

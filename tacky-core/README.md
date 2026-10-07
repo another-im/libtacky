@@ -7,8 +7,8 @@ and, in its `ffi` module (`src/ffi/`, the crate another-xmpp-ffi until
 2026-09-29), the one C ABI every host links. The host runs the XMPP session
 over a stream: authentication, binding, stream management and every stanza
 are the host's (until 2026-10-07 the session was Rust, the crate tacky-xmpp).
-libtacky's ext/core (the package `tacky::core`) and
-ext/keyring bind it for Tcl.
+libtacky's ext/core (the package `tacky::core`, the keyring's commands
+among it) binds it for Tcl.
 
 ## The stream core (`src/stream/`)
 

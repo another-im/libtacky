@@ -1,5 +1,7 @@
-# The sqlite3 package (ext/sqlite3: SQLCipher over tacky-crypto) under the
-# machine's tclsh. Plain asserts, the shape of the other extension suites.
+# The sqlite3 package (SQLCipher over tacky-crypto, built into
+# _build/ext/sqlite3/ by deps.mk's `sqlite3`) under the machine's tclsh. Plain
+# asserts, the shape of the other extension suites. In ext/sqlite3/tests
+# until 2026-10-07; the store's package suites live with the core's since.
 # Usage: tclsh9.0 test_sqlite3.tcl ?-allow-skip? /path/to/_build/ext/sqlite3 ?/path/to/sqlcipher-src?
 # The SQLCipher tree (deps.mk passes SQLCIPHER_SRC, the tarball it fetches
 # and unpacks under _build/sqlcipher/) holds the reference databases the
@@ -213,7 +215,7 @@ check "the raw key alone reads back too (the salt comes from the file)" {[db eva
 db close
 
 # ---- files the LibreSSL provider wrote ------------------------------------
-# tests/fixtures/*.db were written once by sqlcipher_libressl.c, the provider
+# fixtures/*.db were written once by sqlcipher_libressl.c, the provider
 # before this one (develop at e42b238d, LibreSSL 4.3.2), forty rows each:
 # passphrase.db under SQLCipher 4's defaults (PBKDF2-HMAC-SHA512 of 256,000
 # rounds, HMAC-SHA512, 4096-byte pages), rawkey-sha256.db under a raw key

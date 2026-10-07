@@ -7,12 +7,14 @@
  * and its archive in the Makefile's EXT_STATIC_LIBS (and in the cross
  * builds' lists); nothing else names it.
  *
- *   X(Sqlite3)       sqlite3: SQLCipher over tacky-crypto, the store (ext/sqlite3)
- *   X(Tackykeyring)  the keyring over the Rust core (ext/keyring)
+ *   X(Sqlite3)       sqlite3: SQLCipher over tacky-crypto, the store (deps.mk's
+ *                    sqlite3; its suites in ext/core/tests)
  *   X(Tackycore)     the package tacky::core: tacky::core::stream, the Rust
  *                    stream core, tacky::core::xml (the carried stanzas'
- *                    XML) and tacky::core::tls (TLS as a stacked channel,
- *                    for tacky/https) (ext/core)
+ *                    XML), tacky::core::json, tacky::core::keyring::native
+ *                    (the keyring and the profile lock; the extension
+ *                    Tackykeyring until 2026-10-07) and tacky::core::tls
+ *                    (TLS as a stacked channel) (ext/core)
  *   X(Tackyomemo)    the OMEMO ratchet's commands over tacky-omemo (ext/omemo)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)
@@ -30,7 +32,6 @@
 
 #define TACKY_EXTENSIONS(X) \
     X(Sqlite3)              \
-    X(Tackykeyring)         \
     X(Tackycore)            \
     X(Tackyomemo)           \
     X(Tackycrypto)            \
