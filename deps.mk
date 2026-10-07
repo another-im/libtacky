@@ -1441,7 +1441,7 @@ gen-api:
 ##   every change to the code, so they are refreshed by `make docs` for a
 ##   release or a docs commit (tools/stats.py --readme --check says whether
 ##   they are current) and are not a gate
-## doap: schema/tacky.doap (XEP-0453), generated from README.md's feature
+## doap: schema/tacky.doap (XEP-0453), generated from docs/features.md's feature
 ##   table by tools/doap.py; `python3 tools/doap.py --check` says whether it
 ##   is current. Part of `docs`; like stats, not a gate
 ## handbook: dist/HANDBOOK.md, the schema's methods and events with the

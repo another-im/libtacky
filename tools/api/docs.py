@@ -27,7 +27,7 @@ FRAGMENTS = os.path.join(S.ROOT, 'docs')
 
 # The hand-written parts after the guides: (title, file under docs/), each
 # file's `## ` headings its sections. Missing files are left out.
-PARTS = [('Building and testing', 'building.md'), ('Debugging', 'debugging.md'), ('Hacking', 'hacking.md')]
+PARTS = [('Supported features', 'features.md'), ('Building and testing', 'building.md'), ('Debugging', 'debugging.md'), ('Hacking', 'hacking.md')]
 
 # The signature block's layout: the arrow column, and where a line wraps.
 ARROW_COL = 60
