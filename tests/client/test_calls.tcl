@@ -711,18 +711,6 @@ test calls-native-ignores-remote-reports {with the native engine, a page's repor
 # row into the peer's chat, so history reads "Missed call" or "Outgoing call,
 # 3 min" the way Dino's does.
 
-# The call rows of a chat, newest first: {state direction duration_ms video sid}.
-proc calls_logged {peerBare} {
-    set out {}
-    foreach m [dict get [c message messagestore get latest $peerBare] messages] {
-        set c [dict get $m content]
-        if {[dict get $c type] ne "call"} continue
-        lappend out [list [dict get $c state] [dict get $c direction] \
-            [dict get $c duration_ms] [dict get $c video] [dict get $c sid]]
-    }
-    return $out
-}
-
 test calls-retracted-ring-is-a-missed-call {a caller who takes the call back leaves a missed call in the chat} \
     {*}$calls_env -body {
         c.conn feed [calls_jmi_in propose tk-log1 $PEER]

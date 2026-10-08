@@ -24,14 +24,30 @@ proc calls_last_written {} {
     return [lindex [c.conn get_written] end]
 }
 
-proc calls_jmi_in {action sid from} {
+# $reason, when given, is the XEP-0166 condition the JMI <reason/> carries.
+proc calls_jmi_in {action sid from {reason ""}} {
     j message -from $from -to user@test.example.com -type chat {
         j $action -ns urn:xmpp:jingle-message:0 -id $sid {
             if {$action eq "propose"} {
                 j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
             }
+            if {$reason ne ""} {
+                j reason -ns urn:xmpp:jingle:1 { j $reason }
+            }
         }
     }
+}
+
+# The call rows of a chat, newest first: {state direction duration_ms video sid}.
+proc calls_logged {peerBare} {
+    set out {}
+    foreach m [dict get [c message messagestore get latest $peerBare] messages] {
+        set c [dict get $m content]
+        if {[dict get $c type] ne "call"} continue
+        lappend out [list [dict get $c state] [dict get $c direction] \
+            [dict get $c duration_ms] [dict get $c video] [dict get $c sid]]
+    }
+    return $out
 }
 
 # The last IQ written: a JMI <finish/> may follow the stanza a test is

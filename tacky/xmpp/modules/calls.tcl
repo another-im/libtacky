@@ -376,7 +376,9 @@ snit::type tacky_calls {
     #                it rang out)
     #   unanswered   outgoing, and the peer never answered
     #   declined     incoming: we declined; outgoing: the peer declined
-    #   failed       media or negotiation failed, or the stream went away
+    #   failed       media or negotiation failed, here or at the peer (a
+    #                terminate or finish naming one of FAULTS), or the
+    #                stream went away
     #   other_device another device of ours took, or ended, the call
     # <Ended> (or <Failed>) carries it, and the chat keeps a row of it
     # through message log_call, so history reads "Outgoing call, 3 min" or
@@ -432,6 +434,16 @@ snit::type tacky_calls {
         set call [dict get $Calls $sid]
         if {[dict get $call answered_ts] ne ""} { return ended }
         return $ifUnanswered
+    }
+
+    # The XEP-0166 conditions that say a session broke rather than ended
+    # (success, decline, busy, cancel, gone, expired): a peer that ends a
+    # session with one of them failed, and the call fails here too, not
+    # reads as hung up or unanswered.
+    typevariable FAULTS {
+        connectivity-error failed-application failed-transport general-error
+        incompatible-parameters media-error security-error timeout
+        unsupported-applications unsupported-transports
     }
 
     # Nobody answers forever. Incoming, the caller usually retracts; if it
@@ -1839,13 +1851,20 @@ snit::type tacky_calls {
 
     # <finish/> (§3.5): the peer says the session is over. Normally its
     # session-terminate said so first and the call is gone; if we still
-    # hold it -- the terminate lost, or never sent -- it ends here. A
-    # finish from a sibling of ours is about a call that device had.
+    # hold it -- the terminate lost, or never sent -- it ends here, failed
+    # if its <reason/> names one of FAULTS (the peer's media path broke).
+    # A finish from a sibling of ours is about a call that device had.
     method HandleJmiFinish {stanza sid from} {
         if {![$self PeerMatches $sid $from]} return
         set call [dict get $Calls $sid]
         if {[dict get $call state] in {proposed ringing}} return
         $self TeardownMedia $sid
+        set child [xsearch $stanza finish -ns urn:xmpp:jingle-message:0 -get node]
+        set reason [lindex [xsearch $child reason * -get tag] 0]
+        if {$reason in $FAULTS} {
+            $self Finish $sid failed "the peer reported $reason" Failed
+            return
+        }
         set ifUnanswered [expr {[dict get $call initiator] ? "unanswered" : "missed"}]
         $self Finish $sid [$self Outcome $sid $ifUnanswered] finished
     }
@@ -2750,10 +2769,15 @@ snit::type tacky_calls {
         # The sender was checked before anything was acked (OnJingleIq).
         $self AckIq $stanza
         $self TeardownMedia $sid
-        # The peer's <reason/> child names why (XEP-0166 §7.4); a peer that
-        # ends a call it never let connect declined it if we called, and
-        # took its call back if we were the one ringing.
+        # The peer's <reason/> child names why (XEP-0166 §7.4): one of
+        # FAULTS fails the call; otherwise a peer that ends a call it never
+        # let connect declined it if we called, and took its call back if
+        # we were the one ringing.
         set reason [lindex [xsearch $jingle reason * -get tag] 0]
+        if {$reason in $FAULTS} {
+            $self Finish $sid failed "the peer reported $reason" Failed
+            return
+        }
         set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "declined" : "missed"}]
         if {$reason in {decline busy}} { set ifUnanswered declined }
         $self Finish $sid [$self Outcome $sid $ifUnanswered] $reason

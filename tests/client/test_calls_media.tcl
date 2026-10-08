@@ -1427,4 +1427,101 @@ test media-finish-from-a-stranger-is-ignored {a <finish/> from anyone but the se
         dict exists [calls_state] $sid
     } -result 1
 
+# -- The peer's side failed --
+#
+# A peer whose media or negotiation broke ends the session naming the fault
+# (XEP-0166 §7.4, XEP-0353 §3.5), and the call fails on this side too
+# instead of reading as hung up or unanswered.
+
+# The peer ending $sid with a session-terminate whose <reason/> is $reason.
+proc media_terminate {sid reason} {
+    c.conn feed [j iq -type set -from $::MEDIA_PEER -to user@test.example.com -id st-$sid {
+        j jingle -ns urn:xmpp:jingle:1 -action session-terminate -sid $sid {
+            j reason { j $reason }
+        }
+    }]
+}
+
+# The last call event: its name, its -outcome and its -reason ("" for <Ended>).
+proc media_last_end {} {
+    set ev [lindex [calls_events] end]
+    set fields [lrange $ev 1 end]
+    list [lindex $ev 0] [dict get $fields -outcome] [dict getdef $fields -reason ""]
+}
+
+test media-finish-naming-a-fault-fails-a-connected-call {a <finish/> from the peer naming connectivity-error fails a call that had connected, in the event and in the chat} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        mockrtc::fire [media_pc $sid] connectionState state connected
+        c.conn feed [calls_jmi_in finish $sid $::MEDIA_PEER connectivity-error]
+        list [media_last_end] [lindex [calls_logged peer@example.com] 0 0] \
+            [dict exists [calls_state] $sid]
+    } -result {{<Failed> failed {the peer reported connectivity-error}} failed 0}
+
+test media-finish-naming-a-fault-fails-an-answered-call-that-never-connected {a peer that answered, then finished with connectivity-error before media connected, leaves a failed call, not an unanswered one} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        c.conn feed [calls_jmi_in finish $sid $::MEDIA_PEER connectivity-error]
+        string map [list $sid SID] [list [media_last_end] [calls_logged peer@example.com]]
+    } -result {{<Failed> failed {the peer reported connectivity-error}} {{failed out 0 0 SID}}}
+
+test media-finish-naming-a-fault-fails-the-callee-too {the callee hearing the caller's connectivity-error finish fails the call rather than missing it} \
+    {*}$media_env -body {
+        media_callee tk-pf1
+        c.conn feed [calls_jmi_in finish tk-pf1 $::MEDIA_PEER connectivity-error]
+        list [media_last_end] [calls_logged peer@example.com]
+    } -result {{<Failed> failed {the peer reported connectivity-error}} {{failed in 0 0 tk-pf1}}}
+
+test media-finish-with-success-is-still-a-hang-up {a <finish/> from the peer with success ends a connected call as before} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        mockrtc::fire [media_pc $sid] connectionState state connected
+        c.conn feed [calls_jmi_in finish $sid $::MEDIA_PEER success]
+        list [media_last_end] [lindex [calls_logged peer@example.com] 0 0]
+    } -result {{<Ended> ended {}} ended}
+
+test media-failed-call-answers-the-peer-with-connectivity-error {a call failed by the peer's finish says so in our own finish, and says nothing more} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        c.conn feed [calls_jmi_in finish $sid $::MEDIA_PEER connectivity-error]
+        string map [list $sid SID] [list [media_finish_sent] \
+            [lsearch -all -index 1 [media_written] session-terminate]]
+    } -result {{{peer@example.com/phone SID connectivity-error 1}} {}}
+
+test media-terminate-naming-a-fault-fails-the-call {every XEP-0166 fault on the peer's session-terminate fails the call, connected or not} \
+    {*}$media_env -body {
+        set out {}
+        foreach reason {connectivity-error failed-application failed-transport general-error
+                        incompatible-parameters media-error security-error timeout
+                        unsupported-applications unsupported-transports} {
+            foreach connected {0 1} {
+                set sid [media_live_caller]
+                if {$connected} {
+                    mockrtc::fire [media_pc $sid] connectionState state connected
+                }
+                media_terminate $sid $reason
+                lassign [media_last_end] ev outcome why
+                if {$ev ne "<Failed>" || $outcome ne "failed"
+                        || $why ne "the peer reported $reason"} {
+                    lappend out [list $reason $connected $ev $outcome $why]
+                }
+            }
+        }
+        set out
+    } -result {}
+
+test media-terminate-without-a-fault-is-not-a-failure {a session-terminate naming no fault ends the call as before: hung up once connected, declined before} \
+    {*}$media_env -body {
+        set out {}
+        foreach reason {success decline busy cancel gone expired alternative-session} {
+            set sid [media_live_caller]
+            media_terminate $sid $reason
+            lappend out [lrange [media_last_end] 0 1]
+        }
+        set sid [media_live_caller]
+        mockrtc::fire [media_pc $sid] connectionState state connected
+        media_terminate $sid success
+        lappend out [lrange [media_last_end] 0 1]
+    } -result {{<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> declined} {<Ended> ended}}
+
 mockrtc::uninstall
