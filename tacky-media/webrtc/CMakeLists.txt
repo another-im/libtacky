@@ -168,9 +168,8 @@ target_include_directories(tacky_media_webrtc PRIVATE
 
 if(WIN32)
     # src/common.c and common.h are pthreads (the event queue), which
-    # clang-cl with the MSVC runtime does not have: this branch needs a
-    # pthreads (winpthreads built for the MSVC runtime, or a shim over
-    # SRWLOCK and CONDITION_VARIABLE) before it builds; see README.md.
+    # clang-cl with the MSVC runtime does not have: src/tm_thread.h maps
+    # them onto SRWLOCK, CONDITION_VARIABLE and _beginthreadex here.
     # Chromium's flags that reach the ABI: no RTTI, no exceptions.
     target_compile_options(tacky_media_webrtc PRIVATE
         /O2 /w

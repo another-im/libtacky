@@ -60,13 +60,19 @@ cp -f "$W/tacky-media/windows/webrtc/libtackymedia_webrtc.dll" "$dll"
 # What the DLL is: a PE32+ for x86-64 exporting the header's functions,
 # importing no C or C++ runtime DLL (the MSVC runtime is linked statically,
 # /MT, as in webrtc.lib itself; the ucrt, api-ms-win-*, is Windows' own).
-x86_64-w64-mingw32-objdump -f "$dll" | grep -q 'file format pei-x86-64' \
+# objdump's output is read whole first: piped into grep -q under pipefail, an
+# early match kills objdump with SIGPIPE and the pipeline reports failure.
+pe_f=$(x86_64-w64-mingw32-objdump -f "$dll")
+pe_p=$(x86_64-w64-mingw32-objdump -p "$dll")
+grep -q 'file format pei-x86-64' <<<"$pe_f" \
     || { echo "in-image-windows.sh: $dll is not a PE32+ x86-64 DLL" >&2; exit 1; }
-x86_64-w64-mingw32-objdump -p "$dll" | grep -q '\] tacky_media_open$' \
+grep -q ' tacky_media_open$' <<<"$pe_p" \
     || { echo "in-image-windows.sh: $dll does not export tacky_media_open" >&2; exit 1; }
-! x86_64-w64-mingw32-objdump -p "$dll" | grep -iq 'DLL Name: \(msvcp\|vcruntime\|libstdc++\|libgcc\|libwinpthread\)' \
+! grep -iq 'DLL Name: \(msvcp\|vcruntime\|libstdc++\|libgcc\|libwinpthread\)' <<<"$pe_p" \
     || { echo "in-image-windows.sh: $dll imports a C or C++ runtime DLL; it is meant to carry its own" >&2; exit 1; }
 
 echo "==> done"
-ls -l dist/libtacky-win.a "$dll"
-sha256sum dist/libtacky-win.a "$dll"
+out=("$dll")
+[ "$goal" = webrtc ] || out=(dist/libtacky-win.a "$dll")
+ls -l "${out[@]}"
+sha256sum "${out[@]}"

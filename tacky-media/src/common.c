@@ -10,9 +10,11 @@
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <time.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#define strncasecmp _strnicmp
+#else
+#include <strings.h>
 #include <fcntl.h>
 #include <unistd.h>
 #endif

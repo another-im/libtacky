@@ -24,7 +24,7 @@
 
 #include "tacky_media.h"
 
-#include <pthread.h>
+#include "tm_thread.h"
 #include <stdint.h>
 
 #ifdef __cplusplus
