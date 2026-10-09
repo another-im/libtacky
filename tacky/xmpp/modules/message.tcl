@@ -4528,13 +4528,17 @@ snit::type tacky_message {
         set chatJid $opts(-chat)
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
-        # groupchat; the origin-id until the room's echo brings one), and
-        # the room's other members check it against our occupant-id. A PM
-        # (room/nick) is retracted as a 1:1 message is, by its origin-id.
+        # groupchat; the origin-id until the room's echo brings one, which
+        # ReferenceId does not fall back to), and the room's other members
+        # check it against our occupant-id. A PM (room/nick) is retracted as
+        # a 1:1 message is, by its origin-id.
         if {[IsRoomChatJid $chatJid]} {
             set row [$self MessageRowAt $chatJid $opts(-timestamp)]
             if {$row eq "" || [dict get $row own_id] eq ""} return
             set targetId [$self ReferenceId $chatJid $opts(-timestamp)]
+            if {$targetId eq ""} {
+                set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
+            }
         } else {
             set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         }
@@ -4584,8 +4588,11 @@ snit::type tacky_message {
         array set opts {-reason "" -onerror ""}
         array set opts $args
         set chatJid $opts(-chat)
+        if {[$self MessageRowAt $chatJid $opts(-timestamp)] eq ""} return
+        # The room moderates by its own stanza-id, which our send has only
+        # once the room's echo brings it.
         set targetId [$self ReferenceId $chatJid $opts(-timestamp)]
-        if {$targetId eq ""} return
+        if {$targetId eq ""} { error "That message has not reached the room yet" }
         regsub {\?join$} $chatJid {} roomJid
         set roomJid [jid bare $roomJid]
         set reason $opts(-reason)
@@ -4684,8 +4691,11 @@ snit::type tacky_message {
     }
 
     # Wire id that references a stored message: MUC stanza-id, else 1:1
-    # origin/own (reply::pick_id). "" if unresolved. Shared by reactions,
-    # replies, and moderation; corrections/retractions use CorrectionAnchorId.
+    # origin/own (reply::pick_id). "" if unresolved, and in a room for our
+    # own send before its echo, so a reaction to it is not sent (react,
+    # SetReactions), a reply goes out with no pointer (BuildReplyTarget) and
+    # moderation fails. Shared by reactions, replies, and moderation;
+    # corrections/retractions use CorrectionAnchorId.
     method ReferenceId {chatJid targetTs} {
         set row [$self MessageRowAt $chatJid $targetTs]
         if {$row eq ""} { return "" }

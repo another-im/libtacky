@@ -129,16 +129,14 @@ proc reply::quote {quoteBody} {
 }
 
 # Reply id another client resolves against, by chat kind: a room's
-# groupchat uses the stanza-id (server_id) the room stamped; 1:1 and a MUC
-# PM use the origin-id, since the peer never sees our archive's id. Falls through to the next id when one is absent (our own pending
-# send has no server_id yet).
+# groupchat uses the stanza-id (server_id) the room stamped, and only it:
+# the other members resolve nothing else there, so our own send before the
+# room's echo has none to give (""). 1:1 and a MUC PM use the origin-id,
+# since the peer never sees our archive's id, falling through to the next
+# id when one is absent.
 proc reply::pick_id {isMuc serverId originId ownId} {
-    if {$isMuc} {
-        set candidates [list $serverId $originId $ownId]
-    } else {
-        set candidates [list $originId $ownId $serverId]
-    }
-    foreach c $candidates {
+    if {$isMuc} { return $serverId }
+    foreach c [list $originId $ownId $serverId] {
         if {$c ne ""} { return $c }
     }
     return ""

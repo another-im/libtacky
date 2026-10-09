@@ -2931,6 +2931,63 @@ test muc-own-retract-goes-out \
             [dict get [lindex [muc_msgs] 0] retracted]
     } -result {groupchat room@muc.example.com srvA 1 1}
 
+# Before the room's echo our own message has no stanza-id, and the
+# room's other members resolve a reaction, a reply or a moderation by
+# nothing else: what would name it by our origin-id is not sent.
+
+proc muc_unechoed {body} {
+    c message send -chat room@muc.example.com?join -body $body
+    dict get [lindex [muc_msgs] 0] timestamp
+}
+
+test muc-react-before-the-echo-sends-nothing \
+    {a reaction to our own room message before its echo sends nothing and files nothing} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        set ts [muc_unechoed "mine"]
+        c.conn clear
+        c message react -chat room@muc.example.com?join -timestamp $ts -emoji 👍
+        list [llength [c.conn get_written]] [dict exists [lindex [muc_msgs] 0] reactions]
+    } -result {0 0}
+
+test muc-reply-before-the-echo-names-no-origin-id \
+    {a reply to our own room message before its echo goes out without a reply pointer or a quote} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        set ts [muc_unechoed "mine"]
+        c.conn clear
+        c message send -chat room@muc.example.com?join -body "and more" -reply_to_ts $ts
+        set out [lindex [c.conn get_written] end]
+        list [llength [xsearch $out reply -ns urn:xmpp:reply:0]] [xsearch $out body -get body]
+    } -result {0 {and more}}
+
+test muc-moderate-before-the-echo-fails \
+    {moderating our own room message before its echo fails, saying so, and sends nothing} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        set ts [muc_unechoed "mine"]
+        c.conn clear
+        list [catch {c message moderate -chat room@muc.example.com?join -timestamp $ts} err] \
+            $err [llength [c.conn get_written]]
+    } -result {1 {That message has not reached the room yet} 0}
+
+test muc-own-retract-before-the-echo-names-the-origin-id \
+    {retracting our own room message before its echo names its origin-id and tombstones it} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        set ts [muc_unechoed "oops"]
+        set oid [dict get [lindex [muc_msgs] 0] own_id]
+        c.conn clear
+        c message retract -chat room@muc.example.com?join -timestamp $ts
+        set out [lindex [c.conn get_written] end]
+        list [expr {[xsearch $out retract -ns urn:xmpp:message-retract:1 -get @id] eq $oid}] \
+            [dict get [lindex [muc_msgs] 0] retracted]
+    } -result {1 1}
+
 test muc-retract-of-anothers-message-sends-nothing \
     {retract of another occupant's room message sends nothing: that is moderation} \
     {*}$muc_common \
@@ -3673,7 +3730,7 @@ test muc-moderate-refused-where-the-room-does-not-moderate \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -occupant occ-me \
-            -features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
+            -features {http://jabber.org/protocol/muc urn:xmpp:sid:0 urn:xmpp:occupant-id:0}
         muc_spam
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
         c.conn clear
@@ -3686,7 +3743,7 @@ test muc-moderate-legacy-room-gets-the-legacy-request \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -occupant occ-me \
-            -features {http://jabber.org/protocol/muc urn:xmpp:message-moderate:0}
+            -features {http://jabber.org/protocol/muc urn:xmpp:sid:0 urn:xmpp:message-moderate:0}
         muc_spam
         set ts [dict get [lindex [muc_msgs] 0] timestamp]
         c message moderate -chat room@muc.example.com?join -timestamp $ts -reason spam

@@ -5194,7 +5194,7 @@
         },
         "moderate": {
           "kind": "request",
-          "doc": "Retract a room message as a moderator (XEP-0425), in the protocol the room advertises (urn:xmpp:message-moderate:1, else the legacy :0); fails when the room's disco#info shows neither. The room's broadcast tombstones the message (<Retracted> with moderated_by and reason).",
+          "doc": "Retract a room message as a moderator (XEP-0425), in the protocol the room advertises (urn:xmpp:message-moderate:1, else the legacy :0), naming it by the room's stanza-id; fails when the room's disco#info shows neither, or when the message is our own and the room's echo has not given it a stanza-id yet. The room's broadcast tombstones the message (<Retracted> with moderated_by and reason).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
