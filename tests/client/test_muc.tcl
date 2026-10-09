@@ -550,6 +550,17 @@ test muc-nick-change-of-another-without-a-new-nick-is-a-departure \
         list $::got [c muc occupant -jid room@muc.example.com -nick bob]
     } -result {{bob 303} {}}
 
+test muc-left-kick-without-110 {a kick of our own nick without status 110 (MongooseIM sends only 307) still puts us out} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { set ::got [list [dict get $ev -involuntary] [dict get $ev -codes]] }}}
+        c.conn feed [muc_presence from room@muc.example.com/me type unavailable \
+            role none self 0 codes 307]
+        list {*}$::got [c muc is_joined -jid room@muc.example.com]
+    } -result {1 307 0}
+
 # -- Removals by the room: 321, 322, 332 --------------------------------------
 
 foreach {code why} {

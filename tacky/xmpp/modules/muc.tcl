@@ -1789,7 +1789,11 @@ snit::type tacky_muc {
 
     method OnUnavailable {roomJid nick stanza mucX} {
         set codes [$self ParseStatusCodes $mucX]
-        set isSelf [expr {110 in $codes}]
+        # 110 marks presence about us, but some servers leave it off a
+        # removal (MongooseIM's kick carries only 307). A room's nick is
+        # one occupant's, so unavailable from our own nick is about us.
+        set isSelf [expr {110 in $codes
+            || $nick eq [dict get $Rooms($roomJid) nick]}]
         set occupant [$self ParseItem $mucX $nick $stanza]
 
         set actor [xsearch $mucX item actor -get @nick]
