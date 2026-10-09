@@ -404,16 +404,20 @@ snit::type tacky_presence {
             return [Offline]
         }
         set resDict $Presence($bareJid)
-        set bestRes ""
+        # A found flag, not an empty bestRes: a gateway or a component
+        # (<presence from='telegram.example'/>) is online on the empty
+        # resource, which an empty name would read as nothing found.
+        set found 0
         set bestPri -129
         dict for {res info} $resDict {
             set pri [dict get $info priority]
             if {$pri > $bestPri} {
                 set bestPri $pri
                 set bestRes $res
+                set found 1
             }
         }
-        if {$bestRes eq ""} {
+        if {!$found} {
             return [Offline]
         }
         return [$self Entry [dict get $resDict $bestRes]]

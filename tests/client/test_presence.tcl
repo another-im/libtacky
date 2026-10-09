@@ -208,6 +208,19 @@ test presence-unavailable-one-resource {going offline drops only that resource} 
         list [dict keys $left] [dict get $left desktop client]
     } -result {desktop {}}
 
+test presence-resourceless-is-online {a bare JID's presence (a gateway's or a component's, no resource) reports it online, not offline} \
+    {*}$presence_common -body {
+        c.conn feed [presence_available telegram.example]
+        dict get [c presence get -jid telegram.example] show
+    } -result away
+
+test presence-resourceless-unavailable-clears {unavailable from the bare JID takes its resourceless presence away} \
+    {*}$presence_common -body {
+        c.conn feed [presence_available telegram.example]
+        c.conn feed [j presence -from telegram.example -type unavailable]
+        dict get [c presence get -jid telegram.example] show
+    } -result offline
+
 test presence-offline-shape {an unknown JID reports the full offline shape} \
     {*}$presence_common -body {
         c presence get -jid stranger@example.com
