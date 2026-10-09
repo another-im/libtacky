@@ -96,6 +96,8 @@ snit::type mock_bareconn {
         set written {}
         set writtenRaw {}
         set ::_mock_conn $self
+        # One per dial: a dial again reuses the name, so tests count.
+        incr ::_mock_made
     }
 
     method connect {host port} {
@@ -994,3 +996,149 @@ test reg-password-change-form-is-sent-once {a second form in answer to the fille
         pwform_refusal
         list $::pw_err [expr {[llength [$::_client.conn get_written]] - $n}]
     } -result {not-authorized 0}
+
+# -- the server closes an idle registration stream (issue #1) ---------------
+#
+# Nothing goes on the wire between the form and the submit, and a server
+# closes an unauthenticated stream after its negotiation timeout (ejabberd's
+# 120 s): the close is no error while the form is merely open, and the
+# submit dials again, asks for the form again and sends it, without the
+# user, unless the new form needs them.
+
+proc reg_until {script {ms 5000}} {
+    set end [expr {[clock milliseconds] + $ms}]
+    while {![uplevel 1 [list expr $script]] && [clock milliseconds] < $end} {
+        set ::_reg_tick 0; after 10 {set ::_reg_tick 1}; vwait ::_reg_tick
+    }
+    uplevel 1 [list expr $script]
+}
+
+# The answer to the form query written last: a form of the user's two fields
+# and the server's hidden challenge, with the SHA-256 field when a label is
+# given.
+proc answer_form {challenge {label ""}} {
+    set iq [lindex [$::_mock_conn get_written] end]
+    j iq -type result -id [xsearch $iq -get @id] {
+        j query -ns jabber:iq:register {
+            j x -ns jabber:x:data -type form {
+                j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:captcha }
+                j field -var username -type text-single -label User { j required }
+                j field -var password -type text-private -label Password { j required }
+                j field -var from -type hidden { j value -body example.com }
+                j field -var challenge -type hidden { j value -body $challenge }
+                if {$label ne ""} {
+                    j field -var SHA-256 -type text-single -label $label { j required }
+                }
+            }
+        }
+    }
+}
+
+# The {var value ...} of the form the submit written last carries.
+proc submitted {} {
+    set iq [lindex [$::_mock_conn get_written] end]
+    if {$iq eq "" || [xsearch $iq -get @type] ne "set"} { return {} }
+    set vals {}
+    xsearch $iq query x field -script f {
+        dict set vals [xsearch $f -get @var] [xsearch $f value -get body]
+    }
+    return $vals
+}
+
+proc event_names {} { lmap e $::_events { lindex $e 0 } }
+
+test reg-closed-while-the-form-is-open-is-no-error {the server closing the stream while the user fills the form is no <Error>, and the form is still there} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c1]
+        set ::_events {}
+        $::_mock_conn fire_disconnect "stream error: connection-timeout: Idle connection"
+        list [event_names] [llength [dict get [tacky register form] fields]]
+    } -result {{} 5}
+
+test reg-submit-after-the-server-closed-dials-again-and-sends {a submit on a closed stream dials again, asks for the form again and sends the answers with the new form's challenge, with no new <Form>} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c1]
+        $::_mock_conn fire_disconnect "stream error: connection-timeout: Idle connection"
+        set old $::_mock_made
+        set ::_events {}
+        tacky register submit -values {username alice password secret challenge c1}
+        set redialled [expr {$::_mock_made - $old}]
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c2]
+        set vals [submitted]
+        $::_mock_conn inject [answer_last result]
+        list $redialled [dict get $vals username] [dict get $vals password] \
+            [dict get $vals challenge] [event_names]
+    } -result {1 alice secret c2 <Success>}
+
+test reg-closed-during-the-solve-solves-the-new-challenge {the stream closed while the proof of work is being solved: the solve stops, the session dials again and solves the new form's challenge} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c1 0123456789ab]
+        tacky register submit -values {username alice password secret}
+        set ::_reg_tick 0; after 20 {set ::_reg_tick 1}; vwait ::_reg_tick
+        set old $::_mock_made
+        set ::_events {}
+        $::_mock_conn fire_disconnect "stream error: connection-timeout: Idle connection"
+        set redialled [expr {$::_mock_made - $old}]
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c2 a]
+        set sent [reg_until {[dict exists [submitted] SHA-256]}]
+        set vals [submitted]
+        list $redialled $sent [dict get $vals challenge] \
+            [string match "example.com*" [dict get $vals SHA-256]] \
+            [string match "*a" [::sha2::sha256 -hex [dict get $vals SHA-256]]] \
+            [lsearch -inline -all [event_names] <Error>]
+    } -result {1 1 c2 1 1 {}}
+
+test reg-dialling-again-fails-with-a-plain-error {when the dial a submit makes after a close fails too, the <Error> says the server closed the connection, not the transport's words} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c1]
+        $::_mock_conn fire_disconnect "stream error: connection-timeout: Idle connection"
+        set ::_events {}
+        tacky register submit -values {username alice password secret}
+        $::_mock_conn fire_disconnect "connect: connection refused"
+        list [event_names] [dict get [lrange [lindex $::_events 0] 1 end] -message]
+    } -result {<Error> {The server closed the connection, try again}}
+
+test reg-closed-before-the-submit-is-answered-is-a-plain-error {a close while the submit waits for its answer is an <Error> in plain words, and the next submit dials again} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c1]
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn fire_disconnect "stream error: connection-timeout: Idle connection"
+        set first [list [event_names] [dict get [lrange [lindex $::_events 0] 1 end] -message]]
+        set old $::_mock_made
+        tacky register submit -values {username alice password secret}
+        list $first [expr {$::_mock_made - $old}]
+    } -result {{<Error> {The server closed the connection, try again}} 1}
+
+test reg-new-form-with-a-captcha-is-asked-again {when the form fetched again carries a captcha image, the user is asked: <Form> and <MediaReady>, and nothing is sent} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [answer_form c1]
+        $::_mock_conn fire_disconnect "stream error: connection-timeout: Idle connection"
+        set old $::_mock_made
+        set ::_events {}
+        tacky register submit -values {username alice password secret}
+        set redialled [expr {$::_mock_made - $old}]
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [the_form_result]
+        list $redialled [event_names] [lmap iq [$::_mock_conn get_written] { xsearch $iq -get @type }]
+    } -result {1 {<Form> <MediaReady>} get}

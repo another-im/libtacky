@@ -7637,7 +7637,7 @@
         },
         "submit": {
           "kind": "notify",
-          "doc": "Submit the registration form.",
+          "doc": "Submit the registration form. A stream the server closed while the form was open (an idle timeout: nothing goes on the wire until now) is no <Error>: the submit dials again, asks for the form again and sends the answers in it, the new challenge and proof of work included, with no new <Form> unless the new form needs the user (a captcha image, a required field the answers leave empty). A close while waiting for the answer, or a dial again that fails, is the <Error> \"The server closed the connection, try again\".",
           "since": "0.18.0-alpha1",
           "args": {
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."},

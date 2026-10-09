@@ -34,7 +34,11 @@ if 0 {
         → Returns raw media bytes for field $v, or "".
 
     tacky register submit ?-token $tok? -values {var val ...}
-        → Submit filled form. Fires <Success> or <Error>.
+        → Submit filled form. Fires <Success> or <Error>. A stream the
+          server closed while the form was open (its idle timeout) is
+          dialled again first and the form asked for again; the answers go
+          in the new one with no new <Form> unless it needs the user (see
+          tacky_register_session's FormLive).
 
     tacky register cancel ?-token $tok?
         → Destroy session and clean up.
@@ -410,6 +414,23 @@ snit::type tacky_register_session {
     variable PowDeadline ""
     variable PowTimer ""
 
+    # A server closes an unauthenticated stream after a while (ejabberd's
+    # negotiation_timeout, 120 s), and nothing goes on the wire between the
+    # form and the submit, nor while the proof of work is solved (issue #1).
+    # The stream's end is then no error: FormLive says the current stream
+    # brought the form, Lost that it has ended since, and the submit dials
+    # again, asks for the form again and sends the answers (Redialling, with
+    # Resubmit the answers held) without the user, unless the new form needs
+    # them (DialAgain, Resendable). Once per submit (Retried): a server that
+    # closes the stream again before the answers are in is the <Error>
+    # ClosedText, as is a dial again that fails.
+    variable FormLive 0
+    variable Lost 0
+    variable Redialling 0
+    variable Resubmit {}
+    variable Retried 0
+    typevariable ClosedText "The server closed the connection, try again"
+
     # The legacy branch turns a field's var into an element name, so only
     # the XEP-0077 set is allowed through; the server picks these strings.
     typevariable LegacyFields {
@@ -434,6 +455,8 @@ snit::type tacky_register_session {
 
     method connect {} {
         set headerSent 0
+        set FormLive 0
+        set Lost 0
         install conn using bareconn $self.conn \
             -url $options(-url) {*}$options(-conn-options) \
             -tls-overrides $options(-tls-overrides) \
@@ -483,11 +506,55 @@ snit::type tacky_register_session {
         return ""
     }
 
+    # The user's submit: once more it may dial again (Retried).
     method submit {args} {
         set values [dict get $args -values]
         if {$currentForm eq ""} {
             error "No registration form available"
         }
+        set Retried 0
+        if {$Redialling} {
+            # Already dialling again for an earlier submit: these answers
+            # go instead, once the form is back.
+            set Resubmit $values
+            return
+        }
+        if {$Lost} {
+            $self DialAgain $values
+            return
+        }
+        $self Submit $values
+    }
+
+    # Dial again for answers whose stream has ended (the header of the
+    # variables above); the form fetched on the new stream takes them.
+    method DialAgain {values} {
+        jlog inform "register: the server closed the stream; dialling again to send the form"
+        set Retried 1
+        $self redial $options(-tls-overrides)
+        set Redialling 1
+        set Resubmit $values
+    }
+
+    # The answers to send in the form fetched again, or "" when it needs the
+    # user: a captcha image to read, or a required field the answers leave
+    # empty. Its hidden and fixed fields are the server's, the new challenge
+    # among them, so what the answers held for those is dropped.
+    method Resendable {values} {
+        if {[llength [::tacky::forms::mediaMap $currentForm]]} { return "" }
+        set out {}
+        foreach field [dict get $currentForm fields] {
+            set var [dict get $field var]
+            if {[dict get $field type] in {hidden fixed} || ![dict exists $values $var]} continue
+            dict set out $var [dict get $values $var]
+        }
+        if {[::tacky::forms::validate [::tacky::forms::apply $currentForm $out]] ne ""} {
+            return ""
+        }
+        return [list ok $out]
+    }
+
+    method Submit {values} {
         if {$PowLabel ne "" && ![dict exists $values SHA-256]} {
             # The answer is computed, not typed: hold the submit until the
             # digest matches, then come back here with it filled in.
@@ -585,7 +652,7 @@ snit::type tacky_register_session {
             set values $PowPending
             set PowPending ""
             dict set values SHA-256 $found
-            $self submit -values $values
+            $self Submit $values
             return
         }
         set PowTimer [after 0 [mymethod SolvePow]]
@@ -793,6 +860,18 @@ snit::type tacky_register_session {
         dict set form fields $fields
         set currentForm $form
         set mediaBytes {}
+        set FormLive 1
+
+        if {$Redialling} {
+            set Redialling 0
+            set resend [$self Resendable $Resubmit]
+            set Resubmit {}
+            if {$resend ne ""} {
+                $self Submit [lindex $resend 1]
+                return
+            }
+            jlog inform "register: the form fetched again asks the user again"
+        }
 
         # Extract inline BOB <data> elements and push media data.
         # Collect media vars first, then emit <Form> before <MediaReady>
@@ -861,11 +940,55 @@ snit::type tacky_register_session {
         }
     }
 
+    # The stream ended (the variables' header, issue #1): an error before the
+    # form, as the transport said it; after it, nothing while the form is
+    # merely open, a dial again while the proof of work is being solved
+    # (the challenge may be the stream's, so the new form's is solved), and
+    # ClosedText when the submit's answer, or the form asked for again, can
+    # no longer come.
     method OnError {msg} {
-        $self FireEvent <Error> -message $msg
+        if {$Redialling} {
+            jlog warn "register: dialling again failed: $msg"
+            set Lost 1
+            $self FireEvent <Error> -message $ClosedText
+            return
+        }
+        if {!$FormLive} {
+            $self FireEvent <Error> -message $msg
+            return
+        }
+        set FormLive 0
+        set Lost 1
+        if {$PowPending ne ""} {
+            set values $PowPending
+            if {$PowTimer ne ""} {
+                after cancel $PowTimer
+                set PowTimer ""
+            }
+            set PowPending ""
+            if {$Retried} {
+                jlog warn "register: the server closed the stream again while solving: $msg"
+                $self FireEvent <Error> -message $ClosedText
+                return
+            }
+            $self DialAgain $values
+            return
+        }
+        if {$SubmitId ne ""} {
+            set SubmitId ""
+            set submitting 0
+            jlog warn "register: the server closed the stream before answering the submit: $msg"
+            $self FireEvent <Error> -message $ClosedText
+            return
+        }
+        jlog inform "register: the server closed the stream while the form is open ($msg); the submit dials again"
     }
 
     method FireEvent {event args} {
+        if {$event eq "<Error>"} {
+            set Redialling 0
+            set Resubmit {}
+        }
         if {$options(-callback) ne ""} {
             {*}$options(-callback) $event {*}$args
         }
