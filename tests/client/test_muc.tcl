@@ -2694,6 +2694,103 @@ test muc-moderation-tombstones \
         dict get [lindex [muc_msgs] 0] retracted
     } -result {1}
 
+# Origin-ids are the sender's to choose, so two occupants' messages can
+# share one: a correction or a retraction naming it is the one whose author
+# it comes from, and the room's moderation names the room's stanza-id only.
+
+proc muc_said {sid occ origin body} {
+    c.conn feed [j message -type groupchat -id $origin -from room@muc.example.com/$occ {
+        j stanza-id -ns urn:xmpp:sid:0 -id $sid -by room@muc.example.com
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j origin-id -ns urn:xmpp:sid:0 -id $origin
+        j body -body $body
+    }]
+}
+
+proc muc_bodies {} {
+    lmap m [lsort -command {apply {{a b} {expr {[dict get $a timestamp] - [dict get $b timestamp]}}}} [muc_msgs]] {
+        list [dict getdef [dict getdef $m content {}] body ""] [dict get $m edited] [dict get $m retracted]
+    }
+}
+
+test muc-edit-picks-the-author-among-rows-sharing-an-origin-id \
+    {a correction naming an origin-id two occupants used rewrites its author's row, not the older one} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_said srv1 occ-1 same "first"
+        muc_said srv2 occ-2 same "secnd"
+        c.conn feed [j message -type groupchat -from room@muc.example.com/occ-2 {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-2
+            j replace -ns urn:xmpp:message-correct:0 -id same
+            j body -body "second"
+        }]
+        muc_bodies
+    } -result {{first 0 0} {second 1 0}}
+
+test muc-retract-picks-the-author-among-rows-sharing-an-origin-id \
+    {an occupant's retraction naming an origin-id two occupants used takes back its own row, not the older one} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_said srv1 occ-1 same "first"
+        muc_said srv2 occ-2 same "second"
+        c.conn feed [j message -type groupchat -from room@muc.example.com/occ-2 {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-2
+            j retract -ns urn:xmpp:message-retract:1 -id same
+        }]
+        muc_bodies
+    } -result {{first 0 0} {{} 0 1}}
+
+test muc-moderation-does-not-land-on-an-origin-id \
+    {the room's moderation of a stanza-id not stored leaves alone an occupant's row whose origin-id is that id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_said srv1 occ-1 srv-gone "mine"
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv-gone {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+            }
+        }]
+        list [muc_bodies] [c message messagestore pendingPatchCount room@muc.example.com?join]
+    } -result {{{mine 0 0}} 1}
+
+test muc-moderation-of-a-corrections-stanza-id-lands-on-the-original \
+    {the room's moderation naming a correction's stanza-id tombstones the message it corrected} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_said srv1 occ-1 o1 "helo"
+        c.conn feed [j message -type groupchat -id o2 -from room@muc.example.com/occ-1 {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv2 -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-1
+            j origin-id -ns urn:xmpp:sid:0 -id o2
+            j replace -ns urn:xmpp:message-correct:0 -id o1
+            j body -body "hello"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv2 {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+            }
+        }]
+        muc_bodies
+    } -result {{{} 1 1}}
+
+test muc-held-moderation-does-not-land-on-an-origin-id \
+    {a moderation held for a stanza-id is not applied to a row that arrives with that id as its origin-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -from room@muc.example.com {
+            j retract -ns urn:xmpp:message-retract:1 -id srv-gone {
+                j moderated -ns urn:xmpp:message-moderate:1 -by room@muc.example.com/mod
+            }
+        }]
+        muc_said srv1 occ-1 srv-gone "mine"
+        list [muc_bodies] [c message messagestore pendingPatchCount room@muc.example.com?join]
+    } -result {{{mine 0 0}} 1}
+
 test muc-occupant-retract-own-message-honoured \
     {a <retract> from an occupant naming its own message, by its occupant-id, tombstones it} \
     {*}$muc_common \

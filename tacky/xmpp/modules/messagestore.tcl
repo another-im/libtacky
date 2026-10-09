@@ -1205,19 +1205,28 @@ snit::type tacky_messagestore {
 
     # Apply a correction unless the target is retracted or a newer one was
     # applied already (PatchWins, $clock the clock $ts is on: `server` or
-    # `local`); answers the target's timestamp, or "".
+    # `local`); answers the target's timestamp, or "". applyEdit names the
+    # target by a wire id (ResolveTargetTs), applyEditAt by its row's
+    # timestamp: what message.tcl uses, having picked the row by author
+    # among those carrying the id (rowsByTarget).
     method applyEdit {chatJid targetId newBody rawXml ts stamp {clock server}} {
+        set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
+        if {$targetTs eq ""} { return "" }
+        $self applyEditAt $chatJid $targetTs $newBody $rawXml $ts $stamp $clock
+    }
+
+    method applyEditAt {chatJid targetTs newBody rawXml ts stamp {clock server}} {
+        set targetTs [Int $targetTs]
         set ts [Int $ts]
         set encryption [dict get $stamp encryption]
         set senderFp [dict get $stamp sender_fp]
         set out ""
         $db transaction {
-            set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
-            if {$targetTs eq ""} { return "" }
             lassign [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted FROM chat_message
-                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] \
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                  AND kind='message'}] \
                 heldTs heldClock heldAfter retracted
-            if {$retracted eq ""} { set retracted 0 }
+            if {$retracted eq ""} { return "" }
             if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
             set after [$self PatchAfter $chatJid $clock]
             $db eval {UPDATE chat_message SET body=$newBody, raw_xml=$rawXml, edited_ts=$ts,
@@ -1229,20 +1238,26 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # Tombstone a message, named by a wire id (applyRetract) or by its
+    # row's timestamp (applyRetractAt, as applyEditAt); answers its
+    # timestamp, or "" when it is not stored.
     method applyRetract {chatJid targetId} {
-        set out ""
-        $db transaction {
-            set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
-            if {$targetTs eq ""} { return "" }
-            # A tombstone keeps nothing of what was said: not the text, not
-            # the stanza it came in, not its files or mentions. `retracted`
-            # is what is left, with the header a view redraws it by.
-            $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
-                    attachments='', media='', forward='', mentions=''
-                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
-            set out $targetTs
-        }
-        return $out
+        set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
+        if {$targetTs eq ""} { return "" }
+        $self applyRetractAt $chatJid $targetTs
+    }
+
+    method applyRetractAt {chatJid targetTs} {
+        set targetTs [Int $targetTs]
+        # A tombstone keeps nothing of what was said: not the text, not
+        # the stanza it came in, not its files or mentions. `retracted`
+        # is what is left, with the header a view redraws it by.
+        $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
+                attachments='', media='', forward='', mentions=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+              AND kind='message'}
+        if {[$db changes] == 0} { return "" }
+        return $targetTs
     }
 
     # Per-emoji aggregation of reactions on a displayed message:
@@ -1324,6 +1339,37 @@ snit::type tacky_messagestore {
         set ts [ResolveTargetTs $db $account $chatJid $targetId]
         if {$ts eq ""} { return "" }
         $self rowAt $chatJid $ts
+    }
+
+    # Every message a wire id names, in rowByTarget's order of preference:
+    # the rows carrying it as their stanza-id, origin-id or own id, else
+    # the rows of the message a correction's id stands for. Several can
+    # share an origin-id, which is the sender's to choose, so a correction
+    # or a retraction picks its row among them by author (message.tcl
+    # PatchTarget).
+    method rowsByTarget {chatJid targetId} {
+        if {$targetId eq ""} { return {} }
+        set rows [DirectRows $db $account $chatJid $targetId]
+        if {[llength $rows]} { return $rows }
+        set orig [$self aliasOf $chatJid $targetId]
+        if {$orig eq ""} { return {} }
+        DirectRows $db $account $chatJid $orig
+    }
+
+    proc DirectRows {db account chatJid targetId} {
+        Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND ( (server_id != '' AND server_id=$targetId)
+                 OR (origin_id != '' AND origin_id=$targetId)
+                 OR (own_id    != '' AND own_id=$targetId) )
+            ORDER BY (server_id = $targetId) DESC, (own_id = $targetId) DESC, timestamp ASC}
+    }
+
+    # The id of the message a correction's id $id stands for
+    # (message_alias), or "" when $id is no alias.
+    method aliasOf {chatJid id} {
+        One $db {SELECT target_id FROM message_alias
+            WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$id}
     }
 
     method rowByOwnId {chatJid ownId} {

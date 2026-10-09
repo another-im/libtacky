@@ -4225,7 +4225,7 @@ snit::type tacky_message {
             $newBody $oid $msgType $toJid $encMode "" "" 0 $targetId "" {} {} $thread $threadParent]]
         # No sender_fp on our own rows: we never decrypt our own sends, and
         # is_own already authorizes correcting them from any of our devices.
-        set targetTs [$messagestore applyEdit $chatJid $targetId \
+        set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
             $newBody $readable [clock microseconds] \
             [dict create encryption $encMode sender_fp ""] local]
         # The correction's id names the message it corrected from now on.
@@ -4548,19 +4548,19 @@ snit::type tacky_message {
             j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1
             j store -ns urn:xmpp:hints
         }]
-        set targetTs [$self Retract $chatJid $targetId]
+        set targetTs [$self Retract $chatJid $opts(-timestamp)]
         if {$targetTs ne ""} { $self EmitRetracted $chatJid $targetTs }
     }
 
-    # Tombstone the row $targetId names (messagestore applyRetract) and drop
+    # Tombstone the row at $targetTs (messagestore applyRetractAt) and drop
     # what of its files we hold: the downloaded copy, its OMEMO key row, its
     # thumbnail and hash records (file uncache), so a retracted picture is
     # not still on disk and readable with its key. Only hash-derived paths
     # under our own roots go; a file of ours we sent from stays where it is.
     # Answers the row's timestamp, or "" when nothing was stored under it.
-    method Retract {chatJid targetId} {
-        set row [$messagestore rowByTarget $chatJid $targetId]
-        set targetTs [$messagestore applyRetract $chatJid $targetId]
+    method Retract {chatJid targetTs} {
+        set row [$messagestore rowAt $chatJid $targetTs]
+        set targetTs [$messagestore applyRetractAt $chatJid $targetTs]
         if {$targetTs eq "" || $row eq ""} { return $targetTs }
         set urls {}
         foreach att [dict getdef $row attachments {}] {
@@ -5873,13 +5873,39 @@ snit::type tacky_message {
             encryption $enc sender_fp $senderFp sender $sender \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
             raw_xml [::tacky::core::xml::write $plainNode]]
-        set row [$messagestore rowByTarget $chatJid $targetId]
-        if {$row eq ""} {
+        lassign [$self PatchTarget $chatJid edit $corr] found row
+        if {!$found} {
             dict set corr pending 1
             return $corr
         }
-        if {![$self CorrectionAllowed $chatJid $corr $row]} { return "" }
+        if {$row eq ""} { return "" }
+        dict set corr target_ts [dict get $row timestamp]
         return $corr
+    }
+
+    # The stored row a correction or retraction ($kind edit|retract, the
+    # parsed dict $patch) lands on, as {found row}. found is 0 when no
+    # message carries the id it names, so it waits for one (pending). Else
+    # row is the first of the messages the id names (rowsByTarget) that the
+    # patch's author may patch -- an origin-id is the sender's to choose, so
+    # two authors' rows can share one -- or "" when there is none. The
+    # room's moderation names the room's stanza-id, which no occupant
+    # chooses: when no row carries it (RetractionAllowed), it waits too.
+    method PatchTarget {chatJid kind patch} {
+        set rows [$messagestore rowsByTarget $chatJid [dict get $patch target_id]]
+        if {![llength $rows]} { return {0 ""} }
+        foreach row $rows {
+            if {$kind eq "edit"
+                    ? [$self CorrectionAllowed $chatJid $patch $row]
+                    : [$self RetractionAllowed $chatJid $patch $row]} {
+                return [list 1 $row]
+            }
+        }
+        if {$kind eq "retract" && [IsRoomChatJid $chatJid]
+                && [jid resource [dict get $patch from]] eq ""} {
+            return {0 ""}
+        }
+        return {1 ""}
     }
 
     # Whether a correction (ParseCorrection's dict) may rewrite a stored row:
@@ -5941,12 +5967,13 @@ snit::type tacky_message {
         set r [dict create target_id $targetId from $rawFrom \
             sender [$self resolveSender $chatJid $msgNode] \
             moderated_by $by reason $reason]
-        set row [$messagestore rowByTarget $chatJid $targetId]
-        if {$row eq ""} {
+        lassign [$self PatchTarget $chatJid retract $r] found row
+        if {!$found} {
             dict set r pending 1
             return $r
         }
-        if {![$self RetractionAllowed $chatJid $r $row]} { return "" }
+        if {$row eq ""} { return "" }
+        dict set r target_ts [dict get $row timestamp]
         return $r
     }
 
@@ -5956,12 +5983,22 @@ snit::type tacky_message {
     # by its XEP-0421 occupant-id as a correction is -- a nick is not an
     # identity, and a room without occupant-ids leaves only moderation. In a
     # PM the partner retracts its own row and we ours; in 1:1 the sender.
+    # The room's moderation lands only on the row the room's stanza-id
+    # names, its own or a correction's of it (message_alias): an origin-id
+    # equal to that id is an occupant's choice and names nothing of the
+    # room's.
     method RetractionAllowed {chatJid r row} {
         set rawFrom [dict get $r from]
         set targetFrom [dict get $row from_jid]
         set targetOwn [expr {[dict get $row own_id] ne ""}]
         if {[IsRoomChatJid $chatJid]} {
-            if {[jid resource $rawFrom] eq ""} { return 1 }
+            if {[jid resource $rawFrom] eq ""} {
+                set targetId [dict get $r target_id]
+                if {[dict get $row server_id] eq $targetId} { return 1 }
+                set orig [$messagestore aliasOf $chatJid $targetId]
+                return [expr {$orig ne "" && $orig in [list [dict get $row server_id] \
+                    [dict get $row origin_id] [dict get $row own_id]]}]
+            }
             return [$self SameAuthor $chatJid [dict get $r sender] \
                 [dict get $row occupant_id] $targetFrom $targetOwn]
         } elseif {[IsMucChatJid $chatJid]} {
@@ -6004,8 +6041,12 @@ snit::type tacky_message {
                 [dict get $verdict timestamp] [PendingPatch $chatJid $verdict]
             return
         }
-        set targetTs [$messagestore applyEdit $chatJid \
-            $targetId [dict get $verdict new_body] \
+        # The row ParseCorrection (or ApplyPendingPatches) picked by author.
+        set rowTs [dict getdef $verdict target_ts \
+            [$messagestore resolveTargetTs $chatJid $targetId]]
+        if {$rowTs eq ""} return
+        set targetTs [$messagestore applyEditAt $chatJid \
+            $rowTs [dict get $verdict new_body] \
             [dict get $verdict raw_xml] [dict get $verdict timestamp] \
             [dict create encryption [dict get $verdict encryption] \
                 sender_fp [dict get $verdict sender_fp]] \
@@ -6017,8 +6058,7 @@ snit::type tacky_message {
         foreach a $aliases { $messagestore addAlias $chatJid $a $targetId }
         if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
         # And whatever was waiting on those ids is due now.
-        set rowTs [$messagestore resolveTargetTs $chatJid $targetId]
-        if {$rowTs ne "" && [llength $aliases]} {
+        if {[llength $aliases]} {
             $self ApplyPendingPatches $chatJid $rowTs $aliases
         }
     }
@@ -6029,7 +6069,10 @@ snit::type tacky_message {
                 [dict get $verdict timestamp] [PendingPatch $chatJid $verdict]
             return
         }
-        set targetTs [$self Retract $chatJid [dict get $verdict target_id]]
+        set rowTs [dict getdef $verdict target_ts \
+            [$messagestore resolveTargetTs $chatJid [dict get $verdict target_id]]]
+        if {$rowTs eq ""} return
+        set targetTs [$self Retract $chatJid $rowTs]
         if {$targetTs eq ""} return
         $self EmitRetracted $chatJid $targetTs \
             [dict getdef $verdict moderated_by ""] [dict getdef $verdict reason ""]
@@ -6078,13 +6121,23 @@ snit::type tacky_message {
             set row [$messagestore rowAt $chatJid $ts]
             if {$row eq ""} return
             dict set patch timestamp $pts
+            dict set patch target_ts $ts
             switch -- $kind {
                 edit {
                     if {![$self CorrectionAllowed $chatJid $patch $row]} continue
                     $self ApplyEditVerdict $chatJid $patch
                 }
                 retract {
-                    if {![$self RetractionAllowed $chatJid $patch $row]} continue
+                    if {![$self RetractionAllowed $chatJid $patch $row]} {
+                        # The room's moderation names its stanza-id: a row
+                        # that has it only as an origin-id is not the one,
+                        # which may still come.
+                        if {[IsRoomChatJid $chatJid] && [jid resource [dict get $patch from]] eq ""} {
+                            $messagestore addPendingPatch $chatJid [dict get $patch target_id] \
+                                retract $pts [dict remove $patch timestamp target_ts]
+                        }
+                        continue
+                    }
                     $self ApplyRetractVerdict $chatJid $patch
                 }
             }
