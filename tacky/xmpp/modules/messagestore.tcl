@@ -596,9 +596,19 @@ snit::type tacky_messagestore {
     # stanza-id match wins; else the origin-id/own-id candidates: a lone 1:1
     # candidate is trusted even if the peer names the wrong author, while in
     # a MUC client ids are not unique across senders, so the author must
-    # match.
+    # match. An id no message carries may be a correction's
+    # (message_alias): it resolves as the id of the message corrected.
     method resolveReply {jid replyId {replyTo ""}} {
         if {$replyId eq ""} { return "" }
+        set ts [ReplyTargetTs $db $account $jid $replyId $replyTo]
+        if {$ts ne ""} { return $ts }
+        set orig [CanonicalId $db $account $jid $replyId]
+        if {$orig eq $replyId} { return "" }
+        return [ReplyTargetTs $db $account $jid $orig $replyTo]
+    }
+
+    # resolveReply's lookup of one id, aliases aside.
+    proc ReplyTargetTs {db account jid replyId replyTo} {
         set isMuc [IsMucChatJid $jid]
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='message' AND server_id != '' AND server_id=$replyId LIMIT 1}]

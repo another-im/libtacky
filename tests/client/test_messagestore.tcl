@@ -1185,6 +1185,24 @@ test messagestore-resolvereply-1to1-bare {1:1 author matched by bare JID when re
         store resolveReply bob@example.com u1 bob@example.com/Phone.123
     } -result {300}
 
+test messagestore-resolvereply-through-a-correction {a reply naming a correction's stanza-id resolves to the message it corrected} \
+    -setup {
+        tacky_store create ms_store
+        tacky_messagestore create store -store ms_store \
+            -account [ms_store account_id juliet@example.com]
+    } -cleanup {store destroy; ms_store destroy} \
+    -body {
+        set jid room@conf.example.com?join
+        store store [list [dict create timestamp 100 chat_jid $jid \
+            from_jid room@conf.example.com/alice body helo \
+            server_id sid1 own_id "" origin_id o1 raw_xml ""]]
+        # The correction's own stanza-id and origin-id name the original.
+        store addAlias $jid sid2 sid1
+        store addAlias $jid o2 sid1
+        list [store resolveReply $jid sid2] \
+            [store resolveReply $jid o2 room@conf.example.com/alice]
+    } -result {100 100}
+
 test messagestore-resolvereply-notfound {unknown reply id resolves to nothing} \
     {*}$ms_common \
     -body {
