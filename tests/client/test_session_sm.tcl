@@ -539,3 +539,168 @@ test sm-review-b4-no-stale-ack-due {an <r/> schedule of a stream abandoned by th
     rig::advance 600
     list [rig::st state] [rig::types]
 } -result {connected {}}
+
+# -- without stream management: a ping confirms the sends before it ---------------
+#
+# RFC 6120 §10.1: a server handles one stream's stanzas in order, so its
+# answer to a ping covers everything written before the ping. On a client
+# stream without XEP-0198 (none offered, the <enable/> refused, or -sm 0)
+# the sends are kept as SM keeps them and asked about on the same schedule
+# (R_DELAY, R_BATCH), with an XEP-0199 ping to the server in place of <r/>;
+# its answer, a result or an error, is the same `acked` event an <a/> is.
+# The port of upstream tacky's 32ede06.
+
+proc ready_nosm {args} {
+    set S [rig::new {*}$args]
+    rig::connect "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    rig::events
+    rig::wire
+    return $S
+}
+# The ids of the pings in what was written.
+proc ping_ids {w} {
+    set ids {}
+    foreach iq [regexp -all -inline {<iq [^>]*>\s*<ping xmlns='urn:xmpp:ping'/>} $w] {
+        if {[regexp {id='([^']*)'} $iq -> id]} { lappend ids $id }
+    }
+    return $ids
+}
+proc pong {id {type result} {from ""}} {
+    set f [expr {$from eq "" ? "" : " from='$from'"}]
+    rig::el "<iq type='$type' id='$id'$f/>"
+}
+proc stanza_ids {evs} {
+    set out {}
+    foreach e $evs {
+        if {[dict get $e type] eq "stanza"} { lappend out [dict get $e node attrs id] }
+    }
+    return $out
+}
+
+test sm-nosm-a-ping-confirms-the-sends-before-it {without SM the sends of one window share one ping, sent at the end of the window; its answer confirms them, is not handed to the host, and the next send opens a new window} -body {
+    set S [ready_nosm]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 25
+    tacky::xmpp::session::send $S [rig::msg m2]
+    set w [rig::wire]
+    set out [list [rig::count $w <message] [ping_ids $w] [rig::st unacked]]
+    rig::advance 75
+    set ids [ping_ids [rig::wire]]
+    lappend out [llength $ids]
+    pong [lindex $ids 0]
+    set evs [rig::events]
+    lappend out [acked_ids $evs] [stanza_ids $evs] [rig::st unacked]
+    tacky::xmpp::session::send $S [rig::msg m3]
+    rig::advance 100
+    lappend out [llength [ping_ids [rig::wire]]]
+} -result {2 {} 2 1 {{m1 m2}} {} 0 1}
+
+test sm-nosm-the-fiftieth-send-asks-at-once {without SM the 50th send without a ping is asked about at once} -body {
+    set S [ready_nosm]
+    for {set i 1} {$i < 50} {incr i} { tacky::xmpp::session::send $S [rig::msg m$i] }
+    set out [llength [ping_ids [rig::wire]]]
+    tacky::xmpp::session::send $S [rig::msg last]
+    lappend out [llength [ping_ids [rig::wire]]]
+    rig::advance 100
+    lappend out [llength [ping_ids [rig::wire]]]
+} -result {0 1 0}
+
+test sm-nosm-each-answer-confirms-what-its-ping-covers {each answer confirms only what was written before its ping} -body {
+    set S [ready_nosm]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::advance 100
+    lassign [ping_ids [rig::wire]] p1 p2
+    pong $p1
+    set out [acked_ids [rig::events]]
+    pong $p2
+    lappend out {*}[acked_ids [rig::events]] [rig::st unacked]
+} -result {m1 m2 0}
+
+test sm-nosm-a-later-answer-covers-the-earlier-ping {the answer to a later ping confirms the earlier ping's sends too; the earlier answer then confirms nothing} -body {
+    set S [ready_nosm]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::advance 100
+    lassign [ping_ids [rig::wire]] p1 p2
+    pong $p2
+    set out [acked_ids [rig::events]]
+    pong $p1
+    lappend out [acked_ids [rig::events]]
+} -result {{m1 m2} {}}
+
+test sm-nosm-an-error-answer-confirms {an error answering the ping confirms too: the server got that far} -body {
+    set S [ready_nosm]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    pong [lindex [ping_ids [rig::wire]] 0] error
+    acked_ids [rig::events]
+} -result {m1}
+
+test sm-nosm-only-our-server-answers {an answer from anyone but our server (no from, the domain, our bare JID) confirms nothing and is the host's} -body {
+    set S [ready_nosm]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    set id [lindex [ping_ids [rig::wire]] 0]
+    pong $id result mallory@example.test/x
+    set evs [rig::events]
+    set out [list [acked_ids $evs] [expr {[stanza_ids $evs] eq $id}]]
+    pong $id result example.test
+    lappend out [acked_ids [rig::events]]
+    tacky::xmpp::session::send $S [rig::msg m2]
+    rig::advance 100
+    pong [lindex [ping_ids [rig::wire]] 0] result ME@example.test
+    lappend out [acked_ids [rig::events]]
+} -result {{} 1 m1 m2}
+
+test sm-nosm-a-drop-confirms-nothing-and-replays-nothing {a stream without SM that drops before the answer confirms nothing, keeps nothing and replays nothing on the next one} -body {
+    set S [ready_nosm -autoreconnect 1 -backoff {100}]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    set id [lindex [ping_ids [rig::wire]] 0]
+    drop
+    set out [rig::st unacked]
+    rig::advance 100
+    rig::open
+    rig::login "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
+    set w [rig::wire]
+    rig::events
+    pong $id
+    lappend out [string match *id='m1'* $w] [acked_ids [rig::events]]
+} -result {0 0 {}}
+
+test sm-nosm-the-enable-refused {stanzas queued while <enable/> is refused go out on the stream without SM with a ping behind them at once, whose answer confirms them} -body {
+    set S [rig::new]
+    set ::rig::Server(enabled) 0
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::connect
+    rig::events
+    set w [rig::wire]
+    pong [lindex [ping_ids $w] 0]
+    list [rig::st sm_enabled] [regexp {id='m1'.*<ping xmlns='urn:xmpp:ping'/></iq>$} $w] [acked_ids [rig::events]]
+} -result {0 1 m1}
+
+test sm-nosm-sm-off-enables-none {-sm 0 enables no stream management on a server offering it; the sends are confirmed by a ping} -body {
+    set S [rig::new -sm 0]
+    rig::connect
+    rig::events
+    set w [rig::wire]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    pong [lindex [ping_ids [rig::wire]] 0]
+    list [rig::st ready] [rig::st sm_enabled] [string match *<enable* $w] [acked_ids [rig::events]]
+} -result {1 0 0 m1}
+
+test sm-nosm-ack-timeout-from-the-ping {a ping behind a send unanswered for the ack timeout ends the connection, as an unanswered <r/> does} -body {
+    set S [ready_nosm -ack-timeout 500 -ping-interval 0]
+    tacky::xmpp::session::send $S [rig::msg m1]
+    rig::advance 100
+    rig::events
+    rig::advance 499
+    set before [rig::types]
+    rig::advance 1
+    set e [lindex [rig::notable] 0]
+    list $before [dict get $e type]
+} -result {{} disconnected}

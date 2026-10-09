@@ -157,6 +157,15 @@ test bind2-request-shape {the Bind 2 request: the tag, SM's <enable resume='true
     lappend r [lmap c [dict get $b children] {dict get $c tag}]
 } -result {{{tag urn:xmpp:bind:0} {enable urn:xmpp:sm:3} {enable urn:xmpp:carbons:2}} true tag}
 
+test bind2-sm-off-asks-for-none {-sm 0: neither the Bind 2 request nor the SASL2 one carries an <enable/> or a <resume/>, though the offer names SM} -body {
+    arig::new -sm 0
+    arig::open
+    feats [sasl2 0]
+    set a [lindex [out] 0]
+    set b [child $a bind $NS_BIND2]
+    list [lmap c [dict get $b children] {dict get $c ns}] [child $a resume $NS_SM] [child $a enable $NS_SM]
+} -result {{urn:xmpp:bind:0 urn:xmpp:carbons:2} {} {}}
+
 test bind2-foreign-jid-refused {a Bind 2 <success/> whose authorization-identifier is another account is refused as the RFC 6120 bind is} -body {
     arig::new
     arig::open

@@ -59,7 +59,9 @@ Two words are the Tcl session's own: `-mode component` needs `-port` (no
 fallback to 5222), and `-ping-to DOMAIN` (default "": the keepalive's ping
 goes to `-domain`) names where the XEP-0199 ping goes; a component stream,
 whose `-domain` is its own, is pinged only when it is set, the ping carries
-`from` = `-domain`, and only an answer from DOMAIN counts.
+`from` = `-domain`, and only an answer from DOMAIN counts. `-sm 0` (default
+1) asks for no XEP-0198 even when the server offers it: no `<enable/>` and
+no `<resume/>`, on either path.
 
 ## Files and owners
 
@@ -71,7 +73,7 @@ whose `-domain` is its own, is pinged only when it is set, the ping carries
 | scram.tcl | SCRAM-SHA-1 and SCRAM-SHA-256 with -PLUS (R5): pure procedures over tacky::crypto |
 | fast.tcl | XEP-0484: HT-SHA-256-{EXPR,ENDP,NONE} proofs (R6), which token to ask for, the stored and issued lifecycle (R7) |
 | bind.tcl | RFC 6120 bind and the Bind 2 request (tag, inline `<enable/>`, carbons, `<inactive/>`), the bound-JID check and `<conflict/>` (R10), the inline features and their provisional status (R16) |
-| sm.tcl | XEP-0198: counters, the unacked queue with op ids, `handled`, `durable` and `base_h` (R11), `<r/>` coalescing (R12), the window (R13), resume and replay (R14), h sanity (R15) |
+| sm.tcl | XEP-0198: counters, the unacked queue with op ids, `handled`, `durable` and `base_h` (R11), `<r/>` coalescing (R12), the window (R13), resume and replay (R14), h sanity (R15); without it, a client stream's sends confirmed by the answer to an XEP-0199 ping on the same schedule (RFC 6120 §10.1), the same `acked` event, nothing kept past the connection |
 | csi.tcl | XEP-0352: the active word, said inline, after Ready, again on resume, held while features are provisional (R16) |
 | liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the clock-jump detector over `tacky::core::stream now`, redial at once, `network_changed`, `online` (R17, R18) |
 | console.tcl | redaction on nodes, the 64 KiB cut, the ring by count and bytes (R23); nothing is kept or emitted while off; no credential ever in a log (R24) |

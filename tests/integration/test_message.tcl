@@ -80,7 +80,9 @@ namespace eval ::test::message_int {
         return [set $var]
     }
 
-    proc setup {} {
+    # $romeoSm 0 brings Romeo up without stream management (conn -sm 0), on
+    # the same server.
+    proc setup {{romeoSm 1}} {
         variable HOST
         variable ROMEO
         variable JULIET
@@ -91,6 +93,9 @@ namespace eval ::test::message_int {
         tacky account add -acc $JULIET -password julietpass \
             -domain $HOST -username juliet
 
+        if {!$romeoSm} {
+            [tacky client $ROMEO] conn configure -sm 0
+        }
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
 
@@ -146,6 +151,34 @@ namespace eval ::test::message_int {
             }
             set found
         } -result {1}
+
+    # -- Without stream management a 1:1 send is confirmed in the session ---
+    #
+    # No SM ack and no echo: the ping the session sends behind the send is
+    # what confirms it (RFC 6120 §10.1, in-order processing). Before, the
+    # row stayed pending until the next reconnect's catch-up.
+
+    test message-int-send-confirmed-without-sm \
+        {without SM a 1:1 send is confirmed by the server in the same session} \
+        -constraints withServer \
+        -setup { ::test::message_int::setup 0 } \
+        -cleanup { ::test::message_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+            set romeo [tacky client $ROMEO]
+            $romeo omemo set_enabled -jid $JULIET -value 0
+            # The confirmation comes from Romeo's server and may come before
+            # Juliet has the message, so wait for both.
+            set heard [awaitEvent message <New> -acc $JULIET -jid $ROMEO {
+                set confirmed [awaitEvent message <Confirmed> -acc $ROMEO -jid $JULIET {
+                    $romeo message send -chat $JULIET -body "sent without sm"
+                }]
+            }]
+            list [dict get [$romeo conn status] sm_enabled] \
+                [dict get $confirmed -server_status] \
+                [::test::helpers::msgText [dict get $heard -message]]
+        } -result {0 {} {sent without sm}}
 
     # -- MAM backfill works when local data is insufficient ---
 

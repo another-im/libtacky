@@ -614,6 +614,10 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   then `conn console 1`). Prosody's community `mod_sasl2_bind2` advertises
   CSI inline without `mod_csi`; the session holds its CSI word briefly after
   a SASL2 success because of it.
+- The rigs run with stream management on. A test of the path without
+  XEP-0198 turns it off for its own session (`conn configure -sm 0`, before
+  the account is enabled); `tests/servers/with_prosody.sh --no-sm` sweeps a
+  whole suite without it.
 - Timing in suites: assert bounds, not the clock. `make test` runs every
   suite at once, so wall-clock assertions fail under load.
 - Commits are signed. If a repository's `user.signingkey` names a key you

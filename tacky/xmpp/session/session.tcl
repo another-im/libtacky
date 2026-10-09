@@ -42,7 +42,7 @@ namespace eval ::tacky::xmpp::session {
         -user-agent-id "" -device-name "" -software ""
         -fast-token "" -fast-token-mechanism "" -fast-token-count ""
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
-        -oauth-token "" -oauth-discover 0
+        -oauth-token "" -oauth-discover 0 -sm 1
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
 }
@@ -161,7 +161,7 @@ proc ::tacky::xmpp::session::Settings {args} {
                     if {$val < 1 || $val > 65535} { Arg "-port out of range" }
                 }
             }
-            -autoreconnect - -allow-plain - -fast-token-invalidate - -oauth-discover {
+            -autoreconnect - -allow-plain - -fast-token-invalidate - -oauth-discover - -sm {
                 if {![string is boolean -strict $val]} { Arg "expected boolean value but got \"$val\"" }
                 set val [expr {$val ? 1 : 0}]
             }

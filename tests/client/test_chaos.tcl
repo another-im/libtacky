@@ -601,6 +601,23 @@ test chaos-resume-h-too-low {<resumed h/> claims less than the server handled: t
         chaos_report $seed $v
     } -result {}
 
+# Without XEP-0198 nothing acks a send and a 1:1 chat has no echo: the ping
+# the session writes behind the sends is what confirms them (RFC 6120 §10.1:
+# its answer covers everything before it), within the session rather than at
+# the next reconnect's catch-up.
+test chaos-no-sm-send-is-confirmed {a server without stream management: a 1:1 send is confirmed in the session, by the ping behind it} \
+    -setup {chaos_setup [set seed [::chaos::seed 163]]} -cleanup chaos_cleanup \
+    -body {
+        chaos peer configure -offer-sm 0
+        chaos_connect
+        set ::_emitted {}
+        chaos_send 2
+        chaos_wait_received
+        set ok [::chaos::until {[llength [lsearch -all -index 1 $::_emitted <Confirmed>]] >= 2} 5000]
+        list $ok [dict get [c conn status] sm_enabled] \
+            [::chaos::check_outbound ::chaos [chaos_rows] $::_sent]
+    } -result {1 0 {}}
+
 test chaos-replay-without-stanza-ids {a server without XEP-0359 replays what the client stored but had not yet made durable: the origin-id is what tells the copies apart} \
     -setup {chaos_setup [set seed [::chaos::seed 119]]} -cleanup chaos_cleanup \
     -body {

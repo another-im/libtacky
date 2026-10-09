@@ -23,6 +23,16 @@
 # are out unacknowledged; the rest waits in the pending queue and goes as
 # the server's acks free room.
 #
+# Without stream management (none offered, the <enable/> refused, or the
+# host's -sm 0) a client stream keeps its sends the same way, on the same
+# schedule, and asks about them with an XEP-0199 ping to its server in place
+# of <r/>: a server handles one stream's stanzas in order (RFC 6120 §10.1),
+# so the answer to the ping, a result or an error, covers everything written
+# before it, and the same `acked` event goes out for them. Nothing of it
+# outlives the connection: there is no resume, so what the stream took and
+# never confirmed is dropped with it, not replayed (the host settles its
+# own records against the archive).
+#
 # A resume id is given up only when the server refuses it (<failed/>), when
 # the host closes, when the resume deadline passes, or when the server's
 # count cannot be true: an h above everything the session ever sent (resends
@@ -38,7 +48,10 @@
 #     the server reports)
 #   per connection: enabled, received, outbound, newid, max, r_pending,
 #     ack_owed, last_acked, unrequested {t0 n} or "", resume (the id this
-#     dial offers), resume_sent, resume_refused, failed_h
+#     dial offers), resume_sent, resume_refused, failed_h, pinging (the
+#     stream confirms by ping), pings {id outbound ..} (those not answered,
+#     each with the count it covers)
+#   the session's: ping_seq (the ids of the pings)
 
 namespace eval ::tacky::xmpp::session::sm {
     namespace path ::tacky::xmpp::session
@@ -59,7 +72,8 @@ proc ::tacky::xmpp::session::sm::Init {S} {
     Set $S sm [dict create id "" durable_h 0 handled_h 0 base_h 0 delivered_h 0 \
         unacked {} sent_h 0 max_unacked $MAX_UNACKED \
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
-        last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h ""]
+        last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
+        pinging 0 pings {} ping_seq 0]
 }
 
 # 32-bit arithmetic: whether `a` is at or ahead of `b`, and by how much.
@@ -72,9 +86,10 @@ proc ::tacky::xmpp::session::sm::P {S k v} { dict set ::tacky::xmpp::session::St
 
 # The per-connection books, empty: at every dial and every abandon.
 proc ::tacky::xmpp::session::sm::Reset {S} {
+    Unconfirmed $S
     foreach {k v} {enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0
                    last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0
-                   failed_h ""} {
+                   failed_h "" pinging 0 pings {}} {
         P $S $k $v
     }
 }
@@ -94,11 +109,26 @@ proc ::tacky::xmpp::session::sm::Connected {S} {
     }
 }
 
-proc ::tacky::xmpp::session::sm::Resumable {S} { return [expr {[G $S id] ne ""}] }
+proc ::tacky::xmpp::session::sm::Resumable {S} { return [expr {[G $S id] ne "" && [Wanted $S]}] }
 proc ::tacky::xmpp::session::sm::Enabled {S} { return [G $S enabled] }
 proc ::tacky::xmpp::session::sm::Unacked {S} { return [llength [G $S unacked]] }
 proc ::tacky::xmpp::session::sm::ResumeSent {S} { return [G $S resume_sent] }
 proc ::tacky::xmpp::session::sm::ResumeRefused {S} { return [G $S resume_refused] }
+
+# Whether the host lets the session ask for stream management (-sm).
+proc ::tacky::xmpp::session::sm::Wanted {S} {
+    set cfg [Get $S config]
+    return [expr {$cfg eq "" || [dict get $cfg -sm]}]
+}
+
+# What a stream without stream management sent and had not had confirmed
+# goes with it: nothing resumes it.
+proc ::tacky::xmpp::session::sm::Unconfirmed {S} {
+    if {[G $S pinging]} {
+        P $S unacked {}
+        P $S pings {}
+    }
+}
 
 # Forget the resume id: the host closed, or the session cannot be resumed.
 proc ::tacky::xmpp::session::sm::Drop {S} { P $S id "" }
@@ -149,10 +179,11 @@ proc ::tacky::xmpp::session::sm::Sent {S node op} {
     } else {
         P $S unrequested [list [lindex $u 0] [expr {[lindex $u 1] + 1}]]
     }
-    if {![G $S enabled]} return
+    set enabled [G $S enabled]
+    if {!$enabled && ![G $S pinging]} return
     set seq [expr {([G $S outbound] + 1) & 0xFFFFFFFF}]
     P $S outbound $seq
-    P $S sent_h [expr {([G $S sent_h] + 1) & 0xFFFFFFFF}]
+    if {$enabled} { P $S sent_h [expr {([G $S sent_h] + 1) & 0xFFFFFFFF}] }
     # Appended in place: the queue may hold thousands, and a copy per send
     # would make a burst quadratic.
     upvar #0 ::tacky::xmpp::session::State($S) st
@@ -184,12 +215,54 @@ proc ::tacky::xmpp::session::sm::Node {tag attrs} {
     return [dict create tag $tag ns $NS attrs $attrs body {} tail {} children {}]
 }
 
-# <r/> now, covering everything sent before it.
+# <r/> now, covering everything sent before it; without stream management,
+# a ping to the server, which covers the same.
 proc ::tacky::xmpp::session::sm::AskNow {S} {
-    if {![G $S enabled]} { return 0 }
-    session::Send $S [Node r {}]
+    if {[G $S enabled]} {
+        session::Send $S [Node r {}]
+    } elseif {[G $S pinging]} {
+        set seq [expr {[G $S ping_seq] + 1}]
+        P $S ping_seq $seq
+        set id tacky-confirm-$seq
+        upvar #0 ::tacky::xmpp::session::State($S) st
+        dict set st sm pings $id [G $S outbound]
+        session::Send $S [dict create tag iq ns jabber:client \
+            attrs [dict create type get id $id] body {} tail {} \
+            children [list [dict create tag ping ns urn:xmpp:ping attrs {} body {} tail {} children {}]]]
+    } else {
+        return 0
+    }
     P $S unrequested ""
     return 1
+}
+
+# The answer to one of AskNow's pings, a result or an error, from our
+# server (no `from`, our domain or our bare JID, RFC 6120 §8.1.2.1): it
+# confirms everything sent before the ping, and so answers every earlier
+# ping too. 1 when it was such an answer; anything else is the host's.
+proc ::tacky::xmpp::session::sm::PingAnswer {S node} {
+    if {![G $S pinging] || [dict get $node tag] ne "iq"} { return 0 }
+    set a [dict get $node attrs]
+    if {![dict exists $a type] || [dict get $a type] ni {result error}} { return 0 }
+    if {![dict exists $a id] || ![dict exists [G $S pings] [dict get $a id]]} { return 0 }
+    if {[dict exists $a from] && ![FromServer $S [dict get $a from]]} { return 0 }
+    set h [dict get [G $S pings] [dict get $a id]]
+    set left {}
+    dict for {id covers} [G $S pings] {
+        if {[Ahead $h $covers] >= 0x80000000} { dict set left $id $covers }
+    }
+    P $S pings $left
+    liveness::Acked $S
+    set acked [Pop $S $h]
+    if {[llength $acked]} { EmitAcked $S $acked }
+    return 1
+}
+
+proc ::tacky::xmpp::session::sm::FromServer {S from} {
+    set domain [dict get [Get $S config] -domain]
+    set bare [lindex [split [Get $S bound_jid] /] 0]
+    return [expr {[string equal -nocase $from $domain]
+        || ($bare ne "" && [string equal -nocase $from $bare])}]
 }
 
 # A probe: <r/> on a ready stream under stream management, covering every
@@ -204,7 +277,7 @@ proc ::tacky::xmpp::session::sm::Due {S now} {
     variable R_DELAY
     variable R_BATCH
     set u [G $S unrequested]
-    if {$u eq "" || ![G $S enabled]} return
+    if {$u eq "" || (![G $S enabled] && ![G $S pinging])} return
     lassign $u t0 n
     if {$n >= $R_BATCH || $now - $t0 >= $R_DELAY} {
         AskNow $S
@@ -216,7 +289,7 @@ proc ::tacky::xmpp::session::sm::Due {S now} {
 proc ::tacky::xmpp::session::sm::Deadline {S} {
     variable R_DELAY
     set u [G $S unrequested]
-    if {$u eq "" || ![G $S enabled]} { return "" }
+    if {$u eq "" || (![G $S enabled] && ![G $S pinging])} { return "" }
     return [expr {[lindex $u 0] + $R_DELAY}]
 }
 
@@ -239,7 +312,7 @@ proc ::tacky::xmpp::session::sm::Release {S} {
 # after the bind. <resume/>, else <enable/>, else Ready without stream
 # management.
 proc ::tacky::xmpp::session::sm::Begin {S} {
-    if {[Get $S mode] ne "client" || ![Offered $S]} {
+    if {[Get $S mode] ne "client" || ![Offered $S] || ![Wanted $S]} {
         session::Ready $S 0
         return
     }
@@ -452,6 +525,9 @@ proc ::tacky::xmpp::session::sm::Settle {S resumed} {
         P $S received 0
         if {[G $S resume] ne ""} { P $S resume_refused 1 }
     }
+    # A client stream without stream management confirms by ping from
+    # here on (AskNow).
+    P $S pinging [expr {![G $S enabled] && [Get $S mode] eq "client"}]
     if {$old eq ""} { return {} }
     return [Pop $S $old]
 }
@@ -467,7 +543,7 @@ proc ::tacky::xmpp::session::sm::TakeUnacked {S} {
 # The replay is asked about at once: it is what the server is to confirm
 # before anything else.
 proc ::tacky::xmpp::session::sm::AfterReplay {S} {
-    if {[G $S unrequested] ne "" && [G $S enabled]} {
+    if {[G $S unrequested] ne "" && ([G $S enabled] || [G $S pinging])} {
         AskNow $S
         liveness::AckAsked $S [liveness::Now]
     }
@@ -479,6 +555,8 @@ proc ::tacky::xmpp::session::sm::AfterReplay {S} {
 # was, the server still holding that session.
 proc ::tacky::xmpp::session::sm::Ended {S ready} {
     if {!$ready && [G $S resume_refused]} { P $S id "" }
+    Unconfirmed $S
+    P $S pinging 0
     P $S enabled 0
     P $S unrequested ""
 }

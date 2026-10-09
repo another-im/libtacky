@@ -78,6 +78,16 @@ test conn-connect-configures-and-dials {connect hands every option to the sessio
             $cfg(-autoreconnect) $cfg(-connect-timeout)
     } -result {connecting {configure connect} test.example.com test.example.com 5222 user pass res 0 20000}
 
+test conn-sm-option-reaches-the-session {-sm (default 1) is handed to the session; 0 asks it to enable no stream management} \
+    {*}$common \
+    -body {
+        c connect
+        set on [dict get [mocksession::config [h]] -sm]
+        c configure -sm 0
+        c connect
+        list $on [dict get [mocksession::config [h]] -sm]
+    } -result {1 0}
+
 test conn-url-dials-a-websocket {-url hands the session a WebSocket endpoint; the host stays the domain} \
     {*}$common \
     -body {

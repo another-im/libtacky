@@ -27,7 +27,7 @@
 #   -ondebugstanza cmd     Debug tap: {*}$cmd in|out $stanza
 #
 # Common methods:
-#   connect ...            Start connecting (bareconn: host port; conn: none)
+#   connect ...            Start connecting (bareconn: domain ?port?; conn: none)
 #   close                  Tear down; conn also stops retrying
 #   suspend                conn only: drop the socket with NO footer and stop
 #                          retrying, so the server hibernates the XEP-0198
@@ -87,17 +87,19 @@
 #                          host stays the XMPP domain. "" (default) dials TCP.
 #                          The browser client can only connect this way.
 #
-# conn-only options:
-#   -host                  The XMPP domain: the stream's `to`, and what the
-#                          certificate must name
-#   -connect-host, -port, -tls   Where to dial for it, when someone said:
-#                          -connect-host in place of the domain; -port
+#   -connect-host, -port, -tls   Where to dial for the domain, when someone
+#                          said: -connect-host in place of the domain; -port
 #                          (default "" = 5222, or 5223 under -tls direct);
 #                          -tls starttls (default) or direct (XEP-0368, TLS
 #                          from the first byte). With none of the three set
 #                          and no -url, the session looks the domain's SRV
 #                          records up (RFC 6120 §3.2.1) and falls back to
-#                          the domain on 5222.
+#                          the domain on 5222 (dial_endpoint). bareconn's
+#                          -port outranks the port its `connect` names.
+#
+# conn-only options:
+#   -host                  The XMPP domain: the stream's `to`, and what the
+#                          certificate must name (bareconn: `connect`'s)
 #   -username, -password   SASL credentials (SCRAM; PLAIN only under TLS)
 #   -resource              Requested resource for binding
 #   -onbound cmd           Called after a fresh bind, before -onready
@@ -105,7 +107,7 @@
 #   -onresourceconflict cmd  Called instead when the bind fails with <conflict/>
 #   -autoreconnect bool    Retry transport failures with backoff (default off)
 #   -connect-timeout ms    Give up a dial that goes nowhere (default 20000)
-#   -ack-timeout ms        Give up a stream whose <r/> behind a sent stanza
+#   -ack-timeout ms        Give up a stream whose <r/> (or ping) behind a sent stanza
 #                          goes unanswered this long (default 60000)
 #   -probe-grace ms        How long a probe <r/> -- a network change, a clock
 #                          jump, the idle keepalive -- waits for its <a/>
@@ -116,6 +118,12 @@
 #   -ping-interval ms      The idle keepalive: nothing read for this long and
 #                          a probe <r/> goes out (default 90000; 0 disables)
 #                          The four are LIVENESS.md §3's.
+#   -sm 0|1                0 asks for no stream management (XEP-0198) even
+#                          when the server offers it (default 1): for tests
+#                          of the path without it, and for a server whose SM
+#                          misbehaves. Either way a send is confirmed (sm
+#                          <Ack>): by the server's <a/>, or without SM by the
+#                          answer to a ping behind it (RFC 6120 §10.1).
 #   -oninterrupted cmd     Called with the message on every transport failure
 #                          the session retries by itself (a conn_error, or a
 #                          `waiting` state), i.e. the interruptions
@@ -311,6 +319,31 @@ proc dial_host {connectHost host} {
     return $host
 }
 
+# Where a session dials for the domain, as the session's configure takes it,
+# and the line that says so; conn and bareconn alike. A WebSocket URL
+# outranks any TCP endpoint named beside it. With no host, no port and no
+# direct TLS named, nothing: the session looks the domain's SRV records up
+# (_xmpps-client, _xmpp-client) and falls back to the domain on 5222. Else
+# the host (or the domain) on the port (5222, or 5223 under -tls direct).
+proc dial_endpoint {domain url connectHost port tls} {
+    set tls [expr {$tls eq "direct" ? "direct" : "starttls"}]
+    if {$url ne ""} {
+        return [list [list -url $url] "connecting to $domain at $url"]
+    }
+    if {$connectHost eq "" && $port eq "" && $tls eq "starttls"} {
+        return [list {} "connecting to $domain (looking the server up)"]
+    }
+    set dial [dial_host $connectHost $domain]
+    if {$port eq ""} { set port [expr {$tls eq "direct" ? 5223 : 5222}] }
+    set how [expr {$tls eq "direct" ? " (direct TLS)" : ""}]
+    if {$dial eq $domain} {
+        set line "connecting to $dial:$port$how"
+    } else {
+        set line "connecting to $domain at $dial:$port$how"
+    }
+    return [list [list -host $dial -port $port -tls $tls] $line]
+}
+
 # The PEM text behind -tls-ca's paths, or "" for none. Read here rather than in
 # C so the extension stays free of file I/O; an unreadable file is an error at
 # connect, which is where a wrong path should be noticed.
@@ -345,6 +378,13 @@ snit::type bareconn {
     # nothing resolves. The stream, SASL and the TLS name check still use
     # the domain; only the socket goes elsewhere.
     option -connect-host -default ""
+    # The port to dial (an account's, or backend's -connect-port, which its
+    # accounts dial too); "" is `connect`'s port when it names one. With
+    # none of -connect-host, a port and -tls direct the session looks the
+    # domain up, as conn's does (dial_endpoint).
+    option -port -default ""
+    # starttls (RFC 6120) or direct (XEP-0368), as conn's.
+    option -tls -default starttls
     # See the header: a WebSocket endpoint instead of `connect`'s host:port.
     option -url -default ""
 
@@ -399,16 +439,15 @@ snit::type bareconn {
     method connState {} { return $connState }
     method isReady {} { return [expr {$connState eq "connected"}] }
 
-    method connect {host port} {
+    method connect {host {port ""}} {
         # A second connect on a live stream is a no-op, as it was when Tcl
         # owned the socket; the full conn restarts instead (see below).
         if {$connState ne "disconnected"} return
         set connState connecting
-        if {$options(-url) ne ""} {
-            set endpoint [list -url $options(-url)]
-        } else {
-            set endpoint [list -host [dial_host $options(-connect-host) $host] -port $port]
-        }
+        if {$options(-port) ne ""} { set port $options(-port) }
+        lassign [dial_endpoint $host $options(-url) $options(-connect-host) $port $options(-tls)] \
+            endpoint line
+        jlog inform $line
         tacky::xmpp::session::configure [$self Handle] -domain $host {*}$endpoint -mode bare \
             -allow-plain $options(-allow-plain) \
             -tls-ca-pem [tls_ca_pem $options(-tls-ca)] \
@@ -567,6 +606,8 @@ snit::type conn {
     option -probe-grace -default 1000
     option -resume-timeout -default 5000
     option -ping-interval -default 90000
+    # 0: no stream management, even when offered (see the header).
+    option -sm -default 1
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/>; see tacky/xmpp/client/client.tcl's -allow-plain. Off by default.
     option -allow-plain -default 0
@@ -711,28 +752,9 @@ snit::type conn {
 
     # Hand the session the current options; $announce logs where it dials.
     method ConfigureSession {announce} {
-        set tls [expr {$options(-tls) eq "direct" ? "direct" : "starttls"}]
-        if {$options(-url) ne ""} {
-            # A WebSocket endpoint outranks any TCP one named beside it.
-            if {$announce} { jlog inform "connecting to $options(-host) at $options(-url)" }
-            set endpoint [list -url $options(-url)]
-        } elseif {$options(-connect-host) eq "" && $options(-port) eq "" && $tls eq "starttls"} {
-            # Nothing named: hand the session no endpoint, and it looks the
-            # domain's SRV records up, falling back to the domain on 5222.
-            if {$announce} { jlog inform "connecting to $options(-host) (looking the server up)" }
-            set endpoint {}
-        } else {
-            set dial [dial_host $options(-connect-host) $options(-host)]
-            set port $options(-port)
-            if {$port eq ""} { set port [expr {$tls eq "direct" ? 5223 : 5222}] }
-            set how [expr {$tls eq "direct" ? " (direct TLS)" : ""}]
-            if {$dial eq $options(-host)} {
-                if {$announce} { jlog inform "connecting to $dial:$port$how" }
-            } else {
-                if {$announce} { jlog inform "connecting to $options(-host) at $dial:$port$how" }
-            }
-            set endpoint [list -host $dial -port $port -tls $tls]
-        }
+        lassign [dial_endpoint $options(-host) $options(-url) $options(-connect-host) \
+            $options(-port) $options(-tls)] endpoint line
+        if {$announce} { jlog inform $line }
         # Only when set, so a session that uses neither takes the settings
         # an older extension knows.
         set oauth {}
@@ -750,6 +772,7 @@ snit::type conn {
             -probe-grace $options(-probe-grace) \
             -resume-timeout $options(-resume-timeout) \
             -ping-interval $options(-ping-interval) \
+            -sm $options(-sm) \
             -allow-plain $options(-allow-plain) \
             -tls-ca-pem [tls_ca_pem $options(-tls-ca)] \
             -tls-overrides $options(-tls-overrides) \
