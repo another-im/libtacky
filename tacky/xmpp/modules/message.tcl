@@ -6054,8 +6054,16 @@ snit::type tacky_message {
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
         # this correction is still one of that message.
+        # In a room they name it by its stanza-id when it has one, which no
+        # other message carries (RefTargetTs), not by the id the correction
+        # named, which may be an origin-id two authors' messages share.
         set aliases [dict getdef $verdict alias_ids {}]
-        foreach a $aliases { $messagestore addAlias $chatJid $a $targetId }
+        set named $targetId
+        if {[IsRoomChatJid $chatJid]} {
+            set row [$messagestore rowAt $chatJid $rowTs]
+            if {$row ne "" && [dict get $row server_id] ne ""} { set named [dict get $row server_id] }
+        }
+        foreach a $aliases { $messagestore addAlias $chatJid $a $named }
         if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
         # And whatever was waiting on those ids is due now.
         if {[llength $aliases]} {

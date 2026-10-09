@@ -1142,14 +1142,14 @@ test messagestore-resolvereply-stanza-id {server_id is authoritative; resolves w
         store resolveReply alice@example.com sid-x
     } -result {500}
 
-test messagestore-resolvereply-origin-id-author {origin_id collision across senders disambiguated by MUC author} \
+test messagestore-resolvereply-origin-id-author {origin_id collision across senders disambiguated by room PM author} \
     -setup {
         tacky_store create ms_store
         tacky_messagestore create store -store ms_store \
             -account [ms_store account_id juliet@example.com]
     } -cleanup {store destroy; ms_store destroy} \
     -body {
-        set jid room@conf.example.com?join
+        set jid room@conf.example.com/bob
         store store [list \
             [dict create timestamp 100 chat_jid $jid \
                 from_jid room@conf.example.com/alice body hi \
@@ -1160,19 +1160,51 @@ test messagestore-resolvereply-origin-id-author {origin_id collision across send
         store resolveReply $jid oxxx room@conf.example.com/bob
     } -result {200}
 
-test messagestore-resolvereply-author-mismatch {origin_id match but wrong MUC author resolves to nothing} \
+test messagestore-resolvereply-author-mismatch {origin_id match but wrong room PM author resolves to nothing} \
     -setup {
         tacky_store create ms_store
         tacky_messagestore create store -store ms_store \
             -account [ms_store account_id juliet@example.com]
     } -cleanup {store destroy; ms_store destroy} \
     -body {
-        set jid room@conf.example.com?join
+        set jid room@conf.example.com/alice
         store store [list [dict create timestamp 100 chat_jid $jid \
             from_jid room@conf.example.com/alice body hi \
             server_id sid1 own_id "" origin_id oxxx raw_xml ""]]
         store resolveReply $jid oxxx room@conf.example.com/charlie
     } -result {}
+
+# In a room an origin-id is whatever its sender chose, so it can name
+# another message's stanza-id; only the room's stanza-id identifies.
+test messagestore-resolvereply-room-stanza-id-only {in a room an origin-id resolves nothing, even with the right author} \
+    {*}$ms_common \
+    -body {
+        set jid room@conf.example.com?join
+        store store [list [dict create timestamp 100 chat_jid $jid \
+            from_jid room@conf.example.com/alice body hi \
+            server_id sid1 own_id "" origin_id oxxx raw_xml ""]]
+        list [store resolveReply $jid oxxx room@conf.example.com/alice] \
+             [store resolveReply $jid sid1]
+    } -result {{} 100}
+
+test messagestore-reaction-room-ignores-origin-id \
+    {in a room a reaction attaches by stanza-id only, not to a row whose origin-id collides} \
+    {*}$ms_common \
+    -body {
+        set out {}
+        foreach jid {room@conf.example.com?join alice@example.com} {
+            store store [list \
+                [dict create timestamp 100 chat_jid $jid from_jid $jid/a \
+                    body a server_id sidA own_id "" origin_id oa raw_xml ""] \
+                [dict create timestamp 200 chat_jid $jid from_jid $jid/m \
+                    body m server_id sidM own_id "" origin_id sidA raw_xml ""]]
+            store applyReaction $jid sidA bob@x bob@x 0 {👍} 300
+            set landed [store applyReaction $jid oa carol@x carol@x 0 {🎉} 400]
+            lappend out [dict keys [store reactionsForMessage $jid 100]] \
+                [dict size [store reactionsForMessage $jid 200]] $landed
+        }
+        set out
+    } -result {👍 0 {} {👍 🎉} 1 100}
 
 test messagestore-resolvereply-1to1-bare {1:1 author matched by bare JID when reply-to is a full JID, disambiguating a same-id collision} \
     {*}$ms_common \

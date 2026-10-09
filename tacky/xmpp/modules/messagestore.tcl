@@ -600,24 +600,28 @@ snit::type tacky_messagestore {
     # Resolve an XEP-0461 reply target to its stored timestamp, or "". A
     # stanza-id match wins; else the origin-id/own-id candidates: a lone 1:1
     # candidate is trusted even if the peer names the wrong author, while in
-    # a MUC client ids are not unique across senders, so the author must
-    # match. An id no message carries may be a correction's
-    # (message_alias): it resolves as the id of the message corrected.
+    # a PM client ids are not unique across senders, so the author must
+    # match. In a room only the room's stanza-id names a message
+    # (RefTargetTs): an origin-id is the sender's to choose. An id no
+    # message carries may be a correction's (message_alias): it resolves as
+    # the id of the message corrected, which an author-checked correction
+    # named, by any of its ids.
     method resolveReply {jid replyId {replyTo ""}} {
         if {$replyId eq ""} { return "" }
-        set ts [ReplyTargetTs $db $account $jid $replyId $replyTo]
+        set ts [ReplyTargetTs $db $account $jid $replyId $replyTo [IsRoomChatJid $jid]]
         if {$ts ne ""} { return $ts }
         set orig [CanonicalId $db $account $jid $replyId]
         if {$orig eq $replyId} { return "" }
-        return [ReplyTargetTs $db $account $jid $orig $replyTo]
+        return [ReplyTargetTs $db $account $jid $orig $replyTo 0]
     }
 
-    # resolveReply's lookup of one id, aliases aside.
-    proc ReplyTargetTs {db account jid replyId replyTo} {
+    # resolveReply's lookup of one id, aliases aside; by the stanza-id
+    # alone when $strict.
+    proc ReplyTargetTs {db account jid replyId replyTo strict} {
         set isMuc [IsMucChatJid $jid]
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='message' AND server_id != '' AND server_id=$replyId LIMIT 1}]
-        if {$ts ne ""} { return $ts }
+        if {$ts ne "" || $strict} { return $ts }
         set candidates [$db eval {SELECT timestamp, from_jid FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message'
               AND ( (origin_id != '' AND origin_id=$replyId) OR (own_id != '' AND own_id=$replyId) )}]
@@ -979,8 +983,8 @@ snit::type tacky_messagestore {
         set isOwn [expr {$isOwn ? 1 : 0}]
         set out ""
         $db transaction {
+            set targetTs [RefTargetTs $db $account $chatJid $targetId]
             set targetId [CanonicalId $db $account $chatJid $targetId]
-            set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
             set ids [TargetIds $db $account $chatJid $targetTs $targetId]
             foreach id $ids {
                 foreach {heldTs heldClock heldAfter} [$db eval {SELECT ts, clock, after_ts
@@ -1039,14 +1043,18 @@ snit::type tacky_messagestore {
     }
 
     # Every wire id the message at $targetTs goes by -- its stanza-id,
-    # origin-id and own id, and the ids of its corrections -- with $given
-    # among them; just $given when the message is not stored.
+    # origin-id and own id (in a room its stanza-id only, RefTargetTs), and
+    # the ids of its corrections -- with $given among them; just $given
+    # when the message is not stored.
     proc TargetIds {db account chatJid targetTs given} {
         set ids [list $given]
         if {$targetTs ne ""} {
-            foreach id [$db eval {SELECT server_id, origin_id, own_id FROM chat_message
+            set room [IsRoomChatJid $chatJid]
+            foreach {sid oid own} [$db eval {SELECT server_id, origin_id, own_id FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] {
-                if {$id ne ""} { lappend ids $id }
+                foreach id [expr {$room ? [list $sid] : [list $sid $oid $own]}] {
+                    if {$id ne ""} { lappend ids $id }
+                }
             }
             foreach id [$db eval {SELECT alias_id FROM message_alias
                     WHERE account_id=$account AND chat_jid=$chatJid AND target_id IN
@@ -1065,8 +1073,8 @@ snit::type tacky_messagestore {
     # Our own current set on a message, for toggling: the newest one we filed
     # under any of its ids.
     method ownReactions {chatJid targetId ownSenderId} {
+        set targetTs [RefTargetTs $db $account $chatJid $targetId]
         set targetId [CanonicalId $db $account $chatJid $targetId]
-        set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
         set best ""
         set bestTs ""
         foreach id [TargetIds $db $account $chatJid $targetTs $targetId] {
@@ -1090,6 +1098,26 @@ snit::type tacky_messagestore {
     proc ResolveTargetTs {db account chatJid targetId} {
         if {$targetId eq ""} { return "" }
         set ts [DirectTargetTs $db $account $chatJid $targetId]
+        if {$ts ne ""} { return $ts }
+        set orig [One $db {SELECT target_id FROM message_alias
+            WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]
+        if {$orig eq ""} { return "" }
+        DirectTargetTs $db $account $chatJid $orig
+    }
+
+    # The message a reaction or a reply names by $targetId. In a 1:1 or a
+    # PM as ResolveTargetTs finds it; in a room by the room's stanza-id
+    # alone, or by a correction's id standing for the message it corrected
+    # (message_alias, filed from a correction its author was checked for):
+    # an origin-id is the occupant's to choose, so it can be another
+    # message's stanza-id, and no other occupant knows our own id.
+    proc RefTargetTs {db account chatJid targetId} {
+        if {![IsRoomChatJid $chatJid]} {
+            return [ResolveTargetTs $db $account $chatJid $targetId]
+        }
+        if {$targetId eq ""} { return "" }
+        set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id=$targetId LIMIT 1}]
         if {$ts ne ""} { return $ts }
         set orig [One $db {SELECT target_id FROM message_alias
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]

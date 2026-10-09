@@ -2674,6 +2674,49 @@ test muc-edit-without-occupant-id-dropped \
         list [dict get $m content body] [dict get $m edited] [llength [muc_msgs]]
     } -result {helo 0 1}
 
+test muc-reaction-ignores-origin-id-collision \
+    {a reaction by stanza-id does not also land on a message whose origin-id equals it} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -from room@muc.example.com/alice {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvA -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
+            j body -body "real"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/mallory {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvM -by room@muc.example.com
+            j origin-id -ns urn:xmpp:sid:0 -id srvA
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-m
+            j body -body "decoy"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/bob {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b
+            j reactions -ns urn:xmpp:reactions:0 -id srvA { j reaction -body 👍 }
+        }]
+        lmap m [lsort -command {apply {{a b} {expr {[dict get $a timestamp] - [dict get $b timestamp]}}}} [muc_msgs]] {
+            dict exists $m reactions
+        }
+    } -result {1 0}
+
+test muc-reaction-by-origin-id-lands-nowhere \
+    {in a room a reaction naming a message's origin-id, not the room's stanza-id, does not attach to it} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        c.conn feed [j message -type groupchat -id oa -from room@muc.example.com/alice {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvA -by room@muc.example.com
+            j origin-id -ns urn:xmpp:sid:0 -id oa
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-a
+            j body -body "real"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/bob {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b
+            j reactions -ns urn:xmpp:reactions:0 -id oa { j reaction -body 👍 }
+        }]
+        dict exists [lindex [muc_msgs] 0] reactions
+    } -result {0}
+
 test muc-moderation-tombstones \
     {a moderated retraction broadcast from the room bare jid tombstones the message} \
     {*}$muc_common \
@@ -2790,6 +2833,28 @@ test muc-held-moderation-does-not-land-on-an-origin-id \
         muc_said srv1 occ-1 srv-gone "mine"
         list [muc_bodies] [c message messagestore pendingPatchCount room@muc.example.com?join]
     } -result {{{mine 0 0}} 1}
+
+test muc-reaction-by-a-corrections-stanza-id-lands-on-its-authors-row \
+    {a reaction naming the stanza-id of a correction lands on the row the correction rewrote, not an older one sharing its origin-id} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        muc_said srv1 occ-1 same "first"
+        muc_said srv2 occ-2 same "secnd"
+        c.conn feed [j message -type groupchat -from room@muc.example.com/occ-2 {
+            j stanza-id -ns urn:xmpp:sid:0 -id srvC -by room@muc.example.com
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-2
+            j replace -ns urn:xmpp:message-correct:0 -id same
+            j body -body "second"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/bob {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-b
+            j reactions -ns urn:xmpp:reactions:0 -id srvC { j reaction -body 👍 }
+        }]
+        lmap m [lsort -command {apply {{a b} {expr {[dict get $a timestamp] - [dict get $b timestamp]}}}} [muc_msgs]] {
+            dict exists $m reactions
+        }
+    } -result {0 1}
 
 test muc-occupant-retract-own-message-honoured \
     {a <retract> from an occupant naming its own message, by its occupant-id, tombstones it} \
