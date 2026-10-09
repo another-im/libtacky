@@ -752,7 +752,7 @@ snit::type tacky_message {
             $self CatchupSettled $roomChatJid 0
             return
         }
-        lassign [$self CatchupPage $mamResult $roomChatJid] perChatCount _ mins
+        lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount _ mins
         if {![dict get $mamResult complete]} {
             $self PlaceCatchupFloorHoles $mins
         }
@@ -829,9 +829,13 @@ snit::type tacky_message {
     # proven contiguous up to the page (a forward walk's anchor): the sweep
     # reaches down to it rather than to the page's own oldest.
     #
+    # $tail is 1 for a room's newest page (MucCatchupPage, an empty
+    # <before/>): nothing newer was archived when it answered, so the page
+    # speaks for everything above its newest message too, up to now.
+    #
     # Returns {perChatCount archiveFloor perChatMin}. Bounding the older edge
     # is the caller's job, once its whole run has stopped.
-    method CatchupPage {mamResult fixedChatJid {sweepFloor ""}} {
+    method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0}} {
         set myBareJid [jid bare [$client cget -jid]]
         set perChatCount [dict create]
         # Oldest timestamp this page returned: the floor of the range the
@@ -981,13 +985,19 @@ snit::type tacky_message {
 
         # The page speaks for everything from its floor up, so sweep from
         # there rather than from the chat's own oldest message: a reconnect
-        # hole sits below the new arrivals that displaced it.
+        # hole sits below the new arrivals that displaced it. The newest page
+        # speaks up to now: the hole a kick left sits just above the room's
+        # newest message, and when that is the page's newest too (what
+        # followed came in live, not archived yet) the page's own span is
+        # empty.
         set sweepFrom $archiveFloor
         if {$sweepFloor ne "" && ($sweepFrom eq "" || $sweepFloor < $sweepFrom)} {
             set sweepFrom $sweepFloor
         }
+        set now [clock microseconds]
         dict for {jid maxTs} $perChatMax {
-            $messagestore hole removeBetween $jid $sweepFrom $maxTs
+            $messagestore hole removeBetween $jid $sweepFrom \
+                [expr {$tail ? max($maxTs, $now) : $maxTs}]
         }
 
         # A message of ours in the archive -- sent from this device or any

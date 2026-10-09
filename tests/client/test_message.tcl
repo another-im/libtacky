@@ -3806,6 +3806,32 @@ test message-muc-catchup-unknown-id-gets-the-page {a room id the archive does no
         list [xsearch $next -get @to] [mam_iq_has_rsm $next before] [mam_iq_has_rsm $next after]
     } -result {room@muc.example.com 1 0}
 
+# The room's newest page (an empty <before/>) is the archive's tail: nothing
+# newer was archived when it answered. So the `newer` hole an involuntary
+# leave put after the room's newest message is no gap when the page holds
+# only that message -- what followed it came in live, not yet archived.
+test message-muc-catchup-tail-page-clears-the-leave-hole \
+    {a room's newest page holding only the known message still sweeps the hole a kick left above it} \
+    {*}$msg_common \
+    -body {
+        set ts [expr {[clock scan 2024-01-01T10:00:00Z -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC] * 1000000}]
+        msg_store [list \
+            [msg_msg timestamp $ts chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com/alice server_id gone body old]]
+        msg_ready
+        $::_client emit muc <Left> -jid room@muc.example.com -involuntary 1
+        set before [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+        msg_muc_join room@muc.example.com me
+        msg_mam_fail [mam_iq_to room@muc.example.com] item-not-found
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id gone queryid $qid from room@muc.example.com/alice \
+                type groupchat body old stamp 2024-01-01T10:00:00Z]] true
+        list $before [llength [msg_store_latest room@muc.example.com?join]] \
+            [llength [$::_client message messagestore hole list room@muc.example.com?join]]
+    } -result {1 1 0}
+
 # =============================================================================
 # Search
 # =============================================================================
