@@ -451,7 +451,8 @@ proc ::tacky::xmpp::session::stream::OnHandshake {S node} {
 
 # A ready stream: the server's own features (which replace the Bind 2 list
 # that stood in for them), stream management's traffic, the keepalive's
-# own answer, and every stanza for the host.
+# own answer, the answer to a ping that confirms sends without stream
+# management, and every stanza for the host.
 proc ::tacky::xmpp::session::stream::OnActive {S node} {
     variable NS_STREAM
     if {[Get $S mode] eq "client" && [dict get $node tag] eq "features"
@@ -467,6 +468,7 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
     }
     if {[sm::Handle $S $node]} return
     if {[liveness::PingAnswer $S $node]} return
+    if {[sm::PingAnswer $S $node]} return
     Deliver $S $node
 }
 

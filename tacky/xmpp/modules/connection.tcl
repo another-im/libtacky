@@ -105,7 +105,7 @@
 #   -onresourceconflict cmd  Called instead when the bind fails with <conflict/>
 #   -autoreconnect bool    Retry transport failures with backoff (default off)
 #   -connect-timeout ms    Give up a dial that goes nowhere (default 20000)
-#   -ack-timeout ms        Give up a stream whose <r/> behind a sent stanza
+#   -ack-timeout ms        Give up a stream whose <r/> (or ping) behind a sent stanza
 #                          goes unanswered this long (default 60000)
 #   -probe-grace ms        How long a probe <r/> -- a network change, a clock
 #                          jump, the idle keepalive -- waits for its <a/>
@@ -116,6 +116,12 @@
 #   -ping-interval ms      The idle keepalive: nothing read for this long and
 #                          a probe <r/> goes out (default 90000; 0 disables)
 #                          The four are LIVENESS.md §3's.
+#   -sm 0|1                0 asks for no stream management (XEP-0198) even
+#                          when the server offers it (default 1): for tests
+#                          of the path without it, and for a server whose SM
+#                          misbehaves. Either way a send is confirmed (sm
+#                          <Ack>): by the server's <a/>, or without SM by the
+#                          answer to a ping behind it (RFC 6120 §10.1).
 #   -oninterrupted cmd     Called with the message on every transport failure
 #                          the session retries by itself (a conn_error, or a
 #                          `waiting` state), i.e. the interruptions
@@ -567,6 +573,8 @@ snit::type conn {
     option -probe-grace -default 1000
     option -resume-timeout -default 5000
     option -ping-interval -default 90000
+    # 0: no stream management, even when offered (see the header).
+    option -sm -default 1
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/>; see tacky/xmpp/client/client.tcl's -allow-plain. Off by default.
     option -allow-plain -default 0
@@ -750,6 +758,7 @@ snit::type conn {
             -probe-grace $options(-probe-grace) \
             -resume-timeout $options(-resume-timeout) \
             -ping-interval $options(-ping-interval) \
+            -sm $options(-sm) \
             -allow-plain $options(-allow-plain) \
             -tls-ca-pem [tls_ca_pem $options(-tls-ca)] \
             -tls-overrides $options(-tls-overrides) \

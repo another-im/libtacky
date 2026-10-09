@@ -87,7 +87,7 @@ proc ::tacky::xmpp::session::bind::Request {S offer} {
     Set $S bind [dict create carbons 0 csi 0 bound $bound id ""]
     if {$bind2 eq ""} { return "" }
     set kids [list [E tag $NS_BIND2 {} {} [Software $S]]]
-    if {$NS_SM in $features} {
+    if {$NS_SM in $features && [sm::Wanted $S]} {
         if {[sm::Resumable $S]} {
             # The <resume/> goes beside the bind (sasl.tcl); should the server
             # refuse it, this <enable/> gives the fresh session an id to

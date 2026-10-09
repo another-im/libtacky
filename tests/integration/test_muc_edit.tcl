@@ -108,7 +108,17 @@ namespace eval ::test::muc_edit_int {
         joinRoom $JULIET juliet 1
     }
 
-    proc bringUp {} {
+    # Both in the room, Romeo without stream management.
+    proc setupRomeoWithoutSm {} {
+        variable ROMEO
+        variable JULIET
+        bringUp 0
+        joinRoom $ROMEO romeo 1
+        joinRoom $JULIET juliet
+    }
+
+    # $romeoSm 0 brings Romeo up without stream management (conn -sm 0).
+    proc bringUp {{romeoSm 1}} {
         variable HOST
         variable ROMEO
         variable JULIET
@@ -119,6 +129,9 @@ namespace eval ::test::muc_edit_int {
         tacky account add -acc $JULIET -password julietpass \
             -domain $HOST -username juliet
 
+        if {!$romeoSm} {
+            [tacky client $ROMEO] conn configure -sm 0
+        }
         tacky account enable -acc $ROMEO
         tacky account enable -acc $JULIET
 
@@ -139,6 +152,28 @@ namespace eval ::test::muc_edit_int {
         -setup { ::test::muc_edit_int::setup }
         -cleanup { ::test::muc_edit_int::cleanup }
     }
+
+    # Without stream management a room message is confirmed in the session,
+    # by the room's echo or by the ping behind the send, whichever comes
+    # first, and the other occupant gets it.
+    test muc-int-send-confirmed-without-sm \
+        {without SM a room message is confirmed and delivered} \
+        -constraints withServer \
+        -setup { ::test::muc_edit_int::setupRomeoWithoutSm } \
+        -cleanup { ::test::muc_edit_int::cleanup } \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            awaitEvent message <New> -acc $JULIET -jid $CHAT {
+                set confirmed [awaitEvent message <Confirmed> -acc $ROMEO -jid $CHAT {
+                    [tacky client $ROMEO] message send -chat $CHAT -body "room without sm"
+                }]
+            }
+            list [dict get [[tacky client $ROMEO] conn status] sm_enabled] \
+                [dict get $confirmed -server_status] \
+                [expr {[rowOfBody $JULIET "room without sm"] ne ""}]
+        } -result {0 {} 1}
 
     # maxstanzas 0 suppresses the room's own replay, so the archive query is
     # the only thing that can supply the message.
