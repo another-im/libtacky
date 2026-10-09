@@ -25,7 +25,8 @@ asks what to do. Answer with `account trust_certificate`,
 
 ### Sign-up
 
-1. `register connect` opens a session.
+1. `register connect -domain` opens a session; give it the host, port
+   and tls the account will use, if any.
 2. `register form` returns the server's form.
 3. `register submit` sends it filled in.
 4. On success, `account add` and `account enable` as above.

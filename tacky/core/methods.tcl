@@ -521,7 +521,6 @@ namespace eval ::tacky::core::wire {
         push/remove_target {acc node}
         push/set_target {acc node}
         push/supported {acc}
-        register/connect {host}
         register/invite {acc}
         register/media {var}
         register/submit {values}

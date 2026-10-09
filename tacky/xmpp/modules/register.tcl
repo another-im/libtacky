@@ -8,7 +8,7 @@ if 0 {
     tacky listen register <Success> $cmd
     tacky listen register <Error> $cmd
 
-    tacky register connect -host example.com
+    tacky register connect -domain example.com
     # → <Form> fires
     # → set data [tacky register form]
     # → user fills in fields
@@ -19,13 +19,18 @@ if 0 {
 
     == Methods ==
 
-    tacky register connect -host $h ?-port $p? ?-url $wss? ?-token $tok?
-                           ?-preauth $invitation?
-        → Start registration handshake. Fires <Form> on success. -url is an
-          RFC 7395 WebSocket endpoint to dial instead of $h:$p (the browser
-          client's only way in); $h stays the domain the form is asked of.
-          -preauth is an XEP-0445 invitation token (below); left out, the
-          one `account add_from_uri` held for the domain, if any.
+    tacky register connect -domain $d ?-host $h? ?-port $p? ?-tls $t?
+                           ?-url $wss? ?-token $tok? ?-preauth $invitation?
+        → Start registration handshake. Fires <Form> on success. Where it
+          dials is an account's choice (account.tcl endpointOptions): -host
+          and -port in place of $d and 5222, -tls starttls or direct, -url an
+          RFC 7395 WebSocket endpoint (the browser client's only way in),
+          the backend's -connect-host/-connect-port when none is named, and
+          with nothing named the domain's SRV records. $d stays the domain
+          the form is asked of. -host without -domain is the old spelling of
+          the domain, kept for one release. -preauth is an XEP-0445
+          invitation token (below); left out, the one `account add_from_uri`
+          held for the domain, if any.
 
     tacky register form ?-token $tok?
         → Returns the form as a dict (see tacky/xmpp/forms.tcl).
@@ -119,13 +124,21 @@ snit::type tacky_register {
     }
 
     method connect {args} {
-        array set opts {-port 5222 -url "" -token "" -preauth ""}
+        array set opts {-domain "" -host "" -port "" -tls "" -url "" -token "" -preauth ""}
         array set opts $args
+        # -host was the domain until -domain came (one release, gone after
+        # it); beside -domain it is the host to dial, as an account's.
+        if {$opts(-domain) eq ""} {
+            set opts(-domain) $opts(-host)
+            set opts(-host) ""
+        }
+        if {$opts(-domain) eq ""} { error "register connect: -domain is required" }
+        set endpoint [$self Endpoint $opts(-host) $opts(-port) $opts(-tls) $opts(-url)]
 
         if {[info exists Sessions($opts(-token))]} {
             catch {$Sessions($opts(-token)) destroy}
         }
-        set domain [string tolower $opts(-host)]
+        set domain [string tolower $opts(-domain)]
         set SessionHost($opts(-token)) $domain
         # A connect the user asked for asks again about a certificate.
         unset -nocomplain Asked($domain)
@@ -137,7 +150,7 @@ snit::type tacky_register {
             set UsesHeld($opts(-token)) $domain
         }
         set Sessions($opts(-token)) [tacky_register_session $self.session-[clock microseconds] \
-            -host $opts(-host) -port $opts(-port) -url $opts(-url) \
+            -host $opts(-domain) {*}$endpoint \
             -preauth $opts(-preauth) -username $username \
             -conn-options [$self ConnOptions] \
             -tls-overrides [::tacky_cert::overrides [$self HeldFor $domain]] \
@@ -269,17 +282,30 @@ snit::type tacky_register {
     }
 
     # The backend's connection options a pre-authentication stream takes: the
-    # user's trust anchors, the dial override (host and port) and
-    # allow-plain, which every
-    # account's connection has too (backend connOptions); the rest name a
-    # signed-in client and are not bareconn's.
+    # user's trust anchors and allow-plain, which every account's connection
+    # has too (backend connOptions); the rest name a signed-in client and
+    # are not bareconn's. Where it dials is Endpoint's.
     method ConnOptions {} {
         if {$options(-owner) eq ""} { return {} }
         set out {}
         foreach {k v} [$options(-owner) connOptions] {
-            if {$k in {-tls-ca -connect-host -port -allow-plain}} { lappend out $k $v }
+            if {$k in {-tls-ca -allow-plain}} { lappend out $k $v }
         }
         return $out
+    }
+
+    # Where the registration dials, as an account with that host, port, tls
+    # and WebSocket URL would (account.tcl ValidateFields and
+    # endpointOptions): the backend's -connect-host and -connect-port when
+    # it names none, and with nothing named at all the domain's SRV records.
+    method Endpoint {host port tls url} {
+        if {$options(-owner) eq ""} {
+            return [list -url $url -connect-host $host -port $port \
+                -tls [expr {$tls eq "" ? "starttls" : $tls}]]
+        }
+        $options(-owner) account ValidateFields [list -port $port -tls $tls]
+        $options(-owner) account endpointOptions \
+            [dict create host $host port $port tls $tls websocket_url $url]
     }
 
     method RequireSession {token} {
@@ -365,9 +391,14 @@ catch {package require tacky::crypto}
 snit::type tacky_register_session {
     component conn -public conn
 
+    # The domain registered at.
     option -host -default ""
-    option -port -default 5222
-    # A WebSocket endpoint instead of -host:-port; "" dials TCP (bareconn -url).
+    # Where to dial for it (tacky_register Endpoint; bareconn's options):
+    # all empty under starttls, the domain's SRV records.
+    option -connect-host -default ""
+    option -port -default ""
+    option -tls -default starttls
+    # A WebSocket endpoint instead; "" dials TCP (bareconn -url).
     option -url -default ""
     # bareconn options from the backend (tacky_register ConnOptions).
     option -conn-options -default {}
@@ -458,13 +489,14 @@ snit::type tacky_register_session {
         set FormLive 0
         set Lost 0
         install conn using bareconn $self.conn \
-            -url $options(-url) {*}$options(-conn-options) \
+            -url $options(-url) -connect-host $options(-connect-host) \
+            -port $options(-port) -tls $options(-tls) {*}$options(-conn-options) \
             -tls-overrides $options(-tls-overrides) \
             -oncertificate $options(-oncertificate) \
             -onready [mymethod OnReady] \
             -onstanza [mymethod OnStanza] \
             -ondisconnect [mymethod OnError]
-        $conn connect $options(-host) $options(-port)
+        $conn connect $options(-host)
     }
 
     # Dial again with other certificate answers (tacky_register Redial): the

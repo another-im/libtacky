@@ -86,6 +86,9 @@ snit::type mock_bareconn {
     option -tls-ca -default ""
     option -connect-host -default ""
     option -allow-plain -default 0
+    # Where to dial (register.tcl Endpoint), as the real bareconn's.
+    option -port -default ""
+    option -tls -default starttls
     # The certificate answers held for the domain and the refusal callback
     # (register.tcl's CERTPIN; driven in test_certificates.tcl).
     option -tls-overrides -default {}
@@ -100,7 +103,7 @@ snit::type mock_bareconn {
         incr ::_mock_made
     }
 
-    method connect {host port} {
+    method connect {host {port ""}} {
         if {$options(-onready) ne ""} {
             {*}$options(-onready)
         }
@@ -289,7 +292,71 @@ test reg-connect-backend-port-override-reaches-the-dial {a backend whose -connec
         tacky listen register <Error> {apply {{ev} {lappend ::_events [list <Error> {*}$ev]}}}
         tacky register connect -host example.com
         list [dialled] $::_events
-    } -result {{-domain example.com -host 127.0.0.1 -port 5299} {}}
+    } -result {{-domain example.com -host 127.0.0.1 -port 5299 -tls starttls} {}}
+
+# Where a registration dials is an account's choice (account add's host,
+# port and tls, account.tcl endpointOptions): nothing named is the domain's
+# SRV records, a host or a port is that endpoint, -tls direct is XEP-0368.
+proc reg_backend {args} {
+    tacky_driver create ::tacky -media-backend remote {*}$args
+    tacky listen register <Error> {apply {{ev} {lappend ::_events [list <Error> {*}$ev]}}}
+}
+
+test reg-connect-domain-alone-looks-the-server-up {-domain alone hands the session no endpoint, so it looks up the domain's SRV records} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        tacky register connect -domain example.com
+        list [dialled] $::_events
+    } -result {{-domain example.com} {}}
+
+test reg-connect-host-and-port-dial-there {with -domain, -host and -port name the endpoint; the stream is still the domain's} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        tacky register connect -domain example.com -host 192.0.2.7 -port 5223
+        dialled
+    } -result {-domain example.com -host 192.0.2.7 -port 5223 -tls starttls}
+
+test reg-connect-own-endpoint-outranks-the-backends {the registration's own host and port outrank the backend's -connect-host and -connect-port, as an account's row does} \
+    {*}$realconn \
+    -body {
+        reg_backend -connect-host 127.0.0.1 -connect-port 5299
+        tacky register connect -domain example.com -host 192.0.2.7 -port 5223
+        dialled
+    } -result {-domain example.com -host 192.0.2.7 -port 5223 -tls starttls}
+
+test reg-connect-tls-direct-passes-through {-tls direct dials the domain with TLS from the first byte, on 5223 unless a port is named} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        tacky register connect -domain example.com -tls direct
+        dialled
+    } -result {-domain example.com -host example.com -port 5223 -tls direct}
+
+test reg-connect-host-alone-is-the-domain {-host without -domain is the old spelling of the domain: looked up alone, dialled on the port given} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        tacky register connect -host example.com -token a
+        set one [dialled]
+        tacky register connect -host example.com -port 5222 -token b
+        list $one [dialled]
+    } -result {{-domain example.com} {-domain example.com -host example.com -port 5222 -tls starttls}}
+
+test reg-connect-needs-a-domain {connect without -domain (or -host) is refused} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        list [catch {tacky register connect -port 5222} msg] $msg
+    } -result {1 {register connect: -domain is required}}
+
+test reg-connect-refuses-an-unknown-tls {-tls is starttls or direct, as an account's} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        list [catch {tacky register connect -domain example.com -tls none} msg] $msg
+    } -result {1 {Invalid tls: none (starttls or direct)}}
 
 test reg-features-sends-query {features stanza triggers registration query} \
     {*}$common \

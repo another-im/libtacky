@@ -7586,12 +7586,14 @@
         },
         "connect": {
           "kind": "notify",
-          "doc": "Open a registration session with a server; events follow under -token.",
+          "doc": "Open a registration session with a server; events follow under -token. It dials as an account with the same host, port, tls and websocket_url does (`account add`): with none of host, port and direct TLS named, the domain's SRV records (_xmpps-client, then _xmpp-client), then the domain on 5222.",
           "since": "0.18.0-alpha1",
           "args": {
-            "host": {"type": "string", "required": true, "doc": "The server's domain."},
-            "port": {"type": "int", "required": false, "doc": "The port to dial."},
+            "domain": {"type": "string", "required": false, "doc": "The server's domain, registered at (since 1.0.0-beta2; required, unless the deprecated host names it)."},
+            "host": {"type": "string", "required": false, "doc": "With domain, a host to dial in place of the domain (the certificate is still the domain's), as account add's. Without domain, deprecated: the old spelling of domain, accepted for one release."},
+            "port": {"type": "int", "required": false, "doc": "The TCP port to dial; 5222, or 5223 under direct TLS, when a host or direct TLS is named, and the SRV lookup when nothing is (until 1.0.0-beta2 it defaulted to 5222)."},
             "preauth": {"type": "string", "required": false, "doc": "An XEP-0445 invitation token (since 1.0.0-beta2): presented as <preauth xmlns='urn:xmpp:pars:0'/> before the form is asked for, when the server advertises the urn:xmpp:ibr-token:0 stream feature (a refused token is the <Error>, in the server's words); a server without it is asked without the token. Left out, the one `account add_from_uri` holds for the domain, if any."},
+            "tls": {"type": "string", "required": false, "doc": "`starttls` (the default) or `direct` (XEP-0368), as account add's (since 1.0.0-beta2)."},
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."},
             "url": {"type": "string", "required": false, "doc": "A WebSocket endpoint to dial instead."}
           }
