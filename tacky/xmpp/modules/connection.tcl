@@ -351,6 +351,9 @@ snit::type bareconn {
     # nothing resolves. The stream, SASL and the TLS name check still use
     # the domain; only the socket goes elsewhere.
     option -connect-host -default ""
+    # The port of that override (backend's -connect-port, which its
+    # accounts dial too); "" dials `connect`'s port.
+    option -port -default ""
     # See the header: a WebSocket endpoint instead of `connect`'s host:port.
     option -url -default ""
 
@@ -413,6 +416,7 @@ snit::type bareconn {
         if {$options(-url) ne ""} {
             set endpoint [list -url $options(-url)]
         } else {
+            if {$options(-port) ne ""} { set port $options(-port) }
             set endpoint [list -host [dial_host $options(-connect-host) $host] -port $port]
         }
         tacky::xmpp::session::configure [$self Handle] -domain $host {*}$endpoint -mode bare \

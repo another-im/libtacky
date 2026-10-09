@@ -255,6 +255,40 @@ test reg-connect-uses-the-backend-connection-options {a registration dials with 
              [$::_mock_conn cget -connect-host] [$::_mock_conn cget -allow-plain]
     } -result {1 127.0.0.1 1}
 
+# The same over the real bareconn, with the session recorded: what it is
+# told to dial.
+package require tacky::mocksession
+
+set realconn {
+    -setup {
+        mocksession::install
+        set ::_events {}
+    }
+    -cleanup {
+        catch {tacky destroy}
+        mocksession::uninstall
+    }
+}
+
+proc dialled {} {
+    set cfg [mocksession::config [mocksession::last]]
+    set out {}
+    foreach k {-domain -host -port -tls -url} {
+        if {[dict exists $cfg $k]} { lappend out $k [dict get $cfg $k] }
+    }
+    return $out
+}
+
+test reg-connect-backend-port-override-reaches-the-dial {a backend whose -connect-port is set registers through that port, as its accounts dial it} \
+    {*}$realconn \
+    -body {
+        tacky_driver create ::tacky -media-backend remote \
+            -connect-host 127.0.0.1 -connect-port 5299
+        tacky listen register <Error> {apply {{ev} {lappend ::_events [list <Error> {*}$ev]}}}
+        tacky register connect -host example.com
+        list [dialled] $::_events
+    } -result {{-domain example.com -host 127.0.0.1 -port 5299} {}}
+
 test reg-features-sends-query {features stanza triggers registration query} \
     {*}$common \
     -body {
