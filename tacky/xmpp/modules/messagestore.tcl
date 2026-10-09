@@ -94,6 +94,10 @@ snit::type tacky_messagestore {
     variable account ""
     # The store's sqlite3 command.
     variable db ""
+    # Server stamps noted (noteArchiveTs) and not yet written: chat -> the
+    # newest. Written in the next transaction that writes anyway (store, a
+    # correction, a reaction), so a catch-up costs no write a message.
+    variable Marks {}
 
     constructor args {
         $self configurelist $args
@@ -300,6 +304,7 @@ snit::type tacky_messagestore {
                 $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
                     AND kind='hole' AND timestamp > $batchMin AND timestamp < $batchMax}
             }
+            $self FlushMarks
         }
         if {$options(-client) ne "" && [llength $inserted]} {
             $options(-client) bus publish messagestore:<Inserted> \
@@ -897,6 +902,61 @@ snit::type tacky_messagestore {
         return
     }
 
+    # --- Last writer wins, across two clocks ------------------------
+    # A correction's or reaction's time is the server's (the archive's
+    # stamp, or a <delay/> message.tcl trusts) or ours (our own action, or a
+    # live stanza with no stamp), and the two clocks can be minutes apart:
+    # with the server's ahead, room history replayed on join or an archive
+    # catch-up would read as newer than what we did since, with ours ahead
+    # what another device did after us as older. So times are compared on
+    # the same clock only. A local one came live, in the server's order, or
+    # is our own doing: it is the newest. A server one against a local one
+    # is newer only past the local one's mark, the newest server stamp its
+    # chat had shown when it was taken. That can let an older archived patch
+    # through over a live one; the archive holds the newer too, which a
+    # forward walk brings later and which wins on stamps. Patches held for a
+    # target not stored yet keep arrival order (takePendingPatches, by seq).
+
+    # Whether a patch at $inTs on $inClock replaces one held at $heldTs
+    # ("" or 0: none held) on $heldClock ('' from before the clock was
+    # kept, read as local) with mark $heldAfter.
+    proc PatchWins {inTs inClock heldTs heldClock heldAfter} {
+        if {$heldTs eq "" || $heldTs == 0} { return 1 }
+        if {$inClock ne "server"} { return 1 }
+        if {$heldClock eq "server"} { return [expr {$inTs > $heldTs}] }
+        expr {$inTs > ($heldAfter eq "" ? 0 : $heldAfter)}
+    }
+
+    # Note a server stamp seen in $chatJid (the chat's mark moves forward
+    # only). Kept in memory until the next write (FlushMarks).
+    method noteArchiveTs {chatJid ts} {
+        if {![string is entier -strict $ts]} return
+        if {![dict exists $Marks $chatJid] || $ts > [dict get $Marks $chatJid]} {
+            dict set Marks $chatJid [Int $ts]
+        }
+    }
+
+    # Write the marks noted since the last write; called inside a
+    # transaction that writes anyway.
+    method FlushMarks {} {
+        dict for {chatJid ts} $Marks {
+            $db eval {INSERT INTO chat_archive_mark(account_id, chat_jid, ts)
+                VALUES ($account, $chatJid, $ts)
+                ON CONFLICT(account_id, chat_jid) DO UPDATE SET ts=max(ts, excluded.ts)}
+        }
+        set Marks {}
+    }
+
+    # The mark a patch on $clock is stored with: the chat's for a local
+    # one, 0 for a server one (its stamp says when it was).
+    method PatchAfter {chatJid clock} {
+        $self FlushMarks
+        if {$clock eq "server"} { return 0 }
+        set mark [One $db {SELECT ts FROM chat_archive_mark
+            WHERE account_id=$account AND chat_jid=$chatJid}]
+        expr {$mark eq "" ? 0 : $mark}
+    }
+
     # --- Reactions (XEP-0444) --------------------------------------
 
     # One reactor's whole current set, last writer wins by $ts. Answers the
@@ -910,7 +970,10 @@ snit::type tacky_messagestore {
     # id given (the original's, for a correction's), and every set of this
     # reactor filed under another id of the same message is weighed against
     # it and removed.
-    method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts} {
+    #
+    # $clock is the clock $ts is on, `server` or `local`, and the sets are
+    # weighed by PatchWins.
+    method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts {clock server}} {
         if {$targetId eq "" || $senderId eq ""} { return "" }
         set ts [Int $ts]
         set isOwn [expr {$isOwn ? 1 : 0}]
@@ -919,20 +982,22 @@ snit::type tacky_messagestore {
             set targetId [CanonicalId $db $account $chatJid $targetId]
             set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
             set ids [TargetIds $db $account $chatJid $targetTs $targetId]
-            set prev ""
             foreach id $ids {
-                set t [One $db {SELECT ts FROM message_reaction WHERE account_id=$account
-                    AND chat_jid=$chatJid AND target_id=$id AND sender_id=$senderId}]
-                if {$t ne "" && ($prev eq "" || $t > $prev)} { set prev $t }
+                foreach {heldTs heldClock heldAfter} [$db eval {SELECT ts, clock, after_ts
+                        FROM message_reaction WHERE account_id=$account
+                        AND chat_jid=$chatJid AND target_id=$id AND sender_id=$senderId}] {
+                    if {![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
+                }
             }
-            if {$prev ne "" && $ts <= $prev} { return "" }
+            set after [$self PatchAfter $chatJid $clock]
             foreach id $ids {
                 $db eval {DELETE FROM message_reaction WHERE account_id=$account
                     AND chat_jid=$chatJid AND target_id=$id AND sender_id=$senderId}
             }
             $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id,
-                    sender_id, sender_label, is_own, emojis, ts)
-                VALUES ($account, $chatJid, $targetId, $senderId, $senderLabel, $isOwn, $emojis, $ts)}
+                    sender_id, sender_label, is_own, emojis, ts, clock, after_ts)
+                VALUES ($account, $chatJid, $targetId, $senderId, $senderLabel, $isOwn, $emojis, $ts,
+                        $clock, $after)}
             if {$targetTs eq ""} {
                 CapOrphanReactions $db $account $chatJid $senderId \
                     $MaxOrphanReactionsPerSender $MaxOrphanReactions
@@ -1139,8 +1204,9 @@ snit::type tacky_messagestore {
     # --- Corrections (XEP-0308) / retractions (XEP-0424/0425) ------
 
     # Apply a correction unless the target is retracted or a newer one was
-    # applied already; answers the target's timestamp, or "".
-    method applyEdit {chatJid targetId newBody rawXml ts stamp} {
+    # applied already (PatchWins, $clock the clock $ts is on: `server` or
+    # `local`); answers the target's timestamp, or "".
+    method applyEdit {chatJid targetId newBody rawXml ts stamp {clock server}} {
         set ts [Int $ts]
         set encryption [dict get $stamp encryption]
         set senderFp [dict get $stamp sender_fp]
@@ -1148,11 +1214,14 @@ snit::type tacky_messagestore {
         $db transaction {
             set targetTs [ResolveTargetTs $db $account $chatJid $targetId]
             if {$targetTs eq ""} { return "" }
-            lassign [$db eval {SELECT edited_ts, retracted FROM chat_message
-                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] prev retracted
-            if {$prev eq ""} { set prev 0; set retracted 0 }
-            if {$retracted != 0 || $ts <= $prev} { return "" }
+            lassign [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] \
+                heldTs heldClock heldAfter retracted
+            if {$retracted eq ""} { set retracted 0 }
+            if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
+            set after [$self PatchAfter $chatJid $clock]
             $db eval {UPDATE chat_message SET body=$newBody, raw_xml=$rawXml, edited_ts=$ts,
+                    edited_clock=$clock, edited_after=$after,
                     encryption=$encryption, sender_fp=$senderFp
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             set out $targetTs
@@ -1281,6 +1350,9 @@ snit::type tacky_messagestore {
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             $db eval {DELETE FROM message_alias WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM chat_archive_mark WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             $db eval {DELETE FROM webxdc_update WHERE account_id=$account

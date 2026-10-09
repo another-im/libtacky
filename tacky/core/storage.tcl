@@ -67,7 +67,7 @@ namespace eval ::tacky::core::storage {
     # below), and a file at any other version -- a store from an earlier
     # alpha at 12 or below, or something newer -- is refused, to be deleted
     # by hand rather than migrated.
-    variable SCHEMA_VERSION 2
+    variable SCHEMA_VERSION 3
 
     # The error names and their codes, as tackystorage.c numbered them.
     variable Codes {
@@ -225,8 +225,11 @@ set ::tacky::core::storage::HISTORY_SQL {
         own_id        TEXT    NOT NULL DEFAULT '',
         origin_id     TEXT    NOT NULL DEFAULT '',
         occupant_id   TEXT    NOT NULL DEFAULT '',
-        -- XEP-0308: stamp of the applied edit, the last-writer-wins guard.
+        -- XEP-0308: stamp of the applied edit, the last-writer-wins guard,
+        -- with the clock it is on and its mark (v3, PATCH_CLOCK_SQL).
         edited_ts     INTEGER NOT NULL DEFAULT 0,
+        edited_clock  TEXT    NOT NULL DEFAULT '',
+        edited_after  INTEGER NOT NULL DEFAULT 0,
         -- XEP-0424: tombstone, sticky once set.
         retracted     INTEGER NOT NULL DEFAULT 0 CHECK (retracted IN (0,1)),
         reply_id      TEXT    NOT NULL DEFAULT '',
@@ -326,11 +329,17 @@ set ::tacky::core::storage::HISTORY_SQL {
         is_own       INTEGER NOT NULL DEFAULT 0 CHECK (is_own IN (0,1)),
         emojis       TEXT    NOT NULL DEFAULT '',
         ts           INTEGER NOT NULL,
+        -- The clock ts is on and its mark (v3, PATCH_CLOCK_SQL).
+        clock        TEXT    NOT NULL DEFAULT '',
+        after_ts     INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, chat_jid, target_id, sender_id)
     ) STRICT;
 
     -- The v2 tables (MESSAGE_PATCH_SQL), fresh files get them here too.
     @MESSAGE_PATCH_SQL@
+
+    -- And v3's (PATCH_CLOCK_SQL).
+    @PATCH_CLOCK_SQL@
 
     -- How far we have read each chat ourselves.
     CREATE TABLE IF NOT EXISTS chat_own_read (
@@ -416,6 +425,23 @@ set ::tacky::core::storage::MESSAGE_PATCH_SQL {
         PRIMARY KEY (account_id, chat_jid, alias_id)
     ) STRICT;
 }
+# Schema v3's table, in HISTORY_SQL for a fresh file and in the v2 -> v3
+# step for an old one, where the step also adds the columns beside it.
+# A correction's or reaction's time is on one of two clocks, which can be
+# minutes apart: 'server' (the archive's stamp, or a <delay/> the message
+# module trusts) or 'local' (ours: our own action, or a live stanza with no
+# stamp); '' is a row from before v3, read as local. A local one's mark
+# (edited_after, after_ts) is the newest server stamp its chat had shown
+# when it was taken, kept here per chat: it happened after that
+# (messagestore.tcl PatchWins).
+set ::tacky::core::storage::PATCH_CLOCK_SQL {
+    CREATE TABLE IF NOT EXISTS chat_archive_mark (
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid   TEXT    NOT NULL,
+        ts         INTEGER NOT NULL,
+        PRIMARY KEY (account_id, chat_jid)
+    ) STRICT;
+}
 # chat_message's invite columns (HISTORY_SQL), added after the first v2
 # files: a fresh file gets them in HISTORY_SQL, an older v2 one in place at
 # open (Migrate), each NOT NULL with a default, so nothing needs filling in
@@ -432,6 +458,7 @@ set ::tacky::core::storage::INVITE_INDEX {
 }
 set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
+    @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -439,7 +466,13 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
 set ::tacky::core::storage::MIGRATIONS [dict create \
     1 [string cat {
         ALTER TABLE chat_message ADD COLUMN mentions TEXT NOT NULL DEFAULT '';
-    } $::tacky::core::storage::MESSAGE_PATCH_SQL]]
+    } $::tacky::core::storage::MESSAGE_PATCH_SQL] \
+    2 [string cat {
+        ALTER TABLE chat_message ADD COLUMN edited_clock TEXT NOT NULL DEFAULT '';
+        ALTER TABLE chat_message ADD COLUMN edited_after INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE message_reaction ADD COLUMN clock TEXT NOT NULL DEFAULT '';
+        ALTER TABLE message_reaction ADD COLUMN after_ts INTEGER NOT NULL DEFAULT 0;
+    } $::tacky::core::storage::PATCH_CLOCK_SQL]]
 
 # ---- opening --------------------------------------------------------------
 

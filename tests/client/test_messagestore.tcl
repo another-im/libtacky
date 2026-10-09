@@ -1655,6 +1655,111 @@ test messagestore-edit-lww-rejects-older {an older edit does not overwrite a new
         dict get [lindex [ms_msgs [store get latest alice@example.com]] 0] content body
     } -result {newer}
 
+# Times on two clocks: a local one is ours (our own action, or a live
+# stanza with no stamp), a server one the archive's or a trusted <delay>;
+# with our clock ahead of the server's, ours read later than they are.
+
+test messagestore-edit-server-after-local \
+    {an archived edit stamped past the chat's mark when ours was made beats ours} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 server_id sid1 body original]]
+        store noteArchiveTs alice@example.com 1000
+        store applyEdit alice@example.com sid1 mine "<xml/>" 5000 \
+            {encryption {} sender_fp {}} local
+        store applyEdit alice@example.com sid1 theirs "<xml/>" 2000 \
+            {encryption {} sender_fp {}} server
+        dict get [lindex [ms_msgs [store get latest alice@example.com]] 0] content body
+    } -result {theirs}
+
+test messagestore-edit-server-before-local \
+    {an archived edit from before the chat's mark when ours was made loses} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 server_id sid1 body original]]
+        store noteArchiveTs alice@example.com 1000
+        store applyEdit alice@example.com sid1 mine "<xml/>" 5000 \
+            {encryption {} sender_fp {}} local
+        store applyEdit alice@example.com sid1 old "<xml/>" 900 \
+            {encryption {} sender_fp {}} server
+        dict get [lindex [ms_msgs [store get latest alice@example.com]] 0] content body
+    } -result {mine}
+
+test messagestore-edit-live-beats-server \
+    {a live edit wins over a held archived one, whatever the numbers say} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 server_id sid1 body original]]
+        store applyEdit alice@example.com sid1 archived "<xml/>" 5000 \
+            {encryption {} sender_fp {}} server
+        store applyEdit alice@example.com sid1 live "<xml/>" 4000 \
+            {encryption {} sender_fp {}} local
+        dict get [lindex [ms_msgs [store get latest alice@example.com]] 0] content body
+    } -result {live}
+
+test messagestore-reaction-server-after-local \
+    {an archived reaction set stamped past the mark replaces our later-stamped one} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 5000 server_id sid1]]
+        store noteArchiveTs alice@example.com 1000
+        store applyReaction alice@example.com sid1 me@x me@x 1 {👍} 9000 local
+        store applyReaction alice@example.com sid1 me@x me@x 1 {} 2000 server
+        dict size [store reactionsForMessage alice@example.com 5000]
+    } -result 0
+
+test messagestore-reaction-live-beats-server \
+    {a live reaction set wins over a held archived one stamped later} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 5000 server_id sid1]]
+        store applyReaction alice@example.com sid1 bob@x bob@x 0 {👍} 9000 server
+        store applyReaction alice@example.com sid1 bob@x bob@x 0 {🎉} 8000 local
+        dict keys [store reactionsForMessage alice@example.com 5000]
+    } -result 🎉
+
+test messagestore-archive-mark-forward-only \
+    {the chat's mark only moves forward: an older stamp noted later does not pull it back} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 server_id sid1 body original]]
+        store noteArchiveTs alice@example.com 1000
+        store noteArchiveTs alice@example.com 500
+        store applyEdit alice@example.com sid1 mine "<xml/>" 5000 \
+            {encryption {} sender_fp {}} local
+        store applyEdit alice@example.com sid1 old "<xml/>" 800 \
+            {encryption {} sender_fp {}} server
+        dict get [lindex [ms_msgs [store get latest alice@example.com]] 0] content body
+    } -result {mine}
+
+test messagestore-archive-mark-kept-with-the-rows \
+    {the chat's mark is stored with the next batch of rows and read back by a new handle} \
+    {*}$ms_common \
+    -body {
+        store noteArchiveTs alice@example.com 1000
+        ms_batch [list [ms_msg timestamp 100 server_id sid1 body original]]
+        store destroy
+        tacky_messagestore create store -store ms_store \
+            -account [ms_store account_id juliet@example.com]
+        store applyEdit alice@example.com sid1 mine "<xml/>" 5000 \
+            {encryption {} sender_fp {}} local
+        store applyEdit alice@example.com sid1 old "<xml/>" 900 \
+            {encryption {} sender_fp {}} server
+        dict get [lindex [ms_msgs [store get latest alice@example.com]] 0] content body
+    } -result {mine}
+
+test messagestore-edit-clock-kept-on-the-row \
+    {an applied edit keeps its clock and, for a local one, the chat's mark beside its time} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 server_id sid1 body original]]
+        store noteArchiveTs alice@example.com 1000
+        store applyEdit alice@example.com sid1 mine "<xml/>" 5000 \
+            {encryption {} sender_fp {}} local
+        [ms_store db] eval {SELECT edited_ts, edited_clock, edited_after FROM chat_message
+            WHERE chat_jid = 'alice@example.com'}
+    } -result {5000 local 1000}
+
 test messagestore-edit-target-not-found {applyEdit on an unknown target returns empty} \
     {*}$ms_common \
     -body {

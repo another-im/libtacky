@@ -1445,13 +1445,22 @@ snit::type tacky_message {
         # Asked before LiveStamp, which may close the window it reads.
         set trusted [$self TrustedStamp $chatJid $stanza]
         set ts [$self LiveStamp $chatJid $stanza]
+        # A trusted stamp is on the server's clock, even when that runs
+        # ahead of ours; anything else is our arrival time (messagestore's
+        # PatchWins compares a correction's or reaction's time on one clock).
+        if {$trusted ne ""} {
+            set tsClock server
+            $messagestore noteArchiveTs $chatJid $ts
+        } else {
+            set tsClock local
+        }
         set idArgs {}
         if {$isOwn} {
             if {$ownId eq ""} { set ownId [xsearch $stanza -get @id] }
             set idArgs [list -own_id $ownId]
         }
         set ids [$self ExtractEnvelopeIds $stanza $chatJid {*}$idArgs]
-        set verdict [$self Classify $chatJid $stanza $ts $ids]
+        set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         # History a room replays on join, or what the server kept while we
         # were away, is not news: no call invite rings for it. Only a stamp
         # TrustedStamp believes says so; a <delay/> is the sender's to
@@ -4218,7 +4227,7 @@ snit::type tacky_message {
         # is_own already authorizes correcting them from any of our devices.
         set targetTs [$messagestore applyEdit $chatJid $targetId \
             $newBody $readable [clock microseconds] \
-            [dict create encryption $encMode sender_fp ""]]
+            [dict create encryption $encMode sender_fp ""] local]
         # The correction's id names the message it corrected from now on.
         $messagestore addAlias $chatJid $oid $targetId
         if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
@@ -4643,7 +4652,7 @@ snit::type tacky_message {
         set ownId [$self OwnReactionSenderId $chatJid]
         set ownLabel [$self OwnReactionLabel $chatJid]
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
-            $emojis [clock microseconds]
+            $emojis [clock microseconds] local
         $self EmitReactionPatch $chatJid $targetTs
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         $self SendReactions $toJid $msgType $targetId $emojis
@@ -5496,7 +5505,13 @@ snit::type tacky_message {
         set fwdNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
         set ts [ParseTimestamp \
             [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
-        if {$ts eq ""} { set ts [clock microseconds] }
+        if {$ts eq ""} {
+            set ts [clock microseconds]
+            set tsClock local
+        } else {
+            set tsClock server
+            $messagestore noteArchiveTs $chatJid $ts
+        }
         set msgNode [$client ingressAddresses \
             [lindex [xsearch $fwdNode message] 0]]
         if {$msgNode eq ""} {
@@ -5533,7 +5548,7 @@ snit::type tacky_message {
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
-        return [$self Classify $chatJid $msgNode $ts $ids]
+        return [$self Classify $chatJid $msgNode $ts $ids $tsClock]
     }
 
     # A MUC/Sub messages-node event as ejabberd archives it under the
@@ -5570,7 +5585,9 @@ snit::type tacky_message {
     #   {verdict drop      timestamp T}               new but displayless
     #   {verdict new       timestamp T msg M}         new, store M
     #   {verdict reaction  timestamp T ...}           XEP-0444 reaction
-    method Classify {chatJid msgNode ts ids} {
+    # $clock is the clock $ts is on, `server` or `local` (ingestLive,
+    # ParseResultNode); a patch verdict carries it as `clock`.
+    method Classify {chatJid msgNode ts ids {clock server}} {
         # An error stanza reports a failed delivery; it is never content.
         # What it echoes back describes the original message, so storing any
         # of it files another author's text into this chat. Above the patch
@@ -5618,7 +5635,7 @@ snit::type tacky_message {
         }
         set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""}]
         if {!$sealed} {
-            set patch [$self ParsePatch $chatJid $msgNode $ts $ids]
+            set patch [$self ParsePatch $chatJid $msgNode $ts $ids $clock]
             if {$patch ne ""} { return $patch }
         }
         lassign $ids serverId ownId originId
@@ -5647,7 +5664,7 @@ snit::type tacky_message {
             return [dict create verdict drop timestamp $ts]
         }
         if {$sealed} {
-            set patch [$self ParsePatch $chatJid $msgNode $ts $ids]
+            set patch [$self ParsePatch $chatJid $msgNode $ts $ids $clock]
             if {$patch ne ""} { return $patch }
         }
         set msg [$self ParseMessage $msgNode \
@@ -5663,7 +5680,8 @@ snit::type tacky_message {
     # retract, in that order of precedence -- or "" for none. `timestamp`
     # keeps the verdicts uniform with the others so the MAM parsed-list
     # consumers (SweepFetchedRange / PlaceFarEdgeHole) can span them; for a
-    # reaction it is also the LWW ts. `ids` is the stanza's own
+    # reaction or a correction it is also the LWW ts, on `clock` ($clock,
+    # as Classify has it). `ids` is the stanza's own
     # {serverId ownId originId}: a correction's ids become aliases of the
     # message it corrects (message_alias), so a later correction naming this
     # one reaches the original.
@@ -5674,17 +5692,17 @@ snit::type tacky_message {
     # it names, never stored as a message of its own, and applied (with the
     # same authorisation, against the row then) when a row carrying that id
     # is stored (OnInserted).
-    method ParsePatch {chatJid msgNode ts {ids {}}} {
+    method ParsePatch {chatJid msgNode ts {ids {}} {clock server}} {
         set reaction [$self ParseReaction $chatJid $msgNode]
         if {$reaction ne ""} {
-            return [dict create verdict reaction timestamp $ts {*}$reaction]
+            return [dict create verdict reaction timestamp $ts clock $clock {*}$reaction]
         }
         set edit [$self ParseCorrection $chatJid $msgNode $ids]
         if {[dict exists $edit drop]} {
             return [dict create verdict drop timestamp $ts]
         }
         if {$edit ne ""} {
-            return [dict create verdict edit timestamp $ts {*}$edit]
+            return [dict create verdict edit timestamp $ts clock $clock {*}$edit]
         }
         set retract [$self ParseRetraction $chatJid $msgNode]
         if {$retract ne ""} {
@@ -5964,7 +5982,8 @@ snit::type tacky_message {
         set targetTs [$messagestore applyReaction $chatJid \
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
-            [dict get $verdict emojis] [dict get $verdict timestamp]]
+            [dict get $verdict emojis] [dict get $verdict timestamp] \
+            [dict getdef $verdict clock server]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
     }
@@ -5989,7 +6008,8 @@ snit::type tacky_message {
             $targetId [dict get $verdict new_body] \
             [dict get $verdict raw_xml] [dict get $verdict timestamp] \
             [dict create encryption [dict get $verdict encryption] \
-                sender_fp [dict get $verdict sender_fp]]]
+                sender_fp [dict get $verdict sender_fp]] \
+            [dict getdef $verdict clock server]]
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
         # this correction is still one of that message.

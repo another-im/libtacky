@@ -29,14 +29,14 @@ file mkdir $dir
 tacky_store create S
 set db [S db]
 check "db is the sqlite3 command" {[info commands $db] ne "" && [$db onecolumn {SELECT 1}] == 1}
-check "a fresh file is at schema v2" {[$db onecolumn {PRAGMA user_version}] == 2}
+check "a fresh file is at schema v3" {[$db onecolumn {PRAGMA user_version}] == 3}
 check "WAL, foreign keys on, synchronous FULL" \
     {[$db onecolumn {PRAGMA journal_mode}] eq "wal" && [$db onecolumn {PRAGMA foreign_keys}] == 1
      && [$db onecolumn {PRAGMA synchronous}] == 2}
 set tables [$db eval {SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name}]
 foreach t {accounts roster roster_meta pep_items module_state app_state otr_key otr_fingerprint
            chat_message chat_fts message_reaction chat_own_read chat_notify webxdc_update webxdc_instance
-           message_patch message_alias} {
+           message_patch message_alias chat_archive_mark} {
     check "table $t exists" {$t in $tables}
 }
 foreach t {messages messages_fts stanza_ids message_events reactions presence sessions sm_unacked archive_sync} {
@@ -261,7 +261,7 @@ F commit [list [::tacky::core::storage::op_app_put setting theme dark] [::tacky:
 F destroy
 tacky_store create F -path $path
 check "rows survive a reopen" {[F app_get setting theme] eq "dark" && [F module_get $fa m k] eq $blob}
-check "and the version is still 2" {[[F db] onecolumn {PRAGMA user_version}] == 2}
+check "and the version is still 3" {[[F db] onecolumn {PRAGMA user_version}] == 3}
 F destroy
 # A store made before the token's count had a column gets it at open.
 sqlite3 mk $path
@@ -270,7 +270,7 @@ mk close
 tacky_store create F -path $path
 check "a store without fast_token_count gains it, its rows intact" \
     {[dict get [F account_get $fa] fast_token_count] eq "" && [dict get [F account_get $fa] jid] eq "alice@example.com"
-     && [[F db] onecolumn {PRAGMA user_version}] == 2}
+     && [[F db] onecolumn {PRAGMA user_version}] == 3}
 F commit [list [::tacky::core::storage::op_account_settings $fa -fast_token_count 2]]
 check "  and takes a count" {[dict get [F account_get $fa] fast_token_count] == 2}
 F destroy
@@ -292,7 +292,15 @@ check "a keyed transient store is refused" {[catch {tacky_store create T -transi
 check "-passphrase and -rawkey are exclusive" {[catch {tacky_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}
 check "neither left a handle" {[info commands T] eq ""}
 
-# ---- v1 -> v2: a store from before the message tables is brought up -----------------
+# What a v2 file is: this schema without v3's patch clock columns and table.
+set V2_SQL {DROP TABLE chat_archive_mark;
+            ALTER TABLE chat_message DROP COLUMN edited_clock;
+            ALTER TABLE chat_message DROP COLUMN edited_after;
+            ALTER TABLE message_reaction DROP COLUMN clock;
+            ALTER TABLE message_reaction DROP COLUMN after_ts;
+            PRAGMA user_version = 2}
+
+# ---- v1 -> v3: a store from before the message tables is brought up -----------------
 
 set v1 [file join $dir v1.db]
 file delete -force $v1
@@ -300,20 +308,23 @@ tacky_store create F -path $v1
 set fa [F account_id alice@example.com]
 [F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($fa, 'b@x', 7, 'kept')}
 F destroy
-# What a v1 file is: this schema without v2's column and tables.
+# What a v1 file is: this schema without v3's and v2's columns and tables.
 sqlite3 mk $v1
+mk eval $V2_SQL
 mk eval {DROP TABLE message_patch; DROP TABLE message_alias;
          ALTER TABLE chat_message DROP COLUMN mentions;
          ALTER TABLE accounts DROP COLUMN fast_token_count; PRAGMA user_version = 1}
 mk close
 tacky_store create F -path $v1
 set fdb [F db]
-check "a v1 store opens at v2" {[$fdb onecolumn {PRAGMA user_version}] == 2}
+check "a v1 store opens at v3" {[$fdb onecolumn {PRAGMA user_version}] == 3}
 check "  with the mentions column" {"mentions" in [$fdb eval {SELECT name FROM pragma_table_info('chat_message')}]}
 check "  and the patch and alias tables" {[$fdb onecolumn {SELECT count(*) FROM sqlite_master
     WHERE type = 'table' AND name IN ('message_patch', 'message_alias')}] == 2}
 check "  and its rows as they were" {[$fdb eval {SELECT body, mentions FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {}}}
 check "  and the fast_token_count column" {"fast_token_count" in [$fdb eval {SELECT name FROM pragma_table_info('accounts')}]}
+check "  and v3's clock columns" {"edited_clock" in [$fdb eval {SELECT name FROM pragma_table_info('chat_message')}]
+    && "clock" in [$fdb eval {SELECT name FROM pragma_table_info('message_reaction')}]}
 F destroy
 
 # ---- a v2 store from before the invite columns gains them in place ----------------
@@ -325,6 +336,7 @@ set fa [F account_id alice@example.com]
 [F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($fa, 'b@x', 8, 'kept')}
 F destroy
 sqlite3 mk $v2
+mk eval $V2_SQL
 mk eval {DROP INDEX chat_message_invite_room;
          ALTER TABLE chat_message DROP COLUMN invite;
          ALTER TABLE chat_message DROP COLUMN invite_room;
@@ -333,8 +345,8 @@ mk eval {DROP INDEX chat_message_invite_room;
 mk close
 tacky_store create F -path $v2
 set fdb [F db]
-check "a v2 store without the invite columns gains them, still at v2" \
-    {[$fdb onecolumn {PRAGMA user_version}] == 2
+check "a v2 store without the invite columns gains them, at v3" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 3
      && [llength [$fdb eval {SELECT name FROM pragma_table_info('chat_message')
                              WHERE name IN ('invite', 'invite_room', 'invite_id', 'invite_state')}]] == 4}
 check "  and the room index" {[$fdb onecolumn {SELECT count(*) FROM sqlite_master
@@ -342,11 +354,36 @@ check "  and the room index" {[$fdb onecolumn {SELECT count(*) FROM sqlite_maste
 check "  and its rows as they were" {[$fdb eval {SELECT body, invite, invite_state FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {} {}}}
 F destroy
 
+# ---- v2 -> v3: the clock a correction's or reaction's time is on ------------------
+
+set v2 [file join $dir v2.db]
+file delete -force $v2
+tacky_store create F -path $v2
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, edited_ts)
+             VALUES ($fa, 'b@x', 9, 'kept', 7)}
+[F db] eval {INSERT INTO message_reaction (account_id, chat_jid, target_id, sender_id, emojis, ts)
+             VALUES ($fa, 'b@x', 's1', 'c@x', 'x', 5)}
+F destroy
+sqlite3 mk $v2
+mk eval $V2_SQL
+mk close
+tacky_store create F -path $v2
+set fdb [F db]
+check "a v2 store opens at v3" {[$fdb onecolumn {PRAGMA user_version}] == 3}
+check "  with the edit's clock and mark, empty on the rows it had" \
+    {[$fdb eval {SELECT body, edited_ts, edited_clock, edited_after FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept 7 {} 0}}
+check "  and the reaction's" \
+    {[$fdb eval {SELECT emojis, ts, clock, after_ts FROM message_reaction WHERE chat_jid = 'b@x'}] eq {x 5 {} 0}}
+check "  and the chats' marks" {[$fdb onecolumn {SELECT count(*) FROM sqlite_master
+    WHERE type = 'table' AND name = 'chat_archive_mark'}] == 1}
+F destroy
+
 # ---- the schema reset: a store from before it is refused, named ---------------------
 
 foreach {label version setup} {
     "a v12 store" 12 {CREATE TABLE accounts (id INTEGER PRIMARY KEY, bare_jid TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT}
-    "a newer store" 3 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
+    "a newer store" 4 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a first-alpha v1 store without the OTR tables" 1 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a v0 file with tables" 0 {CREATE TABLE something (id INTEGER PRIMARY KEY)}
 } {
