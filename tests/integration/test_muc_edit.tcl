@@ -222,4 +222,50 @@ namespace eval ::test::muc_edit_int {
                  [expr {$replaceId eq $originId}] \
                  [expr {$replaceId eq $serverId}]
         } -result {1 1 1 0}
+
+    # Conversations reacts to a corrected message by the stanza-id of its
+    # newest correction. Juliet sends such a reaction by hand, naming the id
+    # the room gave her correction; Romeo shows it on the original. Here the
+    # correction's ids are message_alias rows naming the original, so the
+    # check before the reaction is that Romeo's store resolves the
+    # correction's stanza-id to the original's time (upstream tacky b47c648
+    # read the alias table's columns, which this store does not have).
+    test muc-int-reaction-by-correction-stanza-id \
+        {a reaction naming a correction's stanza-id shows on the corrected message} \
+        {*}$common -constraints {withServer && notMongoose} \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable CHAT
+
+            awaitEvent message <New> -acc $ROMEO -jid $CHAT {
+                [tacky client $JULIET] message send -chat $CHAT -body "helo"
+            }
+            set jts [dict get [rowOfBody $JULIET "helo"] timestamp]
+            set rts [dict get [rowOfBody $ROMEO "helo"] timestamp]
+            awaitEvent message <Edited> -acc $ROMEO -jid $CHAT {
+                [tacky client $JULIET] message edit \
+                    -chat $CHAT -timestamp $jts -body "hello"
+            }
+            # The row's wire form is now the correction's, as the room
+            # relayed it: its <stanza-id/> is the id the room gave it.
+            set corrSid ""
+            regexp {<stanza-id\s[^>]*?\sid='([^']*)'} \
+                [dict get [rowOfBody $ROMEO "hello"] raw_xml] -> corrSid
+            if {$corrSid eq ""} { error "no stanza-id on the correction Romeo stored" }
+            set aliased [expr {[[tacky client $ROMEO] message messagestore \
+                resolveTargetTs $CHAT $corrSid] == $rts}]
+
+            awaitEvent message <Reactions> -acc $ROMEO -jid $CHAT {
+                [tacky client $JULIET] conn writeImmediate [j message -type groupchat -to $ROOM {
+                    j reactions -ns urn:xmpp:reactions:0 -id $corrSid {
+                        j reaction -body 👍
+                    }
+                    j store -ns urn:xmpp:hints
+                }]
+            }
+            set row [rowOfBody $ROMEO "hello"]
+            list $aliased [llength [msgs $ROMEO]] [dict keys [dict get $row reactions]]
+        } -result {1 1 👍}
 }
