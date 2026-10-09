@@ -834,6 +834,45 @@
         "nick": {"type": "string", "doc": "The nick reserved for them, \"\" for none."}
       }
     },
+    "MucPeople": {
+      "doc": "Who to show for a room, in the order to show them (muc people).",
+      "kind": "object",
+      "fields": {
+        "groups": {"type": "map<int>", "required": true, "doc": "How many people each group has, groups with none left out."},
+        "list": {"type": "string", "required": true, "doc": "The member list's state, as OmemoRoomStatus.member_list: the absent are known only where it is `complete` or `partial`; `none` for a room we are not in or whose readers are not known (not members-only and non-anonymous)."},
+        "me": {"type": "MucRoomCaps", "required": true, "doc": "What we may do about the room itself."},
+        "people": {"type": "list<MucPerson>", "required": true, "doc": "Everyone in the room, by group (moderator, participant, visitor, other) and by nick within it, then every member who is not, by JID."}
+      }
+    },
+    "MucPerson": {
+      "doc": "Someone to show for a room (muc people): an occupant, as `occupants` gives one, or a member not in the room. Modules may add fields; OMEMO adds `keys`.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "affiliation": {"type": "string", "required": true, "doc": "owner, admin, member, none (or \"\" where the room said none)."},
+        "caps": {"type": "OccupantCaps", "required": true, "doc": "What we may do to them, as for an occupant; all false for ourselves and the absent."},
+        "group": {"type": "string", "required": true, "doc": "`moderator`, `participant`, `visitor`, `other` (no role yet) or `absent` (a member not in the room)."},
+        "jid": {"type": "jid", "required": true, "doc": "Their bare real JID, \"\" where the room shows none."},
+        "key": {"type": "string", "required": true, "doc": "The same for one person across reads: their bare real JID, or `nick:<nick>` where the room shows none (or another of their nicks has it already)."},
+        "keys": {"type": "OmemoMemberKeys", "doc": "Their OMEMO keys as room_status counts them, for a member of a room that can use OMEMO; {} for anyone else, ourselves included."},
+        "nick": {"type": "string", "required": true, "doc": "Their nick, \"\" for the absent."},
+        "occupant": {"type": "jid", "required": true, "doc": "room/nick, \"\" for the absent."},
+        "occupant_id": {"type": "string", "doc": "As Occupant.occupant_id; \"\" for the absent."},
+        "present": {"type": "bool", "required": true, "doc": "Whether they are in the room."},
+        "role": {"type": "string", "required": true, "doc": "moderator, participant, visitor, or none (the absent)."},
+        "self": {"type": "bool", "required": true, "doc": "Whether this is us."},
+        "show": {"type": "string", "doc": "As Occupant.show; \"\" for the absent."},
+        "status": {"type": "string", "doc": "As Occupant.status; \"\" for the absent."}
+      }
+    },
+    "MucRoomCaps": {
+      "doc": "What we may do about a room itself (MucPeople.me), as OccupantCaps is about one occupant.",
+      "kind": "object",
+      "fields": {
+        "destroy": {"type": "bool", "required": true, "doc": "We own the room: destroy_room."},
+        "request_voice": {"type": "bool", "required": true, "doc": "We are a visitor: request_voice."}
+      }
+    },
     "MucRoomInfo": {
       "doc": "What a room says it is and does: its disco#info (XEP-0045 §6.4), read into flags, with its muc#roominfo form. Asked on joining and again when the room reports a configuration change. Whether a room can carry OMEMO is members_only and non_anonymous, with `members` for who is in it.",
       "kind": "object",
@@ -947,6 +986,20 @@
         "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible`, `unavailable` (this build has no OMEMO)."}
       }
     },
+    "OmemoMemberKeys": {
+      "doc": "One member's keys as a room message sees them (OmemoRoomStatus.members, MucPerson.keys): the keys of the devices still on their device list, counted by trust, and whether they need the user's attention.",
+      "kind": "object",
+      "fields": {
+        "attention": {"type": "bool", "required": true, "doc": "They stop a send or would hold one up, or a key of theirs changed: they stopped the last one (`reason`), none of their devices would be encrypted to (no key known, all distrusted, or undecided ones that blind trust does not cover), an undecided key would not be encrypted to (blind trust off, or beside a verified one), or a key is compromised."},
+        "compromised": {"type": "int", "required": true, "doc": "How many of the keys are compromised."},
+        "jid": {"type": "jid", "required": true, "doc": "The member's bare JID."},
+        "keys": {"type": "int", "required": true, "doc": "How many keys: devices on their list whose key is known."},
+        "reason": {"type": "string", "required": true, "doc": "Why they stopped the last send that failed closed (OmemoUnreachableMember.reason), \"\" when they did not."},
+        "trusted": {"type": "int", "required": true, "doc": "How many of the keys are trusted."},
+        "undecided": {"type": "int", "required": true, "doc": "How many of the keys are undecided."},
+        "untrusted": {"type": "int", "required": true, "doc": "How many of the keys are untrusted."}
+      }
+    },
     "OmemoMode": {
       "doc": "Which OMEMO profiles a chat speaks (omemo set_mode; reserved at 0.9.9-alpha6): legacy is OMEMO 0.3 alone, modern OMEMO 2 with XEP-0420 alone, auto both as the peer's devices demand.",
       "kind": "enum",
@@ -970,11 +1023,13 @@
       "doc": "What OMEMO can do in one room, and what it did last (omemo room_status, <RoomStatus>). A room can use OMEMO when it is members-only and non-anonymous (XEP-0384 §5.7): only then does the room tell us every reader's real JID. A message to it is encrypted to every device of every member and to our own devices, under one profile every member lists a device under, `v2` first; a member none of whose devices can be encrypted to stops the send (it fails closed, as Conversations does) rather than being left out of it.",
       "kind": "object",
       "fields": {
+        "attention": {"type": "int", "required": true, "doc": "How many of `members` need attention (OmemoMemberKeys.attention)."},
         "eligible": {"type": "bool", "required": true, "doc": "Whether the room can use OMEMO: `reasons` is empty."},
         "enabled": {"type": "bool", "required": true, "doc": "Whether messages to the room are encrypted: eligible, and not switched off (is_enabled with the room's JID answers the same). On by default, as a 1:1 chat is."},
         "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
         "member_list": {"type": "string", "required": true, "doc": "What the member list is made of: `complete` (the room's owner, admin and member lists, asked at the join, kept current by its presences and affiliation changes), `partial` (one or two of those lists refused: the members in them are missing unless seen in the room), `presence` (all refused: only the members seen in the room are known, and a member who never came in is not encrypted to), `pending` (being asked), `none` (not asked: not joined this connection, or not eligible)."},
-        "members": {"type": "list<jid>", "required": true, "doc": "The bare JIDs a message is encrypted to besides our own devices: every owner, admin and member, sorted. Only the room's word makes someone a member; an occupant with no affiliation is never one."},
+        "members": {"type": "list<OmemoMemberKeys>", "required": true, "doc": "Each member a message is encrypted to besides our own devices -- every owner, admin and member -- with their keys counted: those needing attention first, then by JID. Only the room's word makes someone a member; an occupant with no affiliation is never one. Until 1.0.0-beta2 this was the members' bare JIDs (list<jid>); each JID is now the entry's `jid`."},
+        "offered": {"type": "bool", "required": true, "doc": "Whether there is a switch to show: the room can use OMEMO, or it is on and can be switched off."},
         "profile": {"type": "string", "required": true, "doc": "The OMEMO version the last message went out under, `v2` or `legacy`; empty before one has."},
         "reasons": {"type": "list<string>", "required": true, "doc": "Why the room cannot use OMEMO, empty when it can: `unknown` (the room has not said what it is: never joined, or its disco#info unanswered), `not_members_only` (anyone may join, so the readers are not known), `anonymous` (the room does not give its occupants' real JIDs). From the room's disco#info this connection, else from what it said last time, so a message written to a private room before the join is encrypted and waits for the join."},
         "unreachable": {"type": "list<OmemoUnreachableMember>", "required": true, "doc": "The members who stopped the last send that failed closed (as <MembersUnreachable> told), empty once a message has gone out."}
@@ -6092,6 +6147,16 @@
           },
           "reply": "list<Occupant>"
         },
+        "people": {
+          "kind": "request",
+          "doc": "Who to show for a room: everyone in it, then every member (owner, admin, member) who is not, already ordered and grouped. An occupant is matched to a member by the real JID its presence carries. The members are those OMEMO asks a members-only, non-anonymous room for (omemo room_status's member_list); elsewhere only those present are listed. A room we are not in answers `list` none and no people. <PeopleChanged> says when to read it again.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "MucPeople"
+        },
         "pm": {
           "kind": "notify",
           "doc": "Send a private message to an occupant.",
@@ -6353,6 +6418,14 @@
             "newNick": {"type": "string"},
             "oldNick": {"type": "string"},
             "self": {"type": "bool"}
+          }
+        },
+        "PeopleChanged": {
+          "doc": "What `people` answers for the room changed (someone came, left, changed nick, role or affiliation, a member's keys or the member list moved): read it again. Once per burst, so a join is one event.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "The room's bare JID."}
           }
         },
         "Presence": {
@@ -7029,7 +7102,7 @@
           }
         },
         "RoomStatus": {
-          "doc": "What room_status answers for a room changed: eligibility, the switch, the members, the version used, who stopped a send. Pullable.",
+          "doc": "What room_status answers for a room changed: eligibility, the switch, the members, their keys' trust (a trust change, a device list, blind trust switched), the version used, who stopped a send. Pullable.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

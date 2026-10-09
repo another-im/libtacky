@@ -286,6 +286,12 @@ proc ::t::privateRoom {p {mercP ""}} {
     join $PRIVATE [list [list romeo $ROMEO/garden member occ-romeo]]
 }
 
+# The bare JIDs room_status counts the keys of, in its order.
+proc ::t::memberJids {} {
+    variable ROOM
+    lmap m [dict get [c omemo room_status -jid $ROOM] members] { dict get $m jid }
+}
+
 proc ::t::say {text} {
     variable ROOM
     c conn clear
@@ -301,8 +307,9 @@ test omemo-muc-private-room-is-eligible-and-on {a members-only, non-anonymous ro
         ::t::privateRoom v2
         set st [c omemo room_status -jid $::t::ROOM]
         list [dict get $st eligible] [dict get $st reasons] [dict get $st enabled] \
-            [c omemo is_enabled -jid $::t::ROOM] [dict get $st member_list] [dict get $st members]
-    } -result [list 1 {} 1 1 complete [list $::t::MERC $::t::ROMEO]]
+            [c omemo is_enabled -jid $::t::ROOM] [dict get $st member_list] [::t::memberJids] \
+            [dict get $st offered]
+    } -result [list 1 {} 1 1 complete [list $::t::MERC $::t::ROMEO] 1]
 
 test omemo-muc-public-room-is-refused {a room anyone may join, or that hides real JIDs, cannot be switched on, and its messages go in the clear} \
     {*}$::t::common -body {
@@ -312,8 +319,8 @@ test omemo-muc-public-room-is-refused {a room anyone may join, or that hides rea
         set r [catch {c omemo set_enabled -jid $::t::ROOM -value 1} err]
         set s [::t::say "hello all"]
         list [dict get $st eligible] [dict get $st reasons] [c omemo is_enabled -jid $::t::ROOM] \
-            $r $err [llength [xsearch $s encrypted]] [xsearch $s body -get body]
-    } -result {0 {not_members_only anonymous} 0 1 {OMEMO needs a members-only, non-anonymous room; lab@chat.capulet.lit is not (not_members_only, anonymous)} 0 {hello all}}
+            $r $err [llength [xsearch $s encrypted]] [xsearch $s body -get body] [dict get $st offered]
+    } -result {0 {not_members_only anonymous} 0 1 {OMEMO needs a members-only, non-anonymous room; lab@chat.capulet.lit is not (not_members_only, anonymous)} 0 {hello all} 0}
 
 # Audit S13: a room that cannot use OMEMO drives no key fetches and keeps
 # no occupant-ids, whoever it names; an eligible room's are forgotten when we
@@ -334,7 +341,7 @@ test omemo-muc-public-room-fetches-and-keeps-nothing {a non-anonymous public roo
         ::t::join {http://jabber.org/protocol/muc muc_open muc_nonanonymous urn:xmpp:occupant-id:0} \
             [list [list mal $::t::MAL/x member occ-mal] [list romeo $::t::ROMEO/garden owner occ-romeo]]
         list [::t::fetchedFrom $::t::MAL] [::t::fetchedFrom $::t::ROMEO] [::t::occRows] \
-            [dict get [c omemo room_status -jid $::t::ROOM] members]
+            [::t::memberJids]
     } -result {0 0 {} {}}
 
 test omemo-muc-left-room-forgets-occupant-ids {leaving an eligible room on purpose drops the occupant-ids kept for it} \
@@ -473,7 +480,7 @@ test omemo-muc-refused-member-list-uses-the-occupants {a room that will not show
         set st [c omemo room_status -jid $::t::ROOM]
         set s [::t::say "who is here"]
         set me [c omemo device_id]
-        list [dict get $st member_list] [dict get $st members] \
+        list [dict get $st member_list] [lmap m [dict get $st members] {dict get $m jid}] \
             [expr {[::t::keyed $s] eq [lsort -integer [list 11 $me]]}]
     } -result [list presence [list $::t::ROMEO] 1]
 
@@ -495,7 +502,7 @@ test omemo-muc-removed-member-stops-receiving {a member whose affiliation is tak
         c conn feed [::t::presence merc $::t::MERC/home none occ-merc 0 unavailable {321}]
         set after [::t::keyed [::t::say "after"]]
         list [expr {21 in $before}] [expr {21 in $after}] [expr {11 in $after}] \
-            [dict get [c omemo room_status -jid $::t::ROOM] members]
+            [::t::memberJids]
     } -result [list 1 0 1 [list $::t::ROMEO]]
 
 test omemo-muc-affiliation-notice-removes-an-absent-member {the room's notice that a member not in it lost the affiliation drops them} \
@@ -507,7 +514,7 @@ test omemo-muc-affiliation-notice-removes-an-absent-member {the room's notice th
             }
         }]
         list [expr {21 in [::t::keyed [::t::say "after"]]}] \
-            [dict get [c omemo room_status -jid $::t::ROOM] members]
+            [::t::memberJids]
     } -result [list 0 [list $::t::ROMEO]]
 
 test omemo-muc-new-member-from-presence {an occupant the room makes a member is encrypted to from the next message} \
@@ -874,3 +881,116 @@ test omemo-muc-legacy-only-v2-message-is-not-read {with :2 off a member's :2 roo
         list [dict get [lindex [::t::rows] end] body] \
             [dict get [lindex [::t::events <DecryptFailed>] end] -reason]
     } -result {{[OMEMO] Message not encrypted for this device} not_for_us}
+
+# -- Each member's keys, and the room's people (tacky a937890) ----------------
+
+# {jid keys trusted undecided untrusted attention reason} of each member, in
+# room_status's order.
+proc ::t::memberKeys {} {
+    variable ROOM
+    lmap m [dict get [c omemo room_status -jid $ROOM] members] {
+        list [dict get $m jid] [dict get $m keys] [dict get $m trusted] \
+            [dict get $m undecided] [dict get $m untrusted] [dict get $m attention] \
+            [dict get $m reason]
+    }
+}
+
+test omemo-muc-member-keys {each member's keys are counted by trust, those needing attention first} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set blind [::t::memberKeys]
+        # Verifying one of Romeo's ends blind trust for his other, which
+        # would then hold a send up.
+        c omemo trust -jid $::t::ROMEO -device 11 -state trusted
+        set verified [::t::memberKeys]
+        set count [dict get [c omemo room_status -jid $::t::ROOM] attention]
+        c omemo trust -jid $::t::ROMEO -device 12 -state trusted
+        list $blind $verified $count [::t::memberKeys] \
+            [dict get [c omemo room_status -jid $::t::ROOM] attention]
+    } -result [list \
+        [list [list $::t::MERC 1 0 1 0 0 {}] [list $::t::ROMEO 2 0 2 0 0 {}]] \
+        [list [list $::t::ROMEO 2 1 1 0 1 {}] [list $::t::MERC 1 0 1 0 0 {}]] 1 \
+        [list [list $::t::MERC 1 0 1 0 0 {}] [list $::t::ROMEO 2 2 0 0 0 {}]] 0]
+
+test omemo-muc-member-keys-of-a-member-without-devices {a member with no key at all needs attention} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11
+        ::t::publish $::t::ROMEO $::t::P {11}
+        set ::t::MEMBERS [list $::t::ROMEO member $::t::MERC member]
+        ::t::join $::t::PRIVATE {}
+        ::t::memberKeys
+    } -result [list [list $::t::MERC 0 0 0 0 1 {}] [list $::t::ROMEO 1 0 1 0 0 {}]]
+
+test omemo-muc-member-keys-name-who-stopped-a-send {a member who stopped the last send says why} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::MEMBERS [list $::t::MERC member]
+        ::t::join $::t::PRIVATE {}
+        ::t::say "anyone?"
+        ::t::memberKeys
+    } -result [list [list $::t::MERC 0 0 0 0 1 no_devices]]
+
+test omemo-muc-member-keys-follow-trust {a trust change tells the room's status again, and its people} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        update idletasks
+        set ::_emitted {}
+        c omemo trust -jid $::t::MERC -device 21 -state untrusted
+        set st [dict get [lindex [::t::events <RoomStatus>] end] -status]
+        update idletasks
+        list [lmap m [dict get $st members] {
+            list [dict get $m jid] [dict get $m untrusted] [dict get $m attention]
+        }] [dict get $st attention] \
+            [llength [lsearch -all -index 1 -exact $::_emitted <PeopleChanged>]]
+    } -result [list [list [list $::t::MERC 1 1] [list $::t::ROMEO 0 0]] 1 1]
+
+test omemo-muc-member-keys-follow-blind-trust {switching blind trust off tells which undecided keys now hold a send up} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set ::_emitted {}
+        c omemo set_blind_trust -value 0
+        list [llength [::t::events <RoomStatus>]] [::t::memberKeys]
+    } -result [list 1 [list [list $::t::MERC 1 0 1 0 1 {}] [list $::t::ROMEO 2 0 2 0 1 {}]]]
+
+# {key nick jid present group affiliation} of each person, in order.
+proc ::t::people {} {
+    variable ROOM
+    lmap p [dict get [c muc people -jid $ROOM] people] {
+        list [dict get $p key] [dict get $p nick] [dict get $p jid] \
+            [dict get $p present] [dict get $p group] [dict get $p affiliation]
+    }
+}
+
+test omemo-muc-people {a room's people are those in it, then the members who are not} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set p [c muc people -jid $::t::ROOM]
+        list [::t::people] [dict get $p list] [dict get $p groups] \
+            [dict get [lindex [dict get $p people] 0] self] \
+            [dict get [lindex [dict get $p people] 1] occupant] \
+            [dict get [lindex [dict get $p people] 2] occupant]
+    } -result [list [list \
+            [list $::t::JBARE juliet $::t::JBARE 1 participant owner] \
+            [list $::t::ROMEO romeo $::t::ROMEO 1 participant member] \
+            [list $::t::MERC {} $::t::MERC 0 absent admin]] \
+        complete {participant 2 absent 1} 1 $::t::ROOM/romeo {}]
+
+test omemo-muc-people-keys {a member's keys ride on their person; ours do not} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        lmap p [dict get [c muc people -jid $::t::ROOM] people] {
+            set k [dict get $p keys]
+            expr {$k eq "" ? "-" : [list [dict get $k keys] [dict get $k attention]]}
+        }
+    } -result {- {2 0} {1 0}}
+
+test omemo-muc-people-anonymous {an occupant the room shows no JID for is listed by nick, with no keys} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::join {http://jabber.org/protocol/muc muc_open muc_semianonymous} \
+            [list [list romeo "" none ""]]
+        list [::t::people] [dict get [c muc people -jid $::t::ROOM] list] \
+            [lmap p [dict get [c muc people -jid $::t::ROOM] people] { dict get $p keys }]
+    } -result [list [list [list $::t::JBARE juliet $::t::JBARE 1 participant owner] \
+        [list nick:romeo romeo {} 1 participant none]] none {{} {}}]

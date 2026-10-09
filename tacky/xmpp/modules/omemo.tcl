@@ -1055,6 +1055,12 @@ snit::type tacky_omemo {
         $client bus subscribe $self muc:<Unavailable> [mymethod OnMucUnavailable]
         $client bus subscribe $self muc:<AffiliationChanged> [mymethod OnMucAffiliation]
         $client bus subscribe $self muc:<RoomInfo>  [mymethod OnMucRoomInfo]
+        # A room's people (muc people): its absent members are the ones
+        # this module asks for, and each member carries their keys.
+        catch {
+            $client muc SetMemberSource [mymethod PeopleMembers]
+            $client muc AddPersonField keys [mymethod PersonKeys]
+        }
     }
 
     destructor {
@@ -3040,6 +3046,8 @@ snit::type tacky_omemo {
         dict for {room st} $Rooms {
             if {[dict exists $st members $jid]} {
                 $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
+                # The room's status counts its members' keys.
+                $self EmitRoomStatus $room
             }
         }
     }
@@ -4394,21 +4402,93 @@ snit::type tacky_omemo {
         return $out
     }
 
+    # {jid eligible reasons enabled offered member_list members attention
+    # profile unreachable}. offered: whether there is a switch to show (the
+    # room qualifies, or it is on and so can be switched off). members:
+    # each member's MemberKeys, those needing attention first, then by
+    # JID; attention: how many need it.
     method RoomStatus {room} {
         set reasons [$self RoomReasons $room]
         set st [expr {[dict exists $Rooms $room] ? [dict get $Rooms $room] : {}}]
+        set enabled [$self IsRoomEnabled $room]
+        set members [lmap m [$self RoomMembers $room] { $self MemberKeys $room $m }]
+        set members [lsort -command [list apply {{a b} {
+            set c [expr {[dict get $b attention] - [dict get $a attention]}]
+            if {$c} { return $c }
+            string compare [dict get $a jid] [dict get $b jid]
+        }}] $members]
+        set attention 0
+        foreach k $members { incr attention [dict get $k attention] }
         return [dict create \
             jid         $room \
             eligible    [expr {![llength $reasons]}] \
             reasons     $reasons \
-            enabled     [$self IsRoomEnabled $room] \
+            enabled     $enabled \
+            offered     [expr {$enabled || ![llength $reasons]}] \
             member_list [dict getdef $st list none] \
-            members     [$self RoomMembers $room] \
+            members     $members \
+            attention   $attention \
             profile     [dict getdef $st profile ""] \
             unreachable [$self UnreachableList [dict getdef $st unreachable {}]]]
     }
 
-    # <RoomStatus>, when it says something new.
+    # One member's keys as a room message sees them: {jid keys trusted
+    # undecided untrusted compromised attention reason}. The counts are of
+    # the keys of devices still on their list. reason: why they stopped the
+    # last send that failed closed (UnreachableList), "" if they did not.
+    # attention: they stopped it, or none of their devices would be
+    # encrypted to (none known, all distrusted, or undecided ones that blind
+    # trust does not cover: Usable), or one would hold a send up (undecided
+    # and not Usable), or a key of theirs is compromised.
+    method MemberKeys {room member} {
+        set k [dict create jid $member keys 0 trusted 0 undecided 0 \
+            untrusted 0 compromised 0]
+        set usable 0
+        set held 0
+        if {$Keys ne ""} {
+            set verified [$self AnyVerified $member]
+            foreach row [$self Devices $member] {
+                if {![dict get $row active] || [dict get $row fingerprint] eq ""} continue
+                set trust [dict get $row trust]
+                dict incr k keys
+                dict incr k $trust
+                if {[$self Usable $member [dict get $row device] $verified]} {
+                    incr usable
+                } elseif {$trust eq "undecided"} {
+                    incr held
+                }
+            }
+        }
+        set reason [dict getdef [dict getdef $Rooms $room {}] unreachable $member ""]
+        dict set k attention [expr {$reason ne "" || !$usable || $held
+            || [dict get $k compromised] > 0}]
+        dict set k reason $reason
+        return $k
+    }
+
+    # muc's member source (SetMemberSource): the room's members as this
+    # module knows them, {list L members {bareJid affiliation ...}}.
+    method PeopleMembers {room} {
+        set room [jid norm $room]
+        if {![dict exists $Rooms $room]} {
+            return [dict create list none members {}]
+        }
+        dict create list [dict get $Rooms $room list] \
+            members [dict get $Rooms $room members]
+    }
+
+    # The `keys` of a person of muc people: a member's MemberKeys where the
+    # room can use OMEMO, {} for anyone else and for us.
+    method PersonKeys {room real} {
+        set room [jid norm $room]
+        if {$real eq "" || $real eq $accountJid || $Keys eq ""} { return {} }
+        if {![dict exists $Rooms $room members $real]} { return {} }
+        if {[llength [$self RoomReasons $room]]} { return {} }
+        return [$self MemberKeys $room $real]
+    }
+
+    # <RoomStatus>, when it says something new; the room's people then
+    # carry new keys, or new members, too.
     method EmitRoomStatus {room} {
         set status [$self RoomStatus $room]
         if {[dict exists $Rooms $room]} {
@@ -4416,6 +4496,7 @@ snit::type tacky_omemo {
             dict set Rooms $room shown $status
         }
         $client emit omemo <RoomStatus> -jid $room -status $status
+        catch {$client muc PeopleChanged $room}
     }
 
     # room_status -jid $room: whether the room can use OMEMO and why not,
@@ -5238,6 +5319,8 @@ snit::type tacky_omemo {
         set v [expr {!![string is true -strict [dict get $args -value]]}]
         $client setting set -key omemo.blind_trust -value $v
         $client emit omemo <BlindTrust> -value $v
+        # Blind trust decides which undecided keys hold a room's send up.
+        foreach room [dict keys $Rooms] { $self EmitRoomStatus $room }
         return $v
     }
 

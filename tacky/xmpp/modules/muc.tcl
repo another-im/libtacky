@@ -36,6 +36,7 @@
 # tacky muc rooms -acc $jid
 # tacky muc room_info -acc $jid -jid $room      ;# MucRoomInfo: the room's disco#info
 # tacky muc members -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?  ;# owners, admins, members
+# tacky muc people -acc $jid -jid $room      ;# {list groups me people}: who to show (see "People")
 #
 # tacky listen muc <Joined> $cmd             ;# -jid $room -nick $myNick
 # tacky listen muc <Left> $cmd               ;# -jid $room -nick $myNick -involuntary $bool -codes $codes
@@ -56,6 +57,7 @@
 # tacky listen muc <VoiceRequest> $cmd       ;# -jid $room -from $jid -nick $nick -form $formDict
 # tacky listen muc <AffiliationChanged> $cmd ;# -jid $room -target $bareJid -affiliation $new
 # tacky listen muc <RoomInfo> $cmd           ;# -jid $room -info $MucRoomInfo, on each disco#info answer
+# tacky listen muc <PeopleChanged> $cmd      ;# -jid $room: what `people` answers changed (once per burst)
 #
 # For the other modules (not the wire):
 #   $client muc SetPresenceExtension $room $key $nodes
@@ -83,6 +85,16 @@
 #   $client muc FindService -command $cb    ;# our server's MUC service, "" if none
 #   $client muc RealJid $room $nick         ;# an occupant's real JID, "" when hidden
 #   $client muc IsHidden $room
+#   $client muc SetMemberSource $cmd
+#     ;# who `people` lists as absent: {*}$cmd $room answers {list L
+#     ;# members {bareJid affiliation ...}}, L as OmemoRoomStatus.member_list
+#     ;# (tacky_omemo keeps a private room's member list); none set, no one
+#   $client muc AddPersonField $name $cmd
+#     ;# $name on every person `people` lists: {*}$cmd $room $realBareJid,
+#     ;# the JID "" where the room shows none (tacky_omemo's `keys`)
+#   $client muc PeopleChanged $room
+#     ;# what `people` answers for $room changed (a hook's field, the
+#     ;# members): one <PeopleChanged> once the burst is over
 
 snit::type tacky_muc {
     variable client
@@ -158,6 +170,14 @@ snit::type tacky_muc {
     variable ServiceFound 0
     variable ServiceWaiters {}
 
+    # People (`people`): name -> the command of a field added to every
+    # person (AddPersonField); the command that says who the members are
+    # (SetMemberSource); roomJid -> the `after` of a <PeopleChanged> still
+    # to go out.
+    variable PersonFields {}
+    variable MemberSource ""
+    variable PeopleDue -array {}
+
     option -client -readonly yes
 
     constructor args {
@@ -174,6 +194,7 @@ snit::type tacky_muc {
     destructor {
         catch {$client bus unsubscribe $self}
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
+        foreach r [array names PeopleDue] { after cancel $PeopleDue($r) }
         if {$PingTimer ne ""} { after cancel $PingTimer }
     }
 
@@ -927,6 +948,10 @@ snit::type tacky_muc {
             return
         }
         $client emit $module $event {*}$args
+        if {$room ne "" && $event in {<Presence> <Unavailable> <NickChanged>
+                <Joined> <Left> <Destroyed> <AffiliationChanged>}} {
+            $self PeopleChanged $room
+        }
     }
 
     method CreateRoom {args} {
@@ -1614,6 +1639,133 @@ snit::type tacky_muc {
             }
         }
         return $result
+    }
+
+    # =====================================================================
+    # People
+    # =====================================================================
+    #
+    # Who to show for a room: everyone in it, then every member who is not.
+    # An occupant is matched to a member by the real bare JID its presence
+    # carries; one the room shows no JID for (an anonymous room) or with no
+    # affiliation (an open room) is listed for being there. The members are
+    # the member source's (SetMemberSource: tacky_omemo, which asks a
+    # private room's affiliation lists); where it knows none, or the room
+    # refused the lists, only those present are listed.
+    #
+    # Ordered for showing, by group: moderator, participant, visitor, other
+    # (no role yet), then absent; by nick within a group, by JID among the
+    # absent.
+
+    typevariable GroupRank {moderator 0 participant 1 visitor 2 other 3 absent 4}
+
+    method SetMemberSource {cmd} {
+        set MemberSource $cmd
+    }
+
+    method AddPersonField {name cmd} {
+        dict set PersonFields $name $cmd
+    }
+
+    # What `people` answers for $room may have changed: said once, when the
+    # burst that changed it is over (a join is a presence per occupant). A
+    # hidden room's people are no one's business.
+    method PeopleChanged {roomJid} {
+        set roomJid [jid norm $roomJid]
+        if {[info exists Hidden($roomJid)] || [info exists PeopleDue($roomJid)]} return
+        set PeopleDue($roomJid) [after idle [mymethod EmitPeopleChanged $roomJid]]
+    }
+
+    method EmitPeopleChanged {roomJid} {
+        unset -nocomplain PeopleDue($roomJid)
+        $client emit muc <PeopleChanged> -jid $roomJid
+    }
+
+    # {list L members {bareJid affiliation ...}} of the member source, list
+    # none and no one without one (or when it fails).
+    method MembersOf {roomJid} {
+        set none [dict create list none members {}]
+        if {$MemberSource eq ""} { return $none }
+        if {[catch {{*}$MemberSource $roomJid} m]} {
+            jlog warn "muc people: the members of $roomJid: $m"
+            return $none
+        }
+        return $m
+    }
+
+    # What we may do about the room itself, as OccupantCaps is about one
+    # occupant.
+    method RoomCaps {roomJid} {
+        dict create \
+            request_voice [expr {[$self MyOccupantField $roomJid role] eq "visitor"}] \
+            destroy [expr {[$self MyOccupantField $roomJid affiliation] eq "owner"}]
+    }
+
+    # people -jid $room -> {list L groups {group count ...} me RoomCaps
+    # people {person ...}}. A person is an occupant as `occupants` gives it
+    # (caps and all) with key, jid (the bare real JID, "" where the room
+    # shows none), occupant (room/nick, "" for the absent), present, self
+    # and group, plus each AddPersonField. `key` is the real JID, or
+    # nick:$nick where there is none or another nick has it already.
+    tackymethod people {args} {
+        set roomJid [jid norm [dict get $args -jid]]
+        if {[info exists Hidden($roomJid)]
+                || (![info exists Rooms($roomJid)] && ![info exists SubRooms($roomJid)])} {
+            return [dict create list none groups {} \
+                me [dict create request_voice 0 destroy 0] people {}]
+        }
+        set myNick [expr {[info exists Rooms($roomJid)]
+            ? [dict get $Rooms($roomJid) nick] : [$self SubscribedNick $roomJid]}]
+        set seen [dict create]
+        set present {}
+        dict for {nick occ} [$self OccupantsOf $roomJid] {
+            set real [dict get $occ jid]
+            set real [expr {$real ne "" && [jid valid $real] ? [jid norm [jid bare $real]] : ""}]
+            set p [$self WithCaps $roomJid $occ]
+            dict set p key [expr {$real ne "" && ![dict exists $seen $real] ? $real : "nick:$nick"}]
+            if {$real ne ""} { dict set seen $real 1 }
+            dict set p jid $real
+            dict set p occupant $roomJid/$nick
+            dict set p present 1
+            dict set p self [expr {$nick eq $myNick}]
+            set role [dict get $occ role]
+            dict set p group [expr {$role in {moderator participant visitor} ? $role : "other"}]
+            lappend present [$self WithPersonFields $roomJid $real $p]
+        }
+        set people [lsort -command [mymethod ComparePeople] $present]
+        set m [$self MembersOf $roomJid]
+        set members [dict get $m members]
+        foreach real [lsort [dict keys $members]] {
+            if {[dict exists $seen $real] || $real eq $roomJid} continue
+            lappend people [$self WithPersonFields $roomJid $real [dict create \
+                nick "" jid $real role none affiliation [dict get $members $real] \
+                show "" status "" occupant_id "" caps [$self EmptyCaps] \
+                key $real occupant "" present 0 self 0 group absent]]
+        }
+        set groups [dict create]
+        foreach p $people { dict incr groups [dict get $p group] }
+        dict create list [dict get $m list] groups $groups \
+            me [$self RoomCaps $roomJid] people $people
+    }
+
+    method ComparePeople {a b} {
+        set c [expr {[dict get $GroupRank [dict get $a group]]
+            - [dict get $GroupRank [dict get $b group]]}]
+        if {$c} { return $c }
+        set c [string compare -nocase [dict get $a nick] [dict get $b nick]]
+        if {$c} { return $c }
+        string compare [dict get $a nick] [dict get $b nick]
+    }
+
+    method WithPersonFields {roomJid real p} {
+        dict for {name cmd} $PersonFields {
+            if {[catch {{*}$cmd $roomJid $real} v]} {
+                jlog warn "muc people: $name of $real in $roomJid: $v"
+                set v ""
+            }
+            dict set p $name $v
+        }
+        return $p
     }
 
     # =====================================================================

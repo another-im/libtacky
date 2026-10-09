@@ -4199,3 +4199,149 @@ test muc-mucsub-room-vouches-for-occupant-ids-once-asked \
         muc_info_answer room@muc.example.com {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0}
         list $before [c muc TrustsOccupantId room@muc.example.com]
     } -result {0 1}
+
+# -- People (tacky a937890) ---------------------------------------------------
+
+set muc_people_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+}]
+
+# An occupant of room@muc.example.com other than us.
+proc muc_people_occupant {nick role {real ""}} {
+    c.conn feed [muc_presence from room@muc.example.com/$nick self 0 \
+        role $role affiliation none jid $real]
+}
+
+# {key nick group} of each person of room@muc.example.com, in order.
+proc muc_people_rows {} {
+    lmap p [dict get [c muc people -jid room@muc.example.com] people] {
+        list [dict get $p key] [dict get $p nick] [dict get $p group]
+    }
+}
+
+proc muc_people_changed {} {
+    lmap e $::_emitted {
+        if {[lindex $e 1] ne "<PeopleChanged>"} continue
+        dict get [lrange $e 2 end] -jid
+    }
+}
+
+test muc-people-ordered-by-group-then-nick {people come moderators first, then participants, visitors, those with no role yet, each by nick} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_people_occupant zed moderator
+        muc_people_occupant alice visitor
+        muc_people_occupant carl participant
+        muc_people_occupant Bob participant
+        muc_people_occupant quiet ""
+        set p [c muc people -jid room@muc.example.com]
+        list [muc_people_rows] [dict get $p groups]
+    } -result {{{nick:zed zed moderator} {nick:Bob Bob participant} {nick:carl carl participant} {nick:me me participant} {nick:alice alice visitor} {nick:quiet quiet other}} {moderator 1 participant 3 visitor 1 other 1}}
+
+test muc-people-key-is-the-real-jid-across-a-nick-change {a person's key is their real bare JID, kept across a nick change; a second nick of one JID, and one with none, go by nick} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant romeo@montague.lit/garden
+        set before [muc_people_rows]
+        c.conn feed [j presence -from room@muc.example.com/romeo -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation none -nick romeo2 -jid romeo@montague.lit/garden
+                j status -code 303
+            }
+        }]
+        muc_people_occupant romeo2 participant romeo@montague.lit/garden
+        muc_people_occupant shadow participant romeo@montague.lit/phone
+        set p [lindex [dict get [c muc people -jid room@muc.example.com] people] 1]
+        list $before [muc_people_rows] [dict get $p jid] [dict get $p occupant] [dict get $p present]
+    } -result {{{nick:me me participant} {romeo@montague.lit romeo participant}} {{nick:me me participant} {romeo@montague.lit romeo2 participant} {nick:shadow shadow participant}} romeo@montague.lit room@muc.example.com/romeo2 1}
+
+test muc-people-carry-the-occupant-and-its-caps {a present person is the occupant, with what we may do to them; we may do nothing to ourselves} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        muc_people_occupant bob participant bob@example.com/x
+        lmap p [dict get [c muc people -jid room@muc.example.com] people] {
+            list [dict get $p nick] [dict get $p self] [dict get $p role] \
+                [dict get $p caps kick] [dict get $p caps revoke_voice]
+        }
+    } -result {{me 1 moderator 0 0} {bob 0 participant 1 1}}
+
+test muc-people-absent-members-come-last {the members the room lists who are not in it follow those who are, by JID} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant romeo@montague.lit/garden
+        c muc SetMemberSource [list apply {{room} {
+            dict create list complete members {
+                tybalt@capulet.lit admin romeo@montague.lit member benvolio@montague.lit member}
+        }}]
+        set p [c muc people -jid room@muc.example.com]
+        set absent [lindex [dict get $p people] end]
+        list [muc_people_rows] [dict get $p list] [dict get $p groups] \
+            [dict get $absent affiliation] [dict get $absent present] \
+            [dict get $absent occupant] [dict get $absent role]
+    } -result {{{nick:me me participant} {romeo@montague.lit romeo participant} {benvolio@montague.lit {} absent} {tybalt@capulet.lit {} absent}} complete {participant 2 absent 2} admin 0 {} none}
+
+test muc-people-field-hook {a module adds a field to every person through AddPersonField; one that fails gives ""} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_people_occupant romeo participant romeo@montague.lit/garden
+        muc_people_occupant anon participant
+        c muc SetMemberSource [list apply {{room} {
+            dict create list complete members {tybalt@capulet.lit member}
+        }}]
+        c muc AddPersonField badge [list apply {{room real} {
+            if {$real eq "tybalt@capulet.lit"} { error boom }
+            return "$room:$real"
+        }}]
+        lmap p [dict get [c muc people -jid room@muc.example.com] people] {
+            dict get $p badge
+        }
+    } -result {room@muc.example.com: room@muc.example.com: room@muc.example.com:romeo@montague.lit {}}
+
+test muc-people-changed-once-per-burst {a burst of presences is one <PeopleChanged>, once it is over} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        update idletasks
+        set ::_emitted {}
+        foreach n {a b c} { muc_people_occupant $n participant }
+        set during [muc_people_changed]
+        update idletasks
+        set after [muc_people_changed]
+        set ::_emitted {}
+        c muc PeopleChanged room@muc.example.com
+        update idletasks
+        list $during $after [muc_people_changed]
+    } -result {{} room@muc.example.com room@muc.example.com}
+
+test muc-people-changed-on-leaving {leaving a room says its people changed, and it then has none} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        update idletasks
+        set ::_emitted {}
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 type unavailable]
+        update idletasks
+        list [muc_people_changed] [c muc people -jid room@muc.example.com]
+    } -result {room@muc.example.com {list none groups {} me {request_voice 0 destroy 0} people {}}}
+
+test muc-people-room-caps {`me` is what we may do about the room itself} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        set as [dict get [c muc people -jid room@muc.example.com] me]
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 \
+            role visitor affiliation owner]
+        list $as [dict get [c muc people -jid room@muc.example.com] me]
+    } -result {{request_voice 0 destroy 0} {request_voice 1 destroy 1}}
+
+test muc-people-not-joined {a room we are not in has no people} \
+    {*}$muc_people_env -body {
+        c muc people -jid room@muc.example.com
+    } -result {list none groups {} me {request_voice 0 destroy 0} people {}}
+
+test muc-people-hidden-room-says-nothing {a hidden room has no people and no <PeopleChanged>} \
+    {*}$muc_people_env -body {
+        set ::_emitted {}
+        muc_hidden_join call@muc.example.com h1
+        c.conn feed [muc_presence from call@muc.example.com/bob self 0]
+        update idletasks
+        list [muc_people_changed] [dict get [c muc people -jid call@muc.example.com] list]
+    } -result {{} none}

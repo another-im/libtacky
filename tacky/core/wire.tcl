@@ -245,7 +245,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         omemo_trust {device int active bool profiles list downgrade bool last_active int verified bool}
-        omemo_room_status {eligible bool enabled bool reasons list members list unreachable {list {dict {}}}}
+        omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}}}
+        omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool}
+        muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}} keys omemo_member_keys}
         omemo_own_device {device int this bool lists list bundles list last_active int}
         omemo_chat_state {enabled bool explicit bool}
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
@@ -298,6 +300,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc/my_affiliation      string
         muc/has_voice          bool
         muc/is_joined           bool
+        muc/people              {dict {groups {map int} me {dict {request_voice bool destroy bool}} people {list muc_person}}}
         muc/occupant            occupant
         muc/occupants           {list occupant}
         muc/rooms               list
