@@ -855,6 +855,17 @@ snit::type tacky_type {
     variable Online 1
 
     method conn {method args} {
+        # One account's set_active goes through its client, which keeps the
+        # word for `chats looking` beside telling the session.
+        if {$method eq "set_active" && [dict exists $args -acc]
+                && [dict exists $args -active]} {
+            set on [dict get $args -active]
+            if {![string is boolean -strict $on]} {
+                error "conn set_active: -active must be a boolean, got \"$on\""
+            }
+            [$self client [dict get $args -acc]] set_active $on
+            return 1
+        }
         if {$method ni {suspend resume network_changed set_active set_online}
                 || [dict exists $args -acc]} {
             return [$self _routeToClient conn $method {*}$args]

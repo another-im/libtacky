@@ -819,9 +819,9 @@ snit::type conn {
 
     # XEP-0352. Remembered by the session and re-sent on every ready stream,
     # so it may be called before connect and survives a resume.
-    # Two callers: backend's fan-out passes the flag alone (`set_active 1`), the
-    # wire's `conn set_active -acc A -active 1` arrives as options, in any
-    # order.
+    # The client's set_active passes the flag alone (`set_active 1`), for the
+    # backend's fan-out and for the wire's `conn set_active -acc A -active 1`
+    # alike; a Tcl caller may still pass it as options, in any order.
     method set_active {args} {
         if {[llength $args] == 1} {
             set on [lindex $args 0]

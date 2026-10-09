@@ -364,6 +364,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         setting/untrust_certificate string
         chats/latest            list
         chats/drafts            {map {dict {ts int}}}
+        chats/looking           bool
         chatsync/pin_message    {list pinned_message}
         chatsync/unpin_message  {list pinned_message}
         chatsync/pinned_messages {list pinned_message}

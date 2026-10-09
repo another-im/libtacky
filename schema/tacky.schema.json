@@ -3178,7 +3178,7 @@
       }
     },
     "chats": {
-      "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:tacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear.",
+      "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:tacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear. Also which chats the host has on screen and how far down (show, hide, view, looking): memory-only, so the host hides its chats when the app goes to the background or the screen locks.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chats.tcl"],
       "methods": {
@@ -3202,6 +3202,16 @@
           },
           "reply": "map<Draft>"
         },
+        "hide": {
+          "kind": "request",
+          "doc": "The chat is off screen: its messages alert again and a view it held while the app was inactive is dropped.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or a room's with its ?join."}
+          },
+          "reply": "string"
+        },
         "latest": {
           "kind": "request",
           "doc": "Chat JIDs, most recent message first.",
@@ -3210,6 +3220,16 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "list<string>"
+        },
+        "looking": {
+          "kind": "request",
+          "doc": "Whether the user is looking at the chat: it is shown (chats show) and the app is active (conn set_active, active until the host says otherwise).",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or a room's with its ?join."}
+          },
+          "reply": "bool"
         },
         "mute": {
           "kind": "request",
@@ -3243,6 +3263,17 @@
           },
           "reply": "list<PinnedMessage>"
         },
+        "show": {
+          "kind": "request",
+          "doc": "The chat is on screen. Membership, not a count: show a chat once however many windows show it. While shown and the app active (conn set_active) the chat is looked at: chats view reads it and notify never alerts for it.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or a room's with its ?join."}
+          },
+          "reply": "string",
+          "notes": "Memory-only, and only the host knows when the user cannot see the screen: hide every shown chat when the app goes to the background or the screen locks, else what arrives meanwhile is read by the next view and never alerts."
+        },
         "unmute": {
           "kind": "request",
           "doc": "Unmute a chat.",
@@ -3263,6 +3294,18 @@
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "The stored message's timestamp (its row key); it is pinned by its server stanza-id, else its origin-id, else our send id."}
           },
           "reply": "list<PinnedMessage>"
+        },
+        "view": {
+          "kind": "request",
+          "doc": "The newest message on screen in a shown chat. While the chat is looked at it reads up to there: message mark_own_read, and mark_displayed (a 1:1's XEP-0333 marker, a room's XEP-0490 read point), forward only, so a stamp at or behind the watermark changes nothing and the marker goes out once. Call it on every scroll and arrival. A view while the app is inactive is held and read when conn set_active says active again; a view of a chat not shown is dropped.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, or a room's with its ?join."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The newest message on screen, its key within the chat."}
+          },
+          "reply": "string",
+          "notes": "Messages below the fold stay unread, so chatlist's unread counts them until the user scrolls to them. To read a chat that is not shown, call message mark_own_read and mark_displayed directly."
         }
       },
       "events": {
@@ -3524,7 +3567,7 @@
             "acc": {"type": "jid", "required": false, "doc": "One account; every enabled account when left out."},
             "active": {"type": "bool", "required": true, "doc": "Whether the user is looking (0 or 1)."}
           },
-          "notes": "The fan-out form (no -acc) is what every host sends; it is remembered for accounts built later."
+          "notes": "The fan-out form (no -acc) is what every host sends; it is remembered for accounts built later. It is also what chats looking means by an active app, and becoming active reads the views chats view held meanwhile."
         },
         "set_online": {
           "kind": "notify",
@@ -6627,7 +6670,8 @@
             "nick": {"type": "string"},
             "timestamp": {"type": "int"},
             "unread": {"type": "int"}
-          }
+          },
+          "notes": "Never for a chat being looked at (chats looking): not when the message arrives, not when its held alert fires, not for a catch-up."
         },
         "Settings": {
           "doc": "A chat's notification policy changed.",

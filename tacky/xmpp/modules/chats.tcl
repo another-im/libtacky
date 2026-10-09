@@ -15,6 +15,19 @@ if 0 {
         New JIDs are collected in PendingEmits.  An `after idle`
         flush emits one chats <Updated> per JID, collapsing batch
         INSERTs into a single event.
+
+    On screen (upstream tacky 08ad4a4):
+        chats show    -acc A -jid J               J is on screen
+        chats hide    -acc A -jid J               it is not any more
+        chats view    -acc A -jid J -timestamp T  T: newest row on screen
+        chats looking -acc A -jid J  -> bool      shown and the app active
+        A chat is looked at while shown and the client is active (its
+        set_active, XEP-0352's word). Only then does a view read it, and
+        notify never alerts for it. Show is membership, not a count.
+        A view of a chat not shown is dropped; one while the app is
+        inactive is held and read when the client becomes active
+        (<Active> on the bus). Memory-only: the host hides on background
+        and lock.
 }
 
 snit::type tacky_chats {
@@ -26,6 +39,9 @@ snit::type tacky_chats {
     # chat_jid (raw, may have ?join) → 1, flushed on idle
     variable PendingEmits {}
     variable AfterToken ""
+    # chat_jid (raw) -> the newest view held while the app was inactive, 0
+    # for none; a chat is shown while it is a key here
+    variable Shown {}
 
     constructor args {
         $self configurelist $args
@@ -37,6 +53,7 @@ snit::type tacky_chats {
         # The message store announces every batch that added rows (holes are
         # never announced), so this replaces the old insert trigger.
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
+        $client bus subscribe $self <Active> [mymethod ApplyHeld]
     }
 
     destructor {
@@ -97,6 +114,51 @@ snit::type tacky_chats {
     tackymethod pin_message     {args} { $client chatsync pin_message {*}$args }
     tackymethod unpin_message   {args} { $client chatsync unpin_message {*}$args }
     tackymethod pinned_messages {args} { $client chatsync pinned_messages {*}$args }
+
+    tackymethod show {args} {
+        array set opts $args
+        if {![dict exists $Shown $opts(-jid)]} { dict set Shown $opts(-jid) 0 }
+    }
+
+    tackymethod hide {args} {
+        array set opts $args
+        dict unset Shown $opts(-jid)
+    }
+
+    tackymethod view {args} {
+        array set opts $args
+        set chatJid $opts(-jid)
+        set ts $opts(-timestamp)
+        if {![dict exists $Shown $chatJid]} return
+        if {![$client active]} {
+            if {$ts > [dict get $Shown $chatJid]} { dict set Shown $chatJid $ts }
+            return
+        }
+        $self Read $chatJid $ts
+    }
+
+    tackymethod looking {args} {
+        array set opts $args
+        expr {[dict exists $Shown $opts(-jid)] && [$client active]}
+    }
+
+    # The client became active: read the views held meanwhile.
+    method ApplyHeld {args} {
+        dict for {chatJid ts} $Shown {
+            if {$ts <= 0} continue
+            dict set Shown $chatJid 0
+            $self Read $chatJid $ts
+        }
+    }
+
+    # Only a forward move, so the displayed marker goes out once. In a room
+    # mark_displayed sends no marker, only the XEP-0490 read point.
+    method Read {chatJid ts} {
+        set readTs [dict get [$client message own_read -chat $chatJid] timestamp]
+        if {$ts <= $readTs} return
+        $client message mark_own_read -chat $chatJid -timestamp $ts
+        $client message mark_displayed -chat $chatJid -timestamp $ts
+    }
 
     # latest — returns ordered list of chat JIDs (verbatim, so group
     # chats carry their ?join suffix), most recent message first.

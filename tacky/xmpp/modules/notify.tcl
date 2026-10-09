@@ -1,12 +1,12 @@
 # tacky_notify - which arriving message deserves an alert.
 #
-# The gate is the read watermark, not window focus: a message alerts only
-# while it sits past chat_own_read, and the watermark moving is what cancels
-# or dismisses it. So there is no "I am looking at this chat" call to make.
+# A chat being looked at (chats looking: shown, and the app active) never
+# alerts: not at arrival, not when a held alert fires, not for a catch-up.
+# Otherwise a message alerts only while it sits past chat_own_read, and the
+# watermark moving is what cancels or dismisses it.
 #
-# A live alert waits out notify_delay_ms first. The chat view marks the tail
-# read on focus, scroll and arrival, so a message landing in a chat the user
-# is already reading is read inside that window and never alerts.
+# A live alert waits out notify_delay_ms first, so a read from another
+# device landing just after can still cancel it.
 #
 # Then a grace period, as Conversations keeps one: while the user is busy
 # on another device of the account -- a message of theirs from it, or its
@@ -215,6 +215,7 @@ snit::type tacky_notify {
         set ts [dict get $opts(-message) timestamp]
         if {$ts < [$self Floor]} return
         if {$ts <= [$self Watermark $opts(-jid)]} return
+        if {[$client chats looking -jid $opts(-jid)]} return
         set mention [$self Store mentionAt $opts(-jid) $ts]
         if {![$self ShouldNotify $opts(-jid) $mention]} return
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
@@ -237,6 +238,7 @@ snit::type tacky_notify {
         dict unset Pending [PendingKey $alert]
         set chatJid [dict get $alert jid]
         if {[dict get $alert ts] <= [$self Watermark $chatJid]} return
+        if {[$client chats looking -jid $chatJid]} return
         $self Notify $alert
     }
 
@@ -303,6 +305,7 @@ snit::type tacky_notify {
         array set opts {-jid "" -count 0}
         array set opts $args
         if {$opts(-jid) eq ""} return
+        if {[$client chats looking -jid $opts(-jid)]} return
         set rows [$self Store unreadTail \
             $opts(-jid) [$self Floor] $CatchupBurstMax]
         foreach row [lreverse $rows] {

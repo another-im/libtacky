@@ -143,9 +143,13 @@ proc isArgs {module method} {
         captcha/answer              { return [list acc $A id nosuchchallenge values {ocr abc}] }
         chatlist/get                { return [list acc $A] }
         chats/drafts                { return [list acc $A] }
+        chats/hide                  { return [list acc $A jid $P] }
+        chats/looking               { return [list acc $A jid $P] }
         chats/pin_message           { return [list acc $A jid $P timestamp 1] }
         chats/pinned_messages       { return [list acc $A jid $P] }
+        chats/show                  { return [list acc $A jid $P] }
         chats/unpin_message         { return [list acc $A jid $P timestamp 1] }
+        chats/view                  { return [list acc $A jid $P timestamp 1] }
         clients/list                { return [list acc $A] }
         clients/revoke              { return [list acc $A id nosuchclient] }
         ephemeral/get_timer         { return [list acc $A jid $P] }
@@ -458,7 +462,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 365 answered}
+    } -result {all 369 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

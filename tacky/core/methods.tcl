@@ -55,8 +55,8 @@ namespace eval ::tacky::core::wire {
             close get pin reopen unpin
         }
         chats {
-            draft drafts latest mute pin_message pinned_messages unmute
-            unpin_message
+            draft drafts hide latest looking mute pin_message pinned_messages
+            show unmute unpin_message view
         }
         clients {
             list revoke
@@ -298,12 +298,16 @@ namespace eval ::tacky::core::wire {
         chatlist/unpin {acc jid}
         chats/draft {acc jid text}
         chats/drafts {acc}
+        chats/hide {acc jid}
         chats/latest {acc}
+        chats/looking {acc jid}
         chats/mute {acc jid}
         chats/pin_message {acc jid timestamp}
         chats/pinned_messages {acc jid}
+        chats/show {acc jid}
         chats/unmute {acc jid}
         chats/unpin_message {acc jid timestamp}
+        chats/view {acc jid timestamp}
         clients/list {acc}
         clients/revoke {acc id}
         color/of {text}
@@ -609,6 +613,7 @@ namespace eval ::tacky::core::wire {
         captcha/answer {values dict}
         chats/pin_message {timestamp int}
         chats/unpin_message {timestamp int}
+        chats/view {timestamp int}
         color/batch {jids list lightness double nicks list saturation double texts list}
         color/of {lightness double saturation double}
         conn/set_active {active bool}

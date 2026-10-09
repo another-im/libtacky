@@ -288,9 +288,18 @@ snit::type tacky_client {
     method network_changed {args} {
         return [$conn network_changed]
     }
+    # Whether the user is looking at the app: XEP-0352 for the session, and
+    # the gate of `chats looking` (chats.tcl). Active until the host says
+    # otherwise, as the backend's remembered word is; becoming active is
+    # published as <Active> so chats can apply the views it held.
+    variable Active 1
     method set_active {on} {
         $conn set_active $on
+        set was $Active
+        set Active [expr {!!$on}]
+        if {$Active && !$was} { $bus publish <Active> }
     }
+    method active {} { return $Active }
     method set_online {on} {
         return [$conn set_online $on]
     }
