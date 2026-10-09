@@ -5670,6 +5670,9 @@ snit::type tacky_message {
             return [dict create verdict reaction timestamp $ts {*}$reaction]
         }
         set edit [$self ParseCorrection $chatJid $msgNode $ids]
+        if {[dict exists $edit drop]} {
+            return [dict create verdict drop timestamp $ts]
+        }
         if {$edit ne ""} {
             return [dict create verdict edit timestamp $ts {*}$edit]
         }
@@ -5807,7 +5810,10 @@ snit::type tacky_message {
 
     # Extract an XEP-0308 correction into {target_id new_body raw_xml ...},
     # or "" when the stanza carries none or the sender may not correct the
-    # target; `pending 1` when the target is not stored yet (ParsePatch). Both
+    # target; `pending 1` when the target is not stored yet (ParsePatch);
+    # {drop 1} for a room correction from another occupant with no
+    # occupant-id (XEP-0421), which nothing ties to the original's author:
+    # stored as a message of its own it showed the corrected text twice. Both
     # the <replace> and the body are read off the decrypted node: under
     # OMEMO 2 the hint travels inside the SCE envelope and an outer one is not
     # the sender's word, so omemo.tcl's SynthesisePlain drops it (keeping it
@@ -5827,6 +5833,10 @@ snit::type tacky_message {
         }
         if {$body eq ""} { return "" }
         set sender [$self resolveSender $chatJid $msgNode]
+        if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
+                && [dict get $sender sender_id] eq ""} {
+            return [dict create drop 1]
+        }
         dict set sender from [xsearch $msgNode -get @from]
         set enc [expr {[dict exists $plainNode decrypted] ? "omemo" : ""}]
         set senderFp [expr {[dict exists $plainNode sender_fp] \

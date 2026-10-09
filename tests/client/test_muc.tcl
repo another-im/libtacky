@@ -2653,6 +2653,27 @@ test muc-edit-occupant-spoof-rejected \
         list [dict get $m content body] [dict get $m edited]
     } -result {helo 0}
 
+# A room without occupant-ids (MongooseIM): nothing ties a correction to the
+# original's author, so it is dropped, not stored as a message of its own
+# (which showed the corrected text twice).
+test muc-edit-without-occupant-id-dropped \
+    {a correction from another occupant with no occupant-id is dropped, not stored as a new message} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        c.conn feed [j message -type groupchat -id srv1 \
+            -from room@muc.example.com/other {
+            j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
+            j body -body "helo"
+        }]
+        c.conn feed [j message -type groupchat -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id srv1
+            j body -body "hello"
+        }]
+        set m [lindex [muc_msgs] 0]
+        list [dict get $m content body] [dict get $m edited] [llength [muc_msgs]]
+    } -result {helo 0 1}
+
 test muc-moderation-tombstones \
     {a moderated retraction broadcast from the room bare jid tombstones the message} \
     {*}$muc_common \

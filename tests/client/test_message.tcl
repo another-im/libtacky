@@ -1511,7 +1511,8 @@ test message-room-archive-holds-only-the-room \
 
 # Audit S12, the archive's side: a room's archived correction from the nick
 # we now hold, with no occupant-id, is whoever held the nick then -- not us --
-# so it may not correct our message.
+# so it may not correct our message; with no occupant-id to tie it to an
+# author it is dropped, not stored as a message of its own.
 test message-room-archive-our-nick-is-not-us \
     {a room's archived correction from our nick, naming no send of ours, does not edit our message} \
     {*}$msg_common \
@@ -1528,7 +1529,7 @@ test message-room-archive-our-nick-is-not-us \
         lmap m [msg_store_latest room@muc.example.com?join] {
             list [dict get $m content body] [dict get $m own_id]
         }
-    } -result {{original mine-1} {forged {}}}
+    } -result {{original mine-1}}
 
 test message-catchup-decline-dropped {catch-up drops a relayed decline} \
     {*}$msg_common \
