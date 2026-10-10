@@ -122,6 +122,10 @@ modules_enabled = {
   "roster"; "saslauth"; "tls"; "dialback"; "disco"; "private";
   "vcard"; "version"; "uptime"; "time"; "ping"; "posix"; "pep";
   "register"; "mam"; "blocklist";
+  -- XEP-0280: what one device sends and receives reaches the account's
+  -- others (ejabberd's rig has mod_carbons on; test_omemo2_interop.tcl's
+  -- second device reads its carbons, 2026-10-10).
+  "carbons";
   "cloud_notify"; "vcard_legacy";
   ${SM_MODULE}
   -- Sign-in (see the header): SASL2, Bind 2, FAST, SM inline, tokens,

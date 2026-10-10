@@ -1,2 +1,6 @@
+# The bots' and the smoke test's OMEMO stack (see README.md "OMEMO versions").
 slixmpp==1.8.5
-slixmpp-omemo==1.0.0
+slixmpp-omemo==2.2.0
+OMEMO==2.1.0
+Oldmemo[xml]==2.1.0
+Twomemo[xml]==2.1.0

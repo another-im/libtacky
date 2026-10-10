@@ -171,7 +171,8 @@ in-process peers: a fake server with real SCRAM, TLS and WebSocket on
 loopback, a scripted stream relay, the fault shims of the C bindings, and
 the picomemo oracle and libsignal's vectors for the ratchet. The
 integration suites (`tests/integration`) run the client against a real
-server in a container, with an independent OMEMO 0.3 echo bot beside it.
+server in a container, with independent OMEMO echo bots beside it (python-omemo:
+one OMEMO 0.3 only, one OMEMO 2 only, one speaking both).
 The two rigs run side by side on their own ports; on the tree tagged
 v1.0.0-alpha10:
 
