@@ -14,3 +14,5 @@ package ifneeded tacky::chaospeer 0.1 [list source [file join $dir chaospeer.tcl
 package ifneeded tacky::draftsharness 0.1 [list source [file join $dir drafts_harness.tcl]]
 package ifneeded tacky::mockstream 0.1 [list source [file join $dir mock_stream.tcl]]
 package ifneeded tacky::sessionrig 0.1 [list source [file join $dir session_rig.tcl]]
+# Stand-ins for the OMEMO 2 binding and SCE codec until they are merged.
+package ifneeded tacky::omemov2standin 0.1 [list source [file join $dir omemo_v2_standin.tcl]]

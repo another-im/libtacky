@@ -352,10 +352,20 @@ libomemo-c and the old C OMEMO glue over it (native/tacky-omemo, a
 different, deleted crate that once held this name) are deleted; upgrading
 from them means a new OMEMO identity. picomemo is not a dependency: it is
 the vendored test oracle under `tacky-omemo/tests/picomemo`, built only by
-`cargo test --features oracle` (ask before removing it). Only the legacy
-profile is spoken (`omemo.tcl`'s `PROFILES {legacy}`); OMEMO 2
-(`urn:xmpp:omemo:2`) is designed for, including both profiles live under
-one identity key, but postponed. The reserved `autotrust` module
+`cargo test --features oracle` (ask before removing it). Both profiles
+are spoken (2026-10-10, `omemo.tcl`'s `PROFILES {v2 legacy}`) under one
+identity key: the binding's commands take `-profile v2` (omemo2-spec.md's
+Contract A), a device's row pins the key's 0.3 (X25519) encoding whichever
+profile brought it (`pinOf`, `identity_convert`), sessions are kept per
+profile (`session/<p>/...`), and `Plan` gives each device one key under
+the best profile it is listed under that the chat's `mode` allows, the
+double envelope for mixed devices, with the downgrade rule (`Downgraded`).
+OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
+A call's sealed DTLS fingerprint (`encrypt`) and JET key transports
+(`keyTransport`) stay 0.3, which carries an `<iv/>`. The unit suites run
+OMEMO 2 over `tests/client/omemo_v2_standin.tcl` when the loaded binding
+or SCE package lacks those forms (a test-only stand-in over the 0.3
+ratchet; it installs nothing once the real ones are there). The reserved `autotrust` module
 (XEP-0450) was folded into `omemo auto_trust`, `omemo set_auto_trust` and
 `omemo <TrustSynced>`.
 

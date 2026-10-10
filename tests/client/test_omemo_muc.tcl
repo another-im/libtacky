@@ -465,8 +465,8 @@ test omemo-muc-member-bundle-published-after-its-list-still-gets-the-send {a mem
         ::t::publish $::t::MERC $::t::P {21}
         set s [::t::say "late keys"]
         ::t::learnJuliet $::t::H($::t::MERC,21) $::t::P
-        list [::t::readAs $::t::H($::t::MERC,21) $s] [::t::events <MembersUnreachable>]
-    } -result {{{late keys}} {}}
+        list [lindex [::t::readAs $::t::H($::t::MERC,21) $s] 0] [::t::events <MembersUnreachable>]
+    } -result {{late keys} {}}
 
 test omemo-muc-refused-member-list-uses-the-occupants {a room that will not show its affiliation lists is encrypted to the members it shows in it} \
     {*}$::t::common -body {
@@ -726,16 +726,47 @@ test omemo-muc-remembers-a-private-room {a room seen private is written encrypte
 
 # -- The room's own profile, when it is 0.3 ------------------------------------
 
-test omemo-muc-withheld-v2-keys-in-a-mixed-room-go-out-legacy {where a member speaks only 0.3, a member proven to speak OMEMO 2 whose :2 keys are withheld is sent the room's 0.3 like everyone} \
+test omemo-muc-withheld-v2-keys-are-no-downgrade-in-a-room {a member proven to speak OMEMO 2 whose :2 keys are withheld is not written in 0.3 beside a 0.3-only member: the send fails closed and names him; the room set to 0.3, the user's choice, reaches him} \
     {*}$::t::common -body {
         ::t::privateRoom v2 legacy
         ::t::withholdRomeoV2
+        set refused [::t::say "withheld"]
+        set unreachable [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+        c omemo set_mode -jid $::t::ROOM -mode legacy
         set s [::t::say "all in 0.3"]
         ::t::learnJuliet $::t::H($::t::ROMEO,12) legacy
-        list [lmap e [xsearch $s encrypted] {dict get $e ns}] \
-            [::t::readAs $::t::H($::t::ROMEO,12) $s] \
-            [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
-    } -result {eu.siacs.conversations.axolotl {{all in 0.3}} {}}
+        list $refused $unreachable [lmap e [xsearch $s encrypted] {dict get $e ns}] \
+            [::t::readAs $::t::H($::t::ROMEO,12) $s]
+    } -result [list {} [list [list jid $::t::ROMEO reason no_usable_device]] \
+        eu.siacs.conversations.axolotl {{all in 0.3}}]
+
+test omemo-muc-modern-room-leaves-a-legacy-only-member-unreachable {a room set to modern does not reach a member whose devices speak only 0.3: the send fails closed and names him} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2 legacy
+        c omemo set_mode -jid $::t::ROOM -mode modern
+        list [::t::say "only :2"] [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
+    } -result [list {} [list [list jid $::t::MERC reason no_devices]]]
+
+# A room with an OMEMO 2-only member (Kaidan) and an OMEMO 0.3-only one
+# (Gajim): each reads the room, through its own element.
+test omemo-muc-mixed-room-gets-the-double-envelope {a room whose members speak only :2 and only 0.3 gets both elements, 0.3 first, and each member reads its own; we ride in the :2 one} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2 legacy
+        set s [::t::say "to everyone"]
+        lassign [xsearch $s encrypted] l v
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) v2
+        ::t::learnJuliet $::t::H($::t::MERC,21) legacy
+        set me [c omemo device_id]
+        set d [$::t::H($::t::ROMEO,11) decrypt $::t::JBARE [::xmpp::client::omemo::encFromNode $v]]
+        set envd [::tacky::xmpp::sce::unwrap [dict get $d plaintext] -from $::t::JBARE -to $::t::ROOM -groupchat 1]
+        set m [$::t::H($::t::MERC,21) decrypt $::t::JBARE [::xmpp::client::omemo::encFromNode $l]]
+        list [dict get $l ns] [dict get $v ns] \
+            [lsort -integer [xsearch $l header key -gather @rid]] \
+            [expr {[lsort -integer [xsearch $v header keys key -gather @rid]] eq [lsort -integer [list 11 12 $me]]}] \
+            [xsearch [lindex [dict get $envd content] 0] -get body] \
+            [encoding convertfrom utf-8 [dict get $m plaintext]] \
+            [dict get [c omemo room_status -jid $::t::ROOM] profile]
+    } -result {eu.siacs.conversations.axolotl urn:xmpp:omemo:2 21 1 {to everyone} {to everyone} v2}
 
 # -- A room's private messages ------------------------------------------------
 #
@@ -831,34 +862,37 @@ test omemo-muc-private-message-from-an-unnamed-occupant {a private message from 
             [c omemo Devices $::t::MAL]
     } -result {{{[OMEMO] Could not decrypt message: the room did not say who sent it}} unknown_sender lab@chat.capulet.lit {} {}}
 
-# -- OMEMO 0.3 alone ----------------------------------------------------------------
+# -- A proof kept from before ---------------------------------------------------
 #
-# Every room is 0.3: a member's device once proven to speak :2 (a proof kept
-# with its row, from an earlier version) is written and read in 0.3 like any
-# other, and a :2 message in the room is not read.
+# A member's device once proven to speak :2 (a proof kept with its row) is
+# held to it: in a room it is not written in 0.3 when its :2 list does not
+# name it, though its 0.3 messages are read.
 
-# Device $dev of $jid proven to speak :2 in Juliet's stored rows, as an
-# earlier version of this client would have left it.
+# Device $dev of $jid proven to speak :2 in Juliet's stored rows.
 proc ::t::provenV2 {jid dev} {
     variable H
     c omemo SetBundle $jid $dev [$H($jid,$dev) bundle legacy]
     c omemo PutRow $jid $dev [dict replace [c omemo Row $jid $dev] proven {v2 legacy}]
 }
 
-test omemo-muc-legacy-only-proven-v2-member-is-sent-0.3 {with :2 off a member's device proven to speak :2 in the stored rows is sent the room's 0.3 message} \
+test omemo-muc-proven-v2-device-without-a-v2-list-is-left-out {a member's device proven to speak :2 that no :2 list names is left out of the room's 0.3 message; his other device, and everyone else, get it} \
     {*}$::t::common -body {
         ::t::privateRoom legacy
         ::t::provenV2 $::t::ROMEO 11
         set s [::t::say "still in the room"]
-        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,12) legacy
         set me [c omemo device_id]
         list [lmap e [xsearch $s encrypted] {dict get $e ns}] \
-            [expr {[::t::keyed $s] eq [lsort -integer [list 11 12 21 $me]]}] \
-            [::t::readAs $::t::H($::t::ROMEO,11) $s] [llength [xsearch $s encryption]] \
-            [dict get [c omemo room_status -jid $::t::ROOM] unreachable]
-    } -result {eu.siacs.conversations.axolotl 1 {{still in the room}} 1 {}}
+            [expr {[::t::keyed $s] eq [lsort -integer [list 12 21 $me]]}] \
+            [::t::readAs $::t::H($::t::ROMEO,12) $s] \
+            [dict get [c omemo room_status -jid $::t::ROOM] unreachable] \
+            [lmap r [c omemo trust_list -jid $::t::ROMEO] {
+                if {[dict get $r device] != 11} continue
+                dict get $r downgrade
+            }]
+    } -result {eu.siacs.conversations.axolotl 1 {{still in the room}} {} 1}
 
-test omemo-muc-legacy-only-proven-v2-member-is-read {with :2 off a 0.3 room message from a device proven to speak :2 in the stored rows is read} \
+test omemo-muc-proven-v2-member-0.3-message-is-read {a 0.3 room message from a device proven to speak :2 is read} \
     {*}$::t::common -body {
         ::t::privateRoom legacy
         ::t::provenV2 $::t::ROMEO 11
@@ -868,19 +902,25 @@ test omemo-muc-legacy-only-proven-v2-member-is-read {with :2 off a 0.3 room mess
         list [dict get [lindex [::t::rows] end] body] [::t::events <DecryptFailed>]
     } -result {{as ever} {}}
 
-test omemo-muc-legacy-only-v2-message-is-not-read {with :2 off a member's :2 room message, keyed for this device, is a placeholder and a <DecryptFailed> not_for_us} \
+test omemo-muc-v2-envelope-without-to-is-refused {a :2 room message whose envelope names no <to/> is refused: a group message must say the room (XEP-0384)} \
     {*}$::t::common -body {
-        ::t::privateRoom legacy
+        ::t::privateRoom v2
         set h $::t::H($::t::ROMEO,11)
-        # Romeo's device still has Juliet's :2 keys from before the switch.
-        set dev [c omemo device_id]
-        $h set_device_list $::t::ROMEO v2 {11}
-        $h set_device_list $::t::JBARE v2 [list $dev]
-        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "newer" v2]
+        ::t::learnJuliet $h v2
+        set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+            j content { j body -ns jabber:client -body "no room named" }
+            j rpad -body abc
+            j from -jid $::t::ROMEO
+        }]]
+        set r [$h encrypt v2 [list $::t::JBARE] [encoding convertto utf-8 $pt]]
+        c conn feed [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id gx {
+            j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+        }]
         ::t::settle
         list [dict get [lindex [::t::rows] end] body] \
             [dict get [lindex [::t::events <DecryptFailed>] end] -reason]
-    } -result {{[OMEMO] Message not encrypted for this device} not_for_us}
+    } -result {{[OMEMO] Message refused: written for another conversation} sce}
 
 # -- Each member's keys, and the room's people (tacky a937890) ----------------
 

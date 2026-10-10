@@ -1,20 +1,36 @@
 # tacky_omemo - OMEMO (XEP-0384) for one account.
 #
-# The ratchet is tacky-omemo, reached through `tacky::omemo` 0.2
-# (ext/omemo): X3DH, the Double Ratchet, XEdDSA and the payload cipher
-# of OMEMO 0.3, one command per function and nothing of XMPP. Everything
+# The ratchet is tacky-omemo, reached through `tacky::omemo` (ext/omemo):
+# X3DH, the Double Ratchet, XEdDSA/Ed25519 and the payload ciphers of both
+# profiles, one command per function and nothing of XMPP (each command
+# takes `-profile v2` for OMEMO 2's forms; omemo2-spec.md's Contract A).
+# OMEMO 2's payload is a XEP-0420 envelope, tacky::xmpp::sce. Everything
 # else is here: device lists and bundles, which device is trusted and which
-# a message goes to, whose key a session is pinned to, what is kept on disk,
-# and the stanzas. The shape is the first Tacky's module over picomemo.
+# a message goes to under which profile, whose key a session is pinned to,
+# what is kept on disk, and the stanzas. The shape is the first Tacky's
+# module over picomemo.
 #
-# OMEMO 0.3 alone is spoken (`legacy`, eu.siacs.conversations.axolotl), both
-# ways: the user's ruling of 2026-10-01, and the ratchet has no other
-# profile yet. What OMEMO 2 (`v2`, urn:xmpp:omemo:2) would need keeps its
-# place in the data -- the profile in every session record and fetch key,
-# the profiles a device is proven to speak -- and :2 is otherwise met only
-# as something to recognise: a :2 <encrypted/> reads as a message not keyed
-# for this device, and our own :2 publications from 0.9.9-alpha1 can be
-# listed and wiped (own_devices, wipe_own_device).
+# Both deployed profiles are spoken, both ways, under one identity per
+# device: OMEMO 0.3 (`legacy`, eu.siacs.conversations.axolotl --
+# Conversations, Gajim) and OMEMO 2 (`v2`, urn:xmpp:omemo:2, XEP-0384 >=
+# 0.8 -- Kaidan, Dino). Both device lists and both bundles are published
+# (the :2 list carries this device's signed label) and both are read for
+# peers and ourselves. A message goes to each device once, under the best
+# profile it is listed under that the chat's mode allows (Plan; `mode`:
+# auto, legacy, modern): a device on the :2 list gets OMEMO 2, one on a
+# legacy list alone 0.3, and a chat with both kinds gets the double
+# envelope, the 0.3 element first, each under its own payload key
+# (EncryptDual: encrypt_message). A :2 message is read out of its envelope,
+# whose <from/> and <to/> must be the conversation's (OpenEnvelope).
+#
+# Downgrade protection: a device proven to speak :2 (a :2 bundle that
+# verified, a :2 message that decrypted -- the row's `proven`, kept for
+# good) whose :2 list no longer names it, or names it with no bundle to be
+# had and no session, is not written in 0.3 instead under a mode that
+# allows OMEMO 2: the send fails closed for it (Downgraded; trust_list's
+# `downgrade`). A listing alone proves nothing, since the server writes the
+# lists: a device never proven to speak :2 whose :2 bundle cannot be had
+# is written in 0.3. Its 0.3 messages are read either way.
 #
 # Public API (UI-facing tackymethods; all accept -command/-onerror):
 #   tacky omemo device_id       -acc $jid                    -> int, 0 until
@@ -39,7 +55,8 @@
 #                     -> OmemoWipe (async; see "Our own identities")
 #   tacky omemo forget_inactive -acc $jid -jid $jid   -> count
 #   tacky omemo device_label / set_device_label / prepare_chat / pull
-#   tacky omemo auto_trust / set_auto_trust / mode / set_mode   reserved
+#   tacky omemo mode / set_mode -jid $j ?-mode legacy|modern|auto? (Plan)
+#   tacky omemo auto_trust / set_auto_trust                    reserved
 #   (is_enabled, set_enabled and trust_list take a room's bare JID too: see
 #   "Group chats" below)
 #
@@ -58,14 +75,15 @@
 #
 # Internal (callers are tacky_message, tacky_muc, tacky_calls, tacky_jinglefile,
 # tacky_chatsync):
-#   encrypt_message $chat $text      -> the <encrypted/> nodes of a message,
-#                     or -errorcode TACKY_OMEMO_NOT_READY / TACKY_OMEMO_TERMINAL
-#   encrypt $chat $text              -> one <encrypted/> node
+#   encrypt_message $chat $text ?$extra? -> the <encrypted/> nodes of a
+#                     message, legacy first, or -errorcode TACKY_OMEMO_NOT_READY
+#                     / TACKY_OMEMO_TERMINAL
+#   encrypt $chat $text              -> one 0.3 <encrypted/> node (a call's)
 #   OnMessage, decryptForwarded, decryptRoomMessage, FindEncrypted,
 #   IsEnabled, DefaultPlaintext, usable, usableAnnounced, trustOf,
 #   decryptElement (a call's sealed DTLS fingerprint), keyTransport and
-#   openKeyTransport (JET), encrypt_item / decrypt_item (XEP-0477 under
-#   OMEMO 2: refused, {TACKY_OMEMO_TERMINAL V2_OFF}), retireDevice
+#   openKeyTransport (JET, under 0.3), encrypt_item / decrypt_item
+#   (XEP-0477 under OMEMO 2), retireDevice
 #   handle           -> this module once the identity exists, "" before: what
 #                     chatsync signs and checks with (sign, verify, trustOf,
 #                     blind_trust, trust_list, device_id, account_jid)
@@ -97,21 +115,27 @@
 #                             one-time pre-keys (tacky::omemo::ratchet store to_bytes)
 #   own                       {device N rotated SECS}: our device id, and when
 #                             the signed pre-key was last rotated
-#   session/<p>/<jid>/<dev>   one session's bytes, per profile (`legacy`;
+#   session/<p>/<jid>/<dev>   one session's bytes, per profile (`legacy` or
+#                             `v2`: a device speaking both has one of each;
 #                             the session with oneself is the one at our own
 #                             JID and device)
 #   device/<jid>/<dev>        what we know of a device of someone else's, or
 #                             of another of ours: {key K trust T new_key K2
-#                             proven {legacy} first_seen S last_active S},
-#                             K the identity key pinned at first sight (hex,
-#                             which is also its fingerprint), T undecided,
+#                             proven P first_seen S last_active S},
+#                             K the identity key pinned at first sight (hex
+#                             of its 0.3, X25519, encoding whichever profile
+#                             brought it: pinOf, so one device has one pin
+#                             under both; also its fingerprint), P the
+#                             profiles it was proven to speak (and key_v2,
+#                             the key's hex as OMEMO 2 gave it, once it has:
+#                             a :2 label is checked under it), T undecided,
 #                             trusted, untrusted or compromised, K2 the key
 #                             the device now claims when it changed ("" when
 #                             it did not), until accept_identity pins it
 # A backup carries the device/ rows alone (backup.tcl): a restored install
 # is a new device that keeps what the user decided about others. Blind trust
 # and the per-chat switches are settings (omemo.blind_trust,
-# omemo.enabled.<jid>). The rows of omemo_own, omemo_muc and omemo_verified
+# omemo.enabled.<jid>, omemo.mode.<jid>, omemo.device_label). The rows of omemo_own, omemo_muc and omemo_verified
 # are described where they are used. Device lists and bundles are not kept:
 # they are what the server said this connection.
 #
@@ -143,6 +167,8 @@
 # message path whether or not anything is encrypted (extension_present).
 catch {package require tacky::omemo 0.2}
 package require tacky::crypto
+# XEP-0420's envelope, OMEMO 2's payload (tacky/xmpp/sce.tcl).
+catch {package require tacky::xmpp::sce}
 
 # The crypto tacky/ uses beside OMEMO, under the names it has always called:
 # random bytes, SHA-256 (XEP-0300, a file's hash) and XEP-0454's AES-GCM,
@@ -177,8 +203,22 @@ namespace eval ::xmpp::client::omemo {
     variable FALLBACK_BODY "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
     variable NS_DISCO_ITEMS  http://jabber.org/protocol/disco#items
     # The profiles spoken, best first: what every device list, bundle and
-    # session is fetched and kept under. OMEMO 0.3 alone (see the header).
-    variable PROFILES {legacy}
+    # session is fetched and kept under (see the header).
+    variable PROFILES {v2 legacy}
+    # XEP-0420's envelope, and the namespace its <body/> names.
+    variable NS_SCE    urn:xmpp:sce:1
+    variable NS_CLIENT jabber:client
+    # The per-chat modes (mode, set_mode) and the profiles each lets a
+    # message go out under, best first.
+    variable MODES {
+        auto   {v2 legacy}
+        legacy {legacy}
+        modern {v2}
+    }
+    # What an empty OMEMO 2 message encrypts in place of a payload's key
+    # material (XEP-0384: "encrypt 32 zero-bytes"): a heartbeat, a
+    # heal, the answer to a key exchange.
+    variable V2_EMPTY [binary format x32]
     # The module name of our rows (see the header).
     variable MODULE omemo
     # <DecryptFailed>'s `reason`, a word per way a message fails to open, and
@@ -192,6 +232,7 @@ namespace eval ::xmpp::client::omemo {
         untrusted  {[OMEMO] Sender's identity key changed - possible MITM}
         unlisted   {[OMEMO] Message from a device the sender does not list}
         unknown_sender {[OMEMO] Could not decrypt message: the room did not say who sent it}
+        sce        {[OMEMO] Message refused: written for another conversation}
     }
     # The module name of the group-chat rows (RoomMemory).
     variable MUC_MODULE omemo_muc
@@ -323,7 +364,7 @@ namespace eval ::xmpp::client::omemo {
     # Our own list whose fetch failed for a passing reason is asked for
     # again the same way, for as long as the connection lasts, the delay
     # doubling up to this: until it is read this device is on no list under
-    # that profile, and a send asks for it again too (EncryptWith).
+    # that profile, and a send asks for it again too (PlanWith).
     variable OWN_LIST_RETRY_MAX_MS 300000
     # The error conditions on a device list fetch that are the server's
     # settled answer, not a passing failure: there is no list to be had
@@ -369,6 +410,23 @@ namespace eval ::xmpp::client::omemo {
             return [string range $key 1 end]
         }
         return $key
+    }
+
+    # The ratchet's option for a profile (Contract A of the OMEMO 2 work):
+    # nothing for legacy, which every command speaks by default, and
+    # `-profile v2` for OMEMO 2.
+    proc popt {p} { expr {$p eq "v2" ? {-profile v2} : {}} }
+
+    # A device's identity key as its row pins it: the hex of the legacy
+    # (X25519) encoding, whichever profile brought the key, so that a device
+    # speaking both has one pin, one fingerprint and one trust ($key raw,
+    # in profile $p's encoding: Ed25519 for v2).
+    proc pinOf {p key} {
+        set key [raw $key]
+        if {$p eq "v2"} {
+            set key [tacky::omemo::ratchet identity_convert $key -from v2 -to legacy]
+        }
+        return [binary encode hex $key]
     }
 
     # =====================================================================
@@ -847,8 +905,9 @@ snit::type tacky_omemo {
     variable Device 0
     # When the signed pre-key was last rotated, unix seconds (the `own` row).
     variable Rotated 0
-    # {jid device} -> session handle, for the sessions read from the store
-    # or made this run; the store's row is the session, this its cache.
+    # {jid device profile} -> session handle, for the sessions read from the
+    # store or made this run; the store's row is the session, this its cache.
+    # A device speaking both profiles has a session under each.
     variable Sessions {}
     # jid -> device -> what we know of it (the device/ rows, see the header),
     # read from the store with the identity, written through.
@@ -859,7 +918,7 @@ snit::type tacky_omemo {
     # wait for it), and whether a session was built from B (U: a heal wants
     # one fetched after the session broke, not the one that made it).
     variable Bundles {}
-    # {jid device} -> 1 once a key went to that device since the last key
+    # {jid device profile} -> 1 once a key went to that device since the last key
     # exchange read from it: the answer such an exchange waits for (Unwrap's
     # ack_due). In memory: a reconnect is no answer, and a restart at worst
     # answers one exchange twice.
@@ -872,6 +931,13 @@ snit::type tacky_omemo {
     # Device lists as last applied, {jid profile} -> devices; a key present
     # is a list known (an empty one included: no node, or a settled refusal).
     variable Lists
+    # jid -> device -> {label L labelsig S}: the labels of its :2 list as
+    # last read or (ours) published, unverified (DeviceLabel checks them).
+    variable Labels {}
+    # Whether our :2 list was republished this connection to put this
+    # device's label right (ApplyDevicelist): once, so a server that drops
+    # the attribute does not have us republish at every +notify.
+    variable LabelFixed 0
     # In-flight fetches: {jid profile} -> callbacks, {jid device profile} ->
     # callbacks, and the give-up timers for the latter. A bundle fetch has
     # waiters from when it is asked for, and a timer only while it is on the
@@ -945,8 +1011,9 @@ snit::type tacky_omemo {
     # A trust the user chose for a device whose key was not in yet (trust):
     # {jid device} -> the state, applied once its bundle lands.
     variable PendingTrust {}
-    # jid -> device -> 1: the devices a key exchange made known while the
-    # JID's device list was not (Unwrap), until the list comes
+    # jid -> device -> profile: the devices a key exchange under that
+    # profile made known while the JID's list under it was not (Unwrap),
+    # until that list comes
     # (SettleProvisional). Kept across reconnects, as the rows are.
     variable Provisional {}
     variable OwnPruned {}
@@ -1101,7 +1168,8 @@ snit::type tacky_omemo {
     # Write what a call changed, as one storage group, each item one of
     #   ratchet             the ratchet store
     #   own                 our device id and the rotation time
-    #   session JID DEV     a session, or its row deleted when it is gone
+    #   session JID DEV ?P? a session under profile P (legacy when left
+    #                       out), or its row deleted when it is gone
     #   device JID DEV      what we know of a device, likewise
     # `commit` rather than `submit`: these rows have no message ack to gate
     # on, and a ratchet that moved in memory and not on disk is the state a
@@ -1109,7 +1177,8 @@ snit::type tacky_omemo {
     method Save {args} {
         set ops {}
         foreach what $args {
-            lassign $what kind jid dev
+            lassign $what kind jid dev p
+            if {$p eq ""} { set p legacy }
             switch -- $kind {
                 ratchet {
                     lappend ops [::tacky::core::storage::op_module_put $accountId \
@@ -1120,10 +1189,10 @@ snit::type tacky_omemo {
                         $::xmpp::client::omemo::MODULE own [dict create device $Device rotated $Rotated]]
                 }
                 session {
-                    set key session/legacy/$jid/$dev
-                    if {[dict exists $Sessions [list $jid $dev]]} {
+                    set key session/$p/$jid/$dev
+                    if {[dict exists $Sessions [list $jid $dev $p]]} {
                         lappend ops [::tacky::core::storage::op_module_put $accountId $::xmpp::client::omemo::MODULE \
-                            $key [tacky::omemo::ratchet session to_bytes [dict get $Sessions [list $jid $dev]]]]
+                            $key [tacky::omemo::ratchet session to_bytes [dict get $Sessions [list $jid $dev $p]]]]
                     } else {
                         lappend ops [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
                     }
@@ -1300,7 +1369,7 @@ snit::type tacky_omemo {
                 # other devices, and published with this device alone it
                 # would delist them until each put itself back. Nothing is
                 # published under $p until a fetch reads it: asked for
-                # again below (RetryDevicelist), by every send (EncryptWith)
+                # again below (RetryDevicelist), by every send (PlanWith)
                 # and by a +notify.
                 jlog warn "OMEMO own $p device list still unavailable after\
                     $NewDeviceTries more tries; the new device goes ahead, and is put\
@@ -1374,7 +1443,8 @@ snit::type tacky_omemo {
         set ListRetries [dict create]
         foreach v {ListHeld BundleUnavailable SendRefetch} { set $v [dict create] }
         $self CancelOwnGone
-        foreach v {Lists ListWaiters BundleWaiters PostponedHeals PostponedBeats Rooms} { set $v [dict create] }
+        foreach v {Lists Labels ListWaiters BundleWaiters PostponedHeals PostponedBeats Rooms} { set $v [dict create] }
+        set LabelFixed 0
         set BundleQueue {}
         set mamHadOmemo 0
         set PostponedRepublish 0
@@ -1545,6 +1615,10 @@ snit::type tacky_omemo {
     # id, or a node whose max_items is more than 1 -- and the first is not
     # necessarily the current one. So the item `current` is taken when there
     # is one, and otherwise the first item that holds a list, whatever its id.
+    #
+    # The labels a :2 list carries (device -> {label L labelsig S}, as
+    # published and unverified) are kept for the JID (Labels): DeviceLabel
+    # checks one against the device's key when it is asked for.
     method ParseDevicelist {stanza p {foundVar ""}} {
         if {$foundVar ne ""} { upvar 1 $foundVar found }
         set found 0
@@ -1552,13 +1626,19 @@ snit::type tacky_omemo {
         if {$node eq ""} { return [list] }
         set found 1
         set skipped [list]
-        if {[catch {::xmpp::client::omemo::deviceListFromNode $node skipped} devices]} {
+        set labels [dict create]
+        if {[catch {::xmpp::client::omemo::deviceListFromNode $node skipped labels} devices]} {
             jlog warn "OMEMO $p device list unreadable: $devices" -stanza $stanza
             return [list]
         }
         if {[llength $skipped]} {
             jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
                 ignoring unusable device id(s) ([join $skipped {, }])"
+        }
+        if {$p eq "v2"} {
+            set from [xsearch $stanza -get @from]
+            set jid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
+            dict set Labels $jid $labels
         }
         return $devices
     }
@@ -1577,7 +1657,7 @@ snit::type tacky_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
-        if {$p eq "legacy"} { $self SettleProvisional $jid $devices }
+        $self SettleProvisional $jid $p $devices
 
         if {$jid eq $accountJid} {
             if {$Device ni $devices && !$Retired} {
@@ -1587,6 +1667,13 @@ snit::type tacky_omemo {
                 } else {
                     $self PublishDevicelist $p [linsert $devices end $Device]
                 }
+            } elseif {$p eq "v2" && !$Retired && !$LabelFixed && ![dict exists $ListHeld $p]
+                    && [dict getdef [dict getdef [dict getdef $Labels $accountJid {}] $Device {}] label ""]
+                        ne [$self OwnLabel]} {
+                # Listed, but not under this device's label (a name changed
+                # while offline, or a list another client rewrote): once.
+                set LabelFixed 1
+                $self PublishDevicelist $p $devices
             }
             $self WarmBundles $jid $p $devices
             $self PruneIdleOwn $p $devices
@@ -1617,17 +1704,19 @@ snit::type tacky_omemo {
     # (Unwrap's provisional ones) that it does not name are forgotten, as
     # long as the user has not decided about them; those it names are
     # devices like any other now.
-    method SettleProvisional {jid devices} {
+    method SettleProvisional {jid p devices} {
         if {![dict exists $Provisional $jid]} return
         set gone 0
-        foreach dev [dict keys [dict get $Provisional $jid]] {
+        dict for {dev q} [dict get $Provisional $jid] {
+            if {$q ne $p} continue
+            dict unset Provisional $jid $dev
             if {$dev in $devices || [$self trustOf $jid $dev] ni {"" undecided}} continue
-            jlog inform "OMEMO $jid/$dev: its key exchange came before a device list that\
-                does not name it; forgotten"
+            jlog inform "OMEMO $jid/$dev: its $p key exchange came before a $p device list\
+                that does not name it; forgotten"
             $self ForgetDevice $jid $dev
             set gone 1
         }
-        dict unset Provisional $jid
+        if {![dict size [dict get $Provisional $jid]]} { dict unset Provisional $jid }
         if {$gone} { $self EmitTrustList $jid }
     }
 
@@ -1636,10 +1725,17 @@ snit::type tacky_omemo {
     # bundle cached instead of holding the send for a round trip per device.
     # Devices the user blocked are left alone. Blind trust off is *not* a
     # reason to skip: those are the devices whose fingerprint the user needs.
+    #
+    # A peer's device on the :2 list is not warmed under 0.3: OMEMO 2 is
+    # what it gets (Plan), and a chat set to 0.3 alone fetches its legacy
+    # bundle when it sends. Our own devices are, under both: what is gone
+    # under a profile leaves that list (OwnBundleGone).
     method WarmBundles {jid p devices} {
         foreach dev $devices {
             if {$jid eq $accountJid && $dev == $Device} continue
-            if {[$self Session $jid $dev] ne ""} continue
+            if {[$self Session $jid $dev $p] ne ""} continue
+            if {$p eq "legacy" && $jid ne $accountJid
+                    && $dev in [dict getdef $Lists [list $jid v2] {}]} continue
             if {[$self trustOf $jid $dev] in {untrusted compromised}} continue
             $self FetchBundle $jid $dev $p [list apply {args {}}]
         }
@@ -1678,9 +1774,30 @@ snit::type tacky_omemo {
             if {$d in [dict getdef $Wiped $p {}]} continue
             set d
         }]
-        set item [::xmpp::client::omemo::deviceListToNode $p $devices]
+        set labels [expr {$p eq "v2" ? [$self ListLabels $devices] : {}}]
+        set item [::xmpp::client::omemo::deviceListToNode $p $devices $labels]
         $self Publish [::xmpp::client::omemo::devicesNode $p] current $item $withOptions 0 \
-            [mymethod OnDevicelistPublished $p $devices]
+            [mymethod OnDevicelistPublished $p $devices $labels]
+    }
+
+    # The labels our :2 list goes out with: every other device's as it was
+    # published (Labels), and this device's own (OwnLabel), signed with its
+    # identity key as XEP-0384 has it (labelsig: Sig(IK, utf-8 label),
+    # base64), when it has one and is on the list.
+    method ListLabels {devices} {
+        set labels [dict filter [dict getdef $Labels $accountJid {}] script {dev entry} {
+            expr {$dev in $devices}
+        }]
+        dict unset labels $Device
+        set mine [$self OwnLabel]
+        # The ratchet signs no 32-byte message (nor 33 beginning 0x05: a key
+        # as a profile encodes it); such a label goes out unnamed.
+        if {$Keys ne "" && $mine ne "" && $Device in $devices
+                && ![catch {tacky::omemo::ratchet store sign $Keys \
+                    [encoding convertto utf-8 $mine] -profile v2} sig]} {
+            dict set labels $Device [dict create label $mine labelsig [binary encode base64 $sig]]
+        }
+        return $labels
     }
 
     # This device's label: the account setting omemo.device_label when the
@@ -1695,33 +1812,60 @@ snit::type tacky_omemo {
     }
 
     # set_device_label -label L: the user's name for this device, kept in the
-    # account's settings ("" goes back to the client's name). Only an OMEMO 2
-    # list carries labels (XEP-0384 0.9), and none is published, so it is
-    # published nowhere for now.
+    # account's settings ("" goes back to the client's name), and our :2 list
+    # republished with it (only an OMEMO 2 list carries labels, XEP-0384
+    # 0.9) once that list has been read this connection.
     tackymethod set_device_label {args} {
         set label [string range [dict getdef $args -label ""] 0 52]
         $client setting set -key omemo.device_label -value $label
+        if {$Keys eq "" || $accountJid eq "" || $Retired} return
+        set key [list $accountJid v2]
+        if {![dict exists $Lists $key]} return
+        set devices [dict get $Lists $key]
+        if {$Device ni $devices} { lappend devices $Device }
+        $self PublishDevicelist v2 $devices
+        return
     }
 
     # device_label -jid J -device D: this device's own is the one
-    # set_device_label keeps (OwnLabel). Another device's would be its :2
-    # list's, verified against its identity key; no :2 list is read, so it
-    # has none.
+    # set_device_label keeps (OwnLabel). Another device's is its :2 list's,
+    # verified against the identity key pinned for it (DeviceLabel).
     tackymethod device_label {args} {
         set jid [dict get $args -jid]
         set device [dict get $args -device]
         if {$Keys ne "" && $jid eq $accountJid && $device == $Device} {
             return [$self OwnLabel]
         }
-        return ""
+        return [$self DeviceLabel $jid $device]
+    }
+
+    # The label $jid's :2 list gives $dev, when its labelsig verifies under
+    # the device's identity key as its :2 bundle or a :2 message gave it
+    # (key_v2, which pins to the device's one key); "" when it has none, the
+    # signature fails, or no :2 key is known yet.
+    method DeviceLabel {jid dev} {
+        if {$Keys eq ""} { return "" }
+        set entry [dict getdef [dict getdef $Labels $jid {}] $dev {}]
+        set ik [dict getdef [$self Row $jid $dev] key_v2 ""]
+        if {$entry eq "" || $ik eq ""} { return "" }
+        set label [dict get $entry label]
+        if {[catch {
+            set sig [binary decode base64 -strict [dict get $entry labelsig]]
+            tacky::omemo::ratchet verify [binary decode hex $ik] \
+                [encoding convertto utf-8 $label] $sig -profile v2
+        } ok] || !$ok} {
+            return ""
+        }
+        return $label
     }
 
     # Recorded only on the ack: a failed or unanswered announce stays looking
     # un-announced, so the next +notify or reconnect republishes it.
-    method OnDevicelistPublished {p devices withOptions stanza} {
+    method OnDevicelistPublished {p devices labels withOptions stanza} {
         set node [::xmpp::client::omemo::devicesNode $p]
         if {[xsearch $stanza -get @type] ne "error"} {
             dict set Lists [list $accountJid $p] $devices
+            if {$p eq "v2"} { dict set Labels $accountJid $labels }
             if {!$withOptions} { $self MakeNodeOpen $node }
             return
         }
@@ -1863,17 +2007,21 @@ snit::type tacky_omemo {
     }
 
     # Our bundle as bundleFromNode reads one: the ratchet's keys, with the
-    # identity key beside them and each key in its wire form (raw).
+    # identity key beside them and each key in its wire form: 0.3's with the
+    # 0x05 type byte (raw), OMEMO 2's as the 32 bytes, its identity the
+    # Ed25519 form of the same key and its signature OMEMO 2's.
     method OwnBundle {p} {
-        set b [tacky::omemo::ratchet store bundle $Keys]
+        set popt [::xmpp::client::omemo::popt $p]
+        set b [tacky::omemo::ratchet store bundle $Keys {*}$popt]
         set spk [dict get $b signed_prekey]
+        set t [expr {$p eq "v2" ? "" : "\x05"}]
         dict create profile $p \
-            identity_key      \x05[tacky::omemo::ratchet store identity $Keys] \
-            signed_pre_key    \x05[dict get $spk key] \
+            identity_key      $t[tacky::omemo::ratchet store identity $Keys {*}$popt] \
+            signed_pre_key    $t[dict get $spk key] \
             signed_pre_key_id [dict get $spk id] \
             signature         [dict get $spk signature] \
             prekeys           [lmap k [dict get $b prekeys] {
-                dict create id [dict get $k id] key \x05[dict get $k key]
+                dict create id [dict get $k id] key $t[dict get $k key]
             }]
     }
 
@@ -2116,7 +2264,7 @@ snit::type tacky_omemo {
     }
 
     # A peer's device whose bundle could not be had (PeerBundleUnavailable)
-    # is left out of sends (Encrypt) until its bundle is set; these
+    # is left out of sends (Plan) until its bundle is set; these
     # get it back when it appears. A bundle the server said is not there
     # ($gone) is asked for again shortly, a few times (PEER_BUNDLE_RECHECK_MS),
     # and any such device is fetched once more by a send that finds no one
@@ -2520,38 +2668,40 @@ snit::type tacky_omemo {
         return 0
     }
 
-    # The session with a device, from memory or the store; "" when there is
-    # none. One that does not load is none: the next message heals it.
-    method Session {jid dev} {
-        set key [list $jid $dev]
+    # The session with a device under profile $p, from memory or the store;
+    # "" when there is none. One that does not load is none: the next
+    # message heals it.
+    method Session {jid dev {p legacy}} {
+        set key [list $jid $dev $p]
         if {[dict exists $Sessions $key]} { return [dict get $Sessions $key] }
         if {$Keys eq ""} { return "" }
-        set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE session/legacy/$jid/$dev]
+        set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE session/$p/$jid/$dev]
         if {$bytes eq ""} { return "" }
         if {[catch {tacky::omemo::ratchet session from_bytes $bytes} sess]} {
-            jlog warn "OMEMO session with $jid/$dev does not load ($sess); taken as none"
+            jlog warn "OMEMO $p session with $jid/$dev does not load ($sess); taken as none"
             return ""
         }
         dict set Sessions $key $sess
         return $sess
     }
 
-    # $sess in place of the session with a device, "" for none; the one it
-    # replaces is let go. Saving it is the caller's (Save session).
-    method SetSession {jid dev sess} {
-        set key [list $jid $dev]
+    # $sess in place of the session with a device under $p, "" for none; the
+    # one it replaces is let go. Saving it is the caller's (Save session).
+    method SetSession {jid dev sess {p legacy}} {
+        set key [list $jid $dev $p]
         if {[dict exists $Sessions $key] && [dict get $Sessions $key] ne $sess} {
             tacky::omemo::ratchet session free [dict get $Sessions $key]
         }
         if {$sess eq ""} { dict unset Sessions $key } else { dict set Sessions $key $sess }
     }
 
-    # A session started from a device's bundle, in place of the one there is
-    # (how a heal re-keys) once it is built: a bundle the ratchet refuses
-    # raises and leaves the old session as it was. The one-time pre-key is
-    # taken at random, not the first: every client taking the first would
-    # drain one key and share the rest.
+    # A session started from a device's bundle, under the bundle's profile,
+    # in place of the one there is (how a heal re-keys) once it is built: a
+    # bundle the ratchet refuses raises and leaves the old session as it
+    # was. The one-time pre-key is taken at random, not the first: every
+    # client taking the first would drain one key and share the rest.
     method StartSession {jid dev bundle} {
+        set p [dict get $bundle profile]
         set spk [dict create id [dict get $bundle signed_pre_key_id] \
             key [::xmpp::client::omemo::raw [dict get $bundle signed_pre_key]] \
             signature [dict get $bundle signature]]
@@ -2562,22 +2712,23 @@ snit::type tacky_omemo {
             set pk [lindex $pks [expr {$r % [llength $pks]}]]
             lappend opts -prekey [dict create id [dict get $pk id] key [::xmpp::client::omemo::raw [dict get $pk key]]]
         }
-        set sess [tacky::omemo::ratchet session initiate $Keys {*}$opts]
-        $self SetSession $jid $dev $sess
-        $self Save [list session $jid $dev]
+        set sess [tacky::omemo::ratchet session initiate $Keys {*}$opts \
+            {*}[::xmpp::client::omemo::popt $p]]
+        $self SetSession $jid $dev $sess $p
+        $self Save [list session $jid $dev $p]
         return $sess
     }
 
-    # The session with oneself: this device is a recipient of every message,
-    # so that a note to oneself from an account with no other device is
-    # sealed like any other. Started from our own bundle as any client would
-    # start one, but without a one-time pre-key: nothing here reads our own
-    # messages back (OnMessage and decryptForwarded take our own sid's as
-    # the echo they are), so none is spent on it.
-    method SelfSession {} {
-        set sess [$self Session $accountJid $Device]
+    # The session with oneself under $p: this device is a recipient of every
+    # message, so that a note to oneself from an account with no other
+    # device is sealed like any other. Started from our own bundle as any
+    # client would start one, but without a one-time pre-key: nothing here
+    # reads our own messages back (OnMessage and decryptForwarded take our
+    # own sid's as the echo they are), so none is spent on it.
+    method SelfSession {{p legacy}} {
+        set sess [$self Session $accountJid $Device $p]
         if {$sess ne ""} { return $sess }
-        return [$self StartSession $accountJid $Device [dict replace [$self OwnBundle legacy] prekeys {}]]
+        return [$self StartSession $accountJid $Device [dict replace [$self OwnBundle $p] prekeys {}]]
     }
 
     # A bundle fetched for a device: checked, its key pinned at first sight,
@@ -2595,13 +2746,17 @@ snit::type tacky_omemo {
     method SetBundle {jid dev bundle} {
         set p [dict get $bundle profile]
         set ik [::xmpp::client::omemo::raw [dict get $bundle identity_key]]
-        # Over the key in its 0x05 form, as every OMEMO 0.3 client signs.
-        set spk \x05[::xmpp::client::omemo::raw [dict get $bundle signed_pre_key]]
-        if {[catch {tacky::omemo::ratchet verify $ik $spk [dict get $bundle signature]} ok] || !$ok} {
+        # Under 0.3 over the key in its 0x05 form, as every OMEMO 0.3 client
+        # signs (XEdDSA); under OMEMO 2 over the 32 bytes, Ed25519 under the
+        # identity in its Ed25519 form.
+        set spk [::xmpp::client::omemo::raw [dict get $bundle signed_pre_key]]
+        if {$p ne "v2"} { set spk \x05$spk }
+        if {[catch {tacky::omemo::ratchet verify $ik $spk [dict get $bundle signature] \
+                {*}[::xmpp::client::omemo::popt $p]} ok] || !$ok
+                || [catch {::xmpp::client::omemo::pinOf $p $ik} key]} {
             return -code error -errorcode {TACKY_OMEMO CRYPTO} \
                 "the signed pre-key's signature does not verify under the identity key"
         }
-        set key [binary encode hex $ik]
         set row [$self Row $jid $dev]
         if {$row ne "" && [dict get $row key] ne $key} {
             $self KeyChanged $jid $dev $key
@@ -2618,10 +2773,12 @@ snit::type tacky_omemo {
             set row [dict create key $key trust [expr {$pending eq "" ? "undecided" : $pending}] \
                 new_key "" proven {} first_seen 0 last_active 0]
         }
-        if {$p ni [dict get $row proven] || [$self Row $jid $dev] eq ""} {
-            dict lappend row proven $p
-            $self PutRow $jid $dev $row
-        }
+        if {$p ni [dict get $row proven]} { dict lappend row proven $p }
+        # The key as OMEMO 2 publishes it, which its labelsig is checked
+        # under (DeviceLabel): a peer's Ed25519 key may have its sign bit
+        # set, so the pin's own conversion is not it.
+        if {$p eq "v2"} { dict set row key_v2 [binary encode hex $ik] }
+        if {$row ne [$self Row $jid $dev]} { $self PutRow $jid $dev $row }
         dict set Bundles [list $jid $dev $p] [dict create bundle $bundle failed 0 used 0]
         if {$pending ne ""} {
             $client emit omemo <TrustChanged> -jid $jid -device $dev -state $pending
@@ -2641,42 +2798,84 @@ snit::type tacky_omemo {
         return $state
     }
 
-    # Encrypt $material -- a payload's key material from `payload seal`, or a
-    # key transport's key -- for every usable device of $jids and of this
-    # account, this device among them. Usable: listed, and trusted or
-    # undecided under blind trust (Usable). Never partial: a usable device
-    # with no session and no bundle yet holds the whole message, since one
-    # left out of the header gets a message it can never read; one whose
-    # bundle could not be had this connection is left out rather than hold
-    # it. Returns {status S ...}:
-    #   ok              recipients {{jid device} ...}, enc the <encrypted/> as
-    #                   encFromNode reads one but for its iv and payload
-    #   not_ready       missing_device_lists {jid ...}, missing_bundles
-    #                   {{jid device} ...}: fetch them and try again
-    #   no_recipients   unreached {jid ...}: peers named none of whose devices
-    #                   can be reached. Each peer is reached or nothing is
-    #                   wrapped, and our own devices alone do not make a send
-    method Encrypt {jids material} {
+    # Whom a message for $jids goes to, and under which profile each: every
+    # usable device of $jids and of this account, this device among them,
+    # under $ps, the profiles the chat's mode allows (best first: ModeOf).
+    # Usable: listed, and trusted or undecided under blind trust (Usable).
+    # Each device gets the best profile it is listed under (OMEMO 2 over
+    # 0.3), so a device on both lists gets only the :2 key; and this device
+    # the best profile any other got. Never partial: a usable device with no session and no
+    # bundle yet holds the whole message, since one left out of the header
+    # gets a message it can never read; one whose bundle could not be had
+    # this connection is left out rather than hold it -- and is not written
+    # under another profile instead. The downgrade rule: under a mode that
+    # allows OMEMO 2, a device proven to speak it (Downgraded) whose :2 list
+    # no longer names it is not written in 0.3, whatever its legacy list
+    # says. Returns {status S ...}:
+    #   ok              targets {{jid device profile session} ...}, and left
+    #                   {{jid device why} ...}: devices left out on purpose,
+    #                   why `downgrade` (the rule above) or `legacy_only` (a
+    #                   device on the legacy list alone, under modern)
+    #   not_ready       missing_device_lists {{jid profile} ...},
+    #                   missing_bundles {{jid device profile} ...}: fetch
+    #                   them and try again
+    #   no_recipients   unreached {jid ...}, left: peers named none of whose
+    #                   devices can be reached. Each peer is reached or
+    #                   nothing is wrapped, and our own devices alone do not
+    #                   make a send
+    method Plan {jids ps} {
         set peers [lsearch -all -inline -not -exact $jids $accountJid]
         set targets {}
+        set left {}
         set missingLists {}
         set missingBundles {}
         foreach jid [linsert $peers end $accountJid] {
-            if {![dict exists $Lists [list $jid legacy]]} {
-                lappend missingLists $jid
-                continue
+            set known 1
+            foreach p $ps {
+                if {![dict exists $Lists [list $jid $p]]} {
+                    lappend missingLists [list $jid $p]
+                    set known 0
+                }
             }
-            if {$jid eq $accountJid} { lappend targets [list $jid $Device [$self SelfSession]] }
+            if {!$known} continue
             set verified [$self AnyVerified $jid]
-            foreach dev [dict get $Lists [list $jid legacy]] {
+            set devs {}
+            foreach p $ps {
+                foreach dev [dict get $Lists [list $jid $p]] {
+                    if {$dev ni $devs} { lappend devs $dev }
+                }
+            }
+            if {"legacy" ni $ps} {
+                # Modern: what the legacy list alone names is not reached.
+                foreach dev [dict getdef $Lists [list $jid legacy] {}] {
+                    if {$dev ni $devs && !($jid eq $accountJid && $dev == $Device)} {
+                        lappend left [list $jid $dev legacy_only]
+                    }
+                }
+            }
+            foreach dev $devs {
                 if {$jid eq $accountJid && $dev == $Device} continue
+                # The best profile it is listed under; past OMEMO 2 to 0.3
+                # only for a device not proven to speak OMEMO 2 whose :2
+                # bundle could not be had (a listing alone proves nothing).
+                set p ""
+                foreach q $ps {
+                    if {$dev ni [dict get $Lists [list $jid $q]]} continue
+                    set p $q
+                    if {$q ne "v2" || [$self Session $jid $dev v2] ne ""
+                            || ![dict getdef $Bundles [list $jid $dev v2] failed 0]} break
+                }
+                if {$p eq "legacy" && "v2" in $ps && [$self Downgraded $jid $dev]} {
+                    lappend left [list $jid $dev downgrade]
+                    continue
+                }
                 if {![$self Usable $jid $dev $verified]} continue
-                set sess [$self Session $jid $dev]
-                set slot [list $jid $dev legacy]
+                set sess [$self Session $jid $dev $p]
+                set slot [list $jid $dev $p]
                 if {$sess eq ""} {
                     if {[dict getdef $Bundles $slot failed 0]} continue
                     if {[dict getdef $Bundles $slot bundle ""] eq ""} {
-                        lappend missingBundles [list $jid $dev]
+                        lappend missingBundles $slot
                         continue
                     }
                     dict set Bundles $slot used 1
@@ -2684,50 +2883,90 @@ snit::type tacky_omemo {
                         # A bundle that will not build a session will not on a
                         # retry either: the device is left out rather than hold
                         # every message to this peer.
-                        jlog warn "OMEMO $jid/$dev: no session from its bundle: $sess"
+                        jlog warn "OMEMO $jid/$dev ($p): no session from its bundle: $sess"
                         dict set Bundles $slot failed 1
                         continue
                     }
                 }
-                lappend targets [list $jid $dev $sess]
+                lappend targets [list $jid $dev $p $sess]
             }
         }
         if {[llength $missingLists] || [llength $missingBundles]} {
             return [dict create status not_ready missing_device_lists $missingLists \
                 missing_bundles $missingBundles]
         }
+        # This device rides in the element the others get, the best of them
+        # when there are two (no element just for ourselves); alone, under
+        # the best profile allowed.
+        set used [lmap t $targets { lindex $t 2 }]
+        set p0 [lindex $ps 0]
+        foreach q $ps { if {$q in $used} { set p0 $q; break } }
+        lappend targets [list $accountJid $Device $p0 [$self SelfSession $p0]]
+        foreach l $left {
+            lassign $l jid dev why
+            jlog inform "OMEMO $jid/$dev left out of the send: [expr {$why eq "downgrade"
+                ? "it speaks OMEMO 2 and its :2 list no longer names it"
+                : "it speaks OMEMO 0.3 alone and the chat is OMEMO 2 only"}]"
+        }
         set reached [lsort -unique [lmap t $targets { lindex $t 0 }]]
         set unreached [lmap jid $peers { if {$jid in $reached} continue; set jid }]
         if {[llength $unreached]} {
-            return [dict create status no_recipients unreached $unreached]
+            return [dict create status no_recipients unreached $unreached left $left]
         }
+        return [dict create status ok targets $targets left $left]
+    }
+
+    # Whether a device of $jid is proven to speak OMEMO 2 (a :2 bundle that
+    # verified, a :2 message that decrypted: its row's `proven`, kept for
+    # good) and yet cannot be written in it now: its :2 list, as fetched,
+    # no longer names it, or names it with no bundle to be had and no
+    # session. Such a device is not written in 0.3 instead (Plan): a server
+    # withholding its :2 keys is the attack that would choose the downgrade.
+    method Downgraded {jid dev} {
+        if {"v2" ni [dict getdef [$self Row $jid $dev] proven {}]} { return 0 }
+        set key [list $jid v2]
+        if {![dict exists $Lists $key]} { return 0 }
+        if {$dev ni [dict get $Lists $key]} { return 1 }
+        return [expr {[dict getdef $Bundles [list $jid $dev v2] failed 0]
+            && [$self Session $jid $dev v2] eq ""}]
+    }
+
+    # Wrap $material -- a payload's key material from `payload seal`, or a
+    # key transport's key -- for the targets of a Plan under profile $p:
+    # the <key/> dicts of encFromNode, each session saved. A :2 key names
+    # the JID it is for (its <keys/> group); a 0.3 one names none.
+    method Wrap {targets p material} {
         set keys {}
-        set recipients {}
         set saves {}
         foreach t $targets {
-            lassign $t jid dev sess
+            lassign $t jid dev q sess
+            if {$q ne $p} continue
             set w [tacky::omemo::ratchet session encrypt_key $sess $Keys $material]
-            dict set Answered [list $jid $dev] 1
-            lappend keys [dict create device $dev kex [dict get $w prekey] jid $jid data [dict get $w bytes]]
-            lappend recipients [list $jid $dev]
-            lappend saves [list session $jid $dev]
+            dict set Answered [list $jid $dev $p] 1
+            lappend keys [dict create device $dev kex [dict get $w prekey] \
+                jid [expr {$p eq "v2" ? $jid : ""}] data [dict get $w bytes]]
+            lappend saves [list session $jid $dev $p]
         }
-        $self Save {*}$saves
-        return [dict create status ok recipients $recipients \
-            enc [dict create profile legacy sender_device $Device keys $keys iv "" payload ""]]
+        if {[llength $saves]} { $self Save {*}$saves }
+        return $keys
     }
 
     # An empty OMEMO message for one device over the session there is with
-    # it: what a heal, a heartbeat and the answer to a key exchange all are.
-    # Empty key material, as the ratchet's heartbeat is, and a random <iv/>,
-    # which the 0.3 element carries in its header and some readers refuse
-    # one without; no <payload/> is what marks it.
-    method EmptyMessage {jid dev} {
-        set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev] $Keys ""]
-        dict set Answered [list $jid $dev] 1
-        $self Save [list session $jid $dev]
-        dict create profile legacy sender_device $Device iv [tacky::crypto::random 12] payload "" \
-            keys [list [dict create device $dev kex [dict get $w prekey] jid "" data [dict get $w bytes]]]
+    # it under $p: what a heal, a heartbeat and the answer to a key exchange
+    # all are. Under 0.3 empty key material, as the ratchet's heartbeat is,
+    # and a random <iv/>, which the 0.3 element carries in its header and
+    # some readers refuse one without; under OMEMO 2 the 32 zero bytes
+    # XEP-0384 has an empty message encrypt, and no <iv/>, which :2 has
+    # not. No <payload/> is what marks it.
+    method EmptyMessage {jid dev {p legacy}} {
+        set material [expr {$p eq "v2" ? $::xmpp::client::omemo::V2_EMPTY : ""}]
+        set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev $p] $Keys $material]
+        dict set Answered [list $jid $dev $p] 1
+        $self Save [list session $jid $dev $p]
+        dict create profile $p sender_device $Device payload "" \
+            iv [expr {$p eq "v2" ? "" : [tacky::crypto::random 12]}] \
+            keys [list [dict create device $dev kex [dict get $w prekey] \
+                jid [expr {$p eq "v2" ? $jid : ""}] data [dict get $w bytes]]]
     }
 
     # A heal's re-key: the session with a device started again from a bundle
@@ -2745,7 +2984,7 @@ snit::type tacky_omemo {
         }
         dict set Bundles $slot used 1
         $self StartSession $jid $dev [dict get $Bundles $slot bundle]
-        dict create status ok enc [$self EmptyMessage $jid $dev]
+        dict create status ok enc [$self EmptyMessage $jid $dev $p]
     }
 
     # One <encrypted/> (encFromNode's dict) from $jid through the ratchet, and
@@ -2773,6 +3012,8 @@ snit::type tacky_omemo {
     #                       the exchange in everything it sends
     method Unwrap {jid enc when} {
         set dev [dict get $enc sender_device]
+        set p [dict get $enc profile]
+        set popt [::xmpp::client::omemo::popt $p]
         if {![string is entier -strict $dev] || $dev <= 0 || $dev > 0x7fffffff} {
             error "sender device $dev is no device id"
         }
@@ -2781,7 +3022,11 @@ snit::type tacky_omemo {
             session_established 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
         set mine ""
         foreach k [dict get $enc keys] {
-            if {[dict get $k device] == $Device && [dict get $k jid] in [list "" $accountJid]} {
+            # A :2 key names the JID it is for, which must be ours.
+            if {[dict get $k device] != $Device} continue
+            set for [dict get $k jid]
+            if {$p eq "v2" ? ![catch {jid norm $for} n] && $n eq [jid norm $accountJid]
+                    : $for in [list "" $accountJid]} {
                 set mine $k
                 break
             }
@@ -2798,7 +3043,7 @@ snit::type tacky_omemo {
             return [dict replace $d status untrusted sender_trust [dict get $row trust]]
         }
         set kex [dict get $mine kex]
-        set sess [$self Session $jid $dev]
+        set sess [$self Session $jid $dev $p]
         if {$sess eq "" && !$kex} { return [dict set d status no_session] }
         # What a plain message moves is its session's chain: kept aside, so
         # a move the store could not take is undone (below), as a key
@@ -2812,7 +3057,7 @@ snit::type tacky_omemo {
         # not name when it comes (ApplyDevicelist).
         set provisional 0
         if {$kex && $sess eq "" && $row eq ""} {
-            set listKey [list $jid legacy]
+            set listKey [list $jid $p]
             if {[dict exists $Lists $listKey]} {
                 if {$dev ni [dict get $Lists $listKey]} { return [dict set d status unlisted] }
             } elseif {[dict size [dict getdef $Provisional $jid {}]] >= $::xmpp::client::omemo::PROVISIONAL_MAX} {
@@ -2830,9 +3075,9 @@ snit::type tacky_omemo {
         }
         try {
             if {$sess eq ""} {
-                set r [tacky::omemo::ratchet session accept $Keys [dict get $mine data]]
+                set r [tacky::omemo::ratchet session accept $Keys [dict get $mine data] {*}$popt]
                 set sess [dict get $r session]
-                $self SetSession $jid $dev $sess
+                $self SetSession $jid $dev $sess $p
             } else {
                 try {
                     set r [tacky::omemo::ratchet session decrypt_key $sess $Keys [dict get $mine data] $kex]
@@ -2842,15 +3087,16 @@ snit::type tacky_omemo {
                     # another key than the pin, it is the key change below;
                     # under the pin, the session was the stale one, and the
                     # exchange starts a session afresh.
-                    set key [binary encode hex [tacky::omemo::ratchet session prekey_identity [dict get $mine data]]]
+                    set key [::xmpp::client::omemo::pinOf $p \
+                        [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]]
                     if {$row ne "" && [dict get $row key] ne $key} {
                         set changed [$self KeyChanged $jid $dev $key]
                         return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                             trust_changed $changed key_changed $changed sender_fingerprint $key]
                     }
-                    set r [tacky::omemo::ratchet session accept $Keys [dict get $mine data]]
+                    set r [tacky::omemo::ratchet session accept $Keys [dict get $mine data] {*}$popt]
                     set sess [dict get $r session]
-                    $self SetSession $jid $dev $sess
+                    $self SetSession $jid $dev $sess $p
                 }
             }
         } trap {TACKY tacky::omemo} {err opts} {
@@ -2861,8 +3107,8 @@ snit::type tacky_omemo {
                     # -- unless it comes under another identity than the
                     # device's pinned one: that is a key change, and is
                     # told as one, not dropped as a duplicate.
-                    if {$kex && $row ne "" && ![catch {binary encode hex \
-                            [tacky::omemo::ratchet session prekey_identity [dict get $mine data]]} key]
+                    if {$kex && $row ne "" && ![catch {::xmpp::client::omemo::pinOf $p \
+                            [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]} key]
                             && [dict get $row key] ne $key} {
                         set changed [$self KeyChanged $jid $dev $key]
                         return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
@@ -2873,15 +3119,16 @@ snit::type tacky_omemo {
             }
             return -options $opts $err
         }
-        set saves [list [list session $jid $dev]]
-        set key [binary encode hex [tacky::omemo::ratchet session remote_identity $sess]]
+        set saves [list [list session $jid $dev $p]]
+        set remote [tacky::omemo::ratchet session remote_identity $sess]
+        set key [::xmpp::client::omemo::pinOf $p $remote]
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
             # the key is recorded, never pinned (KeyChanged).
             lassign $kept storeBytes sessBytes
             tacky::omemo::ratchet store free $Keys
             set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
-            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}]
+            $self SetSession $jid $dev [expr {$sessBytes eq "" ? "" : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
             set changed [$self KeyChanged $jid $dev $key]
             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                 trust_changed $changed key_changed $changed sender_fingerprint $key]
@@ -2889,13 +3136,14 @@ snit::type tacky_omemo {
         if {$row eq ""} {
             set pending [$self TakePendingTrust $jid $dev]
             set row [dict create key $key trust [expr {$pending eq "" ? "undecided" : $pending}] \
-                new_key "" proven legacy first_seen 0 last_active 0]
+                new_key "" proven [list $p] first_seen 0 last_active 0]
             dict set d trust_changed 1
-        } elseif {"legacy" ni [dict get $row proven]} {
+        } elseif {$p ni [dict get $row proven]} {
             # Shown on the trust list only when no list says so already.
-            dict lappend row proven legacy
-            if {$dev ni [dict getdef $Lists [list $jid legacy] {}]} { dict set d trust_changed 1 }
+            dict lappend row proven $p
+            if {$dev ni [dict getdef $Lists [list $jid $p] {}]} { dict set d trust_changed 1 }
         }
+        if {$p eq "v2"} { dict set row key_v2 [binary encode hex [::xmpp::client::omemo::raw $remote]] }
         dict set d sender_fingerprint $key
         dict set d sender_trust [dict get $row trust]
         dict set d heartbeat_due [tacky::omemo::ratchet session wants_heartbeat $sess]
@@ -2906,9 +3154,9 @@ snit::type tacky_omemo {
             # spends a pre-key) wants answering whatever we sent before; a
             # repeat, only when nothing has gone back since.
             if {[lindex $kept 1] eq "" || [dict get $r used_prekey]} {
-                dict unset Answered [list $jid $dev]
+                dict unset Answered [list $jid $dev $p]
             }
-            dict set d ack_due [expr {![dict exists $Answered [list $jid $dev]]}]
+            dict set d ack_due [expr {![dict exists $Answered [list $jid $dev $p]]}]
             if {[dict get $r used_prekey] && [tacky::omemo::ratchet store refill_prekeys $Keys]} {
                 dict set d bundle_changed 1
             }
@@ -2918,7 +3166,7 @@ snit::type tacky_omemo {
             dict set d is_key_transport 1
             dict set d key $material
         } elseif {[catch {tacky::omemo::ratchet payload open $material [dict get $enc iv] \
-                [dict get $enc payload]} pt]} {
+                [dict get $enc payload] {*}$popt} pt]} {
             dict set d status payload
         } else {
             dict set d plaintext $pt
@@ -2938,9 +3186,9 @@ snit::type tacky_omemo {
                 tacky::omemo::ratchet store free $Keys
                 set Keys [tacky::omemo::ratchet store from_bytes $storeBytes]
                 $self SetSession $jid $dev [expr {$sessBytes eq "" ? ""
-                    : [tacky::omemo::ratchet session from_bytes $sessBytes]}]
+                    : [tacky::omemo::ratchet session from_bytes $sessBytes]}] $p
             } else {
-                $self SetSession $jid $dev [tacky::omemo::ratchet session from_bytes $sessBefore]
+                $self SetSession $jid $dev [tacky::omemo::ratchet session from_bytes $sessBefore] $p
             }
             if {$rowBefore ne ""} {
                 dict set Devs $jid $dev $rowBefore
@@ -2952,8 +3200,8 @@ snit::type tacky_omemo {
                 "what the message moved could not be stored, and is undone: $err"
         }
         if {$provisional} {
-            dict set Provisional $jid $dev 1
-            $self FetchDevicelist $jid legacy [list apply {args {}}]
+            dict set Provisional $jid $dev $p
+            $self FetchDevicelist $jid $p [list apply {args {}}]
         }
         return $d
     }
@@ -2978,11 +3226,9 @@ snit::type tacky_omemo {
         foreach q [expr {$p eq "" ? {legacy v2} : [list $p]}] {
             dict unset Bundles [list $jid $dev $q]
             dict unset HealAt [list $jid $dev $q]
-        }
-        dict unset Answered [list $jid $dev]
-        if {$p in {"" legacy}} {
-            $self SetSession $jid $dev ""
-            $self Save [list session $jid $dev]
+            dict unset Answered [list $jid $dev $q]
+            $self SetSession $jid $dev "" $q
+            $self Save [list session $jid $dev $q]
         }
         if {$p eq ""} { $self PutRow $jid $dev "" }
     }
@@ -3056,54 +3302,115 @@ snit::type tacky_omemo {
     # Outgoing
     # =====================================================================
 
-    # Produce an <encrypted/> node for a message to $chatJid, or raise:
+    # The <encrypted/> nodes of a message to $chatJid, in wire order, or
+    # raise:
     #   TACKY_OMEMO_NOT_READY  a device list or bundle is being fetched; the
     #                         caller keeps the row pending and retries on
     #                         omemo:<SessionReady> / <DevicelistResolved> /
     #                         <SelfReady>.
     #   TACKY_OMEMO_TERMINAL   no fetch would help; the send has failed.
-    # The body text is what is encrypted: OMEMO 0.3 has no envelope, so
-    # `extra` -- nodes an OMEMO 2 envelope would carry beside the body, a
-    # XEP-0447 share or a <replace/> -- goes nowhere, and message.tcl's
+    # Each device gets one key, under the best profile it speaks that the
+    # chat's mode allows (Plan): the :2 element for those on a :2 list, ours
+    # this device included, and the 0.3 one for those on a legacy list
+    # alone -- the double envelope (EncryptDual), the 0.3 element first,
+    # each under its own payload key, when the devices are mixed; one
+    # element otherwise. Under 0.3 the body text is what is encrypted: it
+    # has no envelope, so `extra` -- the nodes an envelope carries beside the
+    # body, a XEP-0447 share, a <replace/> -- goes nowhere, and message.tcl's
     # BuildMessageStanza puts the pointers beside the ciphertext, the 0.3
-    # convention. A room's chat (room@service?join) goes to EncryptRoom,
-    # which chooses the members.
+    # convention. Under OMEMO 2 the payload is a XEP-0420 envelope holding
+    # the body and `extra` (SceSeal). A room's chat (room@service?join) goes
+    # to PlanRoom, which chooses the members; its envelope is addressed to
+    # the room.
+    method encrypt_message {chatJid plaintext {extra {}}} {
+        if {[string match {*\?join} $chatJid]} {
+            set to [::xmpp::client::omemo::roomOf $chatJid]
+            set r [$self PlanRoom $to [$self ModeProfiles $to]]
+        } else {
+            set to [jid bare $chatJid]
+            set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
+        }
+        set out {}
+        set ps [lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]]
+        foreach p {legacy v2} {
+            if {$p ni $ps} continue
+            if {$p eq "v2"} {
+                set sealed [tacky::omemo::ratchet payload seal [$self SceSeal \
+                    [list [j body -ns $::xmpp::client::omemo::NS_CLIENT -body $plaintext] {*}$extra] \
+                    $to] -profile v2]
+            } else {
+                set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
+            }
+            set keys [$self Wrap [dict get $r targets] $p [dict get $sealed key_material]]
+            lappend out [::xmpp::client::omemo::encToNode [dict create profile $p \
+                sender_device $Device keys $keys iv [dict getdef $sealed iv ""] \
+                payload [dict get $sealed ciphertext]]]
+        }
+        return $out
+    }
+
+    # One <encrypted/> node under OMEMO 0.3 alone, for what has nowhere to
+    # put an envelope: the DTLS fingerprint of a call (calls.tcl), opened by
+    # decryptElement. Raises as encrypt_message does, and
+    # {TACKY_OMEMO_TERMINAL MODE} for a chat set to OMEMO 2 alone.
     method encrypt {chatJid plaintext {extra {}}} {
         set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
-        if {[string match {*\?join} $chatJid]} {
-            set r [$self EncryptRoom [::xmpp::client::omemo::roomOf $chatJid] [dict get $sealed key_material]]
-        } else {
-            set r [$self EncryptWith $chatJid [dict get $sealed key_material]]
+        set r [$self LegacyPlan $chatJid]
+        set keys [$self Wrap [dict get $r targets] legacy [dict get $sealed key_material]]
+        return [::xmpp::client::omemo::encToNode [dict create profile legacy \
+            sender_device $Device keys $keys iv [dict get $sealed iv] \
+            payload [dict get $sealed ciphertext]]]
+    }
+
+    # The plan of a send that only OMEMO 0.3 can carry (encrypt,
+    # keyTransport): refused when the chat's mode is modern.
+    method LegacyPlan {chatJid} {
+        set room [string match {*\?join} $chatJid]
+        set bare [expr {$room ? [::xmpp::client::omemo::roomOf $chatJid] : [jid bare $chatJid]}]
+        if {"legacy" ni [$self ModeProfiles $bare]} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
+                "$bare is set to OMEMO 2 alone, and this is sent under OMEMO 0.3"
         }
-        set enc [dict replace [dict get $r enc] \
-            iv [dict get $sealed iv] payload [dict get $sealed ciphertext]]
-        return [::xmpp::client::omemo::encToNode $enc]
+        if {$room} { return [$self PlanRoom $bare legacy] }
+        return [$self PlanWith $chatJid legacy]
     }
 
-    # The <encrypted/> nodes of a message, in wire order: one, the 0.3
-    # element, while OMEMO 2 (and with it the double envelope) is not spoken.
-    method encrypt_message {chatJid plaintext {extra {}}} {
-        return [list [$self encrypt $chatJid $plaintext $extra]]
+    # The XEP-0420 envelope an OMEMO 2 payload seals, as bytes: $content
+    # in <content/> (a message's body, as jabber:client, and its extras; a
+    # PTE item's payload), with the affixes XEP-0384 asks for -- <rpad/>
+    # (the length hidden), <from/> our bare JID, <to/> the bare JID it is
+    # for ($to: the peer, or the room), <time/> -- which the ratchet then
+    # vouches for (Contract B, ::tacky::xmpp::sce).
+    method SceSeal {content to} {
+        set env [::tacky::xmpp::sce::wrap $content -to $to -from $accountJid -time 1 -rpad 1]
+        return [::tacky::xmpp::sce::serialize $env]
     }
 
-    # Encrypt $material for $chatJid's devices and ours (Encrypt), or raise
-    # as `encrypt` does. A device list still to come is fetched and holds
-    # the send, ours included; so are missing bundles, which jump the queue.
-    # A peer reached by no device is asked for its bundles once more before
-    # the send fails (RefetchForSend).
-    method EncryptWith {chatJid material} {
+    # The plan (Plan) for $chatJid's devices and ours under $ps, or raise as
+    # encrypt_message does. A device list still to come is fetched and
+    # holds the send, ours included; so are missing bundles, which jump the
+    # queue. A peer reached by no device is asked for its bundles once more
+    # before the send fails (RefetchForSend).
+    method PlanWith {chatJid ps} {
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY "OMEMO account not initialised yet"
         }
-        set ps [$self ProfilesFor $chatJid]
-        if {![dict exists $Lists [list $accountJid legacy]]} {
-            $self FetchDevicelist $accountJid legacy [list apply {args {}}]
-            return -code error -errorcode TACKY_OMEMO_NOT_READY "own device list not fetched yet"
+        set chatJid [jid bare $chatJid]
+        # Raises while a list of the peer's is to come, or when none names
+        # a device; our own lists and the plan take every profile allowed,
+        # so our devices are reached whichever the peer's speak.
+        $self ProfilesFor $chatJid $ps
+        foreach p $ps {
+            if {![dict exists $Lists [list $accountJid $p]]} {
+                $self FetchDevicelist $accountJid $p [list apply {args {}}]
+                return -code error -errorcode TACKY_OMEMO_NOT_READY "own $p device list not fetched yet"
+            }
         }
-        set r [$self Encrypt [list $chatJid] $material]
+        set r [$self Plan [list $chatJid] $ps]
         switch -- [dict get $r status] {
             ok {
-                jlog debug "OMEMO encrypt -> $chatJid: [llength [dict get $r recipients]] device(s)"
+                jlog debug "OMEMO encrypt -> $chatJid: [llength [dict get $r targets]] device(s)\
+                    ([join [lmap t [dict get $r targets] { lindex $t 2 }] { }])"
                 return $r
             }
             not_ready {
@@ -3119,32 +3426,39 @@ snit::type tacky_omemo {
         if {[$self RefetchForSend $chatJid $ps]} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY "fetching keys for $chatJid again"
         }
+        if {[llength [lsearch -all -index 2 -exact [dict get $r left] downgrade]]} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL DOWNGRADE} \
+                "no usable recipients for $chatJid: its OMEMO 2 keys are withheld"
+        }
         return -code error -errorcode TACKY_OMEMO_TERMINAL "no usable recipients for $chatJid"
     }
 
-    # Fetch what an Encrypt said is missing; bundles at the head of the queue
+    # Fetch what a Plan said is missing; bundles at the head of the queue
     # when $urgent (a send waits for them).
     method FetchMissing {r urgent} {
-        foreach jid [dict get $r missing_device_lists] {
-            $self FetchDevicelist $jid legacy [list apply {args {}}]
+        foreach entry [dict get $r missing_device_lists] {
+            lassign $entry jid p
+            $self FetchDevicelist $jid $p [list apply {args {}}]
         }
-        foreach addr [dict get $r missing_bundles] {
-            lassign $addr jid dev
-            $self FetchBundle $jid $dev legacy [list apply {args {}}] $urgent
+        foreach entry [dict get $r missing_bundles] {
+            lassign $entry jid dev p
+            $self FetchBundle $jid $dev $p [list apply {args {}}] $urgent
         }
     }
 
     # A key-transport message for $peerBare's devices (XEP-0396, JET over
     # OMEMO): an <encrypted/> with no payload whose wrapped key is a fresh
-    # $keyLen-byte file key, the IV in the header's <iv/>. Returns {enc NODE
-    # key K iv V}: the node goes in the Jingle <security/>, K and V seal the
-    # file (tacky::omemo::media_encrypt_with). Readiness is `encrypt`'s.
+    # $keyLen-byte file key, the IV in the header's <iv/>, which only OMEMO
+    # 0.3's element has (LegacyPlan). Returns {enc NODE key K iv V}: the
+    # node goes in the Jingle <security/>, K and V seal the file
+    # (tacky::omemo::media_encrypt_with). Readiness is `encrypt`'s.
     method keyTransport {peerBare {keyLen 16}} {
         set key [tacky::crypto::random $keyLen]
         set iv [tacky::crypto::random 12]
-        set r [$self EncryptWith [jid bare $peerBare] $key]
-        return [dict create enc [::xmpp::client::omemo::encToNode [dict replace [dict get $r enc] iv $iv]] \
-            key $key iv $iv]
+        set r [$self LegacyPlan [jid bare $peerBare]]
+        set keys [$self Wrap [dict get $r targets] legacy $key]
+        return [dict create enc [::xmpp::client::omemo::encToNode [dict create profile legacy \
+            sender_device $Device keys $keys iv $iv payload ""]] key $key iv $iv]
     }
 
     # The inverse, on a peer's <security/>: the key-transport <encrypted/> is
@@ -3237,18 +3551,39 @@ snit::type tacky_omemo {
 
     # -- XEP-0477: OMEMO 2 as a PTE mechanism ---------------------------------
     #
-    # An item of a pubsub node encrypted for someone (pte.tcl) under
-    # urn:xmpp:omemo:2: the payload in a XEP-0420 envelope, which OMEMO 0.3
-    # has no place for, so an item is never written under it. With OMEMO 2
-    # not spoken, encrypt_item refuses, and decrypt_item refuses what it
-    # cannot read once the wrapper is checked: {TACKY_PTE MALFORMED|TYPE|BY}
-    # for the wrapper, then {TACKY_OMEMO_TERMINAL V2_OFF}. chatsync's sealed
-    # mechanism is what our own nodes are read under.
+    # An item of a pubsub node encrypted for someone (XEP-0477 Pubsub
+    # Targeted Encryption, pte.tcl): the OMEMO 2 element a 1:1 message to
+    # $targetJid would carry under mode modern -- the same devices (theirs
+    # and ours), the same trust, the same fetches -- whose XEP-0420
+    # envelope holds $payloadNode as its <content/> (no <body/>), <to/> the
+    # target, <from/> us. Wrapped in <encrypted xmlns='urn:xmpp:pte:0'
+    # by='<our bare JID>' type='urn:xmpp:omemo:2'/>. Raises as
+    # encrypt_message does (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL): an
+    # item is never sent under OMEMO 0.3, which has no envelope to hold it,
+    # so a target whose devices speak only 0.3 is unreachable.
     method encrypt_item {targetJid payloadNode} {
-        return -code error -errorcode {TACKY_OMEMO_TERMINAL V2_OFF} \
-            "a PTE item is encrypted with OMEMO 2 only, and OMEMO 2 is not spoken"
+        set target [jid bare $targetJid]
+        set r [$self PlanWith $target v2]
+        set sealed [tacky::omemo::ratchet payload seal \
+            [$self SceSeal [list $payloadNode] $target] -profile v2]
+        set keys [$self Wrap [dict get $r targets] v2 [dict get $sealed key_material]]
+        return [::xmpp::client::pte::wrap [jid bare $accountJid] $::xmpp::client::pte::OMEMO2 \
+            [::xmpp::client::omemo::encToNode [dict create profile v2 sender_device $Device \
+                keys $keys iv "" payload [dict get $sealed ciphertext]]]]
     }
 
+    # The payload node of a PTE item under OMEMO 2 that $fromJid published
+    # (the pubsub service's owner: a contact's PEP, or ours), opened with
+    # the rules a message from $fromJid gets (DoDecrypt: the session, trust,
+    # heal and heartbeat, records written) and its envelope's affixes
+    # checked (<from/> $fromJid; <to/> us, or for an item of ours whomever
+    # it names). `by` must name $fromJid. One-shot by nature: the ratchet
+    # consumes the message key, so the same item opens once on each device
+    # and a second open is {TACKY_PTE duplicate} -- a reader keeps what it
+    # read, as XEP-0477 §4 says. Errors: {TACKY_PTE MALFORMED|TYPE|BY} for
+    # the wrapper, TACKY_OMEMO_NOT_READY with no identity yet, and
+    # {TACKY_PTE <reason>} when the element does not open (not_for_us,
+    # crypto, untrusted, malformed, duplicate, refused, ...).
     method decrypt_item {pteNode fromJid} {
         set w [::xmpp::client::pte::unwrap $pteNode]
         if {[dict get $w type] ne $::xmpp::client::pte::OMEMO2} {
@@ -3258,20 +3593,36 @@ snit::type tacky_omemo {
         if {[catch {jid norm [dict get $w by]} by] || $by ne $peer} {
             return -code error -errorcode {TACKY_PTE BY} "the item names another publisher"
         }
-        if {[::xmpp::client::omemo::profileOf [dict get $w inner]] ne "v2"} {
+        set enc [dict get $w inner]
+        if {[::xmpp::client::omemo::profileOf $enc] ne "v2"} {
             return -code error -errorcode {TACKY_PTE MALFORMED} "no OMEMO 2 <encrypted/> inside"
         }
-        return -code error -errorcode {TACKY_OMEMO_TERMINAL V2_OFF} "OMEMO 2 is not spoken"
+        if {$Keys eq ""} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "OMEMO account not initialised yet"
+        }
+        set r [$self DoDecrypt $enc $peer 0 0 [expr {$peer eq [jid norm $accountJid] ? "*" : ""}]]
+        if {$r eq ""} {
+            return -code error -errorcode {TACKY_PTE refused} "<encrypted/> refused"
+        }
+        lassign $r kind body fp p dev reason content
+        if {$kind ne "plaintext"} {
+            set why [expr {$reason ne "" ? $reason : $kind}]
+            return -code error -errorcode [list TACKY_PTE $why] "the item does not open here: $why"
+        }
+        if {$body ne "" || [llength $content] != 1} {
+            return -code error -errorcode {TACKY_PTE MALFORMED} "the envelope holds no single payload"
+        }
+        return [lindex $content 0]
     }
 
-    # The profiles a message to $chatJid may go out under, best first: each
-    # one the peer lists a device under. A list still unknown is fetched and
-    # holds the send (TACKY_OMEMO_NOT_READY); a peer with none is
-    # TACKY_OMEMO_TERMINAL.
-    method ProfilesFor {chatJid} {
+    # The profiles of $ps (best first) that $chatJid lists a device under.
+    # A list still unknown is fetched and holds the send
+    # (TACKY_OMEMO_NOT_READY); a peer with none is TACKY_OMEMO_TERMINAL.
+    method ProfilesFor {chatJid {ps ""}} {
+        if {$ps eq ""} { set ps $::xmpp::client::omemo::PROFILES }
         set unknown [list]
         set out [list]
-        foreach p $::xmpp::client::omemo::PROFILES {
+        foreach p $ps {
             if {![dict exists $Lists [list $chatJid $p]]} {
                 lappend unknown $p
                 $self FetchDevicelist $chatJid $p [list apply {args {}}]
@@ -3285,7 +3636,7 @@ snit::type tacky_omemo {
         }
         if {![llength $out]} {
             return -code error -errorcode TACKY_OMEMO_TERMINAL \
-                "no devices on $chatJid's device lists"
+                "no devices on $chatJid's [join $ps { or }] device lists"
         }
         return $out
     }
@@ -3296,13 +3647,20 @@ snit::type tacky_omemo {
 
     # The <encrypted/> child of a stanza to read, or "" when it has none in
     # either OMEMO namespace. A dual-stack sender puts one of each in a
-    # message, so the first in document order is the wrong rule: the 0.3
-    # one is read, the profile we speak; a :2 one alone is still returned --
-    # the message is sealed, and message.tcl reads anything beside it as
-    # such -- and DoDecrypt answers it as not keyed for this device. Two of
-    # one namespace are refused: the element is returned marked `refused` on
-    # the node dict, which nothing serialises, and DoDecrypt answers it with
-    # the malformed-wire result. Only the element returned is decrypted.
+    # message, legacy first, so the first in document order is the wrong
+    # rule; this is the old stack's (reports/OMEMO_issues.md §6):
+    #   - two of one namespace: refused;
+    #   - the :2 one when it holds a key for this device (its rid, in the
+    #     <keys/> group for our bare JID), else the legacy one when that
+    #     does, else the :2 one, whose "not for this device" is the answer;
+    #   - a :2 one that does not parse (no header, a bad sid, bad base64) is
+    #     returned as it is, to fail as malformed: stepping around it to the
+    #     legacy one would let whoever broke it choose the downgrade.
+    # Only the element returned is ever decrypted, so when it fails the other
+    # is not tried either. A refusal still returns an element -- the message
+    # is OMEMO, and message.tcl reads anything beside it as sealed -- marked
+    # `refused` on the node dict, which nothing serialises, and which
+    # DoDecrypt answers with the malformed-wire result.
     method FindEncrypted {stanza} {
         set byProfile [dict create]
         foreach n [xsearch $stanza encrypted] {
@@ -3316,8 +3674,34 @@ snit::type tacky_omemo {
                 return $n
             }
         }
-        if {[dict exists $byProfile legacy]} { return [lindex [dict get $byProfile legacy] 0] }
-        return [lindex [dict getdef $byProfile v2 {}] 0]
+        set v2 [lindex [dict getdef $byProfile v2 {}] 0]
+        set legacy [lindex [dict getdef $byProfile legacy {}] 0]
+        if {$v2 eq ""} { return $legacy }
+        if {$legacy eq ""} { return $v2 }
+        if {[catch {::xmpp::client::omemo::encFromNode $v2} enc]
+                || ![string is integer -strict [dict get $enc sender_device]]
+                || [$self KeyedForUs $enc]} {
+            return $v2
+        }
+        if {![catch {::xmpp::client::omemo::encFromNode $legacy} enc] && [$self KeyedForUs $enc]} {
+            return $legacy
+        }
+        return $v2
+    }
+
+    # Whether a parsed <encrypted/> (encFromNode) carries a key for this
+    # device: under :2 in the group for our bare JID, under legacy anywhere.
+    method KeyedForUs {enc} {
+        if {$Keys eq ""} { return 0 }
+        set v2 [expr {[dict get $enc profile] eq "v2"}]
+        foreach k [dict get $enc keys] {
+            if {[dict get $k device] ne $Device} continue
+            if {!$v2} { return 1 }
+            if {![catch {jid norm [dict get $k jid]} to] && $to eq [jid norm $accountJid]} {
+                return 1
+            }
+        }
+        return 0
     }
 
     # A message encrypted with a method this client cannot read (XEP-0380):
@@ -3526,12 +3910,13 @@ snit::type tacky_omemo {
     #                            its DECRYPT_FAILED word
     #   keytransport | duplicate | dropped   nothing to show
     method DispatchDecrypt {stanza encNode peerJid} {
-        set result [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza]]
+        set result [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
+            [$self ExpectedTo $stanza $peerJid]]
         if {$result eq ""} {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set result [Malformed $encNode]
         }
-        lassign $result kind body fp p dev reason
+        lassign $result kind body fp p dev reason content
         if {$kind in {keytransport duplicate dropped}} {
             jlog debug "OMEMO $kind from $peerJid/$dev"
             return
@@ -3540,13 +3925,13 @@ snit::type tacky_omemo {
             $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
                 -reason $reason -text $body
         }
-        $client message OnMessage [$self SynthesisePlain $stanza $body $fp $p]
+        $client message OnMessage [$self SynthesisePlain $stanza $body $fp $p $content]
     }
 
     # A decrypt_error result for a DECRYPT_FAILED word.
     proc Failed {reason fp p dev} {
         return [list decrypt_error [dict get $::xmpp::client::omemo::DECRYPT_FAILED $reason] \
-            $fp $p $dev $reason]
+            $fp $p $dev $reason {}]
     }
 
     # The decrypt_error a live message gets for an <encrypted/> DoDecrypt
@@ -3563,18 +3948,26 @@ snit::type tacky_omemo {
     # See DispatchDecrypt for the result shapes. $when is the message's time
     # in unix seconds as we can vouch for it (SentAt), 0 for now: the sender
     # device's last activity.
-    method DoDecrypt {encNode peerJid isMam {when 0}} {
+    #
+    # A :2 payload is a XEP-0420 envelope (Contract B, ::tacky::xmpp::sce):
+    # its <from/> must be $peerJid and its <to/> $sceTo ("" is our own bare
+    # JID: ExpectedTo, or the room for a room message, $sceGroup 1, where
+    # the <to/> may not be left out), else the message is
+    # refused as malformed -- a message written for someone else, or by
+    # someone else, replayed into this chat. Its <body/> is the plaintext
+    # and the rest of its <content/> comes back as the result's seventh
+    # element, `content`, for SynthesisePlain.
+    method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0}} {
         set p [::xmpp::client::omemo::profileOf $encNode]
         if {[dict exists $encNode refused]} {
             jlog warn "OMEMO $p from $peerJid: [dict get $encNode refused], refused"
             return {}
         }
         set hasPayload [expr {[xsearch $encNode payload -get body] ne ""}]
-        # A profile we do not speak (:2) is not read: we publish no keys under
-        # it, so whatever it carries is not for this device, and it is
-        # answered as one with no key for us -- a placeholder for a message,
-        # nothing for a key transport -- with no heal, heartbeat or trust
-        # change.
+        # A profile we do not speak is not read: we publish no keys under it,
+        # so whatever it carries is not for this device, and it is answered
+        # as one with no key for us -- a placeholder for a message, nothing
+        # for a key transport -- with no heal, heartbeat or trust change.
         if {$p ni $::xmpp::client::omemo::PROFILES} {
             set dev [xsearch $encNode header -get @sid]
             jlog debug "OMEMO $p from $peerJid/$dev: not read, OMEMO $p is not spoken"
@@ -3629,6 +4022,7 @@ snit::type tacky_omemo {
                     # sealed under it. DispatchDecrypt never renders this kind.
                     return [list keytransport [dict get $d key] $fp $p $dev ""]
                 }
+                if {$p eq "v2"} { return [$self OpenEnvelope $d $peerJid $sceTo $sceGroup] }
                 # UTF-8 on the wire; Conversations-style privacy padding is
                 # trailing whitespace.
                 if {[catch {encoding convertfrom -profile strict utf-8 [dict get $d plaintext]} body]} {
@@ -3699,6 +4093,62 @@ snit::type tacky_omemo {
         return {}
     }
 
+    # A :2 message Unwrap opened ($d): its payload, the XEP-0420 envelope,
+    # unwrapped with its affixes checked -- <from/> the sender ($peerJid),
+    # <to/> $sceTo (our bare JID when "", whatever it names when "*";
+    # present, for a room's message, $group 1) -- into DoDecrypt's plaintext
+    # result, its <body/> the text and the rest of its <content/> the
+    # seventh element. An envelope whose affixes do not check is the `sce`
+    # placeholder, one that is no envelope the `malformed` one, each logged
+    # with why.
+    method OpenEnvelope {d peerJid sceTo {group 0}} {
+        set dev [dict get $d sender_device]
+        set fp [dict get $d sender_fingerprint]
+        if {$sceTo eq ""} { set sceTo $accountJid }
+        if {$sceTo eq "*"} {
+            # An item of our own (decrypt_item): addressed to whomever it
+            # was for, which its own <to/> says.
+            set sceTo $accountJid
+            catch {
+                set to [xsearch [::tacky::xmpp::sce::parse [dict get $d plaintext]] to -get @jid]
+                if {$to ne ""} { set sceTo $to }
+            }
+        }
+        if {[catch {::tacky::xmpp::sce::unwrap [dict get $d plaintext] \
+                -from $peerJid -to $sceTo -groupchat $group} env opts]} {
+            set ec [dict getdef $opts -errorcode ""]
+            jlog warn "OMEMO v2 from $peerJid/$dev: envelope refused ($ec): $env"
+            # Affixes that contradict the conversation are `sce`; anything
+            # that is no envelope at all, `malformed`.
+            if {[lindex $ec 0] eq "TACKY_SCE" && [lindex $ec 1] in {
+                    NO_FROM FROM_MISMATCH NO_TO TO_MISMATCH BAD_TIME TIME_SKEW}} {
+                return [Failed sce $fp v2 $dev]
+            }
+            return [Failed malformed $fp v2 $dev]
+        }
+        set body ""
+        set content {}
+        foreach c [dict get $env content] {
+            if {[dict get $c tag] eq "body"
+                    && [dict get $c ns] in [list $::xmpp::client::omemo::NS_CLIENT ""]} {
+                set body [dict get $c body]
+                continue
+            }
+            lappend content $c
+        }
+        return [list plaintext $body $fp v2 $dev "" $content]
+    }
+
+    # The bare JID a 1:1 message's envelope must be addressed to: ours for
+    # one from someone else; for one of our own from another device (a sent
+    # carbon, the archive) the bare JID it went to.
+    method ExpectedTo {stanza peerJid} {
+        if {$peerJid ne $accountJid} { return $accountJid }
+        set to [xsearch $stanza -get @to]
+        if {$to eq "" || [catch {jid bare $to} bare]} { return $accountJid }
+        return $bare
+    }
+
     # A plaintext <message/> in place of the encrypted one. Keeps @from, @to,
     # @type, @id, and the outer children XEP-0420 lets stand in the clear
     # (below) -- <stanza-id/> in particular, which messagestore needs to
@@ -3720,7 +4170,14 @@ snit::type tacky_omemo {
     # allow-list in `outsideOk` and nothing else, and what is dropped is
     # named at debug level. OMEMO 0.3 has no envelope, and its exception is
     # `LEGACY_OUTSIDE`, explained there.
-    method SynthesisePlain {origStanza plaintext fp p} {
+    #
+    # $content is the rest of an OMEMO 2 envelope's <content/> (OpenEnvelope),
+    # the sender's own word that the ratchet vouched for: it is kept beside
+    # the body -- but for what is the server's to say (SERVER_SIDE: an
+    # <occupant-id/> or <stanza-id/> inside an envelope is the sender's claim
+    # about the server, XEP-0420) and what is the encryption's own (another
+    # <encrypted/>, <encryption/> or <envelope/>), which are dropped.
+    method SynthesisePlain {origStanza plaintext fp p {content {}}} {
         set out [dict create tag message body {} tail {} children {} \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \
             decrypted 1 sender_fp $fp]
@@ -3733,6 +4190,18 @@ snit::type tacky_omemo {
         set emeChild [dict create tag encryption body {} tail {} children {} \
             ns $::xmpp::client::omemo::NS_EME attrs [dict create namespace $emeNs name OMEMO]]
         set children [list $bodyChild $emeChild]
+        set droppedIn {}
+        foreach c $content {
+            if {[::xmpp::client::omemo::inTable $::xmpp::client::omemo::SERVER_SIDE $c]
+                    || [dict get $c tag] in {body encrypted encryption envelope}} {
+                lappend droppedIn [dict get $c tag]
+                continue
+            }
+            lappend children $c
+        }
+        if {[llength $droppedIn]} {
+            jlog debug "OMEMO $p: <[join $droppedIn {/> <}]/> inside the envelope ignored"
+        }
         set droppedOut {}
         foreach c [dict get $origStanza children] {
             if {[dict get $c tag] in {encrypted body encryption}} continue
@@ -3787,12 +4256,12 @@ snit::type tacky_omemo {
             if {$room eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
-            lassign $r kind body fp p dev reason sender
+            lassign $r kind body fp p dev reason content sender
             if {$kind in {keytransport duplicate dropped own}} {
                 return [$self SynthesisePlain $msgNode "" "" $p]
             }
             if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
-            return [$self SynthesisePlain $msgNode $body $fp $p]
+            return [$self SynthesisePlain $msgNode $body $fp $p $content]
         }
         set sid [xsearch $encNode header -get @sid]
         if {![string is integer -strict $sid] || $sid <= 0} {
@@ -3821,14 +4290,14 @@ snit::type tacky_omemo {
         if {$peerJid eq $accountJid && $sid == $Device} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
-        set result [$self DoDecrypt $encNode $peerJid $mam $when]
+        set result [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid]]
         if {$result eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
-        lassign $result kind body fp p dev reason
+        lassign $result kind body fp p dev reason content
         if {$kind in {keytransport duplicate dropped}} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
         if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
-        return [$self SynthesisePlain $msgNode $body $fp $p]
+        return [$self SynthesisePlain $msgNode $body $fp $p $content]
     }
 
     # =====================================================================
@@ -4230,11 +4699,11 @@ snit::type tacky_omemo {
             return [list {*}[Failed unknown_sender "" $p $sid] ""]
         }
         if {$sender eq $accountJid && $sid == $Device} {
-            return [list own "" "" $p $sid "" $sender]
+            return [list own "" "" $p $sid "" {} $sender]
         }
-        set r [$self DoDecrypt $encNode $sender $isMam $when]
+        set r [$self DoDecrypt $encNode $sender $isMam $when $room 1]
         if {$r eq ""} { return "" }
-        return [list {*}$r $sender]
+        return [list {*}[lrange [list {*}$r {} {} {} {} {} {} {}] 0 6] $sender]
     }
 
     # A live groupchat message, from tacky_muc: the stanza to take in -- the
@@ -4252,7 +4721,7 @@ snit::type tacky_omemo {
             jlog warn "OMEMO: malformed <encrypted/> in $room; a placeholder in its place" -stanza $stanza
             set r [list {*}[Malformed $encNode] ""]
         }
-        lassign $r kind body fp p dev reason sender
+        lassign $r kind body fp p dev reason content sender
         switch -- $kind {
             keytransport - duplicate - dropped {
                 jlog debug "OMEMO $kind from $room ($sender/$dev)"
@@ -4265,7 +4734,7 @@ snit::type tacky_omemo {
                     -reason $reason -text $body -room $room
             }
         }
-        return [$self SynthesisePlain $stanza $body $fp $p]
+        return [$self SynthesisePlain $stanza $body $fp $p $content]
     }
 
     # Nothing in flight that the room's next send waits on.
@@ -4295,17 +4764,21 @@ snit::type tacky_omemo {
         }
     }
 
-    # Produce the encryption of a room message, as EncryptWith does for a
-    # chat, or raise:
+    # The plan of a room message (Plan) under $ps, as PlanWith makes one for
+    # a chat, or raise:
     #   TACKY_OMEMO_NOT_READY           the member list, a device list or a
     #                                  bundle is being fetched
     #   {TACKY_OMEMO_TERMINAL ROOM}     the room is not eligible
     #   {TACKY_OMEMO_TERMINAL MEMBERS}  some member cannot be encrypted to;
     #                                  omemo <MembersUnreachable> says who
     # The member list is the room's (see "Group chats"); a member with no
-    # device listed, or none that can be encrypted to (Encrypt's unreached),
-    # stops the send, and nothing is wrapped for anyone.
-    method EncryptRoom {room material} {
+    # device listed under $ps, or none that can be encrypted to (Plan's
+    # unreached: a member whose devices speak only 0.3 in a room set to
+    # OMEMO 2, or are withheld by the downgrade rule), stops the send, and
+    # nothing is wrapped for anyone. Each member's devices get their own
+    # best profile, so a room with an OMEMO 2-only member and a 0.3-only one
+    # gets the double envelope.
+    method PlanRoom {room ps} {
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
@@ -4327,7 +4800,7 @@ snit::type tacky_omemo {
         set members [$self RoomMembers $room]
         set unknown 0
         foreach jid [list $accountJid {*}$members] {
-            foreach p $::xmpp::client::omemo::PROFILES {
+            foreach p $ps {
                 if {![dict exists $Lists [list $jid $p]]} {
                     $self FetchDevicelist $jid $p [list apply {args {}}]
                     set unknown 1
@@ -4341,10 +4814,14 @@ snit::type tacky_omemo {
         # member -> why it cannot be reached.
         set left [dict create]
         foreach m $members {
-            if {![llength [dict getdef $Lists [list $m legacy] {}]]} { dict set left $m no_devices }
+            set any 0
+            foreach p $ps {
+                if {[llength [dict getdef $Lists [list $m $p] {}]]} { set any 1 }
+            }
+            if {!$any} { dict set left $m no_devices }
         }
         if {![dict size $left]} {
-            set r [$self Encrypt $members $material]
+            set r [$self Plan $members $ps]
             switch -- [dict get $r status] {
                 not_ready {
                     $self FetchMissing $r 0
@@ -4354,18 +4831,19 @@ snit::type tacky_omemo {
                         "fetching keys for $room's members"
                 }
                 ok {
+                    set used [lmap t [dict get $r targets] { lindex $t 2 }]
                     jlog debug "OMEMO encrypt -> $room: [llength $members] member(s),\
-                        [llength [dict get $r recipients]] device(s)"
-                    $self RoomSent $room legacy
+                        [llength [dict get $r targets]] device(s) ([join $used { }])"
+                    $self RoomSent $room [expr {"v2" in $used ? "v2" : "legacy"}]
                     return $r
                 }
             }
-            # As for a chat (EncryptWith): a member reached by no device,
+            # As for a chat (PlanWith): a member reached by no device,
             # perhaps only because one had not published its bundle when we
             # asked, is asked once more before the send fails.
             set wait 0
             foreach m [dict get $r unreached] {
-                if {[$self RefetchForSend $m legacy]} { set wait 1 }
+                if {[$self RefetchForSend $m $ps]} { set wait 1 }
                 dict set left $m no_usable_device
             }
             if {$wait} {
@@ -4595,21 +5073,26 @@ snit::type tacky_omemo {
     # until it has.
     method Heartbeat {jid dev p} {
         if {$Keys eq "" || $p ni $::xmpp::client::omemo::PROFILES} return
-        if {[$self Session $jid $dev] eq ""} {
+        if {[$self Session $jid $dev $p] eq ""} {
             jlog debug "OMEMO heartbeat $jid/$dev ($p): no session"
             return
         }
-        $self SendEmpty $jid $p [$self EmptyMessage $jid $dev]
+        $self SendEmpty $jid $p [$self EmptyMessage $jid $dev $p]
         jlog debug "OMEMO heartbeat $jid/$dev ($p): sent"
     }
 
     # The message around a payload-less <encrypted/> (a heal's key transport,
     # a heartbeat), as the old stack wrote it: a store hint, so it reaches a
     # device that is offline, and no body: there is nothing for a client
-    # without OMEMO to be told.
+    # without OMEMO to be told. Under OMEMO 2 an EME hint names it, as the
+    # old stack's did; under 0.3 none does.
     method SendEmpty {jid p enc} {
         $client write [j message -to $jid -type chat {
             j #as-is [::xmpp::client::omemo::encToNode $enc]
+            if {$p eq "v2"} {
+                j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO \
+                    -namespace [::xmpp::client::omemo::ns v2]
+            }
             j store -ns $::xmpp::client::omemo::NS_HINTS
         }]
     }
@@ -4619,14 +5102,14 @@ snit::type tacky_omemo {
     # =====================================================================
     #
     # An account collects identities: every install publishes a device id on
-    # our lists and a bundle beside it, and 0.9.9-alpha1 published them under
-    # OMEMO 2 as well, where nothing of ours reads or writes now. What the module prunes on its own (OwnBundleGone, PruneIdleOwn)
-    # is conservative by design. The user's ruling of 2026-10-01: no more
-    # automatic cleanup than that, but a manual call to wipe them -- all, or
-    # one by one, OMEMO 2 included. So everything here reads and writes both
-    # profiles whatever PROFILES says, and none of it goes through what
-    # PROFILES drives (FetchDevicelist, ApplyDevicelist): a listing changes
-    # nothing, and a wipe changes only what it was asked to.
+    # our lists and a bundle beside it, under both profiles. What the module
+    # prunes on its own (OwnBundleGone, PruneIdleOwn) is conservative by
+    # design. The user's ruling of 2026-10-01: no more automatic cleanup
+    # than that, but a manual call to wipe them -- all, or one by one, under
+    # either profile. Everything here reads and writes both profiles, and
+    # none of it goes through what PROFILES drives (FetchDevicelist,
+    # ApplyDevicelist): a listing changes nothing, and a wipe changes only
+    # what it was asked to.
     #
     #   own_devices                                         -> list of OmemoOwnDevice
     #   wipe_own_device  -device D ?-profile P?             -> OmemoWipe
@@ -4647,16 +5130,17 @@ snit::type tacky_omemo {
     # identity behind them -- keys and sessions -- and a fresh one is made,
     # drawn against our lists as a new account's is, and published
     # (RenewIdentity); the account is consistent at once, and the host hears
-    # <IdentityReady> with the new device id. Under a profile it does not
-    # speak (:2) its publication is a leftover like
-    # any other device's, and wipe_own_devices takes it without -include_self.
+    # <IdentityReady> with the new device id; the old id leaves both of our
+    # lists, whichever profile was wiped. (A profile this build did not
+    # speak would make this device's publication under it a leftover like
+    # any other device's: PROFILES decides, and both are spoken.)
     #
     # What could put a wiped device back. Our own list's +notify
     # (ApplyDevicelist) republishes only when this device is missing from it,
     # and adds only this device's id. A publish built from the list as it was
     # before the wipe (FlushOwnPrunes, retireDevice) goes through
     # PublishDevicelist, which leaves out what a wipe in flight is taking
-    # off (Wiped). The :2 list is published by nothing else. Another client still running under a wiped id puts
+    # off (Wiped), under either profile. Another client still running under a wiped id puts
     # itself back when it next connects, as every client does: wiping a
     # device in use is a choice the listing lets the user see before making.
     #
@@ -5019,8 +5503,10 @@ snit::type tacky_omemo {
         jlog inform "OMEMO this device ($old) was wiped from our lists; making a new identity"
         $self EnsureAccount $taken
         foreach p $::xmpp::client::omemo::PROFILES {
-            set devices [dict getdef $remaining $p \
-                [dict getdef $Lists [list $accountJid $p] {}]]
+            # The old identity is gone under every profile, not only the
+            # one wiped: its id leaves each list the new device goes on.
+            set devices [lsearch -all -inline -not -exact [dict getdef $remaining $p \
+                [dict getdef $Lists [list $accountJid $p] {}]] $old]
             dict unset Lists [list $accountJid $p]
             $self PublishBundle $p 1
             $self ApplyDevicelist $accountJid $p $devices
@@ -5192,8 +5678,10 @@ snit::type tacky_omemo {
     # a fresh identity exists some round trips before its list goes out
     # (the bundle first, ListHeld), and a peer that fetched the list in
     # between reads no device and cannot seal anything for us.
+    #
+    # Our legacy list, as a call's sealed elements are 0.3 ones (encrypt).
     method listed_device_id {} {
-        if {$Keys eq "" || ![llength [$self ListedProfiles $accountJid $Device]]} {
+        if {$Keys eq "" || "legacy" ni [$self ListedProfiles $accountJid $Device]} {
             return 0
         }
         return $Device
@@ -5273,9 +5761,10 @@ snit::type tacky_omemo {
     # KeyChanged), "" otherwise,
     # profiles the generations it speaks that we speak too (listed now, or
     # proven before), last_active when its latest message that decrypted was
-    # sent (unix seconds, 0 for none; DoDecrypt's $when). A label is an
-    # OMEMO 2 list's and downgrade OMEMO 2's rule, so neither is ever set
-    # while OMEMO 2 is not spoken.
+    # sent (unix seconds, 0 for none; DoDecrypt's $when), label its :2
+    # list's when the signature verifies (DeviceLabel), downgrade whether
+    # the downgrade rule holds it back (a device on a legacy list that is
+    # proven to speak OMEMO 2 and cannot be written in it: Downgraded).
     # For a room, the rows of every member's devices (not our own: those are
     # our account's list), each naming its member in `jid`.
     tackymethod trust_list {args} {
@@ -5295,12 +5784,13 @@ snit::type tacky_omemo {
                 active          [dict get $row active] \
                 fingerprint     [dict get $row fingerprint] \
                 new_fingerprint [dict get $row new_fingerprint] \
-                label           "" \
+                label           [$self device_label -jid $jid -device [dict get $row device]] \
                 profiles        [lmap p $::xmpp::client::omemo::PROFILES {
                     if {$p ni [concat [dict get $row listed] [dict get $row proven]]} continue
                     set p
                 }] \
-                downgrade       0 \
+                downgrade       [expr {"legacy" in [dict get $row listed]
+                    && [$self Downgraded $jid [dict get $row device]]}] \
                 last_active     [dict get $row last_active] \
                 verified        [expr {[dict get $row trust] eq "trusted"
                     && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}]
@@ -5694,8 +6184,10 @@ snit::type tacky_omemo {
         }
         set before [dict get $row trust]
         set trust [expr {$before eq "untrusted" ? "untrusted" : "undecided"}]
-        $self ForgetDevice $peerJid $peerDev legacy
-        $self PutRow $peerJid $peerDev [dict replace $row key $newKey trust $trust new_key ""]
+        # The old key's sessions and bundles go under both profiles: the key
+        # is the device's, whichever profile it speaks.
+        foreach q {legacy v2} { $self ForgetDevice $peerJid $peerDev $q }
+        $self PutRow $peerJid $peerDev [dict remove [dict replace $row key $newKey trust $trust new_key ""] key_v2]
         $self NoteVerified $peerJid $peerDev $trust
         if {$trust ne $before} {
             $client emit omemo <TrustChanged> -jid $peerJid -device $peerDev -state $trust
@@ -5703,19 +6195,51 @@ snit::type tacky_omemo {
         $self EmitTrustList $peerJid
     }
 
-    # The per-chat OMEMO mode (RESERVED at 0.9.9-alpha6, reserved.tcl): which
-    # profiles a chat speaks -- legacy (0.3 alone), modern (OMEMO 2 with
-    # XEP-0420 alone, a 0.3-only device refused) or auto (the double
-    # envelope, both as the peer's devices demand; the default). Today OMEMO
-    # 0.3 alone is spoken (PROFILES); OmemoTrust's profiles and downgrade
-    # already tell per device what is.
+    # The per-chat OMEMO mode: which profiles a chat speaks --
+    #   auto    both, each device under the best it speaks (OMEMO 2 over
+    #           0.3; the double envelope when they are mixed), the default
+    #   legacy  OMEMO 0.3 alone: every device on a legacy list, whatever
+    #           else it speaks; one on the :2 list alone is not reached
+    #   modern  OMEMO 2 with XEP-0420 alone: a device on the legacy list
+    #           alone is not reached (left out and logged; a peer or member
+    #           with nothing else is unreachable, and the send fails)
+    # kept per chat in the account's settings (omemo.mode.<jid>, a room
+    # under its bare JID). What is read is never limited by it: a message
+    # under either profile is read in every mode.
     #   omemo set_mode -acc A -jid J -mode legacy|modern|auto -> ""
     #   omemo mode     -acc A -jid J                          -> the mode
     tackymethod set_mode {args} {
-        tacky_not_implemented "omemo set_mode" XEP-0384
+        set mode [dict get $args -mode]
+        if {![dict exists $::xmpp::client::omemo::MODES $mode]} {
+            return -code error -errorcode {OMEMO BAD_ARGS} \
+                "-mode must be legacy, modern or auto, not \"$mode\""
+        }
+        $client setting set -key omemo.mode.[$self ModeKey [dict get $args -jid]] \
+            -value [expr {$mode eq "auto" ? "" : $mode}]
+        return ""
     }
     tackymethod mode {args} {
-        tacky_not_implemented "omemo mode" XEP-0384
+        return [$self ModeOf [dict get $args -jid]]
+    }
+
+    # The chat a mode is kept for: a room's bare JID (room@service?join
+    # included), else the bare JID.
+    method ModeKey {jid} {
+        if {[string match {*\?join} $jid]} { return [::xmpp::client::omemo::roomOf $jid] }
+        if {[catch {jid norm [jid bare $jid]} bare]} { return $jid }
+        return $bare
+    }
+
+    method ModeOf {jid} {
+        set v ""
+        catch {set v [$client setting get -key omemo.mode.[$self ModeKey $jid]]}
+        if {![dict exists $::xmpp::client::omemo::MODES $v]} { return auto }
+        return $v
+    }
+
+    # The profiles a message to $jid may go out under, best first.
+    method ModeProfiles {jid} {
+        dict get $::xmpp::client::omemo::MODES [$self ModeOf $jid]
     }
 
     # Automatic trust management (XEP-0450 over XEP-0434 trust messages,

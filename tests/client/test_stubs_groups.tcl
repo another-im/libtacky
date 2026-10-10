@@ -25,8 +25,6 @@ set stubs {
     bookmarks pin                {jid room@muc.example.com pinned 1}         XEP-0469
     omemo    set_auto_trust      {enabled 1}                                 XEP-0450
     omemo    auto_trust          {}                                          XEP-0450
-    omemo    set_mode            {jid bob@example.com mode modern}            XEP-0384
-    omemo    mode                {jid bob@example.com}                       XEP-0384
     stories  publish             {path /tmp/story.jpg caption hi expires 60} XEP-0501
     stories  delete              {id s1}                                     XEP-0501
     stories  list                {jid bob@example.com}                       XEP-0501

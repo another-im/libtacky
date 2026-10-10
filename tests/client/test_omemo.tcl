@@ -105,9 +105,6 @@ proc ::test::omemo::romeoLearnsJuliet {{p legacy} {acct ""}} {
     set dev [c omemo device_id]
     $acct set_device_list $JBARE $p [list $dev]
     $acct set_device_list $ROMEO $p [list $RDEV]
-    # A profile not spoken (:2) has no bundle of hers on the server, and
-    # romeo writes to it with no session at all (omemo_test_peer).
-    if {$p ni $::xmpp::client::omemo::PROFILES} return
     set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode $p $dev] [expr {$p eq "v2" ? $dev : "current"}]]
     if {$bundle eq ""} { error "juliet published no $p bundle" }
     $acct set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle $p]
@@ -119,7 +116,10 @@ proc ::test::omemo::romeoLearnsJuliet {{p legacy} {acct ""}} {
 proc ::test::omemo::romeoSends {text {p legacy} {acct ""} {outer {}}} {
     variable JULIET; variable JBARE; variable ROMEO
     if {$acct eq ""} { set acct $::R }
-    set r [$acct encrypt $p [list $JBARE] [encoding convertto utf-8 $text]]
+    # Under :2 the text rides in an SCE envelope addressed to juliet.
+    set pt [expr {$p eq "v2" ? [$acct envelope $text $JBARE]
+        : [encoding convertto utf-8 $text]}]
+    set r [$acct encrypt $p [list $JBARE] $pt]
     set enc [::xmpp::client::omemo::encToNode [dict get $r enc]]
     return [j message -from $ROMEO/garden -to $JULIET -type chat -id m[incr ::test::omemo::seq] {
         j #as-is $enc
@@ -348,10 +348,10 @@ test omemo-selfready-on-bus {own lists settled publishes omemo:<SelfReady>} \
         expr {[llength [::test::omemo::busEvents omemo:<SelfReady>]] > 0}
     } -result 1
 
-test omemo-notify-features-registered {caps advertises +notify for both device list nodes, the legacy one alone while :2 is off} \
+test omemo-notify-features-registered {caps advertises +notify for both device list nodes} \
     {*}$common -body {
         lsort [c features]
-    } -result eu.siacs.conversations.axolotl.devicelist+notify
+    } -result {eu.siacs.conversations.axolotl.devicelist+notify urn:xmpp:omemo:2:devices+notify}
 
 test omemo-identity-persists-across-clients {a second client on the same store has the same identity without <Ready>} \
     {*}$common -body {
@@ -594,9 +594,12 @@ proc ::test::omemo::refuseOwnLists {rounds type cond} {
             set id [xsearch $s -get @id]
             if {[info exists done($id)]} continue
             set done($id) 1
-            if {[xsearch $s pubsub items -get @node] eq [::xmpp::client::omemo::devicesNode legacy]
+            # Both lists are refused; the legacy one's fetches are counted.
+            set node [xsearch $s pubsub items -get @node]
+            if {$node in [list [::xmpp::client::omemo::devicesNode legacy] \
+                        [::xmpp::client::omemo::devicesNode v2]]
                     && [xsearch $s -get @type] eq "get"} {
-                incr fetches
+                if {$node eq [::xmpp::client::omemo::devicesNode legacy]} { incr fetches }
                 c feed [j iq -type error -id $id {
                     j error -type $type { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
                 }]
@@ -633,7 +636,8 @@ test omemo-new-account-own-list-failing-gets-identity-after-retries {a new accou
         set dev [c omemo device_id]
         list [expr {$dev != 0}] [expr {$fetches == $::xmpp::client::omemo::NEW_DEVICE_RETRIES + 1}] \
             [lsort -unique [lmap pub [srv publishes] {
-                expr {[lindex $pub 1] eq [::xmpp::client::omemo::bundlesNode legacy $dev] ? "bundle" : "list"}
+                expr {[lindex $pub 1] in [list [::xmpp::client::omemo::bundlesNode legacy $dev] \
+                    [::xmpp::client::omemo::bundlesNode v2]] ? "bundle" : "list"}
             }]]
     } -result {1 1 bundle}
 
@@ -743,7 +747,7 @@ test omemo-inbound-store-failure-undoes-the-move {a decrypt whose save fails lea
         list $first $rows [xsearch [lindex [c delivered] 0] body -get body]
     } -result [list {[OMEMO] Could not read message payload} {} {hi juliet}]
 
-test omemo-inbound-consumed-prekey-republishes {a key exchange consumes a pre-key, and the bundle is republished once (the :2 one too, while :2 is on)} \
+test omemo-inbound-consumed-prekey-republishes {a key exchange consumes a pre-key, and the bundle is republished once under each profile (the pre-keys are the device's, offered by both)} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet
@@ -754,7 +758,7 @@ test omemo-inbound-consumed-prekey-republishes {a key exchange consumes a pre-ke
         set pubs [srv publishes]
         list [llength [lsearch -all -glob $pubs "* [::xmpp::client::omemo::bundlesNode legacy $dev] *"]] \
              [llength [lsearch -all -glob $pubs "* [::xmpp::client::omemo::bundlesNode v2 $dev] *"]]
-    } -result {1 0}
+    } -result {1 1}
 
 # A bounce is our own message coming back (type='error', from the peer, our
 # sid, our keys). Read as the peer's it was a device of romeo's with our id, a
@@ -1932,8 +1936,9 @@ test omemo-own-device-label-read-back-without-omemo-2 {this device's label is th
 
 # ---- OMEMO 2 listings and bundles ------------------------------------------------
 #
-# OMEMO 2 is not spoken: a peer's :2 list or bundle, verified or not, is
-# neither fetched nor taken for anything, and a send goes out under 0.3.
+# A :2 listing alone proves nothing: what is sent under 0.3 (encrypt, a
+# call's sealed element) still reaches a device whose :2 keys are not to be
+# had, unless it is proven to speak :2 (the downgrade rule, below).
 
 test omemo-downgrade-listing-alone-proves-nothing {a :2 listing without a bundle that verifies does not stop legacy} \
     {*}$common -body {
@@ -2010,7 +2015,7 @@ proc ::test::omemo::childTags {s} {
 }
 
 
-test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions and retractions beside the ciphertext are dropped under both profiles (legacy alone while :2 is off); the legacy profile keeps the share, without its sources, and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps neither} \
+test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions and retractions beside the ciphertext are dropped under both profiles; the legacy profile keeps the share, without its sources, and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps neither} \
     {*}$common -body {
         ::test::omemo::up
         set out {}
@@ -2034,7 +2039,7 @@ test omemo-outer-content-dropped {OOB, SIMS, BOB, reactions and retractions besi
                 [llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0 sources]]
         }
         set out
-    } -result {legacy {authentic text} {body encryption fallback file-sharing stanza-id} 0}
+    } -result {v2 {authentic text} {body encryption stanza-id} 0 legacy {authentic text} {body encryption fallback file-sharing stanza-id} 0}
 
 test omemo-outer-routing-kept {the server's side of the stanza and a peer's signalling still stand beside the ciphertext (under the first profile spoken)} \
     {*}$common -body {
@@ -2178,10 +2183,10 @@ test omemo-decrypted-message-is-not-dumped-in-the-log {a stanza dump of a decryp
 
 # ---- which <encrypted/> is read ----------------------------------------------
 #
-# A dual-stack sender puts a legacy and a :2 element in one message. The 0.3
-# one is read, the profile spoken here; a :2 one alone reads as not keyed for
-# this device. Two of one namespace are refused, and the element chosen is
-# the only one tried.
+# A dual-stack sender puts a legacy and a :2 element in one message. The :2
+# one is read when it has a key for this device, else the 0.3 one when that
+# does, else the :2 one, whose "not for this device" is the answer. Two of
+# one namespace are refused, and the element chosen is the only one tried.
 
 # The <encrypted/> of a message romeoSends built.
 proc ::test::omemo::encOf {msg} { lindex [xsearch $msg encrypted] 0 }
@@ -2227,7 +2232,7 @@ test omemo-rx-legacy-read-when-v2-has-no-key-for-us {a legacy element keyed for 
         ::test::omemo::readAs
     } -result {old eu.siacs.conversations.axolotl {}}
 
-test omemo-rx-neither-keyed-is-not-for-us-under-v2 {with our key in neither element the message is one placeholder, reported under :2 (under legacy while :2 is off)} \
+test omemo-rx-neither-keyed-is-not-for-us-under-v2 {with our key in neither element the message is one placeholder, reported under :2} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoKeysOtherDevice legacy
@@ -2238,7 +2243,7 @@ test omemo-rx-neither-keyed-is-not-for-us-under-v2 {with our key in neither elem
         c feed [::test::omemo::romeoSendsEnvelopes [list $l $v]]
         ::test::omemo::readAs
     } -result [list {{[OMEMO] Message not encrypted for this device}} \
-        eu.siacs.conversations.axolotl not_for_us]
+        urn:xmpp:omemo:2 not_for_us]
 
 test omemo-rx-two-elements-of-one-namespace-are-refused {two :2 elements, or two legacy ones, are refused unread, and a live message leaves the malformed placeholder and a <DecryptFailed> in its place rather than vanishing} \
     {*}$common -body {
@@ -2405,14 +2410,15 @@ test omemo-trust-on-this-device-is-a-transition-error {setting this device's own
              [::test::omemo::errcode {c omemo trust -jid $::test::omemo::JBARE -device $own -state trusted}]
     } -result {{OMEMO TRUST_TRANSITION} {OMEMO TRUST_TRANSITION}}
 
-# ---- OMEMO 0.3 alone ---------------------------------------------------------------
+# ---- OMEMO 2 beside OMEMO 0.3 ------------------------------------------------------
 #
-# The user's ruling of 2026-10-01: OMEMO 0.3 alone, both ways. Nothing under
-# urn:xmpp:omemo:2 is published, fetched or subscribed to; a 1:1 message is
-# one 0.3 element; a :2 element that comes in is never unwrapped, and alone
-# it reads as a message not encrypted for this device; and a device once
-# proven to speak :2 (a proof kept with its row, from an earlier version) is
-# written and read in 0.3 like any other.
+# Both profiles at once, under one identity: both lists and both bundles
+# published, each peer device written under the best profile it is listed
+# under (OMEMO 2 over 0.3), the double envelope when a chat's devices are
+# mixed, a :2 payload a XEP-0420 envelope whose affixes are checked, the
+# downgrade rule, and the per-chat mode. These run on the binding's
+# `-profile v2` forms and ::tacky::xmpp::sce; until those are merged,
+# omemo_v2_standin.tcl stands in for them.
 
 # The pubsub nodes under urn:xmpp:omemo:2 that juliet's IQs named, and the
 # :2 elements her messages carried.
@@ -2432,8 +2438,7 @@ proc ::test::omemo::v2Traffic {} {
 }
 
 # Romeo's device proven to speak :2 by his :2 bundle, in juliet's stored
-# rows, as an earlier version of this client would have left it; his 0.3
-# keys are on the server.
+# rows; his 0.3 keys are on the server.
 proc ::test::omemo::romeoProvenV2 {} {
     variable ROMEO; variable RDEV
     romeoOffers legacy
@@ -2441,48 +2446,351 @@ proc ::test::omemo::romeoProvenV2 {} {
     c omemo PutRow $ROMEO $RDEV [dict replace [c omemo Row $ROMEO $RDEV] proven {v2 legacy}]
 }
 
-test omemo-legacy-only-no-v2-on-the-wire {with :2 off a connect and a send to a peer on both stacks publish, fetch and send nothing under urn:xmpp:omemo:2} \
+# Juliet's message nodes to romeo, the fetches it needs answered first.
+proc ::test::omemo::sendToRomeo {text {extra {}}} {
+    catch {c omemo encrypt_message $::test::omemo::ROMEO warm}
+    settle
+    c omemo encrypt_message $::test::omemo::ROMEO $text $extra
+}
+
+# What a peer device reads of one of juliet's elements: its status, and the
+# body (under :2 out of the envelope, whose affixes it checks: from juliet,
+# to $to) or the 0.3 plaintext.
+proc ::test::omemo::peerReads {peer node {to ""}} {
+    set d [$peer decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $node]]
+    if {[dict get $d status] ne "ok"} { return [dict get $d status] }
+    if {[dict get $d profile] eq "v2"} {
+        if {$to eq ""} { set to [$peer account_jid] }
+        set env [::tacky::xmpp::sce::unwrap [dict get $d plaintext] \
+            -from $::test::omemo::JBARE -to $to]
+        set body [lindex [lmap c [dict get $env content] {
+            if {[dict get $c tag] ne "body"} continue
+            dict get $c body
+        }] 0]
+        return [list ok $body [lmap c [dict get $env content] { dict get $c tag }]]
+    }
+    return [list ok [encoding convertfrom utf-8 [dict get $d plaintext]]]
+}
+
+# A second device of romeo's (5151) on his legacy list alone, beside 4242.
+proc ::test::omemo::romeoSecondLegacyDevice {} {
+    variable ROMEO; variable RDEV
+    set ::R2 [omemo_peer $ROMEO 5151]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list $RDEV 5151]]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy 5151] current \
+        [::xmpp::client::omemo::bundleToNode [$::R2 bundle legacy]]
+}
+
+test omemo-v2-first-connect-publishes-both-generations {both device lists and both bundles go out, the :2 bundle as this device's item on the one :2 node, with max_items and an open access model} \
     {*}$common -body {
         ::test::omemo::up
-        ::test::omemo::romeoOffers legacy
-        ::test::omemo::romeoOffers v2
-        catch {c omemo encrypt_message $::test::omemo::ROMEO x}
-        ::test::omemo::settle
-        set nodes [c omemo encrypt_message $::test::omemo::ROMEO "only 0.3"]
         set dev [c omemo device_id]
-        set published [lsort [lmap pub [srv publishes] { lindex $pub 1 }]]
-        list [::test::omemo::v2Traffic] \
-             [expr {$published eq [lsort [list [::xmpp::client::omemo::devicesNode legacy] \
-                [::xmpp::client::omemo::bundlesNode legacy $dev]]]}] \
-             [lsort [c features]] [lmap n $nodes { dict get $n ns }]
-    } -result {{} 1 eu.siacs.conversations.axolotl.devicelist+notify eu.siacs.conversations.axolotl}
+        set published [lsort [lmap pub [srv publishes] { lrange $pub 1 2 }]]
+        set opts {}
+        foreach s [c written] {
+            if {[xsearch $s pubsub publish -get @node] ne [::xmpp::client::omemo::bundlesNode v2]} continue
+            foreach f [xsearch $s pubsub publish-options x field] {
+                lappend opts [xsearch $f -get @var] [xsearch $f value -get body]
+            }
+        }
+        set v2b [srv item $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode v2] $dev]
+        list [expr {$published eq [lsort [list \
+                [list [::xmpp::client::omemo::devicesNode legacy] current] \
+                [list [::xmpp::client::omemo::bundlesNode legacy $dev] current] \
+                [list [::xmpp::client::omemo::devicesNode v2] current] \
+                [list [::xmpp::client::omemo::bundlesNode v2] $dev]]]}] \
+             [dict get $opts pubsub#max_items] [dict get $opts pubsub#access_model] \
+             [expr {[::xmpp::client::omemo::deviceListFromNode \
+                [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current]] eq $dev}] \
+             [expr {[dict get [::xmpp::client::omemo::bundleFromNode $v2b v2] identity_key]
+                eq [tacky::omemo::ratchet identity_convert \
+                    [binary decode hex [c omemo own_fingerprint]] -from legacy -to v2]}] \
+             [llength [xsearch $v2b prekeys pk]]
+    } -result {1 max open 1 1 100}
 
-test omemo-legacy-only-one-element-for-a-peer-on-both-stacks {with :2 off a peer on both stacks gets one 0.3 element, which it reads} \
+test omemo-v2-outbound-to-a-peer-on-v2-alone {a peer whose device is on the :2 list alone gets one :2 element, its envelope from juliet to romeo, and reads it} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers v2
+        set nodes [::test::omemo::sendToRomeo "hello under :2"]
+        list [lmap n $nodes { dict get $n ns }] [::test::omemo::peerReads $::R [lindex $nodes 0]] \
+            [lsort -unique [xsearch [lindex $nodes 0] header keys -gather @jid]]
+    } -result {urn:xmpp:omemo:2 {ok {hello under :2} body} {juliet@capulet.lit romeo@montague.lit}}
+
+test omemo-v2-preferred-when-both {a device on both lists gets the :2 key alone: one :2 element, no 0.3 one} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
         ::test::omemo::romeoOffers v2
-        catch {c omemo encrypt_message $::test::omemo::ROMEO x}
-        ::test::omemo::settle
-        set nodes [c omemo encrypt_message $::test::omemo::ROMEO "hello in 0.3"]
-        set d [$::R decrypt $::test::omemo::JBARE \
-            [::xmpp::client::omemo::encFromNode [lindex $nodes 0]]]
-        list [llength $nodes] [dict get [lindex $nodes 0] ns] [dict get $d status] \
-             [encoding convertfrom utf-8 [dict get $d plaintext]] \
-             [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2]]
-    } -result {1 eu.siacs.conversations.axolotl ok {hello in 0.3} 0}
+        set nodes [::test::omemo::sendToRomeo "the newer one"]
+        list [lmap n $nodes { dict get $n ns }] [lindex [::test::omemo::peerReads $::R [lindex $nodes 0]] 1]
+    } -result {urn:xmpp:omemo:2 {the newer one}}
 
-test omemo-legacy-only-peer-on-v2-alone-is-terminal {with :2 off a peer whose devices are on the :2 list alone has no device to send to} \
+test omemo-v2-double-envelope-for-mixed-devices {a peer with one device on the :2 list and one on the legacy list alone gets both elements, 0.3 first; each device reads its own, and the extras ride in the :2 envelope only} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers v2
-        set first [::test::omemo::errcode {c omemo encrypt_message $::test::omemo::ROMEO x}]
-        ::test::omemo::settle
-        list $first [::test::omemo::errcode {c omemo encrypt_message $::test::omemo::ROMEO x}] \
-             [::test::omemo::v2Traffic]
-    } -result {TACKY_OMEMO_NOT_READY TACKY_OMEMO_TERMINAL {}}
+        ::test::omemo::romeoSecondLegacyDevice
+        set nodes [::test::omemo::sendToRomeo "to both" \
+            [list [j replace -ns urn:xmpp:message-correct:0 -id earlier]]]
+        lassign $nodes l v
+        list [lmap n $nodes { dict get $n ns }] \
+            [::test::omemo::peerReads $::R2 $l] [::test::omemo::peerReads $::R $v] \
+            [xsearch $l header key -gather @rid] [lsort -unique [xsearch $v header keys key -gather @rid]] \
+            [expr {[c omemo device_id] in [xsearch $v header keys key -gather @rid]}]
+    } -result {{eu.siacs.conversations.axolotl urn:xmpp:omemo:2} {ok {to both}} {ok {to both} {body replace}} 5151 * 1} -match glob
 
-test omemo-legacy-only-retire-leaves-the-legacy-list {with :2 off retireDevice republishes the legacy list without this device and leaves the :2 one alone} \
+test omemo-v2-inbound {a :2 message is read out of its envelope, under the :2 marker, and its envelope's other content reaches the message module} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        set envb [$::R envelope "fixed text" $::test::omemo::JBARE [list \
+            [j replace -ns urn:xmpp:message-correct:0 -id earlier] \
+            [j occupant-id -ns urn:xmpp:occupant-id:0 -id forged]]]
+        set r [$::R encrypt v2 [list $::test::omemo::JBARE] $envb]
+        c clear
+        c feed [::test::omemo::romeoSendsEnvelopes [list [::xmpp::client::omemo::encToNode [dict get $r enc]]]]
+        set s [lindex [c delivered] 0]
+        list {*}[::test::omemo::readAs] [xsearch $s replace -get @id] \
+            [llength [xsearch $s occupant-id]] \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] profiles] \
+            [expr {[dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] fingerprint]
+                eq [$::R fingerprint]}]
+    } -result {{{fixed text}} urn:xmpp:omemo:2 {} earlier 0 v2 1}
+
+test omemo-v2-envelope-from-another-sender-is-refused {an envelope whose <from/> is not the sender's JID is the sce placeholder, told as <DecryptFailed>} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        set envb [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap \
+            [list [j body -ns jabber:client -body "from tybalt, says romeo"]] \
+            -to $::test::omemo::JBARE -from tybalt@capulet.lit]]
+        set r [$::R encrypt v2 [list $::test::omemo::JBARE] $envb]
+        c clear
+        c feed [::test::omemo::romeoSendsEnvelopes [list [::xmpp::client::omemo::encToNode [dict get $r enc]]]]
+        ::test::omemo::readAs
+    } -result {{{[OMEMO] Message refused: written for another conversation}} urn:xmpp:omemo:2 sce}
+
+test omemo-v2-envelope-for-someone-else-is-refused {an envelope written for another recipient, delivered to juliet, is refused} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        set r [$::R encrypt v2 [list $::test::omemo::JBARE] [$::R envelope "for rosaline" rosaline@capulet.lit]]
+        c clear
+        c feed [::test::omemo::romeoSendsEnvelopes [list [::xmpp::client::omemo::encToNode [dict get $r enc]]]]
+        ::test::omemo::readAs
+    } -result {{{[OMEMO] Message refused: written for another conversation}} urn:xmpp:omemo:2 sce}
+
+test omemo-v2-sent-carbon-envelope-is-addressed-to-the-peer {a :2 message of our other device to romeo is read with its envelope addressed to romeo, not to us} \
+    {*}$common -body {
+        ::test::omemo::up
+        set ::J2 [omemo_peer $::test::omemo::JBARE 999]
+        set dev [c omemo device_id]
+        $::J2 set_device_list $::test::omemo::JBARE v2 [list $dev 999]
+        $::J2 set_bundle $::test::omemo::JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+            [srv item $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode v2] $dev] v2]
+        set r [$::J2 encrypt v2 {} [$::J2 envelope "sent from my phone" $::test::omemo::ROMEO]]
+        # Juliet's list names 999, so its key exchange is no stranger's.
+        srv put $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 [list $dev 999]]
+        c disconnect
+        ::test::omemo::up
+        c clear
+        set mam [c omemo decryptForwarded [j message -from $::test::omemo::JBARE/phone \
+            -to $::test::omemo::ROMEO -type chat -id c1 {
+                j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+            }]]
+        xsearch $mam body -get body
+    } -result {sent from my phone}
+
+test omemo-v2-mode-defaults-to-auto-and-is-kept-per-chat {mode is auto until set_mode, kept per chat (a room under its bare JID, its ?join chat included), and an unknown mode is refused} \
+    {*}$common -body {
+        ::test::omemo::up
+        set before [c omemo mode -jid $::test::omemo::ROMEO]
+        c omemo set_mode -jid $::test::omemo::ROMEO -mode modern
+        c omemo set_mode -jid lab@chat.capulet.lit?join -mode legacy
+        set bad [::test::omemo::errcode {c omemo set_mode -jid $::test::omemo::ROMEO -mode both}]
+        set after [list [c omemo mode -jid $::test::omemo::ROMEO/garden] \
+            [c omemo mode -jid lab@chat.capulet.lit] [c omemo mode -jid tybalt@capulet.lit]]
+        c omemo set_mode -jid $::test::omemo::ROMEO -mode auto
+        list $before $after $bad [c omemo mode -jid $::test::omemo::ROMEO] \
+            [c setting get -key omemo.mode.$::test::omemo::ROMEO]
+    } -result {auto {modern legacy auto} {OMEMO BAD_ARGS} auto {}}
+
+test omemo-v2-mode-legacy-writes-0.3-to-a-device-on-both {under mode legacy a device on both lists gets the 0.3 element alone, which it reads; a device on the :2 list alone is not reached} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoOffers v2
+        c omemo set_mode -jid $::test::omemo::ROMEO -mode legacy
+        set nodes [::test::omemo::sendToRomeo "plain old 0.3"]
+        set read [::test::omemo::peerReads $::R [lindex $nodes 0]]
+        srv drop $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy]
+        c disconnect
+        ::test::omemo::up
+        list [lmap n $nodes { dict get $n ns }] $read \
+            [::test::omemo::errcode {::test::omemo::sendToRomeo "unreachable"}]
+    } -result {eu.siacs.conversations.axolotl {ok {plain old 0.3}} TACKY_OMEMO_TERMINAL}
+
+test omemo-v2-mode-modern-leaves-legacy-only-devices-out {under mode modern a device on the legacy list alone is left out of a mixed send, and a peer with nothing else is unreachable} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers v2
+        ::test::omemo::romeoSecondLegacyDevice
+        c omemo set_mode -jid $::test::omemo::ROMEO -mode modern
+        set nodes [::test::omemo::sendToRomeo "only for :2"]
+        set rids [xsearch [lindex $nodes 0] header keys key -gather @rid]
+        srv drop $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2]
+        c disconnect
+        ::test::omemo::up
+        list [lmap n $nodes { dict get $n ns }] [expr {5151 in $rids}] [expr {4242 in $rids}] \
+            [::test::omemo::errcode {::test::omemo::sendToRomeo "unreachable"}]
+    } -result {urn:xmpp:omemo:2 0 1 TACKY_OMEMO_TERMINAL}
+
+test omemo-v2-modern-refuses-what-only-0.3-carries {a chat set to modern refuses a call's sealed element and a key transport, which only 0.3 carries} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        c omemo set_mode -jid $::test::omemo::ROMEO -mode modern
+        list [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO fp}] \
+             [::test::omemo::errcode {c omemo keyTransport $::test::omemo::ROMEO}]
+    } -result {{TACKY_OMEMO_TERMINAL MODE} {TACKY_OMEMO_TERMINAL MODE}}
+
+test omemo-v2-downgrade-withheld-v2-keys-fail-closed {a device proven to speak :2 whose :2 list no longer names it is not written in 0.3: the send fails closed (DOWNGRADE) and its row says downgrade; mode legacy, the user's choice, writes it in 0.3} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoProvenV2
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 {}]
+        set first [::test::omemo::errcode {::test::omemo::sendToRomeo "withheld"}]
+        set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        c omemo set_mode -jid $::test::omemo::ROMEO -mode legacy
+        set nodes [::test::omemo::sendToRomeo "as you wish"]
+        list $first [dict get $row downgrade] [dict get $row profiles] \
+            [lmap n $nodes { dict get $n ns }] [::test::omemo::peerReads $::R [lindex $nodes 0]]
+    } -result {{TACKY_OMEMO_TERMINAL DOWNGRADE} 1 {v2 legacy} eu.siacs.conversations.axolotl {ok {as you wish}}}
+
+test omemo-v2-bundle-that-fails-on-a-proven-device-is-no-fallback {a device proven to speak :2 whose :2 bundle cannot be had is not written in 0.3 by encrypt_message} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoProvenV2
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 [list $::test::omemo::RDEV]]
+        set ::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS 1
+        set e1 [::test::omemo::errcode {::test::omemo::sendToRomeo "no :2 bundle"}]
+        ::test::omemo::pause 30
+        ::test::omemo::settle
+        list [::test::omemo::errcode {c omemo encrypt_message $::test::omemo::ROMEO again}] \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] downgrade]
+    } -result {{TACKY_OMEMO_TERMINAL DOWNGRADE} 1} -cleanup {
+        set ::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS 2000
+        ::test::omemo::cleanup
+    }
+
+test omemo-v2-one-trust-row-for-both-profiles {a device on both lists, both bundles fetched, has one trust row, one pin (the 0.3 key's hex) and speaks both, newest first} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoOffers v2
+        catch {c omemo prepare_chat -jid $::test::omemo::ROMEO}
+        ::test::omemo::settle
+        set rows [c omemo trust_list -jid $::test::omemo::ROMEO]
+        list [llength $rows] [dict get [lindex $rows 0] profiles] \
+            [expr {[dict get [lindex $rows 0] fingerprint] eq [$::R fingerprint]}] \
+            [dict get [lindex $rows 0] downgrade]
+    } -result {1 {v2 legacy} 1 0}
+
+test omemo-v2-bundle-under-another-key-is-a-key-change {a :2 bundle whose identity is not the device's pinned 0.3 key is a changed key: the device is compromised} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        catch {c omemo prepare_chat -jid $::test::omemo::ROMEO}
+        ::test::omemo::settle
+        set ::R3 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 [list $::test::omemo::RDEV]]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode v2] $::test::omemo::RDEV \
+            [::xmpp::client::omemo::bundleToNode [$::R3 bundle v2]]
+        c disconnect
+        ::test::omemo::up
+        catch {c omemo prepare_chat -jid $::test::omemo::ROMEO}
+        ::test::omemo::settle
+        set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        list [dict get $row trust] [expr {[dict get $row new_fingerprint] eq [$::R3 fingerprint]}]
+    } -result {compromised 1}
+
+test omemo-v2-key-exchange-is-answered-under-v2 {romeo's :2 key exchange is answered with an empty :2 message carrying an OMEMO 2 EME hint and a store hint, which romeo reads} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        c clear
+        c feed [::test::omemo::romeoSends "hello" v2]
+        ::test::omemo::settle
+        set empty [lindex [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO] 0]
+        set enc [lindex [xsearch $empty encrypted] 0]
+        set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $enc]]
+        list [::test::omemo::bodies] [dict get $enc ns] [xsearch $empty encryption -get @namespace] \
+            [llength [xsearch $empty store]] [dict get $d status] [dict get $d is_key_transport] \
+            [llength [xsearch $enc header iv]]
+    } -result {hello urn:xmpp:omemo:2 urn:xmpp:omemo:2 1 ok 1 0}
+
+test omemo-v2-session-survives-a-restart {a :2 session goes to the store under its profile, and romeo's next :2 message reads after a restart} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers v2
+        ::test::omemo::romeoLearnsJuliet v2
+        c feed [::test::omemo::romeoSends "one" v2]
+        ::test::omemo::settle
+        set rows [[c store] module_prefix [c account_id] omemo session/]
+        set msg [::test::omemo::romeoSends "two" v2]
+        c disconnect
+        omemo_test_client create c2 -jid $::test::omemo::JULIET -store [c store]
+        c2 ready
+        ::test::omemo::settle c2
+        c2 feed $msg
+        list [expr {"v2" in [lmap {k v} $rows { lindex [split $k /] 1 }]}] \
+            [lmap s [c2 delivered] { xsearch $s body -get body }]
+    } -result {1 two}
+
+test omemo-v2-decrypt-element-reads-the-envelope {decryptElement opens a :2 element and gives its envelope's body} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        set enc [::test::omemo::encOf [::test::omemo::romeoSends "fingerprint" v2]]
+        set r [c omemo decryptElement $enc $::test::omemo::ROMEO]
+        list [dict get $r status] [dict get $r plaintext]
+    } -result {ok fingerprint}
+
+test omemo-v2-rx-preferred-when-both-have-our-key {with our key in both elements the :2 one is read} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        set l [::test::omemo::encOf [::test::omemo::romeoSends "both" legacy]]
+        ::test::omemo::romeoLearnsJuliet v2
+        set v [::test::omemo::encOf [::test::omemo::romeoSends "both" v2]]
+        c clear
+        c feed [::test::omemo::romeoSendsEnvelopes [list $l $v]]
+        ::test::omemo::readAs
+    } -result {both urn:xmpp:omemo:2 {}}
+
+test omemo-v2-rx-malformed-v2-does-not-fall-back {a :2 element that does not parse is refused, and the 0.3 one beside it is not read in its place} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        set l [::test::omemo::encOf [::test::omemo::romeoSends "legacy" legacy]]
+        set bad [j encrypted -ns urn:xmpp:omemo:2 {
+            j header -sid $::test::omemo::RDEV {
+                j keys -jid $::test::omemo::JBARE { j key -rid [c omemo device_id] -body "not base64!" }
+            }
+            j payload -body AAAA
+        }]
+        c clear
+        c feed [::test::omemo::romeoSendsEnvelopes [list $l $bad]]
+        ::test::omemo::readAs
+    } -result {{{[OMEMO] Could not read message payload}} urn:xmpp:omemo:2 malformed}
+
+test omemo-v2-retire-leaves-both-lists {retireDevice republishes both device lists without this device} \
     {*}$common -body {
         ::test::omemo::up
         set dev [c omemo device_id]
@@ -2497,94 +2805,58 @@ test omemo-legacy-only-retire-leaves-the-legacy-list {with :2 off retireDevice r
         ::test::omemo::settle
         list [::xmpp::client::omemo::deviceListFromNode \
                 [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode legacy] current]] \
-             [expr {[::xmpp::client::omemo::deviceListFromNode \
-                [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current]] eq [list $dev 777]}] \
+             [::xmpp::client::omemo::deviceListFromNode \
+                [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current]] \
              [llength [srv publishes]]
-    } -result {777 1 1}
+    } -result {777 777 2}
 
-test omemo-legacy-only-device-label-publishes-nothing {with :2 off a device label is kept in the settings and no list is published for it} \
+test omemo-v2-devicelist-carries-our-signed-label {our :2 list names this device by its label, signed with the identity key (Ed25519 form); set_device_label republishes it, other devices' labels kept as published} \
     {*}$common -body {
+        ::test::omemo::up
+        set dev [c omemo device_id]
+        srv put $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current \
+            [j devices -ns urn:xmpp:omemo:2 {
+                j device -id $dev
+                j device -id 777 -label Phone -labelsig c2lnbmVk
+            }]
+        c disconnect
         ::test::omemo::up
         srv clear_publishes
-        c clear
-        c omemo set_device_label -acc $::test::omemo::JBARE -label "laptop"
+        c omemo set_device_label -label "Juliet's laptop"
         ::test::omemo::settle
-        list [c setting get -key omemo.device_label] [srv publishes] [::test::omemo::v2Traffic]
-    } -result {laptop {} {}}
+        ::xmpp::client::omemo::deviceListFromNode \
+            [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current] skipped labels
+        set mine [dict get $labels $dev]
+        set ik [tacky::omemo::ratchet identity_convert [binary decode hex [c omemo own_fingerprint]] \
+            -from legacy -to v2]
+        list [llength [srv publishes]] [dict get $mine label] \
+            [tacky::omemo::ratchet verify $ik [encoding convertto utf-8 "Juliet's laptop"] \
+                [binary decode base64 [dict get $mine labelsig]] -profile v2] \
+            [dict get $labels 777] [c omemo device_label -jid $::test::omemo::JBARE -device $dev]
+    } -result {1 {Juliet's laptop} 1 {label Phone labelsig c2lnbmVk} {Juliet's laptop}}
 
-test omemo-legacy-only-v2-message-is-not-decrypted {with :2 off a message carrying a :2 element alone, keyed for this device, never reaches the library and reads as not encrypted for this device} \
+test omemo-v2-peer-label-counts-once-its-signature-checks {a peer's :2 label shows once its labelsig verifies under the device's pinned key; a forged one reads empty} \
     {*}$common -body {
         ::test::omemo::up
-        ::test::omemo::romeoLearnsJuliet v2
-        set msg [::test::omemo::romeoSends "for :2 readers" v2]
-        c clear
-        set ::got 0
-        ::test::omemo::withStub Unwrap args {
-            incr ::got
-            ::tacky_omemo::Snit_methodUnwrap.real $type $selfns $win $self {*}$args
-        } {
-            c feed $msg
-            set mam [c omemo decryptForwarded $msg]
-        }
+        set sig [binary encode base64 [$::R sign [encoding convertto utf-8 "Romeo's phone"] v2]]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [j devices -ns urn:xmpp:omemo:2 {
+                j device -id $::test::omemo::RDEV -label "Romeo's phone" -labelsig $sig
+                j device -id 5151 -label "Forged" -labelsig $sig
+            }]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode v2] $::test::omemo::RDEV \
+            [::xmpp::client::omemo::bundleToNode [$::R bundle v2]]
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 5151]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode v2] 5151 \
+            [::xmpp::client::omemo::bundleToNode [$::R2 bundle v2]]
+        catch {c omemo prepare_chat -jid $::test::omemo::ROMEO}
         ::test::omemo::settle
-        list {*}[::test::omemo::readAs] [xsearch $mam body -get body] $::got \
-            [c omemo Devices $::test::omemo::ROMEO] \
-            [llength [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO]] \
-            [::test::omemo::v2Traffic]
-    } -result {{{[OMEMO] Message not encrypted for this device}} urn:xmpp:omemo:2 not_for_us {[OMEMO] Message not encrypted for this device} 0 {} 0 {}}
+        list [c omemo device_label -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV] \
+             [c omemo device_label -jid $::test::omemo::ROMEO -device 5151] \
+             [lsort [lmap r [c omemo trust_list -jid $::test::omemo::ROMEO] { dict get $r label }]]
+    } -result {{Romeo's phone} {} {{} {Romeo's phone}}}
 
-test omemo-legacy-only-v2-element-of-a-call-is-not-opened {with :2 off decryptElement and openKeyTransport answer a :2 element as one with no key for this device (a decrypt_error, a not_for_us key transport), and the peer gets no row} \
-    {*}$common -body {
-        ::test::omemo::up
-        ::test::omemo::romeoLearnsJuliet v2
-        set enc [::test::omemo::encOf [::test::omemo::romeoSends "fingerprint" v2]]
-        set r [$::R key_transport_encrypt v2 [list $::test::omemo::JBARE] 16]
-        set kt [::xmpp::client::omemo::encToNode [dict get $r enc]]
-        list [dict get [c omemo decryptElement $enc $::test::omemo::ROMEO] status] \
-             [dict get [c omemo openKeyTransport $kt $::test::omemo::ROMEO] status] \
-             [c omemo Devices $::test::omemo::ROMEO]
-    } -result {decrypt_error not_for_us {}}
-
-test omemo-legacy-only-double-envelope-is-read-through-legacy {with :2 off a peer's double envelope is read through its 0.3 element, even with our key in the :2 one} \
-    {*}$common -body {
-        ::test::omemo::up
-        ::test::omemo::romeoLearnsJuliet legacy
-        set l [::test::omemo::encOf [::test::omemo::romeoSends "both" legacy]]
-        ::test::omemo::romeoLearnsJuliet v2
-        set v [::test::omemo::encOf [::test::omemo::romeoSends "both" v2]]
-        c clear
-        c feed [::test::omemo::romeoSendsEnvelopes [list $v $l]]
-        ::test::omemo::readAs
-    } -result {both eu.siacs.conversations.axolotl {}}
-
-test omemo-legacy-only-v2-key-alone-is-not-for-us {with :2 off a double envelope keyed for this device in its :2 element alone reads as not for this device, under 0.3} \
-    {*}$common -body {
-        ::test::omemo::up
-        ::test::omemo::romeoLearnsJuliet v2
-        ::test::omemo::romeoKeysOtherDevice legacy
-        set l [::test::omemo::encOf [::test::omemo::romeoSends "both" legacy]]
-        set v [::test::omemo::encOf [::test::omemo::romeoSends "both" v2]]
-        c clear
-        c feed [::test::omemo::romeoSendsEnvelopes [list $l $v]]
-        ::test::omemo::readAs
-    } -result {{{[OMEMO] Message not encrypted for this device}} eu.siacs.conversations.axolotl not_for_us}
-
-test omemo-legacy-only-stored-v2-proof-does-not-block-a-send {with :2 off a device proven to speak :2 in the stored rows is sent 0.3, key transports included, and its row reads 0.3 with no downgrade} \
-    {*}$common -body {
-        ::test::omemo::up
-        ::test::omemo::romeoProvenV2
-        catch {c omemo encrypt_message $::test::omemo::ROMEO x}
-        ::test::omemo::settle
-        set nodes [c omemo encrypt_message $::test::omemo::ROMEO "still reachable"]
-        set d [$::R decrypt $::test::omemo::JBARE \
-            [::xmpp::client::omemo::encFromNode [lindex $nodes 0]]]
-        set kt [c omemo keyTransport $::test::omemo::ROMEO]
-        set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
-        list [lmap n $nodes { dict get $n ns }] [encoding convertfrom utf-8 [dict get $d plaintext]] \
-             [dict get [dict get $kt enc] ns] [dict get $row profiles] [dict get $row downgrade]
-    } -result {eu.siacs.conversations.axolotl {still reachable} eu.siacs.conversations.axolotl legacy 0}
-
-test omemo-legacy-only-stored-v2-proof-does-not-refuse-a-message {with :2 off a 0.3 message from a device proven to speak :2 in the stored rows is read} \
+test omemo-v2-stored-v2-proof-does-not-refuse-a-message {a 0.3 message from a device proven to speak :2 is read} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoProvenV2
@@ -2593,3 +2865,102 @@ test omemo-legacy-only-stored-v2-proof-does-not-refuse-a-message {with :2 off a 
         c feed [::test::omemo::romeoSends "the only way"]
         list [::test::omemo::bodies] [c events <DecryptFailed>]
     } -result {{{the only way}} {}}
+
+test omemo-v2-unproven-device-whose-v2-bundle-fails-is-written-in-0.3 {a device on both lists, never proven to speak :2, whose :2 bundle does not verify is written in 0.3 by encrypt_message (a listing alone proves nothing)} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoOffers v2
+        set b [$::R bundle v2]
+        set sig [dict get $b signature]
+        dict set b signature [string replace $sig 0 0 [format %c [expr {([scan [string index $sig 0] %c] + 1) % 256}]]]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode v2] $::test::omemo::RDEV \
+            [::xmpp::client::omemo::bundleToNode $b]
+        # The :2 bundle refused, the legacy one is fetched by the next try.
+        catch {c omemo encrypt_message $::test::omemo::ROMEO warm}
+        ::test::omemo::settle
+        set nodes [::test::omemo::sendToRomeo "fallback"]
+        list [lmap n $nodes { dict get $n ns }] [::test::omemo::peerReads $::R [lindex $nodes 0]] \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] downgrade]
+    } -result {eu.siacs.conversations.axolotl {ok fallback} 0}
+
+# The same :2 message with its key for juliet's device damaged.
+proc ::test::omemo::breakV2Key {msg} {
+    set rid [c omemo device_id]
+    set enc [lindex [xsearch $msg encrypted] 0]
+    set header [lindex [xsearch $enc header] 0]
+    dict set header children [lmap g [dict get $header children] {
+        dict set g children [lmap k [dict get $g children] {
+            if {[xsearch $k -get @rid] eq $rid} {
+                binary scan [binary decode base64 [dict get $k body]] cu* bytes
+                lset bytes end [expr {[lindex $bytes end] ^ 1}]
+                dict set k body [binary encode base64 [binary format cu* $bytes]]
+            }
+            set k
+        }]
+        set g
+    }]
+    dict set enc children [lmap c [dict get $enc children] {
+        expr {[dict get $c tag] eq "header" ? $header : $c}
+    }]
+    dict set msg children [lmap c [dict get $msg children] {
+        expr {[dict get $c tag] eq "encrypted" ? $enc : $c}
+    }]
+    return $msg
+}
+
+test omemo-v2-broken-session-is-healed-under-v2 {a :2 message the session cannot open is the crypto placeholder, and the device is re-keyed from a fresh :2 bundle with an empty :2 message that romeo adopts} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers v2
+        ::test::omemo::romeoLearnsJuliet v2
+        c feed [::test::omemo::romeoSends "one" v2]
+        ::test::omemo::settle
+        set ack [lindex [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO] 0]
+        $::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode [lindex [xsearch $ack encrypted] 0]]
+        c clear
+        c feed [::test::omemo::breakV2Key [::test::omemo::romeoSends "two" v2]]
+        ::test::omemo::settle
+        set heal [lindex [::test::omemo::emptyMessagesTo $::test::omemo::ROMEO] 0]
+        set enc [lindex [xsearch $heal encrypted] 0]
+        set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $enc]]
+        list {*}[::test::omemo::readAs] [dict get $enc ns] [dict get $d status] \
+            [dict get $d session_established]
+    } -result {{{[OMEMO] Could not decrypt message}} urn:xmpp:omemo:2 crypto urn:xmpp:omemo:2 ok 1}
+
+test omemo-v2-our-label-is-put-right-once {our :2 list naming this device without its label is republished once with it, and a server that drops the label is not answered again} \
+    {*}$common -body {
+        c configure -client-name "Juliet (Qt)"
+        ::test::omemo::up
+        set dev [c omemo device_id]
+        srv put $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 [list $dev]]
+        c disconnect
+        srv clear_publishes
+        ::test::omemo::up
+        set first [llength [srv publishes]]
+        ::xmpp::client::omemo::deviceListFromNode \
+            [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current] skipped labels
+        # The server drops it again: our list's +notify without it.
+        c feed [j message -from $::test::omemo::JBARE -to $::test::omemo::JULIET {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node [::xmpp::client::omemo::devicesNode v2] {
+                    j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode v2 [list $dev]] }
+                }
+            }
+        }]
+        ::test::omemo::settle
+        list $first [dict get $labels $dev label] [llength [srv publishes]]
+    } -result {1 {Juliet (Qt)} 1}
+
+test omemo-v2-label-the-ratchet-will-not-sign-goes-out-unnamed {a label of exactly 32 bytes, which the ratchet refuses to sign (it would read as a key), leaves this device on our :2 list without a label} \
+    {*}$common -body {
+        ::test::omemo::up
+        set dev [c omemo device_id]
+        c omemo set_device_label -label [string repeat x 32]
+        ::test::omemo::settle
+        set labels {}
+        set devs [::xmpp::client::omemo::deviceListFromNode \
+            [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current] skipped labels]
+        list [expr {$dev in $devs}] [dict exists $labels $dev]
+    } -result {1 0}

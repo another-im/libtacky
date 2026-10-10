@@ -31,6 +31,7 @@ package provide tacky::omemoharness 0.1
 package require snit
 package require tacky::xmpp::client
 package require tacky::omemo 0.2
+package require tacky::omemov2standin
 package require tcltest
 
 snit::type omemo_test_client {
@@ -314,15 +315,17 @@ snit::type omemo_fake_server {
 # starting a session from a bundle where it has none. Its methods answer
 # what a test asks of a peer: a bundle to publish, an <encrypted/> to send
 # (as a dict, encToNode's), what it reads of one, an empty message, a
-# signature. OMEMO 2 it does not speak: a :2 element it writes carries keys
-# of random bytes, enough for a reader that recognises :2 and reads none.
+# signature. It speaks both profiles through the binding's `-profile v2`
+# forms (Contract A of the OMEMO 2 work; omemo_v2_standin.tcl until the
+# binding has them), one identity under both: a :2 payload is whatever bytes
+# the test hands it -- an SCE envelope (envelope, below) for a message.
 snit::type omemo_test_peer {
     option -jid -readonly yes
     option -device -readonly yes
 
     variable Store
-    # {jid profile} -> devices; {jid device} -> bundle (bundleFromNode's
-    # dict); {jid device} -> session.
+    # {jid profile} -> devices; {jid device profile} -> bundle
+    # (bundleFromNode's dict); {jid device profile} -> session.
     variable Lists {}
     variable Bundles {}
     variable Sessions {}
@@ -339,43 +342,65 @@ snit::type omemo_test_peer {
     method account_jid {} { return $options(-jid) }
     method device_id {} { return $options(-device) }
     method fingerprint {} { binary encode hex [tacky::omemo::ratchet store identity $Store] }
-    method sign {bytes} { tacky::omemo::ratchet store sign $Store $bytes }
+    method sign {bytes {p legacy}} {
+        tacky::omemo::ratchet store sign $Store $bytes {*}[::xmpp::client::omemo::popt $p]
+    }
+    # The identity key in profile $p's encoding (raw).
+    method identity {{p legacy}} {
+        tacky::omemo::ratchet store identity $Store {*}[::xmpp::client::omemo::popt $p]
+    }
 
-    # The bundle it publishes under profile $p (the keys are the same).
+    # The bundle it publishes under profile $p (the keys are the same; 0.3
+    # writes them with the 0x05 type byte, :2 as the 32 bytes).
     method bundle {p} {
-        set b [tacky::omemo::ratchet store bundle $Store]
+        set popt [::xmpp::client::omemo::popt $p]
+        set t [expr {$p eq "v2" ? "" : "\x05"}]
+        set b [tacky::omemo::ratchet store bundle $Store {*}$popt]
         set spk [dict get $b signed_prekey]
-        dict create profile $p identity_key \x05[tacky::omemo::ratchet store identity $Store] \
-            signed_pre_key \x05[dict get $spk key] signed_pre_key_id [dict get $spk id] \
+        dict create profile $p identity_key $t[tacky::omemo::ratchet store identity $Store {*}$popt] \
+            signed_pre_key $t[dict get $spk key] signed_pre_key_id [dict get $spk id] \
             signature [dict get $spk signature] \
-            prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key \x05[dict get $k key] }]
+            prekeys [lmap k [dict get $b prekeys] { dict create id [dict get $k id] key $t[dict get $k key] }]
     }
 
     method set_device_list {jid p devices} { dict set Lists [list $jid $p] $devices }
-    method set_bundle {jid dev bundle} { dict set Bundles [list $jid $dev] $bundle }
+    # $bundle as bundleFromNode makes one; its profile says which it is.
+    method set_bundle {jid dev bundle} {
+        dict set Bundles [list $jid $dev [dict get $bundle profile]] $bundle
+    }
+    method forget_session {jid dev {p legacy}} { dict unset Sessions [list $jid $dev $p] }
 
-    method Session {jid dev} {
-        if {[dict exists $Sessions [list $jid $dev]]} { return [dict get $Sessions [list $jid $dev]] }
-        if {![dict exists $Bundles [list $jid $dev]]} { error "no session with and no bundle of $jid/$dev" }
-        set b [dict get $Bundles [list $jid $dev]]
+    method Session {jid dev p} {
+        if {[dict exists $Sessions [list $jid $dev $p]]} { return [dict get $Sessions [list $jid $dev $p]] }
+        if {![dict exists $Bundles [list $jid $dev $p]]} { error "no $p session with and no bundle of $jid/$dev" }
+        set b [dict get $Bundles [list $jid $dev $p]]
         set pks [dict get $b prekeys]
         set pk [lindex $pks [expr {int(rand() * [llength $pks])}]]
         set s [tacky::omemo::ratchet session initiate $Store \
             -identity [::xmpp::client::omemo::raw [dict get $b identity_key]] \
             -signed_prekey [dict create id [dict get $b signed_pre_key_id] \
                 key [::xmpp::client::omemo::raw [dict get $b signed_pre_key]] signature [dict get $b signature]] \
-            -prekey [dict create id [dict get $pk id] key [::xmpp::client::omemo::raw [dict get $pk key]]]]
-        dict set Sessions [list $jid $dev] $s
+            -prekey [dict create id [dict get $pk id] key [::xmpp::client::omemo::raw [dict get $pk key]]] \
+            {*}[::xmpp::client::omemo::popt $p]]
+        dict set Sessions [list $jid $dev $p] $s
         return $s
     }
 
     # {status ok enc E}: $plaintext (bytes) for every device of $jids and of
-    # its own account under $p.
+    # its own account under $p. Under :2 $plaintext is the payload as it is
+    # sealed, an SCE envelope for a message (envelope).
     method encrypt {p jids plaintext} {
-        set sealed [tacky::omemo::ratchet payload seal $plaintext]
+        set sealed [tacky::omemo::ratchet payload seal $plaintext {*}[::xmpp::client::omemo::popt $p]]
         set enc [$self Wrap $p $jids [dict get $sealed key_material]]
-        dict create status ok enc [dict replace $enc iv [dict get $sealed iv] \
+        dict create status ok enc [dict replace $enc iv [dict getdef $sealed iv ""] \
             payload [dict get $sealed ciphertext]]
+    }
+
+    # The SCE envelope bytes of a message from this peer to $to (Contract
+    # B), the body $text and $extra beside it in <content/>.
+    method envelope {text to {extra {}}} {
+        ::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap \
+            [list [j body -ns jabber:client -body $text] {*}$extra] -to $to -from $options(-jid)]
     }
 
     # {status ok enc E key K iv V}: a JET key transport of a fresh $len-byte
@@ -388,14 +413,14 @@ snit::type omemo_test_peer {
 
     # {status ok enc E}: an empty message to one device, over a session
     # started afresh from its bundle (a heal) or the one there is.
-    method heal {jid dev} {
-        dict unset Sessions [list $jid $dev]
-        dict create status ok enc [dict replace [$self Wrap legacy {} "" [list [list $jid $dev]]] \
-            iv [string repeat \x02 12]]
+    method heal {jid dev {p legacy}} {
+        dict unset Sessions [list $jid $dev $p]
+        $self heartbeat $jid $dev $p
     }
-    method heartbeat {jid dev} {
-        dict create status ok enc [dict replace [$self Wrap legacy {} "" [list [list $jid $dev]]] \
-            iv [string repeat \x02 12]]
+    method heartbeat {jid dev {p legacy}} {
+        set material [expr {$p eq "v2" ? [binary format x32] : ""}]
+        dict create status ok enc [dict replace [$self Wrap $p {} $material [list [list $jid $dev]]] \
+            iv [expr {$p eq "v2" ? "" : [string repeat \x02 12]}]]
     }
 
     method Wrap {p jids material {targets ""}} {
@@ -410,12 +435,9 @@ snit::type omemo_test_peer {
         set keys {}
         foreach t $targets {
             lassign $t jid dev
-            if {$p eq "v2"} {
-                lappend keys [dict create device $dev kex 1 jid $jid data [tacky::crypto::random 40]]
-                continue
-            }
-            set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev] $Store $material]
-            lappend keys [dict create device $dev kex [dict get $w prekey] jid "" data [dict get $w bytes]]
+            set w [tacky::omemo::ratchet session encrypt_key [$self Session $jid $dev $p] $Store $material]
+            lappend keys [dict create device $dev kex [dict get $w prekey] \
+                jid [expr {$p eq "v2" ? $jid : ""}] data [dict get $w bytes]]
         }
         dict create profile $p sender_device $options(-device) keys $keys iv "" payload ""
     }
@@ -423,23 +445,28 @@ snit::type omemo_test_peer {
     # What it reads of an <encrypted/> (encFromNode's dict) from $jid:
     # {status S profile P plaintext T is_key_transport K key M
     #  session_established E}, S ok, not_for_us, no_session, crypto or
-    # duplicate.
+    # duplicate. Under :2 the plaintext is the payload's bytes, the
+    # envelope (read_envelope parses one).
     method decrypt {jid enc} {
-        set d [dict create status ok profile [dict get $enc profile] plaintext "" \
+        set p [dict get $enc profile]
+        set popt [::xmpp::client::omemo::popt $p]
+        set d [dict create status ok profile $p plaintext "" \
             is_key_transport 0 key "" session_established 0]
         set mine ""
         foreach k [dict get $enc keys] {
-            if {[dict get $k device] == $options(-device)} { set mine $k }
+            if {[dict get $k device] != $options(-device)} continue
+            if {$p eq "v2" && [dict get $k jid] ne $options(-jid)} continue
+            set mine $k
         }
         if {$mine eq ""} { return [dict set d status not_for_us] }
         set dev [dict get $enc sender_device]
-        set key [list $jid $dev]
+        set key [list $jid $dev $p]
         try {
             if {[dict exists $Sessions $key]} {
                 set r [tacky::omemo::ratchet session decrypt_key [dict get $Sessions $key] $Store \
                     [dict get $mine data] [dict get $mine kex]]
             } elseif {[dict get $mine kex]} {
-                set r [tacky::omemo::ratchet session accept $Store [dict get $mine data]]
+                set r [tacky::omemo::ratchet session accept $Store [dict get $mine data] {*}$popt]
                 dict set Sessions $key [dict get $r session]
                 dict set d session_established 1
             } else {
@@ -455,8 +482,22 @@ snit::type omemo_test_peer {
         if {[dict get $enc payload] eq ""} {
             return [dict replace $d is_key_transport 1 key $material]
         }
-        dict set d plaintext [tacky::omemo::ratchet payload open $material [dict get $enc iv] [dict get $enc payload]]
+        dict set d plaintext [tacky::omemo::ratchet payload open $material [dict get $enc iv] \
+            [dict get $enc payload] {*}$popt]
         return $d
+    }
+
+    # The body text of an envelope this peer read from $from (decrypt's
+    # plaintext under :2), and the rest of its content: {body nodes}.
+    method read_envelope {bytes from} {
+        set env [::tacky::xmpp::sce::unwrap $bytes -from $from -to $options(-jid)]
+        set body ""
+        set rest {}
+        foreach c [dict get $env content] {
+            if {[dict get $c tag] eq "body"} { set body [dict get $c body]; continue }
+            lappend rest $c
+        }
+        list $body $rest
     }
 }
 
