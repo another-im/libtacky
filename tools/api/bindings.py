@@ -315,6 +315,15 @@ def ident(name):
     return name
 
 
+def call_label(name):
+    """The same identifier as an argument label at a call site: a keyword
+    needs no backticks there (Swift warns on them), a postfix name is still
+    renamed."""
+    if name in POSTFIX:
+        return name + '_'
+    return name
+
+
 def bare(name):
     """The same identifier usable as a local/parameter name (no backticks)."""
     if name in POSTFIX or name in KEYWORDS:
@@ -513,7 +522,7 @@ def emit_struct_ext(w, name, fields, event=False):
         for fname in order:
             f = fields[fname]
             st = swift_type(f['type'])
-            label = ident(names[fname])
+            label = call_label(names[fname])
             if f.get('required'):
                 parts.append('            %s: %s(fromWire: value["%s"])' % (label, st, fname))
             else:
@@ -525,7 +534,11 @@ def emit_struct_ext(w, name, fields, event=False):
     w('    }')
     w('')
     w('    var wireValue: JSONValue {')
-    w('        var out = raw.objectValue')
+    if not order:
+        # Nothing to set over the raw object (Swift warns on a var never mutated).
+        w('        .object(raw.objectValue)')
+    else:
+        w('        var out = raw.objectValue')
     for fname in order:
         f = fields[fname]
         prop = 'self.%s' % ident(names[fname])
@@ -533,7 +546,8 @@ def emit_struct_ext(w, name, fields, event=False):
             w('        out["%s"] = %s.wireValue' % (fname, prop))
         else:
             w('        if let value = %s { out["%s"] = value.wireValue }' % (prop, fname))
-    w('        return .object(out)')
+    if order:
+        w('        return .object(out)')
     w('    }')
     w('')
     w('    init(from decoder: Decoder) throws {')
