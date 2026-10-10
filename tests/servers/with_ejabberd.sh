@@ -177,6 +177,7 @@ modules:
   mod_bosh: {}
   mod_caps: {}
   mod_carboncopy: {}
+  mod_client_state: {}
   mod_disco: {}
   mod_http_api: {}
   # MUC/Sub (urn:xmpp:mucsub:0, test_mucsub.tcl) puts a subscribed room's

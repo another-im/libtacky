@@ -751,10 +751,19 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
 }
 
 # The namespaces the stream's features offer: the server's own
-# <stream:features/>, or the Bind 2 inline list while that stands in.
+# <stream:features/>, or the Bind 2 inline list while that stands in, with
+# CSI in it or not as the server's own said earlier in the session
+# (csi.tcl's `server`; ejabberd lists it only there).
 proc ::tacky::xmpp::session::session::Features {S} {
     set f [Get $S features]
-    if {[Get $S provisional]} { return $f }
+    if {[Get $S provisional]} {
+        set known [csi::Known $S]
+        if {$known eq ""} { return $f }
+        set ns $::tacky::xmpp::session::csi::NS
+        set f [lsearch -all -inline -exact -not $f $ns]
+        if {$known} { lappend f $ns }
+        return $f
+    }
     if {$f eq "" || [catch {dict get $f children} kids]} { return {} }
     set out {}
     foreach c $kids { lappend out [dict get $c ns] }

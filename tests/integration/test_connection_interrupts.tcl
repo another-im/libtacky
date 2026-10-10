@@ -389,3 +389,100 @@ namespace eval ::test::AutoReconnect {
         c isReady
     } -result 0
 }
+
+# XEP-0352 across a resume. ejabberd offers CSI only in the features it
+# sends after a Bind 2 login, never inline and not at all after a resume,
+# and its resumed stream starts active again: the session has to remember
+# the server's word from the first stream and tell the resumed one the
+# host's. Prosody's community mod_sasl2_bind2 lists CSI inline without
+# mod_csi (with_prosody.sh loads none), and such a server is never told.
+# `serverCsi` (or `noServerCsi`) is learnt at load from one connection:
+# whether the server's own features offered CSI on a fresh login.
+namespace eval ::test::CsiResume {
+
+    variable HOST "example.local"
+    variable PORT $::test::server::PORT
+    variable USER "test"
+    variable PASS "testpass"
+
+    variable readyCount 0
+
+    proc onReady {resumed} { variable readyCount; incr readyCount }
+
+    # Run the loop until SCRIPT is true or MS have passed; whether it is.
+    proc poll {script {ms 6000}} {
+        set end [expr {[clock milliseconds] + $ms}]
+        while {![uplevel 1 $script]} {
+            if {[clock milliseconds] > $end} { return 0 }
+            after 50 {set ::test::CsiResume::tick 1}
+            vwait ::test::CsiResume::tick
+        }
+        return 1
+    }
+
+    proc csi {} { dict get [c status] csi }
+
+    if {[::tcltest::testConstraint withServer]} {
+        set readyCount 0
+        conn c {*}[server_args] -host $HOST -port $PORT -username $USER -password $PASS \
+            -onready [namespace code onReady]
+        c connect
+        set offered [expr {[poll {expr {$readyCount > 0}}] && [poll {csi} 2000]}]
+        ::tcltest::testConstraint serverCsi $offered
+        ::tcltest::testConstraint noServerCsi [expr {!$offered}]
+        catch {c close}
+        catch {c destroy}
+    }
+
+    set common {
+        -setup {
+            variable HOST; variable PORT; variable USER; variable PASS
+            variable readyCount 0
+            set proxy [TcpProxy proxy [server_address] $PORT]
+            conn c {*}[server_args] -host $HOST -port [proxy port] \
+                -username $USER -password $PASS -autoreconnect 1 \
+                -onready [namespace code onReady]
+            c console_backlog 400
+        }
+        -cleanup {
+            catch {c close}
+            catch {c destroy}
+            catch {proxy destroy}
+        }
+    }
+
+    # Away on a fresh stream, the link killed, the session resumed: status
+    # csi, and the CSI words written after the <resumed/> (from the console's
+    # backlog).
+    proc away_and_resume {} {
+        variable readyCount
+        c connect
+        poll {expr {$readyCount > 0}}
+        poll {csi} 2000
+        c set_active 0
+        proxy kill
+        poll {expr {$readyCount > 1 && [c isReady]}}
+        # R16's hold, should the session still hold its word, is 100 ms.
+        poll {expr 0} 500
+        set words {}
+        set resumed 0
+        foreach r [c console 1] {
+            set xml [dict get $r xml]
+            if {[dict get $r dir] eq "in" && [string match *<resumed* $xml]} { set resumed 1; set words {} }
+            if {$resumed && [dict get $r dir] eq "out" && [regexp {^<(active|inactive) xmlns=.urn:xmpp:csi:0.} $xml -> w]} {
+                lappend words $w
+            }
+        }
+        list [dict get [c status] link resumed] [csi] $words
+    }
+
+    test csi-resume-001 {a resumed stream on a server whose own features offered CSI reports CSI and is told the host's word} \
+        -constraints {withServer serverCsi} {*}$common -body {
+        away_and_resume
+    } -result {1 1 inactive}
+
+    test csi-resume-002 {a resumed stream on a server whose own features did not offer CSI, whatever its inline list says, is told nothing} \
+        -constraints {withServer noServerCsi} {*}$common -body {
+        away_and_resume
+    } -result {1 0 {}}
+}

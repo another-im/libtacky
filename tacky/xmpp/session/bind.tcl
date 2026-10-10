@@ -7,13 +7,15 @@
 # XEP-0198's <enable/> (sm.tcl's, or a plain one behind an inline <resume/>
 # so that a refused resume still gets a session that can be resumed), XEP-0280
 # carbons, and XEP-0352's <inactive/> when the host has said the user is not
-# looking (csi.tcl's). A <success/> that binds or resumes is followed by no
-# <stream:features/> on ejabberd, so the offer's word on what a bound session
-# has stands in for them: `features` becomes that list of namespaces and
-# `provisional` 1, until the server's own features arrive (Features), which
-# Prosody sends right behind the <success/> and which may say less: its
-# community mod_sasl2_bind2 lists urn:xmpp:csi:0 whether or not mod_csi is
-# loaded (csi.tcl holds its word back while provisional).
+# looking (csi.tcl's). A <success/> that resumes is followed by no
+# <stream:features/>, and one that binds by the server's own only after
+# Ready, so the offer's word on what a bound session has stands in for
+# them: `features` becomes that list of namespaces and `provisional` 1,
+# until the server's own features arrive (Features), which may say more or
+# less: ejabberd's inline list leaves CSI out, and Prosody's community
+# mod_sasl2_bind2 lists urn:xmpp:csi:0 whether or not mod_csi is loaded
+# (csi.tcl holds its word back while provisional, and goes by what the
+# server's own said earlier in the session).
 #
 # The bound JID is the session's to check (session.tcl's Ready compares it,
 # lowercase, with user@domain): this file sets `jid` and hands over. A bind
@@ -77,10 +79,10 @@ proc ::tacky::xmpp::session::bind::Request {S offer} {
     variable NS_CSI
     set inline [Child $offer inline $NS_SASL2]
     set bind2 [Child $inline bind $NS_BIND2]
-    # What a bound or resumed session has, standing in for the features no
-    # server sends after such a <success/>: the bind's inline list, and
-    # XEP-0198 when the offer's own <inline/> has <sm/> -- that one with or
-    # without Bind 2, since an inline resume needs none.
+    # What a bound or resumed session has, standing in for the features the
+    # server sends late or not at all after such a <success/>: the bind's
+    # inline list, and XEP-0198 when the offer's own <inline/> has <sm/> --
+    # that one with or without Bind 2, since an inline resume needs none.
     set features [OfferedInline $offer]
     set bound $features
     if {[Child $inline sm $NS_SM] ne "" && $NS_SM ni $bound} { lappend bound $NS_SM }
@@ -218,6 +220,9 @@ proc ::tacky::xmpp::session::bind::Inline {S success} {
         session::Ready $S 1
         return
     }
+    # A fresh session: what an earlier one's server features said of CSI is
+    # not this one's to go by.
+    csi::Forget $S
     Set $S jid [Body [Child $success authorization-identifier $NS_SASL2]]
     set inline {}
     set enabled [Child $bound enabled $NS_SM]
