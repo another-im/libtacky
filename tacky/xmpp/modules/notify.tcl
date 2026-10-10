@@ -212,6 +212,10 @@ snit::type tacky_notify {
         # itself rang while it was live.
         if {[dict exists $opts(-message) content]
                 && [dict get $opts(-message) content type] eq "call"} return
+        # An OMEMO message this device cannot read, alone or a day's run of
+        # them, is nothing the user can read either (message.tcl,
+        # "OMEMO messages this device cannot read").
+        if {[dict getdef $opts(-message) unreadable ""] ne ""} return
         set ts [dict get $opts(-message) timestamp]
         if {$ts < [$self Floor]} return
         if {$ts <= [$self Watermark $opts(-jid)]} return

@@ -369,6 +369,22 @@ ratchet; it installs nothing once the real ones are there). The reserved `autotr
 (XEP-0450) was folded into `omemo auto_trust`, `omemo set_auto_trust` and
 `omemo <TrustSynced>`.
 
+**What OMEMO cannot read here (2026-10-10).** A message not encrypted for
+this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is
+not a placeholder row each any more (the user: hundreds of them after a
+catch-up were "trashing chats"): omemo.tcl marks the synthesised node
+`omemo_unreadable`, Classify answers verdict `unreadable`, and
+messagestore `absorbUnreadable` counts it in the chat's one run row per
+local day (`chat_message.unreadable` 'run', counts in `unreadable_run`,
+its timestamp the newest counted message's), keeping its ids and stamp in
+`chat_unreadable_msg` (store v4) for dedup and for the catch-up's cursor.
+Only a live one is still its placeholder row (`unreadable` its reason),
+folded into the run when the next live one from the same sender follows
+it the same day. Runs and placeholders are never a preview, unread or
+notified; a run is told as `<New>`, `<Edited>`, or `<Removed>` plus `<New>`
+when it moves (message.tcl FlushRuns). Every other failure keeps its
+placeholder.
+
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
 replaced LibreSSL for the `tacky::crypto` package (`ext/crypto`),

@@ -3885,17 +3885,19 @@ test message-first-walk-window {an empty store walks the last 30 days newest-fir
     } -result [list 1 1 0 $::tacky_message::MaxCatchupPages $::tacky_message::MaxCatchupPages 1]
 
 # A new account's first walk: an archived OMEMO message this device cannot
-# read (omemo decryptForwarded answers "" for it then) is no row; outside a
-# first walk the same message keeps its placeholder.
+# read comes back from omemo decryptForwarded marked omemo_unreadable, and is
+# an unreadable verdict, counted in its day's run (test_message_unreadable);
+# the first walk alone asks for skipUnreadable, which queues no repair.
 test message-first-walk-skips-unreadable-omemo \
-    {Classify asks for skipUnreadable during the first walk only, and drops on ""} \
+    {Classify asks for skipUnreadable during the first walk only, and a marked placeholder is an unreadable verdict} \
     {*}$msg_common -body {
         set ::_asked {}
         rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
         proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {skip 0}} {
             lappend ::_asked $skip
-            if {$skip} { return "" }
-            return [j message -from alice@example.com/phone -type chat { j body -body "placeholder" }]
+            set node [j message -from alice@example.com/phone -type chat { j body -body "placeholder" }]
+            if {$skip} { dict set node omemo_unreadable not_for_us }
+            return $node
         }
         try {
             set enc [j message -from alice@example.com/phone -to $::acc -type chat {
@@ -3913,7 +3915,7 @@ test message-first-walk-skips-unreadable-omemo \
             rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
         }
         list $askedDuring $during [expr {1 in $::_asked}] $after
-    } -result {1 drop 0 new}
+    } -result {1 unreadable 0 new}
 
 test message-first-walk-live-only-while-it-runs \
     {the first walk raises FirstWalkLive; the account run settling lowers it} \

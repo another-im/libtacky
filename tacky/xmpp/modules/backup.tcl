@@ -653,10 +653,12 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         append out "      </pubsub>\n"
     }
 
-    # The archive: every row, oldest first, across the account's chats.
+    # The archive: every row, oldest first, across the account's chats. A
+    # chat's run of OMEMO messages this device cannot read is a count of
+    # this device's, not a message (messagestore absorbUnreadable).
     set opened 0
     $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
-              ORDER BY timestamp, chat_jid" r {
+              AND unreadable != 'run' ORDER BY timestamp, chat_jid" r {
         if {!$opened} {
             append out "      [OpenTag archive $NS_PIE_MAM {}]\n"
             set opened 1

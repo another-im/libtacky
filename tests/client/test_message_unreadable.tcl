@@ -1,0 +1,370 @@
+# Unit tests for the OMEMO messages this device cannot read (message.tcl,
+# "OMEMO messages this device cannot read"; messagestore absorbUnreadable):
+# one run row per chat per day instead of a placeholder each, a live one
+# shown as itself, and neither ever a preview, unread or notified.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+
+set unr_common [tacky_env -mock conn -account $acc -extra-setup {
+    [$::_client cget -owner] setting set -key notify_delay_ms -value 0
+    set ::_events {}
+    foreach ev {<New> <Edited> <Removed>} {
+        tacky listen message $ev [list apply {{name ev} {
+            set m [dict getdef $ev -message ""]
+            lappend ::_events [list $name [dict get $ev -jid] \
+                [expr {$m eq "" ? [dict get $ev -timestamp] : [dict get $m timestamp]}] \
+                [expr {$m eq "" ? "" : [dict getdef $m unreadable ""]}]]
+        }} $ev]
+    }
+    set ::_alerts {}
+    tacky listen notify <Notify> {apply {{ev} { lappend ::_alerts [dict get $ev -jid] }}}
+    # decryptForwarded stands in for the ratchet: an <encrypted/> whose
+    # payload names a reason comes back as omemo.tcl marks it, and each
+    # call is counted (the side effects a real one has: heals, heartbeats).
+    set ::_decrypts 0
+    set ::_skips {}
+    rename ::tacky_omemo::Snit_methoddecryptForwarded ::tacky_omemo::Snit_methoddecryptForwarded.real
+    proc ::tacky_omemo::Snit_methoddecryptForwarded {type selfns win self msgNode {ts ""} {skip 0}} {
+        set enc [lindex [xsearch $msgNode encrypted] 0]
+        if {$enc eq ""} { return $msgNode }
+        incr ::_decrypts
+        lappend ::_skips $skip
+        set reason [xsearch $enc payload -get body]
+        if {$reason eq "plain"} {
+            return [$self SynthesisePlain $msgNode "readable" "" legacy]
+        }
+        return [$self SynthesisePlain $msgNode \
+            [dict get $::xmpp::client::omemo::DECRYPT_FAILED $reason] "" legacy {} $reason]
+    }
+} -extra-cleanup {
+    rename ::tacky_omemo::Snit_methoddecryptForwarded {}
+    rename ::tacky_omemo::Snit_methoddecryptForwarded.real ::tacky_omemo::Snit_methoddecryptForwarded
+}]
+
+# An archived OMEMO message from $from: $reason is not_for_us, crypto, or
+# plain (one the stand-in reads).
+proc unr_archived {id stamp reason {from alice@example.com/phone}} {
+    mam_result_with $id $stamp [j message -type chat -from $from -to $::acc -id o-$id {
+        j encrypted -ns eu.siacs.conversations.axolotl {
+            j header -sid 4242 { j key -rid 1 -body AAAA }
+            j payload -body $reason
+        }
+        j body -body "I sent you an OMEMO encrypted message"
+    }]
+}
+
+proc mam_result_with {id stamp msgNode} {
+    j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j #as-is $msgNode
+        }
+    }
+}
+
+# The archive's answer to the MAM query $iq: $results, then its <fin/>.
+proc unr_mam_finish {iq results} {
+    set iqId [dict get $iq attrs id]
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    foreach rn $results {
+        dict set rn attrs queryid $qid
+        $::_client mam onResultMessage [j message -from $::acc { j #as-is $rn }]
+    }
+    set first [expr {[llength $results] ? [xsearch [lindex $results 0] -get @id] : ""}]
+    set last [expr {[llength $results] ? [xsearch [lindex $results end] -get @id] : ""}]
+    $::_client iq feed [j iq -type result -id $iqId {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {$first ne ""} { j first -body $first; j last -body $last }
+            }
+        }
+    }]
+}
+
+proc unr_last_mam_iq {} {
+    set found ""
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""} { set found $stanza }
+    }
+    return $found
+}
+
+proc unr_catchup {results} {
+    $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+        [dict create messages $results complete 1]
+}
+
+# A live message omemo.tcl could not open, as it hands it on: the
+# placeholder marked omemo_unreadable (SynthesisePlain).
+proc unr_live {id reason {from alice@example.com/phone}} {
+    set node [j message -type chat -from $from -to $::acc -id $id {
+        j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by $::acc
+        j body -body [dict get $::xmpp::client::omemo::DECRYPT_FAILED $reason]
+    }]
+    dict set node decrypted 1
+    dict set node sender_fp ""
+    dict set node omemo_unreadable $reason
+    $::_client conn feed $node
+}
+
+proc unr_live_plain {id body {from alice@example.com/phone}} {
+    $::_client conn feed [j message -type chat -from $from -to $::acc -id $id {
+        j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by $::acc
+        j body -body $body
+    }]
+}
+
+proc unr_rows {jid} {
+    dict get [$::_client message messagestore get latest $jid 100] messages
+}
+
+# {count not_for_us crypto} of each run row of $jid, oldest first.
+proc unr_runs {jid} {
+    set out {}
+    foreach m [unr_rows $jid] {
+        if {[dict getdef $m unreadable ""] ne "run"} continue
+        set c [dict get $m content]
+        lappend out [list [dict get $c count] [dict get $c not_for_us] [dict get $c crypto]]
+    }
+    return $out
+}
+
+proc unr_us {iso} { ParseTimestamp $iso }
+
+# An archive stamp $ago seconds back, inside the first walk's 30 days (on
+# the same day as the other one in a test, unless run just after midnight).
+proc msg_iso {ago} {
+    clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
+}
+
+test message-unreadable-catchup-one-run-per-day \
+    {a catch-up's unreadable messages of one day become one run row, counted by reason, beside what it reads} \
+    {*}$unr_common -body {
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T10:00:00Z not_for_us] \
+            [unr_archived a2 2024-01-01T10:01:00Z crypto] \
+            [unr_archived a3 2024-01-01T10:02:00Z plain] \
+            [unr_archived a4 2024-01-01T10:03:00Z not_for_us]]
+        set rows [unr_rows alice@example.com]
+        set run [lindex $rows end]
+        set c [dict get $run content]
+        list [llength $rows] [dict get [lindex $rows 0] content body] \
+            [dict get $run unreadable] [dict get $c type] \
+            [dict get $c count] [dict get $c not_for_us] [dict get $c crypto] \
+            [expr {[dict get $c first_ts] == [unr_us 2024-01-01T10:00:00Z]}] \
+            [expr {[dict get $c last_ts] == [unr_us 2024-01-01T10:03:00Z]}] \
+            [expr {[dict get $run timestamp] == [dict get $c last_ts]}] \
+            [dict get $run is_outgoing] [dict get $run from_jid] [dict get $c body]
+    } -result {2 readable run unreadable 3 2 1 1 1 1 0 {} {3 encrypted messages cannot be read on this device}}
+
+test message-unreadable-days-apart-two-runs \
+    {unreadable messages of two days are two runs} \
+    {*}$unr_common -body {
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T11:00:00Z not_for_us] \
+            [unr_archived a2 2024-01-01T12:00:00Z not_for_us] \
+            [unr_archived b1 2024-01-02T11:00:00Z crypto]]
+        unr_runs alice@example.com
+    } -result {{2 2 0} {1 0 1}}
+
+test message-unreadable-rewalk-counts-nothing-twice \
+    {the same archive page walked again counts nothing twice and opens nothing again} \
+    {*}$unr_common -body {
+        set page [list \
+            [unr_archived a1 2024-01-01T10:00:00Z not_for_us] \
+            [unr_archived a2 2024-01-01T10:01:00Z crypto]]
+        unr_catchup $page
+        set first $::_decrypts
+        unr_catchup $page
+        list $first $::_decrypts [unr_runs alice@example.com]
+    } -result {2 2 {{2 1 1}}}
+
+test message-unreadable-catchup-runs-are-told-once-a-page \
+    {a catch-up page tells its run once: <New> when made, then <Edited>, never pinging the catch-up count} \
+    {*}$unr_common -body {
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T10:00:00Z not_for_us] \
+            [unr_archived a2 2024-01-01T10:01:00Z not_for_us]]
+        set made $::_events
+        set ::_events {}
+        # An older one the same day: the run grows where it is.
+        unr_catchup [list [unr_archived a0 2024-01-01T09:00:00Z crypto]]
+        list [lmap e $made {lrange $e 0 1}] [lmap e $::_events {lindex $e 0}] $::_alerts
+    } -result {{{<New> alice@example.com}} <Edited> {}}
+
+test message-unreadable-run-moves-to-its-newest \
+    {a newer unreadable message moves the run to its stamp: <Removed>, then <New>} \
+    {*}$unr_common -body {
+        unr_catchup [list [unr_archived a1 2024-01-01T10:00:00Z not_for_us]]
+        set before [dict get [lindex [unr_rows alice@example.com] end] timestamp]
+        set ::_events {}
+        unr_catchup [list [unr_archived a2 2024-01-01T13:00:00Z not_for_us]]
+        set after [dict get [lindex [unr_rows alice@example.com] end] timestamp]
+        list [expr {$after == [unr_us 2024-01-01T13:00:00Z]}] \
+            [lmap e $::_events {list [lindex $e 0] [expr {[lindex $e 2] == $before}]}] \
+            [llength [unr_rows alice@example.com]]
+    } -result {1 {{<Removed> 1} {<New> 0}} 1}
+
+test message-unreadable-first-walk-records-the-run \
+    {a new account's first walk counts what it cannot read in a run rather than dropping it, asking for no repair} \
+    {*}$unr_common -body {
+        $::_client conn configure -bound-jid $::acc/res
+        $::_client conn fire_ready 0
+        unr_mam_finish [unr_last_mam_iq] [list \
+            [unr_archived f1 [msg_iso 7200] not_for_us] \
+            [unr_archived f2 [msg_iso 3600] crypto]]
+        list [lsort -unique $::_skips] [unr_runs alice@example.com]
+    } -result {1 {{2 1 1}}}
+
+test message-unreadable-backfill-joins-and-returns-the-run \
+    {a page paged back counts what it cannot read in the run, and the history answer carries the run} \
+    {*}$unr_common -body {
+        $::_client message messagestore store [list [dict create timestamp [unr_us 2024-01-01T12:00:00Z] \
+            chat_jid alice@example.com from_jid alice@example.com body newer server_id s9]]
+        $::_client message messagestore hole add alice@example.com older [unr_us 2024-01-01T12:00:00Z]
+        set ::_page {}
+        tacky message history -acc $::acc -chat alice@example.com \
+            -before [unr_us 2024-01-01T12:00:00Z] -limit 50 \
+            -command [list apply {{r} { set ::_page $r }}]
+        unr_mam_finish [unr_last_mam_iq] [list \
+            [unr_archived p1 2024-01-01T10:00:00Z not_for_us] \
+            [unr_archived p2 2024-01-01T10:30:00Z crypto] \
+            [unr_archived p3 2024-01-01T11:00:00Z plain]]
+        list [lmap m $::_page {expr {[dict getdef $m unreadable ""] eq "run"
+                ? "run:[dict get $m content count]" : [dict get $m content body]}}] \
+            [unr_runs alice@example.com]
+    } -result {{run:2 readable} {{2 1 1}}}
+
+test message-unreadable-live-single-stays-a-placeholder \
+    {one unreadable message arriving live is its placeholder row, never the preview, unread or notified} \
+    {*}$unr_common -body {
+        unr_live_plain m1 "hello"
+        set ::_alerts {}
+        unr_live m2 not_for_us
+        set rows [unr_rows alice@example.com]
+        set p [lindex $rows end]
+        list [llength $rows] [dict get $p unreadable] [dict get $p from_jid] \
+            [string match {*not encrypted for this device*} [dict get $p content body]] \
+            [lmap e $::_events {list [lindex $e 0] [lindex $e 3]}] \
+            [dict get [$::_client message messagestore lastMessage alice@example.com] content body] \
+            [$::_client message messagestore unreadCount alice@example.com] $::_alerts
+    } -result {2 not_for_us alice@example.com 1 {{<New> {}} {<New> not_for_us}} hello 1 {}}
+
+test message-unreadable-live-run-collapses \
+    {a second live unreadable message from the same sender folds the placeholder and itself into the day's run} \
+    {*}$unr_common -body {
+        unr_live m1 not_for_us
+        set placeholder [dict get [lindex [unr_rows alice@example.com] end] timestamp]
+        set ::_events {}
+        unr_live m2 crypto
+        set folded $::_events
+        set ::_events {}
+        unr_live m3 not_for_us
+        list [lmap e $folded {list [lindex $e 0] [lindex $e 3] [expr {[lindex $e 2] == $placeholder}]}] \
+            [lmap e $::_events {lindex $e 0}] \
+            [unr_runs alice@example.com] [llength [unr_rows alice@example.com]] \
+            [$::_client message messagestore unreadCount alice@example.com] \
+            [$::_client message messagestore lastMessage alice@example.com] $::_alerts
+    } -result {{{<Removed> {} 1} {<New> run 0}} {<Removed> <New>} {{3 2 1}} 1 0 {} {}}
+
+test message-unreadable-live-after-readable-is-a-placeholder \
+    {a readable message in between: the next live unreadable one is a placeholder again} \
+    {*}$unr_common -body {
+        unr_live m1 not_for_us
+        unr_live m2 not_for_us
+        unr_live_plain m3 "readable now"
+        unr_live m4 not_for_us
+        list [lmap m [unr_rows alice@example.com] {
+            expr {[dict getdef $m unreadable ""] eq "" ? "msg" : [dict get $m unreadable]}
+        }] [unr_runs alice@example.com]
+    } -result {{run msg not_for_us} {{2 2 0}}}
+
+test message-unreadable-live-duplicate-counts-once \
+    {the archive's copy of a live message already counted is not counted again} \
+    {*}$unr_common -body {
+        unr_live m1 not_for_us
+        unr_live m2 not_for_us
+        set before $::_decrypts
+        unr_catchup [list [unr_archived s-m2 2024-01-01T10:00:00Z not_for_us]]
+        list [unr_runs alice@example.com] [expr {$::_decrypts - $before}]
+    } -result {{{2 2 0}} 0}
+
+test message-unreadable-preview-and-unread-skip-runs \
+    {the chat list previews the newest readable message, and a run is never unread} \
+    {*}$unr_common -body {
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T10:00:00Z plain] \
+            [unr_archived a2 2024-01-01T10:01:00Z not_for_us] \
+            [unr_archived a3 2024-01-01T10:02:00Z not_for_us]]
+        set tail [dict get [$::_client message messagestore lastMessages] alice@example.com]
+        list [dict get $tail content body] \
+            [$::_client message messagestore unreadCount alice@example.com] \
+            [expr {[dict get [$::_client message messagestore activity] alice@example.com] == [unr_us 2024-01-01T10:00:00Z]}] \
+            [expr {[$::_client message max_timestamp -chat alice@example.com] == [unr_us 2024-01-01T10:02:00Z]}]
+    } -result {readable 1 1 1}
+
+test message-unreadable-catchup-walks-on-past-a-run \
+    {the next catch-up continues after the newest message a run counts, not back over it} \
+    {*}$unr_common -body {
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T10:00:00Z plain] \
+            [unr_archived a2 2024-01-01T10:01:00Z not_for_us]]
+        $::_client message CatchupAnchor
+    } -result [list alice@example.com a2 [ParseTimestamp 2024-01-01T10:01:00Z]]
+
+test message-unreadable-clear-forgets-the-counts \
+    {clearing a chat forgets what its runs counted, so the archive's copies count afresh} \
+    {*}$unr_common -body {
+        set page [list [unr_archived a1 2024-01-01T10:00:00Z not_for_us]]
+        unr_catchup $page
+        $::_client message messagestore clearChat alice@example.com
+        unr_catchup $page
+        unr_runs alice@example.com
+    } -result {{1 1 0}}
+
+test message-unreadable-heals-still-run \
+    {each new unreadable message is still opened, for OMEMO's side effects, before it is counted} \
+    {*}$unr_common -body {
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T10:00:00Z crypto] \
+            [unr_archived a2 2024-01-01T10:01:00Z crypto] \
+            [unr_archived a3 2024-01-01T10:02:00Z not_for_us]]
+        list $::_decrypts [unr_runs alice@example.com]
+    } -result {3 {{3 1 2}}}
+
+test message-unreadable-other-failures-keep-their-placeholder \
+    {a message refused for another reason (an untrusted key) keeps its placeholder row in a catch-up} \
+    {*}$unr_common -body {
+        unr_catchup [list [unr_archived u1 2024-01-01T10:00:00Z untrusted]]
+        set m [lindex [unr_rows alice@example.com] end]
+        list [dict exists $m unreadable] [string match {*identity key changed*} [dict get $m content body]] \
+            [unr_runs alice@example.com]
+    } -result {0 1 {}}
+
+test message-unreadable-run-row-carries-no-ids \
+    {a run row has no ids, body or sender; what it counts is kept by id beside it} \
+    {*}$unr_common -body {
+        unr_catchup [list [unr_archived a1 2024-01-01T10:00:00Z not_for_us]]
+        set db [[$::_client message messagestore cget -store] db]
+        list [$db eval {SELECT server_id, own_id, origin_id, body FROM chat_message WHERE unreadable = 'run'}] \
+            [$db eval {SELECT server_id, reason FROM chat_unreadable_msg}]
+    } -result {{{} {} {} {}} {a1 not_for_us}}
+
+test message-unreadable-offline-queue-joins-the-run \
+    {what the server kept while we were away is history: even one unreadable message of it joins the day's run} \
+    {*}$unr_common -body {
+        $::_client conn configure -bound-jid $::acc/res
+        $::_client conn fire_ready 0
+        set node [j message -type chat -from alice@example.com/phone -to $::acc -id q1 {
+            j stanza-id -ns urn:xmpp:sid:0 -id s-q1 -by $::acc
+            j body -body [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us]
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_iso 3600]
+        }]
+        dict set node decrypted 1
+        dict set node omemo_unreadable not_for_us
+        $::_client conn feed $node
+        list [unr_runs alice@example.com] [llength [unr_rows alice@example.com]]
+    } -result {{{1 1 0}} 1}
