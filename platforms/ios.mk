@@ -101,9 +101,13 @@ SHA256SUM    := shasum -a 256
 # amalgamation, its tclsqlite.c and the tree's tacky-crypto provider per
 # slice. The amalgamation is generated C, platform-
 # neutral, so every slice shares the one deps.mk generates at its default
-# location (as the LibreSSL tarball above is shared), and the sub-make
-# generates it there when missing -- with a tclsh, hence HOST_TCLSH passed
-# down as TCLSH9 (Homebrew's tclsh9.0). The tarball is fetched *here*, with
+# location (as the LibreSSL tarball above is shared). It is generated *here*,
+# once, before any slice (deps.mk's sqlcipher-sources, with a tclsh: HOST_TCLSH
+# passed down as TCLSH9), and each slice's archive depends on it: left to the
+# slices' sub-makes, two of them under -j both found it missing, and one's
+# `rm -rf` of the source tree ran while the other was generating sqlite3.h
+# (`couldn't open .../ext/fts5/fts5.h`, anotherim-swift on Xcode 27,
+# 2026-10-10). The tarball is fetched *here* too, with
 # shasum: deps.mk's own fetch rule checks it with sha256sum, which a Mac has
 # only from coreutils. Same version and checksum as deps.mk, read from it so
 # the two cannot drift.
@@ -111,6 +115,7 @@ SQLCIPHER_BUILD  ?= $(abspath $(TACKY_DIR)/_build/sqlcipher)
 SQLCIPHER_VER    := $(shell sed -n 's/^SQLCIPHER_VER *:= *//p' $(TACKY_DIR)/deps.mk)
 SQLCIPHER_SHA256 := $(shell sed -n 's/^SQLCIPHER_SHA256 *:= *//p' $(TACKY_DIR)/deps.mk)
 SQLCIPHER_TAR    := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER).tar.gz
+SQLCIPHER_AMALG  := $(SQLCIPHER_BUILD)/sqlcipher-$(SQLCIPHER_VER)/sqlite3.c
 HOST_TCLSH       ?= $(shell command -v tclsh9.0 || echo tclsh9.0)
 
 # Per-slice names, as functions of the SDK. The Rust target differs between
@@ -164,7 +169,7 @@ check-xcode:
 	@for t in $(foreach s,$(IOS_SDKS),$(call rust_triple,$(s))); do rustup target list --installed 2>/dev/null | grep -qx "$$t" \
 	    || { echo "ios.mk: rust has no $$t target: rustup target add $$t" >&2; exit 1; }; done
 
-ios-deps: check-xcode $(ALL_ARCHIVES) $(SQLCIPHER_TAR)
+ios-deps: check-xcode $(ALL_ARCHIVES) $(SQLCIPHER_AMALG)
 	@echo "ios-deps: $(foreach s,$(IOS_SDKS),$(call prefix_of,$(s))) and the Rust archives ready"
 
 # ---------------------------------------------------------------------------
@@ -180,6 +185,10 @@ $(SQLCIPHER_TAR):
 	curl -fsSL -o $@.part https://github.com/sqlcipher/sqlcipher/archive/refs/tags/v$(SQLCIPHER_VER).tar.gz
 	echo '$(SQLCIPHER_SHA256)  $@.part' | $(SHA256SUM) -c --quiet
 	mv $@.part $@
+
+# The amalgamation, once for every slice (see SQLCIPHER_BUILD above).
+$(SQLCIPHER_AMALG): $(SQLCIPHER_TAR)
+	$(MAKE) -C $(TACKY_DIR) sqlcipher-sources SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) TCLSH9=$(HOST_TCLSH)
 
 # ---------------------------------------------------------------------------
 # One slice's recipes, instantiated per SDK below with $(eval $(call slice,SDK)).
@@ -230,7 +239,7 @@ $(call omemo_of,$(1)): $(TACKY_OMEMO_SRCS)
 # libtacky's archive for the slice. FORCE: this file cannot see the Tcl
 # scripts, the shim or the interpreter that go into it, so it always asks ios-lib, whose
 # own passes are incremental (android.mk's libtacky-android does the same).
-$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(call omemo_of,$(1)) $(SQLCIPHER_TAR) FORCE
+$(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_ffi_of,$(1)) $(call tacky_crypto_of,$(1)) $(call omemo_of,$(1)) $(SQLCIPHER_AMALG) FORCE
 	$$(MAKE) -C $(TACKY_DIR) ios-lib IOS_LIB_OUT=$(IOS_LIB_OUT) \
 	    IOS_SDK=$(1) IOS_MIN=$(IOS_MIN) \
 	    IOS_PREFIX=$(call prefix_of,$(1)) \
