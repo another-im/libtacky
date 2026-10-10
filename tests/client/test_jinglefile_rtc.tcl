@@ -309,9 +309,10 @@ test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and sta
             security [llength [xsearch [lindex [frt_jingles c session-initiate] 0] content security]]]
         set init [lindex [frt_jingles c session-initiate] 0]
         set sec [xsearch $init content security -ns $::frt::NS_JET -get node]
-        # Under the first profile spoken (omemo.tcl PROFILES).
+        # Under OMEMO 0.3 whatever else is spoken: a JET key transport
+        # carries an <iv/>, which OMEMO 2 has not (omemo.tcl keyTransport).
         lappend r [list cipher [xsearch $sec -get @cipher] \
-            [llength [xsearch $sec encrypted -ns [::xmpp::client::omemo::ns [lindex $::xmpp::client::omemo::PROFILES 0]]]]]
+            [llength [xsearch $sec encrypted -ns [::xmpp::client::omemo::ns legacy]]]]
         lappend r [list at-rest [dict get $stored encrypted] [dict get $stored localpath]]
         set full [c2 file AttachPath $url]
         lappend r [list on-disk-differs [expr {[frt_read_file $full] ne [frt_read_file $path]}]]
