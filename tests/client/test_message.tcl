@@ -1956,6 +1956,104 @@ test message-reconcile-new-when-idless \
             alice@example.com "" "" "" 5000000] verdict
     } -result {new}
 
+# The archive's id of a 1:1 send the SM ack confirmed. The ack carries no
+# id, so until the archive's copy comes back the row has none; the copy
+# gives it one, and nothing else of the row changes.
+
+# Helper: a 1:1 send to alice, confirmed by the SM ack; answers its row.
+proc msg_acked_send {body} {
+    $::_client omemo set_enabled -jid alice@example.com -value 0
+    tacky message send -acc $::acc -chat alice@example.com -body $body
+    set oid [dict get [msg_row [list chat_jid alice@example.com body $body]] own_id]
+    $::_client message OnSmAck -stanzas [list [::tacky::core::xml::parse \
+        "<message xmlns='jabber:client' id='$oid' to='alice@example.com'/>"]]
+    msg_row [list own_id $oid]
+}
+
+test message-archive-copy-gives-an-acked-send-its-stanza-id \
+    {the archive's copy of a 1:1 send the SM ack confirmed stores its stanza-id on the row and leaves the stamp} \
+    {*}$msg_common -body {
+        set before [msg_acked_send "mine"]
+        set oid [dict get $before own_id]
+        msg_catchup [dict create complete 1 messages [list [mam_result id arch-own \
+            from $acc/res to alice@example.com origin_id $oid body "mine" \
+            stamp 2024-01-01T00:00:00Z]]]
+        set after [msg_row [list own_id $oid]]
+        list sid [dict get $before server_id] [dict get $after server_id] \
+            status [dict get $before server_status] [dict get $after server_status] \
+            same_ts [expr {[dict get $before timestamp] == [dict get $after timestamp]}] \
+            rows [$::_client message messagestore count alice@example.com message]
+    } -result {sid {} arch-own status {} {} same_ts 1 rows 1}
+
+test message-archive-copy-stanza-id-names-our-row-to-replies-and-the-catch-up \
+    {a peer's reply naming the archive's id of our acked send quotes our row, and the next catch-up continues after that id} \
+    {*}$msg_common -body {
+        set ours [msg_acked_send "question"]
+        set oid [dict get $ours own_id]
+        msg_catchup [dict create complete 1 messages [list [mam_result id arch-q \
+            from $acc/res to alice@example.com origin_id $oid body "question" \
+            stamp 2024-01-01T00:00:00Z]]]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone \
+                -to $acc/res -id r-1 {
+            j body -body "answer"
+            j reply -ns urn:xmpp:reply:0 -id arch-q -to $acc/res
+        }]
+        set reply {}
+        foreach m [msg_store_latest alice@example.com] {
+            if {[dict get $m content body] eq "answer"} { set reply $m }
+        }
+        list quotes_ours [expr {[dict getdef $reply reply_to_ts ""] == [dict get $ours timestamp]}] \
+            resolves [expr {[dict getdef [$::_client message messagestore rowByTarget \
+                alice@example.com arch-q] own_id ""] eq $oid}] \
+            anchor [lrange [$::_client message CatchupAnchor] 0 1]
+    } -result {quotes_ours 1 resolves 1 anchor {alice@example.com arch-q}}
+
+test message-archive-copy-from-a-peer-with-our-id-stores-nothing-on-our-row \
+    {a peer's archived message carrying the id of our acked send is the peer's, and gives our row no stanza-id} \
+    {*}$msg_common -body {
+        set ours [msg_acked_send "mine"]
+        set oid [dict get $ours own_id]
+        msg_catchup [dict create complete 1 messages [list [mam_result id arch-forged \
+            from alice@example.com/phone to $acc origin_id $oid body "forged" \
+            stamp 2024-01-01T00:00:00Z]]]
+        list ours [dict get [msg_row [list own_id $oid]] server_id] \
+            rows [$::_client message messagestore count alice@example.com message]
+    } -result {ours {} rows 2}
+
+test message-reconcile-archived-own-keeps-a-stanza-id-already-held \
+    {the archive's copy of a send of ours that already has a stanza-id leaves it, and a pending-free row of a peer is never matched by our own id} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "a" from_jid $acc \
+            own_id oid-held server_id srv-held timestamp 1000000] \
+            [msg_msg chat_jid alice@example.com body "b" from_jid alice@example.com/x \
+            origin_id oid-peer timestamp 2000000]]
+        set v1 [$::_client message messagestore reconcile alice@example.com \
+            srv-other oid-held oid-held 5000000 "" 1]
+        set v2 [$::_client message messagestore reconcile alice@example.com \
+            srv-peer oid-peer oid-peer 5000000 "" 1]
+        list [dict get $v1 verdict] [dict get [msg_row {own_id oid-held}] server_id] \
+            [dict get $v2 verdict] [dict get [msg_row {origin_id oid-peer}] server_id]
+    } -result {duplicate srv-held new {}}
+
+test message-room-copy-of-an-acked-send-keeps-the-row-as-it-was \
+    {our account archive's copy of a groupchat send of ours stores nothing on the room's row} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join body "hi all" \
+            from_jid room@muc.example.com/me own_id oid-room origin_id oid-room \
+            timestamp 1000000]]
+        set node [j result -ns urn:xmpp:mam:2 -id acct-1 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
+                j message -type groupchat -from $acc/res -to room@muc.example.com -id oid-room {
+                    j body -body "hi all"
+                    j stanza-id -ns urn:xmpp:sid:0 -id room-1 -by room@muc.example.com
+                }
+            }
+        }]
+        set r [$::_client message ParseResultNode $node room@muc.example.com?join 1]
+        list [dict get $r verdict] [dict get [msg_row {own_id oid-room}] server_id]
+    } -result {duplicate {}}
+
 # A duplicate own re-delivery in catchup is dropped on its envelope without
 # being re-decrypted (the case that used to produce EKEYGONE noise): the
 # row stays put, no second copy.
@@ -6388,6 +6486,60 @@ test message-mds-not-published-without-a-stanza-id {a message the server never a
         }
         list [msg_written_marker displayed urn:xmpp:chat-markers:0] $n
     } -result {oid2 0}
+
+# XEP-0490 1.1.0: outgoing messages SHOULD NOT mark the chat as displayed.
+# Read up to our own reply, the read point is the peer's message above it.
+
+# The stanza-id the MDS publishes written so far name, in order.
+proc mds_published_ids {} {
+    lmap p [mds_publishes] {
+        xsearch $p pubsub publish item displayed -ns urn:xmpp:mds:displayed:0 stanza-id -get @id
+    }
+}
+
+test message-mds-read-up-to-our-reply-publishes-the-peers-message \
+    {mark_displayed at our own reply publishes the stanza-id of the peer's message before it} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
+            [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 body reply]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        mds_published_ids
+    } -result {sid1}
+
+test message-mds-our-reply-with-a-stanza-id-is-not-the-read-point \
+    {our own reply that the archive gave a stanza-id is still not published as displayed; the peer's message before it is} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1] \
+            [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 \
+                server_id sid-own body reply]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        mds_published_ids
+    } -result {sid1}
+
+test message-mds-room-read-up-to-our-message-publishes-the-occupants \
+    {mark_displayed in a room at our own message publishes the room's stanza-id of the occupant's message before it} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/alice \
+                timestamp 5100000 origin_id oid1 server_id room-sid1] \
+            [msg_msg chat_jid room@muc.example.com?join from_jid room@muc.example.com/me \
+                timestamp 5200000 own_id own2 origin_id own2 server_id room-own]]
+        tacky message mark_displayed -acc $acc -chat room@muc.example.com?join -timestamp 5200000
+        mds_published_ids
+    } -result {room-sid1}
+
+test message-mds-nothing-published-when-only-our-messages-have-ids \
+    {with no message of the other side carrying a stanza-id, mark_displayed publishes nothing} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id ""] \
+            [msg_msg timestamp 5200000 from_jid $acc/res own_id own2 origin_id own2 \
+                server_id sid-own body reply]]
+        tacky message mark_displayed -acc $acc -chat alice@example.com -timestamp 5200000
+        llength [mds_publishes]
+    } -result {0}
 
 test message-mds-event-advances-own-read {a sibling device's displayed item moves our read point to that message} \
     {*}$msg_emit_common \

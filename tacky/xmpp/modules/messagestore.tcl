@@ -30,7 +30,8 @@
 #                  server state not yet known.
 #
 # server_id != '' implies server_status == '', but not the reverse: a send
-# confirmed by SM ack is on the server ('') with no archive id yet.
+# confirmed by SM ack is on the server ('') with no archive id yet, until
+# the archive's copy of it comes back (reconcile's $archivedOwn).
 #
 #   An outgoing message's server_status flips to "" by:
 #     A. live echo / carbon
@@ -1342,19 +1343,35 @@ snit::type tacky_messagestore {
     # Dedup by server_id/own_id before any decrypt. Verdicts: confirmed (a
     # pending send matched: flipped to '', server_id captured, moved to the
     # server ts), duplicate (stored_ts), new.
-    method reconcile {jid serverId ownId originId timestamp {occupantId ""}} {
+    #
+    # $archivedOwn 1: the stanza is the archive's copy of a 1:1 or PM
+    # message of ours (ParseResultNode: from our bare JID, so $ownId is
+    # its id). An SM ack confirms most 1:1 sends before the archive hands
+    # their copy back, and carries no id, so a settled send of ours that
+    # this copy matches by our own id and that has no stanza-id yet takes
+    # the archive's: replies, retractions, markers and the catch-up's
+    # cursor name it by that id. Nothing else of the row changes (its
+    # stamp stays this device's), and the verdict is still duplicate. A
+    # peer's row, which has no own_id, is never matched by our own id.
+    method reconcile {jid serverId ownId originId timestamp {occupantId ""} {archivedOwn 0}} {
         if {$serverId eq "" && $ownId eq ""} {
             return [dict create verdict new]
         }
         set timestamp [Int $timestamp]
         set out [dict create verdict new]
         $db transaction {
-            lassign [$db eval {SELECT timestamp, server_status FROM chat_message
+            lassign [$db eval {SELECT timestamp, server_status, server_id FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message'
                   AND ( ($serverId != '' AND server_id=$serverId) OR ($ownId != '' AND own_id=$ownId) )
-                LIMIT 1}] dupTs status
+                LIMIT 1}] dupTs status rowSid
             if {$dupTs eq ""} { return [dict create verdict new] }
             if {$status ne "pending"} {
+                if {$archivedOwn && $status eq "" && $rowSid eq ""
+                        && $serverId ne "" && $ownId ne ""} {
+                    $db eval {UPDATE chat_message SET server_id=$serverId
+                        WHERE account_id=$account AND chat_jid=$jid AND timestamp=$dupTs
+                          AND own_id=$ownId AND server_id=''}
+                }
                 return [dict create verdict duplicate stored_ts $dupTs]
             }
             set newTs [ConfirmPending $db $account $jid $dupTs $timestamp $serverId $occupantId]
@@ -1618,6 +1635,19 @@ snit::type tacky_messagestore {
         $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
             WHERE account_id=$account AND kind='message'
             GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
+    }
+
+    # The stanza-id of the newest message at or before $ts that is not
+    # ours (no own_id, and in a 1:1 chat not from $ownBare, our bare JID),
+    # among those that have one; "" when none does. XEP-0490's read point.
+    method newestInboundServerId {chatJid ts {ownBare ""}} {
+        set ts [Int $ts]
+        One $db {SELECT server_id FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id != ''
+            AND own_id = '' AND timestamp <= $ts
+            AND ($ownBare = '' OR NOT (from_jid = $ownBare
+                 OR substr(from_jid, 1, length($ownBare) + 1) = $ownBare || '/'))
+            ORDER BY timestamp DESC LIMIT 1}
     }
 
     # Newest real message timestamp for a chat, or "". One chat's MAX on

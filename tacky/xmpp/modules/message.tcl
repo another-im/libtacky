@@ -4017,15 +4017,12 @@ snit::type tacky_message {
     # marker, only the read point.
     tackymethod mark_displayed {args} {
         array set opts $args
-        if {[IsRoomChatJid $opts(-chat)]} {
-            set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
-            if {$row ne "" && [dict get $row server_id] ne ""} {
-                $self PublishDisplayed $opts(-chat) [dict get $row server_id]
-            }
-            return
-        }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
+        if {[IsRoomChatJid $opts(-chat)]} {
+            $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+            return
+        }
         # XEP-0333 §4: a 1:1 marker names the message by its 'id' attribute
         # as it came, which is the origin-id only when the sender made them
         # one (RowStanzaId).
@@ -4044,11 +4041,23 @@ snit::type tacky_message {
             $self SendMarker $opts(-chat) displayed urn:xmpp:chat-markers:0 $markId
         }
         # XEP-0490: the same read point, to our own other devices through
-        # PEP. Keyed by the stanza-id the server gave the message; a message
-        # with none (not archived) has nothing a sibling could resolve.
-        set serverId [dict get $row server_id]
+        # PEP.
+        $self PublishDisplayedAt $opts(-chat) $opts(-timestamp)
+    }
+
+    # XEP-0490's read point for a chat read up to $ts: the stanza-id of the
+    # newest message at or before it that is not ours (XEP-0490 1.1.0:
+    # outgoing messages SHOULD NOT mark the chat as displayed), keyed by
+    # the id the server gave it -- a message with none (not archived) has
+    # nothing a sibling could resolve. Reading up to our own reply reads
+    # the peer's message above it; nothing is published when no message
+    # of the other side has an id.
+    method PublishDisplayedAt {chatJid ts} {
+        set own ""
+        if {![IsMucChatJid $chatJid]} { set own [jid bare [$client cget -jid]] }
+        set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
         if {$serverId ne ""} {
-            $self PublishDisplayed $opts(-chat) $serverId
+            $self PublishDisplayed $chatJid $serverId
         }
     }
 
@@ -5700,7 +5709,12 @@ snit::type tacky_message {
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
-        return [$self Classify $chatJid $msgNode $ts $ids $tsClock]
+        # A 1:1 or PM message of ours: its archive id goes onto our row if
+        # the row has none (messagestore reconcile). A room's rows keep
+        # theirs from the room's echo.
+        set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
+            && [lindex $ids 1] ne ""}]
+        return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
     }
 
     # A MUC/Sub messages-node event as ejabberd archives it under the
@@ -5738,8 +5752,9 @@ snit::type tacky_message {
     #   {verdict new       timestamp T msg M}         new, store M
     #   {verdict reaction  timestamp T ...}           XEP-0444 reaction
     # $clock is the clock $ts is on, `server` or `local` (ingestLive,
-    # ParseResultNode); a patch verdict carries it as `clock`.
-    method Classify {chatJid msgNode ts ids {clock server}} {
+    # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
+    # 1: the archive's copy of a 1:1 or PM message of ours (reconcile).
+    method Classify {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
         # An error stanza reports a failed delivery; it is never content.
         # What it echoes back describes the original message, so storing any
         # of it files another author's text into this chat. Above the patch
@@ -5794,7 +5809,7 @@ snit::type tacky_message {
         # Pass the echo's occupant-id (a room's XEP-0421 id) so confirming our own
         # send backfills it (the original send stored occupant_id empty).
         set occ [$self OccupantIdOf $msgNode]
-        set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ]
+        set v [$messagestore reconcile $chatJid $serverId $ownId $originId $ts $occ $archivedOwn]
         switch [dict get $v verdict] {
             confirmed {
                 return [dict create verdict confirmed \
