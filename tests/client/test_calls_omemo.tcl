@@ -487,11 +487,50 @@ test calls-omemo-accept-unsealed-after-announcing-fails-closed {an accept with o
              [dict exists [calls_state] $sid]
     } -result {1 security-error 1 0}
 
-test calls-omemo-accept-with-both-is-plaintext {a transport carrying both fingerprints is taken as plaintext} \
+# A server can add a plaintext fingerprint beside the sealed one romeo
+# sent; read as plaintext, that would be a call verified against the
+# server's key with no badge missing that the user was promised. Romeo
+# announced his device, so the transport carrying both fails closed.
+test calls-omemo-accept-with-both-after-announcing-fails-closed {a transport carrying both fingerprints, from a peer that announced a device, ends the call with security-error} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
         ::test::callsomemo::romeoOffers
         set sid [::test::callsomemo::juliet_calls]
+        ::test::callsomemo::romeoLearnsJuliet
+        c conn clear
+        c conn feed [::test::callsomemo::session session-accept $sid \
+            [list [::test::callsomemo::plainFp 11:22:33 active] \
+                  [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active]]]
+        ::test::callsomemo::settle
+        set term [::test::callsomemo::jingleSent session-terminate]
+        set failed [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
+        list [expr {[::test::callsomemo::remoteSdp] eq ""}] \
+             [expr {$term ne "" ? [xsearch $term reason * -get tag] : "no terminate"}] \
+             [regexp {both plain and sealed} [dict getdef $failed -reason ""]] \
+             [llength [::test::callsomemo::eventsNamed <Encryption>]] \
+             [dict exists [calls_state] $sid]
+    } -result {1 security-error 1 0 0}
+
+test calls-omemo-callee-initiate-with-both-after-announcing-fails-closed {an offer carrying both fingerprints, from a peer that announced a device, is terminated with security-error} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::romeoLearnsJuliet
+        ::test::callsomemo::romeo_calls tk-both \
+            [list [::test::callsomemo::plainFp 11:22:33] \
+                  [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals AA:BB:CC]]]
+        set ev [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
+        list [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -get tag] \
+             [regexp {both plain and sealed} [dict getdef $ev -reason ""]] \
+             [llength [mockrtc::calls create-peer]] \
+             [dict exists [calls_state] tk-both]
+    } -result {security-error 1 0 0}
+
+test calls-omemo-accept-with-both-unannounced-is-plaintext {a transport carrying both fingerprints, from a peer that announced no device, is taken as plaintext} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls 0]
         ::test::callsomemo::romeoLearnsJuliet
         c conn feed [::test::callsomemo::session session-accept $sid \
             [list [::test::callsomemo::plainFp 11:22:33 active] \
@@ -553,6 +592,43 @@ test calls-omemo-accept-sealed-beside-no-fingerprint-fails-closed {a sealed fing
         list [llength [::test::callsomemo::eventsNamed <Encryption>]] \
              [dict exists [calls_state] $sid]
     } -result {0 0}
+
+test calls-omemo-accept-sealed-by-two-devices-fails-closed {an accept whose contents were sealed by two different devices ends the call with security-error, and no badge} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls]
+        ::test::callsomemo::romeoLearnsJuliet
+        # A second romeo device, listed, seals the video content's
+        # fingerprint; the audio one is romeo's announced device's.
+        srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::callsomemo::RDEV 777]]
+        c omemo FetchDevicelist $::test::callsomemo::ROMEO legacy [list apply {args {}}]
+        ::test::callsomemo::settle
+        set other [omemo_peer $::test::callsomemo::ROMEO 777]
+        set dev [c omemo device_id]
+        $other set_device_list $::test::callsomemo::JBARE legacy [list $dev]
+        $other set_device_list $::test::callsomemo::ROMEO legacy [list 777]
+        $other set_bundle $::test::callsomemo::JBARE $dev \
+            [::xmpp::client::omemo::bundleFromNode \
+                [srv item $::test::callsomemo::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]] legacy]
+        set r [$other encrypt legacy [list $::test::callsomemo::JBARE] \
+                   [encoding convertto utf-8 DD:EE:FF]]
+        $other destroy
+        c conn clear
+        c conn feed [::test::callsomemo::session2 session-accept $sid \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active]] \
+            [list [::test::callsomemo::sealedFp \
+                [::xmpp::client::omemo::encToNode [dict get $r enc]] active]]]
+        ::test::callsomemo::settle
+        set term [::test::callsomemo::jingleSent session-terminate]
+        set failed [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
+        list [expr {[::test::callsomemo::remoteSdp] eq ""}] \
+             [expr {$term ne "" ? [xsearch $term reason * -get tag] : "no terminate"}] \
+             [regexp {two devices} [dict getdef $failed -reason ""]] \
+             [llength [::test::callsomemo::eventsNamed <Encryption>]] \
+             [dict exists [calls_state] $sid]
+    } -result {1 security-error 1 0 0}
 
 # -- Callee --
 

@@ -190,8 +190,9 @@
 # <proceed/> -- and, once both have, the <fingerprint xmlns=dtls:0> in a
 # session-initiate or session-accept is replaced by one in the draft's
 # namespace, same hash and setup, holding an OMEMO <encrypted/> whose
-# payload is the fingerprint text (never both: a transport with a plaintext
-# one is taken as plaintext). The receiver opens it with the peer's session,
+# payload is the fingerprint text (never both: a transport carrying both
+# fails the call closed when the peer announced a device, and is taken as
+# plaintext from one that announced none). The receiver opens it with the peer's session,
 # puts the plaintext back where jinglesdp reads it, and the media backend --
 # libdatachannel or the browser's RTCPeerConnection -- verifies the handshake
 # against a value the server never saw. The sealing device and its trust go
@@ -1218,11 +1219,17 @@ snit::type tacky_calls {
     # opened with the peer's OMEMO session and the plaintext is put back
     # where jinglesdp reads it, so the media backend verifies the DTLS
     # handshake against a value the server never saw. One carrying both is
-    # taken as plaintext, as Conversations takes it. Returns {ok $jingle} or
+    # taken as plaintext only from a peer that announced no device; from one
+    # that did, the plaintext beside the seal is what a server rewriting the
+    # stanza would add, and the call fails closed. Returns {ok $jingle} or
     # {failed $reason}; a verification lands on the call dict and goes out
     # as <Encryption>.
     method OpenFingerprints {sid jingle from} {
         set sealedAny [jingle_has_sealed_fingerprint $jingle]
+        if {[jingle_has_doubled_fingerprint $jingle] && [dict exists $Calls $sid]
+                && [$self WantsOmemo $sid]} {
+            return [list failed "a DTLS fingerprint came both plain and sealed"]
+        }
         set opened [jingle_open_fingerprints $client $jingle [jid bare $from]]
         if {[lindex $opened 0] eq "failed"} { return $opened }
         lassign $opened - jingle verified
@@ -1230,7 +1237,7 @@ snit::type tacky_calls {
         # us, as we seal ours for it (ShipDescription): a description
         # carrying none sealed at all is one the server may have
         # rewritten, and the call fails closed rather than verify DTLS
-        # against it. (One carrying both is read as plaintext, as before.)
+        # against it, as one carrying both did above.
         if {$verified eq "" && !$sealedAny && [dict exists $Calls $sid]
                 && [$self WantsOmemo $sid]} {
             return [list failed "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"]
@@ -3163,7 +3170,8 @@ proc jingle_seal_transport {client transport peer} {
 # The inverse, on a description from $peer (bare): a transport carrying the
 # draft's <fingerprint/> and no plaintext one is opened with the peer's
 # OMEMO session and the plaintext put back where jinglesdp reads it. One
-# carrying both is taken as plaintext, as Conversations takes it. Returns
+# carrying both is taken as plaintext here; OpenFingerprints has already
+# failed the call for it when the peer announced a device. Returns
 # {ok $jingle {device fingerprint trust}} with the verification when one
 # was opened, {ok $jingle ""} when nothing was sealed, or {failed $reason}.
 #
@@ -3171,7 +3179,9 @@ proc jingle_seal_transport {client transport peer} {
 # opened: DTLS runs against one fingerprint (libdatachannel takes the first
 # m-section's), so a sealed one on one content beside a plaintext one -- or
 # none -- on another is a server keeping the badge while it replaces the key
-# the handshake checks, and fails closed.
+# the handshake checks, and fails closed. So does one whose transports were
+# sealed by two different devices: the badge names one device, and the
+# other's key would go unnamed.
 # Cancel every `after` whose script is a mymethod of the snit instance whose
 # namespace is $selfns: for a destructor, which leaves the instance command
 # gone and any timer still pointing at it a background error in waiting.
@@ -3198,6 +3208,22 @@ proc jingle_has_sealed_fingerprint {jingle} {
     return 0
 }
 
+# Whether any ICE transport of a jingle node carries both a plaintext and
+# a sealed DTLS fingerprint.
+proc jingle_has_doubled_fingerprint {jingle} {
+    foreach content [dict getdef $jingle children {}] {
+        if {[dict get $content tag] ne "content"} continue
+        foreach k [dict getdef $content children {}] {
+            if {[dict get $k tag] eq "transport"
+                    && [xsearch $k fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS -get node] ne ""
+                    && [xsearch $k fingerprint -ns $::tacky_jingle::NS_DTLS -get node] ne ""} {
+                return 1
+            }
+        }
+    }
+    return 0
+}
+
 proc jingle_open_fingerprints {client jingle peer} {
     set verified ""
     set unsealed 0
@@ -3211,7 +3237,13 @@ proc jingle_open_fingerprints {client jingle peer} {
                     set r [jingle_open_transport $client $k $peer]
                     if {[lindex $r 0] eq "failed"} { return $r }
                     lassign $r - k v
-                    if {$v ne ""} { set verified $v } else { incr unsealed }
+                    if {$v eq ""} {
+                        incr unsealed
+                    } elseif {$verified ne "" && [lindex $v 0] != [lindex $verified 0]} {
+                        return [list failed "fingerprints sealed by two devices"]
+                    } else {
+                        set verified $v
+                    }
                 }
                 lappend kids $k
             }
