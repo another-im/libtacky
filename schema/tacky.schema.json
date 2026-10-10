@@ -287,7 +287,7 @@
         "notify": {"type": "string"},
         "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Reserved at 0.9.9-alpha6 (module `otr`, OTR v3 secret chats; the implementation is on branch otr-v3-secret-chats): never set yet."},
         "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Reserved at 0.9.9-alpha6 (module `otr`, OTR v3 secret chats; the implementation is on branch otr-v3-secret-chats): never set yet."},
-        "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin`)."},
+        "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
         "presence": {"type": "string", "doc": "CHATLIST.md §4: a 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
         "room": {"type": "jid", "doc": "A MUC PM's (`pm`): the room's chat JID (`room@muc?join`), the chat to open for the room itself; absent on other rows."},
@@ -3189,7 +3189,7 @@
         },
         "pin": {
           "kind": "request",
-          "doc": "Pin a chat to the foot of the pinned run.",
+          "doc": "Pin a chat to the foot of the pinned run. The pin order is the account's and synced to its other devices through the private PEP node urn:tacky:chatpins:0, sealed to the account's own devices and signed as drafts are (chatpinsync.tcl); a newer list from another device replaces it whole, and without an OMEMO identity it stays on this device. Pinning a pinned chat changes nothing. Fails on a chat the list has no row for.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -3209,7 +3209,7 @@
         },
         "unpin": {
           "kind": "request",
-          "doc": "Unpin a chat.",
+          "doc": "Unpin a chat; the chats behind it move up. Synced as `pin` is; unpinning a chat that is not pinned changes nothing.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -3244,6 +3244,13 @@
           }
         }
       }
+    },
+    "chatpinsync": {
+      "doc": "The PEP sync behind the chat list's pinned chats for one account (chatpinsync.tcl): reads the account's urn:tacky:chatpins:0 node when the session is ready, applies a newer sealed list from it, and publishes the account's pin order, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1), whenever `chatlist pin` or `unpin` changes it here. Pins made before the sync go up when the node is empty and give way to a list already there. Closed chats are not synced. No methods: `chatlist` is the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/chatpinsync.tcl"],
+      "methods": {},
+      "events": {}
     },
     "chats": {
       "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:tacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear. Also which chats the host has on screen and how far down (show, hide, view, looking): memory-only, so the host hides its chats when the app goes to the background or the screen locks.",

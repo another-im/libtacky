@@ -20,9 +20,18 @@
 #
 # `pinned` is the chat's 1-based place among the chats the user pinned to the
 # top of the list, 0 for the rest; `pin` and `unpin` move it. The order lives
-# in the account's `setting` bucket (key chatlist_pinned, a list of chat JIDs),
-# so it is this device's alone: no XEP carries a pin for a 1:1 chat, and
-# XEP-0402 bookmarks would cover rooms only, so pins are not synced anywhere.
+# in the account's `setting` bucket (key chatlist_pinned, a list of chat JIDs)
+# with its stamp (chatlist_pinned_ts, microseconds; 0 for pins made before
+# the sync), and goes to the account's other devices through a private PEP
+# node of ours, urn:tacky:chatpins:0 (chatpinsync.tcl): no XEP carries a pin
+# for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only. Each change here
+# stamps the list past both the clock and the stamp it had, so it is newer
+# than a list read from a device whose clock runs ahead; a newer list from
+# another device replaces this one whole. That list may name a chat this
+# device has no row for yet: it is kept, in its place, and the places count
+# it, so a row's `pinned` may skip a number until that chat's row appears.
+# Internal, for chatpinsync.tcl: pinsTs, pinsSnapshot ({ts jids}), stampPins
+# (unstamped pins stamped now) and applyRemotePins $ts $jids.
 #
 # `closed` is 1 for a chat the user closed (`close`): the row stays in the
 # collection -- a contact is still a contact, a bookmark still a bookmark,
@@ -30,7 +39,7 @@
 # conversations until it is opened again (`reopen`) or a new message, ours
 # or theirs, arrives in it (chats:<Updated>, which a backfilled older one
 # never raises). The closed chats are the account's `setting` bucket's
-# chatlist_closed, a list of chat JIDs: this device's alone, as pins are.
+# chatlist_closed, a list of chat JIDs: this device's alone, never synced.
 #
 # `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
 # is 1 (the front ends' own groupchat rule decides the rest).
@@ -166,7 +175,9 @@ snit::type tacky_chatlist {
     # pin -jid J: to the foot of the pinned run, or left where it is when it
     # is already pinned. Every pinned entry is re-emitted rather than the one
     # touched: an unpin moves the places of everything behind it, and the
-    # frontend sorts on the place, not on membership.
+    # frontend sorts on the place, not on membership. A change is stamped
+    # and published (chatpinsync); a pin or unpin that changes nothing is
+    # neither.
     tackymethod pin {args} {
         set chatJid [$self PinArg $args]
         if {[$self EntryFor $chatJid] eq ""} {
@@ -175,7 +186,7 @@ snit::type tacky_chatlist {
         set pins [$self Pins]
         if {$chatJid ni $pins} {
             lappend pins $chatJid
-            $self SetPins $pins
+            $self PinsChangedHere $pins
         }
         return $pins
     }
@@ -185,9 +196,14 @@ snit::type tacky_chatlist {
         set pins [$self Pins]
         set at [lsearch -exact $pins $chatJid]
         if {$at >= 0} {
-            $self SetPins [lreplace $pins $at $at]
+            $self PinsChangedHere [lreplace $pins $at $at]
         }
         return [$self Pins]
+    }
+
+    method PinsChangedHere {pins} {
+        $self SetPins $pins [$self FreshPinsTs] EmitEntry
+        catch {$client chatpinsync publish}
     }
 
     method PinArg {opts} {
@@ -207,16 +223,59 @@ snit::type tacky_chatlist {
         return $pins
     }
 
-    method SetPins {pins} {
+    # The pins' stamp, 0 for none (pins made before the sync) or a store
+    # that cannot be read.
+    method pinsTs {} {
+        if {[catch {$client setting get -key chatlist_pinned_ts} ts]
+                || ![string is entier -strict $ts] || $ts < 0} {
+            return 0
+        }
+        return $ts
+    }
+
+    # A stamp for a change made here: past the clock and past the stamp the
+    # list has, even one from a device whose clock runs ahead.
+    method FreshPinsTs {} {
+        set now [clock microseconds]
+        set ts [$self pinsTs]
+        return [expr {$now > $ts ? $now : $ts + 1}]
+    }
+
+    # {ts jids}: what chatpinsync publishes.
+    method pinsSnapshot {} {
+        return [list [$self pinsTs] [$self Pins]]
+    }
+
+    # Pins made before the sync stamped now, so they can go up; the stamp.
+    method stampPins {} {
+        set ts [$self FreshPinsTs]
+        $client setting set -key chatlist_pinned_ts -value $ts
+        return $ts
+    }
+
+    # A list another device published, stamped $ts: it replaces the pins
+    # here whole when it is newer, and nothing is published back. Every
+    # chat it moves that has a row is re-emitted; a chat it names that has
+    # none is kept for when it does. 1 when applied, 0 for one not newer.
+    method applyRemotePins {ts jids} {
+        if {![string is entier -strict $ts] || $ts <= [$self pinsTs]} { return 0 }
+        $self SetPins $jids $ts EmitIfChat
+        return 1
+    }
+
+    # The pins and their stamp kept, then every chat in the old order or
+    # the new told through $emit.
+    method SetPins {pins ts emit} {
         set before [$self Pins]
         $client setting set -key chatlist_pinned -value $pins
+        $client setting set -key chatlist_pinned_ts -value $ts
         # Both the old and the new order: a chat that left the run has to be
         # told it did, and the ones behind it that they moved up.
         set touched {}
         foreach chatJid [concat $before $pins] {
             if {$chatJid in $touched} continue
             lappend touched $chatJid
-            $self EmitEntry $chatJid
+            $self $emit $chatJid
         }
     }
 

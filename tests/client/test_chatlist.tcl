@@ -525,7 +525,7 @@ test chatlist-unpin-unpinned-is-quiet {unpinning a chat that was not pinned chan
         list $n [by_jid [c chatlist get] pinned]
     } -result {0 {alice@example.com 0}}
 
-test chatlist-pins-live-in-the-account-setting {the order is the account's chatlist_pinned setting, device-local} \
+test chatlist-pins-live-in-the-account-setting {the order is the account's chatlist_pinned setting} \
     {*}$chatlist_common \
     -body {
         roster_insert alice@example.com name Alice
