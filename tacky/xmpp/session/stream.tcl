@@ -368,6 +368,7 @@ proc ::tacky::xmpp::session::stream::OnFeatures {S node} {
         }
         return
     }
+    csi::Learn $S
     set kids [dict get $node children]
     set sm 0
     set bind 0
@@ -459,10 +460,12 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
         && [dict get $node ns] eq $NS_STREAM} {
         # They replace the Bind 2 list that stood in for them; a CSI word
         # held meanwhile keeps its delay, as the Rust session's did, and
-        # goes then only if these offer CSI (csi::Due).
+        # goes then only if these offer CSI (csi::Due). What they say of
+        # CSI holds for the resumes of this session too (csi::Learn).
         Set $S features $node
         Set $S provisional 0
         Limits $S $node
+        csi::Learn $S
         if {[info commands ::tacky::xmpp::session::bind::Features] ne ""} { bind::Features $S $node }
         return
     }

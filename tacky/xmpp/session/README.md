@@ -74,7 +74,7 @@ no `<resume/>`, on either path.
 | fast.tcl | XEP-0484: HT-SHA-256-{EXPR,ENDP,NONE} proofs (R6), which token to ask for, the stored and issued lifecycle (R7) |
 | bind.tcl | RFC 6120 bind and the Bind 2 request (tag, inline `<enable/>`, carbons, `<inactive/>`), the bound-JID check and `<conflict/>` (R10), the inline features and their provisional status (R16) |
 | sm.tcl | XEP-0198: counters, the unacked queue with op ids, `handled`, `durable` and `base_h` (R11), `<r/>` coalescing (R12), the window (R13), resume and replay (R14), h sanity (R15); without it, a client stream's sends confirmed by the answer to an XEP-0199 ping on the same schedule (RFC 6120 §10.1), the same `acked` event, nothing kept past the connection |
-| csi.tcl | XEP-0352: the active word, said inline, after Ready, again on resume, held while features are provisional (R16) |
+| csi.tcl | XEP-0352: the active word, said inline, after Ready, again on resume, held while features are provisional (R16) unless the server's own said earlier in the session |
 | liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the clock-jump detector over `tacky::core::stream now`, redial at once, `network_changed`, `online` (R17, R18) |
 | console.tcl | redaction on nodes, the 64 KiB cut, the ring by count and bytes (R23); nothing is kept or emitted while off; no credential ever in a log (R24) |
 
@@ -233,6 +233,8 @@ may assume them):
                   Reset S                        the per-dial books emptied (session::Dial, Abandon)
     csi.tcl       Word S -> active|inactive; Inline S -> NODE|""; AfterReady S RESUMED
                   (a held word goes at its delay to whatever features the stream has then)
+                  Learn S (the server's own features say CSI for the session); Forget S
+                  (a fresh SASL2 bind); Known S -> 1|0|"" (stands in the provisional list)
     liveness.tcl  Dialling S RESUMING; Connected S; Ready S; Inbound S;
                   Ended S transport|auth -> auth | {offline HEDGE} | {redial DELAY ATONCE ATTEMPT} | stop
                   NetworkChanged S -> 0|1; Online S 0|1 -> 0|1; Active S 0|1; Stop S

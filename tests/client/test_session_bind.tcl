@@ -233,6 +233,71 @@ test bind2-features-after-bound-replace-the-inline-list {features the server sen
     list [types] [::tacky::xmpp::session::session::Features $::arig::S] [::tacky::xmpp::session::Get $::arig::S provisional] [st csi]
 } -result {{} {urn:xmpp:csi:0 urn:xmpp:features:rosterver} 0 1}
 
+# A SASL2 bind on OFFER, the server's own features OWN after Ready (none
+# when "-"), the host away, the link lost, and an inline resume: the CSI
+# words written at the resumed Ready and by the end of R16's delay, status
+# csi, and whether the ready event names CSI.
+proc csi_after_resume {own {offer ""}} {
+    if {$offer eq ""} { set offer [sasl2 0] }
+    arig::new
+    arig::open
+    feats $offer
+    out
+    el [bound_success]
+    if {$own ne "-"} { feats $own }
+    tacky::xmpp::session::active $::arig::S 0
+    mockstream::advance 100
+    out
+    mockstream::closed [arig::h] eof "the link went away"
+    events
+    arig::open
+    feats $offer
+    out
+    el "<success xmlns='$::NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier>\
+        <resumed xmlns='$::NS_SM' previd='resume-1' h='0'/></success>"
+    set ev [lindex [of [notable] ready] 0]
+    set words {}
+    foreach n [out] { if {[dict get $n ns] eq $::NS_CSI} { lappend words [dict get $n tag] } }
+    mockstream::advance 100
+    set later {}
+    foreach n [out] { if {[dict get $n ns] eq $::NS_CSI} { lappend later [dict get $n tag] } }
+    list [dict get $ev resumed] $words $later [st csi] [expr {$::NS_CSI in [dict get $ev features]}]
+}
+
+test bind2-resume-says-the-word-to-a-server-whose-own-features-offered-csi {ejabberd's shape: CSI only in the server's own features after the bind, none after the resume; the resumed stream, which starts active on the server, is told the host's word at once} -body {
+    csi_after_resume "<csi xmlns='$NS_CSI'/><sm xmlns='$NS_SM'/>"
+} -result {1 inactive {} 1 1}
+
+test bind2-resume-says-nothing-to-a-server-whose-own-features-lacked-csi {the server's own features after the bind did not offer CSI: the resumed stream is told nothing} -body {
+    csi_after_resume "<sm xmlns='$NS_SM'/>"
+} -result {1 {} {} 0 0}
+
+test bind2-resume-keeps-the-hold-when-csi-is-only-inline {Prosody's community mod_sasl2_bind2 without mod_csi: CSI listed inline, the server's own features without it; a resume says nothing, even when R16's delay is up} -body {
+    csi_after_resume "<sm xmlns='$NS_SM'/>" [sasl2_csi]
+} -result {1 {} {} 0 0}
+
+test bind2-resume-without-the-servers-own-features-holds-as-before {no features of the server's own were seen in the session: a resume on an inline list naming CSI holds the word and says it when the delay is up (R16)} -body {
+    csi_after_resume - [sasl2_csi]
+} -result {1 {} inactive 1 1}
+
+test bind2-fresh-bind-forgets-the-servers-word-on-csi {a fresh SASL2 bind is a new session: what an earlier one's server features said of CSI does not stand in its inline list} -body {
+    arig::new
+    arig::open
+    feats [sasl2 0]
+    out
+    el [bound_success]
+    feats "<csi xmlns='$NS_CSI'/>"
+    set out [st csi]
+    mockstream::closed [arig::h] eof "the link went away"
+    events
+    ::tacky::xmpp::session::Dset $::arig::S sm id ""
+    arig::open
+    feats [sasl2 0]
+    out
+    el [bound_success]
+    lappend out [st csi] [::tacky::xmpp::session::Get $::arig::S provisional]
+} -result {1 0 1}
+
 test bind2-peer-features-after-bound {against the peer in Prosody's shape: the bound session's own features right behind the <success/> replace the inline list} -body {
     arig::new
     set p [peer -offer-sasl2 1 -offer-csi-inline 1 -features-after-bound 1 -tls 1]

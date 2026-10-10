@@ -18,11 +18,21 @@
 # without mod_csi). While they are provisional the word waits R_DELAY; the
 # server's own <stream:features/> usually arrive meanwhile and replace them,
 # and when the delay is up the word goes only if the features then offer
-# CSI. Prosody sends its features right after <success/>; ejabberd sends
-# none, and its inline list is the truth.
+# CSI. Prosody sends its features right after <success/>, and ejabberd
+# after a bind, its inline list leaving CSI out even with mod_client_state.
+#
+# What the server's own features said is the session's, not the stream's
+# (`server`): ejabberd sends none after a resume, and its resumed stream
+# starts active again, so the inline list without CSI would keep the
+# host's word from it on every resume. Each set of the server's
+# own features after authentication records whether they offer CSI
+# (Learn); a fresh SASL2 bind, a session new to the server, forgets it
+# (Forget). While it is known it stands for CSI in the provisional list
+# (session::Features) and the word needs no hold.
 #
 # The dict, Get $S csi: active (the host's word, 1 until told), due (when a
-# held word was held from, or "").
+# held word was held from, or ""), server (1 or 0 as the server's own
+# features last offered CSI in this session, "" before any).
 
 namespace eval ::tacky::xmpp::session::csi {
     namespace path ::tacky::xmpp::session
@@ -31,7 +41,7 @@ namespace eval ::tacky::xmpp::session::csi {
 }
 
 proc ::tacky::xmpp::session::csi::Init {S} {
-    Set $S csi [dict create active 1 due ""]
+    Set $S csi [dict create active 1 due "" server ""]
 }
 
 proc ::tacky::xmpp::session::csi::Reset {S} { Dset $S csi due "" }
@@ -46,6 +56,26 @@ proc ::tacky::xmpp::session::csi::Word {S} {
 proc ::tacky::xmpp::session::csi::Offered {S} {
     variable NS
     return [expr {$NS in [session::Features $S]}]
+}
+
+# The server's own features after authentication, just set: what they say
+# of CSI is the session's from now on.
+proc ::tacky::xmpp::session::csi::Learn {S} {
+    variable NS
+    if {[Get $S mode] ne "client"} return
+    Dset $S csi server [expr {$NS in [session::Features $S]}]
+}
+
+proc ::tacky::xmpp::session::csi::Forget {S} { Dset $S csi server "" }
+
+# The server's word on CSI from its own features in this session, or ""
+# when none have been seen.
+proc ::tacky::xmpp::session::csi::Known {S} { return [Dget $S csi server ""] }
+
+# Whether a word now waits R_DELAY: the features are the inline list and
+# the server's own have not said yet.
+proc ::tacky::xmpp::session::csi::Holds {S} {
+    return [expr {[Get $S provisional] && [Known $S] eq ""}]
 }
 
 # What the Bind 2 request carries: <inactive/> when the host already said
@@ -65,13 +95,13 @@ proc ::tacky::xmpp::session::csi::Say {S} {
 }
 
 # Ready: say what differs from what the server holds, or hold it while
-# the features are the Bind 2 list.
+# the features are the Bind 2 list and the server's own have not said.
 proc ::tacky::xmpp::session::csi::AfterReady {S resumed} {
     variable NS
     set saidInactive [expr {!$resumed && $NS in [Get $S inline]}]
     set say [expr {$resumed || [IsActive $S] == $saidInactive}]
     if {!$say} return
-    if {[Get $S provisional]} {
+    if {[Holds $S]} {
         Dset $S csi due [liveness::Now]
         return
     }
@@ -84,7 +114,7 @@ proc ::tacky::xmpp::session::csi::AfterReady {S resumed} {
 proc ::tacky::xmpp::session::csi::Active {S on} {
     Dset $S csi active $on
     if {![Get $S ready] || [Dget $S csi due] ne ""} return
-    if {[Get $S provisional]} {
+    if {[Holds $S]} {
         Dset $S csi due [liveness::Now]
         return
     }
