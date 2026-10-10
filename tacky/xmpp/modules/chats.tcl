@@ -103,17 +103,18 @@ snit::type tacky_chats {
     #   chats unmute -acc A -jid J
     #   chats draft  -acc A -jid J -text T      ("" retracts the draft)
     #   chats drafts -acc A                     -> {jid {text T ts TS}}
-    tackymethod mute   {args} { $client chatsync mute {*}$args }
-    tackymethod unmute {args} { $client chatsync unmute {*}$args }
-    tackymethod draft  {args} { $client chatsync draft {*}$args }
-    tackymethod drafts {args} { $client chatsync drafts {*}$args }
+    # Plain methods: chatsync's tackymethods answer the caller, once.
+    method mute   {args} { $client chatsync mute {*}$args }
+    method unmute {args} { $client chatsync unmute {*}$args }
+    method draft  {args} { $client chatsync draft {*}$args }
+    method drafts {args} { $client chatsync drafts {*}$args }
     # Pinned messages, the account's own, synced the same way:
     #   chats pin_message     -acc A -jid J -timestamp TS
     #   chats unpin_message   -acc A -jid J -timestamp TS
     #   chats pinned_messages -acc A -jid J  -> [{id at timestamp}...]
-    tackymethod pin_message     {args} { $client chatsync pin_message {*}$args }
-    tackymethod unpin_message   {args} { $client chatsync unpin_message {*}$args }
-    tackymethod pinned_messages {args} { $client chatsync pinned_messages {*}$args }
+    method pin_message     {args} { $client chatsync pin_message {*}$args }
+    method unpin_message   {args} { $client chatsync unpin_message {*}$args }
+    method pinned_messages {args} { $client chatsync pinned_messages {*}$args }
 
     tackymethod show {args} {
         array set opts $args

@@ -46,17 +46,20 @@ snit::type tacky_nick {
 
     # Set own nick via PEP, vcard-temp, and bookmarks.
     # Updates all existing bookmarks and joined rooms unless -bookmarks skip.
+    # The PEP publish answers the caller, so it goes last: a step above that
+    # throws is answered as the error by tacky_call, and nothing is
+    # published to answer the same caller a second time.
     method set {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
-        $self publish -nick $opts(-nick) \
-            -command $opts(-command) -onerror $opts(-onerror)
         $client vcard set_nick -nick $opts(-nick)
         if {[dict getdef $args -bookmarks ""] eq "skip"} {
             $client bookmarks default_nick -nick $opts(-nick)
         } else {
             $client bookmarks set_nick_all -nick $opts(-nick)
         }
+        $self publish -nick $opts(-nick) \
+            -command $opts(-command) -onerror $opts(-onerror)
     }
 
     # Get cached nick for a JID.  Returns the nick string or "".

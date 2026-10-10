@@ -39,6 +39,12 @@ if 0 {
     answer that hashes to it, the next is asked (a peer that names a
     popular ver and never answers no longer leaves it unresolved for
     everyone else until they send a new presence).
+    A room occupant's presence (one carrying muc#user) is never asked of
+    its own: nothing reads an occupant's caps (presencemod keeps contacts
+    only), and asking every occupant of a big room whose client is new to
+    us is a flood. The occupant is only kept among the others, for at most
+    MaxFallbackVers vers no one has asked yet, so a contact naming the
+    same ver that does not answer falls back to it.
 
     Usage:
         Instantiated by Client, not directly.
@@ -95,6 +101,9 @@ snit::type tacky_caps {
     # is resolved when one does.
     variable Others -array {}
     typevariable MaxOthers 8
+    # The most vers kept in Others with no query in flight or queued: what
+    # room occupants named, waiting for a contact to name it too.
+    typevariable MaxFallbackVers 256
 
     # The most verification strings kept; past it the least recently used
     # go. A roster sees tens; only a peer minting feature sets reaches this.
@@ -643,7 +652,7 @@ snit::type tacky_caps {
         if {$hash ne "sha-1"} return
 
         # Nothing is cached until the first reply lands, so without this a
-        # roomful of occupants running one client asks each of them.
+        # rosterful of contacts running one client asks each of them.
         if {[info exists Resolving($ver)] || [dict exists $Wanted $ver]} {
             $self NoteOther $ver $node $from
             return
@@ -651,6 +660,12 @@ snit::type tacky_caps {
 
         # Check cache
         if {[$self Cached $ver] ne ""} return
+
+        # A room occupant is only someone to fall back on (the header).
+        if {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]]} {
+            $self NoteOther $ver $node $from
+            return
+        }
 
         if {[dict exists $Strangers $ver]} { $self NoteOther $ver $node $from }
         $self Enqueue $ver $node $from
@@ -663,12 +678,29 @@ snit::type tacky_caps {
         if {[info exists Resolving($ver)] && $Resolving($ver) eq $from} return
         foreach o $others { if {[lindex $o 1] eq $from} return }
         if {[llength $others] >= $MaxOthers} return
+        # A ver no one is asked yet holds only fallbacks (an occupant's):
+        # those vers are bounded too.
+        if {[llength $others] == 0 && ![info exists Resolving($ver)]
+                && ![dict exists $Wanted $ver] && ![dict exists $Strangers $ver]
+                && [$self FallbackOnlyVers] >= $MaxFallbackVers} return
         if {[$self IsWanted $from]} {
             set others [linsert $others 0 [list $node $from]]
         } else {
             lappend others [list $node $from]
         }
         set Others($ver) $others
+    }
+
+    # How many vers in Others have no query in flight or queued.
+    method FallbackOnlyVers {} {
+        set n 0
+        foreach v [array names Others] {
+            if {![info exists Resolving($v)] && ![dict exists $Wanted $v]
+                    && ![dict exists $Strangers $v]} {
+                incr n
+            }
+        }
+        return $n
     }
 
     # Whether a presence from $from is worth asking before a stranger's:

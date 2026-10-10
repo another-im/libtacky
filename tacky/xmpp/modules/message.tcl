@@ -4942,16 +4942,22 @@ snit::type tacky_message {
         return $targetTs
     }
 
-    # moderate -chat $chatJid -timestamp $targetTs ?-reason $text? ?-onerror $cb?
+    # moderate -chat $chatJid -timestamp $targetTs ?-reason $text?
+    #          ?-command $cb? ?-onerror $cb?
     # XEP-0425 moderated retraction: a moderator asks the room (IQ set) to
     # retract a message. We do NOT tombstone here - the room's broadcast
     # drives it through the receive path, so a rejected request leaves the
     # message intact. Role is enforced by the service (and gated in the GUI).
-    tackymethod moderate {args} {
-        array set opts {-reason "" -onerror ""}
+    # Not a tackymethod: the caller is answered once, by the room's IQ
+    # result (-command "") or its error (-onerror); a refusal before the
+    # request is sent is thrown, and tacky_call answers it as the error.
+    method moderate {args} {
+        array set opts {-reason "" -command "" -onerror ""}
         array set opts $args
         set chatJid $opts(-chat)
-        if {[$self MessageRowAt $chatJid $opts(-timestamp)] eq ""} return
+        if {[$self MessageRowAt $chatJid $opts(-timestamp)] eq ""} {
+            error "That message is not in this chat"
+        }
         # The room moderates by its own stanza-id, which our send has only
         # once the room's echo brings it.
         set targetId [$self ReferenceId $chatJid $opts(-timestamp)]
@@ -4978,14 +4984,18 @@ snit::type tacky_message {
             error "The room does not support moderation"
         }
         $client iq request -type set -to $roomJid \
-            -command [mymethod OnModerateResult $opts(-onerror)] \
+            -command [mymethod OnModerateResult $opts(-command) $opts(-onerror)] \
             -payload $payload
+        return
     }
 
-    # Success needs no handling: the room broadcasts the retraction and the
-    # receive path tombstones. Only a rejection has to reach the caller.
-    method OnModerateResult {onerror stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} return
+    # The room broadcasts the retraction and the receive path tombstones;
+    # the result only answers the caller.
+    method OnModerateResult {command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} {
+            if {$command ne ""} { {*}$command "" }
+            return
+        }
         set condition [dict get [stanza_error $stanza] condition]
         jlog debug "moderate rejected: $condition"
         if {$onerror ne ""} {

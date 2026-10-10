@@ -96,6 +96,14 @@ proc tacky_fixture_create {type args} {
 # it. tacky_env builds a single mode; tacky_test fans a test out over all of
 # them. One is left since the threaded front end went (2026-10-07); the
 # suites' `-modes direct` and the direct/ prefix of every test name stay.
+# The backend under the ::tacky driver. The driver answers a caller's
+# -command or -onerror once per call and drops what follows, so a test
+# counting a method's replies calls `tacky_call [tacky_backend] ...` with
+# its own callbacks, as the wire does.
+proc tacky_backend {} {
+    set [info object namespace ::tacky]::Backend
+}
+
 proc tacky_modes {} {
     return {
         direct   {tacky_driver          {}}

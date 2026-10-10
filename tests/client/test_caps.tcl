@@ -1040,3 +1040,53 @@ test caps-flood-queue-goes-with-the-session {a disconnect drops what waits; quer
     caps_flood_presence 7
     list $n [llength [caps_flood_asked]] [dict get [c.caps discoFor [caps_flood_ver 4]] name]
 } -result {4 5 X4}
+
+# -- room occupants: a fallback, never asked first -----------------------------
+#
+# Every presence reached caps, a room occupant's too, so joining a big room
+# asked a disco#info of everyone in it whose client was new to us. Nothing
+# reads an occupant's caps (presencemod keeps contacts only), so an occupant
+# is only kept as someone to ask should a contact naming the same ver not
+# answer.
+
+# Present client X$i from occupant $nick of room@conference.example.com.
+proc caps_occupant_presence {i nick} {
+    c.conn feed [j presence -from room@conference.example.com/$nick {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 \
+            -node http://example.com -ver [caps_flood_ver $i]
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation none -role participant
+        }
+    }]
+}
+
+test caps-occupants-are-not-asked {a room's occupant presences with vers new to us ask nothing} {*}$caps_common -body {
+    c.conn clear
+    for {set i 1} {$i <= 20} {incr i} { caps_occupant_presence $i nick$i }
+    llength [caps_flood_asked]
+} -result {0}
+
+test caps-occupant-is-the-fallback-for-a-contact {a contact's ver that its contact does not answer is asked of an occupant that named it earlier} {*}$caps_common -body {
+    c.conn clear
+    caps_occupant_presence 1 lurker
+    caps_flood_presence 1 friend@example.com/phone
+    caps_flood_answer 1 error
+    lassign [lindex [caps_flood_asked] end] to _ id
+    c.conn feed [j iq -type result -from $to -id $id { j #as-is [caps_flood_query 1] }]
+    list [lmap a [caps_flood_asked] { lindex $a 0 }] \
+        [expr {[c.caps discoFor [caps_flood_ver 1]] ne ""}]
+} -result {{friend@example.com/phone room@conference.example.com/lurker} 1}
+
+test caps-occupant-naming-a-ver-in-flight-is-kept-as-fallback {an occupant naming a ver already asked of a contact is asked when the contact refuses} {*}$caps_common -body {
+    c.conn clear
+    caps_flood_presence 2 friend@example.com/phone
+    caps_occupant_presence 2 lurker
+    caps_flood_answer 2 error
+    lmap a [caps_flood_asked] { lindex $a 0 }
+} -result {friend@example.com/phone room@conference.example.com/lurker}
+
+test caps-occupant-fallbacks-are-bounded {the vers occupants named and no one was asked of are kept for at most MaxFallbackVers} {*}$caps_common -body {
+    c.conn clear
+    for {set i 1} {$i <= 300} {incr i} { caps_occupant_presence $i nick$i }
+    list [llength [caps_flood_asked]] [c.caps FallbackOnlyVers]
+} -result {0 256}
