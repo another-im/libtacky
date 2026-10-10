@@ -862,14 +862,14 @@ test omemo-inbound-reflected-own-stanza-dropped {a server echo of our own stanza
         list [c omemo OnMessage $echo] [llength [c delivered]] [llength [c events <DecryptFailed>]]
     } -result {1 0 0}
 
-test omemo-inbound-bad-sid-dropped {a header without a numeric sid is claimed and dropped} \
+test omemo-inbound-bad-sid-is-a-placeholder {a header without a numeric sid is claimed and leaves the malformed placeholder} \
     {*}$common -body {
         ::test::omemo::up
         set bad [j message -from $::test::omemo::ROMEO -type chat {
             j encrypted -ns $::test::omemo::NS_L { j header -sid abc { j key -rid 1 -body AAAA } }
         }]
-        list [c omemo OnMessage $bad] [llength [c delivered]]
-    } -result {1 0}
+        list [c omemo OnMessage $bad] [::test::omemo::bodies]
+    } -result {1 {{[OMEMO] Could not read message payload}}}
 
 test omemo-inbound-plaintext-not-claimed {a stanza without <encrypted/> is left to the chain} \
     {*}$common -body {
@@ -2278,6 +2278,38 @@ test omemo-rx-two-elements-of-one-namespace-are-refused {two :2 elements, or two
     } -result [list [list [lrepeat 3 {[OMEMO] Could not read message payload}] \
         {urn:xmpp:omemo:2 eu.siacs.conversations.axolotl urn:xmpp:omemo:2} \
         {malformed malformed malformed}] {}]
+
+# The <encrypted/> with its <header/> taken out, or its sid replaced.
+proc ::test::omemo::withSid {enc sid} {
+    set kids {}
+    foreach k [dict get $enc children] {
+        if {[dict get $k tag] eq "header"} {
+            if {$sid eq "none"} continue
+            dict set k attrs sid $sid
+        }
+        lappend kids $k
+    }
+    dict set enc children $kids
+    return $enc
+}
+
+test omemo-rx-no-header-or-bad-sid-leaves-a-placeholder {a live 1:1 <encrypted/> with no <header/>, or a sid that is no device id, gets the malformed placeholder and a <DecryptFailed> from device 0, as a room message does, rather than vanishing} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        set l [::test::omemo::encOf [::test::omemo::romeoSends "lost" legacy]]
+        ::test::omemo::romeoLearnsJuliet v2
+        set v [::test::omemo::encOf [::test::omemo::romeoSends "lost" v2]]
+        c clear
+        foreach sid {none abc 0 -5} {
+            c feed [::test::omemo::romeoSendsEnvelopes [list [::test::omemo::withSid $l $sid]]]
+        }
+        c feed [::test::omemo::romeoSendsEnvelopes [list [::test::omemo::withSid $v none]]]
+        list [::test::omemo::readAs] \
+            [lsort -unique [lmap e [c events <DecryptFailed>] { list [dict get $e -jid] [dict get $e -device] }]]
+    } -result [list [list [lrepeat 5 {[OMEMO] Could not read message payload}] \
+        [list {*}[lrepeat 4 eu.siacs.conversations.axolotl] urn:xmpp:omemo:2] \
+        [lrepeat 5 malformed]] [list [list $::test::omemo::ROMEO 0]]]
 
 test omemo-rx-find-encrypted-still-answers-for-a-lone-element {FindEncrypted returns the one OMEMO element of a JET <security/>, and "" for none} \
     {*}$common -body {

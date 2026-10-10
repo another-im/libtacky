@@ -3894,10 +3894,6 @@ snit::type tacky_omemo {
             return 1
         }
         set sid [xsearch $encNode header -get @sid]
-        if {![string is integer -strict $sid] || $sid <= 0} {
-            jlog warn "OMEMO drop: invalid sid '$sid'" -stanza $stanza
-            return 1
-        }
         set from [xsearch $stanza -get @from]
         set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
         # A room's private message is its occupant's (PmSender), never the
@@ -3919,6 +3915,21 @@ snit::type tacky_omemo {
         if {$room eq "" && $peerJid ne $accountJid && [$self StrangerBlocked $peerJid $stanza]} {
             jlog debug "OMEMO: <encrypted/> from $peerJid not read: no subscription and messages_from_strangers is off"
             $client message OnMessage $stanza
+            return 1
+        }
+        # No <header/>, or a sid that is no device id: nothing to open it
+        # with, but a message the sender meant us to see does not vanish
+        # with a log line either. The chat gets the `malformed` placeholder,
+        # as a room message does (decryptRoomMessage); a room's private
+        # message is told under the occupant's room JID, as unknown_sender.
+        if {![string is integer -strict $sid] || $sid <= 0} {
+            jlog warn "OMEMO: invalid sid '$sid'; a placeholder in its place" -stanza $stanza
+            lassign [Malformed $encNode] kind body fp p dev reason
+            set extra [expr {$room ne "" ? [list -room $room] : {}}]
+            $client emit omemo <DecryptFailed> \
+                -jid [expr {$room ne "" ? $from : $peerJid}] -device $dev \
+                -reason $reason -text $body {*}$extra
+            $client message OnMessage [$self SynthesisePlain $stanza $body "" $p {} $reason]
             return 1
         }
         if {$Keys eq ""} {
