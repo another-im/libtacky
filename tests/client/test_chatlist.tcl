@@ -144,6 +144,25 @@ test chatlist-name-resolution {roster/bookmark names pass through; free chats ha
         by_jid [c chatlist get] name
     } -result {alice@example.com {Alice R} room@muc.example.com?join {Room B} stranger@example.com {}}
 
+test chatlist-pm-row {a MUC PM row names its room, nick and the room's bookmark name, and the nick stands in for the name} \
+    {*}$chatlist_common \
+    -body {
+        bookmark_insert room@muc.example.com name "Room B"
+        chatlist_chat_insert room@muc.example.com/alice
+        chatlist_chat_insert other@muc.example.com/bob
+        chatlist_chat_insert stranger@example.com
+        set entries [by_jid [c chatlist get]]
+        set out {}
+        foreach jid {room@muc.example.com/alice other@muc.example.com/bob} {
+            set e [dict get $entries $jid]
+            lappend out [dict get $e pm] [dict get $e groupchat] [dict get $e room] \
+                [dict get $e nick] [dict get $e room_name] [dict get $e name]
+        }
+        set s [dict get $entries stranger@example.com]
+        set r [dict get $entries room@muc.example.com?join]
+        lappend out [dict get $s pm] [dict exists $s room] [dict get $r pm] [dict exists $r room_name]
+    } -result {1 0 room@muc.example.com?join alice {Room B} alice 1 0 other@muc.example.com?join bob {} bob 0 0 0 0}
+
 test chatlist-roster-groups {roster entries include the groups field} \
     {*}$chatlist_common \
     -body {

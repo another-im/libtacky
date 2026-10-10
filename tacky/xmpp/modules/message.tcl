@@ -2262,6 +2262,14 @@ snit::type tacky_message {
             # reference hold on to. The server's business, so it stays
             # outside an OMEMO envelope (omemo.tcl SERVER_SIDE).
             j origin-id -ns urn:xmpp:sid:0 -id $oid
+            # A MUC PM (room@muc/nick, the only chat JID with a resource)
+            # says so with an empty muc#user <x/> (XEP-0045 §7.5): what a
+            # server goes by for its carbons and archive, and what the
+            # occupant's client files it under. The server's business, so
+            # never inside an envelope.
+            if {$msgType eq "chat" && [string first / $chatJid] >= 0} {
+                j x -ns http://jabber.org/protocol/muc#user
+            }
             if {$replaceNode ne "" && $pointersOutside} { j #as-is $replaceNode }
             if {$encWire} {
                 # Legacy first, then :2, as the old stack sent a double
