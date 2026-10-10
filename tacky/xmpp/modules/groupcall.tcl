@@ -206,6 +206,7 @@ snit::type tacky_groupcall {
         array set opts {-chat "" -video 0}
         array set opts $args
         if {$opts(-chat) eq ""} { error "start: -chat required" }
+        calls_require_media start
         set chat [ChatBare $opts(-chat)]
         set video [expr {$opts(-video) ? 1 : 0}]
         set spec [dict create chat $chat video $video \
@@ -247,6 +248,7 @@ snit::type tacky_groupcall {
         }
         if {$opts(-jid) eq ""} { error "join: -jid required" }
         if {![jid valid $opts(-jid)]} { error "join: \"$opts(-jid)\" is not a JID" }
+        calls_require_media join
         set room [jid norm [jid bare $opts(-jid)]]
         set video [expr {$opts(-video) ? 1 : 0}]
         if {[info exists Rooms($room)] || [info exists Calls($room)]} return

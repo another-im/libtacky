@@ -297,6 +297,7 @@ snit::type tacky_calls {
         array set opts {-to "" -video 0}
         array set opts $args
         if {$opts(-to) eq ""} { error "start: -to required" }
+        calls_require_media start
 
         set bare [jid bare $opts(-to)]
         set sid [$self NewSid]
@@ -491,6 +492,7 @@ snit::type tacky_calls {
         if {![dict exists $Calls $opts(-sid)]} {
             error "accept: no such call $opts(-sid)"
         }
+        calls_require_media accept
         set call [dict get $Calls $opts(-sid)]
         set state [dict get $call state]
         if {$state eq "ringing"} {
@@ -2969,6 +2971,19 @@ snit::type tacky_calls {
 # when the backend carries an audio call;
 # video only when it carries a video one too. DTLS and ICE-UDP are also
 # what a data channel runs on.
+# An error for $verb when no media backend is open: the one asked for would
+# not open at startup (tacky/xmpp/modules/media.tcl), and a call started or
+# answered now could only fail later, at its first peer connection.
+proc calls_require_media {verb} {
+    if {[::tacky::media backend] ne ""} return
+    set st [::tacky::media status]
+    set why [dict get $st reason]
+    if {[dict get $st requested] ne ""} {
+        set why "[dict get $st requested]: $why"
+    }
+    error "$verb: calls are unavailable, no media backend is open ($why)"
+}
+
 proc calls_features {caps} {
     set has [list apply {{caps flag} {
         expr {[dict exists $caps $flag] && [dict get $caps $flag]}

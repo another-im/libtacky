@@ -304,8 +304,10 @@ snit::type tacky_type {
     # Which media backend calls run on: webrtc, datachannel, host, remote or auto,
     # exactly one, and required -- the embedder was built for one of them and
     # names it (auto: whichever of webrtc and datachannel this build carries);
-    # nothing here remembers or falls back (tacky/xmpp/modules/media.tcl). Constructing without it, or naming a
-    # backend that will not open, is an error. The datachannel backend's old
+    # nothing here remembers or falls back (tacky/xmpp/modules/media.tcl). Constructing without it, or naming
+    # no backend, is an error; a backend that will not open leaves media
+    # unavailable (calls off, `media status` says why) and the client starts
+    # all the same, so the call engine never keeps the store shut. The datachannel backend's old
     # names (tacky_media's OLD_NAMES: its first name, another-rtc and rtc) are
     # read as datachannel for one release.
     option -media-backend -readonly yes -default ""

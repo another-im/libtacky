@@ -38,11 +38,19 @@
 # One native backend per build (the user, 2026-10-05: "make selectable
 # webrtc/nanortc mode, not both", the stack since named datachannel again): a build
 # carries webrtc or datachannel, never both, and the one named is the one that
-# runs. A backend that will not open -- the library missing, its init
-# failing, the natives absent -- is an error and tacky_type does not
-# construct; nothing switches to the other
-# in-process backend (until 2026-10-05 webrtc and datachannel were each
-# other's fallback). `media status` keeps its `fallback` field, always 0.
+# runs. Nothing switches to the other in-process backend (until 2026-10-05
+# webrtc and datachannel were each other's fallback). `media status` keeps
+# its `fallback` field, always 0.
+#
+# A backend that will not open -- the library missing, its init failing,
+# the natives absent, auto finding neither -- leaves media unavailable and
+# tacky_type constructs all the same (2026-10-10: the call engine must never
+# lock the user out of their messages): the reason is logged as an error,
+# `media status` says backend "" with it, `media backend` names none and
+# `calls status` carries the same, the calls features are not advertised,
+# and `calls start`, `calls accept`, `groupcall start` and `groupcall join`
+# answer an error naming it. A missing or unknown -media-backend is the
+# embedder's mistake, not the build's, and is still an error.
 #
 # -webrtc-lib says where to load libtackymedia_webrtc.so from; empty means
 # beside the executable, which is where every package puts it. -frame-dir is
@@ -121,14 +129,27 @@ snit::type tacky_media {
         return
     }
 
-    # The backend that was asked for, opened, or an error. Opening runs
-    # inside tacky_type's constructor, so the error is tacky_type's: the
-    # embedder sees its backend fail to start, and the log says which backend
-    # and why. `auto` is resolved to webrtc or datachannel first (Pick).
+    # The backend that was asked for, opened, or media left unavailable:
+    # opening runs inside tacky_type's constructor, and a backend that will
+    # not open must not stop it (the header). The log says which backend and
+    # why, and `media status` keeps the reason. Only a -media-backend that
+    # names no backend (Canonical) is an error. `auto` is resolved to webrtc
+    # or datachannel first (Pick).
     method Open {} {
         set name [$self Canonical $options(-backend)]
         ::tacky::media loader webrtc [mymethod ProbeWebrtc] [mymethod LoadWebrtc]
         ::tacky::media loader datachannel [mymethod ProbeDatachannel] [mymethod LoadDatachannel]
+        if {[catch {$self OpenNamed $name} err opts]} {
+            set code [dict get $opts -errorcode]
+            set reason [expr {[lindex $code 0] eq "TACKY_MEDIA"
+                ? [lindex $code 2] : $err}]
+            ::tacky::media::unavailable $name $reason
+            jlog error "media is unavailable, calls are off: $err"
+        }
+        return
+    }
+
+    method OpenNamed {name} {
         set requested $name
         if {$name eq "auto"} { set name [$self Pick] }
         set common {}
@@ -196,9 +217,12 @@ snit::type tacky_media {
             is in this build"
     }
 
+    # The error a backend that will not open is, with the reason alone in
+    # its -errorcode (TACKY_MEDIA name reason) for `media status`.
     method Fail {name reason} {
         jlog error "media backend $name would not open ($reason)"
-        error "media backend $name would not open: $reason"
+        return -code error -errorcode [list TACKY_MEDIA $name $reason] \
+            "media backend $name would not open: $reason"
     }
 
     # The webrtc backend is compiled in when its library is where it is

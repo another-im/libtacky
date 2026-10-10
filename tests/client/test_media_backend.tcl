@@ -2,8 +2,9 @@
 # was made for -- webrtc, datachannel, host, remote, or auto for whichever of
 # webrtc and datachannel the build carries. No default, no stored preference,
 # and no fallback (the user, 2026-10-05: one native backend per build, never
-# both): a backend that will not open is a tacky_type that does not
-# construct. datachannel's implementation in the binding (tacky::media::rtc) is
+# both): a backend that will not open leaves media unavailable and the
+# tacky_type constructs all the same (2026-10-10; test_media_unavailable.tcl
+# has the rest), while a -media-backend naming no backend is an error. datachannel's implementation in the binding (tacky::media::rtc) is
 # made present here by tests/client/mock_rtc.tcl and absent by the adapter's
 # own flag (`Have`, which Compiled reads), so every case runs on a webrtc
 # build too; the ones that need a native backend for real are under
@@ -111,27 +112,27 @@ test media-backend-unknown-is-an-error {an unknown backend is refused with the l
     set err
 } -match glob -result {*media backend nosuchbackend would not open: not a media backend (one of webrtc, datachannel, host, remote, auto)}
 
-test media-backend-missing-webrtc-is-an-error-not-a-fallback \
-    {webrtc with no library does not construct, though datachannel is there} -setup {
+test media-backend-missing-webrtc-is-unavailable-not-a-fallback \
+    {webrtc with no library leaves media unavailable, though datachannel is there} -setup {
     mb_datachannel 1
 } -body {
     set rc [catch {tacky_type create ::tacky_mb -transient 1 \
         -media-backend webrtc -webrtc-lib /nonexistent/libtackymedia_webrtc.so} err]
     catch {::tacky_mb destroy}
     set st [::tacky::media status]
-    list $rc [string match {*media backend webrtc would not open: no library at /nonexistent/libtackymedia_webrtc.so} $err] \
-        [dict get $st requested] [dict get $st fallback] [dict get $st backend]
-} -cleanup mb_restore -result {1 1 webrtc 0 {}}
+    list $rc [dict get $st reason] \
+        [dict get $st requested] [dict get $st fallback] [dict get $st backend] [::tacky::media backend]
+} -cleanup {mb_restore; tacky_media_reopen} -result {0 {no library at /nonexistent/libtackymedia_webrtc.so} webrtc 0 {} {}}
 
-test media-backend-missing-datachannel-is-an-error-not-a-fallback \
-    {datachannel with its binding absent does not construct and opens no webrtc} -setup {
+test media-backend-missing-datachannel-is-unavailable-not-a-fallback \
+    {datachannel with its binding absent leaves media unavailable and opens no webrtc} -setup {
     mb_datachannel 0
 } -body {
     set rc [catch {tacky_type create ::tacky_mb -transient 1 -media-backend datachannel} err]
     catch {::tacky_mb destroy}
-    list $rc [string match {*media backend datachannel would not open: its native binding is not in this build} $err] \
-        [dict get [::tacky::media status] fallback]
-} -cleanup mb_restore -result {1 1 0}
+    set st [::tacky::media status]
+    list $rc [dict get $st reason] [dict get $st fallback] [::tacky::media backend]
+} -cleanup {mb_restore; tacky_media_reopen} -result {0 {its native binding is not in this build} 0 {}}
 
 test media-backend-bare-webrtc-name-is-the-linkers \
     {a -webrtc-lib with no directory is not probed for but loaded, the dynamic linker searching for it; one it cannot find is the linker's error, and the backend does not open} \
@@ -139,8 +140,8 @@ test media-backend-bare-webrtc-name-is-the-linkers \
     set rc [catch {tacky_type create ::tacky_mb -transient 1 \
         -media-backend webrtc -webrtc-lib libtackymedia_webrtc_nowhere.so} err]
     catch {::tacky_mb destroy}
-    list $rc $err
-} -match glob -result {1 {*media backend webrtc would not open: libtackymedia_webrtc_nowhere.so: cannot open shared object file*}}
+    list $rc [dict get [::tacky::media status] reason] [::tacky::media backend]
+} -cleanup tacky_media_reopen -match glob -result {0 {libtackymedia_webrtc_nowhere.so: cannot open shared object file*} {}}
 
 test media-backend-primary-is-no-fallback \
     {the backend named opens as itself, not as a fallback} -setup {
@@ -180,9 +181,9 @@ test media-backend-auto-takes-the-named-webrtc-library \
     catch {tacky_type create ::tacky_mb -transient 1 \
         -media-backend auto -webrtc-lib /nonexistent/libtackymedia_webrtc.so} err
     catch {::tacky_mb destroy}
-    list [string match {*media backend webrtc would not open: no library at /nonexistent/libtackymedia_webrtc.so} $err] \
-        [dict get [::tacky::media status] requested]
-} -cleanup mb_restore -result {1 auto}
+    set st [::tacky::media status]
+    list [dict get $st reason] [dict get $st requested] [::tacky::media backend]
+} -cleanup {mb_restore; tacky_media_reopen} -result {{no library at /nonexistent/libtackymedia_webrtc.so} auto {}}
 
 test media-backend-auto-without-webrtc-is-datachannel \
     {auto with no webrtc library beside the executable opens datachannel} \
@@ -197,14 +198,15 @@ test media-backend-auto-without-webrtc-is-datachannel \
 } -cleanup mb_restore -result {datachannel auto 0}
 
 test media-backend-auto-with-neither-names-both \
-    {auto with neither backend in the build does not construct, and says why for each} \
+    {auto with neither backend in the build leaves media unavailable, and says why for each} \
     -constraints noWebrtcBesideExe -setup {
     mb_datachannel 0
 } -body {
-    catch {tacky_type create ::tacky_mb -transient 1 -media-backend auto} err
-    catch {::tacky_mb destroy}
-    set err
-} -cleanup mb_restore -match glob -result "*media backend auto would not open: neither webrtc (no library at $::mb_webrtc_beside) nor datachannel (its native binding is not in this build) is in this build"
+    tacky_type create ::tacky_mb -transient 1 -media-backend auto
+    ::tacky_mb destroy
+    set st [::tacky::media status]
+    list [dict get $st requested] [dict get $st reason] [::tacky::media backend]
+} -cleanup {mb_restore; tacky_media_reopen} -result [list auto "neither webrtc (no library at $::mb_webrtc_beside) nor datachannel (its native binding is not in this build) is in this build" {}]
 
 test media-backend-backends-lists-the-build \
     {backends names the open backend as open} \

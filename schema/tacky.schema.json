@@ -669,8 +669,8 @@
       "doc": "Which media backend runs (media status).",
       "kind": "object",
       "fields": {
-        "backend": {"type": "string", "required": true, "doc": "The backend open, \"\" when none opened."},
-        "fallback": {"type": "bool", "required": true, "doc": "Always 0: one native backend per build, and a backend that will not open is an error, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it."},
+        "backend": {"type": "string", "required": true, "doc": "The backend open, \"\" when none opened: the one asked for would not open at startup, the client started all the same, and calls are unavailable (`reason` says why; calls start and accept, groupcall start and join answer an error)."},
+        "fallback": {"type": "bool", "required": true, "doc": "Always 0: one native backend per build, and a backend that will not open leaves media unavailable, never a switch to another (webrtc and datachannel were each other's fallback until 2026-10-05). Kept so a host that reads it still finds it."},
         "reason": {"type": "string", "required": true, "doc": "Why the backend would not initialise, \"\" when it did."},
         "requested": {"type": "string", "required": true, "doc": "The backend -media-backend named: webrtc, datachannel, host, remote or auto (whichever of webrtc and datachannel this build carries; `backend` says which opened). The old names (its first name, another-rtc and rtc) are reported as datachannel, which they are read as."}
       }
@@ -5000,7 +5000,7 @@
         },
         "status": {
           "kind": "request",
-          "doc": "The media backend open, the one asked for (auto, when the build picked it) and why it would not open; fallback is always 0.",
+          "doc": "The media backend open, the one asked for (auto, when the build picked it) and why it would not open; fallback is always 0. A backend that would not open at startup does not stop the client: backend is \"\", reason says why, and calls are unavailable.",
           "since": "0.19.0-alpha1",
           "args": {},
           "reply": "MediaStatus"

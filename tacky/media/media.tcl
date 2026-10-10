@@ -101,6 +101,12 @@
 #                                              ;# it is a loader's); -> the name
 #                                              ;# opened. r is what the embedder
 #                                              ;# named (auto), for `status`
+#   tacky::media unavailable <requested> <reason>
+#                                              ;# no backend: close the open one
+#                                              ;# and record why for `status`
+#                                              ;# (backend "", the reason), what
+#                                              ;# a backend that will not open
+#                                              ;# at startup leaves
 #   tacky::media status                        -> dict backend requested fallback reason
 #   tacky::media backend                       -> open backend's name, "" if none
 #   tacky::media capabilities                  -> dict of flag -> 0|1
@@ -205,7 +211,7 @@ namespace eval ::tacky::media {
     variable DATA_WINDOW 262144
     variable DATA_LOW    65536
 
-    namespace export register loader backends init status available open backend capabilities capability \
+    namespace export register loader backends init unavailable status available open backend capabilities capability \
         redact \
         codecs payloadTypes close createPeer closePeer addTrack setLocalDescription \
         setRemoteDescription addRemoteCandidate attachAudio setAudioDevice \
@@ -331,6 +337,17 @@ proc ::tacky::media::InitOne {name options} {
     set openArgs {}
     if {[dict exists $options $name]} { set openArgs [dict get $options $name] }
     open $name {*}$openArgs
+    return
+}
+
+# Media unavailable: what tacky_media leaves when the backend it was asked
+# for will not open (tacky/xmpp/modules/media.tcl), so that the client still
+# starts. Nothing is open afterwards, and `status` says what was asked for
+# and why it is not there.
+proc ::tacky::media::unavailable {requested reason} {
+    variable Status
+    close
+    set Status [dict create backend "" requested $requested fallback 0 reason $reason]
     return
 }
 
