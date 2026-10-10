@@ -779,6 +779,115 @@ test message-live-resume-window-ends-with-the-first-live-message \
         expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
     } -result {1}
 
+# The replay a resumed stream brings can put thousands of presences ahead of
+# the queued messages, and working through them takes longer than
+# OfflineWindowMs: the windows end on quiet, not on how long they have been
+# open. Helpers: a presence as the replay resends it, and the window's
+# timer as it runs once the window has been open $ms (its open time moved
+# back, nothing slept).
+proc msg_replayed_presence {n} {
+    $::_client conn feed [j presence -from contact$n@telegram.example.com/tg {
+        j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30] -body Resent
+    }]
+}
+proc msg_window_tick_after {ms} {
+    set v [$::_client message info vars WindowOpenMs]
+    set $v [expr {[set $v] - $ms}]
+    $::_client message OfflineWindowTick
+}
+
+test message-live-resumed-queue-behind-a-long-replay-keeps-its-stamps \
+    {messages resent on resume behind more than OfflineWindowMs of replayed presences keep their stamps, and a stamp from before the drop is still the peer's} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn fire_disconnect gone
+        msg_ready_resumed
+        for {set i 0} {$i < 3} {incr i} { msg_replayed_presence $i }
+        msg_window_tick_after 20000
+        set stamp [msg_recent_stamp 30]
+        $::_client conn feed [j message -type chat -id q11 -from bob@example.com/phone {
+            j body -body "queued behind the presences"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp -body Resent
+        }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id q12 -from alice@example.com/phone {
+            j body -body "two days old, said to be queued"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp [expr {2 * 86400}]]
+        }]
+        list [expr {[dict get [lindex [msg_store_latest bob@example.com] 0] timestamp] == [ParseTimestamp $stamp]}] \
+            [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}]
+    } -result {1 1}
+
+test message-live-resume-window-after-a-long-replay-ends-with-the-first-live-message \
+    {a resume window held open by a long replay still ends with the first message that has no server stamp} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn fire_disconnect gone
+        msg_ready_resumed
+        msg_replayed_presence 0
+        msg_window_tick_after 20000
+        $::_client conn feed [j message -type chat -id l3 -from bob@example.com/pc { j body -body live }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id q13 -from alice@example.com/phone {
+            j body -body "late"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-offline-flush-behind-a-long-presence-burst-keeps-its-stamps \
+    {the offline flush behind more than OfflineWindowMs of presences after login keeps its stamps} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        for {set i 0} {$i < 3} {incr i} {
+            $::_client conn feed [j presence -from contact$i@telegram.example.com/tg]
+        }
+        msg_window_tick_after 20000
+        set stamp [msg_recent_stamp 3600]
+        $::_client conn feed [j message -type chat -id f3 -from alice@example.com/phone {
+            j body -body "stored while we were away"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp -body "Offline Storage"
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] == [ParseTimestamp $stamp]}
+    } -result {1}
+
+test message-live-resume-window-ends-after-OfflineWindowMs-of-quiet \
+    {the resume window ends once nothing has come in for OfflineWindowMs} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_ready_resumed
+        msg_replayed_presence 0
+        set v [$::_client message info vars LastInboundMs]
+        set $v [expr {[set $v] - 20000}]
+        msg_window_tick_after 20000
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id q14 -from alice@example.com/phone {
+            j body -body "late"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
+test message-live-resume-window-ends-at-its-cap-however-busy-the-stream \
+    {a stream that never goes quiet still ends the resume window after OfflineWindowCapMs} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_ready_resumed
+        msg_replayed_presence 0
+        msg_window_tick_after [expr {$::tacky_message::OfflineWindowCapMs + 1000}]
+        set before [clock microseconds]
+        $::_client conn feed [j message -type chat -id q15 -from alice@example.com/phone {
+            j body -body "late"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 30]
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
 test message-live-forged-own-account-delay-uses-arrival \
     {a peer writing our own bare JID in its <delay/> does not backdate its message} \
     {*}$msg_common \

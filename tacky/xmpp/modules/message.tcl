@@ -125,6 +125,10 @@ snit::type tacky_message {
     # rooms whose join history is still arriving (room bare JID -> 1).
     variable OfflineWindow 0
     variable OfflineTimer ""
+    # When the open window (offline or resume) began, and when the last
+    # message or presence came in, in milliseconds (OfflineWindowTick).
+    variable WindowOpenMs 0
+    variable LastInboundMs 0
     # The resume window (LiveStamp): whether what the server resends on a
     # resumed stream is arriving, and when the session it resumes began
     # (microseconds, "" before the first fresh <Ready>).
@@ -139,7 +143,15 @@ snit::type tacky_message {
     variable DropUs ""
     variable ResumeFloorUs ""
     variable JoinHistory {}
+    # The offline and resume windows end OfflineWindowMs after the last
+    # stanza that came in, not after they opened: what the server hands
+    # over (its offline flush, or a resumed stream's queue, which ejabberd
+    # stamps Resent from our domain) may sit behind thousands of presences
+    # that take the client longer than that to work through, and the
+    # stamped messages behind them are the ones that matter. A stream that
+    # never goes quiet ends them after OfflineWindowCapMs all the same.
     typevariable OfflineWindowMs 15000
+    typevariable OfflineWindowCapMs [expr {10 * 60 * 1000}]
     # How far before the resumed session's start a resent stamp may fall,
     # and before the offline floor a flushed one: the server's clock and
     # ours need not agree.
@@ -229,6 +241,10 @@ snit::type tacky_message {
         $client bus subscribe $self omemo:<SelfReady> \
             [mymethod OnOmemoSelfReady]
         $client bus subscribe $self <Ready>      [mymethod OnReady]
+        # Every message and presence holds the offline and resume windows
+        # open (OfflineWindowTick).
+        $client bus subscribe $self <Message>    [mymethod NoteInbound]
+        $client bus subscribe $self <Presence>   [mymethod NoteInbound]
         # A resumed stream is a reconnect too (LIVENESS.md §4): the server
         # may have let the session go while we were away, and even one it
         # kept has the archive to answer for the gap; a resume with nothing
@@ -1554,7 +1570,8 @@ snit::type tacky_message {
     #                        activity (OfflineFloorUs, less ResumeSkewUs),
     #                        as nothing older was stored for us: the window
     #                        alone would let a peer bury its message under
-    #                        the whole history for 15 s after every connect
+    #                        the whole history while it lasts after every
+    #                        connect
     #   our server's domain  only inside the resume window (ResumeWindow):
     #   or our own account   the XEP-0198 queue a resumed stream resends,
     #                        which Prosody stamps with our bare JID and
@@ -1651,9 +1668,10 @@ snit::type tacky_message {
 
     # The offline window (LiveStamp): opened by a fresh session's <Ready>,
     # closed by the first live 1:1 message that carries no server stamp, by
-    # OfflineWindowMs, or by a drop. A resumed stream has none (the server
-    # kept the session, and nothing was stored offline for it) but opens
-    # the resume window instead (kind resume), which ends the same ways.
+    # OfflineWindowMs with nothing coming in (or OfflineWindowCapMs in
+    # all), or by a drop. A resumed stream has none (the server kept the
+    # session, and nothing was stored offline for it) but opens the resume
+    # window instead (kind resume), which ends the same ways.
     method OpenOfflineWindow {{kind offline}} {
         $self CloseOfflineWindow
         if {$kind eq "resume"} {
@@ -1661,7 +1679,31 @@ snit::type tacky_message {
         } else {
             set OfflineWindow 1
         }
-        set OfflineTimer [after $OfflineWindowMs [mymethod CloseOfflineWindow]]
+        set WindowOpenMs [clock milliseconds]
+        set LastInboundMs $WindowOpenMs
+        set OfflineTimer [after $OfflineWindowMs [mymethod OfflineWindowTick]]
+    }
+
+    method NoteInbound {args} {
+        set LastInboundMs [clock milliseconds]
+    }
+
+    # The window's timer: it ends the window once the stream has been quiet
+    # for OfflineWindowMs, or once it has lasted OfflineWindowCapMs, and
+    # otherwise looks again when the quiet would be long enough. A timer
+    # event is served between the deliverer's batches (client.tcl), so a
+    # replay still being worked through has just moved LastInboundMs.
+    method OfflineWindowTick {} {
+        if {$OfflineTimer ne ""} { after cancel $OfflineTimer }
+        set OfflineTimer ""
+        set now [clock milliseconds]
+        set quiet [expr {$now - $LastInboundMs}]
+        if {$quiet >= $OfflineWindowMs || $now - $WindowOpenMs >= $OfflineWindowCapMs} {
+            $self CloseOfflineWindow
+            return
+        }
+        set wait [expr {min($OfflineWindowMs - $quiet, $WindowOpenMs + $OfflineWindowCapMs - $now)}]
+        set OfflineTimer [after $wait [mymethod OfflineWindowTick]]
     }
 
     method CloseOfflineWindow {} {
