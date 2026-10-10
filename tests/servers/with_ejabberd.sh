@@ -33,7 +33,12 @@ DISPLAY_NAME="ejabberd"
 IMAGE="ghcr.io/processone/ejabberd:26.09"
 MAX_WAIT=90
 INTERVAL=2
-CONTAINER_NAME="ejabberd-test-$$"
+# The container is named after the rig's client port as well as this
+# shell's pid, so the stale sweep of lib_ensure_port_free reaches only
+# leftovers of a rig on the same ports, never a rig another checkout runs
+# beside this one on its own ports (the old "<server>-test-<pid>" sweep
+# removed every running server of that kind).
+CONTAINER_NAME="ejabberd-rig-${PORT_HOST}-$$"
 TEST_DIR="/tmp/ejabberd-test-$$"
 
 # The Erlang distribution port (see ERL_DIST_PORT below), derived from the
@@ -41,6 +46,7 @@ TEST_DIR="/tmp/ejabberd-test-$$"
 ERL_DIST_PORT=$((PORT_HOST - 12))
 
 export XMPP_SERVER="ejabberd"
+export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
 # ─── Callbacks ───────────────────────────────────────────────────────────────
 

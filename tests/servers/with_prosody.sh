@@ -46,13 +46,19 @@ DISPLAY_NAME="Prosody"
 IMAGE="docker.io/prosodyim/prosody:13.0"
 MAX_WAIT=20
 INTERVAL=1
-CONTAINER_NAME="prosody-test-$$"
+# The container is named after the rig's client port as well as this
+# shell's pid, so the stale sweep of lib_ensure_port_free reaches only
+# leftovers of a rig on the same ports, never a rig another checkout runs
+# beside this one on its own ports (the old "<server>-test-<pid>" sweep
+# removed every running server of that kind).
+CONTAINER_NAME="prosody-rig-${PORT_HOST}-$$"
 TEST_DIR="/tmp/prosody-test-$$"
 ENABLE_SM=true
 MODULES_CACHE="${PROSODY_MODULES_CACHE:-/tmp/prosody-modules-cache}"
 MODULES_URL="https://hg.prosody.im/prosody-modules/archive/tip.tar.gz"
 
 export XMPP_SERVER="prosody"
+export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
 # ─── Parse arguments ─────────────────────────────────────────────────────────
 

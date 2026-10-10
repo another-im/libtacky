@@ -89,8 +89,9 @@ USERS=(
 
 # Remove stale containers from earlier runs of this launcher, then refuse to
 # start while anything still listens on one of this rig's ports. Every
-# launcher names its container <prefix>-$$, so anything still carrying the
-# prefix is a leftover; with --network host nothing is "published", which is
+# launcher names its container <server>-rig-<XMPP_PORT>-$$, so anything still
+# carrying that prefix is a leftover of a rig on these ports, and a rig on
+# other ports is left alone; with --network host nothing is "published", which is
 # also why the legacy publish= filter never found anything (and podman
 # rejects it). A port still taken after that is another rig's or another
 # program's: under --network host the server would fail to bind it, keep

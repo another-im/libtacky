@@ -115,19 +115,25 @@ trap cleanup EXIT INT TERM HUP
 # Whichever launcher is running: its container name says which, and each
 # server registers an account with its own ctl tool (same argument order).
 echo ">>> Locating server container"
-# The launcher that started us says which server (XMPP_SERVER); without
-# it, whichever is running. Both may run at once, each on its own ports.
-SERVER_CONTAINER=""
-if [ "${XMPP_SERVER-}" != "ejabberd" ]; then
-  SERVER_CONTAINER="$("$CTR" ps --filter 'name=prosody-test-' --format '{{.Names}}' | head -n1)"
+# The launcher that started us names its server (XMPP_SERVER) and its
+# container (XMPP_SERVER_CONTAINER); without them, the rig of either kind
+# running on this XMPP_PORT. Several rigs may run at once, each on its own
+# ports, so the first server container found may be another one's.
+SERVER_CONTAINER="${XMPP_SERVER_CONTAINER-}"
+case "${XMPP_SERVER-}" in
+  ejabberd) REGISTER=(ejabberdctl register) ;;
+  prosody)  REGISTER=(prosodyctl register) ;;
+esac
+if [ -z "$SERVER_CONTAINER" ] && [ "${XMPP_SERVER-}" != "ejabberd" ]; then
+  SERVER_CONTAINER="$("$CTR" ps --filter "name=prosody-rig-${XMPP_PORT:-5222}-" --format '{{.Names}}' | head -n1)"
   REGISTER=(prosodyctl register)
 fi
 if [ -z "$SERVER_CONTAINER" ] && [ "${XMPP_SERVER-}" != "prosody" ]; then
-  SERVER_CONTAINER="$("$CTR" ps --filter 'name=ejabberd-test-' --format '{{.Names}}' | head -n1)"
+  SERVER_CONTAINER="$("$CTR" ps --filter "name=ejabberd-rig-${XMPP_PORT:-5222}-" --format '{{.Names}}' | head -n1)"
   REGISTER=(ejabberdctl register)
 fi
 if [ -z "$SERVER_CONTAINER" ]; then
-  echo "ERROR: no prosody-test-* or ejabberd-test-* container running" >&2
+  echo "ERROR: no prosody-rig-* or ejabberd-rig-* container running on port ${XMPP_PORT:-5222}" >&2
   exit 2
 fi
 echo "    found: $SERVER_CONTAINER"
