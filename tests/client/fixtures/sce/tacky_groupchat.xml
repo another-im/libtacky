@@ -1,0 +1,1 @@
+<envelope xmlns='urn:xmpp:sce:1'><content><body xmlns='jabber:client'>to the room</body><active xmlns='http://jabber.org/protocol/chatstates'/></content><rpad>0000000000000000000000000000000000000000</rpad><time stamp='2026-10-10T08:00:01Z'/><to jid='verona@rooms.capulet.lit'/><from jid='romeo@montague.lit'/></envelope>

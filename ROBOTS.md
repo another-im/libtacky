@@ -133,6 +133,10 @@ failures for the host for 7 days.
 - `tacky/xmpp/*.tcl`: JIDs (RFC 7622), the stanza node (`j`), `xsearch` and
   the XEP-0004 data form dict (`::tacky::forms::*`) -- pure protocol
   helpers with no client, shared by backend and by `tacky/xmpp/component`.
+  `tacky/xmpp/sce.tcl` is the package `tacky::xmpp::sce` beside them (it
+  needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
+  envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
+  vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.

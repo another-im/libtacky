@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<ns0:envelope xmlns:ns0="urn:xmpp:sce:1" xmlns:ns1="jabber:client"><ns0:content><ns1:body>declared</ns1:body></ns0:content><ns0:rpad>r4nd0mPad</ns0:rpad><ns0:time stamp="2026-10-10T08:00:00Z" /><ns0:to jid="juliet@capulet.lit" /><ns0:from jid="romeo@montague.lit" /></ns0:envelope>
