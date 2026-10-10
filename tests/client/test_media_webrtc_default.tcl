@@ -25,8 +25,11 @@ test media-webrtc-default-lib-is-beside-the-executable \
 test media-webrtc-default-failure-registers-nothing \
     {a webrtc that is not there does not register itself, and nothing opens in its place} \
     -constraints noWebrtcBesideExe -body {
+        # The webrtc lane's cleanup (tacky_media_reopen) registers the real
+        # library, so what counts is what this failed open registered.
+        set before [expr {"webrtc" in [::tacky::media available]}]
         catch {tacky_type create ::tacky_wd -transient 1 -media-backend webrtc}
         catch {::tacky_wd destroy}
         list [::tacky::media backend] \
-            [expr {"webrtc" in [::tacky::media available]}]
+            [expr {[expr {"webrtc" in [::tacky::media available]}] - $before}]
     } -cleanup tacky_media_reopen -result {{} 0}
