@@ -30,8 +30,10 @@ pub enum Error {
     Xml(String),
     /// A failure of the dial or the socket, of the given kind.
     Io(Kind, String),
-    /// A bounded read or write ran out of time with nothing to report. Not a
-    /// failure: the I/O thread uses it to look at its queues.
+    /// A bounded read or write ran out of time with nothing to report, or a
+    /// signal interrupted it first (EINTR, which Android's runtime causes
+    /// all the time). Not a failure: the I/O thread uses it to look at its
+    /// queues, and a caller with a deadline reads again while time is left.
     Timeout,
     /// The peer closed the connection.
     Closed,
@@ -87,8 +89,11 @@ pub(crate) fn kind_of(e: &std::io::Error) -> Kind {
 
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
-        use std::io::ErrorKind::{TimedOut, WouldBlock};
-        if matches!(e.kind(), TimedOut | WouldBlock) {
+        use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock};
+        // An interrupted call is never the connection failing: it was
+        // reported as one ("io: Interrupted system call (os error 4)"), and
+        // the session redialled.
+        if matches!(e.kind(), TimedOut | WouldBlock | Interrupted) {
             return Self::Timeout;
         }
         Self::Io(kind_of(&e), e.to_string())

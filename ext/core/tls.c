@@ -292,6 +292,9 @@ flush_below(tls_chan *c, int *err)
         if (n < 0) {
             int e = Tcl_GetErrno();
             if (e == EAGAIN || e == EWOULDBLOCK) return 0;
+            /* A signal interrupted the write before anything went (Tcl's
+             * socket driver hands EINTR up): written again. */
+            if (e == EINTR) continue;
             /* It stands: the ciphertext can never go out, and an event
              * handler that dropped it kept asking for writable on a socket
              * in an error state, which is writable every pass. */
@@ -322,7 +325,10 @@ read_below(tls_chan *c, int *err)
     if (c->closed) { *err = EBADF; return -1; }   /* as in flush_below */
     if (n < 0) {
         int e = Tcl_GetErrno();
-        if (e == EAGAIN || e == EWOULDBLOCK) return 0;
+        /* EINTR, a signal before anything came, is nothing there yet: a
+         * blocking caller reads again, a polling one waits again. It was
+         * the stream failing. */
+        if (e == EAGAIN || e == EWOULDBLOCK || e == EINTR) return 0;
         *err = e ? e : EIO;
         return -1;
     }

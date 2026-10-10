@@ -184,8 +184,11 @@ mod unix {
     }
 
     /// Block until the socket is readable (or hung up), the wakeup fires, or
-    /// `timeout` passes. Returns `(socket, wakeup)`.
+    /// `timeout` passes. Returns `(socket, wakeup)`. A poll a signal
+    /// interrupts is made again with what is left of `timeout`: with the
+    /// whole of it, a thread signalled more often than that never timed out.
     pub fn wait(sock: Handle, wake: Handle, timeout: Option<Duration>) -> io::Result<(bool, bool)> {
+        let deadline = timeout.map(|t| std::time::Instant::now() + t);
         let mut fds = [
             libc::pollfd {
                 fd: sock,
@@ -198,8 +201,9 @@ mod unix {
                 revents: 0,
             },
         ];
-        let ms: libc::c_int = super::timeout_ms(timeout);
         loop {
+            let left = deadline.map(|d| d.saturating_duration_since(std::time::Instant::now()));
+            let ms: libc::c_int = super::timeout_ms(left);
             // SAFETY: `fds` is a valid array of two pollfd for the call's duration.
             let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
             if n < 0 {
@@ -499,6 +503,43 @@ mod tests {
         let (readable, woke) = waiter.join().unwrap().unwrap();
         assert!(!readable && woke);
         drop(sock);
+    }
+
+    /// And a wait with a timeout still ends at it under signals that come
+    /// more often: each interrupted poll was made again with the whole
+    /// timeout, so a thread signalled every 20 ms never stopped waiting.
+    #[cfg(unix)]
+    #[test]
+    fn an_interrupted_wait_still_ends_at_its_timeout() {
+        use std::os::unix::thread::JoinHandleExt;
+
+        extern "C" fn nothing(_: libc::c_int) {}
+        // SAFETY: as in the test above, the same handler.
+        unsafe {
+            let mut sa: libc::sigaction = core::mem::zeroed();
+            sa.sa_sigaction = nothing as extern "C" fn(libc::c_int) as usize;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = 0;
+            assert_eq!(libc::sigaction(libc::SIGUSR2, &sa, core::ptr::null_mut()), 0);
+        }
+        let (sock, _peer) = socket_pair();
+        let w = Arc::new(Wakeup::new().unwrap());
+        let w2 = w.clone();
+        let raw = handle(&sock);
+        let waiter = thread::spawn(move || wait(raw, w2.handle(), Some(Duration::from_millis(300))));
+        let tid = waiter.as_pthread_t();
+        let t0 = std::time::Instant::now();
+        while !waiter.is_finished() && t0.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(20));
+            if !waiter.is_finished() {
+                // SAFETY: a thread that has not finished is still there to
+                // take the signal, which the handler above absorbs.
+                unsafe { libc::pthread_kill(tid, libc::SIGUSR2) };
+            }
+        }
+        assert!(waiter.is_finished(), "a wait under signals outlived its timeout by seconds");
+        let (readable, woke) = waiter.join().unwrap().unwrap();
+        assert!(!readable && !woke);
     }
 
     #[test]
