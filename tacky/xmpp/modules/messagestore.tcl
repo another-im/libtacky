@@ -119,7 +119,8 @@ snit::type tacky_messagestore {
                 origin_id occupant_id edited_ts retracted reply_id reply_to raw_xml
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
-                invite invite_room invite_id invite_state omemo_profiles}
+                invite invite_room invite_id invite_state omemo_profiles
+                unreadable unreadable_run}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "]] $text
@@ -242,6 +243,8 @@ snit::type tacky_messagestore {
         if {$serverId eq ""} return
         $db eval {UPDATE chat_message SET server_id='' WHERE account_id=$account
             AND chat_jid=$jid AND server_id=$serverId}
+        $db eval {UPDATE chat_unreadable_msg SET server_id='' WHERE account_id=$account
+            AND chat_jid=$jid AND server_id=$serverId}
         return
     }
 
@@ -301,14 +304,15 @@ snit::type tacky_messagestore {
                             occupant_id, reply_id, reply_to, raw_xml, server_status,
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
-                            invite, invite_room, invite_id, invite_state, omemo_profiles)
+                            invite, invite_room, invite_id, invite_state, omemo_profiles,
+                            unreadable)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
-                            $omemo_profiles)}
+                            $omemo_profiles, $unreadable)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -334,7 +338,7 @@ snit::type tacky_messagestore {
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
-                   invite invite_state omemo_profiles} {
+                   invite invite_state omemo_profiles unreadable} {
             dict set row $k [dict getdef $m $k ""]
         }
         # An invite's room and id are the dict's, kept beside it as columns.
@@ -831,7 +835,7 @@ snit::type tacky_messagestore {
         set out {}
         $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
-              AND own_id='' AND retracted=0 AND timestamp > $floorTs
+              AND own_id='' AND retracted=0 AND unreadable='' AND timestamp > $floorTs
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
             ORDER BY timestamp DESC LIMIT $limit} r {
@@ -843,7 +847,7 @@ snit::type tacky_messagestore {
     method unreadTally {chatJid} {
         lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
-              AND own_id='' AND retracted=0
+              AND own_id='' AND retracted=0 AND unreadable=''
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
             unread mentions
@@ -861,6 +865,7 @@ snit::type tacky_messagestore {
             FROM chat_message m
             LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
             WHERE m.account_id=$account AND m.kind='message' AND m.call='' AND m.own_id='' AND m.retracted=0
+              AND m.unreadable=''
               AND m.timestamp > COALESCE(r.read_ts, 0)
             GROUP BY m.chat_jid} r {
             dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions)]
@@ -1382,6 +1387,164 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # --- OMEMO messages this device cannot read ---------------------------
+    #
+    # A message OMEMO could not open on this device -- not encrypted for it
+    # (`not_for_us`) or keyed for it and not decrypting (`crypto`) -- is one
+    # of two things here. A placeholder row of its own, `unreadable` its
+    # reason: one that arrived live, shown as itself (message.tcl
+    # OnUnreadable). Or a count in its chat's run row for its day,
+    # `unreadable` 'run', and stored nowhere else: its ids and stamp go into
+    # chat_unreadable_msg, so the same archive page walked again counts
+    # nothing twice and the catch-up's cursor moves past it (newestArchived,
+    # cursorServerId). A run row's timestamp is the stamp of the newest
+    # message it counts (bumped to a free one), so it moves as newer ones
+    # join it; its counts are the Tcl dict in unreadable_run, {first_ts F
+    # last_ts L not_for_us N crypto C last_from J}, J the newest one's
+    # from_jid. It has no ids, no body and no sender: never a citizen, never
+    # a chat's preview, never unread (lastMessage, unreadTally). Days are
+    # this device's local calendar days.
+
+    # The microsecond bounds {lo hi} of the local day $ts falls in, hi
+    # excluded.
+    proc DayBounds {ts} {
+        set day [clock format [expr {$ts / 1000000}] -format %Y-%m-%d]
+        set lo [clock scan "$day 00:00:00" -format {%Y-%m-%d %H:%M:%S}]
+        set hi [clock add $lo 1 day]
+        list [expr {$lo * 1000000}] [expr {$hi * 1000000}]
+    }
+
+    method dayBounds {ts} { DayBounds [Int $ts] }
+
+    # The run row of $jid in [lo, hi) as {timestamp T run D}, or "".
+    proc RunIn {db account jid lo hi} {
+        set out ""
+        $db eval {SELECT timestamp, unreadable_run FROM chat_message
+            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND unreadable='run'
+              AND timestamp >= $lo AND timestamp < $hi
+            ORDER BY timestamp DESC LIMIT 1} r {
+            set out [dict create timestamp $r(timestamp) run $r(unreadable_run)]
+        }
+        return $out
+    }
+
+    # The run row of the day $ts falls in, as RunIn answers.
+    method runOf {chatJid ts} {
+        lassign [DayBounds [Int $ts]] lo hi
+        RunIn $db $account $chatJid $lo $hi
+    }
+
+    # Whether the message the archive names $serverId is counted in a run.
+    method isAbsorbed {chatJid serverId} {
+        if {$serverId eq ""} { return 0 }
+        Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
+            AND chat_jid=$chatJid AND server_id=$serverId LIMIT 1}
+    }
+
+    # Count the message $m (a message dict: timestamp, server_id, origin_id,
+    # from_jid) in the run of its day, for $reason (not_for_us | crypto),
+    # making the run when the day has none. "" when it is counted already:
+    # by its stanza-id, or without one by its origin-id from the same
+    # sender. Else {day LO timestamp T before B}: the day's start, the run's
+    # stamp now, and its stamp before this message ("" when this one made
+    # it).
+    method absorbUnreadable {chatJid m reason} {
+        if {$reason ni {not_for_us crypto}} {
+            error "absorbUnreadable: reason must be not_for_us or crypto, got: $reason"
+        }
+        set ts [Int [dict get $m timestamp]]
+        set serverId [dict getdef $m server_id ""]
+        set originId [dict getdef $m origin_id ""]
+        set from [dict getdef $m from_jid ""]
+        set out ""
+        $db transaction {
+            if {$serverId ne ""} {
+                if {[Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
+                        AND chat_jid=$chatJid AND server_id=$serverId LIMIT 1}]} { return "" }
+            } elseif {$originId ne ""} {
+                if {[Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
+                        AND chat_jid=$chatJid AND origin_id=$originId AND from_jid=$from
+                        LIMIT 1}]} { return "" }
+            }
+            $db eval {INSERT INTO chat_unreadable_msg(account_id, chat_jid, timestamp,
+                    server_id, origin_id, from_jid, reason)
+                VALUES ($account, $chatJid, $ts, $serverId, $originId, $from, $reason)}
+            lassign [DayBounds $ts] lo hi
+            set run [RunIn $db $account $chatJid $lo $hi]
+            if {$run eq ""} {
+                set stats [dict create first_ts $ts last_ts $ts not_for_us 0 crypto 0 \
+                    last_from $from]
+                dict incr stats $reason
+                set rowTs [BumpTs $db $account $chatJid $ts 1]
+                $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
+                        encryption, unreadable, unreadable_run)
+                    VALUES ($account, $rowTs, $chatJid, 'omemo', 'run', $stats)}
+                set out [dict create day $lo timestamp $rowTs before ""]
+            } else {
+                set before [dict get $run timestamp]
+                set stats [dict get $run run]
+                dict incr stats $reason
+                if {$ts < [dict get $stats first_ts]} { dict set stats first_ts $ts }
+                set rowTs $before
+                if {$ts > [dict get $stats last_ts]} {
+                    dict set stats last_ts $ts
+                    dict set stats last_from $from
+                    if {$ts > $before} { set rowTs [BumpTs $db $account $chatJid $ts 1] }
+                }
+                $db eval {UPDATE chat_message SET timestamp=$rowTs, unreadable_run=$stats
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$before}
+                set out [dict create day $lo timestamp $rowTs before $before]
+            }
+        }
+        return $out
+    }
+
+    # Fold the placeholder row at $ts into the run of its day
+    # (absorbUnreadable) and delete it. absorbUnreadable's answer, or ""
+    # when the row at $ts is no placeholder.
+    method foldPlaceholder {chatJid ts} {
+        set ts [Int $ts]
+        set out ""
+        $db transaction {
+            set row [lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='message' AND timestamp=$ts}] 0]
+            if {$row eq "" || [dict get $row unreadable] ni {not_for_us crypto}} { return "" }
+            $db eval {DELETE FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts}
+            set out [$self absorbUnreadable $chatJid $row [dict get $row unreadable]]
+        }
+        return $out
+    }
+
+    # The newest row of a chat that a view draws (any message, a
+    # placeholder or a run), as a plain column dict, or "".
+    method tailRow {chatJid} {
+        lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' ORDER BY timestamp DESC LIMIT 1}] 0
+    }
+
+    # A run row as the wire has it: content type `unreadable` with its
+    # counts, and an English line for a host that draws no notice of its own.
+    method RunToDict {row} {
+        set stats [dict get $row unreadable_run]
+        set nfu [dict getdef $stats not_for_us 0]
+        set crypto [dict getdef $stats crypto 0]
+        set n [expr {$nfu + $crypto}]
+        set body [expr {$n == 1
+            ? "1 encrypted message cannot be read on this device"
+            : "$n encrypted messages cannot be read on this device"}]
+        set d $row
+        foreach k {body attachments mentions_me kind call forward invite invite_room
+                   invite_id invite_state unreadable_run mentions} { dict unset d $k }
+        dict set d is_outgoing 0
+        dict set d edited 0
+        dict set d retracted 0
+        dict set d content [dict create type unreadable count $n not_for_us $nfu \
+            crypto $crypto first_ts [dict getdef $stats first_ts 0] \
+            last_ts [dict getdef $stats last_ts 0] body $body]
+        return $d
+    }
+
     # --- Point lookups and maintenance (callers: tacky_message and friends) ----
 
     # The stored row at a stamp (any kind), as a plain column dict, or "".
@@ -1455,6 +1618,8 @@ snit::type tacky_messagestore {
             $db eval {DELETE FROM message_alias WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             $db eval {DELETE FROM chat_archive_mark WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
@@ -1606,10 +1771,12 @@ snit::type tacky_messagestore {
     }
 
     # The newest message of one chat as a message dict, or "" when it has
-    # none. A hole is not a message and is never the answer.
+    # none. A hole is not a message and is never the answer, nor is an OMEMO
+    # message this device cannot read (a placeholder, a run): the newest
+    # message it can read is what a chat previews.
     method lastMessage {chatJid} {
         set row [lindex [Rows $db {SELECT COLS FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable=''
             ORDER BY timestamp DESC LIMIT 1}] 0]
         if {$row eq ""} { return "" }
         return [$self RowToDict $row]
@@ -1623,19 +1790,21 @@ snit::type tacky_messagestore {
         foreach row [Rows $db {SELECT COLS FROM chat_message
                 JOIN (SELECT chat_jid AS tail_jid, MAX(timestamp) AS tail_ts
                       FROM chat_message WHERE account_id=$account AND kind='message'
+                        AND unreadable=''
                       GROUP BY chat_jid) tail
                   ON chat_jid=tail_jid AND timestamp=tail_ts
-                WHERE account_id=$account AND kind='message'
+                WHERE account_id=$account AND kind='message' AND unreadable=''
                 ORDER BY timestamp DESC}] {
             dict set out [dict get $row chat_jid] [$self RowToDict $row]
         }
         return $out
     }
 
-    # chat_jid -> newest message timestamp, most recent chat first.
+    # chat_jid -> newest message timestamp, most recent chat first; what this
+    # device cannot read (lastMessage) moves no chat up.
     method activity {} {
         $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
-            WHERE account_id=$account AND kind='message'
+            WHERE account_id=$account AND kind='message' AND unreadable=''
             GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
     }
 
@@ -1662,14 +1831,24 @@ snit::type tacky_messagestore {
     }
 
     # chat_jid -> newest server_id-bearing timestamp; one chat or every chat.
+    # A message a run counts (chat_unreadable_msg) is the archive's as much
+    # as a stored one: the catch-up walks on from it, not back over it.
     method newestArchived {{chatJid ""}} {
         if {$chatJid ne ""} {
-            set ts [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
-                AND chat_jid=$chatJid AND kind='message' AND server_id != ''}]
+            set ts [One $db {SELECT MAX(ts) FROM (
+                SELECT MAX(timestamp) AS ts FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND kind='message' AND server_id != ''
+                UNION ALL
+                SELECT MAX(timestamp) AS ts FROM chat_unreadable_msg WHERE account_id=$account
+                    AND chat_jid=$chatJid AND server_id != '')}]
             return [expr {$ts eq "" ? {} : [list $chatJid $ts]}]
         }
-        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
-            WHERE account_id=$account AND kind='message' AND server_id != ''
+        $db eval {SELECT chat_jid, MAX(ts) FROM (
+                SELECT chat_jid, timestamp AS ts FROM chat_message
+                    WHERE account_id=$account AND kind='message' AND server_id != ''
+                UNION ALL
+                SELECT chat_jid, timestamp AS ts FROM chat_unreadable_msg
+                    WHERE account_id=$account AND server_id != '')
             GROUP BY chat_jid}
     }
 
@@ -1692,8 +1871,12 @@ snit::type tacky_messagestore {
                 ORDER BY timestamp ASC LIMIT 1}]
         }
         if {$mode eq "after" && $ts ne ""} {
-            return [One $db {SELECT server_id FROM chat_message WHERE account_id=$account
-                AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp <= $ts
+            return [One $db {SELECT server_id FROM (
+                SELECT server_id, timestamp FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND timestamp <= $ts
+                UNION ALL
+                SELECT server_id, timestamp FROM chat_unreadable_msg WHERE account_id=$account
+                    AND chat_jid=$chatJid AND server_id != '' AND timestamp <= $ts)
                 ORDER BY timestamp DESC LIMIT 1}]
         }
         set scope [ThreadScope {*}$args]
@@ -1789,6 +1972,7 @@ snit::type tacky_messagestore {
         # index this same string. The tree the clients draw (`styled`,
         # styling.tcl) is built from it below and is the only styled form.
         set d $row
+        if {[dict getdef $d unreadable ""] eq "run"} { return [$self RunToDict $d] }
         # Direction is a protocol fact: a message is ours iff it carries an
         # own_id, which ingest sets when it resolves the sender as us.
         dict set d is_outgoing [expr {[dict get $d own_id] ne ""}]
@@ -1880,7 +2064,8 @@ snit::type tacky_messagestore {
             dict unset d mentions
         }
         foreach k {body caption attachments mentions_me kind call forward unstyled
-                   invite invite_room invite_id invite_state} { dict unset d $k }
+                   invite invite_room invite_id invite_state unreadable_run} { dict unset d $k }
+        if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
         set reactions [$self reactionsForMessage \
             [dict get $d chat_jid] [dict get $d timestamp]]
         if {[dict size $reactions] > 0} {

@@ -194,8 +194,9 @@ snit::type tacky_message {
     variable FirstWalkTimer ""
     # Whether a new account's first walk is under way. Its archive was
     # written before this device had OMEMO keys, so what of it this device
-    # cannot read never could be: no row, no placeholder, no session repair
-    # (Classify, omemo decryptForwarded's skipUnreadable).
+    # cannot read never could be: counted in its day's run as anywhere
+    # else, with no session repair (Classify, omemo decryptForwarded's
+    # skipUnreadable).
     variable FirstWalkLive 0
     # Whether the account run under way has already retried an errored
     # page: one retry, then the run settles and the next connect walks
@@ -1087,6 +1088,11 @@ snit::type tacky_message {
                             dict incr perChatCount $chatJid
                         }
                     }
+                    unreadable {
+                        # Counted in its day's run, not in the chat's
+                        # catch-up count: nothing to alert about.
+                        if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+                    }
                 }
             }
 
@@ -1119,6 +1125,7 @@ snit::type tacky_message {
             $self ResolvePendingMds
         }
 
+        $self FlushRuns
         dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid
         }
@@ -1862,6 +1869,10 @@ snit::type tacky_message {
     method DispatchLive {chatJid verdict} {
         if {[$self ApplyPatchVerdict $chatJid $verdict]} return
         switch [dict get $verdict verdict] {
+            unreadable {
+                if {[dict get $verdict seen]} return
+                $self OnUnreadable $chatJid $verdict
+            }
             confirmed {
                 $self HandleConfirmation $chatJid \
                     [list [dict get $verdict reconciled]]
@@ -1888,6 +1899,117 @@ snit::type tacky_message {
                 }
             }
         }
+    }
+
+    # =====================================================================
+    # OMEMO messages this device cannot read
+    # =====================================================================
+    # What OMEMO could not open on this device for a reason it can do
+    # nothing about at once -- not encrypted for it (not_for_us: sent
+    # before it was added, or by a client that does not trust it yet) or
+    # keyed for it and not decrypting (crypto, which omemo.tcl heals on its
+    # own) -- would be a placeholder row each, hundreds of them after a
+    # catch-up (the user: "That is trashing chats"). Such a message is
+    # counted in its chat's run row for its day instead (messagestore
+    # absorbUnreadable), whatever brought it: the account's or a room's
+    # catch-up, a page paged back, a room's history on join, the offline
+    # queue. The stanza was still processed for OMEMO's side effects (a
+    # heal, a key exchange answered, a heartbeat); only its row changes. One
+    # that arrives live, while online, is news the user can act on -- the
+    # sender's client is not encrypting for this device -- and is stored as
+    # its placeholder row, unless the chat's newest row is the day's run or
+    # a placeholder, from the same sender: then it joins the run, and the
+    # placeholder with it (OnUnreadable). A run, or a placeholder, is never
+    # a chat's preview, unread or notified (messagestore, notify.tcl). A run
+    # is told as <New> when made, <Edited> when it grows and <Removed> plus
+    # <New> when it moves to a newer stamp, once per run for a batch
+    # (FlushRuns); a placeholder folded into it as <Removed>.
+
+    # chat -> day -> the run's stamp before the batch ("" for one the batch
+    # made): the runs a batch touched, told at its end (FlushRuns).
+    variable RunTouched {}
+
+    # Count one unreadable verdict's message in its day's run, to be told
+    # at the batch's end (FlushRuns).
+    method AbsorbRun {chatJid verdict} {
+        set r [$messagestore absorbUnreadable $chatJid [dict get $verdict msg] \
+            [dict get $verdict reason]]
+        $self NoteRun $chatJid $r
+    }
+
+    method NoteRun {chatJid r} {
+        if {$r eq ""} return
+        set day [dict get $r day]
+        if {![dict exists $RunTouched $chatJid $day]} {
+            dict set RunTouched $chatJid $day [dict get $r before]
+        }
+    }
+
+    # Tell each run the batch touched: <New> for one it made, <Removed> and
+    # <New> for one that moved, <Edited> for one that grew in place; then
+    # the chat's tail, which a run may now be.
+    method FlushRuns {} {
+        set touched $RunTouched
+        set RunTouched {}
+        dict for {chatJid days} $touched {
+            dict for {day before} $days {
+                set run [$messagestore runOf $chatJid $day]
+                if {$run eq ""} continue
+                set ts [dict get $run timestamp]
+                set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
+                if {$before eq ""} {
+                    $client emit message <New> -jid $chatJid -message $row
+                } elseif {$before != $ts} {
+                    $client emit message <Removed> -jid $chatJid -timestamp $before
+                    $client emit message <New> -jid $chatJid -message $row
+                } else {
+                    $client emit message <Edited> -jid $chatJid -message $row
+                }
+            }
+            $self EmitTail $chatJid
+        }
+    }
+
+    # A live unreadable verdict (DispatchLive). Delayed -- the offline
+    # queue, a room's history on join (ingestLive's `delayed`) -- it is
+    # history and joins its day's run. Live, it is its placeholder row,
+    # unless the chat's newest row, of the same day and from the same
+    # sender, is the run (it joins it) or a placeholder (both go into the
+    # run, the placeholder's row leaving the chat as <Removed>).
+    method OnUnreadable {chatJid verdict} {
+        set msg [dict get $verdict msg]
+        if {![dict getdef $verdict delayed 0]} {
+            set tail [$messagestore tailRow $chatJid]
+            set fold 0
+            if {$tail ne ""} {
+                set ts [dict get $msg timestamp]
+                set from [dict get $msg from_jid]
+                lassign [$messagestore dayBounds $ts] lo hi
+                set tailTs [dict get $tail timestamp]
+                set kind [dict get $tail unreadable]
+                if {$tailTs >= $lo && $tailTs < $hi} {
+                    if {$kind eq "run"} {
+                        set fold [expr {[dict getdef [dict get $tail unreadable_run] last_from ""] eq $from}]
+                    } elseif {$kind in {not_for_us crypto}} {
+                        set fold [expr {[dict get $tail from_jid] eq $from ? 2 : 0}]
+                    }
+                }
+            }
+            if {!$fold} {
+                dict set verdict verdict new
+                $self DispatchLive $chatJid $verdict
+                return
+            }
+            if {$fold == 2} {
+                set r [$messagestore foldPlaceholder $chatJid $tailTs]
+                if {$r ne ""} {
+                    $client emit message <Removed> -jid $chatJid -timestamp $tailTs
+                    $self NoteRun $chatJid $r
+                }
+            }
+        }
+        $self AbsorbRun $chatJid $verdict
+        $self FlushRuns
     }
 
     # Echo of a pending outgoing message: messagestore has already flipped
@@ -5671,8 +5793,12 @@ snit::type tacky_message {
                         [list [dict get $r reconciled]]
                 }
                 new { lappend toStore [dict get $r msg] }
+                unreadable {
+                    if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+                }
             }
         }
+        $self FlushRuns
         return [list $parsed $toStore]
     }
 
@@ -5771,6 +5897,11 @@ snit::type tacky_message {
     #   {verdict duplicate timestamp T stored_ts S}   already a citizen at S
     #   {verdict drop      timestamp T}               new but displayless
     #   {verdict new       timestamp T msg M}         new, store M
+    #   {verdict unreadable timestamp T seen S reason R msg M}
+    #                      an OMEMO message this device cannot read
+    #                      (omemo_unreadable): S 1 when a run counts it
+    #                      already (then no R or M), else R its reason and
+    #                      M its placeholder row (OnUnreadable, AbsorbRun)
     #   {verdict reaction  timestamp T ...}           XEP-0444 reaction
     # $clock is the clock $ts is on, `server` or `local` (ingestLive,
     # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
@@ -5842,14 +5973,33 @@ snit::type tacky_message {
             }
         }
 
+        # A sealed message a run counts already is not opened again: the
+        # archive's page walked a second time, its side effects (a heal, a
+        # key exchange answered) had on the first.
+        if {$sealed && [$messagestore isAbsorbed $chatJid $serverId]} {
+            return [dict create verdict unreadable timestamp $ts seen 1]
+        }
         # decryptForwarded yields a synthesised plaintext stanza, or the
         # original on failure / when already plaintext (the live path is
         # decrypted upstream, so this is a no-op there); ParseMessage returns
         # "" for a displayless one.
         set msgNode [$client omemo decryptForwarded $msgNode $ts $FirstWalkLive]
-        # The first walk's OMEMO message this device cannot read: nothing.
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
+        }
+        set why [dict getdef $msgNode omemo_unreadable ""]
+        if {$why ne ""} {
+            if {[$messagestore isAbsorbed $chatJid $serverId]} {
+                return [dict create verdict unreadable timestamp $ts seen 1]
+            }
+            set msg [$self ParseMessage $msgNode \
+                -chat_jid $chatJid -timestamp $ts \
+                -server_id $serverId -own_id $ownId -origin_id $originId]
+            if {$msg eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+            dict set msg unreadable $why
+            return [dict create verdict unreadable timestamp $ts seen 0 reason $why msg $msg]
         }
         if {$sealed} {
             set patch [$self ParsePatch $chatJid $msgNode $ts $ids $clock]

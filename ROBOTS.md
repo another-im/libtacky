@@ -365,7 +365,8 @@ the profile that decrypted it (SynthesisePlain's `omemo_profile`, set only
 when the message opened) or the profiles of the `<encrypted/>` elements
 its stanza went out in (message.tcl `StanzaProfiles`, at the send, a
 correction, and every RetrySend, which says so in `<Status>`); `''` is
-unknown, and old stores gain it in place (storage.tcl `OMEMO_COLUMNS`).
+unknown, and old stores gain it in place after the version steps,
+whether at v3 or v4 (storage.tcl `OMEMO_COLUMNS`).
 `chat_state`'s `profiles` and `legacy_jids` (`ChatProfiles`,
 `DeviceProfile`, read-only twins of Plan's choice, peers only) are
 re-emitted through `RefreshChatState` against `ChatShown`, the state the
@@ -378,6 +379,22 @@ or SCE package lacks those forms (a test-only stand-in over the 0.3
 ratchet; it installs nothing once the real ones are there). The reserved `autotrust` module
 (XEP-0450) was folded into `omemo auto_trust`, `omemo set_auto_trust` and
 `omemo <TrustSynced>`.
+
+**What OMEMO cannot read here (2026-10-10).** A message not encrypted for
+this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is
+not a placeholder row each any more (the user: hundreds of them after a
+catch-up were "trashing chats"): omemo.tcl marks the synthesised node
+`omemo_unreadable`, Classify answers verdict `unreadable`, and
+messagestore `absorbUnreadable` counts it in the chat's one run row per
+local day (`chat_message.unreadable` 'run', counts in `unreadable_run`,
+its timestamp the newest counted message's), keeping its ids and stamp in
+`chat_unreadable_msg` (store v4) for dedup and for the catch-up's cursor.
+Only a live one is still its placeholder row (`unreadable` its reason),
+folded into the run when the next live one from the same sender follows
+it the same day. Runs and placeholders are never a preview, unread or
+notified; a run is told as `<New>`, `<Edited>`, or `<Removed>` plus `<New>`
+when it moves (message.tcl FlushRuns). Every other failure keeps its
+placeholder.
 
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI

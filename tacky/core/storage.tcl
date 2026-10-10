@@ -67,7 +67,7 @@ namespace eval ::tacky::core::storage {
     # below), and a file at any other version -- a store from an earlier
     # alpha at 12 or below, or something newer -- is refused, to be deleted
     # by hand rather than migrated.
-    variable SCHEMA_VERSION 3
+    variable SCHEMA_VERSION 4
 
     # The error names and their codes, as tackystorage.c numbered them.
     variable Codes {
@@ -276,6 +276,12 @@ set ::tacky::core::storage::HISTORY_SQL {
         invite_room   TEXT    NOT NULL DEFAULT '',
         invite_id     TEXT    NOT NULL DEFAULT '',
         invite_state  TEXT    NOT NULL DEFAULT '',
+        -- OMEMO messages this device cannot read (v4, UNREADABLE_SQL):
+        -- 'not_for_us' or 'crypto' on a placeholder row (one live message,
+        -- shown as itself), 'run' on a chat's run row for one day, whose
+        -- counts are the Tcl dict in unreadable_run; '' on every other row.
+        unreadable     TEXT   NOT NULL DEFAULT '',
+        unreadable_run TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -343,6 +349,9 @@ set ::tacky::core::storage::HISTORY_SQL {
 
     -- And v3's (PATCH_CLOCK_SQL).
     @PATCH_CLOCK_SQL@
+
+    -- And v4's (UNREADABLE_SQL).
+    @UNREADABLE_SQL@
 
     -- How far we have read each chat ourselves.
     CREATE TABLE IF NOT EXISTS chat_own_read (
@@ -458,7 +467,10 @@ set ::tacky::core::storage::INVITE_COLUMNS {
 # chat_message's omemo_profiles (HISTORY_SQL), added in place the same way:
 # the OMEMO versions a row was decrypted under (`v2` or `legacy`) or went
 # out in (one, or both for a chat whose devices are mixed); '' on a row
-# from before it, or of no OMEMO, is unknown.
+# from before it, or of no OMEMO, is unknown. It is not part of the v3 -> v4
+# step: test builds wrote it in place into v3 files and v4 files exist
+# without it, so it is added after the steps, whatever version a file came
+# up from, when the file does not have it yet.
 set ::tacky::core::storage::OMEMO_COLUMNS {
     omemo_profiles {TEXT NOT NULL DEFAULT ''}
 }
@@ -466,8 +478,32 @@ set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
 }
+# Schema v4's table, in HISTORY_SQL for a fresh file and in the v3 -> v4
+# step for an old one, where the step also adds chat_message's unreadable
+# columns. The OMEMO messages a chat's run row counts (messagestore.tcl
+# absorbUnreadable) are stored nowhere else: their ids are kept here, so
+# the same archive page walked again counts nothing twice, and their stamps
+# with them, so the archive's cursor moves past them as past a stored row.
+set ::tacky::core::storage::UNREADABLE_SQL {
+    CREATE TABLE IF NOT EXISTS chat_unreadable_msg (
+        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid    TEXT    NOT NULL,
+        timestamp   INTEGER NOT NULL,
+        server_id   TEXT    NOT NULL DEFAULT '',
+        origin_id   TEXT    NOT NULL DEFAULT '',
+        from_jid    TEXT    NOT NULL DEFAULT '',
+        reason      TEXT    NOT NULL DEFAULT ''
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS chat_unreadable_msg_server_id
+        ON chat_unreadable_msg (account_id, chat_jid, server_id) WHERE server_id != '';
+    CREATE INDEX IF NOT EXISTS chat_unreadable_msg_origin_id
+        ON chat_unreadable_msg (account_id, chat_jid, origin_id) WHERE origin_id != '';
+    CREATE INDEX IF NOT EXISTS chat_unreadable_msg_ts
+        ON chat_unreadable_msg (account_id, chat_jid, timestamp);
+}
 set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
+    @UNREADABLE_SQL@ $::tacky::core::storage::UNREADABLE_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX] $::tacky::core::storage::HISTORY_SQL]
 
@@ -482,7 +518,11 @@ set ::tacky::core::storage::MIGRATIONS [dict create \
         ALTER TABLE chat_message ADD COLUMN edited_after INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE message_reaction ADD COLUMN clock TEXT NOT NULL DEFAULT '';
         ALTER TABLE message_reaction ADD COLUMN after_ts INTEGER NOT NULL DEFAULT 0;
-    } $::tacky::core::storage::PATCH_CLOCK_SQL]]
+    } $::tacky::core::storage::PATCH_CLOCK_SQL] \
+    3 [string cat {
+        ALTER TABLE chat_message ADD COLUMN unreadable TEXT NOT NULL DEFAULT '';
+        ALTER TABLE chat_message ADD COLUMN unreadable_run TEXT NOT NULL DEFAULT '';
+    } $::tacky::core::storage::UNREADABLE_SQL]]
 
 # ---- opening --------------------------------------------------------------
 

@@ -3931,7 +3931,7 @@ snit::type tacky_omemo {
                 kind body fp p dev reason
             $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
                 -reason $reason -text $body
-            $client message OnMessage [$self SynthesisePlain $stanza $body "" $p]
+            $client message OnMessage [$self SynthesisePlain $stanza $body "" $p {} $reason]
             return 1
         }
         if {$room ne ""} {
@@ -4025,8 +4025,10 @@ snit::type tacky_omemo {
         if {$kind eq "decrypt_error"} {
             $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
                 -reason $reason -text $body
+        } else {
+            set reason ""
         }
-        $client message OnMessage [$self SynthesisePlain $stanza $body $fp $p $content]
+        $client message OnMessage [$self SynthesisePlain $stanza $body $fp $p $content $reason]
     }
 
     # A decrypt_error result for a DECRYPT_FAILED word.
@@ -4278,13 +4280,21 @@ snit::type tacky_omemo {
     # <occupant-id/> or <stanza-id/> inside an envelope is the sender's claim
     # about the server, XEP-0420) and what is the encryption's own (another
     # <encrypted/>, <encryption/> or <envelope/>), which are dropped.
-    method SynthesisePlain {origStanza plaintext fp p {content {}}} {
+    #
+    # $failed is the DECRYPT_FAILED word of a placeholder (Failed). The two
+    # this device can do nothing about at once -- not_for_us, crypto (which
+    # heals itself) -- mark the node `omemo_unreadable` with it: message.tcl
+    # counts such a message in its chat's run of the day rather than
+    # storing it, but for one that arrives live (OnUnreadable). Every other
+    # failure keeps its placeholder, unmarked.
+    method SynthesisePlain {origStanza plaintext fp p {content {}} {failed ""}} {
         set out [dict create tag message body {} tail {} children {} \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \
             decrypted 1 sender_fp $fp]
         # The profile that decrypted it, for the row's omemo_profiles: only
         # a message that opened has one (a placeholder has no sender_fp).
         if {$fp ne "" && $p ne ""} { dict set out omemo_profile $p }
+        if {$failed in {not_for_us crypto}} { dict set out omemo_unreadable $failed }
         # An archive's node stays one (message.tcl NickIsOurs).
         if {[dict exists $origStanza archived]} {
             dict set out archived [dict get $origStanza archived]
@@ -4333,14 +4343,15 @@ snit::type tacky_omemo {
     # the original carries the cleartext EME fallback text, which would land
     # in the body column as a phantom message on every chat reopen.
     #
-    # skipUnreadable: a new account's first walk (tacky_message
-    # FirstWalkLive). Its archive predates this device's keys, so a message
-    # there with no key for this device (not_for_us) or none its session
-    # opens (crypto) never will be read: "" in place of the placeholder, so
-    # no row is stored, and no session repair is queued for it (DoDecrypt's
-    # isMam 2). Every other failure -- a sender the room did not name, an
-    # untrusted key, a tampered payload -- keeps its placeholder, and what
-    # it can read is read as ever.
+    # A message with no key for this device (not_for_us) or none its
+    # session opens (crypto) comes back marked `omemo_unreadable`
+    # (SynthesisePlain), for message.tcl to count in its chat's run of the
+    # day. skipUnreadable: a new account's first walk (tacky_message
+    # FirstWalkLive). Its archive predates this device's keys, so such a
+    # message never will be read: no session repair is queued for it
+    # (DoDecrypt's isMam 2). Every other failure -- a sender the room did
+    # not name, an untrusted key, a tampered payload -- keeps its
+    # placeholder, and what it can read is read as ever.
     method decryptForwarded {msgNode {ts ""} {skipUnreadable 0}} {
         set when [expr {[string is wide -strict $ts] && $ts > 0 ? $ts / 1000000 : 0}]
         set mam [expr {$skipUnreadable ? 2 : 1}]
@@ -4364,8 +4375,8 @@ snit::type tacky_omemo {
             if {$kind in {keytransport duplicate dropped own}} {
                 return [$self SynthesisePlain $msgNode "" "" $p]
             }
-            if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
-            return [$self SynthesisePlain $msgNode $body $fp $p $content]
+            if {$kind ne "decrypt_error"} { set reason "" }
+            return [$self SynthesisePlain $msgNode $body $fp $p $content $reason]
         }
         set sid [xsearch $encNode header -get @sid]
         if {![string is integer -strict $sid] || $sid <= 0} {
@@ -4373,9 +4384,8 @@ snit::type tacky_omemo {
         }
         # No identity: the placeholder, as live (OnMessage).
         if {$Keys eq ""} {
-            if {$skipUnreadable} { return "" }
             return [$self SynthesisePlain $msgNode \
-                [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us] "" $p]
+                [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us] "" $p {} not_for_us]
         }
         set from [xsearch $msgNode -get @from]
         set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
@@ -4400,8 +4410,8 @@ snit::type tacky_omemo {
         if {$kind in {keytransport duplicate dropped}} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
-        if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
-        return [$self SynthesisePlain $msgNode $body $fp $p $content]
+        if {$kind ne "decrypt_error"} { set reason "" }
+        return [$self SynthesisePlain $msgNode $body $fp $p $content $reason]
     }
 
     # =====================================================================
@@ -4837,8 +4847,9 @@ snit::type tacky_omemo {
                 $client emit omemo <DecryptFailed> -jid $who -device $dev \
                     -reason $reason -text $body -room $room
             }
+            default { set reason "" }
         }
-        return [$self SynthesisePlain $stanza $body $fp $p $content]
+        return [$self SynthesisePlain $stanza $body $fp $p $content $reason]
     }
 
     # Nothing in flight that the room's next send waits on.

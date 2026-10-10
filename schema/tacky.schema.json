@@ -739,7 +739,8 @@
         "styled": {"type": "list<StyledBlock>", "doc": "XEP-0393 message styling, parsed once by tacky (`styling.tcl`): present only when the shown text has a directive character and the sender did not send the `<unstyled/>` hint."},
         "thread": {"type": "string", "doc": "XEP-0201: the thread this row is in, `\"\"` (or absent) on the chat's timeline, and the thread that one branched from."},
         "thread_parent": {"type": "string"},
-        "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds, and also the row's key within a chat."}
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds, and also the row's key within a chat."},
+        "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row: one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is ever a chat list entry's `last_message`, counted as unread or notified; absent on every other row."}
       }
     },
     "MessageContent": {
@@ -750,25 +751,30 @@
         "accuracy": {"type": "double", "doc": "`location` only (reserved, XEP-0080): horizontal accuracy in metres, absent when not known."},
         "active": {"type": "bool", "doc": "`call_invite`: whether we are in that call right now."},
         "attachments": {"type": "list<Attachment>", "doc": "`media` only."},
-        "body": {"type": "string", "doc": "`text`; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
+        "body": {"type": "string", "doc": "`text`; on `unreadable` an English line saying how many messages cannot be read; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
         "caption": {"type": "string", "doc": "`media` only."},
+        "count": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto`."},
+        "crypto": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt."},
         "direction": {"type": "string", "doc": "`call` only."},
         "duration_ms": {"type": "int", "doc": "`call` only: milliseconds connected, 0 unless `state` is `ended`."},
+        "first_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the oldest message counted; the newest is `last_ts`, which is also the row's own timestamp (the run moves there as newer ones join it, told as `message <Removed>` and `<New>`)."},
         "id": {"type": "string", "doc": "`call_invite`: the XEP-0482 invite id the answers to it name."},
         "inviter": {"type": "jid", "doc": "`invite` and `call_invite`: who invites, as a bare JID; `\"\"` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides). For a relayed (XEP-0045) invite it is only the room's word."},
         "jid": {"type": "jid", "doc": "`contact` only (reserved): the shared contact's bare JID."},
+        "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
         "lat": {"type": "double", "doc": "`location` only (reserved, XEP-0080): latitude in decimal degrees, WGS84."},
         "live": {"type": "bool", "doc": "`call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has."},
         "lon": {"type": "double", "doc": "`location` only (reserved, XEP-0080): longitude in decimal degrees, WGS84."},
         "matches": {"type": "list<TextRange>", "doc": "Only on a search hit."},
         "name": {"type": "string", "doc": "`contact` only (reserved): the name the sender gave the contact, '' for none."},
+        "not_for_us": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were not encrypted for this device."},
         "poll": {"type": "Poll", "doc": "`poll` only (reserved): the poll as it stands, votes folded in."},
         "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty. `invite`: the inviter's reason, often empty."},
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`."},
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
         "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
         "text": {"type": "string", "doc": "`location` only (reserved, XEP-0080): a description of the place, '' for none."},
-        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). A host shows an unknown type as its fallback body."},
+        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). A host shows an unknown type as its fallback body."},
         "video": {"type": "bool", "doc": "`call`; and `call_invite`: whether the inviter started it as a video call."}
       }
     },
@@ -5635,6 +5641,15 @@
             "jid": {"type": "jid"},
             "reactions": {"type": "map<Reaction>"},
             "timestamp": {"type": "int"}
+          }
+        },
+        "Removed": {
+          "doc": "A row left the chat's history without a tombstone: the day's unreadable run (Message.unreadable `run`) moved to the stamp of a newer message that joined it, which comes next as `<New>`, or a placeholder row folded into that run. A view drops the row at `timestamp`.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The row that went."}
           }
         },
         "Retracted": {

@@ -1070,9 +1070,11 @@ test omemo-mam-heal-postponed-to-query-end {a failure during MAM heals at mam:<Q
         list $during [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
     } -result {0 1}
 
-# A new account's first walk (tacky_message FirstWalkLive): its archive was
-# written before this device had keys, so what this device cannot read is
-# no row at all -- "" from decryptForwarded -- and wants no repair.
+# What this device cannot read for a reason it can do nothing about at once
+# (not_for_us, crypto) comes back marked omemo_unreadable, for message.tcl
+# to count in its chat's run of the day. A new account's first walk
+# (tacky_message FirstWalkLive) marks it the same, and queues no repair:
+# its archive was written before this device had keys.
 proc ::test::omemo::notForUs {body} {
     j message -from $::test::omemo::ROMEO/garden -to $::test::omemo::JULIET -type chat {
         j encrypted -ns $::test::omemo::NS_L {
@@ -1083,15 +1085,28 @@ proc ::test::omemo::notForUs {body} {
     }
 }
 
-test omemo-first-walk-drops-what-is-not-for-us \
-    {an archived message for other devices: no placeholder in a first walk, the placeholder otherwise} \
+test omemo-unreadable-marked-not-for-us \
+    {an archived message for other devices comes back as its placeholder marked not_for_us, in a first walk or not} \
     {*}$common -body {
         ::test::omemo::up
-        set skipped [c omemo decryptForwarded [::test::omemo::notForUs x] 1000000 1]
-        set shown [c omemo decryptForwarded [::test::omemo::notForUs x] 1000000 0]
-        list [expr {$skipped eq ""}] \
-             [expr {[xsearch $shown body -get body] eq [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us]}]
-    } -result {1 1}
+        set first [c omemo decryptForwarded [::test::omemo::notForUs x] 1000000 1]
+        set later [c omemo decryptForwarded [::test::omemo::notForUs x] 1000000 0]
+        lmap n [list $first $later] {
+            list [expr {[xsearch $n body -get body] eq [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us]}] \
+                [dict getdef $n omemo_unreadable ""]
+        }
+    } -result {{1 not_for_us} {1 not_for_us}}
+
+test omemo-unreadable-not-marked-for-other-failures \
+    {a placeholder for any other failure (an untrusted or tampered message) is not marked for a run} \
+    {*}$common -body {
+        ::test::omemo::up
+        set n [c omemo SynthesisePlain [::test::omemo::notForUs x] \
+            [dict get $::xmpp::client::omemo::DECRYPT_FAILED untrusted] "" legacy {} untrusted]
+        set c [c omemo SynthesisePlain [::test::omemo::notForUs x] \
+            [dict get $::xmpp::client::omemo::DECRYPT_FAILED crypto] "" legacy {} crypto]
+        list [dict exists $n omemo_unreadable] [dict getdef $c omemo_unreadable ""]
+    } -result {0 crypto}
 
 test omemo-first-walk-reads-what-it-can {a first walk still reads a message that is ours} \
     {*}$common -body {
@@ -1101,7 +1116,7 @@ test omemo-first-walk-reads-what-it-can {a first walk still reads a message that
         list [xsearch $plain body -get body] [dict get $plain decrypted]
     } -result {{from the archive} 1}
 
-test omemo-first-walk-no-heal {a broken archived message in a first walk is dropped and never healed} \
+test omemo-first-walk-no-heal {a broken archived message in a first walk is marked crypto and never healed} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::acknowledged
@@ -1110,8 +1125,8 @@ test omemo-first-walk-no-heal {a broken archived message in a first walk is drop
         ::test::omemo::settle
         c emit mam <QueryEnd> -id q1
         ::test::omemo::settle
-        list [expr {$r eq ""}] [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
-    } -result {1 0}
+        list [dict getdef $r omemo_unreadable ""] [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
+    } -result {crypto 0}
 
 # ---- heartbeats ------------------------------------------------------------------
 #
