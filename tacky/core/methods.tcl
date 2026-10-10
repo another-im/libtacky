@@ -483,7 +483,7 @@ namespace eval ::tacky::core::wire {
         omemo/own_devices {acc}
         omemo/own_fingerprint {acc}
         omemo/prepare_chat {acc jid}
-        omemo/pull {acc event jid}
+        omemo/pull {acc event}
         omemo/reset_sessions {acc jid}
         omemo/room_status {acc jid}
         omemo/set_auto_trust {acc enabled}
@@ -685,7 +685,7 @@ namespace eval ::tacky::core::wire {
         omemo/set_auto_trust {enabled bool}
         omemo/set_blind_trust {value bool}
         omemo/set_enabled {value bool}
-        omemo/trust {device int}
+        omemo/trust {blind bool device int}
         omemo/wipe_own_device {device int}
         omemo/wipe_own_devices {include_self bool}
         otr/verify {value bool}

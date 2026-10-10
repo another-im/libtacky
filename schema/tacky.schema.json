@@ -6905,12 +6905,12 @@
         },
         "pull": {
           "kind": "request",
-          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <ChatState>, <BlindTrust>, <RoomStatus>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>.",
+          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <ChatState>, <BlindTrust>, <RoomStatus>, <NewDevice>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>. <NewDevice> is re-emitted for every device still waiting for the user (undecided and not taken by blind trust), of `jid` alone when it is given, of every JID (our own account's included) when it is not.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "event": {"type": "string", "required": true, "doc": "An event name, without the angle brackets."},
-            "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."}
+            "jid": {"type": "jid", "required": false, "doc": "The JID the call is about (a contact, a room or a service, as the method says); needed by every event but <BlindTrust> and <NewDevice>."}
           },
           "reply": "string"
         },
@@ -6989,10 +6989,11 @@
         },
         "trust": {
           "kind": "request",
-          "doc": "Set a device's trust: undecided, trusted or untrusted.",
+          "doc": "Set a device's trust: undecided, trusted or untrusted. trusted alone is the user's own verification (OmemoTrust's verified); with blind 1, the device is trusted without being verified (blind trust for that one device, the new-device prompt's \"Blind trust\"), and does not end blind trust for that JID's other devices as a verified one does. untrusted is the prompt's \"Decline\".",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "blind": {"type": "bool", "doc": "With state trusted only: trust the device without marking it verified. Any other state with blind 1 is refused (TRUST_TRANSITION)."},
             "device": {"type": "int", "required": true, "doc": "The device id."},
             "jid": {"type": "jid", "required": true, "doc": "The peer's bare JID."},
             "state": {"type": "string", "required": true, "doc": "undecided, trusted or untrusted."}
@@ -7097,6 +7098,18 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "doc": "The room's bare JID."},
             "members": {"type": "list<OmemoUnreachableMember>", "doc": "Who stopped it, and why."}
+          }
+        },
+        "NewDevice": {
+          "doc": "A device appeared that waits for the user's word: a contact's new device, or a new device of our own account, whose identity key has come in (a bundle that verified, or a key exchange from a listed device), whose trust is `undecided`, and which blind trust does not take on its own (blind trust is off, or a device of that JID is verified, so the device is not encrypted to until the user decides). Sent once per device, when its key first comes in (or when a device list first names a device whose key came before the list), never for a list fetched again; `pull` with event NewDevice tells every device still waiting, for a host that was not there to ask. The host asks the user: trust (trust with state trusted: verified), trust blind (state trusted with blind 1) or decline (state untrusted). Pullable.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "required": true, "doc": "The device id."},
+            "fingerprint": {"type": "string", "required": true, "doc": "Its identity key's fingerprint, lowercase hex, as OmemoTrust's."},
+            "jid": {"type": "jid", "required": true, "doc": "The device's bare JID: the contact's, or the account's own for one of our own devices."},
+            "own": {"type": "bool", "required": true, "doc": "1 for a new device of our own account (\"a new device signed in to your account\"), 0 for a contact's."},
+            "profiles": {"type": "list<string>", "required": true, "doc": "The OMEMO versions it speaks, newest first, as OmemoTrust's profiles: `v2` (OMEMO 2) and `legacy` (OMEMO 0.3)."}
           }
         },
         "RoomStatus": {
