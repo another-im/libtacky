@@ -6074,6 +6074,47 @@ test message-moderate-success-is-silent {a successful moderation request does no
         set got
     } -result {none}
 
+# Helper: run `message moderate` the way the wire does (tacky_call on the
+# backend, a token's -command and -onerror), recording every reply in
+# ::replies.
+proc msg_moderate_call {args} {
+    set ::replies {}
+    tacky_call [tacky_backend] message moderate -acc $::acc {*}$args \
+        -command [list apply {{r} { lappend ::replies [list result $r] }}] \
+        -onerror [list apply {{r} { lappend ::replies [list error $r] }}]
+}
+
+test message-moderate-answers-once-when-the-room-accepts \
+    {moderate answers its caller once, with success, only when the room's IQ result arrives} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        msg_moderate_call -chat room@conf.example.com?join -timestamp $ts
+        set before $::replies
+        set req [lindex [$::_client conn get_written] end]
+        $::_client iq feed [j iq -type result -id [xsearch $req -get @id] \
+            -from room@conf.example.com]
+        list $before $::replies
+    } -result {{} {{result {}}}}
+
+test message-moderate-answers-once-when-the-room-refuses \
+    {a moderation the room rejects answers its caller once, with the error} \
+    {*}$msg_common -body {
+        set ts [msg_feed_room srv1]
+        msg_moderate_call -chat room@conf.example.com?join -timestamp $ts
+        msg_fail_last_iq forbidden
+        set ::replies
+    } -result {{error {You do not have permission to delete messages in this room}}}
+
+test message-moderate-of-no-message-is-one-error \
+    {moderating a stamp with no message answers one error and asks the room nothing} \
+    {*}$msg_common -body {
+        msg_feed_room srv1
+        $::_client conn clear
+        msg_moderate_call -chat room@conf.example.com?join -timestamp 1
+        list [llength $::replies] [lindex $::replies 0 0] \
+            [llength [$::_client conn get_written]]
+    } -result {1 error 0}
+
 # Search
 
 # Helper: call search and collect the result via -command
