@@ -1,7 +1,7 @@
 # tacky_chatsync - what a chat's other devices should know: the mute policy,
 # the pinned messages and the draft, synced through private PEP nodes
-# (NOTIFY.md 1-3), and the seal those nodes (and tagsync.tcl's tags list)
-# are encrypted under.
+# (NOTIFY.md 1-3), and the seal those nodes (and tagsync.tcl's tags list
+# and chatpinsync.tcl's pinned chats) are encrypted under.
 #
 # None has a XEP, so the namespaces are ours and said so (ROBOTS.md 7). What
 # each node's items carry is a XEP-0477 Pubsub Targeted Encryption (PTE)
@@ -63,18 +63,19 @@
 #   sealed item without a signature is refused as well.
 #
 #   The server can still hand back an older item this device itself sealed
-#   (a replay of the node's past): a draft or a tags list older than the one
-#   here is never applied (their stamps), but a mute list or the pins carry
-#   no ordering a device keeps, as when they were in clear.
+#   (a replay of the node's past): a draft, a tags list or the pinned chats
+#   older than the ones here are never applied (their stamps), but a mute
+#   list or the pinned messages carry no ordering a device keeps, as when
+#   they were in clear.
 #
 #   A device without an OMEMO identity (or a build without OMEMO) cannot
-#   seal: its drafts and its tags list stay on it and nothing is published;
-#   its mute list and pins are published in clear, the element itself as the
-#   item's payload, as before PTE, so it does not lose their sync. Each is
-#   logged once a connection, never with the content, and no key is ever
-#   logged. A device that joins later reads a draft or the tags once another
-#   device saves them again, the mute list and the pins once they next
-#   change.
+#   seal: its drafts, its tags list and its pinned chats stay on it and
+#   nothing of them is published; its mute list and pins are published in
+#   clear, the element itself as the item's payload, as before PTE, so it
+#   does not lose their sync. Each is logged once a connection, never with
+#   the content, and no key is ever logged. A device that joins later reads
+#   a draft, the tags or the pinned chats once another device saves them
+#   again, the mute list and the pins once they next change.
 #
 #   Read for one release, never written (so a device of v0.9.9-alpha3 or
 #   alpha4 and this one interoperate as far as they can): the sealed
@@ -147,8 +148,9 @@
 #     identity OMEMO holds for that device of ours (omemo verify) and
 #     OMEMO would encrypt to that device (trusted, or undecided under blind
 #     trust while no device of ours is verified).
-#   (urn:tacky:tags:0, the tags list, is tagsync.tcl's, sealed the same
-#   way through sealFor / pteEnvelope / openSealed.)
+#   (urn:tacky:tags:0, the tags list, is tagsync.tcl's, and
+#   urn:tacky:chatpins:0, the chat list's pinned chats, chatpinsync.tcl's,
+#   both sealed the same way through sealFor / pteEnvelope / openSealed.)
 #
 # All four nodes are published XEP-0223 style (access_model whitelist,
 # persist_items true) so only the account's own devices read them, and all
@@ -170,7 +172,8 @@
 # leaves them on this device: nothing is published or retracted there, and
 # that is logged once a connection, never per draft and never with its text.
 #
-# Internal, for tagsync.tcl and pubsub.tcl (openItem / encryptItem):
+# Internal, for tagsync.tcl, chatpinsync.tcl and pubsub.tcl (openItem /
+# encryptItem):
 #   $client chatsync sealFor $what $node $itemId $ts $text -> PTE node or ""
 #   $client chatsync pteEnvelope $encNode   -> the <sealed/>, or an error
 #   $client chatsync openPte $node $itemId $encNode -> {ts text}, or an error
@@ -1172,6 +1175,7 @@ snit::type tacky_chatsync {
     # A chat's JID as the chat list keys it: a contact or a room PM (a JID),
     # or a room (its JID with ?join). Never a urn: (a domain may hold ':'),
     # the context other nodes seal under in a chat's place (sealFor).
+    # chatpinsync.tcl reads its list's entries by it too.
     proc IsChatJid {id} {
         regsub {\?join$} $id {} bare
         expr {$bare ne "" && ![string match -nocase urn:* $bare] && [jid valid $bare]}
