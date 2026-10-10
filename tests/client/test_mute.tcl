@@ -78,6 +78,22 @@ test mute-verb-mutes-and-publishes {chats mute mutes the chat forever and publis
             [llength [mute_publishes]]
     } -result {{1 1 never} {{alice@example.com 1 1 never}} 1}
 
+# The `chats` verbs hand their work to chatsync's; a host's token is answered
+# by one of them, not by both.
+test mute-chats-verbs-answer-once {chats mute, unmute, draft, drafts and pinned_messages, handing their work to chatsync's, each answer a token once} \
+    {*}$mute_env -body {
+        set out {}
+        foreach call {{mute -jid alice@example.com} {unmute -jid alice@example.com}
+                {draft -jid alice@example.com -text hi} drafts {pinned_messages -jid alice@example.com}} {
+            set ::replies {}
+            tacky_call [tacky_backend] chats {*}$call -acc $acc \
+                -command {apply {{r} { lappend ::replies result }}} \
+                -onerror {apply {{m} { lappend ::replies [list error $m] }}}
+            lappend out $::replies
+        }
+        set out
+    } -result {result result result result result}
+
 test mute-publish-options-are-private {the list is published XEP-0223 style: whitelist, persisted} \
     {*}$mute_env -body {
         $::_client conn clear
