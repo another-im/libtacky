@@ -34,14 +34,20 @@
 # sqlite3 Tcl package, which the Makefile's android-lib compiles from the
 # shared amalgamation (see SQLCIPHER_BUILD below).
 #
-# NO A/V: Android is webrtc-only, like iOS (platforms/ios.mk), since
+# MEDIA: Android is webrtc-only, like iOS (platforms/ios.mk), since
 # 2026-10-05 (the user: "when the webrtc is available (android, ios, windows
-# etc) we use webrtc"). Media on the phone is the app's own org.webrtc under
-# the `host` media backend (tacky/media/media_host.tcl), or
-# libtackymedia_webrtc for Android under `webrtc` (the Makefile's
-# webrtc-android, whose binding this archive does not carry yet); the archive
-# carries no media natives and the shim is compiled with -DTACKY_WITHOUT_AV
-# (the Makefile's android-lib). From 2026-09-22 until then this file also
+# etc) we use webrtc"): libtackymedia_webrtc for Android (the Makefile's
+# webrtc-android), which the apk carries in its jniLibs, under
+# `-media-backend webrtc`. Since 2026-10-10 the archive carries its binding,
+# tacky::media::rtc (ext/media compiled with -DTACKYMEDIA_NO_LINKED, as the
+# desktop webrtc build's is: no implementation linked in, the library opened
+# by name, which the dynamic linker finds in the apk), and the shim calls its
+# Init (no -DTACKY_WITHOUT_AV; the Makefile's android-lib). The binding is
+# plain C over libdl, so nothing of the media stack is cross-built here.
+# Until then the archive carried no media natives and a host naming webrtc
+# could not boot; the app's own org.webrtc under the `host` backend
+# (tacky/media/media_host.tcl) stays possible. From 2026-09-22 until
+# 2026-10-05 this file also
 # cross-built a static libdatachannel with libjuice, libsrtp2 and libusrsctp
 # and unpacked Opus and libvpx for the rtc, rtcma and rtcmv bindings; that
 # stack is tacky-media's now and none of it is built for Android.

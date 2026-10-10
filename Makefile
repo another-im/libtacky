@@ -493,12 +493,13 @@ test-tackyd: tackyd
 # The dependencies themselves (LibreSSL, the Rust FFI, tacky-crypto and
 # ratchet archives) are not built here: platforms/android.mk builds them and calls
 # this target with their paths. What *is* built here is our own extensions,
-# against the interpreter the recursive make below produces. No a/v: Android
-# is webrtc-only since 2026-10-05, like iOS -- media through the app's
-# org.webrtc under the `host` backend (libtackymedia_webrtc for Android is
-# webrtc-android, without a binding in this archive yet) -- so the shim is
-# compiled with -DTACKY_WITHOUT_AV
-# and the archive carries no C++ of libdatachannel's. Run the whole thing with
+# against the interpreter the recursive make below produces. Media: Android
+# is webrtc-only since 2026-10-05: libtackymedia_webrtc for Android is
+# webrtc-android, which the apk carries and the host names with
+# `-media-backend webrtc`, so the archive has the media binding
+# (libtackymedia_ext.a, opening the library by name, as the desktop webrtc
+# build's does) and the shim calls its Init; it carries no C++ of
+# libdatachannel's. Run the whole thing with
 #
 #     docker/run.sh android make -f android.mk libtacky-android
 #
@@ -547,7 +548,7 @@ A_EXT_CFLAGS := -I$(A_ZPREFIX)/include -DUSE_TCL_STUBS -O2 -fPIC \
                 -fvisibility=hidden -Wall -Wextra
 
 A_EXT_LIBS := $(A_EXT_DIR)/libsqlite3tcl.a $(A_EXT_DIR)/libtackycore.a $(A_EXT_DIR)/libtackyomemo.a \
-              $(A_EXT_DIR)/libtackycrypto.a
+              $(A_EXT_DIR)/libtackycrypto.a $(A_EXT_DIR)/libtackymedia_ext.a
 
 # sqlite3 (SQLCipher over tacky-crypto): the native rule's three
 # objects with the cross compiler; the amalgamation is generated once, by the
@@ -581,6 +582,15 @@ $(A_EXT_DIR)/libtackycrypto.a: $(EXT_SRC)/crypto/crypto.c
 	$(A_CC) $(A_EXT_CFLAGS) -I$(TACKY_CRYPTO_DIR)/include -c -o $(@D)/tackycrypto.o $<
 	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackycrypto.o
 
+# The media binding, as the desktop webrtc build has it: no implementation
+# linked in, libtackymedia_webrtc.so opened by name (the apk's jniLibs, which
+# the activity has loaded already), so the host's `-media-backend webrtc`
+# finds tacky::media::rtc in the archive.
+$(A_EXT_DIR)/libtackymedia_ext.a: $(EXT_SRC)/media/media.c $(EXT_COMMON_H)
+	mkdir -p $(@D)
+	$(A_CC) $(A_EXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -I$(TACKY_MEDIA_DIR)/include -c -o $(@D)/tackymedia.o $<
+	rm -f $@ && $(A_AR) rcs $@ $(@D)/tackymedia.o
+
 .PHONY: android-ext-libs
 android-ext-libs: $(A_EXT_LIBS)
 
@@ -599,7 +609,7 @@ ANDROID_TCL_ARGS := \
     APP_EXCLUDE="$(APP_EXCLUDE)" \
     LIB_NAME=tacky \
     LIB_SHIM_SRC=$(abspath embed/tacky.c) \
-    EMBED_CFLAGS="-DTACKY_WITHOUT_AV" \
+    EMBED_CFLAGS="" \
     BASEDIR=$(A_BASEDIR)
 
 # Three passes, and they have to be three: our extensions compile against
