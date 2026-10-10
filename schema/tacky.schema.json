@@ -702,7 +702,7 @@
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
-        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version), `otr` (reserved at 0.9.9-alpha6, never set yet: a row of an OTR v3 secret chat, kept on this device only), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
+        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (reserved at 0.9.9-alpha6, never set yet: a row of an OTR v3 secret chat, kept on this device only), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words for the user; absent when it said nothing."},
         "expires_at": {"type": "timestamp_us", "doc": "Reserved (XEP-0466 ephemeral messages, module `ephemeral`): when the row disappears, here and on the peer's side; unset today. At that time it is deleted and announced as `message <Expired>`."},
         "fail_reason": {"type": "string"},
@@ -723,6 +723,7 @@
         "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},
+        "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The OMEMO versions of an `omemo` row, best first: `v2` (OMEMO 2) or `legacy` (OMEMO 0.3). A message received has the one that decrypted it; one of ours the ones it went out in -- one, or both when the chat's devices are mixed (the double envelope) -- recorded when its stanza is built and again when a retry or a finished upload builds it anew (then `message <Status>` carries it), and a correction's on the message it corrected. Empty or absent when unknown: a row stored before it was recorded, one still waiting for keys, a placeholder for a message that did not open, or a row of no OMEMO."},
         "origin_id": {"type": "string"},
         "own_id": {"type": "string"},
         "reactions": {"type": "map<Reaction>"},
@@ -980,13 +981,15 @@
       }
     },
     "OmemoChatState": {
-      "doc": "Whether a chat is encrypted with OMEMO and why (omemo chat_state, <ChatState>): what is_enabled answers, whether it is the user's choice, and what the peer (or the room) allows.",
+      "doc": "Whether a chat is encrypted with OMEMO and why (omemo chat_state, <ChatState>): what is_enabled answers, whether it is the user's choice, what the peer (or the room) allows, and which OMEMO versions its recipients speak.",
       "kind": "object",
       "fields": {
         "enabled": {"type": "bool", "required": true, "doc": "What is_enabled answers: a message to the chat goes out encrypted."},
         "explicit": {"type": "bool", "required": true, "doc": "The user switched it (set_enabled); their choice always wins over the default and persists."},
         "jid": {"type": "jid", "required": true, "doc": "The chat's bare JID, or the room's."},
+        "legacy_jids": {"type": "list<jid>", "required": true, "doc": "Since 1.0.0-beta2. The recipients (the peer, or members of a room) with a usable device that speaks OMEMO 0.3 alone (on a 0.3 device list and not on their OMEMO 2 one), sorted; whatever the mode, so under `modern` these are the ones not reached. Empty when there are none."},
         "peer_supports": {"type": "string", "required": true, "doc": "`yes`: the peer announces an OMEMO device, or has had one on record here (once seen with OMEMO a peer keeps the default on, so a withheld list cannot turn the chat to plaintext); `no`: every device list we speak is known and empty (no node, a server without PEP, a gateway's transport JID); `unknown`: a list is still to come (prepare_chat fetches them). For a room: `yes` when it is eligible (members-only, non-anonymous), `unknown` while it has not said, `no` otherwise."},
+        "profiles": {"type": "list<string>", "required": true, "doc": "Since 1.0.0-beta2. The OMEMO versions a message to the chat would be written in now, best first: `v2` (OMEMO 2), `legacy` (OMEMO 0.3), both (a chat whose recipients' devices are mixed gets the double envelope), or none while no device of theirs can be written to (lists still to come, none trusted, a chat without OMEMO). From the recipients' devices alone -- the peer's, or every member's of a room; our own other devices are not counted -- each usable for a send (trusted, or undecided under blind trust) under the best version its lists name that the chat's `mode` allows. Whether the chat is encrypted at all is `enabled`."},
         "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible`, `unavailable` (this build has no OMEMO)."}
       }
     },
@@ -5653,6 +5656,7 @@
             "encryption": {"type": "string"},
             "fail_reason": {"type": "string"},
             "jid": {"type": "jid"},
+            "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The row's new `omemo_profiles` (Message), when a retry or a finished upload sent it in other OMEMO versions than were recorded."},
             "remote_status": {"type": "string"},
             "server_status": {"type": "string"},
             "timestamp": {"type": "int"}
@@ -7047,7 +7051,7 @@
           }
         },
         "ChatState": {
-          "doc": "What chat_state answers for a chat changed: the user switched it, or a peer's device list changed the default (it arrived, or was found empty). Pullable.",
+          "doc": "What chat_state answers for a chat changed: the user switched it, a peer's device list changed the default (it arrived, or was found empty), or the versions a send would use (`profiles`, `legacy_jids`) moved -- a device list, a trust decision, a room's member, the chat's mode. Pullable.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -246,6 +246,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         encryption    TEXT    NOT NULL DEFAULT '',
         -- Fingerprint of the OMEMO identity that decrypted this row, or ''.
         sender_fp     TEXT    NOT NULL DEFAULT '',
+        -- The OMEMO versions of the row (OMEMO_COLUMNS): a Tcl list of
+        -- `v2` and `legacy`, '' when unknown.
+        omemo_profiles TEXT   NOT NULL DEFAULT '',
         fail_reason   TEXT    NOT NULL DEFAULT '',
         mentions_me   INTEGER NOT NULL DEFAULT 0 CHECK (mentions_me IN (0,1)),
         -- Tcl list of attachment dicts; '' for a plain text message.
@@ -452,6 +455,13 @@ set ::tacky::core::storage::INVITE_COLUMNS {
     invite_id    {TEXT NOT NULL DEFAULT ''}
     invite_state {TEXT NOT NULL DEFAULT ''}
 }
+# chat_message's omemo_profiles (HISTORY_SQL), added in place the same way:
+# the OMEMO versions a row was decrypted under (`v2` or `legacy`) or went
+# out in (one, or both for a chat whose devices are mixed); '' on a row
+# from before it, or of no OMEMO, is unknown.
+set ::tacky::core::storage::OMEMO_COLUMNS {
+    omemo_profiles {TEXT NOT NULL DEFAULT ''}
+}
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
@@ -585,11 +595,12 @@ proc ::tacky::core::storage::Migrate {db path} {
                 $db eval "ALTER TABLE accounts ADD COLUMN $col TEXT"
             }
         }
-        # The invite columns (INVITE_COLUMNS), NOT NULL with a default.
+        # The invite columns (INVITE_COLUMNS) and omemo_profiles
+        # (OMEMO_COLUMNS), NOT NULL with a default.
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
-        variable INVITE_COLUMNS; variable INVITE_INDEX
+        variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         $db transaction {
-            foreach {col def} $INVITE_COLUMNS {
+            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }

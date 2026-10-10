@@ -2251,6 +2251,16 @@ snit::type tacky_message {
         return ""
     }
 
+    # The OMEMO versions a wire stanza of BuildMessageStanza went out in, for
+    # the row's omemo_profiles: the profile of each <encrypted/> it carries
+    # (omemo.tcl profileOf), best first -- `v2`, `legacy`, both for a double
+    # envelope, or nothing for a stanza in the clear or none at all.
+    proc StanzaProfiles {stanza} {
+        if {$stanza eq ""} { return {} }
+        set ps [lmap n [xsearch $stanza encrypted] {::xmpp::client::omemo::profileOf $n}]
+        lmap p {v2 legacy} { if {$p ni $ps} continue; set p }
+    }
+
     # Build a <message> for an outbound message, in one of two forms:
     #   wire      what goes on the network. OMEMO is the <encrypted/>
     #             payload, XEP-0384's fallback <body/> (FALLBACK_BODY, never
@@ -2851,6 +2861,7 @@ snit::type tacky_message {
             mentions $mentions \
             server_status $status \
             encryption $encMode \
+            omemo_profiles [StanzaProfiles $stanza] \
             fail_reason $failReason]
 
         set result [$messagestore store [list $msg]]
@@ -3861,6 +3872,15 @@ snit::type tacky_message {
             $chatJid $body $oid $msgType $toJid $encMode \
             $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent]]
         $messagestore setRawXml $chatJid $oid $xml
+        # The versions it goes out in this time: a first send parked for keys
+        # had none, and a device list may have changed since.
+        set profiles [StanzaProfiles $stanza]
+        if {$dbRow ne "" && $profiles ne [dict getdef $dbRow omemo_profiles ""]} {
+            $messagestore setOmemoProfiles $chatJid [dict get $dbRow timestamp] $profiles
+            $client emit message <Status> -jid $chatJid \
+                -timestamp [dict get $dbRow timestamp] -server_status pending \
+                -omemo_profiles $profiles
+        }
         # Marks it in flight, so a later warm tick won't re-send it.
         $self MarkWired $oid
         $client write $stanza
@@ -4378,7 +4398,8 @@ snit::type tacky_message {
         # is_own already authorizes correcting them from any of our devices.
         set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
             $newBody $readable [clock microseconds] \
-            [dict create encryption $encMode sender_fp ""] local]
+            [dict create encryption $encMode sender_fp "" \
+                omemo_profiles [StanzaProfiles $stanza]] local]
         # The correction's id names the message it corrected from now on.
         $messagestore addAlias $chatJid $oid $targetId
         if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
@@ -4499,7 +4520,7 @@ snit::type tacky_message {
                     $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl \
                     $share $extra]]}] \
             server_status $status encryption $encMode fail_reason $failReason \
-            forward $header]
+            omemo_profiles [StanzaProfiles $stanza] forward $header]
         if {[dict size $share] > 0} {
             dict set msg attachments [list $share]
         }
@@ -6038,6 +6059,7 @@ snit::type tacky_message {
             ? [dict get $plainNode sender_fp] : ""}]
         set corr [dict create target_id $targetId new_body $body \
             encryption $enc sender_fp $senderFp sender $sender \
+            omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
             raw_xml [::tacky::core::xml::write $plainNode]]
         lassign [$self PatchTarget $chatJid edit $corr] found row
@@ -6216,7 +6238,8 @@ snit::type tacky_message {
             $rowTs [dict get $verdict new_body] \
             [dict get $verdict raw_xml] [dict get $verdict timestamp] \
             [dict create encryption [dict get $verdict encryption] \
-                sender_fp [dict get $verdict sender_fp]] \
+                sender_fp [dict get $verdict sender_fp] \
+                omemo_profiles [dict getdef $verdict omemo_profiles ""]] \
             [dict getdef $verdict clock server]]
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
@@ -6552,6 +6575,7 @@ snit::type tacky_message {
             server_status "" \
             encryption $enc \
             sender_fp  $senderFp \
+            omemo_profiles [dict getdef $msgNode omemo_profile ""] \
             mentions_me $mentionsMe \
             mentions   $mentions \
             invite     $invite \
