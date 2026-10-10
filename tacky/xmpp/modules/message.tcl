@@ -85,6 +85,15 @@ snit::type tacky_message {
     # from here (CatchupSettled), so what its early pages stored is still
     # alerted on, though the next run starts past it.
     variable RunCounts {}
+    # A forward walk asks for its next page as soon as a page's <fin/> names
+    # the cursor, before that page is processed, so the round trip runs
+    # while this side stores and decrypts (OnCatchup, OnMucCatchupForward).
+    # The asked page's answer is handled only after the processing that
+    # follows it returns -- one thread, and the processing never enters the
+    # event loop -- and picks up what that processing left here: key ""
+    # (the account) or the room chat jid -> {run page acc}, the walk's
+    # accumulator with the page it was left for.
+    variable AheadAcc {}
 
     # What the archive's chat markers moved while a sync was running, told
     # once when it settles rather than as each page lands (the user: "We
@@ -108,9 +117,16 @@ snit::type tacky_message {
     # The forward walk's end is the server's `complete` -- and, against a
     # server that never says it (reviews/2026-09-28/tacky.md M2), a `last`
     # that repeats or points back at a page already walked, or this many
-    # pages (20,000 stanzas) as the last resort. Either settles the run as
-    # stopped short, <CatchupDone> saying why in -reason.
+    # pages (20,000 stanzas at 50 a page) as the last resort. Either settles
+    # the run as stopped short, <CatchupDone> saying why in -reason.
     typevariable MaxForwardPages 400
+    # What a forward walk (the account's and a room's) asks for a page.
+    # ejabberd's mod_mam answers up to 250; Prosody holds a page to its
+    # max_archive_query_results (50 by default) and says it is not
+    # complete, and the walk carries on from `last` whatever the size. A
+    # page is a round trip, which on a phone is the walk's cost as much as
+    # the processing: 2,000 missed messages are 8 pages rather than 40.
+    typevariable ForwardPageMax 250
     typevariable FirstWalkWindowUs [expr {30 * 86400 * 1000000}]
     # The first walk waits this long for the bookmarks result, so the rooms
     # appear before the account archive floods the list (CHATLIST.md §3);
@@ -441,6 +457,7 @@ snit::type tacky_message {
     method CatchupSettled {jid count {reason ""}} {
         if {![dict exists $CatchupInFlight $jid]} return
         dict unset CatchupInFlight $jid
+        dict unset AheadAcc $jid
         if {$jid eq ""} { set FirstWalkLive 0 }
         $self FlushSyncMarkers
         if {$jid eq ""} {
@@ -561,8 +578,8 @@ snit::type tacky_message {
     # for a forward walk (none on its first page from a start bound),
     # `-before` for the first walk ("" is the newest page). Asked again
     # with the same $acc, it asks for the same page: the retry.
-    method CatchupQuery {acc page} {
-        set q [list -max 50]
+    method CatchupQuery {acc page {command ""}} {
+        set q [list -max [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
             lappend q -start [dict get $acc start]
         }
@@ -575,7 +592,37 @@ snit::type tacky_message {
             if {[dict exists $acc before]} { set before [dict get $acc before] }
             lappend q -before $before
         }
-        $client mam query {*}$q -command [mymethod OnCatchup $acc $page]
+        if {$command eq ""} { set command [mymethod OnCatchup $acc $page] }
+        $client mam query {*}$q -command $command
+    }
+
+    # The answer to a page a forward walk asked ahead (OnCatchup): the
+    # accumulator is the one the page before left in AheadAcc once it was
+    # processed.
+    method OnCatchupAhead {run page mamResult} {
+        if {![$self TakeAhead "" $run $page acc]} return
+        $self OnCatchup $acc $page $mamResult
+    }
+
+    # The accumulator a walk's page $page left for the next (AheadAcc) into
+    # $accVar, and 1; 0 when there is none for this run and page: the run
+    # was settled meanwhile, or the page before it never finished (an error
+    # in its processing, which leaves the run open as it always did, until
+    # the next connect settles it and walks again).
+    method TakeAhead {key run page accVar} {
+        upvar 1 $accVar acc
+        if {![$self CatchupCurrent $key $run]} { return 0 }
+        if {![dict exists $AheadAcc $key]} {
+            jlog warn "catch-up $key: page $page answered with nothing left for it; dropped"
+            return 0
+        }
+        lassign [dict get $AheadAcc $key] aheadRun aheadPage acc
+        dict unset AheadAcc $key
+        if {$aheadRun != $run || $aheadPage != $page} {
+            jlog warn "catch-up $key: page $page of run $run answered, page $aheadPage of run $aheadRun left; dropped"
+            return 0
+        }
+        return 1
     }
 
     # `forward` or `backward`; an accumulator without the key (a test's)
@@ -627,6 +674,27 @@ snit::type tacky_message {
             return
         }
 
+        # A forward walk decides on the next page from the <fin/> alone and
+        # asks for it now, ahead of processing this one (AheadAcc).
+        set ahead 0
+        set stop ""
+        if {$mode eq "forward"} {
+            set last [expr {[dict exists $mamResult last] ? [dict get $mamResult last] : ""}]
+            if {![dict get $mamResult complete] && $last ne ""} {
+                set stop [$self ForwardStop [dict getdef $acc seen {}] \
+                    [dict getdef $acc after ""] $last $page]
+                if {$stop eq ""} {
+                    dict set acc seen $last 1
+                    dict set acc after $last
+                    set ahead 1
+                    if {[dict exists $acc run]} {
+                        $self CatchupQuery $acc [expr {$page + 1}] \
+                            [mymethod OnCatchupAhead [dict get $acc run] [expr {$page + 1}]]
+                    }
+                }
+            }
+        }
+
         set sweepFloor ""
         if {[dict exists $acc sweepFloor]} { set sweepFloor [dict get $acc sweepFloor] }
         set acc [$self MergeCatchupPage $acc \
@@ -634,18 +702,19 @@ snit::type tacky_message {
         if {[dict exists $acc run]} { set RunCounts [dict get $acc counts] }
 
         if {$mode eq "forward"} {
-            set last [expr {[dict exists $mamResult last] ? [dict get $mamResult last] : ""}]
-            if {![dict get $mamResult complete] && $last ne ""} {
-                set stop [$self ForwardStop [dict getdef $acc seen {}] \
-                    [dict getdef $acc after ""] $last $page]
-                if {$stop ne ""} {
-                    jlog warn "catch-up: the archive would not end ($stop at page $page, last $last); stopping short"
-                    $self SettleCatchup $acc 0 $stop
+            if {$ahead} {
+                # A test's accumulator, with no run to key the page by,
+                # asks after processing, as the walk did before.
+                if {![dict exists $acc run]} {
+                    $self CatchupQuery $acc [expr {$page + 1}]
                     return
                 }
-                dict set acc seen $last 1
-                dict set acc after $last
-                $self CatchupQuery $acc [expr {$page + 1}]
+                dict set AheadAcc "" [list [dict get $acc run] [expr {$page + 1}] $acc]
+                return
+            }
+            if {$stop ne ""} {
+                jlog warn "catch-up: the archive would not end ($stop at page $page, last $last); stopping short"
+                $self SettleCatchup $acc 0 $stop
                 return
             }
             # No `last` and not complete is an empty page from a server
@@ -751,7 +820,7 @@ snit::type tacky_message {
             $self MucCatchupPage $roomChatJid $run
             return
         }
-        $client mam queryChat $roomChatJid -after $sid -max 50 \
+        $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
             -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]
     }
 
@@ -801,31 +870,49 @@ snit::type tacky_message {
             $self CatchupSettled $roomChatJid $count
             return
         }
+        # The next page is asked for before this one is processed, as the
+        # account walk does (AheadAcc); the count it carries on is left
+        # there once this page is stored.
+        set last [expr {[dict exists $mamResult last] ? [dict get $mamResult last] : ""}]
+        set stop ""
+        set ahead 0
+        if {![dict get $mamResult complete] && $last ne ""} {
+            set stop [$self ForwardStop $seen $after $last $page]
+            if {$stop eq ""} {
+                dict set seen $after 1
+                set ahead 1
+                $client mam queryChat $roomChatJid -after $last -max $ForwardPageMax \
+                    -command [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] \
+                        $last $seen]
+            }
+        }
         lassign [$self CatchupPage $mamResult $roomChatJid] perChatCount _ _
         if {[dict exists $perChatCount $roomChatJid]} {
             incr count [dict get $perChatCount $roomChatJid]
         }
-        set last [expr {[dict exists $mamResult last] ? [dict get $mamResult last] : ""}]
-        if {![dict get $mamResult complete] && $last ne ""} {
-            set stop [$self ForwardStop $seen $after $last $page]
-            if {$stop ne ""} {
-                # The room's archive would not end: stopped short, as an
-                # error leaves it (the bracket after the newest).
-                jlog warn "catch-up $roomChatJid: the archive would not end ($stop at page $page, last $last); stopping short"
-                set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
-                if {$newestTs ne ""} {
-                    $messagestore hole add $roomChatJid newer $newestTs
-                }
-                $self CatchupSettled $roomChatJid $count $stop
-                return
+        if {$ahead} {
+            dict set AheadAcc $roomChatJid [list $run [expr {$page + 1}] $count]
+            return
+        }
+        if {$stop ne ""} {
+            # The room's archive would not end: stopped short, as an
+            # error leaves it (the bracket after the newest).
+            jlog warn "catch-up $roomChatJid: the archive would not end ($stop at page $page, last $last); stopping short"
+            set newestTs [lindex [$messagestore newestArchived $roomChatJid] 1]
+            if {$newestTs ne ""} {
+                $messagestore hole add $roomChatJid newer $newestTs
             }
-            dict set seen $after 1
-            $client mam queryChat $roomChatJid -after $last -max 50 \
-                -command [mymethod OnMucCatchupForward $roomChatJid $run [expr {$page + 1}] \
-                    $count $last $seen]
+            $self CatchupSettled $roomChatJid $count $stop
             return
         }
         $self CatchupSettled $roomChatJid $count
+    }
+
+    # The answer to a page a room's forward walk asked ahead: the count is
+    # what the page before left in AheadAcc once it was stored.
+    method OnMucCatchupAhead {roomChatJid run page after seen mamResult} {
+        if {![$self TakeAhead $roomChatJid $run $page count]} return
+        $self OnMucCatchupForward $roomChatJid $run $page $count $after $seen $mamResult
     }
 
     # Per-message walk over one catchup page. Stores without emitting <New>
@@ -869,163 +956,168 @@ snit::type tacky_message {
         # (MUC/Sub): told their tail, never swept or bracketed, as below.
         set roomCopies [dict create]
 
-        foreach resultNode [dict get $mamResult messages] {
-            set ownRow 0
-            set roomCopy 0
-            if {$fixedChatJid ne ""} {
-                set chatJid $fixedChatJid
-            } else {
-                set fwdNode [lindex [xsearch $resultNode forwarded \
-                                        -ns urn:xmpp:forward:0] 0]
-                set msgNode [$client ingressAddresses \
-                    [lindex [xsearch $fwdNode message] 0]]
-                if {$msgNode eq ""} {
-                    jlog warn "MAM: skipping result with unroutable address" \
-                        -stanza $resultNode
+        # One commit for the page rather than one per stored row
+        # (messagestore transaction): the page is handled within the
+        # <fin/>'s stanza, so it is on disk before that stanza is acked.
+        $messagestore transaction {
+            foreach resultNode [dict get $mamResult messages] {
+                set ownRow 0
+                set roomCopy 0
+                if {$fixedChatJid ne ""} {
+                    set chatJid $fixedChatJid
+                } else {
+                    set fwdNode [lindex [xsearch $resultNode forwarded \
+                                            -ns urn:xmpp:forward:0] 0]
+                    set msgNode [$client ingressAddresses \
+                        [lindex [xsearch $fwdNode message] 0]]
+                    if {$msgNode eq ""} {
+                        jlog warn "MAM: skipping result with unroutable address" \
+                            -stanza $resultNode
+                        continue
+                    }
+
+                    set fromBare [jid norm [jid bare [xsearch $msgNode -get @from]]]
+
+                    # A PM in the account archive goes to its room/nick chat,
+                    # as it does live (PeerChat).
+                    if {[string equal -nocase $fromBare $myBareJid]} {
+                        set chatJid [$self PeerChat [xsearch $msgNode -get @to] $msgNode]
+                        set ownRow 1
+                    } else {
+                        set chatJid [$self PeerChat [xsearch $msgNode -get @from] $msgNode]
+                        # A room-relayed invite goes to the room's chat, as live,
+                        # and only where live would have taken it: from a room
+                        # we know or the stranger rule admits (muc's
+                        # RoomKnownOrAdmitted). One live would have asked the
+                        # room about (VetInvite) is not asked now, and dropped.
+                        set inviteChat [$self InviteChat $msgNode]
+                        if {$inviteChat ne ""} {
+                            if {![$client muc RoomKnownOrAdmitted \
+                                    [xsearch $msgNode -get @from] $msgNode]} {
+                                jlog debug "MAM: relayed invite from [xsearch $msgNode -get @from] dropped by the stranger rule"
+                                continue
+                            }
+                            set chatJid $inviteChat
+                        }
+                    }
+                    # MUC/Sub: the service archives a subscribed room's messages
+                    # under our JID too, so this archive holds them beside the
+                    # 1:1 ones (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
+                    # A groupchat from such a room (or ours to it) is filed in
+                    # the room's chat, as the room's own archive would file it.
+                    # ejabberd keeps the event itself there: the room's
+                    # pubsub#event wrapper, from its bare JID, round the
+                    # groupchat (MucsubArchived), filed as the groupchat is.
+                    if {[$self MucsubArchived $msgNode] ne ""} {
+                        set chatJid [jid norm [xsearch $msgNode -get @from]]?join
+                        set roomCopy 1
+                    } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
+                        set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
+                        if {[jid valid $peer]} {
+                            set room [jid norm [jid bare $peer]]
+                            if {[catch {$client muc Subscribed $room} sub] == 0 && $sub} {
+                                set chatJid ${room}?join
+                                set roomCopy 1
+                            }
+                        }
+                    }
+                }
+
+                # The stranger rule (OnMessage) holds for what the archive kept
+                # while we were away as much as for what arrives live: a
+                # stranger's message is not stored, not alerted on and, sealed,
+                # never opened (no pre-key spent, no heartbeat or heal sent
+                # back, which would tell the stranger this account reads).
+                # Our own copies, a subscribed room's, an invite the rule
+                # already judged (RoomKnownOrAdmitted) and a PM from a room we
+                # know pass, as they do live. It still bounds the page.
+                if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
+                        && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
+                    jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
+                    set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
+                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                        set archiveFloor $rts
+                    }
                     continue
                 }
+                set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
+                set verdict [dict get $r verdict]
+                if {[dict exists $r timestamp]} {
+                    set rts [dict get $r timestamp]
+                    if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                        set archiveFloor $rts
+                    }
+                }
+                # A reaction/edit/retract updates a stored message's display; it
+                # isn't a citizen and doesn't bound a hole (like drop).
+                if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
+                # drop = displayless new stanza; doesn't bound a hole (as before).
+                if {$verdict eq "drop"} continue
 
-                set fromBare [jid norm [jid bare [xsearch $msgNode -get @from]]]
-
-                # A PM in the account archive goes to its room/nick chat,
-                # as it does live (PeerChat).
-                if {[string equal -nocase $fromBare $myBareJid]} {
-                    set chatJid [$self PeerChat [xsearch $msgNode -get @to] $msgNode]
-                    set ownRow 1
+                set msgTs [dict get $r timestamp]
+                # Our archive holds a room's messages only while we were not
+                # joined to it, so it speaks for no span of the room's chat: a
+                # copy neither sweeps the chat's holes nor places one.
+                if {$roomCopy} {
+                    dict set roomCopies $chatJid 1
                 } else {
-                    set chatJid [$self PeerChat [xsearch $msgNode -get @from] $msgNode]
-                    # A room-relayed invite goes to the room's chat, as live,
-                    # and only where live would have taken it: from a room
-                    # we know or the stranger rule admits (muc's
-                    # RoomKnownOrAdmitted). One live would have asked the
-                    # room about (VetInvite) is not asked now, and dropped.
-                    set inviteChat [$self InviteChat $msgNode]
-                    if {$inviteChat ne ""} {
-                        if {![$client muc RoomKnownOrAdmitted \
-                                [xsearch $msgNode -get @from] $msgNode]} {
-                            jlog debug "MAM: relayed invite from [xsearch $msgNode -get @from] dropped by the stranger rule"
-                            continue
-                        }
-                        set chatJid $inviteChat
+                    if {![dict exists $perChatMin $chatJid]
+                        || $msgTs < [dict get $perChatMin $chatJid]} {
+                        dict set perChatMin $chatJid $msgTs
+                    }
+                    if {![dict exists $perChatMax $chatJid]
+                        || $msgTs > [dict get $perChatMax $chatJid]} {
+                        dict set perChatMax $chatJid $msgTs
                     }
                 }
-                # MUC/Sub: the service archives a subscribed room's messages
-                # under our JID too, so this archive holds them beside the
-                # 1:1 ones (https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/).
-                # A groupchat from such a room (or ours to it) is filed in
-                # the room's chat, as the room's own archive would file it.
-                # ejabberd keeps the event itself there: the room's
-                # pubsub#event wrapper, from its bare JID, round the
-                # groupchat (MucsubArchived), filed as the groupchat is.
-                if {[$self MucsubArchived $msgNode] ne ""} {
-                    set chatJid [jid norm [xsearch $msgNode -get @from]]?join
-                    set roomCopy 1
-                } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
-                    set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
-                    if {[jid valid $peer]} {
-                        set room [jid norm [jid bare $peer]]
-                        if {[catch {$client muc Subscribed $room} sub] == 0 && $sub} {
-                            set chatJid ${room}?join
-                            set roomCopy 1
+                if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
+                    || $msgTs > [dict get $perChatOwnMax $chatJid])} {
+                    dict set perChatOwnMax $chatJid $msgTs
+                }
+
+                switch $verdict {
+                    confirmed {
+                        # pending->"" echo; not an overlap proof
+                        $self HandleConfirmation $chatJid \
+                            [list [dict get $r reconciled]]
+                    }
+                    new {
+                        set result [$messagestore store [list [dict get $r msg]]]
+                        if {[llength [dict get $result inserted]] > 0} {
+                            dict incr perChatCount $chatJid
                         }
                     }
                 }
             }
 
-            # The stranger rule (OnMessage) holds for what the archive kept
-            # while we were away as much as for what arrives live: a
-            # stranger's message is not stored, not alerted on and, sealed,
-            # never opened (no pre-key spent, no heartbeat or heal sent
-            # back, which would tell the stranger this account reads).
-            # Our own copies, a subscribed room's, an invite the rule
-            # already judged (RoomKnownOrAdmitted) and a PM from a room we
-            # know pass, as they do live. It still bounds the page.
-            if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
-                    && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
-                jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
-                set rts [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]
-                if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                    set archiveFloor $rts
-                }
-                continue
+            # The page speaks for everything from its floor up, so sweep from
+            # there rather than from the chat's own oldest message: a reconnect
+            # hole sits below the new arrivals that displaced it. The newest page
+            # speaks up to now: the hole a kick left sits just above the room's
+            # newest message, and when that is the page's newest too (what
+            # followed came in live, not archived yet) the page's own span is
+            # empty.
+            set sweepFrom $archiveFloor
+            if {$sweepFloor ne "" && ($sweepFrom eq "" || $sweepFloor < $sweepFrom)} {
+                set sweepFrom $sweepFloor
             }
-            set r [$self ParseResultNode $resultNode $chatJid $roomCopy]
-            set verdict [dict get $r verdict]
-            if {[dict exists $r timestamp]} {
-                set rts [dict get $r timestamp]
-                if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
-                    set archiveFloor $rts
-                }
-            }
-            # A reaction/edit/retract updates a stored message's display; it
-            # isn't a citizen and doesn't bound a hole (like drop).
-            if {[$self ApplyPatchVerdict $chatJid $r 1]} continue
-            # drop = displayless new stanza; doesn't bound a hole (as before).
-            if {$verdict eq "drop"} continue
-
-            set msgTs [dict get $r timestamp]
-            # Our archive holds a room's messages only while we were not
-            # joined to it, so it speaks for no span of the room's chat: a
-            # copy neither sweeps the chat's holes nor places one.
-            if {$roomCopy} {
-                dict set roomCopies $chatJid 1
-            } else {
-                if {![dict exists $perChatMin $chatJid]
-                    || $msgTs < [dict get $perChatMin $chatJid]} {
-                    dict set perChatMin $chatJid $msgTs
-                }
-                if {![dict exists $perChatMax $chatJid]
-                    || $msgTs > [dict get $perChatMax $chatJid]} {
-                    dict set perChatMax $chatJid $msgTs
-                }
-            }
-            if {$ownRow && (![dict exists $perChatOwnMax $chatJid]
-                || $msgTs > [dict get $perChatOwnMax $chatJid])} {
-                dict set perChatOwnMax $chatJid $msgTs
+            set now [clock microseconds]
+            dict for {jid maxTs} $perChatMax {
+                $messagestore hole removeBetween $jid $sweepFrom \
+                    [expr {$tail ? max($maxTs, $now) : $maxTs}]
             }
 
-            switch $verdict {
-                confirmed {
-                    # pending->"" echo; not an overlap proof
-                    $self HandleConfirmation $chatJid \
-                        [list [dict get $r reconciled]]
-                }
-                new {
-                    set result [$messagestore store [list [dict get $r msg]]]
-                    if {[llength [dict get $result inserted]] > 0} {
-                        dict incr perChatCount $chatJid
-                    }
-                }
+            # A message of ours in the archive -- sent from this device or any
+            # other -- means we had read the chat up to it, so the read point
+            # moves there. Forward only (mark_own_read), so paging back through
+            # old history never moves it back; only a page that reaches past
+            # it does anything. Then the displayed items kept from <Ready> get
+            # their chance, now that the rows they name may be here.
+            dict for {jid ts} $perChatOwnMax {
+                $self AdvanceOwnRead $jid $ts
             }
+            $self ResolvePendingMds
         }
-
-        # The page speaks for everything from its floor up, so sweep from
-        # there rather than from the chat's own oldest message: a reconnect
-        # hole sits below the new arrivals that displaced it. The newest page
-        # speaks up to now: the hole a kick left sits just above the room's
-        # newest message, and when that is the page's newest too (what
-        # followed came in live, not archived yet) the page's own span is
-        # empty.
-        set sweepFrom $archiveFloor
-        if {$sweepFloor ne "" && ($sweepFrom eq "" || $sweepFloor < $sweepFrom)} {
-            set sweepFrom $sweepFloor
-        }
-        set now [clock microseconds]
-        dict for {jid maxTs} $perChatMax {
-            $messagestore hole removeBetween $jid $sweepFrom \
-                [expr {$tail ? max($maxTs, $now) : $maxTs}]
-        }
-
-        # A message of ours in the archive -- sent from this device or any
-        # other -- means we had read the chat up to it, so the read point
-        # moves there. Forward only (mark_own_read), so paging back through
-        # old history never moves it back; only a page that reaches past
-        # it does anything. Then the displayed items kept from <Ready> get
-        # their chance, now that the rows they name may be here.
-        dict for {jid ts} $perChatOwnMax {
-            $self AdvanceOwnRead $jid $ts
-        }
-        $self ResolvePendingMds
 
         dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid

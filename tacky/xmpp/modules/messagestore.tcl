@@ -246,6 +246,17 @@ snit::type tacky_messagestore {
 
     # --- Store ----------------------------------------------------------
 
+    # Run $script in the caller's frame inside one transaction: every write
+    # it makes -- this store's, and any module's on the same connection
+    # (omemo's sessions), whose own transactions nest as savepoints -- is
+    # committed once at the end, or not at all if it raises. The store runs
+    # WAL with synchronous=FULL, so each commit is an fsync: a catch-up
+    # page committed message by message paid one per row, which on a
+    # phone's flash is most of the page (CatchupPage).
+    method transaction {script} {
+        $db transaction [list uplevel 1 $script]
+    }
+
     # Insert messages. Deduplicates by server_id/own_id (or content fallback).
     # Pending outgoings matched by own_id are confirmed (server_id captured,
     # timestamp moved to the server's). A batch that proves overlap with the
