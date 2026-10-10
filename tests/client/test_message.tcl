@@ -1840,6 +1840,161 @@ test message-catchup-muc-row-defers-not-failed \
         list status [dict get $r server_status] reason [dict get $r fail_reason]
     } -result {status pending reason {}}
 
+# A send written to the last run's stream and never acked is still pending
+# after a restart, and the peer's answer to it, archived after it, is the
+# newest row: the anchor. A walk from after the anchor never sees the
+# send's archive copy, and RetryPending sent it a second time
+# (test_omemo.tcl omemo-int-persistence). The walk starts before the
+# oldest pending send instead.
+
+# 2024-06-01T12:00:00Z: our pending send; the answer a minute later.
+set ::pending_sent 1717243200000000
+
+# A pending send of ours to alice from the last run, and alice's archived
+# answer after it.
+proc msg_pending_then_answer {oid} {
+    $::_client omemo set_enabled -jid alice@example.com -value 0
+    msg_store [list [msg_msg chat_jid alice@example.com body "question" \
+        from_jid $::acc own_id $oid server_status pending encryption "" \
+        timestamp $::pending_sent]]
+    msg_store [list [msg_msg chat_jid alice@example.com body "answer" \
+        from_jid alice@example.com/phone server_id s-answer \
+        timestamp [expr {$::pending_sent + 60000000}]]]
+}
+
+# Answer a forward walk's first query as an archive holding $results in
+# order would: from an `after` cursor, only what follows that id; from a
+# start bound, what is stamped at or after it.
+proc msg_archive_answer {iq results} {
+    set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+    set after [mam_iq_rsm $iq after]
+    set start [mam_iq_field $iq start]
+    set out {}
+    set past [expr {$after eq ""}]
+    foreach r $results {
+        set id [xsearch $r -get @id]
+        set stamp [xsearch $r forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
+        if {$start ne "" && [ParseTimestamp $stamp] < [ParseTimestamp $start]} continue
+        if {$past} {
+            dict set r attrs queryid $qid
+            lappend out $r
+        }
+        if {$id eq $after} { set past 1 }
+    }
+    msg_mam_finish $iq $out
+}
+
+test message-catchup-walks-from-before-a-send-pending-at-close \
+    {a send pending at close whose archive copy predates the newest 1:1 id is confirmed by the walk and not sent again} \
+    {*}$msg_common \
+    -body {
+        msg_pending_then_answer oid-close
+        msg_ready
+        set iq [mam_catchup_iq]
+        set before [msg_written_messages]
+        msg_archive_answer $iq [list \
+            [mam_result id s-question from $acc/res to alice@example.com \
+                origin_id oid-close body "question" stamp 2024-06-01T12:00:02Z] \
+            [mam_result id s-answer from alice@example.com/phone to $acc \
+                body "answer" stamp 2024-06-01T12:01:00Z]]
+        set r [msg_row {own_id oid-close}]
+        list start [mam_iq_field $iq start] after [mam_iq_has_rsm $iq after] \
+            status [dict get $r server_status] sid [dict get $r server_id] \
+            resent [expr {[msg_written_messages] - $before}] \
+            rows [$::_client message messagestore count alice@example.com message]
+    } -result {start 2024-06-01T11:30:00Z after 0 status {} sid s-question resent 0 rows 2}
+
+test message-catchup-resends-a-send-pending-at-close-the-archive-lacks-once \
+    {a send pending at close that never reached the archive is sent once more, under the same id} \
+    {*}$msg_common \
+    -body {
+        msg_pending_then_answer oid-lost
+        msg_ready
+        msg_archive_answer [mam_catchup_iq] [list \
+            [mam_result id s-answer from alice@example.com/phone to $acc \
+                body "answer" stamp 2024-06-01T12:01:00Z]]
+        set sent {}
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] eq "message" && [xsearch $st body -get body] eq "question"} {
+                lappend sent [list [xsearch $st -get @id] \
+                    [xsearch $st origin-id -ns urn:xmpp:sid:0 -get @id]]
+            }
+        }
+        list sent $sent status [dict get [msg_row {own_id oid-lost}] server_status]
+    } -result {sent {{oid-lost oid-lost}} status pending}
+
+test message-catchup-walks-from-the-anchor-id-with-only-a-newer-pending-send \
+    {a send pending since well after the anchor leaves the walk on the anchor's id} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "answer" \
+            from_jid alice@example.com/phone server_id s-answer timestamp $::pending_sent]]
+        msg_store [list [msg_msg chat_jid alice@example.com body "later" \
+            from_jid $::acc own_id oid-later server_status pending encryption "" \
+            timestamp [expr {$::pending_sent + 7200000000}]]]
+        msg_ready
+        set iq [mam_catchup_iq]
+        list [mam_iq_rsm $iq after] [mam_iq_field $iq start]
+    } -result {s-answer {}}
+
+# How many message stanzas carrying $body went to $to.
+proc msg_sent_to {to body} {
+    set n 0
+    foreach s [$::_client conn get_written] {
+        if {[dict get $s tag] eq "message" && [xsearch $s -get @to] eq $to
+            && [xsearch $s body -get body] eq $body} { incr n }
+    }
+    return $n
+}
+
+# The room equivalent: the room's own walk starts before the send pending
+# at close, and the retry waits for that walk to settle.
+
+proc msg_room_pending_then_newer {oid} {
+    $::_client omemo set_enabled -jid room@conf.example.com -value 0
+    msg_store [list [msg_msg chat_jid room@conf.example.com?join body "to room" \
+        from_jid $::acc own_id $oid server_status pending encryption "" \
+        timestamp $::pending_sent]]
+    msg_store [list [msg_msg chat_jid room@conf.example.com?join body "newer" \
+        from_jid room@conf.example.com/bob server_id r-newer \
+        timestamp [expr {$::pending_sent + 60000000}]]]
+}
+
+test message-room-walk-confirms-a-send-pending-at-close \
+    {a room send pending at close whose copy predates the room's newest id is confirmed by the room's walk and not sent again} \
+    {*}$msg_common \
+    -body {
+        msg_room_pending_then_newer oid-room
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        set iq [mam_iq_to room@conf.example.com]
+        set early [msg_sent_to room@conf.example.com "to room"]
+        msg_archive_answer $iq [list \
+            [mam_result id r-mine from room@conf.example.com/me type groupchat \
+                origin_id oid-room body "to room" stamp 2024-06-01T12:00:02Z] \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
+        list start [mam_iq_field $iq start] after [mam_iq_has_rsm $iq after] \
+            early $early sent [msg_sent_to room@conf.example.com "to room"] \
+            status [dict get [msg_row {own_id oid-room}] server_status]
+    } -result {start 2024-06-01T11:30:00Z after 0 early 0 sent 0 status {}}
+
+test message-room-walk-resends-a-send-pending-at-close-the-room-lacks-once \
+    {a room send pending at close that the room never got goes out once its walk settles} \
+    {*}$msg_common \
+    -body {
+        msg_room_pending_then_newer oid-room-lost
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@conf.example.com me
+        set early [msg_sent_to room@conf.example.com "to room"]
+        msg_archive_answer [mam_iq_to room@conf.example.com] [list \
+            [mam_result id r-newer from room@conf.example.com/bob type groupchat \
+                body "newer" stamp 2024-06-01T12:01:00Z]]
+        list early $early sent [msg_sent_to room@conf.example.com "to room"]
+    } -result {early 0 sent 1}
+
 # In-flight is per-connection state held in memory, so a row left pending
 # by a previous run can never look in flight - there is nothing to reset.
 test message-previous-run-row-not-in-flight \
@@ -7861,16 +8016,6 @@ test message-catchup-settled-room-run-does-not-close-the-rejoin \
 # Pending room sends (review 2026-09-29 M13)
 # =============================================================================
 
-# How many message stanzas carrying $body went to $to.
-proc msg_sent_to {to body} {
-    set n 0
-    foreach s [$::_client conn get_written] {
-        if {[dict get $s tag] eq "message" && [xsearch $s -get @to] eq $to
-            && [xsearch $s body -get body] eq $body} { incr n }
-    }
-    return $n
-}
-
 proc msg_pending_room_row {oid} {
     msg_store [list [msg_msg chat_jid room@conf.example.com?join \
         body "to room" from_jid $::acc own_id $oid \
@@ -7885,6 +8030,8 @@ test message-pending-room-send-goes-out-when-the-room-joined-first \
         msg_pending_room_row oid-r1
         msg_ready
         msg_muc_join room@conf.example.com me
+        # The room's own walk settles first, its archive without the send.
+        msg_mam_finish [mam_iq_to room@conf.example.com] {}
         set beforeSettle [msg_sent_to room@conf.example.com "to room"]
         msg_catchup_finish {}
         list $beforeSettle [msg_sent_to room@conf.example.com "to room"]
@@ -7914,6 +8061,7 @@ test message-pending-room-send-marked-twice-goes-out-once \
         $::_client message RetryPending
         msg_ready
         msg_muc_join room@conf.example.com me
+        msg_mam_finish [mam_iq_to room@conf.example.com] {}
         msg_sent_to room@conf.example.com "to room"
     } -result {1}
 

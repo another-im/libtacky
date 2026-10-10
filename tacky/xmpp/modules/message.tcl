@@ -135,6 +135,12 @@ snit::type tacky_message {
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
+    # How far before the oldest send still pending a forward walk (the
+    # account's, a room's) starts. A pending row is stamped by this
+    # device's clock and its archive copy by the server's, so the margin
+    # is the skew the walk forgives; what it costs is a page of messages
+    # already stored, walked again.
+    typevariable PendingMarginUs [expr {30 * 60 * 1000000}]
 
     # LiveStamp's windows: whether our server's delay stamps are the
     # offline flush's (OfflineWindow, with the timer that ends it), and the
@@ -475,6 +481,7 @@ snit::type tacky_message {
         } else {
             $client emit message <CatchupDone> -jid $jid -count $count
         }
+        if {[string match {*\?join} $jid]} { $self FlushRoomRetry $jid }
     }
 
     # Whether the forward walk may ask the page after $last, or must stop:
@@ -521,7 +528,16 @@ snit::type tacky_message {
         set acc [dict create counts {} mins {} floor "" mode forward \
             anchorJid $anchorJid anchorTs $anchorTs sweepFloor $anchorTs \
             run [dict get $CatchupInFlight ""]]
-        if {$anchorSid ne ""} {
+        # A send of ours still pending (written to the last run's stream,
+        # never acked) may sit in the archive before the anchor: the peer's
+        # answer to it can be the newest row. The walk then starts before
+        # it, so its archive copy confirms it before RetryPending judges
+        # it, and only what the archive lacks is sent again.
+        set pendingTs [$self OldestPendingTs]
+        if {$pendingTs ne "" && $pendingTs - $PendingMarginUs < $anchorTs} {
+            dict set acc pendingTs $pendingTs
+        }
+        if {$anchorSid ne "" && ![dict exists $acc pendingTs]} {
             dict set acc after $anchorSid
         } else {
             set acc [$self CatchupFromStart $acc]
@@ -529,12 +545,39 @@ snit::type tacky_message {
         $self CatchupQuery $acc 1
     }
 
+    # The oldest stamp of a send still pending and not on this stream
+    # (SM answers for those), or "": for $roomChatJid, that room's; for
+    # none, what the account archive holds a copy of -- the 1:1 chats and
+    # the rooms we are subscribed to (MUC/Sub), which it archives too.
+    method OldestPendingTs {{roomChatJid ""}} {
+        set oldest ""
+        foreach msg [$self PendingSends all] {
+            set chatJid [dict get $msg chat_jid]
+            if {[$self IsWired [dict get $msg own_id]]} continue
+            if {$roomChatJid ne ""} {
+                if {$chatJid ne $roomChatJid} continue
+            } elseif {[string match {*\?join} $chatJid]} {
+                regsub {\?join$} $chatJid {} roomJid
+                if {[catch {$client muc Subscribed $roomJid} sub] || !$sub} continue
+            }
+            set ts [dict get $msg timestamp]
+            if {$ts eq ""} continue
+            if {$oldest eq "" || $ts < $oldest} { set oldest $ts }
+        }
+        return $oldest
+    }
+
     # The forward walk without an id to continue after: from a little
-    # before the newest 1:1 timestamp, oldest first. The archive's own
+    # before the newest 1:1 timestamp, or before the oldest pending send
+    # (pendingTs) when that is earlier, oldest first. The archive's own
     # order from a start bound is oldest-first, so `-after` paging carries
     # on from the page's last id as it does from the anchor.
     method CatchupFromStart {acc} {
-        set from [expr {max([dict get $acc anchorTs] - $AnchorMarginUs, 0)}]
+        set from [expr {[dict get $acc anchorTs] - $AnchorMarginUs}]
+        if {[dict exists $acc pendingTs]} {
+            set from [expr {min($from, [dict get $acc pendingTs] - $PendingMarginUs)}]
+        }
+        set from [expr {max($from, 0)}]
         dict set acc start [FormatTimestampISO $from]
         dict set acc sweepFloor $from
         dict unset acc after
@@ -816,6 +859,21 @@ snit::type tacky_message {
         set sid ""
         if {$newestTs ne ""} {
             set sid [$messagestore cursorServerId $roomChatJid after $newestTs]
+        }
+        # A send of ours to the room still pending from the last run: the
+        # walk starts before it, as the account's does (DoCatchup), so the
+        # room's copy confirms it before the retry, which waits for this
+        # walk to settle (FlushRoomRetry), would send it again.
+        set pendingTs [$self OldestPendingTs $roomChatJid]
+        if {$pendingTs ne "" && ($newestTs eq ""
+                || $pendingTs - $PendingMarginUs < $newestTs)} {
+            set from $pendingTs
+            if {$newestTs ne "" && $newestTs < $from} { set from $newestTs }
+            set from [expr {max($from - $PendingMarginUs, 0)}]
+            $client mam queryChat $roomChatJid -start [FormatTimestampISO $from] \
+                -max $ForwardPageMax \
+                -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
+            return
         }
         if {$sid eq ""} {
             $self MucCatchupPage $roomChatJid $run
@@ -3769,16 +3827,19 @@ snit::type tacky_message {
             # so it isn't ours to re-send or judge.
             if {[$self IsWired [dict get $msg own_id]]} continue
             # MUC messages must wait for room join. The account archive
-            # holds no room traffic, so the floor can't speak to them. A
-            # room already joined (it joined before the catch-up settled)
-            # takes them now; any other is marked, and its <Joined> reads
-            # what is still pending then (OnMucJoined).
+            # holds no room traffic, so the floor can't speak to them; the
+            # room's own walk (DoMucCatchup) confirms what the room has. A
+            # room already joined whose walk has settled takes them now;
+            # any other is marked, and what is still pending once its walk
+            # settles is sent then (FlushRoomRetry).
             # A room we are subscribed to (MUC/Sub) takes a subscriber's
-            # groupchat unjoined, and is sent to now as a joined one is.
+            # groupchat unjoined, and the account archive this walk read
+            # holds its copies: it is sent to now.
             if {[string match {*\?join} $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
-                if {([catch {$client muc is_joined -jid $roomJid} joined] == 0 && $joined)
-                        || ([catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
+                set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
+                if {($joined && ![dict exists $CatchupInFlight $chatJid])
+                        || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
                     $self RetrySend $msg
                 } else {
                     set PendingRetry($roomJid) 1
@@ -3823,15 +3884,12 @@ snit::type tacky_message {
         }
     }
 
-    # Called via bus when a MUC room is joined - flush pending retries for
-    # that room, then sync its archive. <Joined> fires on the first
-    # self-presence, so the archive page races the room's own replay;
-    # whichever lands second dedups.
-    #
-    # The room's pending rows are read from the store here, not kept from
-    # when RetryPending marked the room: one confirmed or failed since
-    # (a resume's SM ack, the room's own echo) is not sent again, and two
-    # runs that marked the room send each row once.
+    # Called via bus when a MUC room is joined - sync its archive; the
+    # pending retries RetryPending marked for the room go out once that
+    # walk settles (FlushRoomRetry), so a send the room already has is
+    # confirmed by its copy rather than sent twice. <Joined> fires on the
+    # first self-presence, so the archive page races the room's own
+    # replay; whichever lands second dedups.
     method OnMucJoined {args} {
         set roomJid [dict get $args -jid]
         # The room's history follows our self-presence (LiveStamp).
@@ -3844,15 +3902,25 @@ snit::type tacky_message {
                 && [dict getdef $info fetched 0]} {
             $self OnMucRoomInfo -jid $room -info $info
         }
-        if {[info exists PendingRetry($roomJid)]} {
-            unset PendingRetry($roomJid)
-            foreach msg [$self PendingSends all] {
-                if {[dict get $msg chat_jid] ne "${roomJid}?join"} continue
-                if {[$self IsWired [dict get $msg own_id]]} continue
-                $self RetrySend $msg
-            }
-        }
         $self DoMucCatchup ${roomJid}?join
+    }
+
+    # The room's walk settled: what RetryPending marked for it and is
+    # still pending goes out now, if we are in the room. The rows are read
+    # from the store here, not kept from when RetryPending marked the
+    # room: one confirmed or failed since (the walk's copy, a resume's SM
+    # ack, the room's own echo) is not sent again, and two runs that
+    # marked the room send each row once.
+    method FlushRoomRetry {roomChatJid} {
+        regsub {\?join$} $roomChatJid {} roomJid
+        if {![info exists PendingRetry($roomJid)]} return
+        if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
+        unset PendingRetry($roomJid)
+        foreach msg [$self PendingSends all] {
+            if {[dict get $msg chat_jid] ne $roomChatJid} continue
+            if {[$self IsWired [dict get $msg own_id]]} continue
+            $self RetrySend $msg
+        }
     }
 
     # Retry a still-pending message. Uses BuildMessageStanza so OMEMO
@@ -5852,7 +5920,18 @@ snit::type tacky_message {
             }
             set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
         } else {
-            set ids [$self ExtractEnvelopeIds $msgNode $chatJid -server_id $serverId]
+            set idArgs [list -server_id $serverId]
+            # The room's copy of a send of ours still pending (the last
+            # run's, never acked nor echoed): it comes from the room, so
+            # nothing above names it ours, and it would be filed as a second
+            # row beside the pending one, which the retry then sent again.
+            # Its origin-id (or id) naming that pending row confirms it, as
+            # the room's echo does live.
+            if {[IsRoomChatJid $chatJid]} {
+                set ownId [$self PendingOwnIdOf $chatJid $msgNode]
+                if {$ownId ne ""} { lappend idArgs -own_id $ownId }
+            }
+            set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
@@ -5862,6 +5941,18 @@ snit::type tacky_message {
         set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
             && [lindex $ids 1] ne ""}]
         return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
+    }
+
+    # The own_id of the send of ours still pending in $chatJid that the
+    # stanza's origin-id, or else its id, names; "" when it names none.
+    method PendingOwnIdOf {chatJid msgNode} {
+        foreach id [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
+                [xsearch $msgNode -get @id]] {
+            if {$id eq ""} continue
+            set row [$messagestore rowByOwnId $chatJid $id]
+            if {$row ne "" && [dict get $row server_status] eq "pending"} { return $id }
+        }
+        return ""
     }
 
     # A MUC/Sub messages-node event as ejabberd archives it under the
