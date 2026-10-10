@@ -629,6 +629,20 @@ test muc-pm-sends-chat {pm sends chat message with muc#user marker} \
              [expr {[xsearch $m x -ns http://jabber.org/protocol/muc#user] ne ""}]
     } -result {chat room@muc.example.com/someone psst 1}
 
+test muc-pm-message-send {message send to a PM chat goes in the clear as type chat with the muc#user marker, and the row stays under room/nick} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        set got {}
+        tacky listen message <New> {apply {{ev} { set ::got $ev }}}
+        c.conn clear
+        c message send -chat room@muc.example.com/someone -body "psst"
+        set m [lindex [c.conn get_written] end]
+        list [xsearch $m -get @type] [xsearch $m -get @to] [xsearch $m body -get body] \
+            [expr {[xsearch $m x -ns http://jabber.org/protocol/muc#user] ne ""}] \
+            [dict get $got -jid] [dict get $got -message encryption]
+    } -result {chat room@muc.example.com/someone psst 1 room@muc.example.com/someone {}}
+
 test muc-private-message-event {private message emits message <New> only} \
     {*}$muc_common \
     -body {

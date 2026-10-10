@@ -5938,6 +5938,12 @@ snit::type tacky_omemo {
         if {[$self IsRoom $peerJid]} {
             return [$self IsRoomEnabled [::xmpp::client::omemo::roomOf $peerJid]]
         }
+        # A room's private message (room@muc/nick) goes in the clear: its
+        # occupant is nobody whose devices this client can look up by that
+        # address, and sending one encrypted is not supported (PmSender).
+        # A contact's full JID (a call's JMI) is not a room's and stays as
+        # below.
+        if {[jid resource $peerJid] ne "" && [$self IsRoom [jid bare $peerJid]]} { return 0 }
         set v [$self ExplicitChoice $peerJid]
         if {$v ne ""} { return $v }
         return [expr {[$self PeerSupport $peerJid] ne "no"}]

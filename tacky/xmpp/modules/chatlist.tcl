@@ -378,6 +378,21 @@ snit::type tacky_chatlist {
         dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
         if {![dict exists $entry name]} { dict set entry name "" }
+        # A MUC PM (room@muc/nick, the only chat JID with a resource): its
+        # room's chat JID, the nick, and the room's bookmark name ("" for a
+        # room without one), so a front end can say whose and where; the
+        # row's name is the nick when nothing else names it.
+        set pm [expr {!$isRoomEntry && [string first / $chatJid] >= 0}]
+        dict set entry pm $pm
+        if {$pm} {
+            set roomBare [jid bare $chatJid]
+            set nick [jid resource $chatJid]
+            set bm [$self BookmarkEntry $roomBare]
+            dict set entry room $roomBare?join
+            dict set entry nick $nick
+            dict set entry room_name [expr {$bm ne "" && [dict exists $bm name] ? [dict get $bm name] : ""}]
+            if {[dict get $entry name] eq ""} { dict set entry name $nick }
+        }
         if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
         # A room we are not in, listed because an invite to it is waiting.
         dict set entry invited [expr {$isRoomEntry && ![dict get $entry autojoin]
