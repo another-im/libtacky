@@ -278,10 +278,10 @@ COMPONENTS = [
     ('omemo', {
         'C': "`ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's",
         'Rust': '`tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and '
-                'payload cipher of OMEMO 0.3, with a C ABI',
+                'payload cipher of OMEMO 0.3 and OMEMO 2, under one identity, with a C ABI',
     }, ('ext/omemo/', 'tacky-omemo/')),
     ('xmpp', {
-        'Tcl': '`tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch` and data forms; `session`, the '
+        'Tcl': '`tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch`, data forms and XEP-0420\'s envelope; `session`, the '
                'XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, '
                'liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, '
                'messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and '

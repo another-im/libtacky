@@ -719,7 +719,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0420.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>partial</xmpp:status>
         <xmpp:note>Stanza Content Encryption</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
