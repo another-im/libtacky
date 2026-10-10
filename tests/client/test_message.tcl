@@ -3167,6 +3167,89 @@ test message-history-cancel-still-stores {cancel suppresses callback but stores 
         list [llength $local] [dict get [lindex $local 0] content body]
     } -result {1 {stored msg}}
 
+# A cancelled call still owes its caller one answer: the error `cancelled`,
+# at once, and nothing when the archive answers later.
+proc msg_feed_fin {iqId qid {body x} {sid sid1}} {
+    $::_client mam onResultMessage [j message -from user@test.example.com {
+        j #as-is [mam_result id $sid queryid $qid from bob@example.com \
+                      body $body stamp 2024-01-01T10:00:00Z]
+    }]
+    $::_client iq feed [j iq -type result -id $iqId {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm {
+                j first -body $sid
+                j last -body $sid
+            }
+        }
+    }]
+}
+
+test message-history-cancel-answers-cancelled {a cancelled history call answers -onerror cancelled once, at once} \
+    {*}$msg_common \
+    -body {
+        set ::replies {}
+        tacky message history -acc $acc -chat bob@example.com -limit 50 -tag mytag \
+            -command [list apply {{r} { lappend ::replies ok }}] \
+            -onerror [list apply {{e} { lappend ::replies [list err $e] }}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+        tacky message cancel -acc $acc -tag mytag
+        set atCancel $::replies
+        msg_feed_fin $iqId $qid
+        list $atCancel $::replies
+    } -result {{{err cancelled}} {{err cancelled}}}
+
+test message-history-cancel-then-same-tag {a call cancelled and replaced under its tag answers only its cancel; the new one answers itself} \
+    {*}$msg_common \
+    -body {
+        set ::replies {}
+        tacky message history -acc $acc -chat bob@example.com -limit 50 -tag t \
+            -command [list apply {{r} { lappend ::replies [list a ok] }}] \
+            -onerror [list apply {{e} { lappend ::replies [list a $e] }}]
+        set iqA [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qA [mam_queryid]
+        tacky message cancel -acc $acc -tag t
+        tacky message history -acc $acc -chat bob@example.com -limit 50 -tag t \
+            -command [list apply {{r} { lappend ::replies [list b ok] }}] \
+            -onerror [list apply {{e} { lappend ::replies [list b $e] }}]
+        set iqB [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qB [mam_queryid]
+        msg_feed_fin $iqA $qA first sidA
+        msg_feed_fin $iqB $qB second sidB
+        set ::replies
+    } -result {{a cancelled} {b ok}}
+
+test message-goto-cancel-answers-cancelled {a cancelled remote goto answers -onerror cancelled once} \
+    {*}$msg_common \
+    -body {
+        set ::replies {}
+        tacky message goto -acc $acc -chat alice@example.com \
+            -date [ParseTimestamp 2024-06-15T12:00:00Z] -source remote -limit 50 -tag g \
+            -command [list apply {{r} { lappend ::replies ok }}] \
+            -onerror [list apply {{e} { lappend ::replies [list err $e] }}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+        tacky message cancel -acc $acc -tag g
+        msg_feed_fin $iqId $qid
+        set ::replies
+    } -result {{err cancelled}}
+
+test message-search-cancel-answers-cancelled {a cancelled remote search answers -onerror cancelled once} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search
+        set ::replies {}
+        tacky message search -source remote -acc $acc -chat alice@example.com \
+            -query "test" -tag s \
+            -command [list apply {{r} { lappend ::replies ok }}] \
+            -onerror [list apply {{e} { lappend ::replies [list err $e] }}]
+        set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
+        set qid [mam_queryid]
+        tacky message cancel -acc $acc -tag s
+        msg_feed_fin $iqId $qid
+        set ::replies
+    } -result {{err cancelled}}
+
 test message-history-no-tag-unaffected-by-cancel {cancel with unknown tag is harmless} \
     {*}$msg_common \
     -body {

@@ -65,7 +65,11 @@ snit::type tacky_message {
 
     variable client
     variable PendingRetry
+    # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
+    # call id -> {tag onerror}: a tagged call not answered yet
+    variable TagCalls
+    variable TagSeq 0
 
     # The most emoji one reactor's set keeps (ParseReaction).
     typevariable MaxReactions 20
@@ -243,6 +247,7 @@ snit::type tacky_message {
             -invitecmd [mymethod InviteContent]
         array set PendingRetry {}
         array set ActiveTags {}
+        array set TagCalls {}
         set CatchupInFlight [dict create]
         set MdsPending [dict create]
         $client bus subscribe $self sm:<Ack>     [mymethod OnSmAck]
@@ -5421,27 +5426,47 @@ snit::type tacky_message {
         }
     }
 
+    # Every call in flight under the tag answers now, once, with the error
+    # `cancelled` (the host's token is owed a reply, as `http cancel`'s
+    # is); what the archive brings for it later is stored but answers
+    # nothing more, even when a new call has taken the tag meanwhile.
     method cancel {args} {
         set tag [dict get $args -tag]
-        unset -nocomplain ActiveTags($tag)
+        if {![info exists ActiveTags($tag)]} return
+        set ids $ActiveTags($tag)
+        unset ActiveTags($tag)
+        foreach id $ids {
+            if {![info exists TagCalls($id)]} continue
+            set err [lindex $TagCalls($id) 1]
+            unset TagCalls($id)
+            if {$err ne "" && [catch {{*}$err cancelled} msg]} {
+                jlog warn "message cancel: the -onerror of a call under $tag: $msg"
+            }
+        }
     }
 
-    # A tagged history, goto or search call starting: its tag is live (a
-    # count of the calls in flight under it, so `cancel` can silence them),
-    # and its -command and -onerror (the caller's variables $cbVar and
-    # $errVar, wrapped in place) let the tag go again when they are called,
-    # so a host that names each call afresh does not grow ActiveTags.
+    # A tagged history, goto or search call starting: it gets an id, listed
+    # under its tag (so `cancel` can answer it) with its -onerror, and its
+    # -command and -onerror (the caller's variables $cbVar and $errVar,
+    # wrapped in place) answer through TagDone, which lets the id go -- so a
+    # host that names each call afresh does not grow ActiveTags -- and
+    # drops an answer for a call `cancel` already answered.
     method TagStart {tag cbVar errVar} {
         upvar 1 $cbVar cb $errVar err
-        if {![info exists ActiveTags($tag)]} { set ActiveTags($tag) 0 }
-        incr ActiveTags($tag)
-        if {$cb ne ""} { set cb [mymethod TagDone $tag $cb] }
-        if {$err ne ""} { set err [mymethod TagDone $tag $err] }
+        set id [incr TagSeq]
+        lappend ActiveTags($tag) $id
+        set TagCalls($id) [list $tag $err]
+        if {$cb ne ""} { set cb [mymethod TagDone $id $cb] }
+        if {$err ne ""} { set err [mymethod TagDone $id $err] }
     }
 
-    method TagDone {tag cmd args} {
-        if {[info exists ActiveTags($tag)] && [incr ActiveTags($tag) -1] <= 0} {
-            unset ActiveTags($tag)
+    method TagDone {id cmd args} {
+        if {![info exists TagCalls($id)]} return
+        set tag [lindex $TagCalls($id) 0]
+        unset TagCalls($id)
+        if {[info exists ActiveTags($tag)]} {
+            set left [lsearch -all -inline -not -exact $ActiveTags($tag) $id]
+            if {[llength $left]} { set ActiveTags($tag) $left } else { unset ActiveTags($tag) }
         }
         {*}$cmd {*}$args
     }
@@ -5687,7 +5712,9 @@ snit::type tacky_message {
 
         $self CheckCursor $source $chatJid $before $beforeChat $beforeId
 
-        set onerror ""
+        # A search answers its own failures as a page (error 1); its
+        # -onerror is only for `cancel`'s answer.
+        set onerror [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
         switch -exact -- $source {
@@ -5802,7 +5829,7 @@ snit::type tacky_message {
     }
 
     method OnSearch {chatJid query callback tag mamResult} {
-        # A search the caller cancelled hears nothing, an error included.
+        # A search the caller cancelled was answered by the cancel: nothing more, an error included.
         if {$tag ne "" && ![info exists ActiveTags($tag)]} return
         if {[dict exists $mamResult error]} {
             set err [dict create messages {} complete 0 \

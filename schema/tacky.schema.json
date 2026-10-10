@@ -5056,7 +5056,7 @@
         },
         "cancel": {
           "kind": "notify",
-          "doc": "Cancel a query (history, search) started under -tag.",
+          "doc": "Cancel the queries (history, goto, search) started under -tag: each one still in flight answers at once with the error `cancelled`, and what the archive brings for it later is stored but answers nothing more.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
