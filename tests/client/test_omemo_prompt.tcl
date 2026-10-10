@@ -72,6 +72,25 @@ proc ::test::omprompt::offers {jid devs peers} {
     }
 }
 
+# Fetch romeo's lists and bundles under both profiles, as a first send of
+# encrypt_message does.
+proc ::test::omprompt::warmBoth {} {
+    variable ROMEO
+    catch {c omemo encrypt_message $ROMEO warm-up}
+    settle
+}
+
+# $peer's devices $devs on $jid's :2 list, each with its :2 bundle (one item
+# per device on the one bundles node).
+proc ::test::omprompt::offersV2 {jid devs peers} {
+    srv put $jid [::xmpp::client::omemo::devicesNode v2] current \
+        [::xmpp::client::omemo::deviceListToNode v2 $devs]
+    foreach peer $peers {
+        srv put $jid [::xmpp::client::omemo::bundlesNode v2] [$peer device_id] \
+            [::xmpp::client::omemo::bundleToNode [$peer bundle v2]]
+    }
+}
+
 # A PEP push of romeo's legacy list naming $devs.
 proc ::test::omprompt::listPush {devs} {
     variable ROMEO; variable JULIET; variable NS_L
@@ -131,6 +150,43 @@ test omemo-new-device-is-told-when-blind-trust-is-off {with blind trust off a co
         list [::test::omprompt::prompts] \
             [string equal [$::R fingerprint] [dict get [::test::omprompt::row $::test::omprompt::ROMEO 4242] fingerprint]]
     } -match glob -result {{{romeo@montague.lit 4242 * legacy 0}} 1}
+
+test omemo-new-device-on-the-v2-list-alone-is-told-as-v2 {a device listed only under OMEMO 2 is told once with profiles v2 and the fingerprint of its one pin, the 0.3 form trust_list shows} \
+    {*}$common -body {
+        ::test::omprompt::up
+        c omemo set_blind_trust -value 0
+        ::test::omprompt::offersV2 $::test::omprompt::ROMEO [list $::test::omprompt::RDEV] [list $::R]
+        ::test::omprompt::warmBoth
+        set p [::test::omprompt::prompts]
+        list [llength $p] [lindex $p 0 1] [lindex $p 0 3] \
+            [string equal [lindex $p 0 2] [dict get [::test::omprompt::row $::test::omprompt::ROMEO 4242] fingerprint]] \
+            [string equal [lindex $p 0 2] [$::R fingerprint]]
+    } -result {1 4242 v2 1 1}
+
+test omemo-new-device-on-both-lists-is-told-once {a device on both lists, its bundles fetched under both, is one row and one <NewDevice>, saying v2 then legacy} \
+    {*}$common -body {
+        ::test::omprompt::up
+        c omemo set_blind_trust -value 0
+        ::test::omprompt::offers $::test::omprompt::ROMEO [list $::test::omprompt::RDEV] [list $::R]
+        ::test::omprompt::offersV2 $::test::omprompt::ROMEO [list $::test::omprompt::RDEV] [list $::R]
+        ::test::omprompt::warmBoth
+        c omemo pull -event <NewDevice> -jid $::test::omprompt::ROMEO
+        set p [::test::omprompt::prompts]
+        list [llength $p] [lindex $p 0 3] [lindex $p 1 3] [llength [c omemo trust_list -jid $::test::omprompt::ROMEO]]
+    } -result {2 {v2 legacy} {v2 legacy} 1}
+
+test omemo-new-device-v2-blind-trust-is-not-verified {trust -blind 1 on a device known only under OMEMO 2 trusts it unverified, and blind trust still takes its JID's next device} \
+    {*}$common -body {
+        ::test::omprompt::up
+        ::test::omprompt::offersV2 $::test::omprompt::ROMEO [list $::test::omprompt::RDEV] [list $::R]
+        ::test::omprompt::warmBoth
+        c omemo trust -jid $::test::omprompt::ROMEO -device 4242 -state trusted -blind 1
+        set ::R2 [omemo_peer $::test::omprompt::ROMEO 4243]
+        ::test::omprompt::offersV2 $::test::omprompt::ROMEO {4242 4243} [list $::R $::R2]
+        ::test::omprompt::warmBoth
+        set r [::test::omprompt::row $::test::omprompt::ROMEO 4242]
+        list [dict get $r trust] [dict get $r verified] [llength [c events <NewDevice>]]
+    } -result {trusted 0 0}
 
 test omemo-new-device-carries-the-fingerprint-shown {the event's fingerprint is the device's, as trust_list shows it} \
     {*}$common -body {
