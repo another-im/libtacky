@@ -197,11 +197,38 @@ test nick-set-publishes-pep-vcard-and-bookmarks {set publishes the PEP nick and 
         c.conn clear
         c nick set -nick Ishmael -bookmarks skip
         set iqs [c.conn get_written]
-        list [xsearch [lindex $iqs 0] pubsub publish -get @node] \
-            [xsearch [lindex $iqs 0] pubsub publish item nick -get body] \
-            [expr {[xsearch [lindex $iqs 1] vCard -get ns] eq "vcard-temp"}] \
+        set pub [lsearch -inline -glob $iqs *pubsub*]
+        list [xsearch $pub pubsub publish -get @node] \
+            [xsearch $pub pubsub publish item nick -get body] \
+            [llength [lmap iq $iqs { if {[xsearch $iq vCard -get ns] ne "vcard-temp"} continue; set iq }]] \
             [c bookmarks default_nick]
     } -result {http://jabber.org/protocol/nick Ishmael 1 Ishmael}
+
+test nick-set-that-fails-early-answers-once {a set whose bookmarks step throws answers its caller once, with the error, and publishes nothing} \
+    {*}$nick_common \
+    -body {
+        rename ::c.bookmarks ::c.bookmarks.real
+        proc ::c.bookmarks {args} {
+            if {[lindex $args 0] eq "set_nick_all"} { error "bookmarks broke" }
+            ::c.bookmarks.real {*}$args
+        }
+        c.conn clear
+        set ::replies {}
+        try {
+            tacky_call c nick set -nick Ishmael \
+                -command {apply {{r} { lappend ::replies result }}} \
+                -onerror {apply {{m} { lappend ::replies [list error $m] }}}
+        } finally {
+            rename ::c.bookmarks {}
+            rename ::c.bookmarks.real ::c.bookmarks
+        }
+        set pub [lsearch -inline -glob [c.conn get_written] *pubsub*]
+        if {$pub ne ""} {
+            c.conn feed [j iq -type result -from [xsearch $pub -get @to] \
+                -id [xsearch $pub -get @id]]
+        }
+        list $::replies [expr {$pub eq ""}]
+    } -result {{{error {bookmarks broke}}} 1}
 
 test nick-publish-refused-without-pep {once the account says it has no PEP, publish writes nothing and answers -onerror} \
     {*}$nick_common \
