@@ -7303,6 +7303,129 @@ test message-muc-catchup-forward-stops-on-a-repeating-last {a room's forward wal
             [llength [$::_client message messagestore hole list $room?join]]
     } -result {r2 3 {1 repeating-last} 1}
 
+# ---- a forward walk's pace: big pages, the next asked ahead, one commit ------
+
+# Helper: the MAM queries written to $toJid ("" for our own archive).
+proc msg_mam_queries_to {toJid} {
+    set n 0
+    foreach stanza [$::_client conn get_written] {
+        if {[xsearch $stanza query -ns urn:xmpp:mam:2] ne ""
+            && [xsearch $stanza -get @to] eq $toJid} { incr n }
+    }
+    return $n
+}
+
+test message-catchup-forward-asks-big-pages {the account's forward walk asks ForwardPageMax (250) a page; a new account's first walk still asks 50} \
+    {*}$msg_common -body {
+        msg_ready
+        set first [mam_iq_rsm [mam_catchup_iq] max]
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        list $first [mam_iq_rsm [msg_last_mam_iq] max]
+    } -result {50 250}
+
+test message-catchup-forward-asks-the-next-page-before-storing-this-one {a forward page that is not the last asks for the next one before its own rows are stored, and the next page carries the run on} \
+    {*}$msg_common -body {
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq ""} { set ::_done [dict get $ev -count] } }}}
+        set ::_asked {}
+        $::_client bus subscribe ::_probe messagestore:<Inserted> \
+            {apply {{args} { lappend ::_asked [msg_mam_query_count] }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        set ::_asked {}
+        msg_ready
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id s1 queryid $qid from alice@example.com/phone \
+                to user@test.example.com body one stamp 2024-01-01T09:01:00Z]] false
+        set next [msg_last_mam_iq]
+        set qid [xsearch $next query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $next [list \
+            [mam_result id s2 queryid $qid from alice@example.com/phone \
+                to user@test.example.com body two stamp 2024-01-01T09:02:00Z]] true
+        $::_client bus unsubscribe ::_probe
+        tacky unlisten catchupdone
+        list $::_asked [mam_iq_rsm $next after] [msg_mam_query_count] $::_done \
+            [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+    } -result {{2 2} s1 2 2 {anchor one two}}
+
+test message-catchup-forward-page-asked-ahead-after-a-drop-is-dropped {the page asked ahead and answered after an interruption settled its run stores nothing and asks no further} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id s1 queryid $qid from alice@example.com/phone \
+                to user@test.example.com body one stamp 2024-01-01T09:01:00Z]] false
+        set next [msg_last_mam_iq]
+        $::_client conn fire_interrupted "no answer from the server within 1000ms of a probe"
+        set qid [xsearch $next query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $next [list \
+            [mam_result id s2 queryid $qid from alice@example.com/phone \
+                to user@test.example.com body two stamp 2024-01-01T09:02:00Z]] false
+        list [msg_mam_query_count] \
+            [lmap m [msg_store_latest alice@example.com 10] {dict get $m content body}]
+    } -result {2 {anchor one}}
+
+test message-catchup-page-is-one-commit {a catch-up page of several rows in several chats is written in one commit, not one per row} \
+    {*}$msg_common -body {
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid alice@example.com server_id s0 body anchor]]
+        msg_ready
+        set iq [msg_last_mam_iq]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        set results {}
+        foreach n {1 2 3 4 5 6} peer {alice bob carol alice bob carol} {
+            lappend results [mam_result id s$n queryid $qid from $peer@example.com/phone \
+                to user@test.example.com body "row $n" stamp 2024-01-01T09:0${n}:00Z]
+        }
+        set db [[$::_client store] db]
+        set ::_commits 0
+        $db commit_hook {apply {{} { incr ::_commits; return 0 }}}
+        try {
+            msg_mam_finish $iq $results false
+        } finally {
+            $db commit_hook {}
+        }
+        list $::_commits [llength [msg_store_latest bob@example.com 10]]
+    } -result {1 2}
+
+test message-muc-catchup-forward-asks-ahead-in-big-pages {a room's forward walk asks ForwardPageMax a page and the next page before storing this one, and counts both pages} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        set ::_done {}
+        tacky listen -tag catchupdone message <CatchupDone> \
+            {apply {{ev} { if {[dict get $ev -jid] eq "room@muc.example.com?join"} {
+                set ::_done [dict get $ev -count] } }}}
+        msg_store [list \
+            [msg_msg timestamp 100 chat_jid $room?join from_jid $room/alice server_id r1 body old]]
+        msg_ready
+        set ::_asked {}
+        $::_client bus subscribe ::_probe messagestore:<Inserted> \
+            {apply {{args} { lappend ::_asked [msg_mam_queries_to room@muc.example.com] }}}
+        msg_muc_join $room me
+        set iq [mam_iq_to $room]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $iq [list \
+            [mam_result id r2 queryid $qid from $room/alice \
+                type groupchat body two stamp 2024-01-01T10:00:00Z]] false
+        set next [msg_last_mam_iq]
+        set qid2 [xsearch $next query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $next [list \
+            [mam_result id r3 queryid $qid2 from $room/alice \
+                type groupchat body three stamp 2024-01-01T10:01:00Z]] true
+        $::_client bus unsubscribe ::_probe
+        tacky unlisten catchupdone
+        list [mam_iq_rsm $iq max] [mam_iq_rsm $next max] [mam_iq_rsm $next after] \
+            $::_asked [msg_mam_queries_to $room] $::_done
+    } -result {250 250 r2 {2 2} 2 2}
+
 # ---- the first walk's wait (L1) ----------------------------------------------
 
 test message-first-walk-double-ready-walks-once {a second <Ready> inside the first walk's wait re-arms it: one walk, one query} \

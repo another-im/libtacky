@@ -1,0 +1,141 @@
+# The account catch-up against a real archive: a backlog that piled up while
+# the account was away comes back whole, in order, and in few pages.
+#
+# The forward walk (message.tcl DoCatchup, OnCatchup) asks ForwardPageMax
+# (250) a page and the next page as soon as a page's <fin/> names the
+# cursor, before that page is processed; the page is stored in one commit.
+# ejabberd answers 250 a page, Prosody its max_archive_query_results (50 by
+# default), so the page bound is ejabberd's alone. What the walk costs in
+# time is measured by hand, not here (ROBOTS.md: bounds, not the clock):
+# on this rig 2,000 missed messages took 40 pages and 6.2 s behind 100 ms
+# of added round trip before the change, 8 pages and 1.8 s after.
+#
+# The recipient, search6a, is an account no other suite signs in to, so its
+# archive holds this suite's messages alone.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::catchup_int {
+
+    variable HOST example.local
+    variable TIMEOUT 60000
+    variable ME search6a@example.local
+    variable SENDERS {juliet romeo test}
+    # Per sender: 3 x 200 = 600 missed messages, three pages of 250.
+    variable EACH 200
+
+    proc pass {user} { return ${user}pass }
+
+    # Every sender's stream answers a ping once what it wrote before the
+    # ping is through: the server handles one stream's stanzas in order,
+    # so by then each message is archived.
+    proc flushSenders {} {
+        variable HOST
+        variable SENDERS
+        variable TIMEOUT
+        set ::test::catchup_int::pinged 0
+        foreach u $SENDERS {
+            [tacky client $u@$HOST] iq request -type get -to $HOST \
+                -payload [j ping -ns urn:xmpp:ping] \
+                -command {apply {{args} { incr ::test::catchup_int::pinged }}}
+        }
+        wait_value ::test::catchup_int::pinged [llength $SENDERS] $TIMEOUT
+    }
+
+    # The senders signed in; the recipient holding one stored message (the
+    # anchor the forward walk continues after), then signed out while the
+    # backlog is sent.
+    proc setup {} {
+        variable HOST
+        variable ME
+        variable SENDERS
+        variable EACH
+        variable TIMEOUT
+        server_tacky
+        set waits {}
+        foreach u $SENDERS {
+            tacky account add -acc $u@$HOST -password [pass $u] -domain $HOST -username $u
+            tacky account enable -acc $u@$HOST
+            lappend waits [list message <CatchupDone> -acc $u@$HOST -jid ""]
+        }
+        wait_events $waits $TIMEOUT
+        [tacky client juliet@$HOST] conn writeImmediate [j message -type chat -to $ME {
+            j body -body anchor
+        }]
+        flushSenders
+        tacky account add -acc $ME -password search6apass -domain $HOST -username search6a
+        tacky account enable -acc $ME
+        wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
+        tacky account disable -acc $ME
+        for {set i 0} {$i < $EACH} {incr i} {
+            foreach u $SENDERS {
+                [tacky client $u@$HOST] conn writeImmediate [j message -type chat -to $ME {
+                    j body -body "$u $i"
+                }]
+            }
+        }
+        flushSenders
+    }
+
+    proc cleanup {} {
+        catch {tacky destroy}
+    }
+
+    # Sign the recipient back in and wait for the walk: {count pages}, the
+    # rows it stored and the archive queries it took.
+    proc comeBack {} {
+        variable ME
+        variable TIMEOUT
+        set ::test::catchup_int::pages 0
+        set ::test::catchup_int::done ""
+        set q [tacky listen mam <QueryEnd> -acc $ME \
+            {apply {{ev} { incr ::test::catchup_int::pages }}}]
+        set d [tacky listen message <CatchupDone> -acc $ME -jid "" \
+            {apply {{ev} { set ::test::catchup_int::done [dict get $ev -count] }}}]
+        tacky account enable -acc $ME
+        try {
+            wait_var ::test::catchup_int::done $TIMEOUT
+        } finally {
+            tacky unlisten $q
+            tacky unlisten $d
+        }
+        list $::test::catchup_int::done $::test::catchup_int::pages
+    }
+
+    set common {
+        -setup { ::test::catchup_int::setup }
+        -cleanup { ::test::catchup_int::cleanup }
+    }
+
+    test catchup-int-backlog-comes-back-whole-and-in-order \
+        {a backlog of 600 messages from three contacts, sent while the account was away, is stored whole by the forward walk, each chat in the order it was sent} \
+        {*}$common -constraints withServer -body {
+            variable ME
+            variable HOST
+            variable SENDERS
+            variable EACH
+            lassign [comeBack] count
+            set inOrder {}
+            foreach u $SENDERS {
+                set bodies {}
+                foreach m [dict get [[tacky client $ME] message messagestore get latest $u@$HOST 1000] messages] {
+                    lappend bodies [::test::helpers::msgText $m]
+                }
+                if {$u eq "juliet"} { set bodies [lrange $bodies 1 end] }
+                set want {}
+                for {set i 0} {$i < $EACH} {incr i} { lappend want "$u $i" }
+                lappend inOrder [expr {$bodies eq $want}]
+            }
+            list $count $inOrder
+        } -result {600 {1 1 1}}
+
+    test catchup-int-backlog-in-big-pages \
+        {on ejabberd, which answers 250 a page, the walk takes the 600 missed messages in at most four pages} \
+        {*}$common -constraints {withServer notProsody} -body {
+            lassign [comeBack] count pages
+            list $count [expr {$pages <= 4 ? "at most 4" : $pages}]
+        } -result {600 {at most 4}}
+}
