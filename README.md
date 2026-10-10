@@ -5,7 +5,7 @@ end-to-end encryption, calls and file transfer live here, behind one JSON
 wire API that apps speak, and as Tcl packages that programs and gateways
 load directly. No client of libtacky speaks XMPP itself.
 
-Version 1.0.0, alpha: the wire API is frozen but may still change before
+Version 1.0.0, beta: the wire API is frozen but may still change before
 1.0.0 proper. Licence GPL-3.0 (`LICENSE`).
 
 ## What you get
