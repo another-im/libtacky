@@ -354,6 +354,27 @@ check "  and the room index" {[$fdb onecolumn {SELECT count(*) FROM sqlite_maste
 check "  and its rows as they were" {[$fdb eval {SELECT body, invite, invite_state FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {} {}}}
 F destroy
 
+# ---- a v3 store from before omemo_profiles gains it in place ----------------------
+
+set v3 [file join $dir v3-omemo-profiles.db]
+file delete -force $v3
+tacky_store create F -path $v3
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, encryption)
+             VALUES ($fa, 'b@x', 8, 'kept', 'omemo')}
+F destroy
+sqlite3 mk $v3
+mk eval {ALTER TABLE chat_message DROP COLUMN omemo_profiles}
+mk close
+tacky_store create F -path $v3
+set fdb [F db]
+check "a v3 store without omemo_profiles gains it, still at v3" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 3
+     && "omemo_profiles" in [$fdb eval {SELECT name FROM pragma_table_info('chat_message')}]}
+check "  its rows as they were, their version unknown" \
+    {[$fdb eval {SELECT body, encryption, omemo_profiles FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept omemo {}}}
+F destroy
+
 # ---- v2 -> v3: the clock a correction's or reaction's time is on ------------------
 
 set v2 [file join $dir v2.db]

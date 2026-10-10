@@ -119,7 +119,7 @@ snit::type tacky_messagestore {
                 origin_id occupant_id edited_ts retracted reply_id reply_to raw_xml
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
-                invite invite_room invite_id invite_state}
+                invite invite_room invite_id invite_state omemo_profiles}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "]] $text
@@ -301,13 +301,14 @@ snit::type tacky_messagestore {
                             occupant_id, reply_id, reply_to, raw_xml, server_status,
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
-                            invite, invite_room, invite_id, invite_state)
+                            invite, invite_room, invite_id, invite_state, omemo_profiles)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
                             $thread, $thread_parent, $media, $mentions,
-                            $invite, $invite_room, $invite_id, $invite_state)}
+                            $invite, $invite_room, $invite_id, $invite_state,
+                            $omemo_profiles)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -333,7 +334,7 @@ snit::type tacky_messagestore {
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
-                   invite invite_state} {
+                   invite invite_state omemo_profiles} {
             dict set row $k [dict getdef $m $k ""]
         }
         # An invite's room and id are the dict's, kept beside it as columns.
@@ -1260,6 +1261,7 @@ snit::type tacky_messagestore {
         set ts [Int $ts]
         set encryption [dict get $stamp encryption]
         set senderFp [dict get $stamp sender_fp]
+        set profiles [dict getdef $stamp omemo_profiles ""]
         set out ""
         $db transaction {
             lassign [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted FROM chat_message
@@ -1271,7 +1273,7 @@ snit::type tacky_messagestore {
             set after [$self PatchAfter $chatJid $clock]
             $db eval {UPDATE chat_message SET body=$newBody, raw_xml=$rawXml, edited_ts=$ts,
                     edited_clock=$clock, edited_after=$after,
-                    encryption=$encryption, sender_fp=$senderFp
+                    encryption=$encryption, sender_fp=$senderFp, omemo_profiles=$profiles
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
             set out $targetTs
         }
@@ -1722,6 +1724,16 @@ snit::type tacky_messagestore {
     method setEncryption {chatJid ts encryption} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET encryption=$encryption
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
+    # The OMEMO versions a row of ours went out in, as its stanza was built
+    # again (a retry, an upload that finished): `v2`, `legacy`, both, or ""
+    # for none.
+    method setOmemoProfiles {chatJid ts profiles} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET omemo_profiles=$profiles
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
         return
     }

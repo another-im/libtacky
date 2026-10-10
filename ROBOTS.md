@@ -360,6 +360,16 @@ profile brought it (`pinOf`, `identity_convert`), sessions are kept per
 profile (`session/<p>/...`), and `Plan` gives each device one key under
 the best profile it is listed under that the chat's `mode` allows, the
 double envelope for mixed devices, with the downgrade rule (`Downgraded`).
+The version indicator (2026-10-10): a row's `omemo_profiles` column is
+the profile that decrypted it (SynthesisePlain's `omemo_profile`, set only
+when the message opened) or the profiles of the `<encrypted/>` elements
+its stanza went out in (message.tcl `StanzaProfiles`, at the send, a
+correction, and every RetrySend, which says so in `<Status>`); `''` is
+unknown, and old stores gain it in place (storage.tcl `OMEMO_COLUMNS`).
+`chat_state`'s `profiles` and `legacy_jids` (`ChatProfiles`,
+`DeviceProfile`, read-only twins of Plan's choice, peers only) are
+re-emitted through `RefreshChatState` against `ChatShown`, the state the
+host was last told, from EmitTrustList, EmitRoomStatus and set_mode.
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
 A call's sealed DTLS fingerprint (`encrypt`) and JET key transports
 (`keyTransport`) stay 0.3, which carries an `<iv/>`. The unit suites run
