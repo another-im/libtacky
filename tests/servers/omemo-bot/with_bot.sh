@@ -8,10 +8,25 @@
 #   tests/servers/with_prosody.sh  tests/servers/omemo-bot/with_bot.sh <command> [args...]
 #   tests/servers/with_ejabberd.sh tests/servers/omemo-bot/with_bot.sh <command> [args...]
 #
+# One container runs every bot OMEMO_BOTS names ("user:password:mode ...",
+# mode legacy, v2 or dual: see bot.py), by default three:
+#   bot@example.local       legacy  OMEMO 0.3 only (Gajim-like)
+#   bot-v2@example.local    v2      OMEMO 2 only (Kaidan-like)
+#   bot-dual@example.local  dual    both (Conversations with OMEMO 2)
+# OMEMO_BOTS="bot:botpass:legacy" runs the legacy bot alone, as before.
+#
 # Inside <command> the following are exported:
-#   OMEMO_BOT_JID         bot@example.local
-#   OMEMO_BOT_PASSWORD    botpass
+#   OMEMO_BOT_JID         the legacy bot, bot@example.local (the first bot
+#                         when none is legacy)
+#   OMEMO_BOT_PASSWORD    its password, botpass
+#   OMEMO_BOT_LEGACY_JID, OMEMO_BOT_V2_JID, OMEMO_BOT_DUAL_JID
+#                         the bot of each mode, each only when one runs
+#   OMEMO_BOTS            the bots, as above
 #   OMEMO_BOT_CONTAINER   container name (e.g. for `"$CTR" exec`)
+#   OMEMO_SERVER_CONTAINER, OMEMO_SERVER_REGISTER
+#                         the server's container and its register command
+#                         ("prosodyctl register" / "ejabberdctl register",
+#                         then user domain password), for more accounts
 # Plus everything the server launcher exports: SPOOF_SSL_CERT, XMPP_SERVER.
 #
 # The container runtime is whichever of podman and docker is installed
@@ -22,16 +37,33 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../_lib.sh"
 
-IMAGE="tacky-omemo-bot:test"
+# Tagged by what goes into it, so rigs of different checkouts side by side
+# (worktrees, another branch's bot) never retag each other's image mid-run.
+IMAGE="tacky-omemo-bot:$(cat "$SCRIPT_DIR"/Dockerfile "$SCRIPT_DIR"/requirements.txt "$SCRIPT_DIR"/*.py | sha256sum | cut -c1-12)"
 BOT_READY_TIMEOUT="${BOT_READY_TIMEOUT:-60}"
 
 DOMAIN="example.local"
-BOT_USER="bot"
-BOT_PASSWORD="botpass"
 XMPP_PORT="${XMPP_PORT:-${PORT_HOST:-5222}}"
 
-export OMEMO_BOT_JID="${BOT_USER}@${DOMAIN}"
-export OMEMO_BOT_PASSWORD="$BOT_PASSWORD"
+export OMEMO_BOTS="${OMEMO_BOTS:-bot:botpass:legacy bot-v2:botpass:v2 bot-dual:botpass:dual}"
+read -r -a BOTS <<<"$OMEMO_BOTS"
+unset OMEMO_BOT_LEGACY_JID OMEMO_BOT_V2_JID OMEMO_BOT_DUAL_JID
+main_user="" main_pass=""
+for entry in "${BOTS[@]}"; do
+  IFS=: read -r user pass mode <<<"$entry"
+  case "$mode" in
+    legacy) export OMEMO_BOT_LEGACY_JID="${OMEMO_BOT_LEGACY_JID:-${user}@${DOMAIN}}" ;;
+    v2)     export OMEMO_BOT_V2_JID="${OMEMO_BOT_V2_JID:-${user}@${DOMAIN}}" ;;
+    dual)   export OMEMO_BOT_DUAL_JID="${OMEMO_BOT_DUAL_JID:-${user}@${DOMAIN}}" ;;
+    *) echo "ERROR: OMEMO_BOTS entry ${entry}: mode must be legacy, v2 or dual" >&2; exit 2 ;;
+  esac
+  # The bot the suites call "the bot": the first legacy one, else the first.
+  if [ -z "$main_user" ] || { [ "$mode" = legacy ] && [ "${main_mode-}" != legacy ]; }; then
+    main_user=$user main_pass=$pass main_mode=$mode
+  fi
+done
+export OMEMO_BOT_JID="${main_user}@${DOMAIN}"
+export OMEMO_BOT_PASSWORD="$main_pass"
 export OMEMO_BOT_CONTAINER="omemo-bot-test-$$"
 
 if [ -z "${SPOOF_SSL_CERT:-}" ]; then
@@ -99,15 +131,20 @@ if [ -z "$SERVER_CONTAINER" ]; then
   exit 2
 fi
 echo "    found: $SERVER_CONTAINER"
+export OMEMO_SERVER_CONTAINER="$SERVER_CONTAINER"
+export OMEMO_SERVER_REGISTER="${REGISTER[*]}"
 
 echo ">>> Building $IMAGE (cached layers reused on re-run)"
 build_start=$SECONDS
 "$CTR" build --network host -t "$IMAGE" "$SCRIPT_DIR"
 echo "    built in $((SECONDS - build_start))s"
 
-echo ">>> Registering ${OMEMO_BOT_JID}"
-"$CTR" exec "$SERVER_CONTAINER" \
-  "${REGISTER[@]}" "$BOT_USER" "$DOMAIN" "$BOT_PASSWORD" >/dev/null 2>&1 || true
+for entry in "${BOTS[@]}"; do
+  IFS=: read -r user pass mode <<<"$entry"
+  echo ">>> Registering ${user}@${DOMAIN} (${mode})"
+  "$CTR" exec "$SERVER_CONTAINER" \
+    "${REGISTER[@]}" "$user" "$DOMAIN" "$pass" >/dev/null 2>&1 || true
+done
 
 echo ">>> Starting bot sidecar ($OMEMO_BOT_CONTAINER)"
 # The bot dials the domain by name; the host has no /etc/hosts entry for it
@@ -115,17 +152,22 @@ echo ">>> Starting bot sidecar ($OMEMO_BOT_CONTAINER)"
 "$CTR" run -d --name "$OMEMO_BOT_CONTAINER" \
   --network host \
   --add-host "${DOMAIN}:127.0.0.1" \
-  -e BOT_JID="$OMEMO_BOT_JID" \
-  -e BOT_PASSWORD="$BOT_PASSWORD" \
+  -e OMEMO_BOTS="$OMEMO_BOTS" \
+  -e BOT_DOMAIN="$DOMAIN" \
   -e XMPP_HOST="$DOMAIN" \
   -e XMPP_PORT="$XMPP_PORT" \
   -e CA_PATH=/opt/ca.crt \
   -v "${SPOOF_SSL_CERT}:/opt/ca.crt:ro" \
   "$IMAGE" >/dev/null
 
-echo ">>> Waiting for 'OMEMO bot online' (max ${BOT_READY_TIMEOUT}s)"
+echo ">>> Waiting for 'OMEMO bot online' from ${#BOTS[@]} bot(s) (max ${BOT_READY_TIMEOUT}s)"
 wait_start=$SECONDS
-until "$CTR" exec "$OMEMO_BOT_CONTAINER" grep -q 'OMEMO bot online' "$BOT_LOG" 2>/dev/null; do
+bots_online() {
+  local n
+  n=$("$CTR" exec "$OMEMO_BOT_CONTAINER" grep -c 'OMEMO bot online' "$BOT_LOG" 2>/dev/null) || true
+  echo "${n:-0}"
+}
+until [ "$(bots_online)" -ge "${#BOTS[@]}" ]; do
   if [ "$("$CTR" inspect -f '{{.State.Running}}' "$OMEMO_BOT_CONTAINER" 2>/dev/null)" != true ]; then
     echo "ERROR: the bot exited after $((SECONDS - wait_start))s before coming online; $(bot_stage)" >&2
     echo "--- bot logs ---" >&2
@@ -140,7 +182,7 @@ until "$CTR" exec "$OMEMO_BOT_CONTAINER" grep -q 'OMEMO bot online' "$BOT_LOG" 2
   fi
   sleep 1
 done
-echo "    bot online after $((SECONDS - wait_start))s"
+echo "    ${#BOTS[@]} bot(s) online after $((SECONDS - wait_start))s"
 
 if [ "$#" -eq 0 ]; then
   echo ">>> No command provided. Bot container will be torn down now."

@@ -1329,7 +1329,7 @@ coverage-tcl: another-tacky
 ##   long the bot is given to come online. The in-process peers remain the method; this
 ##   is the check against a server's own idiosyncrasies that no fixture can
 ##   stand in for (ROBOTS.md 8). Both runs also start the OMEMO echo bot
-##   sidecar (tests/servers/omemo-bot), which test_omemo*.tcl talk to; its
+##   sidecar (tests/servers/omemo-bot: legacy, v2 and dual bots), which test_omemo*.tcl talk to; its
 ##   image is built on first use and cached. Green 2026-09-19 with the
 ##   slurped-XEP suites: Prosody 73/73, ejabberd 71/73 (two skipped by
 ##   constraint; the container pins the Erlang distribution port, see

@@ -20,6 +20,7 @@ run_args=(--network host)
 for v in XMPP_SERVER SPOOF_SSL_CERT XMPP_CONNECT_HOST XMPP_PORT XMPP_HTTP_PORT \
          XMPP_COMPONENT_PORT XMPP_COMPONENT_SECRET \
          OMEMO_BOT_JID OMEMO_BOT_PASSWORD OMEMO_BOT_CONTAINER \
+         OMEMO_BOT_LEGACY_JID OMEMO_BOT_V2_JID OMEMO_BOT_DUAL_JID \
          XMPP_OAUTH_TOKEN; do
   if [ -n "${!v-}" ]; then run_args+=(-e "$v=${!v}"); fi
 done

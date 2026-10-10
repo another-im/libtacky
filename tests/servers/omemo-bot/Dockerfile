@@ -6,6 +6,7 @@ RUN python -m venv /opt/bot-venv \
 COPY requirements.txt /opt/requirements.txt
 RUN /opt/bot-venv/bin/pip install --no-cache-dir -r /opt/requirements.txt
 
+COPY omemo_peer.py /opt/omemo_peer.py
 COPY bot.py /opt/bot.py
 COPY smoke.py /opt/smoke.py
 

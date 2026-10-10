@@ -77,6 +77,12 @@ USERS=(
   "search5b:search5bpass"
   "search6a:search6apass"
   "search6b:search6bpass"
+  # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
+  # omemo-bot smoke test's three clients (one per OMEMO mode).
+  "omemo2:omemo2pass"
+  "smoke-legacy:smokepass"
+  "smoke-v2:smokepass"
+  "smoke-dual:smokepass"
 )
 
 # ─── Functions ───────────────────────────────────────────────────────────────
