@@ -189,6 +189,28 @@ namespace eval ::test::omemo2_int {
         return $out
     }
 
+    # The profiles of the <encrypted/> elements in $xml that carry a key for
+    # one of $peer's devices, in order: what the peer was written under,
+    # whatever our own other devices got beside it (each of ours gets the
+    # best version it speaks, and every test leaves a device of ours behind
+    # on both lists, so a stanza to a legacy peer carries a :2 element for
+    # them).
+    proc peerProfilesIn {xml peer} {
+        variable ME
+        variable NS
+        set devs [lmap row [[tacky client $ME] omemo trust_list -jid $peer] { dict get $row device }]
+        set out {}
+        foreach el [regexp -all -inline {<encrypted\s.*?</encrypted>} $xml] {
+            if {![regexp {xmlns=(?:'([^']*)'|"([^"]*)")} $el - a b]} continue
+            if {![dict exists $NS "$a$b"]} continue
+            set rids [regexp -all -inline {rid=['"]([0-9]+)['"]} $el]
+            foreach {- rid} $rids {
+                if {$rid in $devs} { lappend out [dict get $NS "$a$b"]; break }
+            }
+        }
+        return $out
+    }
+
     # The text of the <encrypted/> element of profile $p in $xml, or "".
     proc encryptedOf {xml p} {
         set ns [expr {$p eq "v2" ? "urn:xmpp:omemo:2" : "eu.siacs.conversations.axolotl"}]
@@ -266,7 +288,7 @@ namespace eval ::test::omemo2_int {
         }]
         set sent [lindex [stanzas $mark out $peer] 0]
         set answer [lindex [stanzas $mark in $peer] end]
-        list sent [profilesIn $sent] answer $text answered [profilesIn $answer]
+        list sent [peerProfilesIn $sent $peer] answer $text answered [profilesIn $answer]
     }
 
     # The OMEMO profiles each of $peer's devices speaks, as trust_list says,
@@ -454,13 +476,13 @@ namespace eval ::test::omemo2_int {
         } -result auto
 
     test omemo2-int-mode-legacy-to-dual \
-        {mode legacy speaks OMEMO 0.3 even to a peer that speaks both} \
+        {mode legacy speaks OMEMO 0.3 even to a peer that speaks both, which answers under the best both speak (the mode is what we write)} \
         {*}[with botDual omemo2] -body {
             set peer $::test::omemo2_int::DUAL
             tacky omemo set_mode -acc $::test::omemo2_int::ME -jid $peer -mode legacy
             list mode [tacky omemo mode -acc $::test::omemo2_int::ME -jid $peer] \
                 {*}[::test::omemo2_int::exchange $peer "INFO:forced legacy" "INFO:forced legacy"]
-        } -result {mode legacy sent legacy answer {INFO:forced legacy rx=legacy got=legacy} answered legacy}
+        } -result {mode legacy sent legacy answer {INFO:forced legacy rx=legacy got=legacy} answered v2}
 
     test omemo2-int-mode-modern-to-v2 \
         {mode modern speaks OMEMO 2 to a v2 peer} \
@@ -498,10 +520,14 @@ namespace eval ::test::omemo2_int {
             set got [::test::omemo2_int::awaitTexts $room?join [list "\[$nick "] {
                 tacky message send -acc $::test::omemo2_int::ME -chat $room?join -body "room hello"
             }]
-            list sent [::test::omemo2_int::profilesIn \
-                    [lindex [::test::omemo2_int::stanzas $mark out $room] 0]] \
-                answer [lindex $got 1]
-        } -result [list sent legacy answer {[bot rx=legacy got=legacy] room hello}]
+            # What the bot says our stanza carried (got=) names the :2
+            # element our other devices get beside its own; only what it
+            # read (rx=) is its own.
+            regsub { got=[^\]]*} [lindex $got 1] {} answer
+            list sent [::test::omemo2_int::peerProfilesIn \
+                    [lindex [::test::omemo2_int::stanzas $mark out $room] 0] $bot] \
+                answer $answer
+        } -result [list sent legacy answer {[bot rx=legacy] room hello}]
 
     test omemo2-int-room-v2-and-legacy \
         {one message to a room with a v2-only and a legacy-only member reads for both (two <encrypted/>), and both answers read} \
@@ -541,12 +567,12 @@ namespace eval ::test::omemo2_int {
             tacky message send -acc $::test::omemo2_int::ME -chat $peer -body $body
         }]
         set sent [lindex [stanzas $mark out $peer] 0]
-        set keyed [regexp "rid=\['\"\]$dev2\['\"\]" [encryptedOf $sent $profile]]
+        set keyed [regexp "rid=\['\"\]$dev2\['\"\]" $sent]
         set copy [expr {[waitFor {[rowWithBody $c2 $peer $body] ne ""}]
             ? [dict get [rowWithBody $c2 $peer $body] is_outgoing] : "none"}]
         set want [string trimright $answer]
         set answered [expr {[waitFor {[rowWithBody $c2 $peer $want] ne ""}] ? "read" : "none"}]
-        list sent [profilesIn $sent] keyed_for_second $keyed \
+        list sent [peerProfilesIn $sent $peer] keyed_for_second $keyed \
             second_has_copy_outgoing $copy second_reads_answer $answered
     }
 
