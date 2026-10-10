@@ -1390,7 +1390,8 @@ snit::type tacky_messagestore {
     # --- OMEMO messages this device cannot read ---------------------------
     #
     # A message OMEMO could not open on this device -- not encrypted for it
-    # (`not_for_us`) or keyed for it and not decrypting (`crypto`) -- is one
+    # (`not_for_us`), keyed for it and not decrypting (`crypto`), or a
+    # room's from a sender the room did not name (`unknown_sender`) -- is one
     # of two things here. A placeholder row of its own, `unreadable` its
     # reason: one that arrived live, shown as itself (message.tcl
     # OnUnreadable). Or a count in its chat's run row for its day,
@@ -1400,8 +1401,9 @@ snit::type tacky_messagestore {
     # cursorServerId). A run row's timestamp is the stamp of the newest
     # message it counts (bumped to a free one), so it moves as newer ones
     # join it; its counts are the Tcl dict in unreadable_run, {first_ts F
-    # last_ts L not_for_us N crypto C last_from J}, J the newest one's
-    # from_jid. It has no ids, no body and no sender: never a citizen, never
+    # last_ts L not_for_us N crypto C unknown_sender U last_from J}, J the
+    # newest one's from_jid (a run stored before 1.0.0-alpha12 has no U,
+    # read as 0). It has no ids, no body and no sender: never a citizen, never
     # a chat's preview, never unread (lastMessage, unreadTally). Days are
     # this device's local calendar days.
 
@@ -1442,15 +1444,15 @@ snit::type tacky_messagestore {
     }
 
     # Count the message $m (a message dict: timestamp, server_id, origin_id,
-    # from_jid) in the run of its day, for $reason (not_for_us | crypto),
-    # making the run when the day has none. "" when it is counted already:
+    # from_jid) in the run of its day, for $reason (not_for_us, crypto or
+    # unknown_sender), making the run when the day has none. "" when it is counted already:
     # by its stanza-id, or without one by its origin-id from the same
     # sender. Else {day LO timestamp T before B}: the day's start, the run's
     # stamp now, and its stamp before this message ("" when this one made
     # it).
     method absorbUnreadable {chatJid m reason} {
-        if {$reason ni {not_for_us crypto}} {
-            error "absorbUnreadable: reason must be not_for_us or crypto, got: $reason"
+        if {$reason ni {not_for_us crypto unknown_sender}} {
+            error "absorbUnreadable: reason must be not_for_us, crypto or unknown_sender, got: $reason"
         }
         set ts [Int [dict get $m timestamp]]
         set serverId [dict getdef $m server_id ""]
@@ -1473,7 +1475,7 @@ snit::type tacky_messagestore {
             set run [RunIn $db $account $chatJid $lo $hi]
             if {$run eq ""} {
                 set stats [dict create first_ts $ts last_ts $ts not_for_us 0 crypto 0 \
-                    last_from $from]
+                    unknown_sender 0 last_from $from]
                 dict incr stats $reason
                 set rowTs [BumpTs $db $account $chatJid $ts 1]
                 $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid,
@@ -1508,7 +1510,7 @@ snit::type tacky_messagestore {
         $db transaction {
             set row [lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND kind='message' AND timestamp=$ts}] 0]
-            if {$row eq "" || [dict get $row unreadable] ni {not_for_us crypto}} { return "" }
+            if {$row eq "" || [dict get $row unreadable] ni {not_for_us crypto unknown_sender}} { return "" }
             $db eval {DELETE FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND timestamp=$ts}
             set out [$self absorbUnreadable $chatJid $row [dict get $row unreadable]]
@@ -1529,7 +1531,8 @@ snit::type tacky_messagestore {
         set stats [dict get $row unreadable_run]
         set nfu [dict getdef $stats not_for_us 0]
         set crypto [dict getdef $stats crypto 0]
-        set n [expr {$nfu + $crypto}]
+        set unknown [dict getdef $stats unknown_sender 0]
+        set n [expr {$nfu + $crypto + $unknown}]
         set body [expr {$n == 1
             ? "1 encrypted message cannot be read on this device"
             : "$n encrypted messages cannot be read on this device"}]
@@ -1540,7 +1543,7 @@ snit::type tacky_messagestore {
         dict set d edited 0
         dict set d retracted 0
         dict set d content [dict create type unreadable count $n not_for_us $nfu \
-            crypto $crypto first_ts [dict getdef $stats first_ts 0] \
+            crypto $crypto unknown_sender $unknown first_ts [dict getdef $stats first_ts 0] \
             last_ts [dict getdef $stats last_ts 0] body $body]
         return $d
     }

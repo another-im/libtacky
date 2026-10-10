@@ -368,3 +368,60 @@ test message-unreadable-offline-queue-joins-the-run \
         $::_client conn feed $node
         list [unr_runs alice@example.com] [llength [unr_rows alice@example.com]]
     } -result {{{1 1 0}} 1}
+
+# {count not_for_us crypto unknown_sender} of each run row of $jid.
+proc unr_runs4 {jid} {
+    set out {}
+    foreach m [unr_rows $jid] {
+        if {[dict getdef $m unreadable ""] ne "run"} continue
+        set c [dict get $m content]
+        lappend out [list [dict get $c count] [dict get $c not_for_us] [dict get $c crypto] \
+            [dict getdef $c unknown_sender ""]]
+    }
+    return $out
+}
+
+test message-unreadable-unknown-sender-joins-the-run \
+    {a message from a sender the room did not name is counted in the day's run as unknown_sender, beside not_for_us and crypto} \
+    {*}$unr_common -body {
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T10:00:00Z unknown_sender] \
+            [unr_archived a2 2024-01-01T10:01:00Z not_for_us] \
+            [unr_archived a3 2024-01-01T10:02:00Z unknown_sender]]
+        set db [[$::_client message messagestore cget -store] db]
+        list [unr_runs4 alice@example.com] [llength [unr_rows alice@example.com]] \
+            [dict get [lindex [unr_rows alice@example.com] end] content body] \
+            [$db eval {SELECT reason FROM chat_unreadable_msg ORDER BY timestamp}]
+    } -result {{{3 1 0 2}} 1 {3 encrypted messages cannot be read on this device} {unknown_sender not_for_us unknown_sender}}
+
+test message-unreadable-unknown-sender-live-single-is-a-placeholder \
+    {one unknown_sender message arriving live is its placeholder row, Message.unreadable unknown_sender, never the preview or unread} \
+    {*}$unr_common -body {
+        unr_live_plain m1 "hello"
+        set ::_alerts {}
+        unr_live m2 unknown_sender
+        set p [lindex [unr_rows alice@example.com] end]
+        list [dict get $p unreadable] \
+            [string match {*did not say who sent it*} [dict get $p content body]] \
+            [dict get [$::_client message messagestore lastMessage alice@example.com] content body] \
+            [$::_client message messagestore unreadCount alice@example.com] $::_alerts
+    } -result {unknown_sender 1 hello 1 {}}
+
+test message-unreadable-unknown-sender-live-run-collapses \
+    {a second live unreadable message from the same sender folds an unknown_sender placeholder and itself into the day's run} \
+    {*}$unr_common -body {
+        unr_live m1 unknown_sender
+        unr_live m2 unknown_sender
+        unr_live m3 crypto
+        list [unr_runs4 alice@example.com] [llength [unr_rows alice@example.com]]
+    } -result {{{3 0 1 2}} 1}
+
+test message-unreadable-old-run-reads-unknown-sender-zero \
+    {a run stored before unknown_sender was counted reads it as 0} \
+    {*}$unr_common -body {
+        unr_catchup [list [unr_archived a1 2024-01-01T10:00:00Z not_for_us]]
+        set db [[$::_client message messagestore cget -store] db]
+        set old [dict create first_ts 1 last_ts 1 not_for_us 1 crypto 0 last_from alice@example.com]
+        $db eval {UPDATE chat_message SET unreadable_run=$old WHERE unreadable='run'}
+        unr_runs4 alice@example.com
+    } -result {{1 1 0 0}}

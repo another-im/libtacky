@@ -277,8 +277,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         invite_id     TEXT    NOT NULL DEFAULT '',
         invite_state  TEXT    NOT NULL DEFAULT '',
         -- OMEMO messages this device cannot read (v4, UNREADABLE_SQL):
-        -- 'not_for_us' or 'crypto' on a placeholder row (one live message,
-        -- shown as itself), 'run' on a chat's run row for one day, whose
+        -- 'not_for_us', 'crypto' or (since 1.0.0-alpha12) 'unknown_sender'
+        -- on a placeholder row (one live message, shown as itself), 'run'
+        -- on a chat's run row for one day, whose
         -- counts are the Tcl dict in unreadable_run; '' on every other row.
         unreadable     TEXT   NOT NULL DEFAULT '',
         unreadable_run TEXT   NOT NULL DEFAULT '',

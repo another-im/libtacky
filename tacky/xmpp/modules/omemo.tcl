@@ -3952,7 +3952,7 @@ snit::type tacky_omemo {
                     kind body fp p dev reason
                 $client emit omemo <DecryptFailed> -jid $from -device $dev \
                     -reason $reason -text $body -room $room
-                $client message OnMessage [$self SynthesisePlain $stanza $body "" $p]
+                $client message OnMessage [$self SynthesisePlain $stanza $body "" $p {} $reason]
                 return 1
             }
         }
@@ -4292,9 +4292,10 @@ snit::type tacky_omemo {
     # about the server, XEP-0420) and what is the encryption's own (another
     # <encrypted/>, <encryption/> or <envelope/>), which are dropped.
     #
-    # $failed is the DECRYPT_FAILED word of a placeholder (Failed). The two
+    # $failed is the DECRYPT_FAILED word of a placeholder (Failed). The ones
     # this device can do nothing about at once -- not_for_us, crypto (which
-    # heals itself) -- mark the node `omemo_unreadable` with it: message.tcl
+    # heals itself), unknown_sender (a room that did not say who wrote it)
+    # -- mark the node `omemo_unreadable` with it: message.tcl
     # counts such a message in its chat's run of the day rather than
     # storing it, but for one that arrives live (OnUnreadable). Every other
     # failure keeps its placeholder, unmarked.
@@ -4305,7 +4306,7 @@ snit::type tacky_omemo {
         # The profile that decrypted it, for the row's omemo_profiles: only
         # a message that opened has one (a placeholder has no sender_fp).
         if {$fp ne "" && $p ne ""} { dict set out omemo_profile $p }
-        if {$failed in {not_for_us crypto}} { dict set out omemo_unreadable $failed }
+        if {$failed in {not_for_us crypto unknown_sender}} { dict set out omemo_unreadable $failed }
         # An archive's node stays one (message.tcl NickIsOurs).
         if {[dict exists $origStanza archived]} {
             dict set out archived [dict get $origStanza archived]
@@ -4407,7 +4408,7 @@ snit::type tacky_omemo {
             set peerJid [$self PmSender $room $msgNode 1]
             if {$peerJid eq ""} {
                 return [$self SynthesisePlain $msgNode \
-                    [dict get $::xmpp::client::omemo::DECRYPT_FAILED unknown_sender] "" $p]
+                    [dict get $::xmpp::client::omemo::DECRYPT_FAILED unknown_sender] "" $p {} unknown_sender]
             }
         }
         # Our own outgoing stanza echoed by the archive: we never encrypt to

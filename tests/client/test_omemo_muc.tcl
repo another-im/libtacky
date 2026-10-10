@@ -666,8 +666,13 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             set b [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo "" "no id" $::p]
             foreach m [list $a $b] { dict unset m attrs to }
             ::t::mamPage [list $a $b]
-            ::t::bodies
-        } -result {archived {[OMEMO] Could not decrypt message: the room did not say who sent it}}
+            # The one with no occupant-id is nobody's: counted in the day's
+            # run as unknown_sender, not a placeholder row of its own.
+            lmap m [dict get [c message messagestore get latest $::t::ROOM?join 100] messages] {
+                expr {[dict getdef $m unreadable ""] eq "run"
+                    ? "run:[dict get $m content unknown_sender]" : [dict get $m content body]}
+            }
+        } -result {archived run:1}
 }
 unset ::p
 
@@ -845,6 +850,24 @@ test omemo-muc-private-message-with-the-fallback-body-is-decrypted-live {a room'
             [::t::events <DecryptFailed>] \
             [expr {[llength [c conn get_written]] > 0}]
     } -result [list $::xmpp::client::omemo::FALLBACK_BODY {psst} {} 1]
+
+test omemo-muc-unknown-real-jid-messages-fold-into-the-run {a second live message from an occupant the room never named folds the first one's placeholder and itself into the day's run, counted as unknown_sender} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO ghost "" "boo" legacy]
+        ::t::settle
+        set first [lmap m [dict get [c message messagestore get latest $::t::ROOM?join 100] messages] {
+            dict getdef $m unreadable ""
+        }]
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO ghost "" "boo again" legacy]
+        ::t::settle
+        set rows [dict get [c message messagestore get latest $::t::ROOM?join 100] messages]
+        set c [dict get [lindex $rows end] content]
+        list $first [llength $rows] [dict get [lindex $rows end] unreadable] \
+            [dict get $c count] [dict get $c unknown_sender] [dict get $c not_for_us] [dict get $c crypto] \
+            [lmap e [::t::events <DecryptFailed>] { dict get $e -reason }]
+    } -result {unknown_sender 1 run 2 2 0 0 {unknown_sender unknown_sender}}
 
 test omemo-muc-private-message-from-an-unnamed-occupant {a private message from an occupant whose real JID the room never gave is a placeholder and a <DecryptFailed>, decrypted as nobody} \
     {*}$::t::common -body {

@@ -1966,7 +1966,8 @@ snit::type tacky_message {
     # nothing about at once -- not encrypted for it (not_for_us: sent
     # before it was added, or by a client that does not trust it yet) or
     # keyed for it and not decrypting (crypto, which omemo.tcl heals on its
-    # own) -- would be a placeholder row each, hundreds of them after a
+    # own), or a room's from a sender it did not name (unknown_sender) --
+    # would be a placeholder row each, hundreds of them after a
     # catch-up (the user: "That is trashing chats"). Such a message is
     # counted in its chat's run row for its day instead (messagestore
     # absorbUnreadable), whatever brought it: the account's or a room's
@@ -2048,7 +2049,7 @@ snit::type tacky_message {
                 if {$tailTs >= $lo && $tailTs < $hi} {
                     if {$kind eq "run"} {
                         set fold [expr {[dict getdef [dict get $tail unreadable_run] last_from ""] eq $from}]
-                    } elseif {$kind in {not_for_us crypto}} {
+                    } elseif {$kind in {not_for_us crypto unknown_sender}} {
                         set fold [expr {[dict get $tail from_jid] eq $from ? 2 : 0}]
                     }
                 }

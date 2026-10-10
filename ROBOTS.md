@@ -393,8 +393,13 @@ Only a live one is still its placeholder row (`unreadable` its reason),
 folded into the run when the next live one from the same sender follows
 it the same day. Runs and placeholders are never a preview, unread or
 notified; a run is told as `<New>`, `<Edited>`, or `<Removed>` plus `<New>`
-when it moves (message.tcl FlushRuns). Every other failure keeps its
-placeholder.
+when it moves (message.tcl FlushRuns). Since alpha12 a room's message (or
+a room private message) whose sender the room did not name
+(`unknown_sender`) folds the same way: the placeholder's `unreadable` is
+`unknown_sender`, the run's content counts it in `unknown_sender` (a key
+in the same `unreadable_run` dict, no new column; an older run reads 0).
+The field name and value are a contract the apps implement. Every other
+failure keeps its placeholder.
 
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
