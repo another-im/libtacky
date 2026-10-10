@@ -13,12 +13,11 @@ use std::ffi::c_int;
 use std::process::Command;
 use std::ptr::{null, null_mut};
 
-use tacky_omemo::Legacy;
 use tacky_omemo::ffi::*;
-use tacky_omemo::session::Session;
+use tacky_omemo::session::AnySession;
 use tacky_omemo::store::Store;
 
-type Omemo = Session<Legacy>;
+type Omemo = AnySession;
 
 /// A result fetched as C fetches one: asked for with no room, to learn its
 /// length, then with room. That the first call changed nothing is what lets
@@ -379,7 +378,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 24);
+    assert_eq!(defined.len(), 35);
     assert_eq!(defined, declared);
 }
 
@@ -428,11 +427,17 @@ fn signing_and_forgetting_through_the_abi() {
     let mut session = null_mut();
     let mut forgotten = -1;
     unsafe {
-        // A key as the wire encodes it is not signed; one byte more or less, or another first byte, is.
+        // A key as either profile encodes it is not signed (33 bytes behind
+        // 0x05, or 32 bytes); one byte more or less, or another first byte, is.
         assert_eq!(tacky_omemo_store_sign(alice, key.as_ptr(), 33, &mut signature), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_store_sign(alice, key.as_ptr(), 32, &mut signature), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_store_sign(alice, key[1..].as_ptr(), 32, &mut signature), TACKY_OMEMO_E_ENCODING);
         assert_eq!(signature, [7; 64]);
-        assert_eq!(tacky_omemo_store_sign(alice, key.as_ptr(), 32, &mut signature), 0);
-        assert_eq!(tacky_omemo_store_sign(alice, key[1..].as_ptr(), 32, &mut signature), 0);
+        assert_eq!(tacky_omemo_store_sign(alice, key.as_ptr(), 31, &mut signature), 0);
+        let mut other = key.clone();
+        other[0] = 0x06;
+        assert_eq!(tacky_omemo_store_sign(alice, other.as_ptr(), 33, &mut signature), 0);
+        assert_eq!(tacky_omemo_store_sign(alice, [&key[..], &[0]].concat().as_ptr(), 34, &mut signature), 0);
         // A pre-key named 0.
         let rc = tacky_omemo_session_initiate(alice, &identity(bob), id, &spk, &sig, 0, &prekeys[0].key, &mut session);
         assert_eq!((rc, session.is_null()), (TACKY_OMEMO_E_ENCODING, true));
@@ -527,4 +532,218 @@ fn a_restart_through_decrypt_key_with_no_room_consumes_nothing() {
         }
         tacky_omemo_session_free(again);
     }
+}
+
+const V2: c_int = TACKY_OMEMO_PROFILE_V2;
+
+fn identity_v2(store: *const Store) -> [u8; 32] {
+    let mut key = [0; 32];
+    assert_eq!(unsafe { tacky_omemo_store_identity_profile(V2, store, &mut key) }, 0);
+    key
+}
+
+fn bundle_v2(store: *const Store) -> (u32, [u8; 32], [u8; 64], Vec<Prekey>) {
+    let (mut id, mut key, mut signature) = (0, [0; 32], [0; 64]);
+    let mut prekeys = vec![Prekey { id: 0, key: [0; 32] }; 100];
+    let mut len = 0;
+    let rc = unsafe { tacky_omemo_store_bundle_profile(V2, store, &mut id, &mut key, &mut signature, prekeys.as_mut_ptr(), 100, &mut len) };
+    assert_eq!(rc, 0);
+    prekeys.truncate(len);
+    (id, key, signature, prekeys)
+}
+
+fn profile_of(session: *const Omemo) -> c_int {
+    let mut profile = 0;
+    assert_eq!(unsafe { tacky_omemo_session_profile(session, &mut profile) }, 0);
+    profile
+}
+
+/// An OMEMO 2 exchange through the ABI alone: the Ed25519 identity and
+/// its bundle, a key exchange carrying an OMEMO 2 payload's 48 bytes, the
+/// session's profile, persisted and restored, and both profiles' sessions
+/// side by side over one store.
+#[test]
+fn an_omemo2_exchange_through_the_abi() {
+    let (alice, bob) = (new_store(), new_store());
+    let (id, key, signature, prekeys) = bundle_v2(bob);
+    let mut a = null_mut();
+    let rc = unsafe { tacky_omemo_session_initiate_profile(V2, alice, &identity_v2(bob), id, &key, &signature, prekeys[0].id, &prekeys[0].key, &mut a) };
+    assert_eq!(rc, 0);
+    assert_eq!(profile_of(a), V2);
+
+    let text = b"<envelope xmlns='urn:xmpp:sce:1'/>";
+    let mut material = [0; 48];
+    let payload = fetch(|out, cap, len| unsafe { tacky_omemo_payload_seal_v2(text.as_ptr(), text.len(), &mut material, out, cap, len) }).unwrap();
+    assert_eq!(payload.len(), 48, "rounded up to whole blocks");
+    let (message, kex) = encrypt(a, alice, &material);
+    assert_eq!(kex, 1);
+
+    let mut claimed = [0; 32];
+    assert_eq!(unsafe { tacky_omemo_prekey_message_identity_profile(V2, message.as_ptr(), message.len(), &mut claimed) }, 0);
+    assert_eq!(claimed, identity_v2(alice));
+    assert_eq!(unsafe { tacky_omemo_prekey_message_identity(message.as_ptr(), message.len(), &mut claimed) }, TACKY_OMEMO_E_ENCODING, "not an OMEMO 0.3 one");
+
+    let (mut b, mut used) = (null_mut(), 0);
+    let mut legacy_try = null_mut();
+    let rc = fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, message.as_ptr(), message.len(), &mut legacy_try, out, cap, len, &mut used) });
+    assert_eq!((rc, legacy_try.is_null()), (Err(TACKY_OMEMO_E_ENCODING), true));
+    let key = fetch(|out, cap, len| unsafe { tacky_omemo_session_accept_profile(V2, bob, message.as_ptr(), message.len(), &mut b, out, cap, len, &mut used) });
+    assert_eq!((key.as_deref(), used), (Ok(&material[..]), prekeys[0].id));
+    let plain = fetch(|out, cap, len| unsafe { tacky_omemo_payload_open_v2(material.as_ptr(), 48, payload.as_ptr(), payload.len(), out, cap, len) });
+    assert_eq!(plain.unwrap(), text);
+    let mut remote = [0; 32];
+    assert_eq!(unsafe { tacky_omemo_session_remote_identity(b, &mut remote) }, 0);
+    assert_eq!(remote, identity_v2(alice));
+
+    let (reply, kex) = encrypt(b, bob, b"reply");
+    assert_eq!(kex, 0);
+    assert_eq!(decrypt(a, alice, &reply, 0).unwrap(), b"reply");
+    assert_eq!(unsafe { tacky_omemo_session_wants_heartbeat(a) }, 0);
+
+    // Put away and taken out: the record names its profile.
+    let bytes = session_bytes(a);
+    let mut restored = null_mut();
+    assert_eq!(unsafe { tacky_omemo_session_from_bytes(bytes.as_ptr(), bytes.len(), &mut restored) }, 0);
+    assert_eq!(profile_of(restored), V2);
+    let (next, _) = encrypt(restored, alice, b"after the restore");
+    assert_eq!(decrypt(b, bob, &next, 0).unwrap(), b"after the restore");
+
+    // An OMEMO 0.3 session beside it, over the same stores.
+    let legacy = initiate(alice, bob);
+    assert_eq!(profile_of(legacy), TACKY_OMEMO_PROFILE_LEGACY);
+    unsafe {
+        for session in [a, b, restored, legacy] {
+            tacky_omemo_session_free(session);
+        }
+        tacky_omemo_store_free(alice);
+        tacky_omemo_store_free(bob);
+    }
+}
+
+#[test]
+fn identities_convert_between_the_profiles() {
+    let store = new_store();
+    let (legacy, modern) = (identity(store), identity_v2(store));
+    let mut out = [0; 32];
+    unsafe {
+        assert_eq!(tacky_omemo_identity_convert(1, 2, &legacy, &mut out), 0);
+        assert_eq!(out, modern);
+        assert_eq!(tacky_omemo_identity_convert(2, 1, &modern, &mut out), 0);
+        assert_eq!(out, legacy);
+        for (profile, key) in [(1, legacy), (2, modern)] {
+            assert_eq!(tacky_omemo_identity_convert(profile, profile, &key, &mut out), 0);
+            assert_eq!(out, key);
+        }
+        out = [9; 32];
+        for (from, to) in [(1, 2), (2, 1), (1, 1), (2, 2)] {
+            assert_eq!(tacky_omemo_identity_convert(from, to, &[0; 32], &mut out), TACKY_OMEMO_E_ENCODING, "{from} to {to}");
+        }
+        assert_eq!(out, [9; 32], "nothing written");
+        assert_eq!(tacky_omemo_identity_convert(0, 2, &legacy, &mut out), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_identity_convert(1, 3, &legacy, &mut out), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_identity_convert(1, 2, null(), &mut out), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_identity_convert(1, 2, &legacy, null_mut()), TACKY_OMEMO_E_NULL);
+        // The fingerprint of either is the hex of its bytes.
+        let mut hex = [0; 64];
+        assert_eq!(tacky_omemo_fingerprint(&modern, &mut hex), 0);
+        assert_eq!(std::str::from_utf8(&hex).unwrap(), modern.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        tacky_omemo_store_free(store);
+    }
+}
+
+#[test]
+fn signing_and_verifying_under_either_profile() {
+    let store = new_store();
+    let message = b"urn:tacky:drafts-keys:0\0me@example.org\0\0\0\0\x07 and a key";
+    let mut signature = [0; 64];
+    unsafe {
+        assert_eq!(tacky_omemo_store_sign_profile(V2, store, message.as_ptr(), message.len(), &mut signature), 0);
+        assert_eq!(tacky_omemo_verify_profile(V2, &identity_v2(store), message.as_ptr(), message.len(), &signature), 0);
+        assert_eq!(tacky_omemo_verify_profile(V2, &identity_v2(store), message.as_ptr(), 3, &signature), TACKY_OMEMO_E_CRYPTO);
+        assert_eq!(tacky_omemo_verify_profile(V2, &[0; 32], message.as_ptr(), message.len(), &signature), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_verify_profile(1, &identity(store), message.as_ptr(), message.len(), &signature), 0, "an OMEMO 2 signature reads as libsignal's too");
+        let mut legacy = [0; 64];
+        assert_eq!(tacky_omemo_store_sign(store, message.as_ptr(), message.len(), &mut legacy), 0);
+        assert_eq!(tacky_omemo_verify(&identity(store), message.as_ptr(), message.len(), &legacy), 0);
+        // Neither profile signs what either reads as a signed pre-key.
+        let key = [5u8; 33];
+        for profile in [1, 2] {
+            assert_eq!(tacky_omemo_store_sign_profile(profile, store, key.as_ptr(), 32, &mut signature), TACKY_OMEMO_E_ENCODING);
+            assert_eq!(tacky_omemo_store_sign_profile(profile, store, key.as_ptr(), 33, &mut signature), TACKY_OMEMO_E_ENCODING);
+        }
+        assert_eq!(tacky_omemo_store_sign_profile(7, store, message.as_ptr(), message.len(), &mut signature), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_verify_profile(7, &identity(store), message.as_ptr(), message.len(), &signature), TACKY_OMEMO_E_ENCODING);
+        tacky_omemo_store_free(store);
+    }
+}
+
+/// An unknown profile is ENCODING everywhere one is named, and nothing is
+/// made or consumed; so are the NULLs of the new functions.
+#[test]
+fn the_profile_functions_refuse_unknown_profiles_and_nulls() {
+    let (alice, bob) = (new_store(), new_store());
+    let (id, key, signature, prekeys) = bundle_v2(bob);
+    let (mut session, mut out, mut used, mut len) = (null_mut(), [0u8; 64], 0, 0);
+    let mut key32 = [0; 32];
+    let mut bundle_prekeys = vec![Prekey { id: 0, key: [0; 32] }; 100];
+    let (mut sid, mut skey, mut ssig) = (0, [0; 32], [0; 64]);
+    unsafe {
+        assert_eq!(tacky_omemo_store_identity_profile(0, alice, &mut key32), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_store_identity_profile(V2, null(), &mut key32), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_store_bundle_profile(3, alice, &mut sid, &mut skey, &mut ssig, bundle_prekeys.as_mut_ptr(), 100, &mut len), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_store_bundle_profile(V2, alice, &mut sid, &mut skey, &mut ssig, null_mut(), 0, &mut len), TACKY_OMEMO_E_LENGTH);
+        assert_eq!(len, 100);
+        let rc = tacky_omemo_session_initiate_profile(-1, alice, &identity_v2(bob), id, &key, &signature, prekeys[0].id, &prekeys[0].key, &mut session);
+        assert_eq!((rc, session.is_null()), (TACKY_OMEMO_E_ENCODING, true));
+        let rc = tacky_omemo_session_initiate_profile(V2, alice, &identity_v2(bob), id, &key, &signature, 0, &prekeys[0].key, &mut session);
+        assert_eq!((rc, session.is_null()), (TACKY_OMEMO_E_ENCODING, true), "a pre-key named 0");
+        // OMEMO 0.3's bundle signature under OMEMO 2 does not verify.
+        let (_, _, legacy_signature, _) = bundle(bob);
+        let rc = tacky_omemo_session_initiate_profile(V2, alice, &identity_v2(bob), id, &key, &legacy_signature, prekeys[0].id, &prekeys[0].key, &mut session);
+        assert_eq!((rc, session.is_null()), (TACKY_OMEMO_E_CRYPTO, true));
+        let before = store_bytes(bob);
+        assert_eq!(tacky_omemo_session_accept_profile(9, bob, b"x".as_ptr(), 1, &mut session, out.as_mut_ptr(), 64, &mut len, &mut used), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_session_accept_profile(V2, bob, null(), 0, &mut session, out.as_mut_ptr(), 64, &mut len, &mut used), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(store_bytes(bob), before);
+        assert_eq!(tacky_omemo_prekey_message_identity_profile(5, b"x".as_ptr(), 1, &mut key32), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_prekey_message_identity_profile(V2, null(), 0, &mut key32), TACKY_OMEMO_E_ENCODING);
+        let mut profile = 0;
+        assert_eq!(tacky_omemo_session_profile(null(), &mut profile), TACKY_OMEMO_E_NULL);
+        let a = initiate(alice, bob);
+        assert_eq!(tacky_omemo_session_profile(a, null_mut()), TACKY_OMEMO_E_NULL);
+        tacky_omemo_session_free(a);
+        tacky_omemo_store_free(alice);
+        tacky_omemo_store_free(bob);
+    }
+}
+
+#[test]
+fn omemo2_payloads_refuse_null_and_wrong_lengths() {
+    let text = b"text";
+    let mut material = [0; 48];
+    let sealed = fetch(|out, cap, len| unsafe { tacky_omemo_payload_seal_v2(text.as_ptr(), text.len(), &mut material, out, cap, len) }).unwrap();
+    let (mut out, mut len) = ([0u8; 64], 0);
+    unsafe {
+        assert_eq!(tacky_omemo_payload_seal_v2(null(), 3, &mut material, out.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_payload_seal_v2(text.as_ptr(), 4, null_mut(), out.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_NULL);
+        let mut small = [0; 48];
+        assert_eq!(tacky_omemo_payload_seal_v2(text.as_ptr(), 4, &mut small, out.as_mut_ptr(), 15, &mut len), TACKY_OMEMO_E_LENGTH);
+        assert_eq!((len, small), (16, [0; 48]), "the length, and no key material");
+        assert_eq!(tacky_omemo_payload_open_v2(material.as_ptr(), 32, sealed.as_ptr(), sealed.len(), out.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_payload_open_v2(material.as_ptr(), 48, sealed.as_ptr(), 15, out.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_ENCODING);
+        assert_eq!(tacky_omemo_payload_open_v2(null(), 48, sealed.as_ptr(), sealed.len(), out.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_NULL);
+        assert_eq!(tacky_omemo_payload_open_v2(null(), 0, null(), 0, out.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_ENCODING);
+        material[47] ^= 1;
+        assert_eq!(tacky_omemo_payload_open_v2(material.as_ptr(), 48, sealed.as_ptr(), sealed.len(), out.as_mut_ptr(), 64, &mut len), TACKY_OMEMO_E_CRYPTO);
+    }
+}
+
+#[test]
+fn the_header_names_the_profiles_as_the_source_numbers_them() {
+    let header = include_str!("../include/tacky_omemo.h");
+    for (name, value) in [("LEGACY", TACKY_OMEMO_PROFILE_LEGACY), ("V2", TACKY_OMEMO_PROFILE_V2)] {
+        let line = header.lines().find(|line| line.starts_with(&format!("#define TACKY_OMEMO_PROFILE_{name} "))).unwrap();
+        assert_eq!(line.split_whitespace().nth(2).unwrap().parse::<c_int>().unwrap(), value);
+    }
+    assert_eq!((TACKY_OMEMO_PROFILE_LEGACY as u32, TACKY_OMEMO_PROFILE_V2 as u32), (<tacky_omemo::Legacy as tacky_omemo::Profile>::ID, <tacky_omemo::V2 as tacky_omemo::Profile>::ID));
 }

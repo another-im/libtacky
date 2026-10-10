@@ -10,3 +10,8 @@ driver supplied from tacky-crypto by the tests themselves, so that
 tacky-omemo is checked against an independent implementation of the
 ratchet and of the curve: what picomemo wraps, tacky-omemo must unwrap,
 and the other way round. Nothing of this is part of the library.
+
+`omemo2.c` (ours) compiles `omemo.c` a second time with `OMEMO2` defined,
+its exported names prefixed `omemo2`, so that picomemo's OMEMO 2 ratchet
+links into the same test binary as its OMEMO 0.3 one and holds the crate's
+`V2` profile to account the same way.

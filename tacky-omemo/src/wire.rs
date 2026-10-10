@@ -1,7 +1,10 @@
 //! The two messages on the wire (XEP-0384 §4, libsignal's
-//! WhisperTextProtocol): the ratchet message and the pre-key message that
-//! carries the first one, with the profile's version byte, key encoding and
-//! MAC around them.
+//! WhisperTextProtocol for OMEMO 0.3, XEP-0384's own schema for OMEMO 2):
+//! the ratchet message and the pre-key message that carries the first one,
+//! with the profile's version byte, key encoding and MAC around them. OMEMO
+//! 0.3 appends the MAC to the message; OMEMO 2 wraps the `OMEMOMessage` and
+//! its MAC in an `OMEMOAuthenticatedMessage` (1 the MAC, 2 the message),
+//! and its `OMEMOKeyExchange` carries that whole.
 
 use tacky_crypto::hash::{Hash, Hmac};
 
@@ -55,8 +58,9 @@ pub struct Message {
     pub header: Header,
     /// The key material, encrypted under the message key.
     pub ciphertext: Vec<u8>,
-    /// Everything before the MAC: the version byte, if any, and the
-    /// protobuf.
+    /// What the MAC covers after the identity keys: for OMEMO 0.3
+    /// everything before the MAC (the version byte and the protobuf), for
+    /// OMEMO 2 the `OMEMOMessage` inside the authenticated message.
     pub signed: Vec<u8>,
     /// The MAC's `MAC_LEN` bytes.
     pub mac: Vec<u8>,
@@ -90,9 +94,10 @@ pub fn decode_key<P: Profile>(bytes: &[u8]) -> Result<Key, Error> {
     strip(P::KEY_PREFIX, bytes)?.try_into().map_err(|_| Error::Encoding)
 }
 
-/// The MAC a message carries: HMAC-SHA256 under `mac_key` over the
-/// sender's and receiver's encoded identity keys and then `signed`,
-/// truncated to the profile's `MAC_LEN`.
+/// The MAC a message carries: HMAC-SHA256 under `mac_key` over the two
+/// encoded identity keys in the order given (the sender's first for OMEMO
+/// 0.3, the initiator's for OMEMO 2: the session orders them) and then
+/// `signed`, truncated to the profile's `MAC_LEN`.
 pub fn mac<P: Profile>(mac_key: &Key, sender: &Key, receiver: &Key, signed: &[u8]) -> Vec<u8> {
     let mut hmac = Hmac::new(Hash::Sha256, mac_key);
     hmac.update(&encode_key::<P>(sender));
@@ -105,30 +110,57 @@ pub fn mac<P: Profile>(mac_key: &Key, sender: &Key, receiver: &Key, signed: &[u8
 
 /// A ratchet message's bytes: the version byte, the protobuf of `header`
 /// and `ciphertext`, and the MAC over them under `mac_key` between the
-/// `sender`'s and `receiver`'s identity keys.
+/// `sender`'s and `receiver`'s identity keys; for OMEMO 2 the protobuf and
+/// its MAC in an `OMEMOAuthenticatedMessage`. The fields are written in the
+/// order of their numbers, as libsignal and picomemo write them.
 pub fn encode_message<P: Profile>(header: &Header, ciphertext: &[u8], mac_key: &Key, sender: &Key, receiver: &Key) -> Vec<u8> {
     let f = P::FIELDS;
+    let dh = encode_key::<P>(&header.dh);
+    let mut fields = [
+        (f.message_dh, Value::Bytes(&dh)),
+        (f.message_n, Value::Varint(header.n.into())),
+        (f.message_pn, Value::Varint(header.pn.into())),
+        (f.message_ciphertext, Value::Bytes(ciphertext)),
+    ];
+    fields.sort_by_key(|(number, _)| *number);
     let mut writer = Writer::new();
-    writer
-        .bytes(f.message_dh, &encode_key::<P>(&header.dh))
-        .uint(f.message_n, header.n.into())
-        .uint(f.message_pn, header.pn.into())
-        .bytes(f.message_ciphertext, ciphertext);
+    for (number, value) in fields {
+        match value {
+            Value::Varint(value) => writer.uint(number, value),
+            Value::Bytes(data) => writer.bytes(number, data),
+        };
+    }
     let mut bytes = versioned::<P>(writer);
-    bytes.extend(mac::<P>(mac_key, sender, receiver, &bytes));
+    let tag = mac::<P>(mac_key, sender, receiver, &bytes);
+    if P::AUTHENTICATED {
+        let mut outer = Writer::new();
+        outer.bytes(1, &tag).bytes(2, &bytes);
+        return outer.finish();
+    }
+    bytes.extend(tag);
     bytes
 }
 
 /// A ratchet message parsed, the MAC not yet checked (the session checks
 /// it with [`mac`] once it has the key). A wrong version byte, a missing
-/// field, a key of the wrong length or fewer bytes than a MAC is
-/// [`Error::Encoding`]; but `pn` may be missing and is then 0, as
-/// libsignal's parser has it (`previousCounter` is the one optional field,
-/// and a writer that leaves out zero values leaves it out).
+/// field, a key of the wrong length, fewer bytes than a MAC or (OMEMO 2) a
+/// MAC of another length is [`Error::Encoding`]; but `pn` may be missing
+/// and is then 0, as libsignal's parser has it (`previousCounter` is the
+/// one optional field, and a writer that leaves out zero values leaves it
+/// out).
 pub fn parse_message<P: Profile>(bytes: &[u8]) -> Result<Message, Error> {
     let f = P::FIELDS;
-    let signed_len = bytes.len().checked_sub(P::MAC_LEN).ok_or(Error::Encoding)?;
-    let (signed, mac) = bytes.split_at(signed_len);
+    let (signed, mac) = if P::AUTHENTICATED {
+        let outer = protobuf::fields(bytes)?;
+        let mac = required(protobuf::bytes(&outer, 1))?;
+        if mac.len() != P::MAC_LEN {
+            return Err(Error::Encoding);
+        }
+        (required(protobuf::bytes(&outer, 2))?, mac)
+    } else {
+        let signed_len = bytes.len().checked_sub(P::MAC_LEN).ok_or(Error::Encoding)?;
+        bytes.split_at(signed_len)
+    };
     let fields = protobuf::fields(strip_version::<P>(signed)?)?;
     Ok(Message {
         header: Header {
@@ -251,6 +283,8 @@ mod tests {
         const VERSION: Option<u8> = None;
         const KEY_PREFIX: Option<u8> = None;
         const MAC_LEN: usize = 16;
+        const AUTHENTICATED: bool = false;
+        const AD_INITIATOR_FIRST: bool = false;
         const INFO_X3DH: &'static [u8] = b"";
         const INFO_ROOT: &'static [u8] = b"";
         const INFO_MESSAGE: &'static [u8] = b"";
@@ -266,6 +300,22 @@ mod tests {
             prekey_base: 4,
             prekey_message: 5,
         };
+
+        fn identity_key(identity: &crate::KeyPair) -> Key {
+            identity.public
+        }
+
+        fn agreement_key(identity: &Key) -> Result<Key, Error> {
+            Ok(*identity)
+        }
+
+        fn sign(_: &Key, _: &[u8], _: &[u8; 64]) -> crate::Signature {
+            [0; 64]
+        }
+
+        fn verify(_: &Key, _: &[u8], _: &crate::Signature) -> Result<(), Error> {
+            Ok(())
+        }
     }
 
     /// Alice's SignalMessage to Bob with n 1 and pn 0, assembled by hand
@@ -351,10 +401,16 @@ mod tests {
     fn a_profile_without_version_or_prefix_round_trips() {
         let header = Header { dh: key(DH), n: 70000, pn: 3 };
         let bytes = encode_message::<Bare>(&header, &hex(CIPHERTEXT), &key(MAC_KEY), &key(ALICE), &key(BOB));
-        assert_eq!(bytes[..34], [&[0x1a, 32], &hex(DH)[..]].concat(), "no version byte, no key prefix");
+        assert_eq!(bytes[0], 0x08, "no version byte; field 1 (n) first, in the order of the numbers");
+        let dh = [&[0x1a, 32], &hex(DH)[..]].concat();
+        assert!(bytes.windows(34).any(|window| window == dh), "the key without its prefix");
         let message = parse_message::<Bare>(&bytes).unwrap();
         assert_eq!((message.header, message.mac.len()), (header, 16));
 
+        // Its identity is the key itself, as OMEMO 0.3's; it signs nothing.
+        let pair = crate::KeyPair::from_secret([1; 32]);
+        assert_eq!((Bare::identity_key(&pair), Bare::agreement_key(&key(ALICE))), (pair.public, Ok(key(ALICE))));
+        assert_eq!((Bare::sign(&pair.secret, b"", &[0; 64]), Bare::verify(&pair.public, b"", &[0; 64])), ([0; 64], Ok(())));
         let prekey = PreKeyMessage { prekey_id: None, signed_prekey_id: 1, identity: key(ALICE), base: key(BASE), message: bytes };
         let encoded = encode_prekey_message::<Bare>(&prekey);
         assert_eq!(parse_prekey_message::<Bare>(&encoded), Ok(prekey));
@@ -427,5 +483,48 @@ mod tests {
         for field in [6, 3, 2, 4] {
             assert_eq!(prekey(field), Err(Error::Encoding), "field {field}");
         }
+    }
+    /// Alice's first OMEMO 2 message (session.rs's known answer): an
+    /// OMEMOAuthenticatedMessage with its 16-byte MAC and the OMEMOMessage
+    /// (n 0, pn 0, the ratchet key, 64 bytes of ciphertext).
+    const AUTH_MESSAGE: &str = "0a10ea2005723e569bd848e96cc92417a9451268080010001a20219e4d800da968d2a5fcb009c784f4746c7138edb9ee4844b739e830b05cf42422402cbf6a132db454b939a89ccbee7ef64b109f10eeb68607e7ad4614f83fd99bcdd33b3f5c682b90146f2844148987e16c6777551839d22c823249f05bfcf123ce";
+
+    #[test]
+    fn an_omemo_2_message_parses_and_encodes_to_the_same_bytes() {
+        let bytes = hex(AUTH_MESSAGE);
+        let message = parse_message::<crate::V2>(&bytes).unwrap();
+        assert_eq!(message.header, Header { dh: key("219e4d800da968d2a5fcb009c784f4746c7138edb9ee4844b739e830b05cf424"), n: 0, pn: 0 });
+        assert_eq!((&message.mac[..], message.ciphertext.len()), (&bytes[2..18], 64));
+        assert_eq!(message.signed, bytes[20..]);
+        let alice = key("be3ee60d2c6c9d61791e9ec02825f7268654ac8c914a8839efff3070f3a9ff29");
+        let bob = key("b3ab197660780808bbd59159910a802dfc663753935707bf859001770486e700");
+        let mac_key = key("61aff93dc924d1f98c613294437190ce033aef3d2e75ccf2b0a86c26cea69b89");
+        assert_eq!(mac::<crate::V2>(&mac_key, &alice, &bob, &message.signed), message.mac);
+        assert_eq!(encode_message::<crate::V2>(&message.header, &message.ciphertext, &mac_key, &alice, &bob), bytes);
+    }
+
+    #[test]
+    fn a_malformed_omemo_2_message_is_refused() {
+        let bytes = hex(AUTH_MESSAGE);
+        let refused = |bytes: &[u8]| parse_message::<crate::V2>(bytes) == Err(Error::Encoding);
+        let inner = &bytes[20..];
+        let outer = |mac: &[u8], message: Option<&[u8]>| {
+            let mut writer = Writer::new();
+            writer.bytes(1, mac);
+            if let Some(message) = message {
+                writer.bytes(2, message);
+            }
+            writer.finish()
+        };
+        assert!(parse_message::<crate::V2>(&outer(&[0; 16], Some(inner))).is_ok());
+        assert!(refused(&outer(&[0; 8], Some(inner))), "a MAC of OMEMO 0.3's length");
+        assert!(refused(&outer(&[0; 32], Some(inner))), "an untruncated MAC");
+        assert!(refused(&outer(&[0; 16], None)), "no message");
+        assert!(refused(&inner[..]), "the message without its envelope");
+        assert!(refused(&outer(&[0; 16], Some(&inner[1..]))), "a message that does not parse");
+        let mut writer = Writer::new();
+        writer.bytes(2, inner);
+        assert!(refused(&writer.finish()), "no MAC");
+        assert!(refused(&[]), "nothing");
     }
 }

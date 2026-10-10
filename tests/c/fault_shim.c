@@ -230,6 +230,25 @@ tacky_omemo_session_remote_identity(const tacky_omemo_session_t *session, uint8_
 }
 
 int
+tacky_omemo_payload_seal_v2(const uint8_t *plaintext, size_t len, uint8_t key_material[48],
+                              uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    int code;
+    REAL(tacky_omemo_payload_seal_v2);
+    if (fault(__func__, &code)) return code;
+    return real(plaintext, len, key_material, out, out_cap, out_len);
+}
+
+int
+tacky_omemo_session_profile(const tacky_omemo_session_t *session, int *out)
+{
+    int code;
+    REAL(tacky_omemo_session_profile);
+    if (fault(__func__, &code)) return code;
+    return real(session, out);
+}
+
+int
 tacky_omemo_payload_seal(const uint8_t *plaintext, size_t len, uint8_t iv[12], uint8_t key_material[32],
                            uint8_t *out, size_t out_cap, size_t *out_len)
 {

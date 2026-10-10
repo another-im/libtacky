@@ -155,7 +155,7 @@ failures for the host for 7 days.
   `include/tacky_core.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
   `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
   X25519) the tacky::crypto package, SQLCipher and the ratchet run on.
-  `tacky-omemo`: OMEMO 0.3's X3DH, Double Ratchet and XEdDSA,
+  `tacky-omemo`: OMEMO 0.3's and OMEMO 2's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
 - `ext/*`: four stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,

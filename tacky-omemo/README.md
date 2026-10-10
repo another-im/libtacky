@@ -2,7 +2,8 @@
 
 The OMEMO ratchet (XEP-0384) as one Rust crate with a C ABI: X3DH, the Double
 Ratchet, XEdDSA, the wire framing and the payload cipher of OMEMO 0.3
-(`eu.siacs.conversations.axolotl`). It was written from scratch after
+(`eu.siacs.conversations.axolotl`) and of OMEMO 2 (`urn:xmpp:omemo:2`,
+XEP-0384 0.8 and later), under one identity. It was written from scratch after
 mierenhoop's picomemo, keeping libsignal's wire behaviour, and replaced
 libomemo-c and the C of `native/tacky-omemo` on 2026-10-07. The only C left
 is the Tcl glue over `include/tacky_omemo.h`, `ext/omemo`; the rest
@@ -18,27 +19,96 @@ here stores, fetches or trusts anything.
 
 | file | what |
 |---|---|
-| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`, `Identity`), the `Profile` trait and `Legacy`, OMEMO 0.3's constants |
+| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`, `Identity`), the `Profile` trait, `Legacy` (OMEMO 0.3) and `V2` (OMEMO 2) |
 | `src/protobuf.rs` | the varints and length-delimited fields OMEMO uses, written and read without a schema compiler |
-| `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC |
-| `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them, over curve25519-dalek |
-| `src/store.rs` | `Store`: identity, signed pre-key and the one before it, 100 one-time pre-keys, `Bundle`, `to_bytes` |
-| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions |
-| `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together |
+| `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC (appended for OMEMO 0.3, an `OMEMOAuthenticatedMessage` for OMEMO 2) |
+| `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them; `sign_ed25519`, `verify_ed25519` and `ed25519_identity` as the specification makes them, for OMEMO 2; the two identity forms converted; over curve25519-dalek |
+| `src/store.rs` | `Store`: identity, signed pre-key (signed for both profiles) and the one before it, 100 one-time pre-keys, `Bundle` per profile, `to_bytes` |
+| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions; `AnySession`, either profile behind one type, and `record_profile` |
+| `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together; `seal_v2` and `open_v2`: OMEMO 2's HKDF, AES-256-CBC and truncated HMAC |
 | `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |
-| `tests/interop.rs` | the picomemo oracle (feature `oracle`) |
+| `tests/interop.rs` | the picomemo oracle (feature `oracle`), OMEMO 0.3 and OMEMO 2 |
+| `tests/twomemo.rs` | the python-twomemo oracle for OMEMO 2, over `tests/fixtures/twomemo/` (and `generate.py`, which wrote them) |
 | `tests/wipe.rs` | a global allocator that looks through freed memory for the secrets a case watches: what the crate frees holds none |
-| `tests/picomemo/` | picomemo, vendored, and `shim.c`, the sizes of its structs |
+| `tests/picomemo/` | picomemo, vendored; `shim.c`, the sizes of its structs; `omemo2.c`, picomemo built a second time as OMEMO 2 with its names prefixed `omemo2` |
 | `tests/vectors/libsignal.rs` | libsignal's known answers for the X3DH and the first chains, included by `src/session.rs`'s tests |
-| `tests/fixtures/` | stores, sessions and messages written by the version 1 code, for the upgrade test |
+| `tests/fixtures/` | stores, sessions and messages written by the version 1 code, for the upgrade tests; `twomemo/`, the second oracle's |
 
 The ratchet is generic over a `Profile`: OMEMO 2 differs from 0.3 in
-constants and encodings, not in the ratchet, and will be a second type.
-`Session<Legacy>` is the only one now, and the only one the C ABI has. The
-header notes where a profile argument would go. Hashing, AES and X25519 come
-from tacky-crypto, and the Edwards arithmetic for XEdDSA from
-curve25519-dalek. The crate implements no primitive itself.
+constants and encodings, not in the ratchet. `Legacy` and `V2` are its two
+types; the C ABI holds either behind one session handle (`AnySession`) and
+takes a profile number in its `_profile` functions, the ones without the
+suffix staying OMEMO 0.3's. Hashing, AES and X25519 come from tacky-crypto,
+and the Edwards arithmetic for XEdDSA from curve25519-dalek. The crate
+implements no primitive itself.
+
+## OMEMO 2
+
+`V2` is picomemo's `OMEMO2` build (its `#ifdef OMEMO2` code) and XEP-0384
+0.9.1: no version byte, no 0x05 in front of keys, the KDF infos "OMEMO
+X3DH", "OMEMO Root Chain" and "OMEMO Message Key Material", the protobuf
+`OMEMOMessage` (n 1, pn 2, dh_pub 3, ciphertext 4) with its MAC, HMAC-SHA256
+over the two identity keys and the message cut to 16 bytes, in an
+`OMEMOAuthenticatedMessage` (mac 1, message 2), and the `OMEMOKeyExchange`
+(pk_id 1, spk_id 2, ik 3, ek 4, message 5) around that. The payload is
+`payload::seal_v2`: HKDF-SHA-256 of a fresh 32-byte key (32 zero bytes of
+salt, "OMEMO Payload") into an AES-256 key, an HMAC key and an IV,
+AES-256-CBC with PKCS #7, and the HMAC over the ciphertext cut to 16 bytes;
+the key and that MAC, 48 bytes, are what each session wraps, and no IV
+travels.
+
+**The MAC's associated data** is XEP-0384's AD = IK_A ‖ IK_B: the
+initiator's identity key first in both directions, as python-twomemo and
+libomemo-c (Kaidan, Dino) bind it. Here we part from picomemo, whose OMEMO 2
+build keeps OMEMO 0.3's order, the sender's key first: against it the
+responder's messages fail the initiator's check, either way round. The
+picomemo tests bridge that one difference (`Pico` in `tests/interop.rs`
+hands picomemo its two keys swapped where the orders differ) and show it
+unbridged; python-twomemo, the second oracle, needs no bridge.
+
+**One identity, two encodings.** The store keeps one X25519 identity
+secret. OMEMO 0.3 publishes its X25519 key, as before; OMEMO 2 publishes the
+Ed25519 point of the same secret with its sign bit cleared (the XEdDSA
+specification's `calculate_key_pair`, the scalar negated when needed), and
+signs with plain Ed25519 under it, so any Ed25519 verifier takes our
+signatures. A peer's OMEMO 2 key is converted to X25519 (the birational map,
+its sign bit dropped) for the X3DH; the MAC binds both keys in their Ed25519
+form, as published. picomemo makes its OMEMO 2 identity from an Ed25519 seed,
+so its keys come with either sign bit; it signs as we do (hacl's `EdSignMod`,
+the nonce over the scalar), and with the same random bytes our signatures
+are its own byte for byte.
+
+**One store for both.** The signed pre-key and the one-time pre-keys are
+shared by the two bundles, under the same ids: one rotation, one refill, one
+count, and a pre-key consumed by a key exchange of either profile is gone
+from both. Only the signed pre-key's signature differs, so a signed pre-key
+carries two (OMEMO 0.3's over `0x05 ‖ key`, OMEMO 2's over the 32 bytes). The
+KDF infos keep the profiles' secrets apart and the two signed messages differ
+in length; XEP-0384 says nothing against the sharing. The store record gains
+the second signature as field 4 of each signed pre-key; a record without it
+(every store kept before 2026-10-10, `tests/fixtures`) reads as it was and
+has it made on reading, and the record it is written back as is the old one
+plus that field, which the old code reads past.
+
+Because an OMEMO 2 signature also verifies as a libsignal one under the same
+identity (its s has a clear top bit, which names exactly the point it was
+made under), and a libsignal one with a clear top bit as an OMEMO 2 one, the
+C ABI's `store_sign` refuses under either profile what either reads as a
+signed pre-key: 32 bytes, or 33 beginning 0x05.
+
+Session records carry their profile (field 15, 2 for OMEMO 2); a record of
+version 1, from before 2026-10-07, is OMEMO 0.3's.
+
+The departures below apply to OMEMO 2 as they are written, with two
+notes: the version byte and the libsignal form of XEdDSA are OMEMO 0.3's
+alone (OMEMO 2 has no version byte and signs as the specification says),
+and a key exchange without a one-time pre-key, which we still accept and
+make, is a protocol error to picomemo and to XEP-0384's schema (pk_id is
+required), so other OMEMO 2 clients refuse ours: the host should always pick
+a pre-key from a bundle that has one. Our heartbeat wraps what the host
+gives; XEP-0384 0.8 has an OMEMO 2 empty message wrap 32 zero bytes, as
+picomemo's does.
 
 ## Where it parts from libsignal and picomemo
 
@@ -109,8 +179,10 @@ tests are left out. With it, `build.rs` compiles picomemo's `omemo.c`, its
 HACL* curve arithmetic (`hacl.c`) and `shim.c` into the test build.
 `tests/interop.rs` supplies the symmetric half of picomemo's driver (HMAC,
 HKDF, AES-CBC, AES-GCM, compare) from tacky-crypto, so the only C crypto
-linked in is the curve. The tests then hold this ratchet against picomemo in
-both directions:
+linked in is the curve. `omemo.c` is compiled twice, the second time as
+OMEMO 2 (`tests/picomemo/omemo2.c`), sharing the driver and hacl. The tests
+then hold this ratchet against picomemo in both directions, under each
+profile:
 
 - either side initiates and the other accepts;
 - XEdDSA signatures over a signed pre-key come out byte for byte the same
@@ -125,7 +197,14 @@ both directions:
 - picomemo refuses a key exchange without a one-time pre-key, which it
   cannot make either;
 - heartbeats go both ways;
-- a session restored from `to_bytes` keeps talking.
+- a session restored from `to_bytes` keeps talking;
+- for OMEMO 2 besides (picomemo's MAC order bridged, see above): our
+  Ed25519 identity is hacl's point of the secret
+  with the bit cleared and maps back to the X25519 key, our signatures are
+  hacl's byte for byte and verify both ways, picomemo's seed-made identities
+  of either sign bit hold sessions, OMEMO 0.3's signature or identity form is
+  refused under OMEMO 2, and one store holds a session of each profile with
+  picomemo's two builds at once, the pre-key one used gone for the other.
 
 What picomemo cannot check, it shares or lacks: its symmetric half is
 tacky-crypto here, its XEdDSA signer is reached through a transcription of
@@ -136,7 +215,19 @@ libsignal-protocol-java's RatchetingSessionTest and libsignal-protocol-c's
 chain-key vector (`tests/vectors/libsignal.rs`, where their source and the
 one difference, an unclamped key in Alice's half, are written down), and
 the variant with a one-time pre-key against values computed apart with
-pyca/cryptography.
+pyca/cryptography. OMEMO 2's X3DH, first chain, message keys, a whole
+first `OMEMOKeyExchange` byte for byte and a payload are held against values
+computed apart with pyca/cryptography from XEP-0384's text, and Ed25519
+verification against RFC 8032's vectors.
+
+`tests/twomemo.rs` is the second oracle, python-twomemo 1.2.0 (Syndace's
+OMEMO 2 backend of python-omemo, what slixmpp-omemo and the test bot run):
+fixtures written by `tests/fixtures/twomemo/generate.py` and the ignored
+`generate` test taking turns, checked in. twomemo's bundle (a seed-made
+identity) verifies here and starts a session, its key exchange and payload
+open here, and our key exchange opened there (the script checks its payload)
+with twomemo's reply on that session opening here, which only a session
+built from our key exchange can do. It runs without the `oracle` feature.
 
 Out-of-order delivery is tested only where we receive. picomemo's default
 callbacks drop the keys it skips.
@@ -154,8 +245,3 @@ do not provoke one by one. One catch: the `#[no_mangle]` functions exist,
 uncalled, in every test binary that links the crate, and llvm-cov takes
 their counts from the first object it is given. Give it the `ffi` test
 binary first.
-
-## Not yet
-
-- OMEMO 2: a second `Profile`, its payload in `payload.rs`, its Ed25519
-  identity in `xeddsa.rs`, and a profile argument in the ABI.

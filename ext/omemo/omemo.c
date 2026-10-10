@@ -5,27 +5,34 @@
  * `tackyomemo`, its commands ::tacky::ratchet and its errorcode
  * {ATCL tackyomemo ...}.
  *
+ * PROFILE is `legacy` (OMEMO 0.3, the default wherever ?-profile? is
+ * optional) or `v2` (OMEMO 2).
+ *
  *   tacky::omemo::ratchet store new | from_bytes BYTES               -> STORE
- *   tacky::omemo::ratchet store to_bytes | identity | bundle | refill_prekeys |
+ *   tacky::omemo::ratchet store to_bytes | refill_prekeys |
  *                        rotate_signed_prekey | forget_previous_signed_prekey |
  *                        free  STORE
- *   tacky::omemo::ratchet store sign STORE BYTES                      -> SIG
- *   tacky::omemo::ratchet fingerprint KEY                             -> 64 hex digits
- *   tacky::omemo::ratchet verify KEY BYTES SIG                        -> 1|0
+ *   tacky::omemo::ratchet store identity | bundle  STORE ?-profile PROFILE?
+ *   tacky::omemo::ratchet store sign STORE BYTES ?-profile PROFILE?   -> SIG
+ *   tacky::omemo::ratchet fingerprint KEY ?-profile PROFILE?          -> 64 hex digits
+ *   tacky::omemo::ratchet verify KEY BYTES SIG ?-profile PROFILE?     -> 1|0
+ *   tacky::omemo::ratchet identity_convert KEY -from PROFILE -to PROFILE -> KEY
  *   tacky::omemo::ratchet session initiate STORE -identity KEY
  *                        -signed_prekey {id N key KEY signature SIG}
- *                        ?-prekey {id N key KEY}?              -> SESSION
- *   tacky::omemo::ratchet session accept STORE BYTES
+ *                        ?-prekey {id N key KEY}? ?-profile PROFILE? -> SESSION
+ *   tacky::omemo::ratchet session accept STORE BYTES ?-profile PROFILE?
  *                        -> {session SESSION key_material BYTES used_prekey N}
+ *   tacky::omemo::ratchet session profile SESSION              -> PROFILE
  *   tacky::omemo::ratchet session encrypt_key SESSION STORE MATERIAL
  *                        -> {bytes BYTES prekey 0|1}
  *   tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY
  *                        -> {key_material BYTES used_prekey N}
  *   tacky::omemo::ratchet session wants_heartbeat | remote_identity | to_bytes |
  *                        free  SESSION;  from_bytes BYTES      -> SESSION
- *   tacky::omemo::ratchet session prekey_identity BYTES        -> KEY
+ *   tacky::omemo::ratchet session prekey_identity BYTES ?-profile PROFILE? -> KEY
  *   tacky::omemo::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES}
- *   tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT         -> PLAINTEXT
+ *   tacky::omemo::ratchet payload seal PLAINTEXT -profile v2 -> {ciphertext BYTES key_material BYTES}
+ *   tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT ?-profile PROFILE? -> PLAINTEXT
  *
  * The contract, what each returns and when to persist what, is README.md
  * here and the header; everything OMEMO means beyond the ratchet is
@@ -246,6 +253,37 @@ pair_dict(const char *k1, Tcl_Obj *v1, const char *k2, Tcl_Obj *v2)
     return d;
 }
 
+/* ---- profiles ------------------------------------------------------------ */
+
+static const char *const profile_names[] = {"legacy", "v2", NULL};
+
+/* The profile a word names, as the ABI numbers it; Tcl's own error for
+ * another word. */
+static int
+get_profile(Tcl_Interp *interp, Tcl_Obj *obj, int *profile)
+{
+    int i;
+    if (Tcl_GetIndexFromObj(interp, obj, profile_names, "profile", TCL_EXACT, &i) != TCL_OK) return TCL_ERROR;
+    *profile = i == 0 ? TACKY_OMEMO_PROFILE_LEGACY : TACKY_OMEMO_PROFILE_V2;
+    return TCL_OK;
+}
+
+/* A command of `fixed` words and an optional `-profile PROFILE` after them:
+ * the profile into *profile (legacy without the option), else the usage
+ * error. */
+static int
+profile_tail(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size fixed,
+             const char *usage, int *profile)
+{
+    static const char *const options[] = {"-profile", NULL};
+    int which;
+    *profile = TACKY_OMEMO_PROFILE_LEGACY;
+    if (objc == fixed) return TCL_OK;
+    if (objc != fixed + 2) return atcl_wrong_args(interp, 1, objv, usage);
+    if (Tcl_GetIndexFromObj(interp, objv[fixed], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
+    return get_profile(interp, objv[fixed + 1], profile);
+}
+
 /* ---- the store ----------------------------------------------------------- */
 
 /* tacky::omemo::ratchet store new -> STORE */
@@ -310,24 +348,25 @@ StoreFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet store identity STORE -> KEY */
+/* tacky::omemo::ratchet store identity STORE ?-profile PROFILE? -> KEY */
 static int
 StoreIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     tacky_omemo_store_t *store;
     uint8_t key[32];
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
+    if (profile_tail(interp, objc, objv, 2, "store ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_store_identity(store, key);
+    rc = tacky_omemo_store_identity_profile(profile, store, key);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_bytes(key, sizeof key));
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet store bundle STORE
- *   -> {identity KEY signed_prekey {id N key KEY signature SIG} prekeys {{id N key KEY} ...}} */
+/* tacky::omemo::ratchet store bundle STORE ?-profile PROFILE?
+ *   -> {identity KEY signed_prekey {id N key KEY signature SIG} prekeys {{id N key KEY} ...}},
+ * the identity and the signature in that profile's forms */
 static int
 StoreBundleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -337,15 +376,15 @@ StoreBundleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     tacky_omemo_prekey_t *prekeys = NULL;
     size_t n = 0, i;
     Tcl_Obj *list, *signed_prekey, *bundle;
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "store");
+    if (profile_tail(interp, objc, objv, 2, "store ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_store_identity(store, identity);
-    if (rc == 0) rc = tacky_omemo_store_bundle(store, &spk_id, spk, signature, NULL, 0, &n);
+    rc = tacky_omemo_store_identity_profile(profile, store, identity);
+    if (rc == 0) rc = tacky_omemo_store_bundle_profile(profile, store, &spk_id, spk, signature, NULL, 0, &n);
     if (rc == TACKY_OMEMO_E_LENGTH) {
         prekeys = (tacky_omemo_prekey_t *) Tcl_Alloc(n * sizeof *prekeys);
-        rc = tacky_omemo_store_bundle(store, &spk_id, spk, signature, prekeys, n, &n);
+        rc = tacky_omemo_store_bundle_profile(profile, store, &spk_id, spk, signature, prekeys, n, &n);
     }
     if (rc != 0) {
         Tcl_Free((char *) prekeys);
@@ -411,15 +450,17 @@ StoreForgetCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet fingerprint KEY -> 64 hex digits */
+/* tacky::omemo::ratchet fingerprint KEY ?-profile PROFILE? -> 64 hex digits:
+ * the hex of either profile's key, the profile only checked */
 static int
 FingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const unsigned char *key;
     char hex[64];
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "key");
+    if (profile_tail(interp, objc, objv, 2, "key ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
+    (void) profile;
     if ((key = fixed_bytes(interp, objv[1], 32, "an identity key")) == NULL) return TCL_ERROR;
     rc = tacky_omemo_fingerprint(key, hex);
     if (rc != 0) return fail(interp, objv, rc);
@@ -427,7 +468,7 @@ FingerprintCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet store sign STORE BYTES -> SIG */
+/* tacky::omemo::ratchet store sign STORE BYTES ?-profile PROFILE? -> SIG */
 static int
 StoreSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -435,66 +476,90 @@ StoreSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     const unsigned char *message;
     Tcl_Size len;
     uint8_t signature[64];
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "store bytes");
+    if (profile_tail(interp, objc, objv, 3, "store bytes ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[2], &len)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_store_sign(store, message, (size_t) len, signature);
+    rc = tacky_omemo_store_sign_profile(profile, store, message, (size_t) len, signature);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_bytes(signature, sizeof signature));
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet verify KEY BYTES SIG -> 1|0. A signature that does not
- * verify is an answer, not an error: CRYPTO is 0, anything else raises. */
+/* tacky::omemo::ratchet verify KEY BYTES SIG ?-profile PROFILE? -> 1|0. A
+ * signature that does not verify is an answer, not an error: CRYPTO is 0,
+ * anything else raises. */
 static int
 VerifyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const unsigned char *key, *message, *signature;
     Tcl_Size len;
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "key bytes signature");
+    if (profile_tail(interp, objc, objv, 4, "key bytes signature ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((key = fixed_bytes(interp, objv[1], 32, "an identity key")) == NULL
         || (message = atcl_bytes(interp, objv[2], &len)) == NULL
         || (signature = fixed_bytes(interp, objv[3], 64, "a signature")) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_verify(key, message, (size_t) len, signature);
+    rc = tacky_omemo_verify_profile(profile, key, message, (size_t) len, signature);
     if (rc != 0 && rc != TACKY_OMEMO_E_CRYPTO) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, Tcl_NewBooleanObj(rc == 0));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet identity_convert KEY -from PROFILE -to PROFILE -> KEY:
+ * one identity in the other profile's encoding */
+static int
+IdentityConvertCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    static const char *const options[] = {"-from", "-to", NULL};
+    const char *usage = "key -from profile -to profile";
+    int profiles[2] = {0, 0}, which, rc;
+    const unsigned char *key;
+    uint8_t out[32];
+    Tcl_Size i;
+    (void) cd;
+    if (objc != 6) return atcl_wrong_args(interp, 1, objv, usage);
+    for (i = 2; i < objc; i += 2) {
+        if (Tcl_GetIndexFromObj(interp, objv[i], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
+        if (get_profile(interp, objv[i + 1], &profiles[which]) != TCL_OK) return TCL_ERROR;
+    }
+    if (profiles[0] == 0 || profiles[1] == 0) return atcl_wrong_args(interp, 1, objv, usage);
+    if ((key = fixed_bytes(interp, objv[1], 32, "an identity key")) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_identity_convert(profiles[0], profiles[1], key, out);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, atcl_new_bytes(out, sizeof out));
     return TCL_OK;
 }
 
 /* ---- sessions ------------------------------------------------------------ */
 
 /* tacky::omemo::ratchet session initiate STORE -identity KEY
- *     -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}? -> SESSION */
+ *     -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}?
+ *     ?-profile PROFILE? -> SESSION */
+#define INITIATE_USAGE \
+    "store -identity key -signed_prekey {id n key key signature sig} ?-prekey {id n key key}? ?-profile profile?"
 static int
 SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     tacky_omemo_store_t *store;
-    static const char *const options[] = {"-identity", "-signed_prekey", "-prekey", NULL};
-    Tcl_Obj *given[3] = {NULL, NULL, NULL};
+    static const char *const options[] = {"-identity", "-signed_prekey", "-prekey", "-profile", NULL};
+    Tcl_Obj *given[4] = {NULL, NULL, NULL, NULL};
     const unsigned char *identity, *spk, *signature, *prekey = NULL;
     uint32_t spk_id, prekey_id = 0;
     tacky_omemo_session_t *session = NULL;
     Tcl_Obj *v;
     Tcl_Size i;
-    int which, rc;
+    int which, rc, profile = TACKY_OMEMO_PROFILE_LEGACY;
     (void) cd;
-    if (objc < 6 || objc % 2 != 0) {
-        return atcl_wrong_args(interp, 1, objv,
-            "store -identity key -signed_prekey {id n key key signature sig} ?-prekey {id n key key}?");
-    }
+    if (objc < 6 || objc % 2 != 0) return atcl_wrong_args(interp, 1, objv, INITIATE_USAGE);
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     for (i = 2; i < objc; i += 2) {
         if (Tcl_GetIndexFromObj(interp, objv[i], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
         given[which] = objv[i + 1];
     }
-    if (given[0] == NULL || given[1] == NULL) {
-        return atcl_wrong_args(interp, 1, objv,
-            "store -identity key -signed_prekey {id n key key signature sig} ?-prekey {id n key key}?");
-    }
+    if (given[0] == NULL || given[1] == NULL) return atcl_wrong_args(interp, 1, objv, INITIATE_USAGE);
+    if (given[3] != NULL && get_profile(interp, given[3], &profile) != TCL_OK) return TCL_ERROR;
     if ((identity = fixed_bytes(interp, given[0], 32, "-identity")) == NULL) return TCL_ERROR;
     if ((v = field(interp, given[1], "-signed_prekey", "id")) == NULL || get_id(interp, v, &spk_id) != TCL_OK) return TCL_ERROR;
     if ((v = field(interp, given[1], "-signed_prekey", "key")) == NULL
@@ -506,13 +571,13 @@ SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
         if ((v = field(interp, given[2], "-prekey", "key")) == NULL
             || (prekey = fixed_bytes(interp, v, 32, "-prekey's key")) == NULL) return TCL_ERROR;
     }
-    rc = tacky_omemo_session_initiate(store, identity, spk_id, spk, signature, prekey_id, prekey, &session);
+    rc = tacky_omemo_session_initiate_profile(profile, store, identity, spk_id, spk, signature, prekey_id, prekey, &session);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(sessions(interp), session));
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet session accept STORE BYTES
+/* tacky::omemo::ratchet session accept STORE BYTES ?-profile PROFILE?
  *   -> {session SESSION key_material BYTES used_prekey N} */
 static int
 SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -525,14 +590,14 @@ SessionAcceptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     uint8_t small[STEP_ROOM];
     size_t len = 0;
     uint32_t used = 0;
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "store bytes");
+    if (profile_tail(interp, objc, objv, 3, "store bytes ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[2], &mlen)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_session_accept(store, message, (size_t) mlen, &session, small, sizeof small, &len, &used);
+    rc = tacky_omemo_session_accept_profile(profile, store, message, (size_t) mlen, &session, small, sizeof small, &len, &used);
     if (rc == TACKY_OMEMO_E_LENGTH) {
-        rc = tacky_omemo_session_accept(store, message, (size_t) mlen, &session, room(&key, len), len, &len, &used);
+        rc = tacky_omemo_session_accept_profile(profile, store, message, (size_t) mlen, &session, room(&key, len), len, &len, &used);
     }
     if (rc != 0) {
         wipe(small, sizeof small);
@@ -633,21 +698,37 @@ SessionRemoteIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *c
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet session prekey_identity BYTES -> KEY: the identity a
- * pre-key message claims, for a decrypt_key refused with IDENTITY. */
+/* tacky::omemo::ratchet session prekey_identity BYTES ?-profile PROFILE? -> KEY:
+ * the identity a pre-key message claims, for a decrypt_key refused with
+ * IDENTITY, in that profile's encoding. */
 static int
 SessionPrekeyIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     const unsigned char *message;
     Tcl_Size len;
     uint8_t key[32];
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "bytes");
+    if (profile_tail(interp, objc, objv, 2, "bytes ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((message = atcl_bytes(interp, objv[1], &len)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_prekey_message_identity(message, (size_t) len, key);
+    rc = tacky_omemo_prekey_message_identity_profile(profile, message, (size_t) len, key);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_new_bytes(key, sizeof key));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet session profile SESSION -> legacy|v2 */
+static int
+SessionProfileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_session_t *session;
+    int rc, profile = 0;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
+    if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    rc = tacky_omemo_session_profile(session, &profile);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_SetObjResult(interp, Tcl_NewStringObj(profile_names[profile == TACKY_OMEMO_PROFILE_V2], -1));
     return TCL_OK;
 }
 
@@ -701,7 +782,29 @@ SessionFreeCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
 
 /* ---- payloads ------------------------------------------------------------ */
 
-/* tacky::omemo::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES} */
+/* tacky::omemo::ratchet payload seal PLAINTEXT -profile v2
+ *   -> {ciphertext BYTES key_material BYTES}, the material 48 bytes */
+static int
+PayloadSealV2(Tcl_Interp *interp, Tcl_Obj *const objv[], const unsigned char *plain, Tcl_Size plen)
+{
+    uint8_t material[48];
+    Tcl_Obj *out = NULL, *result;
+    size_t len = 0;
+    int rc;
+    rc = tacky_omemo_payload_seal_v2(plain, (size_t) plen, material, NULL, 0, &len);
+    if (rc == TACKY_OMEMO_E_LENGTH) rc = tacky_omemo_payload_seal_v2(plain, (size_t) plen, material, room(&out, len), len, &len);
+    if (rc != 0) {
+        wipe(material, sizeof material);
+        return fail_fetch(interp, objv, rc, out);
+    }
+    result = pair_dict("ciphertext", fetched(out, len), "key_material", atcl_new_bytes(material, sizeof material));
+    wipe(material, sizeof material);
+    Tcl_SetObjResult(interp, result);
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet payload seal PLAINTEXT ?-profile PROFILE?
+ *   -> {iv IV ciphertext BYTES key_material BYTES} (legacy) */
 static int
 PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -710,10 +813,11 @@ PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     uint8_t iv[12], material[32];
     Tcl_Obj *out = NULL, *result;
     size_t len = 0;
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "plaintext");
+    if (profile_tail(interp, objc, objv, 2, "plaintext ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((plain = atcl_bytes(interp, objv[1], &plen)) == NULL) return TCL_ERROR;
+    if (profile == TACKY_OMEMO_PROFILE_V2) return PayloadSealV2(interp, objv, plain, plen);
     rc = tacky_omemo_payload_seal(plain, (size_t) plen, iv, material, NULL, 0, &len);
     if (rc == TACKY_OMEMO_E_LENGTH) rc = tacky_omemo_payload_seal(plain, (size_t) plen, iv, material, room(&out, len), len, &len);
     if (rc != 0) {
@@ -727,7 +831,8 @@ PayloadSealCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     return TCL_OK;
 }
 
-/* tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT -> PLAINTEXT */
+/* tacky::omemo::ratchet payload open MATERIAL IV CIPHERTEXT ?-profile PROFILE?
+ *   -> PLAINTEXT; for v2 the IV is empty, OMEMO 2 deriving its own */
 static int
 PayloadOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -735,15 +840,23 @@ PayloadOpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[
     Tcl_Size mlen, ivlen, clen;
     Tcl_Obj *out = NULL;
     size_t len = 0;
-    int rc;
+    int rc, profile;
     (void) cd;
-    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "material iv ciphertext");
+    if (profile_tail(interp, objc, objv, 4, "material iv ciphertext ?-profile profile?", &profile) != TCL_OK) return TCL_ERROR;
     if ((material = atcl_bytes(interp, objv[1], &mlen)) == NULL
         || (iv = atcl_bytes(interp, objv[2], &ivlen)) == NULL
         || (ciphertext = atcl_bytes(interp, objv[3], &clen)) == NULL) return TCL_ERROR;
-    rc = tacky_omemo_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, NULL, 0, &len);
-    if (rc == TACKY_OMEMO_E_LENGTH) {
-        rc = tacky_omemo_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, room(&out, len), len, &len);
+    if (profile == TACKY_OMEMO_PROFILE_V2) {
+        if (ivlen != 0) return bad_value(interp, "an OMEMO 2 payload has no IV: pass {}");
+        rc = tacky_omemo_payload_open_v2(material, (size_t) mlen, ciphertext, (size_t) clen, NULL, 0, &len);
+        if (rc == TACKY_OMEMO_E_LENGTH) {
+            rc = tacky_omemo_payload_open_v2(material, (size_t) mlen, ciphertext, (size_t) clen, room(&out, len), len, &len);
+        }
+    } else {
+        rc = tacky_omemo_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, NULL, 0, &len);
+        if (rc == TACKY_OMEMO_E_LENGTH) {
+            rc = tacky_omemo_payload_open(material, (size_t) mlen, iv, (size_t) ivlen, ciphertext, (size_t) clen, room(&out, len), len, &len);
+        }
     }
     if (rc != 0) return fail_fetch(interp, objv, rc, out);
     Tcl_SetObjResult(interp, fetched(out, len));
@@ -772,6 +885,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::store::sign",                 StoreSignCmd},
         {"::tacky::omemo::ratchet::fingerprint",                 FingerprintCmd},
         {"::tacky::omemo::ratchet::verify",                      VerifyCmd},
+        {"::tacky::omemo::ratchet::identity_convert",            IdentityConvertCmd},
         {"::tacky::omemo::ratchet::session::initiate",           SessionInitiateCmd},
         {"::tacky::omemo::ratchet::session::accept",             SessionAcceptCmd},
         {"::tacky::omemo::ratchet::session::encrypt_key",        SessionEncryptCmd},
@@ -779,6 +893,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::session::wants_heartbeat",    SessionHeartbeatCmd},
         {"::tacky::omemo::ratchet::session::remote_identity",    SessionRemoteIdentityCmd},
         {"::tacky::omemo::ratchet::session::prekey_identity",    SessionPrekeyIdentityCmd},
+        {"::tacky::omemo::ratchet::session::profile",            SessionProfileCmd},
         {"::tacky::omemo::ratchet::session::to_bytes",           SessionToBytesCmd},
         {"::tacky::omemo::ratchet::session::from_bytes",         SessionFromBytesCmd},
         {"::tacky::omemo::ratchet::session::free",               SessionFreeCmd},
@@ -795,7 +910,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
             " foreach e {store session payload} {"
             "  namespace eval $e {namespace export *; namespace ensemble create} };"
             " unset e;"
-            " namespace export store session payload fingerprint verify;"
+            " namespace export store session payload fingerprint verify identity_convert;"
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }

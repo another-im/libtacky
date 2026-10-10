@@ -20,7 +20,7 @@ use tacky_crypto::hash::{self, Hash};
 use tacky_omemo::protobuf::{self, Value, Writer};
 use tacky_omemo::session::{PeerBundle, Session};
 use tacky_omemo::store::Store;
-use tacky_omemo::{Key, Legacy, wire};
+use tacky_omemo::{Key, Legacy, Profile, V2, payload, wire, xeddsa};
 
 type Omemo = Session<Legacy>;
 
@@ -218,6 +218,72 @@ fn an_x3dh_with_a_prekey_leaves_no_agreement_in_freed_memory() {
         drop((session, unwrapped));
     });
     assert_eq!(found, 0, "an X3DH agreement was freed unwiped");
+}
+
+/// The same under OMEMO 2, whose key exchange names the peer's identity in
+/// its Ed25519 form: the agreement with it is converted first.
+#[test]
+fn an_omemo2_x3dh_with_a_prekey_leaves_no_agreement_in_freed_memory() {
+    let _case = case();
+    let alice = Store::generate().unwrap();
+    let mut bob = Store::generate().unwrap();
+    let bundle = bob.bundle_for::<V2>();
+    let (id, public, signature) = bundle.signed_prekey;
+    let peer = PeerBundle { identity: bundle.identity, signed_prekey: (id, public), signature, prekey: Some(bundle.prekeys[0]) };
+    let mut a = Session::<V2>::initiate(&alice, &peer).unwrap();
+    let (first, _) = a.encrypt_key(&alice, b"first").unwrap();
+    let message = wire::parse_prekey_message::<V2>(&first).unwrap();
+    let record = bob.to_bytes();
+    let fields = protobuf::fields(&record).unwrap();
+    let identity = key_field(&fields, 1);
+    let signed = key_field(&protobuf::fields(protobuf::bytes(&fields, 2).unwrap().unwrap()).unwrap(), 2);
+    let prekey = fields
+        .iter()
+        .filter(|(number, _)| *number == 4)
+        .map(|(_, value)| match value {
+            Value::Bytes(entry) => protobuf::fields(entry).unwrap(),
+            Value::Varint(_) => unreachable!(),
+        })
+        .find(|entry| protobuf::uint(entry, 1).unwrap() == message.prekey_id.map(u64::from))
+        .map(|entry| key_field(&entry, 2))
+        .unwrap();
+    let x25519 = |secret: &Key, public: &Key| tacky_crypto::curve::x25519(secret, public).unwrap();
+    let their_identity = xeddsa::ed25519_to_montgomery(&message.identity).unwrap();
+    let agreements = [x25519(&signed, &their_identity), x25519(&identity, &message.base), x25519(&signed, &message.base), x25519(&prekey, &message.base)];
+    let found = found_while(&agreements, || {
+        let (session, unwrapped) = Session::<V2>::accept(&mut bob, &first).unwrap();
+        drop((session, unwrapped));
+    });
+    assert_eq!(found, 0, "an OMEMO 2 X3DH agreement was freed unwiped");
+}
+
+/// An OMEMO 2 payload sealed and opened leaves neither its key nor the
+/// keys HKDF derives from it behind; nor does an OMEMO 2 signature leave
+/// the identity's scalar, which signing negates into a value of its own.
+#[test]
+fn omemo2_payloads_and_signatures_leave_no_key_in_freed_memory() {
+    let _case = case();
+    let sealed = payload::seal_v2(b"<envelope xmlns='urn:xmpp:sce:1'/>").unwrap();
+    let key: Key = sealed.key_material[..32].try_into().unwrap();
+    let mut derived = [0; 80];
+    hash::hkdf_sha256(&[0; 32], &key, b"OMEMO Payload", &mut derived).unwrap();
+    let mac_key: Key = derived[32..64].try_into().unwrap();
+    let ciphertext = sealed.ciphertext.clone();
+    let material = sealed.key_material;
+    let found = found_while(&[key, mac_key], || {
+        drop(payload::open_v2(&material, &ciphertext).unwrap());
+        drop(sealed);
+    });
+    assert_eq!(found, 0, "a payload key was freed unwiped");
+
+    let store = Store::generate().unwrap();
+    let secret = store.identity().secret;
+    let found = found_while(&[secret], || {
+        let signature = V2::sign(&secret, b"a message to sign", &[7; 64]);
+        std::hint::black_box(signature);
+        drop(Store::from_bytes(&store.to_bytes()).unwrap());
+    });
+    assert_eq!(found, 0, "the identity secret was freed unwiped");
 }
 
 #[test]

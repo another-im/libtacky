@@ -2,8 +2,9 @@
  * tacky_omemo.h - C ABI of the OMEMO ratchet.
  *
  * A device's keys (the store), a session per peer device, and the payload
- * cipher of OMEMO 0.3 (XEP-0384, eu.siacs.conversations.axolotl),
- * implemented in Rust (tacky-omemo). What the Tcl glue calls, and
+ * cipher of OMEMO 0.3 (XEP-0384, eu.siacs.conversations.axolotl) and of
+ * OMEMO 2 (urn:xmpp:omemo:2, XEP-0384 0.8 and later), implemented in Rust
+ * (tacky-omemo). What the Tcl glue calls, and
  * nothing of XMPP: the caller publishes the bundle, carries the bytes in
  * stanzas, keeps the store's and the sessions' bytes, and decides whom to
  * trust.
@@ -76,13 +77,24 @@ extern "C" {
  * session with it is started only through tacky_omemo_session_accept. */
 #define TACKY_OMEMO_E_IDENTITY (-7)
 
+/* The two profiles, for the _profile functions' `profile` argument; any
+ * other number is TACKY_OMEMO_E_ENCODING. The functions without the suffix
+ * are OMEMO 0.3's, as they were before OMEMO 2 came. */
+#define TACKY_OMEMO_PROFILE_LEGACY 1   /* OMEMO 0.3, eu.siacs.conversations.axolotl */
+#define TACKY_OMEMO_PROFILE_V2     2   /* OMEMO 2, urn:xmpp:omemo:2 */
+
 /* A device's keys: the identity, the signed pre-key (and the one before it,
- * kept through one rotation), and the one-time pre-keys. */
+ * kept through one rotation), and the one-time pre-keys. One store serves
+ * both profiles: one identity secret, published as each profile encodes it
+ * (OMEMO 0.3: the X25519 key; OMEMO 2: its Ed25519 form, sign bit clear),
+ * and the same signed pre-key and one-time pre-keys under the same ids in
+ * both bundles, the signed pre-key signed once per profile. A one-time
+ * pre-key a key exchange of either profile consumed is gone from both. */
 typedef struct tacky_omemo_store tacky_omemo_store_t;
 
-/* The ratchet with one peer device. OMEMO 0.3 alone for now: OMEMO 2 will
- * come as a profile argument to _initiate, _accept and _from_bytes, the
- * handle staying this one type. */
+/* The ratchet with one peer device, of either profile: the one it was
+ * started under (_initiate_profile, _accept_profile) or the one its bytes
+ * name (_from_bytes). Every other session function follows its profile. */
 typedef struct tacky_omemo_session tacky_omemo_session_t;
 
 /* A one-time pre-key as the bundle publishes it. Ids are never 0. */
@@ -96,7 +108,10 @@ typedef struct tacky_omemo_prekey {
 int tacky_omemo_store_new(tacky_omemo_store_t **out);
 
 /* A store from what tacky_omemo_store_to_bytes gave, into `*out`;
- * TACKY_OMEMO_E_ENCODING for anything else. */
+ * TACKY_OMEMO_E_ENCODING for anything else. A store written before OMEMO 2
+ * (2026-10-10) reads as it was and gains OMEMO 2's signature over its
+ * signed pre-key here, which takes randomness (TACKY_OMEMO_E_RANDOM); persist
+ * it again. */
 int tacky_omemo_store_from_bytes(const uint8_t *data, size_t len,
                                    tacky_omemo_store_t **out);
 
@@ -107,21 +122,40 @@ int tacky_omemo_store_to_bytes(const tacky_omemo_store_t *store,
 
 void tacky_omemo_store_free(tacky_omemo_store_t *store);
 
-/* The identity public key: raw, without the 0x05 the bundle's XML carries. */
+/* The identity public key: raw, without the 0x05 the bundle's XML carries.
+ * OMEMO 0.3's (the X25519 key). */
 int tacky_omemo_store_identity(const tacky_omemo_store_t *store,
                                  uint8_t out[32]);
+
+/* The identity public key in `profile`'s encoding: for OMEMO 2 the Ed25519
+ * key its bundles publish as <ik>, the same identity as the X25519 one
+ * through the birational map, its sign bit 0 (XEdDSA). */
+int tacky_omemo_store_identity_profile(int profile,
+                                         const tacky_omemo_store_t *store,
+                                         uint8_t out[32]);
 
 /* The bundle to publish, but for the identity: the signed pre-key's id,
  * public key and signature, and the one-time pre-keys by the out_cap
  * convention (counted in entries, at most 100). Keys are raw, as above; the
  * signature is over the key with its 0x05, as every OMEMO 0.3 client signs.
- * The signed pre-key is written only when the list is. */
+ * The signed pre-key is written only when the list is. OMEMO 0.3's. */
 int tacky_omemo_store_bundle(const tacky_omemo_store_t *store,
                                uint32_t *signed_prekey_id,
                                uint8_t signed_prekey[32],
                                uint8_t signature[64],
                                tacky_omemo_prekey_t *prekeys,
                                size_t prekeys_cap, size_t *prekeys_len);
+
+/* tacky_omemo_store_bundle under `profile`: the same keys and ids, the
+ * signature as that profile makes it (OMEMO 2: Ed25519 by the identity's
+ * Ed25519 form over the raw 32 bytes, no 0x05). */
+int tacky_omemo_store_bundle_profile(int profile,
+                                       const tacky_omemo_store_t *store,
+                                       uint32_t *signed_prekey_id,
+                                       uint8_t signed_prekey[32],
+                                       uint8_t signature[64],
+                                       tacky_omemo_prekey_t *prekeys,
+                                       size_t prekeys_cap, size_t *prekeys_len);
 
 /* Generate pre-keys until there are 100 again, after pre-key messages
  * consumed some; how many were made goes to `*made` (republish the bundle
@@ -143,17 +177,27 @@ int tacky_omemo_store_forget_previous_signed_prekey(tacky_omemo_store_t *store,
                                                     int *forgotten);
 
 /* The fingerprint of a raw identity key, as clients show it: 64 lowercase
- * hex digits, not NUL-terminated. */
+ * hex digits, not NUL-terminated. Either profile's key: the hex of its 32
+ * bytes (an OMEMO 2 key's fingerprint is the Ed25519 key's hex). */
 int tacky_omemo_fingerprint(const uint8_t identity[32], char out[64]);
 
 /* Sign `message` with the store's identity key, as the signed pre-key is
  * signed (XEdDSA, libsignal's form): for what the host signs as this device
  * beyond the ratchet, XEP-0384's Sig(IK, data). A message of 33 bytes
- * beginning 0x05 is a key as the wire encodes it, whose signature would
- * vouch for it as a signed pre-key of ours: TACKY_OMEMO_E_ENCODING. */
+ * beginning 0x05, or of 32 bytes, is a key as one profile or the other
+ * encodes it, whose signature would vouch for it as a signed pre-key of
+ * ours (a signature of either profile verifies as the other's):
+ * TACKY_OMEMO_E_ENCODING. OMEMO 0.3's form. */
 int tacky_omemo_store_sign(const tacky_omemo_store_t *store,
                              const uint8_t *message, size_t len,
                              uint8_t signature[64]);
+
+/* tacky_omemo_store_sign in `profile`'s form (OMEMO 2: Ed25519 under the
+ * identity's Ed25519 form), the same refusals. */
+int tacky_omemo_store_sign_profile(int profile,
+                                     const tacky_omemo_store_t *store,
+                                     const uint8_t *message, size_t len,
+                                     uint8_t signature[64]);
 
 /* Check a signature tacky_omemo_store_sign (or any OMEMO 0.3 client) made
  * over `message` under a raw identity key: 0 when it verifies,
@@ -163,13 +207,30 @@ int tacky_omemo_verify(const uint8_t identity[32],
                          const uint8_t *message, size_t len,
                          const uint8_t signature[64]);
 
+/* tacky_omemo_verify under an identity key in `profile`'s encoding (OMEMO 2:
+ * Ed25519 verification under the Ed25519 key, the same codes). */
+int tacky_omemo_verify_profile(int profile, const uint8_t identity[32],
+                                 const uint8_t *message, size_t len,
+                                 const uint8_t signature[64]);
+
+/* An identity key in profile `from`'s encoding into profile `to`'s, so that
+ * a device's two keys can be seen to be one identity: OMEMO 0.3 to 2 gives
+ * the Ed25519 point with sign bit 0, OMEMO 2 to 0.3 the X25519 u (the sign
+ * bit dropped). A peer's OMEMO 2 key may carry sign bit 1 (one made from an
+ * Ed25519 seed), so compare two keys in the OMEMO 0.3 form. `from` equal
+ * to `to` copies a valid key. TACKY_OMEMO_E_ENCODING when the key is not a
+ * point, not reduced, or of small order. */
+int tacky_omemo_identity_convert(int from, int to,
+                                   const uint8_t identity[32], uint8_t out[32]);
+
 /* Start a session with a peer device from its bundle, as the initiator, into
  * `*out`: its identity key, its signed pre-key's id, key and signature, and
  * one of its one-time pre-keys picked at random, or `prekey` NULL when the
  * bundle has none (`prekey_id` is then ignored; with a pre-key it is never
  * 0, TACKY_OMEMO_E_ENCODING). Keys raw. The signature is
  * verified under the identity: TACKY_OMEMO_E_CRYPTO when it does not.
- * Messages from the session are pre-key messages until the peer answers. */
+ * Messages from the session are pre-key messages until the peer answers.
+ * An OMEMO 0.3 session. */
 int tacky_omemo_session_initiate(const tacky_omemo_store_t *store,
                                    const uint8_t identity[32],
                                    uint32_t signed_prekey_id,
@@ -178,22 +239,45 @@ int tacky_omemo_session_initiate(const tacky_omemo_store_t *store,
                                    uint32_t prekey_id, const uint8_t prekey[32],
                                    tacky_omemo_session_t **out);
 
+/* tacky_omemo_session_initiate under `profile`, the identity and the
+ * signature in that profile's forms (OMEMO 2: the bundle's Ed25519 <ik> and
+ * its EdDSA signature over the raw signed pre-key). */
+int tacky_omemo_session_initiate_profile(int profile,
+                                           const tacky_omemo_store_t *store,
+                                           const uint8_t identity[32],
+                                           uint32_t signed_prekey_id,
+                                           const uint8_t signed_prekey[32],
+                                           const uint8_t signature[64],
+                                           uint32_t prekey_id, const uint8_t prekey[32],
+                                           tacky_omemo_session_t **out);
+
 /* Start a session as the responder from a pre-key message (prekey='true')
  * from a device we have no session with, into `*out`; the key material it
  * carries goes to `key` by the out_cap convention, and the id of the
  * one-time pre-key it consumed from the store to `*used_prekey` (0 when it
  * used none, in which case the store notes its base key instead, so that
  * the same message is TACKY_OMEMO_E_STATE ever after). Persist the store,
- * refill it and republish the bundle. */
+ * refill it and republish the bundle. An OMEMO 0.3 pre-key message. */
 int tacky_omemo_session_accept(tacky_omemo_store_t *store,
                                  const uint8_t *message, size_t len,
                                  tacky_omemo_session_t **out,
                                  uint8_t *key, size_t key_cap, size_t *key_len,
                                  uint32_t *used_prekey);
 
+/* tacky_omemo_session_accept of `profile`'s pre-key message (OMEMO 2: an
+ * OMEMOKeyExchange, the <key kex='true'>). */
+int tacky_omemo_session_accept_profile(int profile,
+                                         tacky_omemo_store_t *store,
+                                         const uint8_t *message, size_t len,
+                                         tacky_omemo_session_t **out,
+                                         uint8_t *key, size_t key_cap, size_t *key_len,
+                                         uint32_t *used_prekey);
+
 /* Wrap `key` (a payload's key material, or nothing for a heartbeat) for the
  * peer: the bytes of the <key> element by the out_cap convention, and in
- * `*prekey` 1 when they are a pre-key message (prekey='true'), else 0. */
+ * `*prekey` 1 when they are a pre-key message (prekey='true'; OMEMO 2's
+ * kex='true'), else 0. XEP-0384 0.8 has an OMEMO 2 empty message wrap 32
+ * zero bytes; what is wrapped is the caller's choice. */
 int tacky_omemo_session_encrypt_key(tacky_omemo_session_t *session,
                                       const tacky_omemo_store_t *store,
                                       const uint8_t *key, size_t key_len,
@@ -222,16 +306,27 @@ int tacky_omemo_session_decrypt_key(tacky_omemo_session_t *session,
 /* The identity key a pre-key message claims, raw, into `out`, without
  * verifying anything: for a caller told TACKY_OMEMO_E_IDENTITY to record
  * the key the device now claims. TACKY_OMEMO_E_ENCODING when the bytes are
- * not a pre-key message. */
+ * not a pre-key message. OMEMO 0.3's. */
 int tacky_omemo_prekey_message_identity(const uint8_t *message, size_t len,
                                         uint8_t out[32]);
+
+/* tacky_omemo_prekey_message_identity for `profile`'s pre-key message, the
+ * key in that profile's encoding. */
+int tacky_omemo_prekey_message_identity_profile(int profile,
+                                                const uint8_t *message, size_t len,
+                                                uint8_t out[32]);
+
+/* The session's profile, TACKY_OMEMO_PROFILE_*, into `*out`. */
+int tacky_omemo_session_profile(const tacky_omemo_session_t *session, int *out);
 
 /* 1 when 53 messages have been unwrapped since the session last wrapped one:
  * send the peer a heartbeat, an empty encrypt_key in a message without
  * <payload>. 0 otherwise, and for NULL. */
 int tacky_omemo_session_wants_heartbeat(const tacky_omemo_session_t *session);
 
-/* The peer's identity key, raw, for trust and the fingerprint. */
+/* The peer's identity key, raw, for trust and the fingerprint, in the
+ * session's profile's encoding (OMEMO 2: the Ed25519 key as the peer
+ * published it). */
 int tacky_omemo_session_remote_identity(const tacky_omemo_session_t *session,
                                           uint8_t out[32]);
 
@@ -242,8 +337,9 @@ int tacky_omemo_session_to_bytes(const tacky_omemo_session_t *session,
 
 /* A session from what tacky_omemo_session_to_bytes gave, into `*out`, of
  * any version it has written (a record from before 2026-10-07 is read and
- * written back in the current form); TACKY_OMEMO_E_ENCODING for anything
- * else, a record of a version to come or of another profile included. */
+ * written back in the current form), of either profile, which the record
+ * names; TACKY_OMEMO_E_ENCODING for anything else, a record of a version
+ * or profile to come included. */
 int tacky_omemo_session_from_bytes(const uint8_t *data, size_t len,
                                      tacky_omemo_session_t **out);
 
@@ -266,6 +362,26 @@ int tacky_omemo_payload_open(const uint8_t *key_material, size_t key_len,
                                const uint8_t *iv, size_t iv_len,
                                const uint8_t *ciphertext, size_t len,
                                uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* Seal an OMEMO 2 payload (the SCE envelope) for <payload>: a fresh 32-byte
+ * key through HKDF-SHA-256 (salt 32 zero bytes, info "OMEMO Payload") into
+ * an AES-256 key, an HMAC key and the IV; AES-256-CBC with PKCS #7; the
+ * HMAC-SHA-256 over the ciphertext cut to 16 bytes. The ciphertext (the
+ * plaintext rounded up to the next whole block) by the out_cap convention,
+ * and the 48 bytes of key material (key and MAC) to wrap for every device.
+ * No IV travels. */
+int tacky_omemo_payload_seal_v2(const uint8_t *plaintext, size_t len,
+                                  uint8_t key_material[48],
+                                  uint8_t *out, size_t out_cap, size_t *out_len);
+
+/* Open an OMEMO 2 <payload> with the 48 bytes of key material a session
+ * unwrapped, the MAC checked first. The plaintext by the out_cap
+ * convention; TACKY_OMEMO_E_ENCODING for key material of another length or
+ * a ciphertext that is not whole blocks, TACKY_OMEMO_E_CRYPTO when the MAC
+ * (or the padding under it) does not verify. */
+int tacky_omemo_payload_open_v2(const uint8_t *key_material, size_t key_len,
+                                  const uint8_t *ciphertext, size_t len,
+                                  uint8_t *out, size_t out_cap, size_t *out_len);
 
 #ifdef __cplusplus
 }

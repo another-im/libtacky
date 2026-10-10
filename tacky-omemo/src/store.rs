@@ -3,11 +3,25 @@
 //!
 //! The host persists what [`Store::to_bytes`] gives it after every change
 //! and never sees a secret otherwise; the bundle is what it publishes.
+//!
+//! One store serves both profiles. The identity is one secret, published
+//! as each profile encodes it ([`Profile::identity_key`]). The signed
+//! pre-key and the one-time pre-keys are shared too: a bundle of either
+//! profile lists the same keys under the same ids, and a pre-key a key
+//! exchange of either profile consumed is gone from both. What differs is
+//! the signed pre-key's signature, which each profile makes its own way
+//! over its own encoding of the key (libsignal's XEdDSA over `0x05 ‖ key`
+//! for OMEMO 0.3, Ed25519 over the 32 bytes for OMEMO 2): a signed pre-key
+//! carries both. Sharing is safe across the profiles because their KDFs
+//! are kept apart by their infos and the two signed messages differ in
+//! length; it keeps one rotation, one refill and one count for the host,
+//! and XEP-0384 says nothing against it (picomemo, built for one profile
+//! at a time, has no opinion).
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::protobuf::{self, Value, Writer};
-use crate::{Error, Key, KeyPair, Legacy, Signature, wire, xeddsa};
+use crate::{Error, Key, KeyPair, Legacy, Profile, Signature, V2, wire};
 
 /// How many one-time pre-keys a bundle offers, libsignal's and picomemo's
 /// count: [`Store::refill_prekeys`] tops the store up to it.
@@ -33,8 +47,11 @@ pub struct SignedPreKey {
     pub id: u32,
     /// The pair.
     pub pair: KeyPair,
-    /// XEdDSA over the encoded public key, by the identity.
+    /// OMEMO 0.3's signature: libsignal's XEdDSA over the key as that
+    /// profile encodes it (`0x05 ‖ key`), by the identity.
     pub signature: Signature,
+    /// OMEMO 2's: Ed25519 over the 32 bytes, by the identity's Ed25519 form.
+    pub signature_v2: Signature,
 }
 
 /// The public half of a store: what a bundle carries (XEP-0384 §4.3).
@@ -89,11 +106,18 @@ impl Store {
         &self.identity
     }
 
-    /// The bundle to publish.
+    /// The OMEMO 0.3 bundle to publish.
     pub fn bundle(&self) -> Bundle {
+        self.bundle_for::<Legacy>()
+    }
+
+    /// The bundle to publish under profile `P`: the identity in its
+    /// encoding and the signed pre-key with its signature; the keys and ids
+    /// are the same under either.
+    pub fn bundle_for<P: Profile>(&self) -> Bundle {
         Bundle {
-            identity: self.identity.public,
-            signed_prekey: (self.signed.id, self.signed.pair.public, self.signed.signature),
+            identity: P::identity_key(&self.identity),
+            signed_prekey: (self.signed.id, self.signed.pair.public, self.signed.signature_for::<P>()),
             prekeys: self.prekeys.iter().map(|prekey| (prekey.id, prekey.pair.public)).collect(),
         }
     }
@@ -159,7 +183,8 @@ impl Store {
 
     /// The fingerprint clients show and compare: the identity public key's
     /// 32 bytes as 64 lowercase hex digits (Conversations' and Gajim's form
-    /// for OMEMO 0.3, without the 0x05 byte).
+    /// for OMEMO 0.3, without the 0x05 byte; for OMEMO 2 the Ed25519 key's
+    /// bytes, as Kaidan and python-omemo show it).
     pub fn fingerprint(identity: &Key) -> String {
         identity.iter().map(|byte| format!("{byte:02x}")).collect()
     }
@@ -173,7 +198,10 @@ impl Store {
         // record cannot hold a pair that does not belong together.
         //
         //   1  identity secret            bytes
-        //   2  signed pre-key             message: 1 id, 2 secret, 3 signature
+        //   2  signed pre-key             message: 1 id, 2 secret, 3 signature,
+        //                                 4 OMEMO 2's signature (absent from
+        //                                 records before 2026-10-10, made
+        //                                 anew on reading)
         //   3  previous signed pre-key    the same message, absent when none
         //   4  one-time pre-key, repeated message: 1 id, 2 secret
         //   5  next id                    uint32
@@ -201,8 +229,12 @@ impl Store {
     /// The inverse of [`Store::to_bytes`]; anything else is
     /// [`Error::Encoding`], a record whose keys do not hold together among
     /// it: an id 0 or used twice, a next id not above every id, a signed
-    /// pre-key whose signature does not verify under the identity. Each
-    /// would otherwise surface as peers failing to start sessions.
+    /// pre-key whose signature (either) does not verify under the identity.
+    /// Each would otherwise surface as peers failing to start sessions. A
+    /// record written before OMEMO 2 (2026-10-10) has no OMEMO 2 signature;
+    /// it is made here, which takes randomness ([`Error::Random`] when the
+    /// system has none), and `to_bytes` writes it from then on. Everything
+    /// else of such a record reads as it did.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let fields = protobuf::fields(bytes)?;
         let prekeys = crate::read_repeated(&fields, 4, |value| match value {
@@ -222,10 +254,11 @@ impl Store {
         if accepted.len() > MAX_ACCEPTED_BASES {
             return Err(Error::Encoding);
         }
+        let identity = KeyPair::from_secret(array(protobuf::bytes(&fields, 1)?)?);
         let store = Store {
-            identity: KeyPair::from_secret(array(protobuf::bytes(&fields, 1)?)?),
-            signed: SignedPreKey::from_bytes(protobuf::bytes(&fields, 2)?.ok_or(Error::Encoding)?)?,
-            previous: protobuf::bytes(&fields, 3)?.map(SignedPreKey::from_bytes).transpose()?,
+            identity: identity.clone(),
+            signed: SignedPreKey::from_bytes(protobuf::bytes(&fields, 2)?.ok_or(Error::Encoding)?, &identity)?,
+            previous: protobuf::bytes(&fields, 3)?.map(|bytes| SignedPreKey::from_bytes(bytes, &identity)).transpose()?,
             prekeys,
             next_id: id(protobuf::uint(&fields, 5)?)?,
             accepted,
@@ -243,7 +276,8 @@ impl Store {
             return Err(Error::Encoding);
         }
         for signed in std::iter::once(&self.signed).chain(&self.previous) {
-            xeddsa::verify(&self.identity.public, &wire::encode_key::<Legacy>(&signed.pair.public), &signed.signature).map_err(|_| Error::Encoding)?;
+            signed.verify::<Legacy>(&self.identity).map_err(|_| Error::Encoding)?;
+            signed.verify::<V2>(&self.identity).map_err(|_| Error::Encoding)?;
         }
         Ok(())
     }
@@ -255,7 +289,7 @@ impl Store {
         let (id, pair) = signed;
         Store {
             identity,
-            signed: SignedPreKey { id, pair, signature: [0; 64] },
+            signed: SignedPreKey { id, pair, signature: [0; 64], signature_v2: [0; 64] },
             previous: None,
             prekeys: prekey.map(|(id, pair)| PreKey { id, pair }).into_iter().collect(),
             next_id: 1000,
@@ -273,32 +307,53 @@ impl Store {
 }
 
 impl SignedPreKey {
-    /// A fresh signed pre-key `id`, signed by `identity` over its public
-    /// key as the wire encodes it, the 0x05 byte included, which is what
-    /// libsignal and every OMEMO 0.3 client sign and verify.
+    /// A fresh signed pre-key `id`, signed by `identity` under both
+    /// profiles over its public key as each encodes it: the 0x05 byte
+    /// included for OMEMO 0.3, which is what libsignal and every OMEMO 0.3
+    /// client sign and verify, and the 32 bytes alone for OMEMO 2.
     fn generate(id: u32, identity: &KeyPair) -> Result<Self, Error> {
         let pair = KeyPair::generate()?;
-        let mut random = [0; 64];
-        tacky_crypto::random::fill(&mut random).or(Err(Error::Random))?;
-        let signature = xeddsa::sign(&identity.secret, &wire::encode_key::<Legacy>(&pair.public), &random);
-        Ok(SignedPreKey { id, pair, signature })
+        let signature = sign::<Legacy>(identity, &pair.public)?;
+        let signature_v2 = sign::<V2>(identity, &pair.public)?;
+        Ok(SignedPreKey { id, pair, signature, signature_v2 })
+    }
+
+    /// The signature profile `P` publishes.
+    fn signature_for<P: Profile>(&self) -> Signature {
+        if P::ID == V2::ID { self.signature_v2 } else { self.signature }
+    }
+
+    /// Whether profile `P`'s signature verifies under `identity`.
+    fn verify<P: Profile>(&self, identity: &KeyPair) -> Result<(), Error> {
+        P::verify(&P::identity_key(identity), &wire::encode_key::<P>(&self.pair.public), &self.signature_for::<P>())
     }
 
     /// The nested message of fields 2 and 3 of [`Store::to_bytes`].
     fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         let mut message = Writer::new();
-        message.uint(1, self.id.into()).bytes(2, &self.pair.secret).bytes(3, &self.signature);
+        message.uint(1, self.id.into()).bytes(2, &self.pair.secret).bytes(3, &self.signature).bytes(4, &self.signature_v2);
         message.finish_secret()
     }
 
-    fn from_bytes(message: &[u8]) -> Result<Self, Error> {
+    /// The inverse of [`SignedPreKey::to_bytes`]; a record without OMEMO
+    /// 2's signature (field 4) has it made by `identity`.
+    fn from_bytes(message: &[u8], identity: &KeyPair) -> Result<Self, Error> {
         let fields = protobuf::fields(message)?;
-        Ok(SignedPreKey {
-            id: id(protobuf::uint(&fields, 1)?)?,
-            pair: KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?),
-            signature: array(protobuf::bytes(&fields, 3)?)?,
-        })
+        let pair = KeyPair::from_secret(array(protobuf::bytes(&fields, 2)?)?);
+        let signature_v2 = match protobuf::bytes(&fields, 4)? {
+            Some(bytes) => array(Some(bytes))?,
+            None => sign::<V2>(identity, &pair.public)?,
+        };
+        Ok(SignedPreKey { id: id(protobuf::uint(&fields, 1)?)?, pair, signature: array(protobuf::bytes(&fields, 3)?)?, signature_v2 })
     }
+}
+
+/// `identity`'s signature over the signed pre-key `public` as profile `P`
+/// encodes and signs it, with fresh randomness.
+fn sign<P: Profile>(identity: &KeyPair, public: &Key) -> Result<Signature, Error> {
+    let mut random = Zeroizing::new([0; 64]);
+    tacky_crypto::random::fill(&mut *random).or(Err(Error::Random))?;
+    Ok(P::sign(&identity.secret, &wire::encode_key::<P>(public), &random))
 }
 
 /// A key or signature field: present and of exactly its length.
@@ -314,6 +369,8 @@ fn id(field: Option<u64>) -> Result<u32, Error> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+
+    use crate::xeddsa;
 
     use super::*;
 
@@ -453,6 +510,16 @@ mod tests {
         assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).uint(4, 7).uint(5, 200)), Err(Error::Encoding));
         assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).bytes(4, &[0xff]).uint(5, 200)), Err(Error::Encoding));
         assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).bytes(4, &[]).uint(5, 200)), Err(Error::Encoding));
+        assert_eq!(record(&|w| _ = w.bytes(1, identity).bytes(2, &signed).uint(5, 200).uint(6, 1)), Err(Error::Encoding), "an accepted base key that is a number");
+        let too_many = |w: &mut Writer| {
+            w.bytes(1, identity).bytes(2, &signed).uint(5, 200);
+            for _ in 0..=MAX_ACCEPTED_BASES {
+                let mut entry = Writer::new();
+                entry.uint(1, 1).bytes(2, &[7; 32]);
+                w.bytes(6, &entry.finish());
+            }
+        };
+        assert_eq!(record(&too_many), Err(Error::Encoding), "more accepted base keys than are kept");
     }
 
     #[test]
@@ -496,5 +563,63 @@ mod tests {
         store.next_id = u32::MAX;
         assert_eq!(store.take_id(), u32::MAX);
         assert_eq!(store.take_id(), 1);
+    }
+    #[test]
+    fn the_omemo_2_bundle_shares_the_keys_and_signs_its_own_way() {
+        let store = Store::generate().unwrap();
+        let (legacy, modern) = (store.bundle(), store.bundle_for::<V2>());
+        assert_eq!(modern.identity, V2::identity_key(store.identity()));
+        assert_eq!(xeddsa::ed25519_to_montgomery(&modern.identity), Ok(legacy.identity), "one identity, two encodings");
+        assert_eq!((modern.signed_prekey.0, modern.signed_prekey.1, &modern.prekeys), (legacy.signed_prekey.0, legacy.signed_prekey.1, &legacy.prekeys));
+        let (_, public, signature) = modern.signed_prekey;
+        assert_eq!(xeddsa::verify_ed25519(&modern.identity, &public, &signature), Ok(()), "over the raw 32 bytes");
+        assert_eq!(xeddsa::verify_ed25519(&modern.identity, &wire::encode_key::<Legacy>(&public), &signature), Err(Error::Crypto));
+        assert_ne!(signature, legacy.signed_prekey.2);
+        // A rotation signs the new key both ways.
+        let mut store = store;
+        store.rotate_signed_prekey().unwrap();
+        let (_, public, signature) = store.bundle_for::<V2>().signed_prekey;
+        assert_eq!(xeddsa::verify_ed25519(&modern.identity, &public, &signature), Ok(()));
+    }
+
+    #[test]
+    fn a_bad_omemo_2_signature_is_refused_on_reading() {
+        let mut store = Store::generate().unwrap();
+        store.signed.signature_v2[3] ^= 1;
+        assert_eq!(Store::from_bytes(&store.to_bytes()), Err(Error::Encoding));
+        let mut store = Store::generate().unwrap();
+        store.rotate_signed_prekey().unwrap();
+        store.previous.as_mut().unwrap().signature_v2[3] ^= 1;
+        assert_eq!(Store::from_bytes(&store.to_bytes()), Err(Error::Encoding), "nor the previous one's");
+        // Of the wrong length.
+        let store = Store::generate().unwrap();
+        let mut signed = Writer::new();
+        signed.uint(1, 1).bytes(2, &store.signed.pair.secret).bytes(3, &store.signed.signature).bytes(4, &[0; 63]);
+        let mut record = Writer::new();
+        record.bytes(1, &store.identity.secret).bytes(2, &signed.finish()).uint(5, 200);
+        assert_eq!(Store::from_bytes(&record.finish()), Err(Error::Encoding));
+    }
+
+    /// A store written before OMEMO 2 (tests/fixtures, version 1): its
+    /// OMEMO 0.3 keys and bundle read as they were, OMEMO 2's signature is
+    /// made on reading and kept from then on, and the old code's record is
+    /// a prefix of what is written back, field for field.
+    #[test]
+    fn a_store_from_before_omemo_2_reads_and_gains_its_signature() {
+        const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/");
+        for name in ["alice", "bob"] {
+            let old = std::fs::read(format!("{DIR}v1-{name}.store")).unwrap();
+            let fields = protobuf::fields(&old).unwrap();
+            let signed = protobuf::fields(protobuf::bytes(&fields, 2).unwrap().unwrap()).unwrap();
+            assert!(protobuf::bytes(&signed, 4).unwrap().is_none(), "the fixture has no OMEMO 2 signature");
+            let store = Store::from_bytes(&old).unwrap();
+            assert_eq!(store.signed.signature, array::<64>(protobuf::bytes(&signed, 3).unwrap()).unwrap(), "OMEMO 0.3's as it was");
+            assert_eq!(store.identity.secret, array::<32>(protobuf::bytes(&fields, 1).unwrap()).unwrap());
+            store.signed.verify::<V2>(&store.identity).unwrap();
+            let again = store.to_bytes();
+            let reread = Store::from_bytes(&again).unwrap();
+            assert_eq!(reread, store, "the signature made once is kept");
+            assert_eq!(reread.bundle(), store.bundle());
+        }
     }
 }
