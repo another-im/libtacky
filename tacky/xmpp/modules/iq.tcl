@@ -5,6 +5,7 @@ if 0 {
     $client iq handler get|set $ns $command
     $client iq request -payload $payload -command $command -to $jid
     $client iq respond -for $stanza -payload [j query -ns ...]
+    $client iq failAll $text    ;# answer every pending request with an error
 
     A request handler that fails answers by the rule of tacky/xmpp/fail.tcl,
     which the component's router shares: an error raised by
@@ -280,6 +281,27 @@ snit::type iq {
     # Answer with the error stanza a refusing server would have sent, so
     # existing error branches handle it unchanged.
     method OnTimeout {key} {
+        $self AnswerError $key wait remote-server-timeout "No response from the server"
+    }
+
+    # Use: $client iq failAll $text
+    # Answers every outstanding request's handler, once, with an error
+    # (cancel, undefined-condition, $text): the account is being removed or
+    # disabled and no answer is coming on this client. Not
+    # service-unavailable, which callers read as a missing feature. A
+    # handler that throws does not keep the others from their answer.
+    method failAll {text} {
+        foreach key [array names ResponseHandlers] {
+            if {![info exists Pending($key)]} continue
+            if {[catch {$self AnswerError $key cancel undefined-condition $text} err]} {
+                jlog error "iq: a failed request's handler threw: $err"
+            }
+        }
+    }
+
+    # Forget the request under $key and answer its handler with the error
+    # stanza its peer would have sent.
+    method AnswerError {key errType condition text} {
         if {![info exists ResponseHandlers($key)]} return
         set handler $ResponseHandlers($key)
         lassign $Pending($key) _timeout to id
@@ -289,10 +311,9 @@ snit::type iq {
             set optionalFrom [list -from $to]
         }
         {*}$handler [j iq {*}$optionalFrom -type error -id $id {
-            j error -type wait {
-                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
-                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas \
-                    -body "No response from the server"
+            j error -type $errType {
+                j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
             }
         }]
     }

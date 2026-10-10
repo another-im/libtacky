@@ -464,3 +464,31 @@ test iq-request-other-send-failures-still-raise "a send failure that is no refus
         iqTestWait iq_idle 200
         list $c $err [llength $::iq_calls]
     } -result {1 gone 0}
+
+# --- failing every pending request (the account is going away) ---
+
+test iq-failall-answers-every-pending-request-once \
+    "failAll answers each pending request once with undefined-condition and the text, and a late answer reaches no one" \
+    {*}$common -body {
+    set ::iq_calls {}
+    foreach to {peer@example.org other@example.org} {
+        iqTestLiveRequest -to $to -timeout 30 -payload [j query -ns urn:test] \
+            -command [list apply {{to stanza} {lappend ::iq_calls [list $to \
+                [xsearch $stanza -get @type] [xsearch $stanza -get @from] \
+                [xsearch $stanza error -get @type] [xsearch $stanza error * -get tag] \
+                [xsearch $stanza error text -get body]]}} $to]
+    }
+    set id [xsearch [lindex $::iq_test_sent 0] -get @id]
+    .iq failAll "account removed"
+    .iq feed [j iq -type result -id $id -from peer@example.org]
+    # Well past the timeout: no timer answers them again.
+    set ::iq_idle 0
+    iqTestWait iq_idle 200
+    lsort $::iq_calls
+} -result {{other@example.org error other@example.org cancel undefined-condition {account removed}} {peer@example.org error peer@example.org cancel undefined-condition {account removed}}}
+
+test iq-failall-with-nothing-pending-does-nothing "failAll with no request out answers nothing" \
+    {*}$common -body {
+    .iq failAll "account removed"
+    llength $::iq_test_sent
+} -result {0}

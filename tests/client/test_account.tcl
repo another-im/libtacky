@@ -509,3 +509,47 @@ test account-remove-deletes-the-account-files {remove deletes the account's stor
         t account remove -acc foo@example.com
         list [lsort [glob -nocomplain -directory $data -tails *]] [t account list]
     } -result {{bar@example.com.aps bar@example.com.aps-journal bar@example.com.aps-shm bar@example.com.aps-wal} bar@example.com}
+
+# -- a request still out when the account goes is answered ------------------
+#
+# The client was destroyed with its iq module, whose destructor only cancelled
+# the timers: a host's request waiting on the server (a token) never heard
+# back. Removing or disabling the account now fails each one, once.
+
+set iq_pending_common {
+    -setup {
+        catch {rename ::tacky {}}
+        proc ::tacky {args} {}
+        set cfg [file tempdir tacky-account-test]
+        set data [file join $cfg data]
+        set cache [file join $cfg cache]
+        file mkdir $data $cache
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        t account add -acc foo@example.com
+        set ::iq_answers {}
+        [t client foo@example.com] iq request -to peer@example.com \
+            -payload [j query -ns urn:test] \
+            -command {apply {{stanza} {lappend ::iq_answers [list \
+                [xsearch $stanza -get @type] [xsearch $stanza error * -get tag] \
+                [xsearch $stanza error text -get body]]}}}
+    } -cleanup {
+        t destroy
+        rename ::tacky {}
+        file delete -force $cfg
+    }
+}
+
+test account-remove-answers-a-pending-request-once {a request pending when the account is removed gets exactly one error} \
+    {*}$iq_pending_common -body {
+        t account remove -acc foo@example.com
+        update
+        set ::iq_answers
+    } -result {{error undefined-condition {account removed}}}
+
+test account-disable-answers-a-pending-request-once {a request pending when the account is disabled gets exactly one error} \
+    {*}$iq_pending_common -body {
+        t account disable -acc foo@example.com
+        update
+        set ::iq_answers
+    } -result {{error undefined-condition {account disabled}}}

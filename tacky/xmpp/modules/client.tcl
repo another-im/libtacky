@@ -687,6 +687,9 @@ snit::type tacky_client {
     destructor {
         if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
         if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
+        # Any request still out is answered before its modules go (a client
+        # closed with the backend; account remove has said why already).
+        catch {$iq failAll "account closed"}
         foreach mod $_modules {
             catch {$self.$mod destroy}
         }
