@@ -1,0 +1,1 @@
+<ns0:envelope xmlns:ns0="urn:xmpp:sce:1" xmlns:ns1="jabber:client" xmlns:ns2="jabber:x:oob"><ns0:content><ns1:body>prefixed</ns1:body><ns2:x><ns2:url>https://example.org/?a=1&amp;b=2</ns2:url></ns2:x></ns0:content><ns0:rpad>r4nd0mPad</ns0:rpad><ns0:time stamp="2026-10-10T08:00:00Z" /><ns0:to jid="juliet@capulet.lit" /><ns0:from jid="romeo@montague.lit" /></ns0:envelope>

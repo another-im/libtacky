@@ -1,0 +1,1 @@
+<envelope xmlns="urn:xmpp:sce:1"><content><body xmlns="jabber:client">tz</body></content><rpad>r4nd0mPad</rpad><time stamp="2004-01-25T06:05:00.123+01:00" /><to jid="juliet@capulet.lit" /><from jid="romeo@montague.lit" /></envelope>

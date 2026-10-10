@@ -1,0 +1,1 @@
+<envelope xmlns='urn:xmpp:sce:1'><content><body xmlns='jabber:client'>Привет 👋 — naïve café "quoted" 'single'</body><reply xmlns='urn:xmpp:reply:0' id='m-1' to='juliet@capulet.lit/balcony'/></content><rpad>Q</rpad><time stamp='2026-01-02T03:04:05Z'/><to jid='juliet@capulet.lit'/><from jid='romeo@montague.lit'/></envelope>

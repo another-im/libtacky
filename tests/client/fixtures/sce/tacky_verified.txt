@@ -1,0 +1,4 @@
+chat 367f3ba664ad01f34caa5b472140c62b57c14e2b45b0006400cc92c5a331bf12 ok;{jabber:client}body;{jabber:x:oob}x;time=1791619200 Hello, Juliet <3 & more
+empty 443df5572a20dbbc8fa483dad5e56340e2b1206490ee419acf8edbdec4cf1b59 ok;time=1791619202 
+groupchat 8af3393d39624160ea9147665400d54336381075bab6c327a19a09f64e45ba6e ok;{jabber:client}body;{http://jabber.org/protocol/chatstates}active;time=1791619201 to the room
+unicode 511c5da29f2481314e4ed4517d2a4b38f6fbb1ac2eba7fb4444c001acc45cfd1 ok;{jabber:client}body;{urn:xmpp:reply:0}reply;time=1767323045 \u041f\u0440\u0438\u0432\u0435\u0442 \U0001f44b \u2014 na\xefve caf\xe9 "quoted" 'single'

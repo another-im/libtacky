@@ -1,0 +1,1 @@
+<envelope xmlns="urn:xmpp:sce:1"><content><body xmlns="jabber:client">Hello</body><x xmlns="jabber:x:oob"><url>https://en.wikipedia.org/wiki/Fight_Club#Plot</url></x></content><time stamp="2004-01-25T05:05:00Z"/><to jid="missioncontrol@houston.nasa.gov"/><from jid="opportunity@mars.planet"/><rpad>C1DHN9HK-9A25tSmwK4hU!Jji9%GKYK^syIlHJT9TnI4</rpad></envelope>

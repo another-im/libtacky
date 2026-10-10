@@ -1,0 +1,1 @@
+<envelope xmlns='urn:xmpp:sce:1'><content><body xmlns='jabber:client'>Hello, Juliet &lt;3 &amp; more</body><x xmlns='jabber:x:oob'><url>https://example.org/a?b=1&amp;c=2</url></x></content><rpad>abcDEF0123+/xyz</rpad><time stamp='2026-10-10T08:00:00Z'/><to jid='juliet@capulet.lit'/><from jid='romeo@montague.lit'/></envelope>
