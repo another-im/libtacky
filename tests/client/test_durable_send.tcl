@@ -119,6 +119,21 @@ proc ds_muc_join {room nick} {
     c.conn feed [ds_muc_presence from $room/$nick]
 }
 
+# Answer the room's archive walk the join started with an empty, complete
+# page: the room holds nothing of ours.
+proc ds_room_archive_empty {room} {
+    foreach s [c.conn get_written] {
+        if {[xsearch $s query -ns urn:xmpp:mam:2] ne "" && [xsearch $s -get @to] eq $room} {
+            set iq $s
+        }
+    }
+    c iq feed [j iq -type result -id [dict get $iq attrs id] -from $room {
+        j fin -ns urn:xmpp:mam:2 -complete true {
+            j set -ns http://jabber.org/protocol/rsm {}
+        }
+    }]
+}
+
 set ds_msg_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
@@ -282,8 +297,10 @@ test ds-retry-pending-on-ready {RetryPending defers MUC until room joined} \
         # Trigger retry — MUC message should NOT be sent yet
         c message RetryPending
         set beforeCount [llength [c.conn get_written]]
-        # Now join the room — OnMucJoined flushes the pending retry
+        # Now join the room: the pending retry goes out once the room's
+        # own archive walk has settled without it.
         ds_muc_join room@muc.example.com me
+        ds_room_archive_empty room@muc.example.com
         # Find the retried message among written stanzas
         set retried {}
         foreach s [c.conn get_written] {

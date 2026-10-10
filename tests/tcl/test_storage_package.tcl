@@ -29,14 +29,17 @@ file mkdir $dir
 tacky_store create S
 set db [S db]
 check "db is the sqlite3 command" {[info commands $db] ne "" && [$db onecolumn {SELECT 1}] == 1}
-check "a fresh file is at schema v3" {[$db onecolumn {PRAGMA user_version}] == 3}
+check "a fresh file is at schema v4" {[$db onecolumn {PRAGMA user_version}] == 4}
+check "  with omemo_profiles and the unreadable columns on chat_message" \
+    {[llength [$db eval {SELECT name FROM pragma_table_info('chat_message')
+                         WHERE name IN ('omemo_profiles', 'unreadable', 'unreadable_run')}]] == 3}
 check "WAL, foreign keys on, synchronous FULL" \
     {[$db onecolumn {PRAGMA journal_mode}] eq "wal" && [$db onecolumn {PRAGMA foreign_keys}] == 1
      && [$db onecolumn {PRAGMA synchronous}] == 2}
 set tables [$db eval {SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name}]
 foreach t {accounts roster roster_meta pep_items module_state app_state otr_key otr_fingerprint
            chat_message chat_fts message_reaction chat_own_read chat_notify webxdc_update webxdc_instance
-           message_patch message_alias chat_archive_mark} {
+           message_patch message_alias chat_archive_mark chat_unreadable_msg} {
     check "table $t exists" {$t in $tables}
 }
 foreach t {messages messages_fts stanza_ids message_events reactions presence sessions sm_unacked archive_sync} {
@@ -261,7 +264,7 @@ F commit [list [::tacky::core::storage::op_app_put setting theme dark] [::tacky:
 F destroy
 tacky_store create F -path $path
 check "rows survive a reopen" {[F app_get setting theme] eq "dark" && [F module_get $fa m k] eq $blob}
-check "and the version is still 3" {[[F db] onecolumn {PRAGMA user_version}] == 3}
+check "and the version is still 4" {[[F db] onecolumn {PRAGMA user_version}] == 4}
 F destroy
 # A store made before the token's count had a column gets it at open.
 sqlite3 mk $path
@@ -270,7 +273,7 @@ mk close
 tacky_store create F -path $path
 check "a store without fast_token_count gains it, its rows intact" \
     {[dict get [F account_get $fa] fast_token_count] eq "" && [dict get [F account_get $fa] jid] eq "alice@example.com"
-     && [[F db] onecolumn {PRAGMA user_version}] == 3}
+     && [[F db] onecolumn {PRAGMA user_version}] == 4}
 F commit [list [::tacky::core::storage::op_account_settings $fa -fast_token_count 2]]
 check "  and takes a count" {[dict get [F account_get $fa] fast_token_count] == 2}
 F destroy
@@ -292,7 +295,15 @@ check "a keyed transient store is refused" {[catch {tacky_store create T -transi
 check "-passphrase and -rawkey are exclusive" {[catch {tacky_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}
 check "neither left a handle" {[info commands T] eq ""}
 
-# What a v2 file is: this schema without v3's patch clock columns and table.
+# What a v3 file is: this schema without v4's unreadable columns and table,
+# and without omemo_profiles, which a v3 file only has from a test build that
+# added it in place (the case below that puts it back).
+set V3_SQL {DROP TABLE chat_unreadable_msg;
+            ALTER TABLE chat_message DROP COLUMN unreadable;
+            ALTER TABLE chat_message DROP COLUMN unreadable_run;
+            ALTER TABLE chat_message DROP COLUMN omemo_profiles;
+            PRAGMA user_version = 3}
+# What a v2 file is: a v3 one without v3's patch clock columns and table.
 set V2_SQL {DROP TABLE chat_archive_mark;
             ALTER TABLE chat_message DROP COLUMN edited_clock;
             ALTER TABLE chat_message DROP COLUMN edited_after;
@@ -310,6 +321,7 @@ set fa [F account_id alice@example.com]
 F destroy
 # What a v1 file is: this schema without v3's and v2's columns and tables.
 sqlite3 mk $v1
+mk eval $V3_SQL
 mk eval $V2_SQL
 mk eval {DROP TABLE message_patch; DROP TABLE message_alias;
          ALTER TABLE chat_message DROP COLUMN mentions;
@@ -317,7 +329,7 @@ mk eval {DROP TABLE message_patch; DROP TABLE message_alias;
 mk close
 tacky_store create F -path $v1
 set fdb [F db]
-check "a v1 store opens at v3" {[$fdb onecolumn {PRAGMA user_version}] == 3}
+check "a v1 store opens at v4" {[$fdb onecolumn {PRAGMA user_version}] == 4}
 check "  with the mentions column" {"mentions" in [$fdb eval {SELECT name FROM pragma_table_info('chat_message')}]}
 check "  and the patch and alias tables" {[$fdb onecolumn {SELECT count(*) FROM sqlite_master
     WHERE type = 'table' AND name IN ('message_patch', 'message_alias')}] == 2}
@@ -325,6 +337,13 @@ check "  and its rows as they were" {[$fdb eval {SELECT body, mentions FROM chat
 check "  and the fast_token_count column" {"fast_token_count" in [$fdb eval {SELECT name FROM pragma_table_info('accounts')}]}
 check "  and v3's clock columns" {"edited_clock" in [$fdb eval {SELECT name FROM pragma_table_info('chat_message')}]
     && "clock" in [$fdb eval {SELECT name FROM pragma_table_info('message_reaction')}]}
+check "  and v4's unreadable columns and table, and omemo_profiles" \
+    {[llength [$fdb eval {SELECT name FROM pragma_table_info('chat_message')
+                          WHERE name IN ('omemo_profiles', 'unreadable', 'unreadable_run')}]] == 3
+     && [$fdb onecolumn {SELECT count(*) FROM sqlite_master
+                         WHERE type = 'table' AND name = 'chat_unreadable_msg'}] == 1}
+check "  its row's version unknown and not a run" \
+    {[$fdb eval {SELECT omemo_profiles, unreadable, unreadable_run FROM chat_message WHERE chat_jid = 'b@x'}] eq {{} {} {}}}
 F destroy
 
 # ---- a v2 store from before the invite columns gains them in place ----------------
@@ -336,6 +355,7 @@ set fa [F account_id alice@example.com]
 [F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($fa, 'b@x', 8, 'kept')}
 F destroy
 sqlite3 mk $v2
+mk eval $V3_SQL
 mk eval $V2_SQL
 mk eval {DROP INDEX chat_message_invite_room;
          ALTER TABLE chat_message DROP COLUMN invite;
@@ -345,13 +365,86 @@ mk eval {DROP INDEX chat_message_invite_room;
 mk close
 tacky_store create F -path $v2
 set fdb [F db]
-check "a v2 store without the invite columns gains them, at v3" \
-    {[$fdb onecolumn {PRAGMA user_version}] == 3
+check "a v2 store without the invite columns gains them, at v4" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 4
      && [llength [$fdb eval {SELECT name FROM pragma_table_info('chat_message')
                              WHERE name IN ('invite', 'invite_room', 'invite_id', 'invite_state')}]] == 4}
 check "  and the room index" {[$fdb onecolumn {SELECT count(*) FROM sqlite_master
     WHERE type = 'index' AND name = 'chat_message_invite_room'}] == 1}
 check "  and its rows as they were" {[$fdb eval {SELECT body, invite, invite_state FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {} {}}}
+F destroy
+
+# ---- omemo_profiles: added after the version steps, whatever the file came from ----
+
+# A v3 file from before omemo_profiles: the v3 -> v4 step, then the column.
+set v3 [file join $dir v3-omemo-profiles.db]
+file delete -force $v3
+tacky_store create F -path $v3
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, encryption)
+             VALUES ($fa, 'b@x', 8, 'kept', 'omemo')}
+F destroy
+sqlite3 mk $v3
+mk eval $V3_SQL
+mk close
+tacky_store create F -path $v3
+set fdb [F db]
+check "a v3 store without omemo_profiles opens at v4 with it and the unreadable columns" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 4
+     && [llength [$fdb eval {SELECT name FROM pragma_table_info('chat_message')
+                             WHERE name IN ('omemo_profiles', 'unreadable', 'unreadable_run')}]] == 3}
+check "  its rows as they were, their version unknown" \
+    {[$fdb eval {SELECT body, encryption, omemo_profiles, unreadable FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept omemo {} {}}}
+F destroy
+
+# A v3 file a test build of the indicator gave omemo_profiles in place: the
+# step leaves the column and its values alone.
+set v3 [file join $dir v3-with-omemo-profiles.db]
+file delete -force $v3
+tacky_store create F -path $v3
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, encryption)
+             VALUES ($fa, 'b@x', 8, 'kept', 'omemo')}
+F destroy
+sqlite3 mk $v3
+mk eval $V3_SQL
+mk eval {ALTER TABLE chat_message ADD COLUMN omemo_profiles TEXT NOT NULL DEFAULT '';
+         UPDATE chat_message SET omemo_profiles = 'v2 legacy' WHERE chat_jid = 'b@x'}
+mk close
+tacky_store create F -path $v3
+set fdb [F db]
+check "a v3 store that already has omemo_profiles opens at v4" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 4
+     && [llength [$fdb eval {SELECT name FROM pragma_table_info('chat_message')
+                             WHERE name IN ('omemo_profiles', 'unreadable', 'unreadable_run')}]] == 3}
+check "  with its rows' versions kept" \
+    {[$fdb eval {SELECT body, omemo_profiles, unreadable FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {v2 legacy} {}}}
+F destroy
+
+# A v4 file from a test build of the unreadable runs, without omemo_profiles:
+# no step, the column in place.
+set v4 [file join $dir v4-omemo-profiles.db]
+file delete -force $v4
+tacky_store create F -path $v4
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, encryption, unreadable, unreadable_run)
+             VALUES ($fa, 'b@x', 8, 'omemo', 'run', 'not_for_us 2')}
+F destroy
+sqlite3 mk $v4
+mk eval {ALTER TABLE chat_message DROP COLUMN omemo_profiles}
+mk close
+tacky_store create F -path $v4
+set fdb [F db]
+check "a v4 store without omemo_profiles gains it, still at v4" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 4
+     && "omemo_profiles" in [$fdb eval {SELECT name FROM pragma_table_info('chat_message')}]}
+check "  its run row as it was, without a version" \
+    {[$fdb eval {SELECT unreadable, unreadable_run, omemo_profiles FROM chat_message WHERE chat_jid = 'b@x'}] eq {run {not_for_us 2} {}}}
+F destroy
+tacky_store create F -path $v4
+check "  and opening it again changes nothing" \
+    {[[F db] onecolumn {PRAGMA user_version}] == 4
+     && [[F db] eval {SELECT count(*) FROM pragma_table_info('chat_message') WHERE name = 'omemo_profiles'}] == 1}
 F destroy
 
 # ---- v2 -> v3: the clock a correction's or reaction's time is on ------------------
@@ -366,11 +459,12 @@ set fa [F account_id alice@example.com]
              VALUES ($fa, 'b@x', 's1', 'c@x', 'x', 5)}
 F destroy
 sqlite3 mk $v2
+mk eval $V3_SQL
 mk eval $V2_SQL
 mk close
 tacky_store create F -path $v2
 set fdb [F db]
-check "a v2 store opens at v3" {[$fdb onecolumn {PRAGMA user_version}] == 3}
+check "a v2 store opens at v4" {[$fdb onecolumn {PRAGMA user_version}] == 4}
 check "  with the edit's clock and mark, empty on the rows it had" \
     {[$fdb eval {SELECT body, edited_ts, edited_clock, edited_after FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept 7 {} 0}}
 check "  and the reaction's" \
@@ -379,11 +473,31 @@ check "  and the chats' marks" {[$fdb onecolumn {SELECT count(*) FROM sqlite_mas
     WHERE type = 'table' AND name = 'chat_archive_mark'}] == 1}
 F destroy
 
+# ---- v3 -> v4: the OMEMO messages this device cannot read --------------------------
+
+set v3 [file join $dir v3.db]
+file delete -force $v3
+tacky_store create F -path $v3
+set fa [F account_id alice@example.com]
+[F db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body) VALUES ($fa, 'b@x', 10, 'kept')}
+F destroy
+sqlite3 mk $v3
+mk eval $V3_SQL
+mk close
+tacky_store create F -path $v3
+set fdb [F db]
+check "a v3 store opens at v4" {[$fdb onecolumn {PRAGMA user_version}] == 4}
+check "  with the unreadable columns, empty on the rows it had" \
+    {[$fdb eval {SELECT body, unreadable, unreadable_run FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {} {}}}
+check "  and the table of the messages a run counts" {[$fdb onecolumn {SELECT count(*) FROM sqlite_master
+    WHERE type = 'table' AND name = 'chat_unreadable_msg'}] == 1}
+F destroy
+
 # ---- the schema reset: a store from before it is refused, named ---------------------
 
 foreach {label version setup} {
     "a v12 store" 12 {CREATE TABLE accounts (id INTEGER PRIMARY KEY, bare_jid TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL) STRICT}
-    "a newer store" 4 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
+    "a newer store" 5 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a first-alpha v1 store without the OTR tables" 1 {CREATE TABLE accounts (id INTEGER PRIMARY KEY) STRICT}
     "a v0 file with tables" 0 {CREATE TABLE something (id INTEGER PRIMARY KEY)}
 } {

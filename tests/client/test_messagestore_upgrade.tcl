@@ -1,0 +1,99 @@
+# The message store over a file brought up from each version it can start
+# at (storage.tcl Migrate): the v3 -> v4 step and the omemo_profiles column
+# added after the steps must leave every starting point able to store a row
+# with its OMEMO versions and a run of unreadable messages beside it.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::xmpp::client
+
+set up_dir [file join [::tcltest::temporaryDirectory] msupgrade-[pid]]
+file mkdir $up_dir
+
+# The schema reverted to what each starting point had, applied to a fresh
+# file (as tests/tcl/test_storage_package.tcl builds them).
+set up_V3 {DROP TABLE chat_unreadable_msg;
+           ALTER TABLE chat_message DROP COLUMN unreadable;
+           ALTER TABLE chat_message DROP COLUMN unreadable_run;
+           ALTER TABLE chat_message DROP COLUMN omemo_profiles;
+           PRAGMA user_version = 3}
+set up_V2 {DROP TABLE chat_archive_mark;
+           ALTER TABLE chat_message DROP COLUMN edited_clock;
+           ALTER TABLE chat_message DROP COLUMN edited_after;
+           ALTER TABLE message_reaction DROP COLUMN clock;
+           ALTER TABLE message_reaction DROP COLUMN after_ts;
+           PRAGMA user_version = 2}
+set up_V1 {DROP TABLE message_patch; DROP TABLE message_alias;
+           ALTER TABLE chat_message DROP COLUMN mentions;
+           ALTER TABLE accounts DROP COLUMN fast_token_count;
+           PRAGMA user_version = 1}
+set up_starts [dict create \
+    fresh {} \
+    v1 [list $up_V3 $up_V2 $up_V1] \
+    v3 [list $up_V3] \
+    v3-with-omemo-profiles [list $up_V3 {ALTER TABLE chat_message ADD COLUMN omemo_profiles TEXT NOT NULL DEFAULT ''}] \
+    v4-without-omemo-profiles [list {ALTER TABLE chat_message DROP COLUMN omemo_profiles}]]
+
+# A store file at $start, opened by this build, with a message store on it.
+proc up_open {start} {
+    set path [file join $::up_dir $start.db]
+    file delete -force $path
+    if {$start ne "fresh"} {
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        foreach sql [dict get $::up_starts $start] { up_raw eval $sql }
+        up_raw close
+    }
+    tacky_store create up_store -path $path
+    tacky_messagestore create up_ms -store up_store \
+        -account [up_store account_id juliet@example.com]
+}
+
+proc up_close {} {
+    catch {up_ms destroy}
+    catch {up_store destroy}
+}
+
+foreach start [dict keys $up_starts] {
+    test messagestore-upgrade-$start-stores-versions-and-runs \
+        "a store brought up from $start is at v4 and keeps a row's OMEMO versions beside a run row that has none" \
+        -setup [list up_open $start] -cleanup up_close -body {
+            set db [up_store db]
+            up_ms store [list [dict create timestamp 1000000 chat_jid alice@example.com \
+                from_jid alice@example.com/phone body hi server_id s1 own_id "" raw_xml "" \
+                encryption omemo omemo_profiles v2]]
+            up_ms absorbUnreadable alice@example.com \
+                [dict create timestamp 1000500 server_id s2 from_jid alice@example.com/phone] \
+                not_for_us
+            set rows [dict get [up_ms get latest alice@example.com] messages]
+            list [$db onecolumn {PRAGMA user_version}] \
+                [lmap m $rows { list [dict get $m content type] [dict getdef $m omemo_profiles ""] \
+                    [dict getdef $m unreadable ""] }]
+        } -result {4 {{text v2 {}} {unreadable {} run}}}
+}
+
+test messagestore-upgrade-keeps-a-test-builds-versions {a v3 store whose rows got omemo_profiles in place keeps them through the v3 -> v4 step} \
+    -setup {
+        set path [file join $up_dir kept.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        set a [up_mk account_id juliet@example.com]
+        [up_mk db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, encryption)
+                         VALUES ($a, 'alice@example.com', 7, 'old', 'omemo')}
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval $up_V3
+        up_raw eval {ALTER TABLE chat_message ADD COLUMN omemo_profiles TEXT NOT NULL DEFAULT '';
+                     UPDATE chat_message SET omemo_profiles = 'v2 legacy'}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        lmap m [dict get [up_ms get latest alice@example.com] messages] {
+            list [dict get $m content body] [dict getdef $m omemo_profiles ""] [dict getdef $m unreadable ""]
+        }
+    } -result {{old {v2 legacy} {}}}
+
+file delete -force $up_dir

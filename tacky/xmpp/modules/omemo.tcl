@@ -94,6 +94,8 @@
 #   omemo <BlindTrust>          -value 0|1                         [pullable]
 #   omemo <Enabled>             -jid $peerJid -value 0|1           [pullable]
 #   omemo <ChatState>           -jid $peerJid -state S             [pullable]
+#                     (again when its recipients' versions change: a device
+#                     list, a trust decision, a member, the mode)
 #   omemo <TrustChanged>        -jid $peerJid -device D -state S
 #   omemo <FingerprintChanged>  -jid $peerJid -device D -fingerprint H
 #   omemo <DecryptFailed>       -jid $peerJid -device D -reason R -text T ?-room R?
@@ -941,6 +943,10 @@ snit::type tacky_omemo {
     # device's label right (ApplyDevicelist): once, so a server that drops
     # the attribute does not have us republish at every +notify.
     variable LabelFixed 0
+    # chat -> the OmemoChatState the host was last told (chat_state,
+    # <ChatState>), so a change it did not ask about -- a trust decision, a
+    # member's list -- is told once (RefreshChatState).
+    variable ChatShown {}
     # In-flight fetches: {jid profile} -> callbacks, {jid device profile} ->
     # callbacks, and the give-up timers for the latter. A bundle fetch has
     # waiters from when it is asked for, and a timer only while it is on the
@@ -1702,7 +1708,11 @@ snit::type tacky_omemo {
             if {[dict get $after enabled] != [dict get $before enabled]} {
                 $client emit omemo <Enabled> -jid $jid -value [dict get $after enabled]
             }
-            $client emit omemo <ChatState> -jid $jid -state $after
+            # Told already when EmitTrustList's RefreshChatState saw it.
+            if {[dict getdef $ChatShown $jid ""] ne $after} {
+                dict set ChatShown $jid $after
+                $client emit omemo <ChatState> -jid $jid -state $after
+            }
         }
         # Unconditional: a never-seen peer resolving to an empty list is a
         # no-change, and exactly the case where a parked send must be told.
@@ -3378,6 +3388,8 @@ snit::type tacky_omemo {
     # rows too.
     method EmitTrustList {jid} {
         $client emit omemo <TrustList> -jid $jid -trustList [$self trust_list -jid $jid]
+        # A trust decision or a list moves the versions a send would use.
+        $self RefreshChatState $jid
         dict for {room st} $Rooms {
             if {[dict exists $st members $jid]} {
                 $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
@@ -3919,7 +3931,7 @@ snit::type tacky_omemo {
                 kind body fp p dev reason
             $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
                 -reason $reason -text $body
-            $client message OnMessage [$self SynthesisePlain $stanza $body "" $p]
+            $client message OnMessage [$self SynthesisePlain $stanza $body "" $p {} $reason]
             return 1
         }
         if {$room ne ""} {
@@ -4013,8 +4025,10 @@ snit::type tacky_omemo {
         if {$kind eq "decrypt_error"} {
             $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
                 -reason $reason -text $body
+        } else {
+            set reason ""
         }
-        $client message OnMessage [$self SynthesisePlain $stanza $body $fp $p $content]
+        $client message OnMessage [$self SynthesisePlain $stanza $body $fp $p $content $reason]
     }
 
     # A decrypt_error result for a DECRYPT_FAILED word.
@@ -4242,9 +4256,9 @@ snit::type tacky_omemo {
     # @type, @id, and the outer children XEP-0420 lets stand in the clear
     # (below) -- <stanza-id/> in particular, which messagestore needs to
     # dedup against the MAM replay of the same stanza.
-    # `decrypted` and `sender_fp` live on the node dict and on nothing that is
-    # ever serialised, so a peer cannot forge them with an EME marker on
-    # cleartext.
+    # `decrypted`, `sender_fp` and `omemo_profile` live on the node dict and
+    # on nothing that is ever serialised, so a peer cannot forge them with an
+    # EME marker on cleartext.
     #
     # The rule for the rest is SCE's (XEP-0420, "Elements outside the
     # envelope"): a message's children are either the server's business --
@@ -4266,10 +4280,21 @@ snit::type tacky_omemo {
     # <occupant-id/> or <stanza-id/> inside an envelope is the sender's claim
     # about the server, XEP-0420) and what is the encryption's own (another
     # <encrypted/>, <encryption/> or <envelope/>), which are dropped.
-    method SynthesisePlain {origStanza plaintext fp p {content {}}} {
+    #
+    # $failed is the DECRYPT_FAILED word of a placeholder (Failed). The two
+    # this device can do nothing about at once -- not_for_us, crypto (which
+    # heals itself) -- mark the node `omemo_unreadable` with it: message.tcl
+    # counts such a message in its chat's run of the day rather than
+    # storing it, but for one that arrives live (OnUnreadable). Every other
+    # failure keeps its placeholder, unmarked.
+    method SynthesisePlain {origStanza plaintext fp p {content {}} {failed ""}} {
         set out [dict create tag message body {} tail {} children {} \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \
             decrypted 1 sender_fp $fp]
+        # The profile that decrypted it, for the row's omemo_profiles: only
+        # a message that opened has one (a placeholder has no sender_fp).
+        if {$fp ne "" && $p ne ""} { dict set out omemo_profile $p }
+        if {$failed in {not_for_us crypto}} { dict set out omemo_unreadable $failed }
         # An archive's node stays one (message.tcl NickIsOurs).
         if {[dict exists $origStanza archived]} {
             dict set out archived [dict get $origStanza archived]
@@ -4318,14 +4343,15 @@ snit::type tacky_omemo {
     # the original carries the cleartext EME fallback text, which would land
     # in the body column as a phantom message on every chat reopen.
     #
-    # skipUnreadable: a new account's first walk (tacky_message
-    # FirstWalkLive). Its archive predates this device's keys, so a message
-    # there with no key for this device (not_for_us) or none its session
-    # opens (crypto) never will be read: "" in place of the placeholder, so
-    # no row is stored, and no session repair is queued for it (DoDecrypt's
-    # isMam 2). Every other failure -- a sender the room did not name, an
-    # untrusted key, a tampered payload -- keeps its placeholder, and what
-    # it can read is read as ever.
+    # A message with no key for this device (not_for_us) or none its
+    # session opens (crypto) comes back marked `omemo_unreadable`
+    # (SynthesisePlain), for message.tcl to count in its chat's run of the
+    # day. skipUnreadable: a new account's first walk (tacky_message
+    # FirstWalkLive). Its archive predates this device's keys, so such a
+    # message never will be read: no session repair is queued for it
+    # (DoDecrypt's isMam 2). Every other failure -- a sender the room did
+    # not name, an untrusted key, a tampered payload -- keeps its
+    # placeholder, and what it can read is read as ever.
     method decryptForwarded {msgNode {ts ""} {skipUnreadable 0}} {
         set when [expr {[string is wide -strict $ts] && $ts > 0 ? $ts / 1000000 : 0}]
         set mam [expr {$skipUnreadable ? 2 : 1}]
@@ -4349,8 +4375,8 @@ snit::type tacky_omemo {
             if {$kind in {keytransport duplicate dropped own}} {
                 return [$self SynthesisePlain $msgNode "" "" $p]
             }
-            if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
-            return [$self SynthesisePlain $msgNode $body $fp $p $content]
+            if {$kind ne "decrypt_error"} { set reason "" }
+            return [$self SynthesisePlain $msgNode $body $fp $p $content $reason]
         }
         set sid [xsearch $encNode header -get @sid]
         if {![string is integer -strict $sid] || $sid <= 0} {
@@ -4358,9 +4384,8 @@ snit::type tacky_omemo {
         }
         # No identity: the placeholder, as live (OnMessage).
         if {$Keys eq ""} {
-            if {$skipUnreadable} { return "" }
             return [$self SynthesisePlain $msgNode \
-                [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us] "" $p]
+                [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us] "" $p {} not_for_us]
         }
         set from [xsearch $msgNode -get @from]
         set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
@@ -4385,8 +4410,8 @@ snit::type tacky_omemo {
         if {$kind in {keytransport duplicate dropped}} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
-        if {$kind eq "decrypt_error" && $skipUnreadable && $reason in {not_for_us crypto}} { return "" }
-        return [$self SynthesisePlain $msgNode $body $fp $p $content]
+        if {$kind ne "decrypt_error"} { set reason "" }
+        return [$self SynthesisePlain $msgNode $body $fp $p $content $reason]
     }
 
     # =====================================================================
@@ -4822,8 +4847,9 @@ snit::type tacky_omemo {
                 $client emit omemo <DecryptFailed> -jid $who -device $dev \
                     -reason $reason -text $body -room $room
             }
+            default { set reason "" }
         }
-        return [$self SynthesisePlain $stanza $body $fp $p $content]
+        return [$self SynthesisePlain $stanza $body $fp $p $content $reason]
     }
 
     # Nothing in flight that the room's next send waits on.
@@ -5057,6 +5083,8 @@ snit::type tacky_omemo {
     # <RoomStatus>, when it says something new; the room's people then
     # carry new keys, or new members, too.
     method EmitRoomStatus {room} {
+        # Its members, their lists and their trust are its versions too.
+        $self RefreshChatState $room
         set status [$self RoomStatus $room]
         if {[dict exists $Rooms $room]} {
             if {[dict get $Rooms $room shown] eq $status} return
@@ -6002,6 +6030,9 @@ snit::type tacky_omemo {
     #   peer_unsupported   off by default: the peer announces no OMEMO device
     #   room_not_eligible  a room that is not members-only and non-anonymous
     #   unavailable        this build has no OMEMO
+    # and the OMEMO versions of its recipients (ChatProfiles): `profiles`,
+    # what a send would be written in now, and `legacy_jids`, who still has
+    # a device that speaks 0.3 alone.
     method ChatState {jid} {
         set v [$self ExplicitChoice [expr {[$self IsRoom $jid]
             ? [::xmpp::client::omemo::roomOf $jid] : $jid}]]
@@ -6033,16 +6064,92 @@ snit::type tacky_omemo {
         dict set out explicit $explicit
         dict set out peer_supports $supports
         dict set out reason $reason
-        return $out
+        return [dict merge $out [$self ChatProfiles $jid]]
     }
 
     tackymethod chat_state {args} {
-        return [$self ChatState [dict get $args -jid]]
+        set st [$self ChatState [dict get $args -jid]]
+        dict set ChatShown [dict get $st jid] $st
+        return $st
     }
 
     method EmitChatState {jid} {
         set st [$self ChatState $jid]
+        dict set ChatShown [dict get $st jid] $st
         $client emit omemo <ChatState> -jid [dict get $st jid] -state $st
+    }
+
+    # <ChatState> again for a chat the host was told about, when what it
+    # answers is no longer what it was told.
+    method RefreshChatState {jid} {
+        if {![dict exists $ChatShown $jid]} return
+        if {[$self ChatState $jid] ne [dict get $ChatShown $jid]} {
+            $self EmitChatState $jid
+        }
+    }
+
+    # The OMEMO versions of a chat's recipients -- the peer's devices, or
+    # every member's of a room; ours are not counted, the indicator being
+    # about the others -- as {profiles L legacy_jids L}:
+    #   profiles     what a message to the chat would be written in now,
+    #                best first: `v2`, `legacy`, both (the double envelope),
+    #                or none while no device of theirs can be written to.
+    #                Each device usable for a send (Usable) under the best
+    #                profile its lists name that the chat's mode allows, as
+    #                Plan chooses it (DeviceProfile).
+    #   legacy_jids  the recipients with a usable device on a 0.3 list and
+    #                not on their :2 one, whatever the mode: who keeps a
+    #                chat in 0.3 (auto), or is not reached in it (modern).
+    # From the lists as known; nothing is fetched.
+    method ChatProfiles {jid} {
+        set out [dict create profiles {} legacy_jids {}]
+        if {!$HaveExtension || $Keys eq ""} { return $out }
+        if {[$self IsRoom $jid]} {
+            set chat [::xmpp::client::omemo::roomOf $jid]
+            set peers [$self RoomMembers $chat]
+        } else {
+            if {[catch {jid bare $jid} chat]} { set chat $jid }
+            set peers [list $chat]
+        }
+        set ps [$self ModeProfiles $chat]
+        set used {}
+        set legacyJids {}
+        foreach peer $peers {
+            if {$peer eq $accountJid} continue
+            set verified [$self AnyVerified $peer]
+            set v2 [dict getdef $Lists [list $peer v2] {}]
+            set devs [lsort -unique [concat $v2 [dict getdef $Lists [list $peer legacy] {}]]]
+            foreach dev $devs {
+                if {![$self Usable $peer $dev $verified]} continue
+                if {$dev ni $v2 && $peer ni $legacyJids} { lappend legacyJids $peer }
+                set p [$self DeviceProfile $peer $dev $ps]
+                if {$p ne "" && $p ni $used} { lappend used $p }
+            }
+        }
+        dict set out profiles [lmap p $::xmpp::client::omemo::PROFILES {
+            if {$p ni $used} continue; set p }]
+        dict set out legacy_jids [lsort $legacyJids]
+        return $out
+    }
+
+    # The profile Plan would write device $dev of $jid in under $ps, or ""
+    # when it would not write to it: the best one it is listed under, past
+    # OMEMO 2 to 0.3 only when its :2 bundle could not be had and there is
+    # no :2 session; never 0.3 for a device the downgrade rule holds back,
+    # nor a profile with no session whose bundle failed. Reads only.
+    method DeviceProfile {jid dev ps} {
+        set p ""
+        foreach q $ps {
+            if {$dev ni [dict getdef $Lists [list $jid $q] {}]} continue
+            set p $q
+            if {$q ne "v2" || ![dict getdef $Bundles [list $jid $dev v2] failed 0]
+                    || [$self Session $jid $dev v2] ne ""} break
+        }
+        if {$p eq ""} { return "" }
+        if {$p eq "legacy" && "v2" in $ps && [$self Downgraded $jid $dev]} { return "" }
+        if {[dict getdef $Bundles [list $jid $dev $p] failed 0]
+                && [$self Session $jid $dev $p] eq ""} { return "" }
+        return $p
     }
 
     # A room's switch is kept under its bare JID; switching one on that is
@@ -6335,8 +6442,11 @@ snit::type tacky_omemo {
             return -code error -errorcode {OMEMO BAD_ARGS} \
                 "-mode must be legacy, modern or auto, not \"$mode\""
         }
-        $client setting set -key omemo.mode.[$self ModeKey [dict get $args -jid]] \
+        set key [$self ModeKey [dict get $args -jid]]
+        $client setting set -key omemo.mode.$key \
             -value [expr {$mode eq "auto" ? "" : $mode}]
+        # The versions a send would use follow the mode.
+        $self RefreshChatState $key
         return ""
     }
     tackymethod mode {args} {

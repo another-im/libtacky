@@ -977,3 +977,188 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
     }
 }
 unset ::p ::order
+
+# ---- which OMEMO version -------------------------------------------------------
+#
+# A row says which OMEMO versions it is in (omemo_profiles): a message
+# received, the profile that decrypted it; one of ours, the profiles its
+# stanza went out in, recorded at the send and again when a retry builds it
+# anew. A chat's state says which versions a send to it would use now
+# (profiles) and who keeps it in 0.3 (legacy_jids), from the peer's devices
+# under the chat's mode.
+
+# romeo's latest row's omemo_profiles.
+proc ::test::omemoclient::lastProfiles {} {
+    dict get [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end] omemo_profiles
+}
+
+# romeo's lists fetched without sending anything: the warm-up sendRomeo does.
+proc ::test::omemoclient::warmRomeo {} {
+    variable ROMEO
+    c omemo set_enabled -jid $ROMEO -value 1
+    for {set i 0} {$i < 2} {incr i} {
+        catch {c omemo encrypt_message $ROMEO warm-up}
+        settleClient
+    }
+}
+
+# {profiles legacy_jids} of romeo's chat.
+proc ::test::omemoclient::versions {} {
+    set st [c omemo chat_state -jid $::test::omemoclient::ROMEO]
+    list [dict get $st profiles] [dict get $st legacy_jids]
+}
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    test omemo-client-received-row-records-the-profile-that-decrypted-it-$::p \
+        "a message received under $::p is stored with that profile as its OMEMO version" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::romeoUpAndSends $::p "which one"
+            ::test::omemoclient::lastProfiles
+        } -result $::p
+}
+unset ::p
+
+test omemo-client-placeholder-row-has-no-omemo-version {a message that did not open is stored with no OMEMO version} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        # Keyed for a device of juliet's that is not this one.
+        set enc [::xmpp::client::omemo::encToNode [dict create profile v2 \
+            sender_device $::test::omemoclient::RDEV iv "" payload [binary format x16] \
+            keys [list [dict create device 1 kex 0 jid $::test::omemoclient::JBARE \
+                data [binary format x32]]]]]
+        c conn feed [j message -from $::test::omemoclient::ROMEO/garden -to $::test::omemoclient::JFULL \
+                -type chat -id ph1 {
+            j #as-is $enc
+        }]
+        ::test::omemoclient::settleClient
+        set row [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
+        list [dict get $row encryption] [dict get $row omemo_profiles]
+    } -result {omemo {}}
+
+foreach {::name ::legacy ::v2 ::want} {
+    v2-only      {}          {4242}      v2
+    legacy-only  {4242}      {}          legacy
+    mixed        {4242 4343} {4242}      {v2 legacy}
+} {
+    test omemo-client-sent-row-records-the-profiles-it-went-out-in-$::name \
+        "a message of ours to a peer whose devices are $::name is stored with the OMEMO versions of the elements its stanza carries" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoDevice 4343
+            ::test::omemoclient::romeoLists $::legacy $::v2
+            set s [::test::omemoclient::sendRomeo "in which"]
+            list [lsort [lmap e [::test::omemoclient::shape $s] {lindex $e 0}]] \
+                [::test::omemoclient::lastProfiles]
+        } -result [list [lsort $::want] $::want]
+}
+unset ::name ::legacy ::v2 ::want
+
+test omemo-client-retry-records-the-profiles-of-the-rebuilt-stanza {a message parked for keys has no OMEMO version; the retry that sends it records the one it went out in, on the row and in <Status>} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoLists {} [list $::test::omemoclient::RDEV]
+        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
+        c conn clear
+        set ::_emitted {}
+        c message send -chat $::test::omemoclient::ROMEO -body "wait for it"
+        set parked [list [llength [::test::omemoclient::toRomeo]] [::test::omemoclient::lastProfiles]]
+        ::test::omemoclient::settleClient
+        set sent [::test::omemoclient::toRomeo]
+        set status [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Status>" || ![dict exists [lrange $e 2 end] -omemo_profiles]} continue
+            dict get [lrange $e 2 end] -omemo_profiles
+        }]
+        list $parked [llength $sent] [lmap e [::test::omemoclient::shape [lindex $sent 0]] {lindex $e 0}] \
+            [::test::omemoclient::lastProfiles] $status
+    } -result {{0 {}} 1 v2 v2 v2}
+
+test omemo-client-correction-takes-the-profiles-it-went-out-in {our correction of our message records on it the OMEMO versions the correction went out in} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::sendRomeo "first"
+        set before [::test::omemoclient::lastProfiles]
+        # romeo's second device, on the legacy list alone, joins.
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
+        c omemo FetchDevicelist $::test::omemoclient::ROMEO legacy [list apply {args {}}]
+        ::test::omemoclient::settleClient
+        catch {c omemo encrypt_message $::test::omemoclient::ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        set row [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+        c message edit -chat $::test::omemoclient::ROMEO -timestamp [dict get $row timestamp] -body "second"
+        set row [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+        list $before [dict get $row body] [dict get $row omemo_profiles]
+    } -result {v2 second {v2 legacy}}
+
+foreach {::name ::legacy ::v2 ::mode ::want} {
+    v2-only            {}          {4242}  auto    {v2 {}}
+    legacy-only        {4242}      {}      auto    {legacy romeo@montague.lit}
+    mixed              {4242 4343} {4242}  auto    {{v2 legacy} romeo@montague.lit}
+    both-lists         {4242}      {4242}  auto    {v2 {}}
+    mixed-mode-legacy  {4242 4343} {4242}  legacy  {legacy romeo@montague.lit}
+    mixed-mode-modern  {4242 4343} {4242}  modern  {v2 romeo@montague.lit}
+    legacy-only-modern {4242}      {}      modern  {{} romeo@montague.lit}
+} {
+    test omemo-client-chat-state-names-the-versions-$::name \
+        "chat_state's profiles are what a send would use and legacy_jids who speaks 0.3 alone ($::name, mode $::mode)" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoDevice 4343
+            ::test::omemoclient::romeoLists $::legacy $::v2
+            # Both lists known, as the PEP notifications have them, whatever
+            # the mode fetches for a send.
+            ::test::omemoclient::warmRomeo
+            c omemo set_mode -jid $::test::omemoclient::ROMEO -mode $::mode
+            ::test::omemoclient::versions
+        } -result $::want
+}
+unset ::name ::legacy ::v2 ::mode ::want
+
+test omemo-client-chat-state-before-the-lists-names-no-version {a chat whose peer's lists are still to come names no version and nobody on 0.3} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::versions
+    } -result {{} {}}
+
+test omemo-client-chat-state-leaves-out-a-device-not-trusted {a device on the legacy list alone that the user did not trust neither makes the chat mixed nor names its owner} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::warmRomeo
+        set mixed [::test::omemoclient::versions]
+        c omemo trust -jid $::test::omemoclient::ROMEO -device 4343 -state untrusted
+        list $mixed [::test::omemoclient::versions]
+    } -result {{{v2 legacy} romeo@montague.lit} {v2 {}}}
+
+test omemo-client-chat-state-is-told-again-when-the-versions-change {a device list that makes a chat mixed, a trust decision and the mode each emit <ChatState> with the versions now} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists {} [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::warmRomeo
+        ::test::omemoclient::versions
+        set ::_emitted {}
+        # romeo's second device, on the legacy list alone, is announced.
+        ::test::omemoclient::romeoLists [list 4343] [list $::test::omemoclient::RDEV]
+        c conn feed [j message -from $::test::omemoclient::ROMEO \
+                -to $::test::omemoclient::JFULL -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node [::xmpp::client::omemo::devicesNode legacy] {
+                    j item -id current {
+                        j #as-is [::xmpp::client::omemo::deviceListToNode legacy [list 4343]]
+                    }
+                }
+            }
+        }]
+        ::test::omemoclient::settleClient
+        c omemo set_mode -jid $::test::omemoclient::ROMEO -mode modern
+        c omemo trust -jid $::test::omemoclient::ROMEO -device 4343 -state untrusted
+        lmap e $::_emitted {
+            if {[lindex $e 1] ne "<ChatState>"} continue
+            set st [dict get [lrange $e 2 end] -state]
+            list [dict get $st profiles] [dict get $st legacy_jids]
+        }
+    } -result {{{v2 legacy} romeo@montague.lit} {v2 romeo@montague.lit} {v2 {}}}

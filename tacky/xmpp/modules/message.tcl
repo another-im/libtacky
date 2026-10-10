@@ -135,6 +135,12 @@ snit::type tacky_message {
     # Where the forward walk starts when the anchor has no id the archive
     # knows: this far before the newest 1:1 timestamp.
     typevariable AnchorMarginUs [expr {5 * 60 * 1000000}]
+    # How far before the oldest send still pending a forward walk (the
+    # account's, a room's) starts. A pending row is stamped by this
+    # device's clock and its archive copy by the server's, so the margin
+    # is the skew the walk forgives; what it costs is a page of messages
+    # already stored, walked again.
+    typevariable PendingMarginUs [expr {30 * 60 * 1000000}]
 
     # LiveStamp's windows: whether our server's delay stamps are the
     # offline flush's (OfflineWindow, with the timer that ends it), and the
@@ -194,8 +200,9 @@ snit::type tacky_message {
     variable FirstWalkTimer ""
     # Whether a new account's first walk is under way. Its archive was
     # written before this device had OMEMO keys, so what of it this device
-    # cannot read never could be: no row, no placeholder, no session repair
-    # (Classify, omemo decryptForwarded's skipUnreadable).
+    # cannot read never could be: counted in its day's run as anywhere
+    # else, with no session repair (Classify, omemo decryptForwarded's
+    # skipUnreadable).
     variable FirstWalkLive 0
     # Whether the account run under way has already retried an errored
     # page: one retry, then the run settles and the next connect walks
@@ -474,6 +481,7 @@ snit::type tacky_message {
         } else {
             $client emit message <CatchupDone> -jid $jid -count $count
         }
+        if {[string match {*\?join} $jid]} { $self FlushRoomRetry $jid }
     }
 
     # Whether the forward walk may ask the page after $last, or must stop:
@@ -520,7 +528,16 @@ snit::type tacky_message {
         set acc [dict create counts {} mins {} floor "" mode forward \
             anchorJid $anchorJid anchorTs $anchorTs sweepFloor $anchorTs \
             run [dict get $CatchupInFlight ""]]
-        if {$anchorSid ne ""} {
+        # A send of ours still pending (written to the last run's stream,
+        # never acked) may sit in the archive before the anchor: the peer's
+        # answer to it can be the newest row. The walk then starts before
+        # it, so its archive copy confirms it before RetryPending judges
+        # it, and only what the archive lacks is sent again.
+        set pendingTs [$self OldestPendingTs]
+        if {$pendingTs ne "" && $pendingTs - $PendingMarginUs < $anchorTs} {
+            dict set acc pendingTs $pendingTs
+        }
+        if {$anchorSid ne "" && ![dict exists $acc pendingTs]} {
             dict set acc after $anchorSid
         } else {
             set acc [$self CatchupFromStart $acc]
@@ -528,12 +545,39 @@ snit::type tacky_message {
         $self CatchupQuery $acc 1
     }
 
+    # The oldest stamp of a send still pending and not on this stream
+    # (SM answers for those), or "": for $roomChatJid, that room's; for
+    # none, what the account archive holds a copy of -- the 1:1 chats and
+    # the rooms we are subscribed to (MUC/Sub), which it archives too.
+    method OldestPendingTs {{roomChatJid ""}} {
+        set oldest ""
+        foreach msg [$self PendingSends all] {
+            set chatJid [dict get $msg chat_jid]
+            if {[$self IsWired [dict get $msg own_id]]} continue
+            if {$roomChatJid ne ""} {
+                if {$chatJid ne $roomChatJid} continue
+            } elseif {[string match {*\?join} $chatJid]} {
+                regsub {\?join$} $chatJid {} roomJid
+                if {[catch {$client muc Subscribed $roomJid} sub] || !$sub} continue
+            }
+            set ts [dict get $msg timestamp]
+            if {$ts eq ""} continue
+            if {$oldest eq "" || $ts < $oldest} { set oldest $ts }
+        }
+        return $oldest
+    }
+
     # The forward walk without an id to continue after: from a little
-    # before the newest 1:1 timestamp, oldest first. The archive's own
+    # before the newest 1:1 timestamp, or before the oldest pending send
+    # (pendingTs) when that is earlier, oldest first. The archive's own
     # order from a start bound is oldest-first, so `-after` paging carries
     # on from the page's last id as it does from the anchor.
     method CatchupFromStart {acc} {
-        set from [expr {max([dict get $acc anchorTs] - $AnchorMarginUs, 0)}]
+        set from [expr {[dict get $acc anchorTs] - $AnchorMarginUs}]
+        if {[dict exists $acc pendingTs]} {
+            set from [expr {min($from, [dict get $acc pendingTs] - $PendingMarginUs)}]
+        }
+        set from [expr {max($from, 0)}]
         dict set acc start [FormatTimestampISO $from]
         dict set acc sweepFloor $from
         dict unset acc after
@@ -816,6 +860,21 @@ snit::type tacky_message {
         if {$newestTs ne ""} {
             set sid [$messagestore cursorServerId $roomChatJid after $newestTs]
         }
+        # A send of ours to the room still pending from the last run: the
+        # walk starts before it, as the account's does (DoCatchup), so the
+        # room's copy confirms it before the retry, which waits for this
+        # walk to settle (FlushRoomRetry), would send it again.
+        set pendingTs [$self OldestPendingTs $roomChatJid]
+        if {$pendingTs ne "" && ($newestTs eq ""
+                || $pendingTs - $PendingMarginUs < $newestTs)} {
+            set from $pendingTs
+            if {$newestTs ne "" && $newestTs < $from} { set from $newestTs }
+            set from [expr {max($from - $PendingMarginUs, 0)}]
+            $client mam queryChat $roomChatJid -start [FormatTimestampISO $from] \
+                -max $ForwardPageMax \
+                -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
+            return
+        }
         if {$sid eq ""} {
             $self MucCatchupPage $roomChatJid $run
             return
@@ -1087,6 +1146,11 @@ snit::type tacky_message {
                             dict incr perChatCount $chatJid
                         }
                     }
+                    unreadable {
+                        # Counted in its day's run, not in the chat's
+                        # catch-up count: nothing to alert about.
+                        if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+                    }
                 }
             }
 
@@ -1119,6 +1183,7 @@ snit::type tacky_message {
             $self ResolvePendingMds
         }
 
+        $self FlushRuns
         dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid
         }
@@ -1862,6 +1927,10 @@ snit::type tacky_message {
     method DispatchLive {chatJid verdict} {
         if {[$self ApplyPatchVerdict $chatJid $verdict]} return
         switch [dict get $verdict verdict] {
+            unreadable {
+                if {[dict get $verdict seen]} return
+                $self OnUnreadable $chatJid $verdict
+            }
             confirmed {
                 $self HandleConfirmation $chatJid \
                     [list [dict get $verdict reconciled]]
@@ -1888,6 +1957,117 @@ snit::type tacky_message {
                 }
             }
         }
+    }
+
+    # =====================================================================
+    # OMEMO messages this device cannot read
+    # =====================================================================
+    # What OMEMO could not open on this device for a reason it can do
+    # nothing about at once -- not encrypted for it (not_for_us: sent
+    # before it was added, or by a client that does not trust it yet) or
+    # keyed for it and not decrypting (crypto, which omemo.tcl heals on its
+    # own) -- would be a placeholder row each, hundreds of them after a
+    # catch-up (the user: "That is trashing chats"). Such a message is
+    # counted in its chat's run row for its day instead (messagestore
+    # absorbUnreadable), whatever brought it: the account's or a room's
+    # catch-up, a page paged back, a room's history on join, the offline
+    # queue. The stanza was still processed for OMEMO's side effects (a
+    # heal, a key exchange answered, a heartbeat); only its row changes. One
+    # that arrives live, while online, is news the user can act on -- the
+    # sender's client is not encrypting for this device -- and is stored as
+    # its placeholder row, unless the chat's newest row is the day's run or
+    # a placeholder, from the same sender: then it joins the run, and the
+    # placeholder with it (OnUnreadable). A run, or a placeholder, is never
+    # a chat's preview, unread or notified (messagestore, notify.tcl). A run
+    # is told as <New> when made, <Edited> when it grows and <Removed> plus
+    # <New> when it moves to a newer stamp, once per run for a batch
+    # (FlushRuns); a placeholder folded into it as <Removed>.
+
+    # chat -> day -> the run's stamp before the batch ("" for one the batch
+    # made): the runs a batch touched, told at its end (FlushRuns).
+    variable RunTouched {}
+
+    # Count one unreadable verdict's message in its day's run, to be told
+    # at the batch's end (FlushRuns).
+    method AbsorbRun {chatJid verdict} {
+        set r [$messagestore absorbUnreadable $chatJid [dict get $verdict msg] \
+            [dict get $verdict reason]]
+        $self NoteRun $chatJid $r
+    }
+
+    method NoteRun {chatJid r} {
+        if {$r eq ""} return
+        set day [dict get $r day]
+        if {![dict exists $RunTouched $chatJid $day]} {
+            dict set RunTouched $chatJid $day [dict get $r before]
+        }
+    }
+
+    # Tell each run the batch touched: <New> for one it made, <Removed> and
+    # <New> for one that moved, <Edited> for one that grew in place; then
+    # the chat's tail, which a run may now be.
+    method FlushRuns {} {
+        set touched $RunTouched
+        set RunTouched {}
+        dict for {chatJid days} $touched {
+            dict for {day before} $days {
+                set run [$messagestore runOf $chatJid $day]
+                if {$run eq ""} continue
+                set ts [dict get $run timestamp]
+                set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
+                if {$before eq ""} {
+                    $client emit message <New> -jid $chatJid -message $row
+                } elseif {$before != $ts} {
+                    $client emit message <Removed> -jid $chatJid -timestamp $before
+                    $client emit message <New> -jid $chatJid -message $row
+                } else {
+                    $client emit message <Edited> -jid $chatJid -message $row
+                }
+            }
+            $self EmitTail $chatJid
+        }
+    }
+
+    # A live unreadable verdict (DispatchLive). Delayed -- the offline
+    # queue, a room's history on join (ingestLive's `delayed`) -- it is
+    # history and joins its day's run. Live, it is its placeholder row,
+    # unless the chat's newest row, of the same day and from the same
+    # sender, is the run (it joins it) or a placeholder (both go into the
+    # run, the placeholder's row leaving the chat as <Removed>).
+    method OnUnreadable {chatJid verdict} {
+        set msg [dict get $verdict msg]
+        if {![dict getdef $verdict delayed 0]} {
+            set tail [$messagestore tailRow $chatJid]
+            set fold 0
+            if {$tail ne ""} {
+                set ts [dict get $msg timestamp]
+                set from [dict get $msg from_jid]
+                lassign [$messagestore dayBounds $ts] lo hi
+                set tailTs [dict get $tail timestamp]
+                set kind [dict get $tail unreadable]
+                if {$tailTs >= $lo && $tailTs < $hi} {
+                    if {$kind eq "run"} {
+                        set fold [expr {[dict getdef [dict get $tail unreadable_run] last_from ""] eq $from}]
+                    } elseif {$kind in {not_for_us crypto}} {
+                        set fold [expr {[dict get $tail from_jid] eq $from ? 2 : 0}]
+                    }
+                }
+            }
+            if {!$fold} {
+                dict set verdict verdict new
+                $self DispatchLive $chatJid $verdict
+                return
+            }
+            if {$fold == 2} {
+                set r [$messagestore foldPlaceholder $chatJid $tailTs]
+                if {$r ne ""} {
+                    $client emit message <Removed> -jid $chatJid -timestamp $tailTs
+                    $self NoteRun $chatJid $r
+                }
+            }
+        }
+        $self AbsorbRun $chatJid $verdict
+        $self FlushRuns
     }
 
     # Echo of a pending outgoing message: messagestore has already flipped
@@ -2249,6 +2429,16 @@ snit::type tacky_message {
             }
         }
         return ""
+    }
+
+    # The OMEMO versions a wire stanza of BuildMessageStanza went out in, for
+    # the row's omemo_profiles: the profile of each <encrypted/> it carries
+    # (omemo.tcl profileOf), best first -- `v2`, `legacy`, both for a double
+    # envelope, or nothing for a stanza in the clear or none at all.
+    proc StanzaProfiles {stanza} {
+        if {$stanza eq ""} { return {} }
+        set ps [lmap n [xsearch $stanza encrypted] {::xmpp::client::omemo::profileOf $n}]
+        lmap p {v2 legacy} { if {$p ni $ps} continue; set p }
     }
 
     # Build a <message> for an outbound message, in one of two forms:
@@ -2851,6 +3041,7 @@ snit::type tacky_message {
             mentions $mentions \
             server_status $status \
             encryption $encMode \
+            omemo_profiles [StanzaProfiles $stanza] \
             fail_reason $failReason]
 
         set result [$messagestore store [list $msg]]
@@ -3636,16 +3827,19 @@ snit::type tacky_message {
             # so it isn't ours to re-send or judge.
             if {[$self IsWired [dict get $msg own_id]]} continue
             # MUC messages must wait for room join. The account archive
-            # holds no room traffic, so the floor can't speak to them. A
-            # room already joined (it joined before the catch-up settled)
-            # takes them now; any other is marked, and its <Joined> reads
-            # what is still pending then (OnMucJoined).
+            # holds no room traffic, so the floor can't speak to them; the
+            # room's own walk (DoMucCatchup) confirms what the room has. A
+            # room already joined whose walk has settled takes them now;
+            # any other is marked, and what is still pending once its walk
+            # settles is sent then (FlushRoomRetry).
             # A room we are subscribed to (MUC/Sub) takes a subscriber's
-            # groupchat unjoined, and is sent to now as a joined one is.
+            # groupchat unjoined, and the account archive this walk read
+            # holds its copies: it is sent to now.
             if {[string match {*\?join} $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
-                if {([catch {$client muc is_joined -jid $roomJid} joined] == 0 && $joined)
-                        || ([catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
+                set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
+                if {($joined && ![dict exists $CatchupInFlight $chatJid])
+                        || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
                     $self RetrySend $msg
                 } else {
                     set PendingRetry($roomJid) 1
@@ -3690,15 +3884,12 @@ snit::type tacky_message {
         }
     }
 
-    # Called via bus when a MUC room is joined - flush pending retries for
-    # that room, then sync its archive. <Joined> fires on the first
-    # self-presence, so the archive page races the room's own replay;
-    # whichever lands second dedups.
-    #
-    # The room's pending rows are read from the store here, not kept from
-    # when RetryPending marked the room: one confirmed or failed since
-    # (a resume's SM ack, the room's own echo) is not sent again, and two
-    # runs that marked the room send each row once.
+    # Called via bus when a MUC room is joined - sync its archive; the
+    # pending retries RetryPending marked for the room go out once that
+    # walk settles (FlushRoomRetry), so a send the room already has is
+    # confirmed by its copy rather than sent twice. <Joined> fires on the
+    # first self-presence, so the archive page races the room's own
+    # replay; whichever lands second dedups.
     method OnMucJoined {args} {
         set roomJid [dict get $args -jid]
         # The room's history follows our self-presence (LiveStamp).
@@ -3711,15 +3902,25 @@ snit::type tacky_message {
                 && [dict getdef $info fetched 0]} {
             $self OnMucRoomInfo -jid $room -info $info
         }
-        if {[info exists PendingRetry($roomJid)]} {
-            unset PendingRetry($roomJid)
-            foreach msg [$self PendingSends all] {
-                if {[dict get $msg chat_jid] ne "${roomJid}?join"} continue
-                if {[$self IsWired [dict get $msg own_id]]} continue
-                $self RetrySend $msg
-            }
-        }
         $self DoMucCatchup ${roomJid}?join
+    }
+
+    # The room's walk settled: what RetryPending marked for it and is
+    # still pending goes out now, if we are in the room. The rows are read
+    # from the store here, not kept from when RetryPending marked the
+    # room: one confirmed or failed since (the walk's copy, a resume's SM
+    # ack, the room's own echo) is not sent again, and two runs that
+    # marked the room send each row once.
+    method FlushRoomRetry {roomChatJid} {
+        regsub {\?join$} $roomChatJid {} roomJid
+        if {![info exists PendingRetry($roomJid)]} return
+        if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
+        unset PendingRetry($roomJid)
+        foreach msg [$self PendingSends all] {
+            if {[dict get $msg chat_jid] ne $roomChatJid} continue
+            if {[$self IsWired [dict get $msg own_id]]} continue
+            $self RetrySend $msg
+        }
     }
 
     # Retry a still-pending message. Uses BuildMessageStanza so OMEMO
@@ -3861,6 +4062,15 @@ snit::type tacky_message {
             $chatJid $body $oid $msgType $toJid $encMode \
             $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent]]
         $messagestore setRawXml $chatJid $oid $xml
+        # The versions it goes out in this time: a first send parked for keys
+        # had none, and a device list may have changed since.
+        set profiles [StanzaProfiles $stanza]
+        if {$dbRow ne "" && $profiles ne [dict getdef $dbRow omemo_profiles ""]} {
+            $messagestore setOmemoProfiles $chatJid [dict get $dbRow timestamp] $profiles
+            $client emit message <Status> -jid $chatJid \
+                -timestamp [dict get $dbRow timestamp] -server_status pending \
+                -omemo_profiles $profiles
+        }
         # Marks it in flight, so a later warm tick won't re-send it.
         $self MarkWired $oid
         $client write $stanza
@@ -4378,7 +4588,8 @@ snit::type tacky_message {
         # is_own already authorizes correcting them from any of our devices.
         set targetTs [$messagestore applyEditAt $chatJid $opts(-timestamp) \
             $newBody $readable [clock microseconds] \
-            [dict create encryption $encMode sender_fp ""] local]
+            [dict create encryption $encMode sender_fp "" \
+                omemo_profiles [StanzaProfiles $stanza]] local]
         # The correction's id names the message it corrected from now on.
         $messagestore addAlias $chatJid $oid $targetId
         if {$targetTs ne ""} { $self EmitMessagePatch $chatJid $targetTs }
@@ -4499,7 +4710,7 @@ snit::type tacky_message {
                     $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl \
                     $share $extra]]}] \
             server_status $status encryption $encMode fail_reason $failReason \
-            forward $header]
+            omemo_profiles [StanzaProfiles $stanza] forward $header]
         if {[dict size $share] > 0} {
             dict set msg attachments [list $share]
         }
@@ -5650,8 +5861,12 @@ snit::type tacky_message {
                         [list [dict get $r reconciled]]
                 }
                 new { lappend toStore [dict get $r msg] }
+                unreadable {
+                    if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+                }
             }
         }
+        $self FlushRuns
         return [list $parsed $toStore]
     }
 
@@ -5705,7 +5920,18 @@ snit::type tacky_message {
             }
             set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
         } else {
-            set ids [$self ExtractEnvelopeIds $msgNode $chatJid -server_id $serverId]
+            set idArgs [list -server_id $serverId]
+            # The room's copy of a send of ours still pending (the last
+            # run's, never acked nor echoed): it comes from the room, so
+            # nothing above names it ours, and it would be filed as a second
+            # row beside the pending one, which the retry then sent again.
+            # Its origin-id (or id) naming that pending row confirms it, as
+            # the room's echo does live.
+            if {[IsRoomChatJid $chatJid]} {
+                set ownId [$self PendingOwnIdOf $chatJid $msgNode]
+                if {$ownId ne ""} { lappend idArgs -own_id $ownId }
+            }
+            set ids [$self ExtractEnvelopeIds $msgNode $chatJid {*}$idArgs]
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
@@ -5715,6 +5941,18 @@ snit::type tacky_message {
         set archivedOwn [expr {!$roomCopy && ![IsRoomChatJid $chatJid]
             && [lindex $ids 1] ne ""}]
         return [$self Classify $chatJid $msgNode $ts $ids $tsClock $archivedOwn]
+    }
+
+    # The own_id of the send of ours still pending in $chatJid that the
+    # stanza's origin-id, or else its id, names; "" when it names none.
+    method PendingOwnIdOf {chatJid msgNode} {
+        foreach id [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
+                [xsearch $msgNode -get @id]] {
+            if {$id eq ""} continue
+            set row [$messagestore rowByOwnId $chatJid $id]
+            if {$row ne "" && [dict get $row server_status] eq "pending"} { return $id }
+        }
+        return ""
     }
 
     # A MUC/Sub messages-node event as ejabberd archives it under the
@@ -5750,6 +5988,11 @@ snit::type tacky_message {
     #   {verdict duplicate timestamp T stored_ts S}   already a citizen at S
     #   {verdict drop      timestamp T}               new but displayless
     #   {verdict new       timestamp T msg M}         new, store M
+    #   {verdict unreadable timestamp T seen S reason R msg M}
+    #                      an OMEMO message this device cannot read
+    #                      (omemo_unreadable): S 1 when a run counts it
+    #                      already (then no R or M), else R its reason and
+    #                      M its placeholder row (OnUnreadable, AbsorbRun)
     #   {verdict reaction  timestamp T ...}           XEP-0444 reaction
     # $clock is the clock $ts is on, `server` or `local` (ingestLive,
     # ParseResultNode); a patch verdict carries it as `clock`. $archivedOwn
@@ -5821,14 +6064,33 @@ snit::type tacky_message {
             }
         }
 
+        # A sealed message a run counts already is not opened again: the
+        # archive's page walked a second time, its side effects (a heal, a
+        # key exchange answered) had on the first.
+        if {$sealed && [$messagestore isAbsorbed $chatJid $serverId]} {
+            return [dict create verdict unreadable timestamp $ts seen 1]
+        }
         # decryptForwarded yields a synthesised plaintext stanza, or the
         # original on failure / when already plaintext (the live path is
         # decrypted upstream, so this is a no-op there); ParseMessage returns
         # "" for a displayless one.
         set msgNode [$client omemo decryptForwarded $msgNode $ts $FirstWalkLive]
-        # The first walk's OMEMO message this device cannot read: nothing.
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
+        }
+        set why [dict getdef $msgNode omemo_unreadable ""]
+        if {$why ne ""} {
+            if {[$messagestore isAbsorbed $chatJid $serverId]} {
+                return [dict create verdict unreadable timestamp $ts seen 1]
+            }
+            set msg [$self ParseMessage $msgNode \
+                -chat_jid $chatJid -timestamp $ts \
+                -server_id $serverId -own_id $ownId -origin_id $originId]
+            if {$msg eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+            dict set msg unreadable $why
+            return [dict create verdict unreadable timestamp $ts seen 0 reason $why msg $msg]
         }
         if {$sealed} {
             set patch [$self ParsePatch $chatJid $msgNode $ts $ids $clock]
@@ -6038,6 +6300,7 @@ snit::type tacky_message {
             ? [dict get $plainNode sender_fp] : ""}]
         set corr [dict create target_id $targetId new_body $body \
             encryption $enc sender_fp $senderFp sender $sender \
+            omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
             raw_xml [::tacky::core::xml::write $plainNode]]
         lassign [$self PatchTarget $chatJid edit $corr] found row
@@ -6216,7 +6479,8 @@ snit::type tacky_message {
             $rowTs [dict get $verdict new_body] \
             [dict get $verdict raw_xml] [dict get $verdict timestamp] \
             [dict create encryption [dict get $verdict encryption] \
-                sender_fp [dict get $verdict sender_fp]] \
+                sender_fp [dict get $verdict sender_fp] \
+                omemo_profiles [dict getdef $verdict omemo_profiles ""]] \
             [dict getdef $verdict clock server]]
         # The correction's own ids now name the message it corrected, even
         # when a newer correction was applied already (LWW): a correction of
@@ -6552,6 +6816,7 @@ snit::type tacky_message {
             server_status "" \
             encryption $enc \
             sender_fp  $senderFp \
+            omemo_profiles [dict getdef $msgNode omemo_profile ""] \
             mentions_me $mentionsMe \
             mentions   $mentions \
             invite     $invite \

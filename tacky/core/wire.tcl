@@ -220,7 +220,7 @@ snit::type ::tacky::core::wire::jsonify_type {
 
 ::tacky::core::wire::jsonify_type ::tacky::core::wire::jsonify \
     -types {
-        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll}} links {list string} media string mentions {list {dict {begin int end int}}} expires_at int link_metadata {list {dict {}}} forward_timestamp int}
+        message     {timestamp int newtimestamp int is_outgoing bool me bool edited bool edited_ts int retracted bool reply_to_ts int forward_date int reactions {map {dict {reactors list mine bool}}} styled {list styled_block} content {dict {type string body string caption string state string direction string duration_ms int video bool sid string reason string room string inviter string id string active bool live bool matches {tuples {offset int length int}} attachments {list {dict {url string path string type string name string size int mime string thumb string thumb_width int thumb_height int kind string duration int hash string downloaded bool localpath string encrypted bool p2p bool p2p_sid string p2p_state string date int desc string width int height int sfs_id string verified bool}}} lat double lon double accuracy double poll poll count int not_for_us int crypto int first_ts int last_ts int}} links {list string} omemo_profiles {list string} media string mentions {list {dict {begin int end int}}} expires_at int link_metadata {list {dict {}}} forward_timestamp int}
         styled_run  {styles list marker bool}
         poll        {options list multiple bool closed bool votes {map {list int}}}
         webxdc_update {serial int}
@@ -249,7 +249,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool}
         muc_person  {present bool self bool caps {dict {kick bool ban bool make_moderator bool grant_voice bool revoke_voice bool grant_membership bool revoke_membership bool}} keys omemo_member_keys}
         omemo_own_device {device int this bool lists list bundles list last_active int}
-        omemo_chat_state {enabled bool explicit bool}
+        omemo_chat_state {enabled bool explicit bool profiles {list string} legacy_jids {list string}}
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
         audio_device {default bool}
         camera      {facing int}
@@ -475,11 +475,12 @@ snit::type ::tacky::core::wire::jsonify_type {
         presence/<Own>          {dict {priority int idle_since int}}
         presence/<Changed>      {dict {idle_since int}}
         message/<New>           {dict {message message}}
-        message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string}}
+        message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string omemo_profiles {list string}}}
         message/<Confirmed>     {dict {timestamp int newtimestamp int server_status string}}
         message/<Reactions>     {dict {timestamp int reactions {map {dict {reactors list mine bool}}}}}
         message/<Edited>        {dict {message message}}
         message/<Retracted>     {dict {timestamp int}}
+        message/<Removed>       {dict {timestamp int}}
         message/<OwnRead>       {dict {timestamp int}}
         message/<CatchupDone>   {dict {count int}}
         message/<Tail>          {dict {timestamp int}}
