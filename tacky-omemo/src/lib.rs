@@ -11,14 +11,16 @@
 //! first Tacky's omemo.tcl did over picomemo, whose shape this follows.
 //!
 //! Two profiles exist on the network: OMEMO 0.3 (`eu.siacs.conversations.
-//! axolotl`, the one every client speaks) and OMEMO 2 (`urn:xmpp:omemo:2`).
-//! They differ in constants and encodings, not in the ratchet, so the
-//! ratchet is generic over a [`Profile`] and [`Legacy`] is the one profile
-//! implemented now; the other comes later as a second type, and a device
-//! running both at once (two sessions per peer, one identity) is the host's
-//! business when it does. Nothing here implements a primitive: hashing, AES
-//! and X25519 are tacky-crypto's; XEdDSA is written in [`xeddsa`] over
-//! curve25519-dalek's arithmetic.
+//! axolotl`, the one every client speaks) and OMEMO 2 (`urn:xmpp:omemo:2`,
+//! XEP-0384 0.8 and later). They differ in constants and encodings, not in
+//! the ratchet, so the ratchet is generic over a [`Profile`]: [`Legacy`] and
+//! [`V2`]. One [`store::Store`] serves both, under one identity secret
+//! whose public half each profile encodes its own way (the X25519 u for
+//! OMEMO 0.3, the Ed25519 point with a clear sign bit for OMEMO 2: one
+//! identity, two encodings); a device running both at once keeps a session
+//! per peer device per profile, which is the host's business. Nothing here
+//! implements a primitive: hashing, AES and X25519 are tacky-crypto's;
+//! XEdDSA is written in [`xeddsa`] over curve25519-dalek's arithmetic.
 
 // Unsafe code is for the C boundary alone: `ffi` allows it on itself, and
 // every raw pointer it takes is checked there before it is used.
@@ -111,12 +113,13 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The constants and encodings that make one OMEMO profile out of the one
-/// ratchet. Everything a second profile changes is here, so a
-/// `Session<Omemo2>` is a matter of a second `impl`. A profile is a marker
-/// type without state, hence the bounds: they let a session derive them.
+/// ratchet. Everything a profile changes is here: [`Legacy`] and [`V2`]
+/// are two `impl`s of it. A profile is a marker type without state, hence
+/// the bounds: they let a session derive them.
 pub trait Profile: Clone + Eq {
     /// The profile's number in a session's bytes, so that a record kept
-    /// under one profile is never read as another's: 1 for OMEMO 0.3.
+    /// under one profile is never read as another's: 1 for OMEMO 0.3, 2 for
+    /// OMEMO 2. The C ABI's `TACKY_OMEMO_PROFILE_*` are these numbers.
     const ID: u32;
     /// The byte in front of a message, when the profile has one:
     /// `(3 << 4) | 3` for OMEMO 0.3 (libsignal's current and minimum
@@ -128,6 +131,15 @@ pub trait Profile: Clone + Eq {
     /// How many bytes of the HMAC-SHA256 over a message are sent: 8 for
     /// OMEMO 0.3, 16 for OMEMO 2.
     const MAC_LEN: usize;
+    /// Where the MAC travels: appended to the message (OMEMO 0.3), or beside
+    /// it in an `OMEMOAuthenticatedMessage` (OMEMO 2, field 1 the MAC, field
+    /// 2 the `OMEMOMessage`).
+    const AUTHENTICATED: bool;
+    /// Which identity key the MAC takes first: the sender's (OMEMO 0.3,
+    /// libsignal), or the session initiator's whichever way a message goes
+    /// (OMEMO 2: XEP-0384's AD = IK_A ‖ IK_B, as python-twomemo and
+    /// libomemo-c bind it; picomemo's OMEMO 2 build takes the sender's).
+    const AD_INITIATOR_FIRST: bool;
     /// HKDF info of the X3DH secret.
     const INFO_X3DH: &'static [u8];
     /// HKDF info of a root-key step.
@@ -136,6 +148,21 @@ pub trait Profile: Clone + Eq {
     const INFO_MESSAGE: &'static [u8];
     /// The protobuf field numbers of the two messages.
     const FIELDS: wire::Fields;
+
+    /// Our identity public key as this profile publishes it and binds it
+    /// into every MAC, from the store's one identity pair.
+    fn identity_key(identity: &KeyPair) -> Key;
+
+    /// The X25519 public key a peer's identity, in this profile's encoding,
+    /// agrees with in X3DH. [`Error::Encoding`] when it is no key.
+    fn agreement_key(identity: &Key) -> Result<Key, Error>;
+
+    /// Sign `message` with the identity secret as this profile signs.
+    fn sign(secret: &Key, message: &[u8], random: &[u8; 64]) -> Signature;
+
+    /// Verify a signature this profile's way under an identity in its
+    /// encoding.
+    fn verify(identity: &Key, message: &[u8], signature: &Signature) -> Result<(), Error>;
 }
 
 /// OMEMO 0.3, `eu.siacs.conversations.axolotl`: libsignal's protocol
@@ -148,6 +175,8 @@ impl Profile for Legacy {
     const VERSION: Option<u8> = Some(0x33);
     const KEY_PREFIX: Option<u8> = Some(0x05);
     const MAC_LEN: usize = 8;
+    const AUTHENTICATED: bool = false;
+    const AD_INITIATOR_FIRST: bool = false;
     const INFO_X3DH: &'static [u8] = b"WhisperText";
     const INFO_ROOT: &'static [u8] = b"WhisperRatchet";
     const INFO_MESSAGE: &'static [u8] = b"WhisperMessageKeys";
@@ -163,6 +192,84 @@ impl Profile for Legacy {
         prekey_base: 2,
         prekey_message: 4,
     };
+
+    /// The X25519 public key, as every OMEMO 0.3 client publishes it.
+    fn identity_key(identity: &KeyPair) -> Key {
+        identity.public
+    }
+
+    /// The key itself: OMEMO 0.3 identities are X25519 keys.
+    fn agreement_key(identity: &Key) -> Result<Key, Error> {
+        Ok(*identity)
+    }
+
+    /// libsignal's XEdDSA ([`xeddsa::sign`]).
+    fn sign(secret: &Key, message: &[u8], random: &[u8; 64]) -> Signature {
+        xeddsa::sign(secret, message, random)
+    }
+
+    /// libsignal's XEdDSA ([`xeddsa::verify`]).
+    fn verify(identity: &Key, message: &[u8], signature: &Signature) -> Result<(), Error> {
+        xeddsa::verify(identity, message, signature)
+    }
+}
+
+/// OMEMO 2, `urn:xmpp:omemo:2` (XEP-0384 0.8 and later), as picomemo's
+/// `OMEMO2` build speaks it: no version byte, no key prefix, its own KDF
+/// infos and protobuf numbering, a 16-byte MAC carried in an
+/// `OMEMOAuthenticatedMessage`, identities published as Ed25519 keys and
+/// signed pre-keys signed with EdDSA over their raw 32 bytes. One
+/// departure from picomemo, for XEP-0384, python-twomemo and libomemo-c:
+/// the MAC binds the initiator's identity key first in both directions
+/// ([`Profile::AD_INITIATOR_FIRST`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct V2;
+
+impl Profile for V2 {
+    const ID: u32 = 2;
+    const VERSION: Option<u8> = None;
+    const KEY_PREFIX: Option<u8> = None;
+    const MAC_LEN: usize = 16;
+    const AUTHENTICATED: bool = true;
+    const AD_INITIATOR_FIRST: bool = true;
+    const INFO_X3DH: &'static [u8] = b"OMEMO X3DH";
+    const INFO_ROOT: &'static [u8] = b"OMEMO Root Chain";
+    const INFO_MESSAGE: &'static [u8] = b"OMEMO Message Key Material";
+    const FIELDS: wire::Fields = wire::Fields {
+        message_dh: 3,
+        message_n: 1,
+        message_pn: 2,
+        message_ciphertext: 4,
+        prekey_registration: None,
+        prekey_id: 1,
+        signed_prekey_id: 2,
+        prekey_identity: 3,
+        prekey_base: 4,
+        prekey_message: 5,
+    };
+
+    /// The Ed25519 form of the one identity, its sign bit clear
+    /// ([`xeddsa::ed25519_identity`]).
+    fn identity_key(identity: &KeyPair) -> Key {
+        xeddsa::ed25519_identity(&identity.secret)
+    }
+
+    /// The u of the Ed25519 point over the birational map, its sign bit
+    /// dropped, as picomemo and XEP-0384 convert.
+    fn agreement_key(identity: &Key) -> Result<Key, Error> {
+        xeddsa::ed25519_to_montgomery(identity)
+    }
+
+    /// XEdDSA as Signal specifies it, a plain Ed25519 signature under the
+    /// identity's Ed25519 form ([`xeddsa::sign_ed25519`]).
+    fn sign(secret: &Key, message: &[u8], random: &[u8; 64]) -> Signature {
+        xeddsa::sign_ed25519(secret, message, random)
+    }
+
+    /// Ed25519 verification ([`xeddsa::verify_ed25519`]).
+    fn verify(identity: &Key, message: &[u8], signature: &Signature) -> Result<(), Error> {
+        xeddsa::verify_ed25519(identity, message, signature)
+    }
 }
 
 /// Room for `additional` more items in `items`, in a new buffer when the

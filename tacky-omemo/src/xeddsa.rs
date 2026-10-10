@@ -1,8 +1,10 @@
 //! XEdDSA as libsignal makes it (`curve_sign` and `curve_verify`, ref10's
 //! `crypto_sign_modified`): Ed25519 signatures made with an X25519 key, so
 //! one identity key both agrees and signs. OMEMO 0.3 signs the signed
-//! pre-key with it; OMEMO 2 will sign with a plain Ed25519 identity
-//! instead, which is a second function here when it comes.
+//! pre-key with it ([`sign`], [`verify`]); OMEMO 2 publishes the identity's
+//! Ed25519 form and signs with the specification's XEdDSA, which is plain
+//! Ed25519 under that form ([`sign_ed25519`], [`verify_ed25519`],
+//! [`ed25519_identity`]).
 //!
 //! This is not quite Signal's XEdDSA specification, and on purpose: every
 //! deployed OMEMO 0.3 client signs and verifies as libsignal does, and
@@ -15,8 +17,26 @@
 //! runs standard Ed25519 verification. The nonce is the specification's
 //! (SHA-512 over hash_1's prefix 0xFE then 31 0xFF, the secret, the message
 //! and 64 random bytes), and so is everything after it.
+//!
+//! OMEMO 2 follows the specification itself, since its identity travels as
+//! an Ed25519 point and the verifier is any Ed25519 verifier: the point of
+//! the clamped secret k is taken with its sign bit cleared, and the scalar
+//! negated (a = −k mod q) when kB's sign bit was set, so that aB is that
+//! point. One secret, two encodings: the X25519 u for OMEMO 0.3 and this
+//! point for OMEMO 2 map onto each other (the u of either sign of the point
+//! is the same), which [`montgomery_to_ed25519`] and
+//! [`ed25519_to_montgomery`] convert. picomemo's `OMEMO2` build signs the
+//! same way over an Ed25519 key made from a seed (hacl's `EdSignMod`, the
+//! nonce over the scalar), so its signatures and ours verify alike.
+//!
+//! Because every OMEMO 2 signature is also a valid libsignal-form signature
+//! under the same identity (its s has a clear top bit, which names exactly
+//! the point OMEMO 2 signed under), and a libsignal one with a clear top
+//! bit is an OMEMO 2 one, a host's own signatures must never be over a
+//! message either profile reads as a signed pre-key: the C ABI refuses to
+//! sign 32 bytes, or 33 beginning 0x05, in either profile.
 
-use curve25519_dalek::edwards::EdwardsPoint;
+use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use curve25519_dalek::scalar::Scalar;
 use tacky_crypto::hash::{Digest, Hash};
@@ -74,18 +94,102 @@ pub fn verify(public: &Key, message: &[u8], signature: &Signature) -> Result<(),
     if point.to_montgomery().as_bytes() != public || point.is_small_order() {
         return Err(Error::Encoding);
     }
-    let a = point.compress();
-
     let mut s_bytes: [u8; 32] = signature[32..].try_into().expect("32 bytes");
     s_bytes[31] &= 0x7f;
-    // Stricter than libsignal, which refuses only s ≥ 2^253: an s at or
-    // above the group order is malleable and no honest signer makes one.
+    verify_point(&point, message, &signature[..32], s_bytes)
+}
+
+/// The Ed25519 public key OMEMO 2 publishes for the X25519 `secret`: the
+/// point of the clamped secret with its sign bit cleared, the
+/// specification's XEdDSA `calculate_key_pair`. Its u is the X25519 public
+/// key of the same secret.
+pub fn ed25519_identity(secret: &Key) -> Key {
+    let (_, public) = key_pair(secret);
+    public
+}
+
+/// Sign `message` as XEdDSA's specification does with the X25519 `secret`:
+/// a standard Ed25519 signature under [`ed25519_identity`], `random` the
+/// specification's Z in the nonce.
+pub fn sign_ed25519(secret: &Key, message: &[u8], random: &[u8; 64]) -> Signature {
+    let (a, public) = key_pair(secret);
+    let r = Zeroizing::new(hash_to_scalar(&[&HASH_1_PREFIX, a.as_bytes(), message, random]));
+    let big_r = EdwardsPoint::mul_base(&r).compress();
+    let h = hash_to_scalar(&[big_r.as_bytes(), &public, message]);
+    let s = *r + h * *a;
+    let mut signature = [0; 64];
+    signature[..32].copy_from_slice(big_r.as_bytes());
+    signature[32..].copy_from_slice(s.as_bytes());
+    signature
+}
+
+/// Ed25519 verification of `signature` over `message` under the Ed25519
+/// `public` key, as OMEMO 2 publishes identities (RFC 8032's equation,
+/// cofactorless, as hacl and libsodium check it). [`Error::Encoding`] when
+/// the key is not the canonical encoding of a point or is one of small
+/// order; [`Error::Crypto`] when the signature does not verify, its s at or
+/// above the group order included.
+pub fn verify_ed25519(public: &Key, message: &[u8], signature: &Signature) -> Result<(), Error> {
+    let point = ed25519_point(public)?;
+    let s_bytes: [u8; 32] = signature[32..].try_into().expect("32 bytes");
+    verify_point(&point, message, &signature[..32], s_bytes)
+}
+
+/// The OMEMO 2 (Ed25519, sign bit clear) form of an OMEMO 0.3 (X25519 u)
+/// identity key: the same identity, as [`ed25519_identity`] gives it from
+/// the secret. [`Error::Encoding`] for a u that is not a point's, is not
+/// reduced, or is of small order.
+pub fn montgomery_to_ed25519(public: &Key) -> Result<Key, Error> {
+    let point = MontgomeryPoint(*public).to_edwards(0).ok_or(Error::Encoding)?;
+    if point.to_montgomery().as_bytes() != public || point.is_small_order() {
+        return Err(Error::Encoding);
+    }
+    Ok(point.compress().to_bytes())
+}
+
+/// The OMEMO 0.3 (X25519 u) form of an OMEMO 2 (Ed25519) identity key, the
+/// sign bit dropped: tacky-crypto's conversion, its refusals as
+/// [`Error::Encoding`].
+pub fn ed25519_to_montgomery(public: &Key) -> Result<Key, Error> {
+    tacky_crypto::curve::ed25519_to_x25519(public).or(Err(Error::Encoding))
+}
+
+/// The point an Ed25519 public key encodes: canonical, of large order.
+fn ed25519_point(public: &Key) -> Result<EdwardsPoint, Error> {
+    let compressed = CompressedEdwardsY(*public);
+    let point = compressed.decompress().ok_or(Error::Encoding)?;
+    if point.compress() != compressed || point.is_small_order() {
+        return Err(Error::Encoding);
+    }
+    Ok(point)
+}
+
+/// The specification's `calculate_key_pair`: the scalar a, wiped on drop,
+/// and the encoding of aB, whose sign bit is clear.
+fn key_pair(secret: &Key) -> (Zeroizing<Scalar>, Key) {
+    let mut clamped = Zeroizing::new(*secret);
+    clamped[0] &= 0xf8;
+    clamped[31] &= 0x7f;
+    clamped[31] |= 0x40;
+    let k = Zeroizing::new(Scalar::from_bytes_mod_order(*clamped));
+    let mut public = EdwardsPoint::mul_base(&k).compress().to_bytes();
+    let a = if public[31] & 0x80 != 0 { Zeroizing::new(-*k) } else { k };
+    public[31] &= 0x7f;
+    (a, public)
+}
+
+/// sB − hA = R, with h = SHA-512(R ‖ A ‖ M): the equation both forms check
+/// once they have the point. An s at or above the group order is malleable
+/// and no honest signer makes one: [`Error::Crypto`].
+fn verify_point(point: &EdwardsPoint, message: &[u8], big_r: &[u8], s_bytes: [u8; 32]) -> Result<(), Error> {
+    // Stricter than libsignal, which refuses only s ≥ 2^253.
     let s = Option::<Scalar>::from(Scalar::from_canonical_bytes(s_bytes)).ok_or(Error::Crypto)?;
-    let h = hash_to_scalar(&[&signature[..32], a.as_bytes(), message]);
+    let a = point.compress();
+    let h = hash_to_scalar(&[big_r, a.as_bytes(), message]);
     // Everything here is public, so the variable-time multiplication leaks
     // nothing; R is compared as bytes, as ref10 compares it.
-    let expected = EdwardsPoint::vartime_double_scalar_mul_basepoint(&-h, &point, &s).compress();
-    if !tacky_crypto::ct_eq(expected.as_bytes(), &signature[..32]) {
+    let expected = EdwardsPoint::vartime_double_scalar_mul_basepoint(&-h, point, &s).compress();
+    if !tacky_crypto::ct_eq(expected.as_bytes(), big_r) {
         return Err(Error::Crypto);
     }
     Ok(())
@@ -290,5 +394,86 @@ mod tests {
     fn refuses_the_zero_signature() {
         let (public, message, _) = vector();
         assert_eq!(verify(&public, &message, &[0; 64]), Err(Error::Crypto));
+    }
+    // RFC 8032 §7.1, tests 1 and 2: Ed25519 as any verifier checks it.
+    const RFC_PUBLIC_1: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const RFC_SIGNATURE_1: &str = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+    const RFC_PUBLIC_2: &str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c";
+    const RFC_SIGNATURE_2: &str = "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00";
+
+    #[test]
+    fn rfc_8032_vectors_verify_as_omemo_2_signatures() {
+        assert_eq!(verify_ed25519(&h(RFC_PUBLIC_1), b"", &h(RFC_SIGNATURE_1)), Ok(()));
+        assert_eq!(verify_ed25519(&h(RFC_PUBLIC_2), &[0x72], &h(RFC_SIGNATURE_2)), Ok(()));
+        assert_eq!(verify_ed25519(&h(RFC_PUBLIC_2), &[0x73], &h(RFC_SIGNATURE_2)), Err(Error::Crypto));
+        assert_eq!(verify_ed25519(&h(RFC_PUBLIC_1), &[0x72], &h(RFC_SIGNATURE_2)), Err(Error::Crypto));
+        let mut bad: Signature = h(RFC_SIGNATURE_1);
+        bad[63] |= 0x80;
+        assert_eq!(verify_ed25519(&h(RFC_PUBLIC_1), b"", &bad), Err(Error::Crypto), "an s at or above the group order");
+    }
+
+    /// The identity's two forms, computed apart from the secret 0x11 * 32
+    /// (pyca/cryptography for the X25519 key, y = (u − 1) / (u + 1) for
+    /// the Ed25519 one).
+    #[test]
+    fn the_ed25519_identity_is_the_x25519_one_over_the_birational_map() {
+        let secret = [0x11; 32];
+        let x25519: Key = h("7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13");
+        let ed25519: Key = h("be3ee60d2c6c9d61791e9ec02825f7268654ac8c914a8839efff3070f3a9ff29");
+        assert_eq!(tacky_crypto::curve::x25519_public(&secret), x25519);
+        assert_eq!(ed25519_identity(&secret), ed25519);
+        assert_eq!(montgomery_to_ed25519(&x25519), Ok(ed25519));
+        assert_eq!(ed25519_to_montgomery(&ed25519), Ok(x25519));
+        let mut other_sign = ed25519;
+        other_sign[31] |= 0x80;
+        assert_eq!(ed25519_to_montgomery(&other_sign), Ok(x25519), "either sign is the same u");
+    }
+
+    /// Keys whose point has either sign bit: the published form is always
+    /// clear, its signatures verify under it, and every OMEMO 2 signature
+    /// also verifies as libsignal's, which is why the ABI refuses to sign
+    /// what either profile reads as a signed pre-key.
+    #[test]
+    fn omemo_2_signatures_verify_for_either_sign_and_as_libsignals() {
+        let mut seen = [false; 2];
+        while seen != [true; 2] {
+            let pair = KeyPair::generate().unwrap();
+            let bit = ed_sign_bit(&pair.secret);
+            let public = ed25519_identity(&pair.secret);
+            assert_eq!(public[31] & 0x80, 0);
+            assert_eq!(montgomery_to_ed25519(&pair.public), Ok(public));
+            let signature = sign_ed25519(&pair.secret, b"x", &random());
+            assert_eq!(signature[63] & 0x80, 0);
+            assert_eq!(verify_ed25519(&public, b"x", &signature), Ok(()));
+            assert_eq!(verify(&pair.public, b"x", &signature), Ok(()), "read as libsignal's");
+            assert_eq!(verify_ed25519(&public, b"y", &signature), Err(Error::Crypto));
+            seen[usize::from(bit >> 7)] = true;
+        }
+    }
+
+    #[test]
+    fn what_is_no_ed25519_key_is_refused() {
+        let signature = h(RFC_SIGNATURE_1);
+        // y = 1, the identity point; y = −1, of order two; y = 2, no point.
+        let mut one = [0; 32];
+        one[0] = 1;
+        let minus_one: Key = h("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        let mut two = [0; 32];
+        two[0] = 2;
+        // y = 1 + p, the identity written unreduced.
+        let unreduced: Key = h("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        for key in [one, minus_one, two, unreduced] {
+            assert_eq!(verify_ed25519(&key, b"", &signature), Err(Error::Encoding), "{key:02x?}");
+            assert_eq!(ed25519_to_montgomery(&key), Err(Error::Encoding));
+        }
+        // And in the X25519 form: u = 0 and u = 1 (small order), u = −1 (no
+        // point), u = 9 + p (unreduced).
+        let mut u_one = [0; 32];
+        u_one[0] = 1;
+        let u_minus_one: Key = h("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        let u_unreduced: Key = h("f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        for key in [[0; 32], u_one, u_minus_one, u_unreduced] {
+            assert_eq!(montgomery_to_ed25519(&key), Err(Error::Encoding), "{key:02x?}");
+        }
     }
 }

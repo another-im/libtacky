@@ -16,9 +16,9 @@ use std::ffi::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::slice;
 
-use crate::session::{PeerBundle, Session};
-use crate::store::Store;
-use crate::{Error, Key, Legacy, Signature, payload, xeddsa};
+use crate::session::{AnySession, PeerBundle};
+use crate::store::{Bundle, Store};
+use crate::{Error, Key, Legacy, Profile, Signature, V2, payload, wire, xeddsa};
 
 /// [`Error::Random`].
 pub const TACKY_OMEMO_E_RANDOM: c_int = -1;
@@ -35,8 +35,39 @@ pub const TACKY_OMEMO_E_LENGTH: c_int = -6;
 /// [`Error::Identity`].
 pub const TACKY_OMEMO_E_IDENTITY: c_int = -7;
 
-/// The one profile the ABI speaks for now (`tacky_omemo_session_t`).
-type Omemo = Session<Legacy>;
+/// OMEMO 0.3, `eu.siacs.conversations.axolotl` ([`Legacy::ID`]).
+pub const TACKY_OMEMO_PROFILE_LEGACY: c_int = 1;
+/// OMEMO 2, `urn:xmpp:omemo:2` ([`V2::ID`]).
+pub const TACKY_OMEMO_PROFILE_V2: c_int = 2;
+
+/// A session of either profile (`tacky_omemo_session_t`).
+type Omemo = AnySession;
+
+/// The profile a C caller names: one of the two numbers, else
+/// [`TACKY_OMEMO_E_ENCODING`].
+fn profile(number: c_int) -> Result<u32, c_int> {
+    match number {
+        TACKY_OMEMO_PROFILE_LEGACY => Ok(Legacy::ID),
+        TACKY_OMEMO_PROFILE_V2 => Ok(V2::ID),
+        _ => Err(TACKY_OMEMO_E_ENCODING),
+    }
+}
+
+/// `$body` with `$p` the profile type numbered `$number` (checked).
+macro_rules! with_profile {
+    ($number:expr, $p:ident => $body:expr) => {
+        match profile($number)? {
+            1 => {
+                type $p = Legacy;
+                $body
+            }
+            _ => {
+                type $p = V2;
+                $body
+            }
+        }
+    };
+}
 
 /// A one-time pre-key as a bundle lists it (`tacky_omemo_prekey_t`).
 #[repr(C)]
@@ -199,30 +230,50 @@ pub unsafe extern "C" fn tacky_omemo_store_free(store: *mut Store) {
     unsafe { free(store) }
 }
 
-/// The identity public key.
+/// The identity public key, OMEMO 0.3's.
 ///
 /// # Safety
 /// As the header states for `tacky_omemo_store_identity`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_store_identity(store: *const Store, out: *mut Key) -> c_int {
+    // SAFETY: the same contract.
+    unsafe { tacky_omemo_store_identity_profile(TACKY_OMEMO_PROFILE_LEGACY, store, out) }
+}
+
+/// The identity public key in a profile's encoding.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_store_identity_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_store_identity_profile(profile: c_int, store: *const Store, out: *mut Key) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live store and 32 writable bytes at `out`.
         let (store, out) = unsafe { (get(store)?, get_mut(out)?) };
-        *out = store.identity().public;
+        *out = with_profile!(profile, P => P::identity_key(store.identity()));
         Ok(())
     })
 }
 
-/// The bundle's signed pre-key and pre-keys.
+/// The bundle's signed pre-key and pre-keys, OMEMO 0.3's.
 ///
 /// # Safety
 /// As the header states for `tacky_omemo_store_bundle`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_store_bundle(store: *const Store, signed_prekey_id: *mut u32, signed_prekey: *mut Key, signature: *mut Signature, prekeys: *mut Prekey, prekeys_cap: usize, prekeys_len: *mut usize) -> c_int {
+    // SAFETY: the same contract.
+    unsafe { tacky_omemo_store_bundle_profile(TACKY_OMEMO_PROFILE_LEGACY, store, signed_prekey_id, signed_prekey, signature, prekeys, prekeys_cap, prekeys_len) }
+}
+
+/// The bundle's signed pre-key and pre-keys under a profile.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_store_bundle_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_store_bundle_profile(profile: c_int, store: *const Store, signed_prekey_id: *mut u32, signed_prekey: *mut Key, signature: *mut Signature, prekeys: *mut Prekey, prekeys_cap: usize, prekeys_len: *mut usize) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live store and writable places for the signed pre-key's parts.
         let (store, id, key, signature) = unsafe { (get(store)?, get_mut(signed_prekey_id)?, get_mut(signed_prekey)?, get_mut(signature)?) };
-        let bundle = store.bundle();
+        let bundle: Bundle = with_profile!(profile, P => store.bundle_for::<P>());
         let listed: Vec<Prekey> = bundle.prekeys.iter().map(|&(id, key)| Prekey { id, key }).collect();
         // SAFETY: the header asks for `prekeys_cap` writable entries at `prekeys` and a writable `prekeys_len`.
         unsafe { deliver(&listed, prekeys, prekeys_cap, prekeys_len) }?;
@@ -283,47 +334,101 @@ pub unsafe extern "C" fn tacky_omemo_fingerprint(identity: *const Key, out: *mut
     })
 }
 
-/// An XEdDSA signature with the store's identity key.
+/// An XEdDSA signature with the store's identity key, OMEMO 0.3's form.
 ///
 /// # Safety
 /// As the header states for `tacky_omemo_store_sign`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_store_sign(store: *const Store, message: *const u8, len: usize, signature: *mut Signature) -> c_int {
+    // SAFETY: the same contract.
+    unsafe { tacky_omemo_store_sign_profile(TACKY_OMEMO_PROFILE_LEGACY, store, message, len, signature) }
+}
+
+/// A signature with the store's identity key, a profile's form.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_store_sign_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_store_sign_profile(profile: c_int, store: *const Store, message: *const u8, len: usize, signature: *mut Signature) -> c_int {
     run(|| {
         // SAFETY: the header asks for a live store, `len` readable bytes at `message` and 64 writable ones at `signature`.
         let (store, message, signature) = unsafe { (get(store)?, bytes(message, len)?, get_mut(signature)?) };
-        // A key as the wire encodes it is what the signed pre-key's
-        // signature covers: signing one here would vouch for it as ours.
-        if message.len() == 33 && message.first() == Some(&0x05) {
+        // A key as either profile encodes it is what a signed pre-key's
+        // signature covers, and either profile's signature verifies as the
+        // other's: signing one here would vouch for it as ours.
+        if message.len() == 32 || (message.len() == 33 && message.first() == Some(&0x05)) {
             return Err(TACKY_OMEMO_E_ENCODING);
         }
-        let mut random = [0; 64];
-        tacky_crypto::random::fill(&mut random).or(Err(TACKY_OMEMO_E_RANDOM))?;
-        *signature = xeddsa::sign(&store.identity().secret, message, &random);
+        let mut random = zeroize::Zeroizing::new([0; 64]);
+        tacky_crypto::random::fill(&mut *random).or(Err(TACKY_OMEMO_E_RANDOM))?;
+        *signature = with_profile!(profile, P => P::sign(&store.identity().secret, message, &random));
         Ok(())
     })
 }
 
-/// An XEdDSA signature checked under an identity key.
+/// An XEdDSA signature checked under an OMEMO 0.3 identity key.
 ///
 /// # Safety
 /// As the header states for `tacky_omemo_verify`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_verify(identity: *const Key, message: *const u8, len: usize, signature: *const Signature) -> c_int {
+    // SAFETY: the same contract.
+    unsafe { tacky_omemo_verify_profile(TACKY_OMEMO_PROFILE_LEGACY, identity, message, len, signature) }
+}
+
+/// A signature checked under an identity key in a profile's encoding.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_verify_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_verify_profile(profile: c_int, identity: *const Key, message: *const u8, len: usize, signature: *const Signature) -> c_int {
     run(|| {
         // SAFETY: the header asks for 32 readable bytes at `identity`, `len` at `message` and 64 at `signature`.
         let (identity, message, signature) = unsafe { (get(identity)?, bytes(message, len)?, get(signature)?) };
-        xeddsa::verify(identity, message, signature).map_err(code)
+        with_profile!(profile, P => P::verify(identity, message, signature)).map_err(code)
     })
 }
 
-/// A session started from the peer's bundle.
+/// An identity key from one profile's encoding into another's.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_identity_convert`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_identity_convert(from: c_int, to: c_int, identity: *const Key, out: *mut Key) -> c_int {
+    run(|| {
+        let (from, to) = (profile(from)?, profile(to)?);
+        // SAFETY: the header asks for 32 readable bytes at `identity` and 32 writable ones at `out`.
+        let (identity, out) = unsafe { (get(identity)?, get_mut(out)?) };
+        *out = match (from, to) {
+            (Legacy::ID, V2::ID) => xeddsa::montgomery_to_ed25519(identity),
+            (V2::ID, Legacy::ID) => xeddsa::ed25519_to_montgomery(identity),
+            // Into its own encoding: checked as the other conversion would.
+            (Legacy::ID, _) => xeddsa::montgomery_to_ed25519(identity).map(|_| *identity),
+            _ => xeddsa::ed25519_to_montgomery(identity).map(|_| *identity),
+        }
+        .map_err(code)?;
+        Ok(())
+    })
+}
+
+/// A session started from the peer's bundle, OMEMO 0.3.
 ///
 /// # Safety
 /// As the header states for `tacky_omemo_session_initiate`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_session_initiate(store: *const Store, identity: *const Key, signed_prekey_id: u32, signed_prekey: *const Key, signature: *const Signature, prekey_id: u32, prekey: *const Key, out: *mut *mut Omemo) -> c_int {
+    // SAFETY: the same contract.
+    unsafe { tacky_omemo_session_initiate_profile(TACKY_OMEMO_PROFILE_LEGACY, store, identity, signed_prekey_id, signed_prekey, signature, prekey_id, prekey, out) }
+}
+
+/// A session started from the peer's bundle under a profile.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_initiate_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_initiate_profile(profile_number: c_int, store: *const Store, identity: *const Key, signed_prekey_id: u32, signed_prekey: *const Key, signature: *const Signature, prekey_id: u32, prekey: *const Key, out: *mut *mut Omemo) -> c_int {
     run(|| {
+        let profile = profile(profile_number)?;
         // SAFETY: the header asks for a live store, the bundle's keys and signature readable, `prekey` NULL or readable, and a writable handle at `out`.
         // Ids are never 0 (a bundle without a pre-key passes NULL).
         if prekey_id == 0 && !prekey.is_null() {
@@ -338,22 +443,33 @@ pub unsafe extern "C" fn tacky_omemo_session_initiate(store: *const Store, ident
             };
             (get(store)?, get_mut(out)?, bundle)
         };
-        *out = boxed(Session::initiate(store, &bundle).map_err(code)?);
+        *out = boxed(AnySession::initiate(profile, store, &bundle).map_err(code)?);
         Ok(())
     })
 }
 
-/// A session accepted from the peer's first pre-key message.
+/// A session accepted from the peer's first pre-key message, OMEMO 0.3.
 ///
 /// # Safety
 /// As the header states for `tacky_omemo_session_accept`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_session_accept(store: *mut Store, message: *const u8, len: usize, out: *mut *mut Omemo, key: *mut u8, key_cap: usize, key_len: *mut usize, used_prekey: *mut u32) -> c_int {
+    // SAFETY: the same contract.
+    unsafe { tacky_omemo_session_accept_profile(TACKY_OMEMO_PROFILE_LEGACY, store, message, len, out, key, key_cap, key_len, used_prekey) }
+}
+
+/// A session accepted from the peer's first pre-key message under a profile.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_accept_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_accept_profile(profile_number: c_int, store: *mut Store, message: *const u8, len: usize, out: *mut *mut Omemo, key: *mut u8, key_cap: usize, key_len: *mut usize, used_prekey: *mut u32) -> c_int {
     run(|| {
+        let profile = profile(profile_number)?;
         // SAFETY: the header asks for a live store, not in use elsewhere, `len` readable bytes at `message`, and writable places for the handle and the pre-key id.
         let (store, message, out, used) = unsafe { (get_mut(store)?, bytes(message, len)?, get_mut(out)?, get_mut(used_prekey)?) };
         let mut next = store.clone();
-        let (session, unwrapped) = Session::accept(&mut next, message).map_err(code)?;
+        let (session, unwrapped) = AnySession::accept(profile, &mut next, message).map_err(code)?;
         // SAFETY: the header asks for `key_cap` writable bytes at `key` and a writable `key_len`.
         unsafe { deliver(&unwrapped.key_material, key, key_cap, key_len) }?;
         (*store, *out, *used) = (next, boxed(session), unwrapped.used_prekey.unwrap_or(0));
@@ -397,16 +513,40 @@ pub unsafe extern "C" fn tacky_omemo_session_decrypt_key(session: *mut Omemo, st
     })
 }
 
-/// The identity key a pre-key message claims.
+/// The identity key an OMEMO 0.3 pre-key message claims.
 ///
 /// # Safety
 /// As the header states for `tacky_omemo_prekey_message_identity`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_prekey_message_identity(message: *const u8, len: usize, out: *mut Key) -> c_int {
+    // SAFETY: the same contract.
+    unsafe { tacky_omemo_prekey_message_identity_profile(TACKY_OMEMO_PROFILE_LEGACY, message, len, out) }
+}
+
+/// The identity key a pre-key message of a profile claims.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_prekey_message_identity_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_prekey_message_identity_profile(profile: c_int, message: *const u8, len: usize, out: *mut Key) -> c_int {
     run(|| {
         // SAFETY: the header asks for `len` readable bytes at `message` and 32 writable ones at `out`.
         let (message, out) = unsafe { (bytes(message, len)?, get_mut(out)?) };
-        *out = crate::wire::parse_prekey_message::<Legacy>(message).map_err(code)?.identity;
+        *out = with_profile!(profile, P => wire::parse_prekey_message::<P>(message)).map_err(code)?.identity;
+        Ok(())
+    })
+}
+
+/// The session's profile.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_profile`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_profile(session: *const Omemo, out: *mut c_int) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live session and a writable `out`.
+        let (session, out) = unsafe { (get(session)?, get_mut(out)?) };
+        *out = c_int::try_from(session.profile()).expect("1 or 2");
         Ok(())
     })
 }
@@ -418,7 +558,7 @@ pub unsafe extern "C" fn tacky_omemo_prekey_message_identity(message: *const u8,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_omemo_session_wants_heartbeat(session: *const Omemo) -> c_int {
     // SAFETY: the header asks for a live session or NULL.
-    unsafe { session.as_ref() }.is_some_and(Omemo::wants_heartbeat).into()
+    unsafe { session.as_ref() }.is_some_and(AnySession::wants_heartbeat).into()
 }
 
 /// The peer's identity public key.
@@ -454,7 +594,7 @@ pub unsafe extern "C" fn tacky_omemo_session_from_bytes(data: *const u8, len: us
     run(|| {
         // SAFETY: the header asks for `len` readable bytes at `data` and a writable handle at `out`.
         let (data, out) = unsafe { (bytes(data, len)?, get_mut(out)?) };
-        *out = boxed(Omemo::from_bytes(data).map_err(code)?);
+        *out = boxed(AnySession::from_bytes(data).map_err(code)?);
         Ok(())
     })
 }
@@ -496,6 +636,38 @@ pub unsafe extern "C" fn tacky_omemo_payload_open(key_material: *const u8, key_l
         // SAFETY: the header asks for `key_len`, `iv_len` and `len` readable bytes at the inputs.
         let (key_material, iv, ciphertext) = unsafe { (bytes(key_material, key_len)?, bytes(iv, iv_len)?, bytes(ciphertext, len)?) };
         let plaintext = payload::open(key_material, iv, ciphertext).map_err(code)?;
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(&plaintext, out, out_cap, out_len) }
+    })
+}
+
+/// Seal an OMEMO 2 payload under a fresh key.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_payload_seal_v2`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_payload_seal_v2(plaintext: *const u8, len: usize, key_material: *mut [u8; 48], out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `len` readable bytes at `plaintext` and 48 writable at `key_material`.
+        let (plaintext, key_material) = unsafe { (bytes(plaintext, len)?, get_mut(key_material)?) };
+        let sealed = payload::seal_v2(plaintext).map_err(code)?;
+        // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
+        unsafe { deliver(&sealed.ciphertext, out, out_cap, out_len) }?;
+        *key_material = sealed.key_material;
+        Ok(())
+    })
+}
+
+/// Open an OMEMO 2 payload.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_payload_open_v2`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_payload_open_v2(key_material: *const u8, key_len: usize, ciphertext: *const u8, len: usize, out: *mut u8, out_cap: usize, out_len: *mut usize) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for `key_len` and `len` readable bytes at the inputs.
+        let (key_material, ciphertext) = unsafe { (bytes(key_material, key_len)?, bytes(ciphertext, len)?) };
+        let plaintext = payload::open_v2(key_material, ciphertext).map_err(code)?;
         // SAFETY: the header asks for `out_cap` writable bytes at `out` and a writable `out_len`.
         unsafe { deliver(&plaintext, out, out_cap, out_len) }
     })

@@ -42,6 +42,15 @@ check "a result that does not fit the room asked for is LENGTH" {[lindex $r 0] e
 check "a panic caught below is STATE" {[lindex [faulted tacky_omemo_payload_seal=-4 {tacky::omemo::ratchet payload seal text}] 0] eq {TACKY tacky::omemo -4 STATE}}
 check "unfaulted, a payload" {[string length [dict get [tacky::omemo::ratchet payload seal text] ciphertext]] == 4}
 
+puts "-- tacky_omemo_payload_seal_v2"
+set r [faulted tacky_omemo_payload_seal_v2=-6 {tacky::omemo::ratchet payload seal text -profile v2}]
+check "OMEMO 2's seal raises the ABI's status too" {[lindex $r 0] eq {TACKY tacky::omemo -6 LENGTH}}
+check "unfaulted, an OMEMO 2 payload" {[string length [dict get [tacky::omemo::ratchet payload seal text -profile v2] key_material]] == 48}
+
+puts "-- tacky_omemo_session_profile"
+check "a NULL the ratchet was handed is NULL" {[lindex [faulted tacky_omemo_session_profile=-5 {tacky::omemo::ratchet session profile $session}] 0] eq {TACKY tacky::omemo -5 NULL}}
+check "unfaulted, the profile" {[tacky::omemo::ratchet session profile $session] eq "legacy"}
+
 tacky::omemo::ratchet session free $session
 tacky::omemo::ratchet store free $store
 puts ""

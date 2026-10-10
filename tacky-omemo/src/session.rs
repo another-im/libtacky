@@ -211,7 +211,7 @@ impl<P: Profile> Session<P> {
     /// and whether they are a pre-key message (`prekey='true'`). Empty
     /// material is a heartbeat.
     pub fn encrypt_key(&mut self, store: &Store, key_material: &[u8]) -> Result<(Vec<u8>, bool), Error> {
-        self.state.send::<P>(&store.identity().public, key_material)
+        self.state.send::<P>(&P::identity_key(store.identity()), key_material)
     }
 
     /// Unwrap what the peer sent, a ratchet message or (when `prekey`) a
@@ -233,7 +233,7 @@ impl<P: Profile> Session<P> {
     /// device we have a session with is for the host to decide on, through
     /// [`Session::accept`] and its trust, as for a device it never saw.
     pub fn decrypt_key(&mut self, store: &mut Store, bytes: &[u8], prekey: bool) -> Result<Unwrapped, Error> {
-        let our_identity = store.identity().public;
+        let our_identity = P::identity_key(store.identity());
         if prekey {
             let message = wire::parse_prekey_message::<P>(bytes)?;
             // The key exchange of the current state, or of the previous one,
@@ -295,7 +295,9 @@ impl<P: Profile> Session<P> {
         self.state.since_sent >= HEARTBEAT_AFTER
     }
 
-    /// The peer's identity public key, for trust.
+    /// The peer's identity public key, in the profile's encoding (X25519
+    /// for OMEMO 0.3, Ed25519 as the peer published it for OMEMO 2), for
+    /// trust.
     pub fn remote_identity(&self) -> &Key {
         &self.state.remote_identity
     }
@@ -366,9 +368,107 @@ impl<P: Profile> Session<P> {
         Ok(Self::typed(state, previous, accepted))
     }
 
+    /// The profile's [`Profile::ID`].
+    pub fn profile(&self) -> u32 {
+        P::ID
+    }
+
     /// The states under this session's profile.
     fn typed(state: State, previous: Option<State>, accepted: Vec<Key>) -> Self {
         Session { state, previous, accepted, profile: PhantomData }
+    }
+}
+
+/// A session of either profile, for a host (the C ABI) that holds both
+/// kinds under one handle type: every call goes to the session's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnySession {
+    /// An OMEMO 0.3 session.
+    Legacy(Session<crate::Legacy>),
+    /// An OMEMO 2 session.
+    V2(Session<crate::V2>),
+}
+
+/// `$body` with `$s` the session inside `$any`, whichever profile it is.
+macro_rules! each {
+    ($any:expr, $s:ident => $body:expr) => {
+        match $any {
+            AnySession::Legacy($s) => $body,
+            AnySession::V2($s) => $body,
+        }
+    };
+}
+
+impl AnySession {
+    /// [`Session::initiate`] under the profile numbered `profile`
+    /// ([`Error::Encoding`] for a number no profile has).
+    pub fn initiate(profile: u32, store: &Store, bundle: &PeerBundle) -> Result<Self, Error> {
+        match profile {
+            crate::Legacy::ID => Ok(AnySession::Legacy(Session::initiate(store, bundle)?)),
+            crate::V2::ID => Ok(AnySession::V2(Session::initiate(store, bundle)?)),
+            _ => Err(Error::Encoding),
+        }
+    }
+
+    /// [`Session::accept`] under the profile numbered `profile`.
+    pub fn accept(profile: u32, store: &mut Store, prekey_message: &[u8]) -> Result<(Self, Unwrapped), Error> {
+        match profile {
+            crate::Legacy::ID => Session::accept(store, prekey_message).map(|(s, u)| (AnySession::Legacy(s), u)),
+            crate::V2::ID => Session::accept(store, prekey_message).map(|(s, u)| (AnySession::V2(s), u)),
+            _ => Err(Error::Encoding),
+        }
+    }
+
+    /// [`Session::from_bytes`] under the profile the record names
+    /// ([`record_profile`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        match record_profile(bytes)? {
+            crate::Legacy::ID => Ok(AnySession::Legacy(Session::from_bytes(bytes)?)),
+            crate::V2::ID => Ok(AnySession::V2(Session::from_bytes(bytes)?)),
+            _ => Err(Error::Encoding),
+        }
+    }
+
+    /// [`Session::encrypt_key`].
+    pub fn encrypt_key(&mut self, store: &Store, key_material: &[u8]) -> Result<(Vec<u8>, bool), Error> {
+        each!(self, s => s.encrypt_key(store, key_material))
+    }
+
+    /// [`Session::decrypt_key`].
+    pub fn decrypt_key(&mut self, store: &mut Store, bytes: &[u8], prekey: bool) -> Result<Unwrapped, Error> {
+        each!(self, s => s.decrypt_key(store, bytes, prekey))
+    }
+
+    /// [`Session::wants_heartbeat`].
+    pub fn wants_heartbeat(&self) -> bool {
+        each!(self, s => s.wants_heartbeat())
+    }
+
+    /// [`Session::remote_identity`], in the session's profile's encoding.
+    pub fn remote_identity(&self) -> &Key {
+        each!(self, s => s.remote_identity())
+    }
+
+    /// [`Session::to_bytes`].
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        each!(self, s => s.to_bytes())
+    }
+
+    /// [`Session::profile`].
+    pub fn profile(&self) -> u32 {
+        each!(self, s => s.profile())
+    }
+}
+
+/// The [`Profile::ID`] of a record [`Session::to_bytes`] wrote, so that a
+/// host holding records of either profile knows which `from_bytes` to read
+/// it with: field 15, or OMEMO 0.3's for a version 1 record (no field 14).
+/// Only the session's own fields are looked at; `from_bytes` checks the rest.
+pub fn record_profile(bytes: &[u8]) -> Result<u32, Error> {
+    let fields = protobuf::fields(bytes)?;
+    match optional_number(&fields, 14)? {
+        None => Ok(crate::Legacy::ID),
+        Some(_) => required_number(&fields, 15),
     }
 }
 
@@ -454,7 +554,7 @@ impl State {
     /// X3DH as Alice, against the peer's bundle.
     fn initiate<P: Profile>(store: &Store, bundle: &PeerBundle) -> Result<Self, Error> {
         let signed_prekey = bundle.signed_prekey.1;
-        crate::xeddsa::verify(&bundle.identity, &wire::encode_key::<P>(&signed_prekey), &bundle.signature)?;
+        P::verify(&bundle.identity, &wire::encode_key::<P>(&signed_prekey), &bundle.signature)?;
         State::initiate_with::<P>(store.identity(), bundle, KeyPair::generate()?, KeyPair::generate()?)
     }
 
@@ -467,7 +567,7 @@ impl State {
         // the first three unwiped.
         let mut agreements = Zeroizing::new(Vec::with_capacity(4));
         agreements.push(dh(&identity.secret, &signed_prekey)?);
-        agreements.push(dh(&base.secret, &bundle.identity)?);
+        agreements.push(dh(&base.secret, &P::agreement_key(&bundle.identity)?)?);
         agreements.push(dh(&base.secret, &signed_prekey)?);
         if let Some((_, prekey)) = &bundle.prekey {
             agreements.push(dh(&base.secret, prekey)?);
@@ -500,7 +600,7 @@ impl State {
         };
         let identity = store.identity();
         let mut agreements = Zeroizing::new(Vec::with_capacity(4));
-        agreements.push(dh(&signed.secret, &message.identity)?);
+        agreements.push(dh(&signed.secret, &P::agreement_key(&message.identity)?)?);
         agreements.push(dh(&identity.secret, &message.base)?);
         agreements.push(dh(&signed.secret, &message.base)?);
         if let Some(prekey) = &prekey {
@@ -542,7 +642,7 @@ impl State {
     fn accept<P: Profile>(store: &Store, message: &PreKeyMessage) -> Result<(Self, Store, Unwrapped), Error> {
         let mut store = store.clone();
         let mut state = State::respond::<P>(&mut store, message)?;
-        let key_material = state.receive::<P>(&store.identity().public, &message.message)?;
+        let key_material = state.receive::<P>(&P::identity_key(store.identity()), &message.message)?;
         Ok((state, store, Unwrapped { key_material, used_prekey: message.prekey_id }))
     }
 
@@ -556,7 +656,8 @@ impl State {
         let keys = message_keys::<P>(&seed)?;
         let ciphertext = aes::encrypt(Mode::CbcPkcs7, &keys[..32], &iv(&keys), key_material).map_err(crypto)?;
         let header = Header { dh: self.ratchet.public, n: self.sent, pn: self.previous_sent };
-        let message = wire::encode_message::<P>(&header, &ciphertext, &Zeroizing::new(key(&keys[32..64])), our_identity, &self.remote_identity);
+        let (first, second) = self.mac_order::<P>(our_identity, &self.remote_identity, true);
+        let message = wire::encode_message::<P>(&header, &ciphertext, &Zeroizing::new(key(&keys[32..64])), first, second);
         self.sending = *sending;
         self.sent = sent;
         self.since_sent = 0;
@@ -610,7 +711,8 @@ impl State {
             }
         };
         let keys = message_keys::<P>(&seed)?;
-        let mac = wire::mac::<P>(&Zeroizing::new(key(&keys[32..64])), &self.remote_identity, our_identity, &message.signed);
+        let (first, second) = self.mac_order::<P>(&self.remote_identity, our_identity, false);
+        let mac = wire::mac::<P>(&Zeroizing::new(key(&keys[32..64])), first, second, &message.signed);
         if !tacky_crypto::ct_eq(&mac, &message.mac) {
             return Err(Error::Crypto);
         }
@@ -620,6 +722,20 @@ impl State {
         self.pending = None;
         self.since_sent = self.since_sent.saturating_add(1);
         Ok(key_material)
+    }
+
+    /// The identity keys in the order a message's MAC binds them, given its
+    /// `sender` and `receiver` and whether we send it: OMEMO 0.3 puts the
+    /// sender first (libsignal's MAC); OMEMO 2 binds XEP-0384's associated
+    /// data, AD = IK_A ‖ IK_B, the initiator's key first whichever way the
+    /// message goes, as python-twomemo and libomemo-c (Kaidan, Dino) do.
+    /// picomemo's OMEMO 2 build puts the sender first there too, and so
+    /// fails our replies when it initiated and we fail its when we did. We
+    /// are the initiator when the state was not accepted from a key
+    /// exchange.
+    fn mac_order<'a, P: Profile>(&self, sender: &'a Key, receiver: &'a Key, we_send: bool) -> (&'a Key, &'a Key) {
+        let we_initiated = self.accepted_base.is_none();
+        if !P::AD_INITIATOR_FIRST || we_initiated == we_send { (sender, receiver) } else { (receiver, sender) }
     }
 
     /// KDF_RK: the root key stepped with our ratchet pair against
@@ -1265,6 +1381,10 @@ mod tests {
         let (reply, _) = b.encrypt_key(&bob, b"welcome back").unwrap();
         assert_eq!(a.decrypt_key(&mut alice, &reply, false).unwrap_err(), Error::Crypto, "the old session is over");
         assert_eq!(*again.decrypt_key(&mut alice, &reply, false).unwrap().key_material, b"welcome back");
+        // A message neither the new state nor the one it replaced opens.
+        let (mut forged, _) = again.encrypt_key(&alice, b"tampered").unwrap();
+        *forged.last_mut().unwrap() ^= 1;
+        assert_eq!(b.decrypt_key(&mut bob, &forged, false).unwrap_err(), Error::Crypto);
     }
 
     include!("../tests/vectors/libsignal.rs");
@@ -1500,6 +1620,7 @@ mod tests {
         assert_eq!(with(&good, &|w| _ = w.uint(14, 1)), Err(Error::Encoding), "version 1 has no number");
         assert_eq!(with(&good, &|w| _ = w.uint(15, 2)), Err(Error::Encoding), "another profile's");
         assert_eq!(with(&good, &|w| _ = w.bytes(17, &[0; 31])), Err(Error::Encoding), "a base key of 31 bytes");
+        assert_eq!(with(&good, &|w| _ = w.uint(17, 7)), Err(Error::Encoding), "a base key that is a number");
         assert_eq!(with(&good, &|w| _ = w.bytes(16, b"\xff")), Err(Error::Encoding), "a previous state that does not parse");
 
         // Version 1 is fields 1 to 13 alone.
@@ -1514,6 +1635,255 @@ mod tests {
         b.accepted = vec![[7; 32]; MAX_ACCEPTED_BASES];
         assert!(Omemo::from_bytes(&b.to_bytes()).is_ok());
         assert_eq!(with(&b.to_bytes(), &|w| _ = w.bytes(17, &[8; 32])), Err(Error::Encoding));
+    }
+
+    /// OMEMO 2 sessions: the same ratchet under the [`crate::V2`] profile,
+    /// against known answers computed apart (pyca/cryptography, from
+    /// XEP-0384 0.8's KDF infos and protobuf schema) and in whole exchanges.
+    mod v2 {
+        use super::*;
+        use crate::V2;
+
+        type Omemo2 = Session<V2>;
+
+        // Secrets of 32 equal bytes each; the publics and every value after
+        // them computed with pyca/cryptography.
+        const ALICE_IDENTITY_ED25519: &str = "be3ee60d2c6c9d61791e9ec02825f7268654ac8c914a8839efff3070f3a9ff29";
+        const BOB_IDENTITY_X25519: &str = "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20";
+        const BOB_IDENTITY_ED25519: &str = "b3ab197660780808bbd59159910a802dfc663753935707bf859001770486e700";
+        const SPK_PUBLIC: &str = "7b0d47d93427f8311160781c7c733fd89f88970aef490d8aa0ee19a4cb8a1b14";
+        const OPK_PUBLIC: &str = "ff2ee45601ec1b67310c7790404585ae697331eee1c1f8cf2419731c1fff3e6b";
+        const X3DH_ROOT: &str = "002804f7845e524bff1d9ab36160eca9ab7510fefc77426c993205dbea5752bd";
+        const X3DH_CHAIN: &str = "75e20ec1d98a7c06d246f0bec041198fb734efbb290dca0bf375ff81354d8aed";
+        const ROOT2: &str = "7b13f2e011c48557139cc32400be77c80fd94eeff98ab5f6136349c68d32f7ba";
+        const SENDING: &str = "b69b8a00438c08727fdece0c3aab643e5bda4e32a541526ed1b6c0bf147dc352";
+        const MK_CIPHER: &str = "f5df08870b23393a12172316176a30f988b11935ac81d85d685ff9ecbcedf4e6";
+        const MK_MAC: &str = "61aff93dc924d1f98c613294437190ce033aef3d2e75ccf2b0a86c26cea69b89";
+        /// Alice's first message, 48 bytes of 0xAA wrapped under the first
+        /// sending chain, in its OMEMOKeyExchange (pre-key 7, signed pre-key 1).
+        const KEX: &str = "080710011a20be3ee60d2c6c9d61791e9ec02825f7268654ac8c914a8839efff3070f3a9ff29222038ab664bd86f77d7e66bdd9ae0792913a94fd8b33a1260027e4b46c1f4884c672a7c0a10ea2005723e569bd848e96cc92417a9451268080010001a20219e4d800da968d2a5fcb009c784f4746c7138edb9ee4844b739e830b05cf42422402cbf6a132db454b939a89ccbee7ef64b109f10eeb68607e7ad4614f83fd99bcdd33b3f5c682b90146f2844148987e16c6777551839d22c823249f05bfcf123ce";
+
+        fn hex(text: &str) -> Vec<u8> {
+            (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+        }
+
+        fn bob() -> Store {
+            Store::with_keys(KeyPair::from_secret([0x22; 32]), (1, KeyPair::from_secret([0x33; 32])), Some((7, KeyPair::from_secret([0x44; 32]))))
+        }
+
+        #[test]
+        fn the_identity_has_its_x25519_and_ed25519_forms() {
+            let bob = bob();
+            assert_eq!(<crate::Legacy as Profile>::identity_key(bob.identity()), hex32(BOB_IDENTITY_X25519));
+            assert_eq!(V2::identity_key(bob.identity()), hex32(BOB_IDENTITY_ED25519));
+            assert_eq!(V2::agreement_key(&hex32(BOB_IDENTITY_ED25519)), Ok(hex32(BOB_IDENTITY_X25519)));
+            assert_eq!(V2::agreement_key(&[0; 32]), Err(Error::Encoding), "not a point of large order");
+        }
+
+        #[test]
+        fn x3dh_first_chain_and_first_message_match_known_answers() {
+            let alice = KeyPair::from_secret([0x11; 32]);
+            let bundle = PeerBundle {
+                identity: hex32(BOB_IDENTITY_ED25519),
+                signed_prekey: (1, hex32(SPK_PUBLIC)),
+                signature: [0; 64],
+                prekey: Some((7, hex32(OPK_PUBLIC))),
+            };
+            let state = State::initiate_with::<V2>(&alice, &bundle, KeyPair::from_secret([0x55; 32]), KeyPair::from_secret([0x66; 32])).unwrap();
+            assert_eq!((state.receiving, state.root, state.sending), (hex32(X3DH_CHAIN), hex32(ROOT2), hex32(SENDING)));
+            let (seed, _) = chain_step(&state.sending);
+            let keys = message_keys::<V2>(&seed).unwrap();
+            assert_eq!((key(&keys[..32]), key(&keys[32..64])), (hex32(MK_CIPHER), hex32(MK_MAC)));
+
+            // The whole first message, byte for byte: nothing in a send is random.
+            let mut a = Omemo2::typed(state, None, Vec::new());
+            let mut alice_store = Store::with_keys(alice, (1, KeyPair::from_secret([1; 32])), None);
+            let (bytes, kex) = a.encrypt_key(&alice_store, &[0xaa; 48]).unwrap();
+            assert!(kex);
+            assert_eq!(bytes, hex(KEX));
+            assert_eq!(V2::identity_key(alice_store.identity()), hex32(ALICE_IDENTITY_ED25519));
+
+            // Bob's X3DH from it gives the same root, and the message opens.
+            let mut bob = bob();
+            let message = wire::parse_prekey_message::<V2>(&bytes).unwrap();
+            let b = State::respond::<V2>(&mut bob.clone(), &message).unwrap();
+            assert_eq!((b.root, b.sending), (hex32(X3DH_ROOT), hex32(X3DH_CHAIN)));
+            let (mut b, unwrapped) = Omemo2::accept(&mut bob, &bytes).unwrap();
+            assert_eq!((&unwrapped.key_material[..], unwrapped.used_prekey), (&[0xaa; 48][..], Some(7)));
+            assert_eq!(b.remote_identity(), &hex32(ALICE_IDENTITY_ED25519));
+            let (reply, kex) = b.encrypt_key(&bob, b"reply").unwrap();
+            assert!(!kex);
+            assert_eq!(*a.decrypt_key(&mut alice_store, &reply, false).unwrap().key_material, b"reply");
+        }
+
+        /// The same message read as OMEMO 0.3's is no message at all, and
+        /// the other way round.
+        #[test]
+        fn a_message_of_one_profile_is_not_the_others() {
+            let bytes = hex(KEX);
+            assert_eq!(Session::<crate::Legacy>::accept(&mut bob(), &bytes).unwrap_err(), Error::Encoding);
+            let (alice, mut a, _, _) = super::started();
+            let (legacy, _) = a.encrypt_key(&alice, b"0.3").unwrap();
+            assert_eq!(Omemo2::accept(&mut bob(), &legacy).unwrap_err(), Error::Encoding);
+        }
+
+        fn bundle_v2(store: &Store, with_prekey: bool) -> PeerBundle {
+            let bundle = store.bundle_for::<V2>();
+            let (id, public, signature) = bundle.signed_prekey;
+            PeerBundle { identity: bundle.identity, signed_prekey: (id, public), signature, prekey: with_prekey.then(|| bundle.prekeys[0]) }
+        }
+
+        fn send(from_store: &Store, from: &mut Omemo2, to_store: &mut Store, to: &mut Omemo2, material: &[u8]) {
+            let (bytes, kex) = from.encrypt_key(from_store, material).unwrap();
+            assert_eq!(*to.decrypt_key(to_store, &bytes, kex).unwrap().key_material, material);
+        }
+
+        /// Initiate, accept, both directions, out of order, a heartbeat, a
+        /// restart and the session put away and taken out, under OMEMO 2.
+        #[test]
+        fn a_whole_omemo2_exchange() {
+            for with_prekey in [true, false] {
+                let mut alice = Store::generate().unwrap();
+                let mut bob = Store::generate().unwrap();
+                let bundle = bundle_v2(&bob, with_prekey);
+                let mut a = Omemo2::initiate(&alice, &bundle).unwrap();
+                assert_eq!((a.remote_identity(), a.profile()), (&V2::identity_key(bob.identity()), 2));
+                let (first, kex) = a.encrypt_key(&alice, b"first").unwrap();
+                let (second, _) = a.encrypt_key(&alice, b"second").unwrap();
+                assert!(kex);
+                let (mut b, unwrapped) = Omemo2::accept(&mut bob, &first).unwrap();
+                assert_eq!(unwrapped.used_prekey, bundle.prekey.map(|(id, _)| id));
+                assert_eq!(*b.decrypt_key(&mut bob, &second, true).unwrap().key_material, b"second");
+                send(&bob, &mut b, &mut alice, &mut a, b"reply");
+                let (plain, kex) = a.encrypt_key(&alice, b"plain").unwrap();
+                assert!(!kex);
+                assert_eq!(*b.decrypt_key(&mut bob, &plain, false).unwrap().key_material, b"plain");
+
+                // Out of order, across a ratchet step.
+                let held: Vec<_> = (0..3u8).map(|i| a.encrypt_key(&alice, &[i]).unwrap().0).collect();
+                for i in [2, 0] {
+                    assert_eq!(*b.decrypt_key(&mut bob, &held[i], false).unwrap().key_material, [i as u8]);
+                }
+                send(&bob, &mut b, &mut alice, &mut a, b"answer");
+                send(&alice, &mut a, &mut bob, &mut b, b"new chain");
+                assert_eq!(*b.decrypt_key(&mut bob, &held[1], false).unwrap().key_material, [1]);
+
+                // A heartbeat after 53 unanswered.
+                for _ in 0..HEARTBEAT_AFTER {
+                    send(&alice, &mut a, &mut bob, &mut b, b"ping");
+                }
+                assert!(b.wants_heartbeat());
+                send(&bob, &mut b, &mut alice, &mut a, &[0; 32]);
+                assert!(!b.wants_heartbeat());
+
+                // Put away and taken out.
+                (a, b) = (Omemo2::from_bytes(&a.to_bytes()).unwrap(), Omemo2::from_bytes(&b.to_bytes()).unwrap());
+                assert_eq!(record_profile(&a.to_bytes()), Ok(2));
+                send(&alice, &mut a, &mut bob, &mut b, b"restored");
+
+                // Alice starts over; Bob takes the restart.
+                let mut again = Omemo2::initiate(&alice, &bundle_v2(&bob, with_prekey)).unwrap();
+                send(&alice, &mut again, &mut bob, &mut b, b"from the top");
+                send(&bob, &mut b, &mut alice, &mut again, b"welcome back");
+                let (reply, _) = b.encrypt_key(&bob, b"to the old one").unwrap();
+                assert_eq!(a.decrypt_key(&mut alice, &reply, false).unwrap_err(), Error::Crypto);
+            }
+        }
+
+        #[test]
+        fn an_omemo2_restart_from_another_identity_is_refused() {
+            let mut alice = Store::generate().unwrap();
+            let mut bob = Store::generate().unwrap();
+            let mut a = Omemo2::initiate(&alice, &bundle_v2(&bob, true)).unwrap();
+            let (first, _) = a.encrypt_key(&alice, b"first").unwrap();
+            let (mut b, _) = Omemo2::accept(&mut bob, &first).unwrap();
+            send(&bob, &mut b, &mut alice, &mut a, b"reply");
+            let mallory = Store::generate().unwrap();
+            let mut m = Omemo2::initiate(&mallory, &bundle_v2(&bob, true)).unwrap();
+            let (bytes, _) = m.encrypt_key(&mallory, b"it is me").unwrap();
+            let (session, store) = (b.to_bytes(), bob.clone());
+            assert_eq!(b.decrypt_key(&mut bob, &bytes, true).unwrap_err(), Error::Identity);
+            assert_eq!((b.to_bytes(), &bob), (session, &store));
+            assert_eq!(wire::parse_prekey_message::<V2>(&bytes).unwrap().identity, V2::identity_key(mallory.identity()));
+        }
+
+        #[test]
+        fn an_omemo2_bundle_signed_the_other_way_is_refused() {
+            let alice = Store::generate().unwrap();
+            let bob = Store::generate().unwrap();
+            let mut bundle = bundle_v2(&bob, true);
+            bundle.signature = bob.bundle().signed_prekey.2;
+            assert_eq!(Omemo2::initiate(&alice, &bundle).unwrap_err(), Error::Crypto);
+            let mut bundle = bundle_v2(&bob, true);
+            bundle.identity = bob.identity().public;
+            assert!(Omemo2::initiate(&alice, &bundle).is_err(), "the X25519 form is not the <ik>");
+            let mut bundle = bundle_v2(&bob, true);
+            bundle.identity = [0; 32];
+            assert_eq!(Omemo2::initiate(&alice, &bundle).unwrap_err(), Error::Encoding);
+        }
+
+        /// A key exchange whose identity is not a point is refused before
+        /// anything is consumed.
+        #[test]
+        fn an_omemo2_key_exchange_with_an_identity_that_is_no_key_is_refused() {
+            let mut bob = bob();
+            let mut message = wire::parse_prekey_message::<V2>(&hex(KEX)).unwrap();
+            message.identity = [0; 32];
+            let store = bob.clone();
+            assert_eq!(Omemo2::accept(&mut bob, &wire::encode_prekey_message::<V2>(&message)).unwrap_err(), Error::Encoding);
+            assert_eq!(bob, store);
+        }
+
+        #[test]
+        fn any_session_dispatches_to_its_profile() {
+            let mut alice = Store::generate().unwrap();
+            let mut bob = Store::generate().unwrap();
+            for profile in [1, 2] {
+                let bundle = if profile == 1 { super::bundle_of(&bob, true) } else { bundle_v2(&bob, true) };
+                let mut a = AnySession::initiate(profile, &alice, &bundle).unwrap();
+                assert_eq!(a.profile(), profile);
+                let (first, kex) = a.encrypt_key(&alice, b"first").unwrap();
+                assert!(kex);
+                let (mut b, unwrapped) = AnySession::accept(profile, &mut bob, &first).unwrap();
+                assert_eq!(*unwrapped.key_material, b"first");
+                let identity = if profile == 1 { alice.identity().public } else { V2::identity_key(alice.identity()) };
+                assert_eq!(b.remote_identity(), &identity);
+                let (reply, _) = b.encrypt_key(&bob, b"reply").unwrap();
+                assert_eq!(*a.decrypt_key(&mut alice, &reply, false).unwrap().key_material, b"reply");
+                assert!(!a.wants_heartbeat());
+                let restored = AnySession::from_bytes(&b.to_bytes()).unwrap();
+                assert_eq!((restored.profile(), &restored), (profile, &b));
+                assert_eq!(format!("{restored:?}").contains("Session"), true);
+            }
+            assert_eq!(AnySession::initiate(3, &alice, &bundle_v2(&bob, true)).unwrap_err(), Error::Encoding);
+            assert_eq!(AnySession::accept(0, &mut bob, b"").unwrap_err(), Error::Encoding);
+        }
+
+        #[test]
+        fn record_profile_reads_the_record_and_from_bytes_follows_it() {
+            let (_, a, _, b) = super::started();
+            assert_eq!(record_profile(&a.to_bytes()), Ok(1));
+            // A version 1 record, of fields 1 to 13 alone, is OMEMO 0.3's.
+            let mut v1 = protobuf::Writer::new();
+            b.state.write(&mut v1);
+            let v1 = v1.finish();
+            assert_eq!(record_profile(&v1), Ok(1));
+            assert!(matches!(AnySession::from_bytes(&v1), Ok(AnySession::Legacy(_))));
+            // A version 2 record without a profile, or of one to come.
+            let mut bad = protobuf::Writer::new();
+            b.state.write(&mut bad);
+            bad.uint(14, 2);
+            let bad = bad.finish();
+            assert_eq!(record_profile(&bad), Err(Error::Encoding));
+            let mut future = bad.clone();
+            future.extend([0x78, 3]);
+            assert_eq!(record_profile(&future), Ok(3));
+            assert_eq!(AnySession::from_bytes(&future).unwrap_err(), Error::Encoding);
+            assert_eq!(record_profile(b"\xff"), Err(Error::Encoding));
+            // An OMEMO 0.3 record is not read as OMEMO 2's, nor a version 1 one.
+            assert_eq!(Omemo2::from_bytes(&a.to_bytes()).unwrap_err(), Error::Encoding);
+            assert_eq!(Omemo2::from_bytes(&v1).unwrap_err(), Error::Encoding);
+        }
     }
 
     /// What holds a secret is of a type that wipes itself when dropped:
