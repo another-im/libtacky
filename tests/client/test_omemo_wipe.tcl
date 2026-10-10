@@ -152,7 +152,7 @@ proc ::test::omwipe::ownRows {} {
 
 # ---- own_devices --------------------------------------------------------------
 
-test omemo-own-devices-lists-both-profiles {own_devices names every device on either list or with a bundle under either profile, this device marked, while OMEMO 2 is off} \
+test omemo-own-devices-lists-both-profiles {own_devices names every device on either list or with a bundle under either profile, this device marked} \
     {*}$common -body {
         ::test::omwipe::upSeeded
         set own [c omemo device_id]
@@ -162,9 +162,8 @@ test omemo-own-devices-lists-both-profiles {own_devices names every device on ei
             if {[lindex $r 0] == $own} continue
             set r
         }]]
-        list $others [expr {[lsearch -inline -index 0 $rows $own] eq [list $own 1 legacy legacy {}]}] \
-            [::test::omwipe::v2Writes]
-    } -result {{{111 0 {legacy v2} {legacy v2} {}} {222 0 v2 v2 Phone} {333 0 {} legacy {}}} 1 0}
+        list $others [expr {[lsearch -inline -index 0 $rows $own] eq [list $own 1 {legacy v2} {legacy v2} {}]}]
+    } -result {{{111 0 {legacy v2} {legacy v2} {}} {222 0 v2 v2 Phone} {333 0 {} legacy {}}} 1}
 
 test omemo-own-devices-fingerprints {a device's fingerprint is its legacy bundle's key, this device's its own} \
     {*}$common -body {
@@ -282,11 +281,11 @@ test omemo-wipe-one-under-v2-only {wiping a device under v2 takes it off the :2 
         ::xmpp::client::omemo::deviceListFromNode $v2 skipped labels
         list [::test::omwipe::rows $reply] [dict get $reply ok] [dict get $reply renewed] \
             [expr {[dict get $reply device] == $own}] \
-            [::test::omwipe::served v2] $labels \
+            [expr {[::test::omwipe::served v2] eq [lsort -integer [list 222 $own]]}] $labels \
             [::test::omwipe::hasBundle v2 111] [::test::omwipe::hasBundle v2 222] \
             [expr {[::test::omwipe::served legacy] eq [lsort -integer [list $own 111]]}] \
             [::test::omwipe::hasBundle legacy 111] [expr {[c omemo device_id] == $own}]
-    } -result {{{111 v2 removed removed}} 1 0 1 222 {222 {label Phone labelsig c2lnbmVk}} 0 1 1 1 1}
+    } -result {{{111 v2 removed removed}} 1 0 1 1 {222 {label Phone labelsig c2lnbmVk}} 0 1 1 1 1}
 
 test omemo-wipe-one-under-both {wiping a device under both profiles takes it off both lists, deletes its legacy bundle node and its :2 item, and its trust row goes} \
     {*}$common -body {
@@ -295,12 +294,13 @@ test omemo-wipe-one-under-both {wiping a device under both profiles takes it off
         set before [expr {111 in [::test::omwipe::ownRows]}]
         set reply [::test::omwipe::call wipe_own_device -device 111]
         list $before [::test::omwipe::rows $reply] [dict get $reply ok] \
-            [expr {[::test::omwipe::served legacy] eq $own}] [::test::omwipe::served v2] \
+            [expr {[::test::omwipe::served legacy] eq $own}] \
+            [expr {[::test::omwipe::served v2] eq [lsort -integer [list 222 $own]]}] \
             [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy 111]] \
             [::test::omwipe::hasBundle v2 111] [::test::omwipe::hasBundle v2 222] \
             [expr {111 in [::test::omwipe::ownRows]}] \
             [lsearch -all -inline [srv removals] *111*]
-    } -result [list 1 {{111 legacy removed removed} {111 v2 removed removed}} 1 1 222 0 0 1 0 \
+    } -result [list 1 {{111 legacy removed removed} {111 v2 removed removed}} 1 1 1 0 0 1 0 \
         [list [list juliet@capulet.lit delete eu.siacs.conversations.axolotl.bundles:111] \
               [list juliet@capulet.lit retract urn:xmpp:omemo:2:bundles 111]]]
 
@@ -348,7 +348,7 @@ test omemo-wipe-refusals {a wipe is refused before the identity exists, for a ba
 
 # ---- wipe_own_devices ---------------------------------------------------------
 
-test omemo-wipe-all-keeps-this-device {wiping everything keeps this device under the profile it speaks, takes every other device off both lists and deletes their bundles; the :2 nodes go whole} \
+test omemo-wipe-all-keeps-this-device {wiping everything keeps this device under both profiles, takes every other device off both lists and deletes their bundles, retracting the others' :2 items} \
     {*}$common -body {
         ::test::omwipe::upSeeded
         set own [c omemo device_id]
@@ -356,41 +356,39 @@ test omemo-wipe-all-keeps-this-device {wiping everything keeps this device under
         list [::test::omwipe::rows $reply] [dict get $reply ok] [dict get $reply renewed] \
             [expr {[c omemo device_id] == $own}] \
             [expr {[::test::omwipe::served legacy] eq $own}] \
-            [srv has $::test::omwipe::JBARE [::test::omwipe::dnode v2]] \
-            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode v2 1]] \
+            [expr {[::test::omwipe::served v2] eq $own}] \
+            [::test::omwipe::hasBundle v2 $own] \
             [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy 111]] \
             [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy 333]] \
             [::test::omwipe::hasBundle legacy $own] \
             [expr {[::test::omwipe::ownRows] eq $own}] \
             [expr {[lmap r [::test::omwipe::listing] { lrange $r 0 3 }]
-                eq [list [list $own 1 legacy legacy]]}]
-    } -result {{{111 legacy removed removed} {111 v2 removed removed} {222 v2 removed removed} {333 legacy absent removed}} 1 0 1 1 0 0 0 0 1 1 1}
+                eq [list [list $own 1 {legacy v2} {legacy v2}]]}]
+    } -result {{{111 legacy removed removed} {111 v2 removed removed} {222 v2 removed removed} {333 legacy absent removed}} 1 0 1 1 1 1 0 0 1 1 1}
 
-test omemo-wipe-all-takes-this-devices-v2-leftover {this device's own :2 publication, a profile it does not speak, goes without -include_self, and nothing puts it back: not our list's +notify, a label, a reconnect} \
+test omemo-wipe-all-under-v2-keeps-this-device {wiping everything under v2 alone keeps this device on the :2 list with its :2 bundle, and leaves the legacy publications as they were} \
     {*}$common -body {
         ::test::omwipe::upSeeded 1
         set own [c omemo device_id]
         set reply [::test::omwipe::call wipe_own_devices -profile v2]
-        set rows [::test::omwipe::rows $reply]
-        c clear
-        c feed [j message -from $::test::omwipe::JBARE -to $::test::omwipe::JULIET {
-            j event -ns $::test::omwipe::NS_EVENT {
-                j items -node [::test::omwipe::dnode legacy] {
-                    j item -id current {
-                        j #as-is [::xmpp::client::omemo::deviceListToNode legacy [list $own 111]]
-                    }
-                }
-            }
-        }]
-        c omemo set_device_label -label Laptop
-        c disconnect
-        ::test::omwipe::up
-        list [lsearch -inline -index 0 $rows $own] [dict get $reply renewed] \
+        list [lsearch -inline -index 0 [::test::omwipe::rows $reply] $own] [dict get $reply renewed] \
             [expr {[c omemo device_id] == $own}] \
-            [srv has $::test::omwipe::JBARE [::test::omwipe::dnode v2]] \
-            [srv has $::test::omwipe::JBARE [::test::omwipe::bnode v2 1]] \
-            [::test::omwipe::v2Writes]
-    } -match glob -result {{* v2 removed removed} 0 1 0 0 0}
+            [expr {[::test::omwipe::served v2] eq $own}] [::test::omwipe::hasBundle v2 $own] \
+            [::test::omwipe::hasBundle v2 111] \
+            [expr {[::test::omwipe::served legacy] eq [lsort -integer [list $own 111]]}]
+    } -result {{} 0 1 1 1 0 1}
+
+test omemo-wipe-this-device-under-v2-renews-the-identity {wiping this device by its id under v2, a profile it speaks, renews the identity, and the new device goes on both lists} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set old [c omemo device_id]
+        set reply [::test::omwipe::call wipe_own_device -device $old -profile v2]
+        set new [c omemo device_id]
+        list [::test::omwipe::rows $reply] [dict get $reply renewed] [expr {$new != $old}] \
+            [expr {[::test::omwipe::served v2] eq [lsort -integer [list 111 222 $new]]}] \
+            [expr {[::test::omwipe::served legacy] eq [lsort -integer [list 111 $new]]}] \
+            [::test::omwipe::hasBundle v2 $new]
+    } -match glob -result {{{* v2 removed removed}} 1 1 1 1 1}
 
 test omemo-wipe-all-include-self-renews-the-identity {with -include_self, this device's legacy publication goes too, and a fresh identity takes its place: a new device id on our list, its bundle published, <IdentityReady> sent} \
     {*}$common -body {
@@ -409,8 +407,8 @@ test omemo-wipe-all-include-self-renews-the-identity {with -include_self, this d
             [::test::omwipe::hasBundle legacy $new] \
             [srv has $::test::omwipe::JBARE [::test::omwipe::bnode legacy $old]] \
             [llength $ev] [expr {[dict get [lindex $ev 0] -device] == $new}] \
-            [::test::omwipe::served v2]
-    } -match glob -result {{* legacy removed removed} 1 1 1 1 1 1 0 1 1 {111 222}}
+            [expr {[::test::omwipe::served v2] eq [lsort -integer [list 111 222 $new]]}]
+    } -match glob -result {{* legacy removed removed} 1 1 1 1 1 1 0 1 1 1}
 
 test omemo-wipe-this-device-renews-and-keeps-peers {wiping this device by its id under legacy renews the identity, and what we know of peers and our other devices stays} \
     {*}$common -body {
@@ -456,8 +454,8 @@ test omemo-wipe-is-not-undone-by-a-republish-in-flight {a republish of our list 
         }]
         ::test::omwipe::settle
         list $wrote [dict get $::got ok] [expr {[::test::omwipe::served legacy] eq $own}] \
-            [expr {[c omemo device_list -jid $::test::omwipe::JBARE] eq $own}]
-    } -result {1 1 1 1}
+            [c omemo ListedProfiles $::test::omwipe::JBARE 111]
+    } -result {1 1 1 v2}
 
 test omemo-wipe-is-not-undone-by-our-list-coming-back {after a wipe our own list's +notify, without the wiped device, republishes nothing} \
     {*}$common -body {
@@ -497,6 +495,5 @@ test omemo-wipe-list-refused {a list the server will not take is the row's error
         srv refuse [::test::omwipe::dnode legacy] forbidden
         set reply [::test::omwipe::call wipe_own_device -device 111 -profile legacy]
         list [::test::omwipe::rows $reply] [dict get $reply ok] \
-            [expr {[lsort -integer [c omemo device_list -jid $::test::omwipe::JBARE]]
-                eq [lsort -integer [list $own 111]]}]
-    } -result {{{111 legacy forbidden removed}} 0 1}
+            [c omemo ListedProfiles $::test::omwipe::JBARE 111]
+    } -result {{{111 legacy forbidden removed}} 0 {v2 legacy}}

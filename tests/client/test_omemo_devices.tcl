@@ -453,14 +453,24 @@ proc ::test::omdev::romeoListsBeforeHisBundle {} {
     c feed [event $ROMEO [j items -node [dnode $p] {
         j item -id current { j #as-is [::test::omdev::listNode $p [list $::test::omdev::RDEV]] }
     }]]
+    # His other list, empty: known, so a send waits for nothing else.
+    foreach q [lrange $::xmpp::client::omemo::PROFILES 1 end] {
+        c feed [event $ROMEO [j items -node [dnode $q] {
+            j item -id current { j #as-is [::test::omdev::listNode $q {}] }
+        }]]
+    }
     settle
     return $p
 }
 
 # The devices a send to Romeo is keyed for, or the error code it raised.
 proc ::test::omdev::sendToRomeo {} {
-    if {[catch {c omemo encrypt $::test::omdev::ROMEO "hello"} node]} { return $::errorCode }
-    expr {$::test::omdev::RDEV in [xsearch $node header key -gather @rid] ? "to $::test::omdev::RDEV" : "not to him"}
+    if {[catch {c omemo encrypt_message $::test::omdev::ROMEO "hello"} nodes]} { return $::errorCode }
+    set rids {}
+    foreach node $nodes {
+        lappend rids {*}[xsearch $node header key -gather @rid] {*}[xsearch $node header keys key -gather @rid]
+    }
+    expr {$::test::omdev::RDEV in $rids ? "to $::test::omdev::RDEV" : "not to him"}
 }
 
 test omemo-peer-bundle-published-after-its-list-still-gets-the-send {a peer device whose bundle was not there when its list arrived, and is published just after, is fetched again by the send that finds no one else, and the send goes out encrypted to it} \
@@ -503,7 +513,7 @@ test omemo-peer-bundle-still-missing-fails-the-send-after-one-more-try {a send w
 # ---- a fresh device id --------------------------------------------------------------
 
 
-test omemo-new-device-id-on-the-legacy-list-is-drawn-again {with :2 off a fresh identity draws again over an id on our 0.3 list, publishes under 0.3 alone, and leaves our :2 list as it is} \
+test omemo-new-device-id-on-the-legacy-list-is-drawn-again {a fresh identity draws again over an id on our 0.3 list, publishes its bundle under both profiles, and joins both lists} \
     {*}$common -body {
         srv put $::test::omdev::JBARE [::test::omdev::dnode legacy] current [::test::omdev::listNode legacy {777}]
         srv put $::test::omdev::JBARE [::test::omdev::dnode v2] current [::test::omdev::listNode v2 {888}]
@@ -517,7 +527,16 @@ test omemo-new-device-id-on-the-legacy-list-is-drawn-again {with :2 off a fresh 
         list [c omemo device_id] $bundles \
             [::test::omdev::served $::test::omdev::JBARE legacy] \
             [::test::omdev::served $::test::omdev::JBARE v2]
-    } -result [list 999 [list [::xmpp::client::omemo::bundlesNode legacy 999]] {777 999} 888]
+    } -result [list 999 [list [::xmpp::client::omemo::bundlesNode v2] [::xmpp::client::omemo::bundlesNode legacy 999]] \
+        {777 999} {888 999}]
+
+test omemo-new-device-id-on-the-v2-list-is-drawn-again {a fresh identity draws again over an id on our :2 list} \
+    {*}$common -body {
+        srv put $::test::omdev::JBARE [::test::omdev::dnode v2] current [::test::omdev::listNode v2 {888}]
+        ::test::omdev::draws {888 999}
+        ::test::omdev::up
+        list [c omemo device_id] [::test::omdev::served $::test::omdev::JBARE v2]
+    } -result {999 {888 999}}
 
 test omemo-new-device-waits-for-both-lists {a fresh identity is made only once both of our lists have answered, and encrypt says NOT_READY until then} \
     {*}$common -body {
@@ -530,7 +549,7 @@ test omemo-new-device-waits-for-both-lists {a fresh identity is made only once b
 
 test omemo-new-device-retries-a-list-that-failed {a fresh identity whose own list fetch failed for a passing reason asks again, and is made once it can check} \
     {*}$common -body {
-        # The :2 list, or the 0.3 one while :2 is off.
+        # The :2 list, the first profile spoken.
         set p [lindex $::xmpp::client::omemo::PROFILES 0]
         set ::xmpp::client::omemo::NEW_DEVICE_RETRY_MS 50
         srv put $::test::omdev::JBARE [::test::omdev::dnode $p] current [::test::omdev::listNode $p {888}]
@@ -635,9 +654,10 @@ test omemo-new-device-own-list-failing-through-every-try-is-made-but-put-on-no-l
         lassign [::test::omdev::newDeviceWithUnreadList] p fetches
         list [c omemo device_id] [llength [c events <IdentityReady>]] \
             [expr {$fetches == $::xmpp::client::omemo::NEW_DEVICE_RETRIES + 1}] \
-            [::test::omdev::served $::test::omdev::JBARE $p] [::test::omdev::publishedKinds] \
-            [::test::omdev::errcode {c omemo encrypt $::test::omdev::JBARE x}]
-    } -result {999 1 1 888 bundle TACKY_OMEMO_NOT_READY}
+            [::test::omdev::served $::test::omdev::JBARE $p] \
+            [llength [lsearch -all -index 1 -exact [srv publishes] [::test::omdev::dnode $p]]] \
+            [::test::omdev::errcode {c omemo encrypt_message $::test::omdev::JBARE x}]
+    } -result {999 1 1 888 0 TACKY_OMEMO_NOT_READY}
 
 test omemo-new-device-own-list-read-later-by-a-send-is-published-with-the-others {once a send's fetch reads the list the new device could not, it is published with this device added to the others on it, sends wake, and the send goes out} \
     {*}$common -body {
@@ -866,7 +886,7 @@ proc ::test::omdev::reconnectAndWait {} {
     settle
 }
 
-test omemo-own-device-without-a-bundle-is-pruned {another device of ours whose bundle the server says is gone, twice, is taken off both of our lists (the 0.3 one alone while :2 is off, the :2 one left as it is); this device stays} \
+test omemo-own-device-without-a-bundle-is-pruned {another device of ours whose bundle the server says is gone, twice, is taken off both of our lists; this device stays} \
     {*}$common -body {
         ::test::omdev::up
         set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 40
@@ -875,12 +895,12 @@ test omemo-own-device-without-a-bundle-is-pruned {another device of ours whose b
         ::test::omdev::otherDevice {legacy v2}
         # 778 has never published a bundle; 777 has both.
         ::test::omdev::reconnectAndWait
-        set v2 [list $dev 777 778]
+        set v2 [list $dev 777]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer $v2]}]
     } -result {1 1}
 
-test omemo-own-device-pruned-only-where-its-bundle-is-gone {a device of ours with a legacy bundle and no :2 one leaves the :2 list (while :2 is on: off, nothing touches that list)} \
+test omemo-own-device-pruned-only-where-its-bundle-is-gone {a device of ours with a legacy bundle and no :2 one leaves the :2 list and stays on the legacy one} \
     {*}$common -body {
         ::test::omdev::up
         set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 40
@@ -888,7 +908,7 @@ test omemo-own-device-pruned-only-where-its-bundle-is-gone {a device of ours wit
         ::test::omdev::ownLists {777}
         ::test::omdev::otherDevice legacy
         ::test::omdev::reconnectAndWait
-        set v2 [list $dev 777]
+        set v2 [list $dev]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 777]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer $v2]}]
     } -result {1 1}
@@ -1011,7 +1031,7 @@ test omemo-own-device-message-time-is-its-last-activity {a message from another 
             [expr {[::test::omdev::ownRow 778 last_active] >= $before}]
     } -result {{from the archive} 1 1}
 
-test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard from nor newly seen in OWN_IDLE_DAYS leave both of our lists in one publish each (the 0.3 one alone while :2 is off); one heard from lately, and this device, stay} \
+test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard from nor newly seen in OWN_IDLE_DAYS leave both of our lists in one publish each; one heard from lately, and this device, stay} \
     {*}$idle -body {
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -1029,11 +1049,11 @@ test omemo-own-device-idle-for-the-window-is-pruned {our devices neither heard f
             [expr {[::test::omdev::daysAgo 100] * 1000000}]
         srv clear_publishes
         ::test::omdev::reconnectAndWait
-        set v2 [list $dev 777 778 779]
+        set v2 [list $dev 778]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [lsort -integer [list $dev 778]]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer $v2]}] \
             [::test::omdev::listPublishes legacy] [::test::omdev::listPublishes v2]
-    } -result {1 1 1 0}
+    } -result {1 1 1 1}
 
 # A connect at which our bundle has to go out again (the server lost it) and
 # our list does not name this device: the list waits for the bundle
@@ -1181,7 +1201,7 @@ test omemo-own-device-that-puts-itself-back-is-left-alone {an idle device of our
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq [lsort -integer [list $dev 777]]}]
     } -result {1 {0 0} 1 1}
 
-test omemo-own-idle-prune-keeps-this-device-on-a-list-that-lacked-it {an idle device pruned from a list that did not name this device yet goes out with this device on it (the 0.3 list alone while :2 is off)} \
+test omemo-own-idle-prune-keeps-this-device-on-a-list-that-lacked-it {an idle device pruned from a list that did not name this device yet goes out with this device on it, under each profile} \
     {*}$idle -body {
         ::test::omdev::up
         set dev [c omemo device_id]
@@ -1194,7 +1214,7 @@ test omemo-own-idle-prune-keeps-this-device-on-a-list-that-lacked-it {an idle de
             srv put $::test::omdev::JBARE [::test::omdev::dnode $p] current [::test::omdev::listNode $p {777}]
         }
         ::test::omdev::reconnectAndWait
-        set v2 {777}
+        set v2 [list $dev]
         list [expr {[::test::omdev::served $::test::omdev::JBARE legacy] eq [list $dev]}] \
             [expr {[::test::omdev::served $::test::omdev::JBARE v2] eq $v2}]
     } -result {1 1}

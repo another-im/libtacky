@@ -153,13 +153,14 @@ missing and a status. The same table is a part of the handbook and is what
 | status | meaning | specifications |
 |---|---|---:|
 | 🔵 MOSTLY | implemented and its tests pass; not yet verified by hand against real servers and clients | 109 |
-| 🟡 WIP | implemented but not finished, or not fully covered by tests | 18 |
-| 🔴 TODO | not implemented; at most reserved in the API | 35 |
+| 🟡 WIP | implemented but not finished, or not fully covered by tests | 19 |
+| 🔴 TODO | not implemented; at most reserved in the API | 34 |
 | 🟢 DONE | verified and stabilised, set by a maintainer by hand | 0 |
 
-Two things worth knowing before the table: OMEMO is OMEMO 0.3 alone, both
-ways, since the ratchet speaks that profile and OMEMO 2 is not implemented;
-and the rows marked "reserved in the API" are methods that exist in the
+Two things worth knowing before the table: OMEMO speaks both deployed
+versions, OMEMO 0.3 and OMEMO 2 (with XEP-0420), under one identity, each
+device written under the newest it speaks and a mixed chat getting both
+elements; and the rows marked "reserved in the API" are methods that exist in the
 schema and answer "not implemented", so a host can be written against them
 today.
 

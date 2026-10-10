@@ -181,7 +181,7 @@ test omemo-client-installs-the-module {tacky_client gives tacky_omemo a working 
              [c omemo account_jid]
     } -result "1 1 $::test::omemoclient::JBARE"
 
-test omemo-client-publishes-both-devicelists {a fresh account announces itself on both stacks (on the 0.3 one alone while :2 is off)} \
+test omemo-client-publishes-both-devicelists {a fresh account announces itself on both stacks} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         set dev [c omemo device_id]
@@ -193,7 +193,7 @@ test omemo-client-publishes-both-devicelists {a fresh account announces itself o
                 && $dev in [::xmpp::client::omemo::deviceListFromNode $node]}]
         }
         set out
-    } -result {1 0}
+    } -result {1 1}
 
 test omemo-client-round-trip {a message encrypted to us is decrypted and stored} \
     {*}$::test::omemoclient::common -body {
@@ -296,12 +296,11 @@ proc ::test::omemoclient::sentHint {p} {
 }
 
 
-# A peer on OMEMO 0.3 alone still gets a double envelope: our own device is
-# on our :2 list, so the :2 element is there for it, and the marker with it
-# (the user's ruling of 2026-10-01). While :2 is off, the 0.3 element goes
-# alone, with the 0.3 marker (the user, 2026-10-01: the fallback body and
-# its marker go with every OMEMO message).
-test omemo-client-eme-for-a-peer-on-omemo-0.3-alone {a message to a peer on OMEMO 0.3 alone carries its 0.3 element, then the :2 element for our own device, and the :2 marker; while :2 is off, the 0.3 element alone and the 0.3 marker} \
+# A peer on OMEMO 0.3 alone, and no other device of ours: one 0.3 element,
+# this device riding in it (no element for ourselves alone), with the 0.3
+# marker (the user, 2026-10-01: the fallback body and its marker go with
+# every OMEMO message).
+test omemo-client-eme-for-a-peer-on-omemo-0.3-alone {a message to a peer on OMEMO 0.3 alone, with no other device of ours, carries one 0.3 element, ours in it, and the 0.3 marker} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::sentHint legacy
     } -result {eu.siacs.conversations.axolotl eu.siacs.conversations.axolotl}
@@ -516,7 +515,7 @@ test omemo-client-own-pointers-beside-legacy {BuildMessageStanza puts our <repla
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers legacy
-        catch {c omemo encrypt $::test::omemoclient::ROMEO warm-up}
+        catch {c omemo encrypt_message $::test::omemoclient::ROMEO warm-up}
         ::test::omemoclient::settleClient
         set s [c message BuildMessageStanza wire $::test::omemoclient::ROMEO "fixed" o1 chat \
             $::test::omemoclient::ROMEO omemo r1 $::test::omemoclient::ROMEO 0 m1]
@@ -691,46 +690,40 @@ test omemo-client-peer-stamp-does-not-date-its-last-activity {a peer's own delay
         expr {[::test::omemoclient::lastActive] >= $before}
     } -result 1
 
-# ---- OMEMO 0.3 alone ------------------------------------------------------------
+# ---- the double envelope through message.tcl -----------------------------------
 #
-# What message.tcl makes of the one 0.3 element encrypt_message now returns
-# for a 1:1 chat: the stanza carries it alone, with the <store/> hint, the
-# fallback body and the 0.3 XEP-0380 marker (no :2 one, BuildMessageStanza
-# writes that only beside a :2 element); every device on the legacy lists
-# reads it, and the row keeps the text.
+# What message.tcl makes of the elements encrypt_message returns for a 1:1
+# chat whose devices are mixed: one stanza carrying the 0.3 element (for the
+# device on the legacy list alone) and then the :2 one (for the device on
+# both lists, and ours), the <store/> hint, the fallback body and the :2
+# XEP-0380 marker; each device reads its own, and the row keeps the text.
 
-test omemo-client-legacy-only-one-element-and-the-0.3-marker {with :2 off a peer with a device on both lists and one on the legacy list alone gets one stanza with one 0.3 element for both, the 0.3 marker named OMEMO and the fallback body} \
+test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on both lists and one on the legacy list alone gets one stanza with the 0.3 element for the one and the :2 element for the other and ours, the :2 marker named OMEMO and the fallback body} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoDevice 4343
         ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
         set s [::test::omemoclient::sendRomeo "one for all"]
         set me [c omemo device_id]
-        ::test::omemoclient::learnJuliet $::R legacy
+        ::test::omemoclient::learnJuliet $::R v2
         ::test::omemoclient::learnJuliet $::test::omemoclient::RH(4343) legacy
-        list [expr {[::test::omemoclient::shape $s] eq [list [list legacy \
-                    [lsort -integer [list $::test::omemoclient::RDEV 4343 $me]]]]}] \
-            [::test::omemoclient::readsAs $::R $s legacy] \
+        list [expr {[::test::omemoclient::shape $s] eq [list [list legacy 4343] \
+                    [list v2 [lsort -integer [list $::test::omemoclient::RDEV $me]]]]}] \
+            [::test::omemoclient::readsAs $::R $s v2] \
             [::test::omemoclient::readsAs $::test::omemoclient::RH(4343) $s legacy] \
             [lmap e [xsearch $s encryption] {list [xsearch $e -get @namespace] [xsearch $e -get @name]}] \
             [expr {[lmap b [xsearch $s body] {dict get $b body}] eq [list $::xmpp::client::omemo::FALLBACK_BODY]}] \
             [llength [xsearch $s store -ns urn:xmpp:hints]] \
             [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
-    } -result {1 {one for all} {one for all} {{eu.siacs.conversations.axolotl OMEMO}} 1 1 {{one for all}}}
+    } -result {1 {one for all} {one for all} {{urn:xmpp:omemo:2 OMEMO}} 1 1 {{one for all}}}
 
-test omemo-client-legacy-only-v2-message-is-a-placeholder {with :2 off a peer's message under :2 alone is stored as not encrypted for this device, and told as <DecryptFailed>} \
+test omemo-client-v2-message-is-read-and-stored {a peer's message under :2 alone is decrypted out of its envelope and stored as OMEMO, with no <DecryptFailed>} \
     {*}$::test::omemoclient::common -body {
-        ::test::omemoclient::up
-        set dev [c omemo device_id]
-        # Romeo still has juliet's :2 keys from before the switch.
-        $::R set_device_list $::test::omemoclient::JBARE v2 [list $dev]
-        $::R set_device_list $::test::omemoclient::ROMEO v2 [list $::test::omemoclient::RDEV]
-        c conn feed [::test::omemoclient::romeoSends "unread" v2]
-        ::test::omemoclient::settleClient
-        set ev [lindex [lsearch -all -inline -index 1 $::_emitted <DecryptFailed>] 0]
+        set s [::test::omemoclient::romeoUpAndSends v2 "under :2"]
         list [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] \
-            [dict get [lrange $ev 2 end] -reason]
-    } -result {{{[OMEMO] Message not encrypted for this device}} not_for_us}
+            [dict get [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0] encryption] \
+            [llength [lsearch -all -index 1 $::_emitted <DecryptFailed>]]
+    } -result {{{under :2}} omemo 0}
 
 # ---- a peer without OMEMO ----------------------------------------------------
 #
