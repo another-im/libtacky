@@ -70,12 +70,15 @@ pub struct LinkInfo {
     pub cipher: String,
 }
 
-type Tls = StreamOwned<ClientConnection, TcpStream>;
+type Tls = StreamOwned<ClientConnection, Restart<TcpStream>>;
+
+/// What a WebSocket runs over: the socket, or TLS over it.
+type WsStream = tungstenite::stream::MaybeTlsStream<Restart<TcpStream>>;
 
 enum Inner {
     Plain(TcpStream),
     Tls(Box<Tls>),
-    Ws(Box<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>>),
+    Ws(Box<tungstenite::WebSocket<WsStream>>),
     /// Held while STARTTLS swaps the socket out from under us.
     Swapping,
 }
@@ -358,7 +361,7 @@ fn wrap_tls(
     }
     let conn = ClientConnection::new(config, name)
         .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
-    Ok(Box::new(StreamOwned::new(conn, tcp)))
+    Ok(Box::new(StreamOwned::new(conn, Restart(tcp))))
 }
 
 /// How long one connect step may take: resolving a name and connecting to
@@ -411,6 +414,39 @@ pub(crate) fn dial(
 #[cfg(test)]
 pub(crate) const SLOW_RESOLVE_HOST: &str = "slow-resolve.invalid";
 
+/// A name whose first three lookups are interrupted by a signal in the
+/// tests, and which then resolves to 127.0.0.1.
+#[cfg(test)]
+const INTERRUPTED_RESOLVE_HOST: &str = "interrupted-resolve.invalid";
+
+/// How many lookups of [`INTERRUPTED_RESOLVE_HOST`] were made.
+#[cfg(test)]
+static INTERRUPTED_LOOKUPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// getaddrinfo's answer for `name`, asked again when a signal interrupted
+/// it (EAI_SYSTEM with errno EINTR, which std hands on as the errno) until
+/// `until`: the resolver thread's, whose caller has given up on it by
+/// then.
+fn lookup(name: &str, port: u16, until: std::time::Instant) -> std::io::Result<Vec<std::net::SocketAddr>> {
+    loop {
+        #[cfg(test)]
+        let r = if name == INTERRUPTED_RESOLVE_HOST {
+            match INTERRUPTED_LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0..3 => Err(std::io::Error::from(std::io::ErrorKind::Interrupted)),
+                _ => Ok(vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))]),
+            }
+        } else {
+            (name, port).to_socket_addrs().map(Iterator::collect::<Vec<_>>)
+        };
+        #[cfg(not(test))]
+        let r = (name, port).to_socket_addrs().map(Iterator::collect::<Vec<_>>);
+        match r {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted && std::time::Instant::now() < until => {}
+            r => return r,
+        }
+    }
+}
+
 /// The addresses of `host`, the families interleaved (RFC 8305 §4: the
 /// first address's family first, then the other, and so on), within
 /// `within`: getaddrinfo blocks for as long as the system's resolver
@@ -430,6 +466,7 @@ fn resolve(
     } else {
         let (tx, rx) = std::sync::mpsc::channel();
         let name = host.to_owned();
+        let deadline = std::time::Instant::now() + within;
         std::thread::Builder::new()
             .name("tacky-resolve".into())
             .spawn(move || {
@@ -439,10 +476,9 @@ fn resolve(
                 if name == SLOW_RESOLVE_HOST {
                     std::thread::sleep(Duration::from_secs(5));
                 }
-                let _ = tx.send((name.as_str(), port).to_socket_addrs().map(Iterator::collect::<Vec<_>>));
+                let _ = tx.send(lookup(&name, port, deadline));
             })
             .map_err(|e| Error::io(format!("resolving {host}: {e}")))?;
-        let deadline = std::time::Instant::now() + within;
         loop {
             if stop() {
                 return Err(Error::io(format!("resolving {host}: given up")));
@@ -512,8 +548,8 @@ pub fn dial_addresses(
 /// broken IPv6 route cost every AAAA address ten seconds before the first
 /// IPv4 attempt. `stop` is asked between the waits.
 ///
-/// A losing attempt is not cut when another wins or `stop` fires: std's
-/// `connect_timeout` hands out no socket until it returns, so the thread
+/// A losing attempt is not cut when another wins or `stop` fires:
+/// [`connect_within`] hands out no socket until it returns, so the thread
 /// and its half-open socket last until that attempt's own bound (`step`
 /// at most, what was left of it when the attempt began). Ending them at
 /// once needs a non-blocking connect of our own, polled by one thread
@@ -552,7 +588,7 @@ fn try_each(
                 let tx = tx.clone();
                 let spawned = std::thread::Builder::new().name("tacky-dial".into()).spawn(move || {
                     let t0 = Instant::now();
-                    let r = TcpStream::connect_timeout(&addr, left);
+                    let r = connect_within(&addr, left);
                     let _ = tx.send((addr, t0.elapsed(), r));
                 });
                 match spawned {
@@ -602,6 +638,168 @@ fn try_each(
     };
     let e = last.map(|e| e.to_string()).unwrap_or_default();
     Err(Error::Io(kind, format!("connecting to {host}:{port}: {e}")))
+}
+
+/// `TcpStream::connect_timeout`, except that a signal does not fail it:
+/// std's gives up when connect(2) itself answers EINTR, which on a
+/// non-blocking socket means the connection goes on by itself (POSIX), so
+/// the socket is waited for as after EINPROGRESS and never connected again
+/// (that would answer EALREADY, or EISCONN once it was up). The wait is
+/// poll(2), one interrupted made again with what is left of `within`, which
+/// stays the bound. The socket comes back blocking, as std's does.
+#[cfg(unix)]
+fn connect_within(addr: &std::net::SocketAddr, within: Duration) -> std::io::Result<TcpStream> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let deadline = std::time::Instant::now() + within;
+    let family = if addr.is_ipv4() { libc::AF_INET } else { libc::AF_INET6 };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let kind = libc::SOCK_STREAM;
+    // SAFETY: a plain syscall; the descriptor is owned at once.
+    let fd = unsafe { libc::socket(family, kind, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `fd` is a fresh, valid descriptor we own.
+    let sock = unsafe { OwnedFd::from_raw_fd(fd) };
+    let fd = sock.as_raw_fd();
+    set_nonblocking(fd, true)?;
+    // SAFETY: fcntl on a descriptor we own, with plain ints.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // What std sets on Apple's sockets: a write to a closed peer is EPIPE
+    // there, not a SIGPIPE that ends the process.
+    #[cfg(target_vendor = "apple")]
+    {
+        let one: libc::c_int = 1;
+        let size = core::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: setsockopt on a descriptor we own, from a c_int of `size` bytes.
+        if unsafe { libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, (&raw const one).cast(), size) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    let (sa, len) = sockaddr(addr);
+    // SAFETY: `sa` holds a socket address of `len` bytes for the call.
+    let r = unsafe { libc::connect(fd, (&raw const sa).cast(), len) };
+    let r = if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) };
+    #[cfg(test)]
+    let r = if connect_fault::CONNECT.with(|c| c.replace(false)) { Err(std::io::Error::from_raw_os_error(libc::EINTR)) } else { r };
+    match r {
+        Ok(()) => {}
+        Err(e) if e.raw_os_error() == Some(libc::EINPROGRESS) || e.kind() == std::io::ErrorKind::Interrupted => {
+            await_connected(fd, deadline)?;
+        }
+        Err(e) => return Err(e),
+    }
+    set_nonblocking(fd, false)?;
+    Ok(TcpStream::from(sock))
+}
+
+/// WinSock has no EINTR to retry: std's connect.
+#[cfg(not(unix))]
+fn connect_within(addr: &std::net::SocketAddr, within: Duration) -> std::io::Result<TcpStream> {
+    TcpStream::connect_timeout(addr, within)
+}
+
+/// [`connect_within`]'s wait, until the connect ended or `deadline`: the
+/// connect's own outcome (SO_ERROR) once the socket is writable.
+#[cfg(unix)]
+fn await_connected(fd: std::os::fd::RawFd, deadline: std::time::Instant) -> std::io::Result<()> {
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"));
+        }
+        // Rounded up: a wait of 0 ms would spin through the last millisecond.
+        let ms = left.as_micros().div_ceil(1000).min(libc::c_int::MAX as u128) as libc::c_int;
+        let mut p = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+        #[cfg(test)]
+        let faked = connect_fault::POLLS.with(|c| c.get().checked_sub(1).map(|n| c.set(n)).is_some());
+        #[cfg(not(test))]
+        let faked = false;
+        // SAFETY: `p` is one valid pollfd for the call's duration.
+        let n = if faked { -1 } else { unsafe { libc::poll(&mut p, 1, ms) } };
+        if n > 0 {
+            break;
+        }
+        if n < 0 {
+            let e = if faked { std::io::Error::from_raw_os_error(libc::EINTR) } else { std::io::Error::last_os_error() };
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+    }
+    let mut err: libc::c_int = 0;
+    let mut size = core::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: SO_ERROR into a c_int of `size` bytes, on a descriptor we own.
+    if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut err).cast(), &mut size) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    match err {
+        0 => Ok(()),
+        e => Err(std::io::Error::from_raw_os_error(e)),
+    }
+}
+
+/// O_NONBLOCK on or off.
+#[cfg(unix)]
+fn set_nonblocking(fd: std::os::fd::RawFd, on: bool) -> std::io::Result<()> {
+    // SAFETY: fcntl on a descriptor the caller owns; the flags are plain ints.
+    unsafe {
+        let fl = libc::fcntl(fd, libc::F_GETFL);
+        let fl = if on { fl | libc::O_NONBLOCK } else { fl & !libc::O_NONBLOCK };
+        if fl < 0 || libc::fcntl(fd, libc::F_SETFL, fl) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// `addr` as the C socket address connect(2) takes, and its length.
+#[cfg(unix)]
+fn sockaddr(addr: &std::net::SocketAddr) -> (libc::sockaddr_storage, libc::socklen_t) {
+    // SAFETY: all zeroes is a valid sockaddr_storage, and each arm writes
+    // the one address type it is cast to, which the storage is sized and
+    // aligned for.
+    unsafe {
+        let mut ss: libc::sockaddr_storage = core::mem::zeroed();
+        let len = match addr {
+            std::net::SocketAddr::V4(a) => {
+                let sin = &mut *(&raw mut ss).cast::<libc::sockaddr_in>();
+                sin.sin_family = libc::AF_INET as libc::sa_family_t;
+                sin.sin_port = a.port().to_be();
+                sin.sin_addr.s_addr = u32::from_ne_bytes(a.ip().octets());
+                core::mem::size_of::<libc::sockaddr_in>()
+            }
+            std::net::SocketAddr::V6(a) => {
+                let sin6 = &mut *(&raw mut ss).cast::<libc::sockaddr_in6>();
+                sin6.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+                sin6.sin6_port = a.port().to_be();
+                sin6.sin6_flowinfo = a.flowinfo();
+                sin6.sin6_addr.s6_addr = a.ip().octets();
+                sin6.sin6_scope_id = a.scope_id();
+                core::mem::size_of::<libc::sockaddr_in6>()
+            }
+        };
+        (ss, len as libc::socklen_t)
+    }
+}
+
+/// The tests' signals, on the thread that connects: connect(2) answering
+/// EINTR once it started, and polls answering it without waiting.
+#[cfg(all(test, unix))]
+mod connect_fault {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The next connect(2) answers EINTR.
+        pub(super) static CONNECT: Cell<bool> = const { Cell::new(false) };
+        /// So many of the next polls answer EINTR.
+        pub(super) static POLLS: Cell<u32> = const { Cell::new(0) };
+    }
 }
 
 /// How long the XEP-0156 lookup may take as a whole: the name's
@@ -912,9 +1110,9 @@ impl Transport {
                         .map_err(|e| Error::tls(format!("bad server name {host:?}: {e}")))?;
                     let conn = ClientConnection::new(tls_config_flagged(trust, &verdicts)?, name)
                         .map_err(|e| Error::tls(format!("tls setup: {e}")))?;
-                    tungstenite::stream::MaybeTlsStream::Rustls(StreamOwned::new(conn, tcp))
+                    tungstenite::stream::MaybeTlsStream::Rustls(StreamOwned::new(conn, Restart(tcp)))
                 } else {
-                    tungstenite::stream::MaybeTlsStream::Plain(tcp)
+                    tungstenite::stream::MaybeTlsStream::Plain(Restart(tcp))
                 };
                 let shaken = tungstenite::client::client_with_config(request, stream, Some(ws_config()));
                 let timed_out = guard.finish();
@@ -938,8 +1136,8 @@ impl Transport {
                 // write that timed out halfway through a frame could not be
                 // taken back.
                 let sock = match ws.get_ref() {
-                    tungstenite::stream::MaybeTlsStream::Plain(s) => Some(s),
-                    tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+                    tungstenite::stream::MaybeTlsStream::Plain(s) => Some(&s.0),
+                    tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(&s.get_ref().0),
                     #[allow(unreachable_patterns)]
                     _ => None,
                 };
@@ -968,10 +1166,10 @@ impl Transport {
     pub fn tcp(&self) -> Option<&TcpStream> {
         match &self.inner {
             Inner::Plain(s) => Some(s),
-            Inner::Tls(s) => Some(s.get_ref()),
+            Inner::Tls(s) => Some(&s.get_ref().0),
             Inner::Ws(ws) => match ws.get_ref() {
-                tungstenite::stream::MaybeTlsStream::Plain(s) => Some(s),
-                tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+                tungstenite::stream::MaybeTlsStream::Plain(s) => Some(&s.0),
+                tungstenite::stream::MaybeTlsStream::Rustls(s) => Some(&s.get_ref().0),
                 #[allow(unreachable_patterns)]
                 _ => None,
             },
@@ -1120,7 +1318,7 @@ impl Transport {
         // the step, and none starts once it is spent.
         let deadline = std::time::Instant::now() + timeout;
         while tls.conn.is_handshaking() {
-            let mut sock = DeadlineIo { sock: &mut tls.sock, deadline };
+            let mut sock = DeadlineIo { sock: &mut tls.sock.0, deadline };
             let e = match tls.conn.complete_io(&mut sock) {
                 Ok((0, 0)) => std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
                 Ok(_) => continue,
@@ -1142,8 +1340,8 @@ impl Transport {
             return Err(HandshakeError { error, refused });
         }
         // The stream itself waits with `poll` and the I/O thread's deadlines.
-        tls.sock.set_read_timeout(None).map_err(io)?;
-        tls.sock.set_write_timeout(None).map_err(io)?;
+        tls.sock.0.set_read_timeout(None).map_err(io)?;
+        tls.sock.0.set_write_timeout(None).map_err(io)?;
         Ok(())
     }
 
@@ -1315,7 +1513,7 @@ fn read_raw(inner: &mut Inner, buf: &mut Vec<u8>) -> Result<usize, Error> {
 /// The browser's stream (`stream::browser`) is untouched by all this: a browser
 /// WebSocket answers pings itself and delivers only messages and `close`.
 fn read_ws_frame(
-    ws: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>,
+    ws: &mut tungstenite::WebSocket<WsStream>,
     buf: &mut Vec<u8>,
 ) -> Result<usize, Error> {
     use tungstenite::Message;
@@ -1381,6 +1579,10 @@ fn read_into<R: Read>(r: &mut R, buf: &mut Vec<u8>) -> Result<usize, Error> {
         // and before it the stream was cut (ffi::net::tls reports the same case
         // as truncation).
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Err(Error::Io(Kind::Io, TRUNCATED.into())),
+        // A signal that interrupted the read (EINTR: a plain socket under a
+        // read timeout, which SA_RESTART does not restart) is
+        // [`Error::Timeout`], nothing read: the caller reads again within
+        // its own deadline.
         Err(e) => return Err(e.into()),
     };
     buf.extend_from_slice(&chunk[..n]);
@@ -1389,13 +1591,34 @@ fn read_into<R: Read>(r: &mut R, buf: &mut Vec<u8>) -> Result<usize, Error> {
 
 /// A socket whose every read and write is given what is left until
 /// `deadline`, and refused once it has passed: what bounds a handshake
-/// rustls drives in one call by the step as a whole.
-struct DeadlineIo<'a> {
-    sock: &'a mut TcpStream,
+/// rustls drives in one call by the step as a whole. A read or write a
+/// signal interrupts (EINTR, which a socket timeout gets whatever
+/// SA_RESTART says, signal(7)) is made again with what is left: it failed
+/// the handshake, and rustls cannot resume one after an error.
+struct DeadlineIo<'a, S = TcpStream> {
+    sock: &'a mut S,
     deadline: std::time::Instant,
 }
 
-impl DeadlineIo<'_> {
+/// What [`DeadlineIo`] needs of its socket: the two timeouts, set before
+/// each read and write. A trait so that a test can hand it a socket that
+/// misbehaves.
+trait Bounded: Read + Write {
+    fn bound_reads(&self, d: Duration) -> std::io::Result<()>;
+    fn bound_writes(&self, d: Duration) -> std::io::Result<()>;
+}
+
+impl Bounded for TcpStream {
+    fn bound_reads(&self, d: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(d))
+    }
+
+    fn bound_writes(&self, d: Duration) -> std::io::Result<()> {
+        self.set_write_timeout(Some(d))
+    }
+}
+
+impl<S> DeadlineIo<'_, S> {
     fn left(&self) -> std::io::Result<Duration> {
         let left = self.deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
@@ -1405,23 +1628,72 @@ impl DeadlineIo<'_> {
     }
 }
 
-impl Read for DeadlineIo<'_> {
+impl<S: Bounded> Read for DeadlineIo<'_, S> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let left = self.left()?;
-        self.sock.set_read_timeout(Some(left))?;
-        self.sock.read(buf)
+        loop {
+            let left = self.left()?;
+            self.sock.bound_reads(left)?;
+            match self.sock.read(buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                r => return r,
+            }
+        }
     }
 }
 
-impl Write for DeadlineIo<'_> {
+impl<S: Bounded> Write for DeadlineIo<'_, S> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let left = self.left()?;
-        self.sock.set_write_timeout(Some(left))?;
-        self.sock.write(buf)
+        loop {
+            let left = self.left()?;
+            self.sock.bound_writes(left)?;
+            match self.sock.write(buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                r => return r,
+            }
+        }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.sock.flush()
+        restarting(|| self.sock.flush())
+    }
+}
+
+/// `op`, made again for as long as a signal interrupts it (EINTR) before
+/// anything moved.
+fn restarting<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match op() {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            r => return r,
+        }
+    }
+}
+
+/// The socket under TLS and under a WebSocket, its reads and writes made
+/// again when a signal interrupts them (EINTR): rustls and tungstenite hand
+/// an interruption up as a failure (a WebSocket handshake cannot even be
+/// resumed after one), and Android's runtime interrupts system calls all
+/// the time. Only where nothing counts down a deadline of its own: what is
+/// read or written through it is non-blocking (the I/O thread's) or cut
+/// from outside at its bound (the WebSocket handshake's [`StepGuard`], the
+/// polite close's timer); the TLS handshake, which counts down its step,
+/// goes to the socket through [`DeadlineIo`] instead.
+#[derive(Debug)]
+struct Restart<S>(S);
+
+impl<S: Read> Read for Restart<S> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        restarting(|| self.0.read(buf))
+    }
+}
+
+impl<S: Write> Write for Restart<S> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        restarting(|| self.0.write(buf))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        restarting(|| self.0.flush())
     }
 }
 
@@ -1923,5 +2195,226 @@ mod cov_tests {
         h.join().unwrap();
         assert_eq!(t.read(&mut buf).unwrap(), 0, "and every read after it");
         assert!(buf.is_empty());
+    }
+}
+
+/// EINTR: a signal that interrupts a system call (Android's runtime sends
+/// them all the time) is made again and never reported as the connection
+/// failing, which it was ("io: Interrupted system call (os error 4)"),
+/// and every bound still holds under it. The interruptions are the tests'
+/// own where a seam allows (connect, poll, getaddrinfo, a socket that
+/// answers EINTR), real signals elsewhere.
+#[cfg(all(test, unix))]
+mod eintr_tests {
+    use super::{Bounded, DeadlineIo, Inner, Restart, Transport, read_into};
+    use crate::stream::error::Error;
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::{Duration, Instant};
+
+    /// A socket that answers EINTR to its first `interrupts` calls, then
+    /// reads `data` and takes whatever is written.
+    struct Flaky {
+        interrupts: u32,
+        data: Vec<u8>,
+        written: Vec<u8>,
+    }
+
+    impl Flaky {
+        fn new(interrupts: u32) -> Self {
+            Flaky { interrupts, data: b"<proceed/>".to_vec(), written: Vec::new() }
+        }
+
+        fn interrupted(&mut self) -> std::io::Result<()> {
+            match self.interrupts.checked_sub(1) {
+                Some(n) => {
+                    self.interrupts = n;
+                    Err(ErrorKind::Interrupted.into())
+                }
+                None => Ok(()),
+            }
+        }
+    }
+
+    impl Read for Flaky {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.interrupted()?;
+            let n = self.data.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data.drain(..n);
+            Ok(n)
+        }
+    }
+
+    impl Write for Flaky {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.interrupted()?;
+            self.written.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.interrupted()
+        }
+    }
+
+    impl Bounded for Flaky {
+        fn bound_reads(&self, _: Duration) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn bound_writes(&self, _: Duration) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A handler for SIGUSR2 that does nothing, without SA_RESTART, so a
+    /// signalled thread's blocking call answers EINTR (the wakeup's tests
+    /// install the same one).
+    fn quiet_sigusr2() {
+        extern "C" fn nothing(_: libc::c_int) {}
+        // SAFETY: installing a handler that does nothing.
+        unsafe {
+            let mut sa: libc::sigaction = core::mem::zeroed();
+            sa.sa_sigaction = nothing as extern "C" fn(libc::c_int) as usize;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = 0;
+            assert_eq!(libc::sigaction(libc::SIGUSR2, &sa, core::ptr::null_mut()), 0);
+        }
+    }
+
+    #[test]
+    fn the_tls_and_websocket_socket_reads_and_writes_again_when_interrupted() {
+        let mut s = Restart(Flaky::new(2));
+        let mut buf = [0u8; 32];
+        assert_eq!(s.read(&mut buf).unwrap(), 10);
+        s.0.interrupts = 2;
+        assert_eq!(s.write(b"<a/>").unwrap(), 4);
+        s.0.interrupts = 2;
+        s.flush().unwrap();
+        assert_eq!(s.0.written, b"<a/>");
+    }
+
+    /// The TLS handshake's socket: an interruption is not the handshake
+    /// failing, and an endless run of them still ends at the deadline.
+    #[test]
+    fn a_handshake_read_or_write_that_a_signal_interrupts_is_made_again_within_the_deadline() {
+        let mut sock = Flaky::new(3);
+        let mut io = DeadlineIo { sock: &mut sock, deadline: Instant::now() + Duration::from_secs(5) };
+        let mut buf = [0u8; 32];
+        assert_eq!(io.read(&mut buf).unwrap(), 10);
+        io.sock.interrupts = 3;
+        assert_eq!(io.write(b"hello").unwrap(), 5);
+        assert_eq!(sock.written, b"hello");
+
+        let mut sock = Flaky::new(u32::MAX);
+        let t0 = Instant::now();
+        let mut io = DeadlineIo { sock: &mut sock, deadline: t0 + Duration::from_millis(200) };
+        let e = io.read(&mut buf).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::TimedOut, "{e}");
+        assert!(t0.elapsed() >= Duration::from_millis(200));
+        let e = io.write(b"x").unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::TimedOut, "{e}");
+    }
+
+    /// A plain read a signal interrupts (STARTTLS's, under its timeout) is
+    /// nothing read, for the caller to read again within its deadline, and
+    /// the read after it has the bytes.
+    #[test]
+    fn an_interrupted_read_is_a_timeout_not_an_io_error() {
+        let mut sock = Flaky::new(1);
+        let mut buf = Vec::new();
+        let r = read_into(&mut sock, &mut buf);
+        assert!(matches!(r, Err(Error::Timeout)), "{r:?}");
+        assert_eq!(read_into(&mut sock, &mut buf).unwrap(), 10);
+        assert_eq!(buf, b"<proceed/>");
+    }
+
+    /// The same with a real signal, through the transport: a thread blocked
+    /// in a read under a timeout, signalled, hears no failure.
+    #[test]
+    fn a_transport_read_under_signals_is_never_an_io_error() {
+        use std::os::unix::thread::JoinHandleExt;
+        quiet_sigusr2();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (_s, _) = l.accept().unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut t = Transport {
+                inner: Inner::Plain(c),
+                domain: "localhost".into(),
+                peer: ("localhost".into(), 0),
+                verdicts: Default::default(),
+                upgraded: false,
+                truncated: false,
+            };
+            let mut buf = Vec::new();
+            t.read(&mut buf)
+        });
+        let tid = reader.as_pthread_t();
+        let t0 = Instant::now();
+        while !reader.is_finished() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+            if !reader.is_finished() {
+                // SAFETY: a thread not finished is there to take the signal.
+                unsafe { libc::pthread_kill(tid, libc::SIGUSR2) };
+            }
+        }
+        let r = reader.join().unwrap();
+        assert!(matches!(r, Err(Error::Timeout)), "{r:?}");
+        assert!(t0.elapsed() < Duration::from_secs(2), "the read was not interrupted at all");
+    }
+
+    /// connect(2) answering EINTR on the non-blocking socket: the connect
+    /// goes on, the socket is waited for and not connected again, and the
+    /// interrupted polls of that wait are made again.
+    #[test]
+    fn a_connect_a_signal_interrupts_goes_on_and_connects() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        super::connect_fault::CONNECT.with(|c| c.set(true));
+        super::connect_fault::POLLS.with(|c| c.set(3));
+        let mut c = super::connect_within(&l.local_addr().unwrap(), Duration::from_secs(5)).unwrap();
+        assert!(!super::connect_fault::CONNECT.with(|c| c.get()));
+        assert_eq!(super::connect_fault::POLLS.with(|c| c.get()), 0, "every interrupted poll made again");
+        let (mut s, _) = l.accept().unwrap();
+        c.write_all(b"x").unwrap();
+        let mut b = [0u8; 1];
+        s.read_exact(&mut b).unwrap();
+        assert_eq!(&b, b"x");
+        // Blocking again, as std's connect hands it over.
+        // SAFETY: F_GETFL on a descriptor the stream owns.
+        let fl = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&c), libc::F_GETFL) };
+        assert_eq!(fl & libc::O_NONBLOCK, 0);
+    }
+
+    /// Interrupted for ever, the connect still ends at its bound, timed out.
+    #[test]
+    fn a_connect_interrupted_without_end_still_times_out_at_its_bound() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        super::connect_fault::CONNECT.with(|c| c.set(true));
+        super::connect_fault::POLLS.with(|c| c.set(u32::MAX));
+        let t0 = Instant::now();
+        let e = super::connect_within(&l.local_addr().unwrap(), Duration::from_millis(300)).unwrap_err();
+        super::connect_fault::POLLS.with(|c| c.set(0));
+        assert_eq!(e.kind(), ErrorKind::TimedOut, "{e}");
+        assert!(t0.elapsed() >= Duration::from_millis(300));
+        assert!(t0.elapsed() < Duration::from_secs(3));
+    }
+
+    /// The other outcomes are std's: a refusal is the refusal.
+    #[test]
+    fn a_connect_to_a_closed_port_is_refused() {
+        let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let e = super::connect_within(&addr, Duration::from_secs(5)).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::ConnectionRefused, "{e}");
+    }
+
+    /// getaddrinfo answering EAI_SYSTEM with EINTR is asked again.
+    #[test]
+    fn a_lookup_a_signal_interrupts_is_made_again() {
+        let addrs = super::resolve(super::INTERRUPTED_RESOLVE_HOST, 5222, Duration::from_secs(5), &|| false, &|_| ()).unwrap();
+        assert_eq!(addrs, vec![std::net::SocketAddr::from(([127, 0, 0, 1], 5222))]);
+        assert_eq!(super::INTERRUPTED_LOOKUPS.load(std::sync::atomic::Ordering::SeqCst), 4);
     }
 }

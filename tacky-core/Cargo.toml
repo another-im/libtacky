@@ -80,10 +80,11 @@ sha2 = { version = "0.10", optional = true }
 # already trusts.
 hickory-resolver = { version = "0.24", optional = true, default-features = false, features = ["system-config", "tokio-runtime"] }
 
-# The I/O thread's wakeup and wait (src/stream/wakeup.rs) are the one place
-# the crate touches the operating system directly: eventfd(2) on Linux, a
-# pipe elsewhere, and poll(2) through libc on Unix, WSAPoll and a loopback
-# socket pair through windows-sys on Windows. Each is pulled in only where
+# The I/O thread's wakeup and wait (src/stream/wakeup.rs) and the dial's
+# connect (src/stream/transport.rs) are the places the crate touches the
+# operating system directly: eventfd(2) on Linux, a pipe elsewhere, poll(2)
+# and a non-blocking connect(2) that survives EINTR through libc on Unix,
+# WSAPoll and a loopback socket pair through windows-sys on Windows. Each is pulled in only where
 # it applies, and only with `net`.
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }

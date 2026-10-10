@@ -259,18 +259,21 @@ puts "-- a channel below that stalls or fails"
 # inside the layer's write, once (notify), as a TCP socket ending an async
 # connect notifies from inside a raw call; or block while the channel is
 # blocking (two seconds, standing in for a peer that stopped reading) and
-# answer EAGAIN while it is not (blockstall). It records the interest the
-# layer asks of it, and the blocking mode it is given.
-namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} budget 0 armed 0 blocking 1 posted 0 }
+# answer EAGAIN while it is not (blockstall). Its next `readeintr` reads and
+# `writeeintr` writes, in any mode, answer EINTR, a signal interrupting the
+# socket (a reflected channel's error -4 is errno 4). It records the
+# interest the layer asks of it, and the blocking mode it is given.
+namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} budget 0 armed 0 blocking 1 posted 0 readeintr 0 writeeintr 0 }
 proc relay::cmd {op chan args} {
     variable mode; variable until; variable sent; variable watch; variable sock; variable budget; variable armed
-    variable blocking; variable posted
+    variable blocking; variable posted; variable readeintr; variable writeeintr
     switch -- $op {
         initialize { return {initialize finalize watch read write blocking} }
         finalize { catch {close $sock} }
         blocking { set blocking [lindex $args 0] }
         watch { set watch [lindex $args 0] }
         read {
+            if {$readeintr > 0} { incr readeintr -1; return -code error -4 }
             if {$mode eq "readfail"} { error "the relay's read failed" }
             set d [read $sock [lindex $args 0]]
             if {$d eq "" && ![eof $sock]} { return -code error EAGAIN }
@@ -278,6 +281,7 @@ proc relay::cmd {op chan args} {
         }
         write {
             set data [lindex $args 0]
+            if {$writeeintr > 0} { incr writeeintr -1; return -code error -4 }
             if {$mode eq "fail"} { error "the relay failed" }
             if {$mode eq "notify" && !$posted} {
                 set posted 1
@@ -433,6 +437,35 @@ set relay::mode pass
 fconfigure $r -blocking 1
 set answer [read $r]
 check "the rest goes out behind it, in order: the echo is the body" {[string match "*\r\n\r\n$body" $answer]}
+catch {close $r}
+
+# A signal interrupting the socket below (EINTR, which Tcl's socket driver
+# hands up from recv and send) is not the stream failing: the read or write
+# is made again, through the handshake and after it, blocking or not.
+set r [relay_open]
+set relay::readeintr 3
+set relay::writeeintr 3
+check "a handshake whose reads and writes below a signal interrupts completes" {[tacky::core::net::tls::handshake $r] == 1 && $relay::readeintr == 0 && $relay::writeeintr == 0}
+fconfigure $r -translation binary
+set relay::readeintr 2
+set relay::writeeintr 2
+puts -nonewline $r "GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+flush $r
+set answer [read $r]
+check "and a blocking request and its answer through more of them arrive whole" {[string match "HTTP/1.1 200*hello over tls" $answer] && $relay::readeintr == 0 && $relay::writeeintr == 0}
+catch {close $r}
+set r [relay_open]
+tacky::core::net::tls::handshake $r
+fconfigure $r -blocking 0 -translation binary
+set relay::readeintr 2
+set relay::writeeintr 2
+puts -nonewline $r "GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+flush $r
+# The relay posts no readable events: the reads are polled.
+set ::got(data) ""
+unset -nocomplain ::got(eof) ::got(error)
+wait_for {[catch {collect $r}] || [info exists ::got(eof)] || [info exists ::got(error)]} 5000
+check "and so does a non-blocking one" {[info exists ::got(eof)] && [string match "HTTP/1.1 200*hello over tls" $::got(data)] && $relay::readeintr == 0}
 catch {close $r}
 
 # The stack refuses to go on a channel whose own pending output cannot be

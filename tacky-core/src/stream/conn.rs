@@ -1085,7 +1085,9 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
                 raw.extend_from_slice(&buf);
                 reader.feed(&buf);
             }
-            Err(Error::Timeout) => return Err(silent()),
+            // The read's bound, or a signal that interrupted it (EINTR):
+            // the deadline above tells them apart.
+            Err(Error::Timeout) => {}
             Err(e) => return Err(io(e)),
         }
     }
