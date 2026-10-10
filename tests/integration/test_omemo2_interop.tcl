@@ -21,10 +21,8 @@
 # Constraints: withServer (tests/run.tcl -integration), botLegacy / botV2 /
 # botDual (with_bot.sh exported that bot), omemo2 (this build speaks OMEMO
 # 2: the binding seals under `-profile v2` and the omemo module lists v2
-# among its profiles) and noOmemo2 (the opposite: what a build without it
-# does with a v2-only peer, which the merge of OMEMO 2 turns off). Every
-# case that needs OMEMO 2 to pass carries omemo2; the others pass on a
-# legacy-only build too.
+# among its profiles). Every case that needs OMEMO 2 to pass carries
+# omemo2; the others pass on a legacy-only build too.
 
 package require tcltest
 package require tacky::testhelpers
@@ -72,7 +70,6 @@ namespace eval ::test::omemo2_int {
     testConstraint botV2     [expr {$V2 ne ""}]
     testConstraint botDual   [expr {$DUAL ne ""}]
     testConstraint omemo2    [v2Spoken]
-    testConstraint noOmemo2  [expr {![v2Spoken]}]
 
     variable Seq 0
     variable Console {}
@@ -418,21 +415,6 @@ namespace eval ::test::omemo2_int {
             ::test::omemo2_int::deviceProfiles $::test::omemo2_int::V2
         } -result {v2}
 
-    test omemo2-int-v2-peer-without-omemo2 \
-        {without OMEMO 2 a v2-only peer lists no device we can read, so the chat is not encrypted} \
-        {*}[with botV2 noOmemo2] -body {
-            set c [tacky client $::test::omemo2_int::ME]
-            set peer $::test::omemo2_int::V2
-            ::test::omemo2_int::prepare $peer
-            set mark [::test::omemo2_int::consoleMark]
-            tacky message send -acc $::test::omemo2_int::ME -chat $peer -body "no common version"
-            ::test::omemo2_int::waitFor {[set row [::test::omemo2_int::rowWithBody $c $peer "no common version"]] ne ""
-                && [dict get $row server_status] ne "pending"} 10000
-            set row [::test::omemo2_int::rowWithBody $c $peer "no common version"]
-            list encryption [dict get $row encryption] status [dict get $row server_status] \
-                encrypted_on_the_wire [llength [::test::omemo2_int::stanzas $mark out $peer]]
-        } -result {encryption {} status {} encrypted_on_the_wire 0}
-
     test omemo2-int-dual-peer \
         {a peer that speaks both is spoken to in v2, and answers in v2} \
         {*}[with botDual omemo2] -body {
@@ -446,13 +428,6 @@ namespace eval ::test::omemo2_int {
             ::test::omemo2_int::prepare $::test::omemo2_int::DUAL
             ::test::omemo2_int::deviceProfiles $::test::omemo2_int::DUAL
         } -result {{v2 legacy}}
-
-    test omemo2-int-dual-peer-without-omemo2 \
-        {without OMEMO 2 the dual peer is spoken to, and answers, in legacy} \
-        {*}[with botDual noOmemo2] -body {
-            ::test::omemo2_int::exchange $::test::omemo2_int::DUAL \
-                "INFO:dual old" "INFO:dual old"
-        } -result {sent legacy answer {INFO:dual old rx=legacy got=legacy} answered legacy}
 
     test omemo2-int-dual-peer-roundtrips \
         {plain echoes both ways: three messages to the dual peer, three answers} \
