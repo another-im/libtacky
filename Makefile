@@ -668,14 +668,19 @@ IOS_BUILD ?= _build/ios/$(IOS_SDK)/tacky
 # Where the slice archive goes (platforms/ios.mk passes its own).
 IOS_LIB_OUT ?= dist
 
-IOS_SDKROOT := $(shell xcrun --sdk $(IOS_SDK) --show-sdk-path 2>/dev/null)
+# maccatalyst (EXPERIMENTAL): the iOS ABI on the Mac, the macosx SDK with the
+# -macabi target and Rust's aarch64-apple-ios-macabi.
+IOS_XCSDK   := $(if $(filter maccatalyst,$(IOS_SDK)),macosx,$(IOS_SDK))
+IOS_SDKROOT := $(shell xcrun --sdk $(IOS_XCSDK) --show-sdk-path 2>/dev/null)
 ifeq ($(IOS_SDK),iphonesimulator)
   IOS_TARGET := arm64-apple-ios$(IOS_MIN)-simulator
+else ifeq ($(IOS_SDK),maccatalyst)
+  IOS_TARGET := arm64-apple-ios$(IOS_MIN)-macabi
 else
   IOS_TARGET := arm64-apple-ios$(IOS_MIN)
 endif
-I_CC     := xcrun --sdk $(IOS_SDK) clang
-I_AR     := xcrun --sdk $(IOS_SDK) ar
+I_CC     := xcrun --sdk $(IOS_XCSDK) clang
+I_AR     := xcrun --sdk $(IOS_XCSDK) ar
 I_CFLAGS := -target $(IOS_TARGET) -isysroot $(IOS_SDKROOT)
 
 I_BASEDIR := $(abspath $(IOS_BUILD))
@@ -685,9 +690,10 @@ I_EXT_DIR := $(I_BASEDIR)/ext-static
 
 # Where platforms/ios.mk installed the dependencies for this slice.
 IOS_PREFIX     ?= $(abspath _build/ios/$(IOS_SDK)/prefix)
-IOS_RUST_FFI   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_core.a)
-IOS_CRYPTO_A   ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_crypto.a)
-IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,aarch64-apple-ios)/release/libtacky_omemo.a)
+IOS_RUST_TRIPLE := $(if $(filter iphonesimulator,$(IOS_SDK)),aarch64-apple-ios-sim,$(if $(filter maccatalyst,$(IOS_SDK)),aarch64-apple-ios-macabi,aarch64-apple-ios))
+IOS_RUST_FFI   ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_core.a)
+IOS_CRYPTO_A   ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_crypto.a)
+IOS_OMEMO_A  ?= $(abspath _build/ios/target/$(IOS_RUST_TRIPLE)/release/libtacky_omemo.a)
 
 # Our extensions against the cross interpreter's headers: the Android rules'
 # flags with the iOS compiler. -fvisibility=hidden as everywhere; the
