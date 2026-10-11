@@ -1249,6 +1249,10 @@ fn serve(ctx: &Ctx) {
         if let Some(tcp) = t.tcp() {
             let _ = tcp.set_nonblocking(true);
         }
+        // The read below is what `held` asked for: unless the sweep stops
+        // at the cap again, the next wait is poll's (a read that finds
+        // nothing left in tungstenite must not skip it, or the thread spins).
+        held = false;
         let first = t.read(&mut buf);
         if matches!(first, Ok(n) if n > 0) {
             // Any byte read, a WebSocket's Ping included, is the server
@@ -1265,7 +1269,6 @@ fn serve(ctx: &Ctx) {
                     // no further than the queue's cap.
                     let room = INPUT_CAP.saturating_sub(lock(&ctx.inner.shared).buffered);
                     let mut more = Vec::new();
-                    held = false;
                     loop {
                         if buf.len() >= room {
                             // Frames tungstenite already holds stay there,

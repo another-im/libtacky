@@ -3268,23 +3268,12 @@ snit::type tacky_omemo {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
                 STATE  {
-                    # A key exchange on a pre-key already spent is a repeat
-                    # -- unless it comes under another identity than the
-                    # device's pinned one: that is a key change, and is
-                    # told as one, not dropped as a duplicate.
-                    if {$kex && $row ne "" && ![catch {::xmpp::client::omemo::pinOf $p \
-                            [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]} key]
-                            && [dict get $row key] ne $key} {
-                        # Taken under blind trust, the exchange is still a
-                        # repeat on a spent pre-key: the device's next one
-                        # starts the session under the key now pinned.
-                        if {[$self AutoAcceptKey $jid $dev $key]} {
-                            return [dict replace $d status duplicate trust_changed 1]
-                        }
-                        set changed [$self KeyChanged $jid $dev $key]
-                        return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
-                            trust_changed $changed key_changed $changed sender_fingerprint $key]
-                    }
+                    # A key exchange on a pre-key we do not hold (spent, or
+                    # never ours) is a repeat, whatever identity it claims:
+                    # the ratchet refuses it before any DH, MAC or signature,
+                    # so that identity is no one's word and changes no trust.
+                    # A real key change comes through an exchange the ratchet
+                    # authenticated (above) or the device's next bundle.
                     return [dict set d status duplicate]
                 }
             }
@@ -3757,8 +3746,9 @@ snit::type tacky_omemo {
     # devices of (a 1:1 peer, ourselves), else among every JID's (a room's
     # row names an occupant, not a real JID) -- is not Usable: untrusted,
     # compromised, or undecided while blind trust does not decide for its
-    # JID (off, or a device of it verified). 0 for a key no device holds any
-    # more (forgotten, or replaced by accept_identity): nothing to say of it.
+    # JID (off, or a device of it verified). 1 too for a key no device holds
+    # any more (forgotten, or replaced by accept_identity or a key change
+    # taken under blind trust): no trust vouches for it now, so it fails safe.
     method senderUntrusted {jid fp} {
         if {$Keys eq "" || $fp eq ""} { return 0 }
         set jids [expr {[dict exists $Devs $jid] ? [list $jid] : [dict keys $Devs]}]
@@ -3768,7 +3758,7 @@ snit::type tacky_omemo {
                 return [expr {![$self Usable $j $dev [$self AnyVerified $j]]}]
             }
         }
-        return 0
+        return 1
     }
 
     # An <encrypted/> carried by something other than a <message/> -- the

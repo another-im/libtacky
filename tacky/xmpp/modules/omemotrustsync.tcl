@@ -22,7 +22,10 @@
 #       Sealed to the account's own devices OMEMO trusts and signed by the
 #       publishing device's identity (chatsync sealFor), opened only when
 #       `by` is this account and the signature verifies under a device of
-#       ours (pteEnvelope, openSealed). The item's own stamp is when it was
+#       ours the user verified (pteEnvelope, openSealed's `verified`: one
+#       OMEMO would merely encrypt to under blind trust may be one the
+#       server added to our list; its list is ignored). The item's own
+#       stamp is when it was
 #       published, past the clock and past every stamp this device has seen
 #       on the node.
 #
@@ -184,9 +187,13 @@ snit::type tacky_omemotrustsync {
         $self SawStamp $ts
         if {$ts <= [$self LastTs]} { return 0 }
         set context [list $NS [xsearch $itemNode -get @id]]
-        if {[catch {$client chatsync openSealed $context $ts $node} xml opts]} {
-            if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
+        if {[catch {$client chatsync openSealed $context $ts $node verified} xml opts]} {
+            set why [lindex [dict get $opts -errorcode] 1]
+            if {$why eq "UNREADABLE"} {
                 jlog debug "omemotrustsync: an OMEMO trust list on the server is not readable here: $xml"
+            } elseif {$why eq "UNVERIFIED"} {
+                # Trust decisions come only from a device the user verified.
+                jlog debug "omemotrustsync: an OMEMO trust list on the server was ignored: $xml"
             } else {
                 jlog inform "omemotrustsync: an OMEMO trust list on the server was refused: $xml"
             }

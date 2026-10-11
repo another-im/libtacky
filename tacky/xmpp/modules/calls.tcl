@@ -2403,6 +2403,9 @@ snit::type tacky_calls {
             $self FailCall $sid "no $none codec in common" failed-application
             return
         }
+        # A call carries media, never a data channel: SCTP is not
+        # negotiated on its pc (calls_without_datachannels).
+        set filtered [calls_without_datachannels $filtered]
         # Strip payload-types the backend cannot decode before to_sdp, so
         # the answer only offers what we can actually play back. A
         # description or transport that will not convert is the peer's
@@ -2527,6 +2530,8 @@ snit::type tacky_calls {
         if {[dict get $Calls $sid pending_fingerprints] ne ""} {
             set jingle [calls_merge_fingerprints $jingle [dict get $Calls $sid pending_fingerprints]]
         }
+        # No data channel on a call's pc, in the answer either.
+        set jingle [calls_without_datachannels $jingle]
         # An accept that will not convert is refused as bad-request, and
         # since the session exists on both sides by now it is terminated
         # too, with the reason that names the fault (XEP-0166 §7.4).
@@ -3347,6 +3352,23 @@ proc jingle_filter_codecs {jingle} {
         lappend jc $c
     }
     dict set jingle children $jc
+    return $jingle
+}
+
+# $jingle without its webrtc-datachannel contents, which to_sdp would turn
+# into an m=application section. A call's pc takes no data channel (it is
+# created without -data, so nobody reads one): were SCTP negotiated on it,
+# a channel the peer opened would sit unread, and under the datachannel
+# backend its full receive queue blocks one of libdatachannel's pool
+# threads for good, and the pc's teardown behind it.
+proc calls_without_datachannels {jingle} {
+    set kept {}
+    foreach c [dict get $jingle children] {
+        if {[dict get $c tag] eq "content"
+                && [xsearch $c transport -ns $::jinglesdp::NS_DATACHANNEL -get node] ne ""} continue
+        lappend kept $c
+    }
+    dict set jingle children $kept
     return $jingle
 }
 

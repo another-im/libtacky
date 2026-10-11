@@ -17,8 +17,10 @@
 #       and {urn:tacky:omemo-chats:0 current} as its context. Sealed to the
 #       account's own devices OMEMO trusts and signed by the publishing
 #       device's identity (chatsync sealFor), opened only when `by` is this
-#       account and the signature verifies under a device of ours
-#       (pteEnvelope, openSealed). The stamp is the list's own, in
+#       account and the signature verifies under a device of ours the user
+#       verified (pteEnvelope, openSealed's `verified`: one OMEMO would
+#       merely encrypt to under blind trust may be one the server added to
+#       our list; its list is ignored). The stamp is the list's own, in
 #       microseconds (the account's setting omemo.chats_ts, omemo.tcl
 #       ChatChoiceChanged), so every device carries the same one for the
 #       same list.
@@ -156,11 +158,16 @@ snit::type tacky_omemochatsync {
             return
         }
         set context [list $NS [xsearch $itemNode -get @id]]
-        if {[catch {$client chatsync openSealed $context $ts $node} xml opts]} {
+        if {[catch {$client chatsync openSealed $context $ts $node verified} xml opts]} {
             # One of chatsync's fixed reasons, never the list.
-            if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
+            set why [lindex [dict get $opts -errorcode] 1]
+            if {$why eq "UNREADABLE"} {
                 jlog debug "omemochatsync: an OMEMO chat list on the server is not readable here: $xml"
                 $self SawStamp $ts
+            } elseif {$why eq "UNVERIFIED"} {
+                # A chat's encryption is switched only by a device the user
+                # verified.
+                jlog debug "omemochatsync: an OMEMO chat list on the server was ignored: $xml"
             } else {
                 jlog inform "omemochatsync: an OMEMO chat list on the server was refused: $xml"
             }
