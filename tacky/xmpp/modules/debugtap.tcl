@@ -47,12 +47,29 @@ snit::type tacky_debugtap {
         unset Taps($tapId)
     }
 
+    # -stanza is a parsed node, or XML text as a JSON host sends it (the
+    # schema's type), parsed here as the stream would read it: inside the
+    # jabber:client default namespace, so a console's <iq/> needs no xmlns.
+    # Text that is not exactly one element is refused with nothing sent.
     method write {args} {
         array set opts $args
         if {![info exists Taps($opts(-tap))]} {
             error "debugtap write: no such tap: $opts(-tap)"
         }
-        {*}[dict get $Taps($opts(-tap)) conn] writeStanza $opts(-stanza)
+        set stanza $opts(-stanza)
+        if {[string match <* [string trimleft $stanza]]} {
+            if {[catch {
+                ::tacky::core::xml::parse "<stream xmlns='jabber:client'>$stanza</stream>"
+            } parsed]} {
+                error "debugtap write: not a stanza: $parsed"
+            }
+            set kids [dict get $parsed children]
+            if {[llength $kids] != 1} {
+                error "debugtap write: not a stanza: [llength $kids] elements"
+            }
+            set stanza [lindex $kids 0]
+        }
+        {*}[dict get $Taps($opts(-tap)) conn] writeStanza $stanza
     }
 
     # A console is a debug view a host may keep, so the stanza reaches it

@@ -3801,7 +3801,7 @@
         },
         "write": {
           "kind": "notify",
-          "doc": "Send a raw stanza through a tap, for the XML console.",
+          "doc": "Send a raw stanza through a tap, for the XML console. The XML text is read as the stream reads it, in the jabber:client namespace, so an <iq/> needs no xmlns; text that is not exactly one element is refused, with nothing sent (until now only a parsed node went out, and XML text from a JSON host was refused).",
           "since": "0.18.0-alpha1",
           "args": {
             "stanza": {"type": "string", "required": true, "doc": "A stanza, as XML text."},
