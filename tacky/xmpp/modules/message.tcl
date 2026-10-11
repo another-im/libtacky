@@ -3014,7 +3014,10 @@ snit::type tacky_message {
     # 0.9.9-alpha6 for XEP-0513 explicit mentions and XEP-0452 room mention
     # notifications -- are accepted and dropped (CheckMentions keeps begin,
     # end and uri): the message goes out as it would without them.
-    method send {args} {
+    #
+    # Answers the stored row's timestamp (the key its <New> carries), so a
+    # host can match the bubble it drew while waiting.
+    tackymethod send {args} {
         array set opts {-mentions {}}
         array set opts $args
         set opts(-body) [XmlText $opts(-body)]
@@ -3107,6 +3110,7 @@ snit::type tacky_message {
             $self MarkWired $oid
             $client write $stanza
         }
+        return [dict get $dbMsg timestamp]
     }
 
     # Look up the replied-to row and resolve its reply id (reply::pick_id).
@@ -3159,6 +3163,8 @@ snit::type tacky_message {
     # from step 3 on -- the OOB stanza, the OMEMO branch, the stored row and
     # every status that follows -- is what must not be written twice, and is
     # not.
+    #
+    # Answers the stored row's timestamp, as `send` does.
     tackymethod send_file {args} {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
@@ -3200,7 +3206,7 @@ snit::type tacky_message {
             # Steps 1 and 2 were the caller's; this is step 3 reached at once,
             # by the same method the file module would have reached it by.
             $self OnUploaded $chatJid $oid $ts $att $encMode $opts(-url)
-            return
+            return $ts
         }
         # A file goes direct when DirectTarget names a device (JINGLE-FT.md
         # §0.1, §3.2); otherwise it uploads, the target being "" there.
@@ -3208,9 +3214,10 @@ snit::type tacky_message {
                 -to $target -path $opts(-path) -att $att \
                 -encrypt [expr {$encMode eq "omemo"}] \
                 -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $opts(-path)]]} {
-            return
+            return $ts
         }
         $self StartUpload $chatJid $oid $ts $opts(-path) $att $encMode
+        return $ts
     }
 
     # --- Albums ---------------------------------------------------------------
@@ -5752,8 +5759,9 @@ snit::type tacky_message {
 
         $self CheckCursor $source $chatJid $before $beforeChat $beforeId
 
-        # A search answers its own failures as a page (error 1); its
-        # -onerror is only for `cancel`'s answer.
+        # A remote search the archive refuses or cannot run fails through
+        # -onerror, as `cancel` answers it; -source both falls back to the
+        # store instead.
         set onerror [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
@@ -5773,7 +5781,7 @@ snit::type tacky_message {
             }
             remote {
                 $self MamSearch $chatJid $query $limit $beforeId $opts(-field) \
-                    [mymethod OnSearch $chatJid $query $callback $tag]
+                    [mymethod OnSearch $chatJid $query $callback $onerror $tag]
             }
             default {
                 error "search: unknown -source \"$source\""
@@ -5868,17 +5876,16 @@ snit::type tacky_message {
         $self LocalSearch $chatJid $query $limit "" "" $callback
     }
 
-    method OnSearch {chatJid query callback tag mamResult} {
+    method OnSearch {chatJid query callback onerror tag mamResult} {
         # A search the caller cancelled was answered by the cancel: nothing more, an error included.
         if {$tag ne "" && ![info exists ActiveTags($tag)]} return
         if {[dict exists $mamResult error]} {
-            set err [dict create messages {} complete 0 \
-                last "" last_chat_jid "" last_id "" error 1]
-            if {[dict exists $mamResult error_condition]
-                && [dict get $mamResult error_condition] eq "fulltext-unsupported"} {
-                dict set err unsupported 1
+            set cond [dict getdef $mamResult error_condition ""]
+            if {$onerror ne ""} {
+                {*}$onerror [expr {$cond eq "fulltext-unsupported"
+                    ? "This server cannot search its archive"
+                    : [$self ArchiveErrorText $cond]}]
             }
-            {*}$callback $err
             return
         }
 

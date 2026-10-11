@@ -112,18 +112,18 @@ test muc-getlist-no-command-is-quiet {a list answer with no -command set is drop
 
 # -- cancel_config -------------------------------------------------------------
 
-test muc-config-cancel-sends-cancel-form {cancel_config sends a muc#owner cancel form and passes the reply on} \
+test muc-config-cancel-sends-cancel-form {cancel_config sends a muc#owner cancel form and answers "" once the room takes it} \
     {*}$muc_common \
     -body {
-        set ::got ""
+        set ::got NEVER
         c muc cancel_config -jid room@muc.example.com \
-            -command [list apply {{st} { set ::got [xsearch $st -get @type] }}]
+            -command [list apply {{st} { set ::got [list answered $st] }}]
         set q [muca_req]
         set shape [list [xsearch $q -get @type] \
             [xsearch $q query -ns http://jabber.org/protocol/muc#owner x -ns jabber:x:data -get @type]]
         muca_answer result {}
         list {*}$shape $::got
-    } -result {set cancel result}
+    } -result {set cancel {answered {}}}
 
 # -- registration -------------------------------------------------------------
 
@@ -168,16 +168,16 @@ test muc-register-set-submits-form {set_registration submits the filled form ins
             [dict create var FORM_TYPE type hidden value [list http://jabber.org/protocol/muc#register]] \
             [dict create var note type fixed value [list {Pick a nick}]] \
             [dict create var muc#register_roomnick type text-single value [list me]]]]
-        set ::got ""
+        set ::got NEVER
         c muc set_registration -jid room@muc.example.com -form $form \
-            -command [list apply {{st} { set ::got [xsearch $st -get @type] }}]
+            -command [list apply {{st} { set ::got [list answered $st] }}]
         set x [xsearch [muca_req] query -ns jabber:iq:register x -ns jabber:x:data -get node]
         set shape [list [xsearch $x -get @type] \
             [lmap f [xsearch $x field] {xsearch $f -get @var}] \
             [xsearch $x field @var muc#register_roomnick value -get body]]
         muca_answer result {}
         list {*}$shape $::got
-    } -result {submit {FORM_TYPE muc#register_roomnick} me result}
+    } -result {submit {FORM_TYPE muc#register_roomnick} me {answered {}}}
 
 # -- reserved_nick -------------------------------------------------------------
 
@@ -264,16 +264,19 @@ test muc-status-not-joined-writes-nothing {status for a room we are not in write
         expr {[llength [c.conn get_written]] - $before}
     } -result {0}
 
-# -- The owner's calls answer a refusal as a refusal ---------------------------
+# -- The owner's and admin's calls answer a refusal as a refusal --------------
 
-# Each owner call against a room that refuses it: the refusal reaches
-# -onerror as text, and -command never hears it as a success.
+# Each owner or admin call against a room that refuses it: the refusal
+# reaches -onerror as text, and -command never hears it as a success.
 foreach {call extra} {
     set_config     {-form {type submit fields {}}}
     cancel_config  {}
     create_instant {}
     set_registration   {-form {type submit fields {}}}
     destroy_room   {}
+    kick           {-nick troll}
+    role           {-nick troll -role visitor}
+    affiliation    {-target troll@example.com -affiliation outcast}
 } {
     test muc-$call-refusal-goes-to-onerror "a refused $call answers -onerror, not -command" \
         {*}$muc_common \
@@ -290,16 +293,16 @@ foreach {call extra} {
             set ::got
         }] -result {error {You do not have permission to do that}}
 
-    test muc-$call-success-goes-to-command "an accepted $call answers -command" \
+    test muc-$call-success-goes-to-command "an accepted $call answers -command with \"\", not the room's stanza" \
         {*}$muc_common \
         -body [string map [list @CALL@ $call @EXTRA@ $extra] {
             set ::got {}
             c muc @CALL@ -jid room@muc.example.com @EXTRA@ \
-                -command [list apply {{r} { lappend ::got ok }}] \
+                -command [list apply {{r} { lappend ::got ok $r }}] \
                 -onerror [list apply {{e} { lappend ::got error $e }}]
             muca_answer result {}
             set ::got
-        }] -result ok
+        }] -result {ok {}}
 }
 
 # -- What each admin and owner call puts on the wire ---------------------------

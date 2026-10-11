@@ -715,6 +715,20 @@ test file-sendfile-optimistic-row {send_file stores the message immediately as u
     set res
 } -result [list 1 uploading url= [file join /tmp uptest_[pid].bin]]
 
+test file-sendfile-answers-the-row-timestamp {send_file answers the stored row's timestamp, with a path and with a url alike} {*}$file_env -body {
+    set tmp /tmp/upts_[pid].bin
+    set f [open $tmp w]; puts -nonewline $f "data"; close $f
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    set byPath [tacky message send_file -acc $acc -chat bob@example.com -path $tmp]
+    set rowPath [lindex [$::_client message messagestore rows bob@example.com] 0]
+    set byUrl [$::_client message send_file -chat carol@example.com \
+        -url https://dl.example/GET/pic.png -name pic.png -size 2048 -mime image/png]
+    set rowUrl [lindex [$::_client message messagestore rows carol@example.com] 0]
+    file delete $tmp
+    list [expr {$byPath == [dict get $rowPath timestamp]}] \
+         [expr {$byUrl == [dict get $rowUrl timestamp]}]
+} -result {1 1}
+
 # origin_id is a reply-target key, so a share's row needs it like a send's does.
 test file-sendfile-records-its-origin-id {a share's row carries an origin id} {*}$file_env -body {
     set tmp /tmp/uporigin_[pid].bin
@@ -1230,7 +1244,7 @@ proc land {url bytes {cmd ""} {from ""}} {
         $::_client file SetTransfer $id mediakey $key
         $::_client file SetTransfer $id mediaiv $iv
     }
-    if {$cmd ne ""} { $::_client file SetTransfer $id cmds [list $cmd] }
+    if {$cmd ne ""} { $::_client file AddWaiter $id $cmd "" }
     set full [$::_client file AttachPath $url]
     # As `download` sets it: the .part is the transfer's to delete.
     $::_client file SetTransfer $id tmpfile $full.part
@@ -1986,6 +2000,46 @@ test file-cancel-coalesced-download {cancelling a shared download resolves every
         cx_stop $srv
         set res
     } -result {{idle {}} first=1 second=1}
+
+# A host's download answers once: the path, or an error. A failure or a
+# cancel is the error (-onerror), never "" to -command; without -onerror, as
+# our own callers ask, "" is still the answer.
+test file-download-failure-reaches-onerror {a download that fails answers -onerror with the reason, and -command never} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set src [file join $::_upcache elsewhere-too.png]
+        set ::_dl {}
+        $::_client file download -url $src \
+            -command [list apply {{p} {lappend ::_dl ok $p}}] \
+            -onerror [list apply {{e} {lappend ::_dl err $e}}]
+        list [af_last] $::_dl
+    } -result {{failed {unsupported url scheme}} {err {unsupported url scheme}}}
+
+test file-download-cancel-reaches-onerror {cancelling a shared download answers each caller's -onerror with cancelled, and a caller without one hears ""} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [cx_start silent] srv port
+        set url http://127.0.0.1:$port/shared-err.png
+        set ::_dl {}
+        $::_client file download -url $url \
+            -command [list apply {{p} {lappend ::_dl first-ok $p}}] \
+            -onerror [list apply {{e} {lappend ::_dl first-err $e}}]
+        $::_client file download -url $url \
+            -command [list apply {{p} {lappend ::_dl second-ok $p}}]
+        $::_client file cancel -url $url
+        set res [list [af_last] $::_dl]
+        cx_stop $srv
+        set res
+    } -result {{idle {}} {first-err cancelled second-ok {}}}
+
+test file-download-held-back-answers-empty {an automatic download the policy holds back answers "" to -command, not an error} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        af_policy contacts
+        set ::_dl {}
+        $::_client file download -url https://h/held.png -auto 1 \
+            -from stranger@elsewhere.example \
+            -command [list apply {{p} {lappend ::_dl ok $p}}] \
+            -onerror [list apply {{e} {lappend ::_dl err $e}}]
+        list [af_last] $::_dl
+    } -result {{idle {}} {ok {}}}
 
 test file-cancel-unknown-transfer {cancelling something that isn't running does nothing} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {

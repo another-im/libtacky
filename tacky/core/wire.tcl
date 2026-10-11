@@ -289,7 +289,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         file/export             string
         file/plain_copy         string
         file/get_thumbnail      {dict {data base64 mime string width int height int}}
-        message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string error bool unsupported bool}}
+        message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string}}
         muc/join                {dict {}}
         muc/get_list            {list {dict {}}}
         muc/discover_rooms      {list {dict {}}}
@@ -436,11 +436,13 @@ snit::type ::tacky::core::wire::jsonify_type {
         log/read                {dict {text string truncated bool path string}}
         debugtap/on             int
         message/raw_xml          string
+        message/send            int
+        message/send_file       int
         message/own_read        {dict {timestamp int unread int}}
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
         mam/query               {dict {messages list complete bool}}
-        mam/metadata            {dict {start_timestamp int end_timestamp int error bool}}
+        mam/metadata            {dict {start_timestamp int end_timestamp int}}
         mam/form_fields          list
         mam/fulltext_supported  bool
         omemo/trust_list        {list omemo_trust}
@@ -916,8 +918,8 @@ proc dispatch {msg} {
     }
     if {$token ne ""} {
         # Only a known schema is worth recording: an unknown key serialises
-        # the same either way, and a method that never replies (send,
-        # send_file, retry_upload) would pin its entry forever.
+        # the same either way, and a method that never replies (a notify
+        # such as retry_upload) would pin its entry forever.
         if {[jsonify has_schema $module/$method]} {
             variable token_schemas
             dict set token_schemas $token $module/$method

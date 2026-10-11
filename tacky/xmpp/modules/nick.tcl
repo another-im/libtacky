@@ -71,6 +71,8 @@ snit::type tacky_nick {
 
     # Publish own nick via PubSub (refused without a write once the server
     # is known to have no PEP). An empty -nick clears it (XEP-0172).
+    # -command hears "" once the server has it; a refusal reaches -onerror
+    # with the server's text.
     method publish {args} {
         array set opts {-command "" -onerror ""}
         array set opts $args
@@ -107,7 +109,7 @@ snit::type tacky_nick {
             $client emit nick <Changed> -jid $jid
         }
         if {$userCmd ne ""} {
-            {*}$userCmd $stanza
+            {*}$userCmd ""
         }
     }
 

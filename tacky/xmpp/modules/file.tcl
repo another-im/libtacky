@@ -337,11 +337,21 @@ snit::type tacky_file {
         $self Terminal $id $state $reason
     }
 
-    # Single terminal point for both directions: set state, emit, invoke the
-    # per-transfer commands with the result (getUrl for upload; for a
-    # download the local path when there is a plaintext one, "" for a
-    # ciphertext file, which a host reads with `read`; "" on anything but
-    # done), then drop the registry entry.
+    # A caller waiting on a transfer: its -command, and its -onerror ("" for
+    # an upload, and for our own callers, which hear "" on a failure).
+    method AddWaiter {id command onerror} {
+        if {$command eq "" && $onerror eq ""} return
+        dict lappend Transfers($id) cmds [list $command $onerror]
+    }
+
+    # Single terminal point for both directions: set state, emit, answer
+    # each waiter, then drop the registry entry. done: -command hears the
+    # result (getUrl for upload; for a download the local path when there
+    # is a plaintext one, "" for a ciphertext file, which a host reads with
+    # `read`). failed: -onerror hears the reason, cancelled (idle by
+    # `cancel`): -onerror hears `cancelled`; a waiter with no -onerror hears
+    # "" on its -command, as does every waiter of a transfer held back
+    # (idle by the autofetch policy or its size cap).
     # The reason is diagnostic; only a failure puts it on the event.
     method Terminal {id state {reason ""}} {
         if {![info exists Transfers($id)]} return
@@ -362,11 +372,15 @@ snit::type tacky_file {
             jlog inform "file transfer $state: [log_redact $reason]"
         }
         $self EmitUpdate $id
+        set res ""
+        set err ""
         if {$state eq "done"} {
             set res [expr {[dict get $t direction] eq "upload"
                 ? [dict get $t url] : [dict get $t localpath]}]
-        } else {
-            set res ""
+        } elseif {$state eq "failed"} {
+            set err [expr {$reason ne "" ? $reason : "transfer failed"}]
+        } elseif {$reason eq "cancelled"} {
+            set err cancelled
         }
         # The entry goes before the callbacks run: one of them may start the
         # next transfer under this id (an album's next file, message.tcl
@@ -380,9 +394,17 @@ snit::type tacky_file {
             unset DownloadByUrl([dict get $t url])
         }
         unset Transfers($id)
-        foreach c [dict get $t cmds] {
-            if {[catch {{*}$c $res} err]} {
-                jlog error "file transfer $id: a completion callback failed: $err"
+        foreach w [dict get $t cmds] {
+            lassign $w command onerror
+            if {$err ne "" && $onerror ne ""} {
+                set c [list {*}$onerror $err]
+            } elseif {$command ne ""} {
+                set c [list {*}$command $res]
+            } else {
+                continue
+            }
+            if {[catch {{*}$c} cerr]} {
+                jlog error "file transfer $id: a completion callback failed: $cerr"
             }
         }
     }
@@ -629,9 +651,9 @@ snit::type tacky_file {
 
     # Resolve a download from one of our own files, served where it lies:
     # plaintext by definition, so it has a path.
-    method ServeLocal {srcKey src cmd} {
+    method ServeLocal {srcKey src cmd err} {
         set id [$self NewTransfer download $srcKey]
-        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+        $self AddWaiter $id $cmd $err
         dict set Transfers($id) localpath $src
         dict set Transfers($id) verified 1
         $self Terminal $id done
@@ -639,9 +661,9 @@ snit::type tacky_file {
 
     # Resolve a download from the cached copy of a url, plaintext or
     # ciphertext at rest; the setting is applied to it first (Settle).
-    method ServeCached {srcKey full cmd} {
+    method ServeCached {srcKey full cmd err} {
         set id [$self NewTransfer download $srcKey]
-        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+        $self AddWaiter $id $cmd $err
         if {[catch {$self Settle $full $srcKey} err]} {
             $self Terminal $id failed "at rest: $err"
             return
@@ -666,10 +688,11 @@ snit::type tacky_file {
     }
 
     method download {args} {
-        array set opts {-url "" -path "" -command "" -auto 0 -from ""}
+        array set opts {-url "" -path "" -command "" -onerror "" -auto 0 -from ""}
         array set opts $args
         set url $opts(-url)
         set cmd $opts(-command)
+        set err $opts(-onerror)
         set srcKey [$self SourceKey $opts(-url) $opts(-path)]
 
         # Join an in-flight download of the same source. The user's own
@@ -677,9 +700,7 @@ snit::type tacky_file {
         # it (LiftAutofetch): what the user asked for is never gated.
         if {[info exists DownloadByUrl($srcKey)]} {
             set live $DownloadByUrl($srcKey)
-            if {$cmd ne ""} {
-                dict lappend Transfers($live) cmds $cmd
-            }
+            $self AddWaiter $live $cmd $err
             if {!$opts(-auto) && [dict get $Transfers($live) auto]} {
                 $self LiftAutofetch $live
             }
@@ -688,7 +709,7 @@ snit::type tacky_file {
 
         # Our own file, while we still have it, is served where it lies.
         if {$opts(-path) ne "" && [file isfile $opts(-path)]} {
-            $self ServeLocal $srcKey $opts(-path) $cmd
+            $self ServeLocal $srcKey $opts(-path) $cmd $err
             return
         }
 
@@ -698,7 +719,7 @@ snit::type tacky_file {
         if {[is_p2p_url $url]} {
             set full [$self AttachPath $url]
             set id [$self NewTransfer download $srcKey]
-            if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+            $self AddWaiter $id $cmd $err
             if {[file isfile $full]} {
                 if {[catch {$self Settle $full $url} err]} {
                     $self Terminal $id failed "at rest: $err"
@@ -715,7 +736,7 @@ snit::type tacky_file {
         # send whose file has since been deleted. One we cannot fetch ends here.
         if {![is_remote_attachment_url $url]} {
             set id [$self NewTransfer download $srcKey]
-            if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+            $self AddWaiter $id $cmd $err
             $self Terminal $id failed [expr {$url eq ""
                 ? "file not readable" : "unsupported url scheme"}]
             return
@@ -725,7 +746,7 @@ snit::type tacky_file {
         # opened where it points.
         set full [$self AttachPath $url]
         if {[file isfile $full]} {
-            $self ServeCached $srcKey $full $cmd
+            $self ServeCached $srcKey $full $cmd $err
             return
         }
 
@@ -735,7 +756,7 @@ snit::type tacky_file {
             set refusal [$self AutofetchRefusal $url $opts(-from)]
             if {$refusal ne ""} {
                 set id [$self NewTransfer download $srcKey]
-                if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+                $self AddWaiter $id $cmd $err
                 $self Terminal $id idle $refusal
                 return
             }
@@ -745,7 +766,7 @@ snit::type tacky_file {
         # the ciphertext lands in .part and is decrypted in OnDownloaded.
         set max [expr {$opts(-auto) ? [$self AutofetchMax] : 0}]
         set id [$self NewTransfer download $srcKey "" $max]
-        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+        $self AddWaiter $id $cmd $err
         dict set Transfers($id) auto [expr {$opts(-auto) ? 1 : 0}]
         dict set Transfers($id) from $opts(-from)
         set DownloadByUrl($srcKey) $id
@@ -1613,7 +1634,7 @@ snit::type tacky_file {
         set cmd $opts(-command)
 
         set id [$self NewTransfer upload "" $id]
-        if {$cmd ne ""} { dict set Transfers($id) cmds [list $cmd] }
+        $self AddWaiter $id $cmd ""
 
         if {![file isfile $path] || ![file readable $path]} {
             $self Terminal $id failed "file not readable"

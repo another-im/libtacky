@@ -78,6 +78,26 @@ test debugtap-write-goes-out-and-is-reported {a stanza written through the tap r
         list [xsearch [lindex [mocksession::sent $h] end] -get @id] [tapped]
     } -result [list console-1 [list [list 1 out iq]]]
 
+test debugtap-write-takes-xml-text {a stanza given as XML text, as a JSON host sends it, is parsed and goes out like a node} \
+    {*}$reg_common -body {
+        set id [tacky debugtap on -token ""]
+        tacky debugtap write -tap $id \
+            -stanza "  <iq type='get' id='console-2'><ping xmlns='urn:xmpp:ping'/></iq>"
+        set h [mocksession::last]
+        set sent [lindex [mocksession::sent $h] end]
+        list [xsearch $sent -get @id] [xsearch $sent ping -get ns] [tapped]
+    } -result [list console-2 urn:xmpp:ping [list [list 1 out iq]]]
+
+test debugtap-write-refuses-text-that-is-no-stanza {XML text that does not parse is refused with the reason and nothing is sent} \
+    {*}$reg_common -body {
+        set id [tacky debugtap on -token ""]
+        set h [mocksession::last]
+        set before [llength [mocksession::sent $h]]
+        set r [catch {tacky debugtap write -tap $id -stanza "<iq type='get'><ping></iq>"} err]
+        list $r [string match "debugtap write: not a stanza: *" $err] \
+            [expr {[llength [mocksession::sent $h]] - $before}] [tapped]
+    } -result {1 1 0 {}}
+
 test debugtap-inbound-stanza-is-reported {a stanza the session delivers is an in <Stanza> to every tap on the stream, and the registration query it draws an out one} \
     {*}$reg_common -body {
         set t1 [tacky debugtap on -token ""]

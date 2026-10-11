@@ -167,14 +167,14 @@ test nick-publish-wire-shape {publish writes one item holding <nick xmlns='http:
             [llength [xsearch $iq pubsub publish-options]]
     } -result {set {} http://jabber.org/protocol/pubsub http://jabber.org/protocol/nick http://jabber.org/protocol/nick Ishmael 0}
 
-test nick-publish-result-caches-and-announces-our-own {the server's result caches our nick under our bare JID and answers -command} \
+test nick-publish-result-caches-and-announces-our-own {the server's result caches our nick under our bare JID and answers -command with "", not the server's stanza} \
     {*}$nick_common \
     -body {
-        set ::done 0
-        c nick publish -nick Ishmael -command {apply {{st} { set ::done 1 }}}
+        set ::done NEVER
+        c nick publish -nick Ishmael -command {apply {{st} { set ::done [list answered $st] }}}
         nickp_answer result {}
         list [c nick get -jid user@test.example.com] $::nick_changed $::done
-    } -result {Ishmael user@test.example.com 1}
+    } -result {Ishmael user@test.example.com {answered {}}}
 
 test nick-publish-error-answers-onerror-and-caches-nothing {a refused publish answers -onerror with the server's text and leaves the cache alone} \
     {*}$nick_common \

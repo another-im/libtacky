@@ -2482,11 +2482,11 @@ snit::type tacky_muc {
     # Result handler for every change asked of a room (kick/ban/role/
     # affiliation, the owner's configuration, instant creation and
     # destruction, a registration). On an error stanza it hands -onerror a
-    # ready message; success goes to -command.
+    # ready message; success answers -command with "".
     method OnActionResult {command onerror stanza} {
         if {[$self ReportActionError $onerror $stanza]} return
         if {$command ne ""} {
-            {*}$command $stanza
+            {*}$command ""
         }
     }
 

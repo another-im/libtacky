@@ -647,7 +647,6 @@
       "open": true,
       "fields": {
         "end_timestamp": {"type": "int"},
-        "error": {"type": "bool"},
         "start_timestamp": {"type": "int"}
       }
     },
@@ -1289,12 +1288,10 @@
       "open": true,
       "fields": {
         "complete": {"type": "bool", "required": true},
-        "error": {"type": "bool"},
         "last": {"type": "timestamp_us", "required": true, "doc": "The store's cursor for the next page, 0 when there is none."},
         "last_chat_jid": {"type": "string"},
         "last_id": {"type": "string"},
-        "messages": {"type": "list<Message>", "required": true},
-        "unsupported": {"type": "bool"}
+        "messages": {"type": "list<Message>", "required": true}
       }
     },
     "SearchRow": {
@@ -3808,7 +3805,7 @@
         },
         "write": {
           "kind": "notify",
-          "doc": "Send a raw stanza through a tap, for the XML console.",
+          "doc": "Send a raw stanza through a tap, for the XML console. The XML text is read as the stream reads it, in the jabber:client namespace, so an <iq/> needs no xmlns; text that is not exactly one element is refused, with nothing sent (until now only a parsed node went out, and XML text from a JSON host was refused).",
           "since": "0.18.0-alpha1",
           "args": {
             "stanza": {"type": "string", "required": true, "doc": "A stanza, as XML text."},
@@ -4032,7 +4029,7 @@
         },
         "download": {
           "kind": "request",
-          "doc": "Fetch a source to disk and answer the local path; empty on failure.",
+          "doc": "Fetch a source to disk and answer the local path: \"\" for a file kept encrypted at rest (read it with `read`) and for an automatic download the policy held back. A failed download is an error reply with the reason, a cancelled one the error `cancelled` (both used to answer \"\").",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4966,7 +4963,7 @@
         },
         "form_fields": {
           "kind": "request",
-          "doc": "The archive's search form fields.",
+          "doc": "The archive's search form fields. A refusal is an error reply with the server's text, or else its condition (it used to answer an empty list).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4976,7 +4973,7 @@
         },
         "fulltext_supported": {
           "kind": "request",
-          "doc": "Whether a chat's archive offers full-text search.",
+          "doc": "Whether a chat's archive offers full-text search. A refused form request is an error reply with the server's text, or else its condition, and is not remembered (it used to answer false).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4986,7 +4983,7 @@
         },
         "metadata": {
           "kind": "request",
-          "doc": "The archive's first and last stamps (XEP-0313 metadata).",
+          "doc": "The archive's first and last stamps (XEP-0313 metadata); an empty archive answers every field empty. A refusal is an error reply with the server's text, or else its condition (it used to be a reply with error set).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5442,7 +5439,7 @@
         },
         "search": {
           "kind": "request",
-          "doc": "Search messages, locally or in the archive, a page at a time.",
+          "doc": "Search messages, locally or in the archive, a page at a time. A remote search the archive refuses, or cannot run (no full-text field), is an error reply saying so (it used to be a page with error, and unsupported, set); `both` answers from the store instead.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5459,8 +5456,8 @@
           "reply": "SearchPage"
         },
         "send": {
-          "kind": "notify",
-          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack.",
+          "kind": "request",
+          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5470,7 +5467,8 @@
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
-          }
+          },
+          "reply": "timestamp_us"
         },
         "send_album": {
           "kind": "request",
@@ -5501,7 +5499,7 @@
         },
         "send_file": {
           "kind": "request",
-          "doc": "Send a file: upload it, then send the message that carries it.",
+          "doc": "Send a file: upload it, then send the message that carries it. Answers the stored row's timestamp, the key its <New> carries (it used to answer \"\").",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5522,7 +5520,7 @@
             "url": {"type": "string", "required": false, "doc": "An already uploaded file's URL, in place of -path."},
             "width": {"type": "int", "required": false, "doc": "The original's width in pixels, for a picture or a video (XEP-0446 <width/>); the host's to measure."}
           },
-          "reply": "string"
+          "reply": "timestamp_us"
         },
         "send_location": {
           "kind": "request",
@@ -5913,7 +5911,7 @@
         },
         "affiliation": {
           "kind": "request",
-          "doc": "Set an occupant's affiliation in a room.",
+          "doc": "Set an occupant's affiliation in a room. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5939,7 +5937,7 @@
         },
         "cancel_config": {
           "kind": "request",
-          "doc": "Cancel a room configuration in progress.",
+          "doc": "Cancel a room configuration in progress. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5949,7 +5947,7 @@
         },
         "create_instant": {
           "kind": "request",
-          "doc": "Create an instant room with the default configuration.",
+          "doc": "Create an instant room with the default configuration. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5995,7 +5993,7 @@
         },
         "destroy_room": {
           "kind": "request",
-          "doc": "Destroy a room we own.",
+          "doc": "Destroy a room we own. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6129,7 +6127,7 @@
         },
         "kick": {
           "kind": "request",
-          "doc": "Kick an occupant (role none).",
+          "doc": "Kick an occupant (role none). Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6283,7 +6281,7 @@
         },
         "role": {
           "kind": "request",
-          "doc": "Set an occupant's role in a room.",
+          "doc": "Set an occupant's role in a room. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6337,7 +6335,7 @@
         },
         "set_config": {
           "kind": "request",
-          "doc": "Submit the room's configuration form.",
+          "doc": "Submit the room's configuration form. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6348,7 +6346,7 @@
         },
         "set_registration": {
           "kind": "request",
-          "doc": "Submit the room's registration form.",
+          "doc": "Submit the room's registration form. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6754,7 +6752,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Publish our nick over PEP.",
+          "doc": "Publish our nick over PEP. Answers \"\" once the server has stored the PEP nick (it used to answer the server's result stanza); a refusal is an error reply with the server's text.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6764,7 +6762,7 @@
         },
         "set": {
           "kind": "request",
-          "doc": "Set our nick in PEP, vcard-temp and the bookmarks.",
+          "doc": "Set our nick in PEP, vcard-temp and the bookmarks. Answers \"\" once the server has stored the PEP nick (it used to answer the server's result stanza); a refusal is an error reply with the server's text.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
