@@ -119,7 +119,8 @@
 # state a crash must not find, so a message's session goes to disk before
 # its plaintext goes on:
 #   ratchet                   the ratchet store's bytes: our identity, the
-#                             signed pre-key and the one before it, the
+#                             signed pre-key and the one before it (for
+#                             SPK_FORGET_SECONDS after a rotation), the
 #                             one-time pre-keys (tacky::omemo::ratchet store to_bytes)
 #   own                       {device N rotated SECS}: our device id, and when
 #                             the signed pre-key was last rotated
@@ -296,6 +297,18 @@ namespace eval ::xmpp::client::omemo {
     # one rotation old can still start a session; rotating faster than peers
     # refetch would strand them.
     variable SPK_ROTATE_SECONDS [expr {7 * 86400}]
+    # How long the signed pre-key before is kept once a rotation has taken
+    # it out of the bundle, for the pre-key messages made against the bundle
+    # before then to arrive (a sender's client that wrote offline, a server
+    # still retrying, a peer whose fetch raced the rotation); then the
+    # store forgets it (ForgetPreviousSpk), and its secret and the base keys
+    # noted against it are gone. XEP-0384 names no figure; three days cover
+    # those delays and cut the old key's life from up to two rotations
+    # (14 days) to ten. Forgotten only once the connection has been up for
+    # SPK_FORGET_DELAY_MS, so what came in while we were away (the catch-up)
+    # is read with it first.
+    variable SPK_FORGET_SECONDS [expr {3 * 86400}]
+    variable SPK_FORGET_DELAY_MS 300000
     # Give-up deadline for a bundle fetch. encrypt holds a send while a device
     # is being fetched, and `iq request` waits a minute on its own, so a server
     # that swallows the IQ would wedge the chat without this.
@@ -999,6 +1012,9 @@ snit::type tacky_omemo {
     variable PostponedBeats
     # `after idle` token coalescing live bundle republishes.
     variable RepublishToken ""
+    # `after` token of the forgetting of the previous signed pre-key
+    # (ForgetPreviousSpk), armed at a connect, cancelled at <Disconnect>.
+    variable SpkForgetToken ""
     # Whether there is a ratchet behind us at all; see the constructor.
     variable HaveExtension 1
     # The connection the replies we wait for belong to: counted up at
@@ -1182,6 +1198,7 @@ snit::type tacky_omemo {
             catch {$client pubsub unhandler [::xmpp::client::omemo::devicesNode $p]}
         }
         catch {after cancel $RepublishToken}
+        catch {after cancel $SpkForgetToken}
         catch {after cancel $NewDeviceRetry}
         catch {after cancel $DecisionRetryToken}
         dict for {key retry} $ListRetries { catch {after cancel [dict get $retry token]} }
@@ -1340,12 +1357,31 @@ snit::type tacky_omemo {
             set changed 1
         }
         if {$now - $Rotated >= $::xmpp::client::omemo::SPK_ROTATE_SECONDS} {
+            # The rotation itself drops the key before the one it replaces.
             tacky::omemo::ratchet store rotate_signed_prekey $Keys
             set Rotated $now
             set changed 1
+        } elseif {$now - $Rotated >= $::xmpp::client::omemo::SPK_FORGET_SECONDS} {
+            catch {after cancel $SpkForgetToken}
+            set SpkForgetToken [after $::xmpp::client::omemo::SPK_FORGET_DELAY_MS \
+                [mymethod ForgetPreviousSpk $Generation]]
         }
         if {[tacky::omemo::ratchet store refill_prekeys $Keys]} { set changed 1 }
         if {$changed} { $self Save ratchet own }
+    }
+
+    # The signed pre-key before the current one, SPK_FORGET_SECONDS after
+    # the rotation that replaced it and once this connection has been up
+    # SPK_FORGET_DELAY_MS (Maintain arms it): forgotten and the store saved.
+    # Nothing to forget (done at an earlier connect, or no rotation yet) is
+    # nothing to save.
+    method ForgetPreviousSpk {gen} {
+        set SpkForgetToken ""
+        if {$gen != $Generation || $Keys eq ""} return
+        if {[tacky::omemo::ratchet store forget_previous_signed_prekey $Keys]} {
+            jlog inform "OMEMO: the signed pre-key before the current one is forgotten"
+            $self Save ratchet
+        }
     }
 
     # =====================================================================
@@ -1480,6 +1516,8 @@ snit::type tacky_omemo {
         $self CancelBundleTimers
         catch {after cancel $RepublishToken}
         set RepublishToken ""
+        catch {after cancel $SpkForgetToken}
+        set SpkForgetToken ""
         catch {after cancel $NewDeviceRetry}
         set NewDeviceRetry ""
         set AwaitingNewDevice 0

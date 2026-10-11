@@ -51,6 +51,7 @@ proc ::test::omemo::cleanup {} {
     set ::xmpp::client::omemo::LIST_RETRY_MS 5000
     set ::xmpp::client::omemo::HEAL_WINDOW_MS 60000
     set ::xmpp::client::omemo::PROVISIONAL_MAX 8
+    set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 300000
 }
 
 # ---- helpers ------------------------------------------------------------------
@@ -1910,6 +1911,49 @@ test omemo-spk-stamp-ahead-of-the-clock-counts-from-now {a signed pre-key rotati
         set own [[c store] module_get_text [c account_id] omemo own]
         list [expr {[dict get $own rotated] <= [clock seconds]}] [expr {[c2 omemo device_id] == $dev}]
     } -result {1 1}
+
+# Whether the ratchet store as saved still holds a signed pre-key before the
+# current one: a copy loaded from the store's row is asked to forget it.
+proc omemo_saved_has_previous_spk {cl} {
+    set keys [tacky::omemo::ratchet store from_bytes \
+        [[$cl store] module_get [$cl account_id] omemo ratchet]]
+    set had [tacky::omemo::ratchet store forget_previous_signed_prekey $keys]
+    tacky::omemo::ratchet store free $keys
+    return $had
+}
+
+test omemo-spk-previous-forgotten-after-the-grace {the signed pre-key a rotation replaced is kept for SPK_FORGET_SECONDS, then forgotten once the connection has been up SPK_FORGET_DELAY_MS, and the store saved without it (audit 2026-10-12, OMEMO L3)} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 20
+        ::test::omemo::up
+        set dev [c omemo device_id]
+        set none [omemo_saved_has_previous_spk c]
+        # A connect a rotation old: it rotates, and the key it replaced stays.
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] omemo own \
+            [dict create device $dev rotated [expr {[clock seconds] - 8 * 86400}]]]]
+        omemo_test_client create c2 -jid $::test::omemo::JULIET -store [c store]
+        c2 ready
+        ::test::omemo::settle c2
+        ::test::omemo::pause 60
+        set rotated [omemo_saved_has_previous_spk c2]
+        # A day after the rotation: still kept.
+        set [c2 omemo info vars Rotated] [expr {[clock seconds] - 86400}]
+        c2 omemo Maintain
+        ::test::omemo::pause 60
+        set early [omemo_saved_has_previous_spk c2]
+        # Past the grace, the connection dropped before the delay: kept.
+        set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 200
+        set [c2 omemo info vars Rotated] [expr {[clock seconds] - $::xmpp::client::omemo::SPK_FORGET_SECONDS - 60}]
+        c2 omemo Maintain
+        c2 omemo OnDisconnect
+        ::test::omemo::pause 300
+        set dropped [omemo_saved_has_previous_spk c2]
+        # Past the grace and up long enough: forgotten.
+        set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 20
+        c2 omemo Maintain
+        ::test::omemo::pause 60
+        list $none $rotated $early $dropped [omemo_saved_has_previous_spk c2]
+    } -result {0 1 1 1 0}
 
 # ---- per-chat toggle and pull ------------------------------------------------------
 
