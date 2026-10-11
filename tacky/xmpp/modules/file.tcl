@@ -616,6 +616,7 @@ snit::type tacky_file {
     # talks, and tells the sender nothing it chose. Anywhere else needs both
     # `attachment_autofetch_foreign` and a sender the policy admits.
     method AutofetchRefusal {url from} {
+        if {[attachment_host_listed [$client cget -owner] $url]} { return "" }
         if {[tacky_setting_get $client attachment_autofetch $AUTOFETCH_DEFAULT] eq "never"} {
             return autofetch-blocked
         }
@@ -632,6 +633,7 @@ snit::type tacky_file {
     # address of the sender's choosing without a tap. An aesgcm:// URL is
     # judged by its https form. The user's own download is never gated.
     method AutofetchHostAllowed {url} {
+        if {[attachment_host_listed [$client cget -owner] $url]} { return 1 }
         set v [tacky_setting_get $client attachment_autofetch_foreign 0]
         if {[string is boolean -strict $v] && $v} { return 1 }
         return [$self OwnHost $url]
@@ -2470,6 +2472,18 @@ proc HashCheckWith {hashes digest subject} {
 
 # The host of an http(s)/aesgcm URL, lower-cased, without userinfo or port;
 # "" for anything else.
+# Whether $url's host is on the user's auto-download list (autofetch.tcl),
+# kept by $backend: the user's own choice of a host, which lets an automatic
+# fetch go there whatever the policy, the foreign-host setting or the
+# sender (the user: "all inbound pictures from this server will be auto
+# downloaded"); the size cap still holds. 0 when there is no backend to ask
+# (a bare client) or no host to compare.
+proc attachment_host_listed {backend url} {
+    set host [string trimright [attachment_url_host $url] .]
+    if {$host eq "" || [catch {$backend autofetch hosts} hosts]} { return 0 }
+    expr {$host in $hosts}
+}
+
 proc attachment_url_host {url} {
     if {![regexp -nocase {^(?:https?|aesgcm)://([^/?#]*)} $url -> auth]} { return "" }
     set host [lindex [split $auth @] end]
