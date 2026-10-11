@@ -86,6 +86,26 @@ test jlog-no-logproc-avoids-stdout {a logger with no sink writes to stderr, not 
         file delete -force $outfile $errfile
     } -result {0 1}
 
+# A Windows GUI executable has no standard channels: the stderr sink then
+# loses its line, and the caller (the backend's constructor at boot) goes on.
+test jlog-no-stderr-does-not-throw {with no stderr channel a record is dropped, not raised} \
+    -setup {
+        set root [file normalize [file join [file dirname [info script]] .. ..]]
+        set child [makeFile [subst -nocommands {
+            lappend auto_path [file join $root tacky] \
+                {*}[glob -nocomplain -type d [file join $root _build/ext *]]
+            package require tacky::xmpp::client
+            jlog_type create t -defaultlevel debug
+            close stderr
+            t log error "sink probe" -obj ::c
+            puts survived
+        }] jlog-nostderr.tcl]
+    } -body {
+        exec [info nameofexecutable] $child
+    } -cleanup {
+        removeFile jlog-nostderr.tcl
+    } -result survived
+
 # -- write -----------------------------------------------------------------
 
 test jlog-write-rejects-unknown-level {write rejects a level outside the vocabulary} \

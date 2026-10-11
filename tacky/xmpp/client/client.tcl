@@ -134,7 +134,7 @@ namespace eval ::tacky_bg {
     proc Report {message info} {
         lassign [list [redact $message $info] [redact $info $message]] message info
         if {[catch {jlog error $info -obj bgerror}]} {
-            puts stderr $info
+            catch {puts stderr $info}
         }
         if {![Fresh $message]} return
         # tacky is a no-op proc during threaded teardown and the pipe can be
