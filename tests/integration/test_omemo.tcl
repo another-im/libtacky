@@ -478,13 +478,18 @@ namespace eval ::test::omemo_int {
             sendOmemo "warmup"
             set bot $::test::omemo_int::BOT
             ::test::omemo_int::blockOwnStaleDevices $client
+            # The strict case: under blind trust a key change on a device
+            # never verified is taken (AutoAcceptKey), so blind trust is off
+            # while the change comes, and back on for the tests after.
+            $client omemo set_blind_trust -value 0
             set states [::test::omemo_int::compromiseDevices $client $bot]
             # Every recipient is refused, so the row lands failed.
             tacky message send -acc $::test::omemo_int::TESTER \
                 -chat $bot -body "should fail"
-            list devices $states \
-                send_failed [::test::omemo_int::failedToEncrypt \
-                    [::test::omemo_int::rowWithBody $client $bot "should fail"]]
+            set failed [::test::omemo_int::failedToEncrypt \
+                [::test::omemo_int::rowWithBody $client $bot "should fail"]]
+            $client omemo set_blind_trust -value 1
+            list devices $states send_failed $failed
         } -result {devices compromised send_failed 1}
 
     # 9. Manual distrust round-trip + sticky compromised assertions.
