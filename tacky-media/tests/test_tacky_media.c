@@ -1536,6 +1536,64 @@ static void t_sdp(void)
     free(v2);
     EQ(tacky_media_close_peer(vb), TACKY_MEDIA_OK);
     EQ(tacky_media_close_peer(va), TACKY_MEDIA_OK);
+
+    /* An offer of 65 audio lines, past the 64 m-lines a description may
+     * carry: refused whole, as a fatal setRemoteDescription error, before
+     * a track of ours or of libdatachannel's is made for any of them. */
+    offer = offer_of(&A, "x4", 0, NULL);
+    const char *m = strstr(offer, "m=audio");
+    const char *mid = strstr(offer, "a=mid:");
+    CHECK(m && mid && mid > m);
+    size_t midlen = strcspn(mid, "\r\n");
+    size_t sect = strlen(m), cap = (size_t)(m - offer) + 65 * (sect + 16) + 1;
+    char *big = malloc(cap), *o = big;
+    o += sprintf(o, "%.*s", (int)(m - offer), offer);
+    for (int k = 0; k < 65; k++)
+        o += sprintf(o, "%.*sa=mid:l%d%s", (int)(mid - m), m, k, mid + midlen);
+    from = g_nrec;
+    tacky_media_peer_config xc = local_cfg(0, TACKY_MEDIA_ROLE_ANSWERER);
+    EQ(tacky_media_create_peer(B.b, "x4", &xc, &pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_remote_description(pc, big, "offer"), TACKY_MEDIA_OK);
+    settle(0.2);
+    rec *e4 = find_error(&B, "x4", "setRemoteDescription", from);
+    CHECK(e4 && e4->i1 == 1 && strstr(e4->text, "65 m-lines"));
+    EQ(count(&B, "x4", TACKY_MEDIA_EV_TRACK, from), 0);
+    printf("  sdp: 65 m-lines: %s\n", e4 ? e4->text : "(no error)");
+    free(big);
+    free(offer);
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(tacky_media_peer(A.b, "x4")), TACKY_MEDIA_OK);
+
+    /* A payload type past 127 names no codec: a two-line offer whose VP8
+     * rtpmap says 1000 gets no track of ours for its video line, rather
+     * than one at an RTP payload type that cannot be (whose m-line, in the
+     * answer, would carry it). */
+    offer = offer_of(&A, "x5", 1, NULL);
+    CHECK(strstr(offer, "a=rtpmap:96 VP8/90000"));
+    char *p5 = replace_all(offer, "a=rtpmap:96 VP8/90000", "a=rtpmap:1000 VP8/90000");
+    from = g_nrec;
+    xc = local_cfg(0, TACKY_MEDIA_ROLE_ANSWERER);
+    EQ(tacky_media_create_peer(B.b, "x5", &xc, &pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_remote_description(pc, p5, "offer"), TACKY_MEDIA_OK);
+    settle(0.3);
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, "x5") == 0)
+            printf("  sdp: PT 1000: error %s: %s\n", g_rec[i].a, g_rec[i].text);
+    CHECK(find_error(&B, "x5", "setRemoteDescription", from) == NULL);
+    int audio = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_TRACK && strcmp(g_rec[i].pc, "x5") == 0)
+            audio += g_rec[i].i1 == TACKY_MEDIA_AUDIO;
+    EQ(audio, 1);
+    rec *a5 = NULL;
+    for (int i = 0; i < 400 && !(a5 = find(&B, "x5", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from)); i++) settle(0.01);
+    CHECK(a5 && strcmp(a5->a, "answer") == 0);
+    CHECK(strstr(a5->text, "SAVPF 1000") == NULL);
+    printf("  sdp: VP8 at payload type 1000: no track of ours for it\n");
+    free(p5);
+    free(offer);
+    EQ(tacky_media_close_peer(pc), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(tacky_media_peer(A.b, "x5")), TACKY_MEDIA_OK);
 }
 
 /* ------------------------------------------------------------------ */

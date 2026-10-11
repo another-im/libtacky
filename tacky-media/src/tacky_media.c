@@ -726,7 +726,9 @@ static void finish_section(section *s, const char *start, const char *end)
             size_t i = 9;
             int v = 0, digits = 0;
             while (i < n && isdigit((unsigned char)l[i]) && digits < 4) { v = v * 10 + (l[i] - '0'); i++; digits++; }
-            if (digits && i < n && l[i] == ' ' && ci_prefix(l + i + 1, n - i - 1, codec)) s->pt = v;
+            /* An RTP payload type is 7 bits: one past 127 is no codec of
+             * this line, and the search goes on. */
+            if (digits && v <= 127 && i < n && l[i] == ' ' && ci_prefix(l + i + 1, n - i - 1, codec)) s->pt = v;
         }
     }
     if (s->pt < 0) return;
@@ -737,6 +739,22 @@ static void finish_section(section *s, const char *start, const char *end)
             sb_str(&s->lines, "\r\n");
         }
     }
+}
+
+/* The most m-lines a remote description may carry. A call is one audio and
+ * one video line, a data pc one application line; the cap is far above
+ * any of those and keeps an offer from making a track and an event per
+ * line by the thousand, each line's mid checked against every track
+ * (have_mid), under the backend's lock. */
+#define TM_MAX_MLINES 64
+
+static size_t count_mlines(const char *sdp)
+{
+    size_t n, k = 0;
+    const char *after, *l;
+    for (const char *p = sdp; (l = next_line(p, &n, &after)); p = after)
+        k += line_starts(l, n, "m=");
+    return k;
 }
 
 /* The audio and video m-sections of an SDP; *count of them. */
@@ -1659,6 +1677,13 @@ int tacky_media_set_remote_description(tacky_media_pc *pc, const char *sdp, cons
 {
     if (!sdp || !valid_type(type, 1)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
+    const size_t mlines = count_mlines(sdp);
+    if (mlines > TM_MAX_MLINES) {
+        char why[96];
+        snprintf(why, sizeof(why), "%zu m-lines, more than the %d taken", mlines, TM_MAX_MLINES);
+        emit_error(pc, "setRemoteDescription", why, 1, TACKY_MEDIA_DEVICE_NONE, type);
+        PC_LEAVE(TACKY_MEDIA_OK);
+    }
     arq_node *added = strcmp(type, "offer") == 0 ? pre_add_tracks(pc, sdp) : NULL;
     uint64_t mark = arq_mark(&b->q);
     ldc_clear();
