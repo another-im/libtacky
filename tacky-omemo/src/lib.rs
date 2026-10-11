@@ -266,9 +266,24 @@ impl Profile for V2 {
         xeddsa::sign_ed25519(secret, message, random)
     }
 
-    /// Ed25519 verification ([`xeddsa::verify_ed25519`]).
+    /// Ed25519 verification ([`xeddsa::verify_ed25519`]), and failing that
+    /// libsignal's XEdDSA under the identity's X25519 form, the sign bit
+    /// read from the signature ([`xeddsa::verify`]), as libomemo-c and
+    /// libomemo.js check OMEMO 2 signatures: clients built on them sign
+    /// with the identity's point as it comes, either sign, while publishing
+    /// it with the sign bit clear, so their signed pre-keys verify only
+    /// that way. It weakens nothing a signature stands for: only the
+    /// identity's secret signs under either point, and the pin, the
+    /// fingerprint and X3DH all read the X25519 form, which has no sign. A
+    /// key that is no point stays [`Error::Encoding`].
     fn verify(identity: &Key, message: &[u8], signature: &Signature) -> Result<(), Error> {
-        xeddsa::verify_ed25519(identity, message, signature)
+        match xeddsa::verify_ed25519(identity, message, signature) {
+            Err(Error::Crypto) => {
+                let u = xeddsa::ed25519_to_montgomery(identity)?;
+                xeddsa::verify(&u, message, signature).or(Err(Error::Crypto))
+            }
+            done => done,
+        }
     }
 }
 
@@ -305,6 +320,41 @@ pub(crate) fn read_repeated<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn random() -> [u8; 64] {
+        let mut z = [0; 64];
+        tacky_crypto::random::fill(&mut z).unwrap();
+        z
+    }
+
+    /// What libomemo-c's clients publish under OMEMO 2 verifies: a
+    /// libsignal signature (the point's sign in the signature's top bit)
+    /// under the published key, and an Ed25519 one under the key with its
+    /// sign bit set, for identities of either sign; what is signed over
+    /// other bytes, or under another identity, still does not.
+    #[test]
+    fn omemo_2_verifies_signatures_as_libomemo_c_does() {
+        let mut seen = [false; 2];
+        while seen != [true; 2] {
+            let pair = KeyPair::generate().unwrap();
+            let other = KeyPair::generate().unwrap();
+            let public = xeddsa::ed25519_identity(&pair.secret);
+            let libsignal = xeddsa::sign(&pair.secret, b"spk", &random());
+            assert_eq!(V2::verify(&public, b"spk", &libsignal), Ok(()));
+            assert_eq!(V2::verify(&public, b"spj", &libsignal), Err(Error::Crypto));
+            assert_eq!(V2::verify(&xeddsa::ed25519_identity(&other.secret), b"spk", &libsignal), Err(Error::Crypto));
+            let mut set = public;
+            set[31] |= 0x80;
+            let ed25519 = V2::sign(&pair.secret, b"spk", &random());
+            assert_eq!(xeddsa::verify_ed25519(&set, b"spk", &ed25519), Err(Error::Crypto), "not as Ed25519");
+            assert_eq!(V2::verify(&set, b"spk", &ed25519), Ok(()));
+            assert_eq!(V2::verify(&set, b"spj", &ed25519), Err(Error::Crypto));
+            seen[usize::from(libsignal[63] >> 7)] = true;
+        }
+        let mut two = [0; 32];
+        two[0] = 2;
+        assert_eq!(V2::verify(&two, b"spk", &[0; 64]), Err(Error::Encoding), "no point");
+    }
 
     #[test]
     fn errors_say_what_went_wrong() {

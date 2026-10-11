@@ -1991,7 +1991,6 @@ test omemo-v2-bundle-that-fails-falls-back-to-legacy {a peer whose :2 bundle doe
         list [dict get $node ns] [expr {$::test::omemo::RDEV in [xsearch $node header key -gather @rid]}]
     } -result {eu.siacs.conversations.axolotl 1}
 
-
 # A build with no ratchet must not ask for one. `OutgoingEncMode` reads this,
 # and when it said yes in a stub build every 1:1 message parked as pending
 # waiting for a warming that could never run -- silently, and for ever.
@@ -2573,6 +2572,52 @@ test omemo-v2-preferred-when-both {a device on both lists gets the :2 key alone:
         set nodes [::test::omemo::sendToRomeo "the newer one"]
         list [lmap n $nodes { dict get $n ns }] [lindex [::test::omemo::peerReads $::R [lindex $nodes 0]] 1]
     } -result {urn:xmpp:omemo:2 {the newer one}}
+
+test omemo-v2-identity-with-its-sign-bit-set-verifies {a :2 bundle whose identity is published with its sign bit set, as libomemo-c's clients sign, verifies as libomemo-c reads it: the device is reached under :2 with the one pin} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoOffers v2
+        set b [$::R bundle v2]
+        set ik [dict get $b identity_key]
+        binary scan [string index $ik 31] cu top
+        dict set b identity_key [string replace $ik 31 31 [binary format cu [expr {$top | 0x80}]]]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode v2 $::test::omemo::RDEV] \
+            $::test::omemo::RDEV [::xmpp::client::omemo::bundleToNode $b]
+        # Addressed to the device, not read back: romeo's own ratchet binds
+        # its key with the sign bit clear into every MAC, where a client
+        # publishing it set binds it set, as published.
+        set nodes [::test::omemo::sendToRomeo "signed the other way"]
+        list [lmap n $nodes { dict get $n ns }] \
+            [expr {$::test::omemo::RDEV in [xsearch [lindex $nodes 0] header keys key -gather @rid]}] \
+            [expr {[c omemo Fingerprint $::test::omemo::ROMEO $::test::omemo::RDEV] eq [$::R fingerprint]}]
+    } -result {urn:xmpp:omemo:2 1 1}
+
+test omemo-refused-bundle-is-warned-about-once {a device whose bundle is refused the same way at every fetch is warned about at the first; the next ones are debug} \
+    {*}$common -body {
+        ::test::omemo::up
+        set b [$::R bundle v2]
+        set sig [dict get $b signature]
+        dict set b signature [string replace $sig 0 0 [format %c [expr {([scan [string index $sig 0] %c] + 1) % 256}]]]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode v2 $::test::omemo::RDEV] \
+            $::test::omemo::RDEV [::xmpp::client::omemo::bundleToNode $b]
+        set ::logged {}
+        set old [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+        jlog configure -defaultlevel debug -logproc {apply {{r} {
+            if {[string match "*signed pre-key's signature*" [dict get $r -text]]} {
+                lappend ::logged [dict get $r -level]
+            }
+        }}}
+        try {
+            foreach _ {1 2 3} {
+                c omemo FetchBundle $::test::omemo::ROMEO $::test::omemo::RDEV v2 {apply {args {}}}
+                ::test::omemo::settle
+            }
+        } finally {
+            jlog configure -logproc [lindex $old 0] -defaultlevel [lindex $old 1]
+        }
+        set ::logged
+    } -result {warning debug debug}
 
 test omemo-v2-double-envelope-for-mixed-devices {a peer with one device on the :2 list and one on the legacy list alone gets both elements, 0.3 first; each device reads its own, and the extras ride in the :2 envelope only} \
     {*}$common -body {

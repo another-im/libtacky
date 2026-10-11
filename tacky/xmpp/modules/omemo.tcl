@@ -923,6 +923,11 @@ snit::type tacky_omemo {
     # wait for it), and whether a session was built from B (U: a heal wants
     # one fetched after the session broke, not the one that made it).
     variable Bundles {}
+    # {jid device profile} -> the reason its bundle was last refused
+    # (SetBundle), so that a device whose every fetch is refused the same
+    # way is warned about once, not at every fetch; forgotten when one is
+    # taken. Kept across reconnects, which refetch every bundle.
+    variable RefusedBundles {}
     # {jid device profile} -> 1 once a key went to that device since the last key
     # exchange read from it: the answer such an exchange waits for (Unwrap's
     # ack_due). In memory: a reconnect is no answer, and a restart at worst
@@ -2238,7 +2243,13 @@ snit::type tacky_omemo {
                         jlog inform "OMEMO bundle fetch $jid/$dev ($p): $err;\
                             skipping the device"
                     } else {
-                        jlog warn "OMEMO bundle fetch $jid/$dev ($p): $err"
+                        set k [list $jid $dev $p]
+                        if {[dict getdef $RefusedBundles $k ""] ne $err} {
+                            jlog warn "OMEMO bundle fetch $jid/$dev ($p): $err"
+                            dict set RefusedBundles $k $err
+                        } else {
+                            jlog debug "OMEMO bundle fetch $jid/$dev ($p): $err (again)"
+                        }
                         # The bundle is public key material, so it can go in
                         # the log; without it a refusal cannot be diagnosed.
                         # It goes in as the node it is -- the XML stayed in
@@ -2247,6 +2258,7 @@ snit::type tacky_omemo {
                     }
                 } else {
                     set ok 1
+                    dict unset RefusedBundles [list $jid $dev $p]
                     # A device seen for the first time got a trust row.
                     if {[$self Fingerprint $jid $dev] ne $before} { $self EmitTrustList $jid }
                     jlog debug "OMEMO bundle fetch $jid/$dev ($p): ok"

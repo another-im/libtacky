@@ -208,7 +208,8 @@ int tacky_omemo_verify(const uint8_t identity[32],
                          const uint8_t signature[64]);
 
 /* tacky_omemo_verify under an identity key in `profile`'s encoding (OMEMO 2:
- * Ed25519 verification under the Ed25519 key, the same codes). */
+ * Ed25519 verification under the Ed25519 key, and failing that libsignal's
+ * under its X25519 form, as libomemo-c verifies; the same codes). */
 int tacky_omemo_verify_profile(int profile, const uint8_t identity[32],
                                  const uint8_t *message, size_t len,
                                  const uint8_t signature[64]);
