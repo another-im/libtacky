@@ -101,6 +101,26 @@ void rtcmv_reasm_stats(const RtcmvReasm *, RtcmvReasmStats *out);
  * event is allowed, 0 otherwise. Used to throttle keyframe requests. */
 int rtcmv_kf_throttle(int64_t *last_ns, int64_t now_ns, int64_t min_gap_ns);
 
+/* Throttle for a log line a peer can trigger once a packet or a frame
+ * (malformed RTP, loss, the keyframe gate): the first RTCMV_LOGRATE_BURST
+ * occurrences pass, then at most one a second. rtcmv_lograte returns -1
+ * for one to hold back, else how many were held back since the last that
+ * passed. Not locked: one per call site, under the lock its caller holds
+ * already. */
+typedef struct {
+    uint64_t count, held;
+    int64_t  last_ns;
+} RtcmvLogRate;
+#define RTCMV_LOGRATE_BURST 4
+long long rtcmv_lograte(RtcmvLogRate *r, int64_t now_ns);
+#define RTCMV_WARN_RATED(rate, fmt, ...) do {                                \
+        const long long held_ = rtcmv_lograte((rate), rtcmv_now_ns());       \
+        if (held_ == 0) RTCMV_WARN(fmt, ##__VA_ARGS__);                      \
+        else if (held_ > 0)                                                  \
+            RTCMV_WARN(fmt " (and %lld more not logged)", ##__VA_ARGS__,     \
+                       held_);                                               \
+    } while (0)
+
 /* ==================================================================== */
 /* Frame stream.                                                        */
 /* ==================================================================== */

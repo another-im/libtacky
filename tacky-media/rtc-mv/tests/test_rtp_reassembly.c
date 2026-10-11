@@ -58,6 +58,13 @@ static void make_frame(uint8_t *dst, size_t n, int keyframe)
     dst[0] = keyframe ? (dst[0] & ~1u) : (dst[0] | 1u);
 }
 
+static int g_lost_lines;
+static void count_lost_lines(rtcmvLogLevel level, const char *msg)
+{
+    if (level == RTCMV_LOG_WARNING && strstr(msg, "frame lost between frames"))
+        g_lost_lines++;
+}
+
 static RtcmvReasm *fresh_reasm(void)
 {
     RtcmvReasmSink s = { on_frame, on_keyreq, NULL };
@@ -466,6 +473,51 @@ int main(void)
         assert(g_frames == 1 && g_len == sizeof(f));
         rtcmv_reasm_free(r);
         printf("an MTU over the packet size is clamped to it\n");
+    }
+
+    /* -- a peer losing every other frame: each loss is counted and asks
+     * for a keyframe, but its WARN line is throttled (the first few,
+     * then one a second), not one a frame through the host's sink ----- */
+    {
+        rtcmvInitLogger(RTCMV_LOG_WARNING, count_lost_lines);
+        g_lost_lines = 0;
+        RtcmvReasm *r = fresh_reasm();
+        sink_reset();
+        uint8_t f[300];
+        uint16_t s = 100;
+        for (int k = 0; k < 40; k++) {
+            make_frame(f, sizeof(f), k == 0);
+            g_npkts = 0;
+            rtcmv_rtp_packetize(f, sizeof(f), k == 0, 0x5150, 96, &s,
+                                5000 + 3000u * (uint32_t)k,
+                                RTCMV_DEFAULT_MTU_PAYLOAD, on_pkt, NULL);
+            assert(g_npkts == 1);
+            feed(r, &g_pkts[0]);
+            s++;                                /* the next frame's seq lost */
+        }
+        RtcmvReasmStats st;
+        rtcmv_reasm_stats(r, &st);
+        assert(st.frames_missing == 39);
+        assert(g_lost_lines >= RTCMV_LOGRATE_BURST &&
+               g_lost_lines <= RTCMV_LOGRATE_BURST + 1);
+        rtcmv_reasm_free(r);
+        rtcmvInitLogger(RTCMV_LOG_NONE, NULL);
+        printf("a loss a frame is counted every time, logged throttled\n");
+    }
+
+    /* -- the throttle itself ------------------------------------------- */
+    {
+        RtcmvLogRate lr = {0};
+        const int64_t sec = 1000000000LL, t0 = 5 * sec;
+        for (int i = 0; i < RTCMV_LOGRATE_BURST; i++)
+            assert(rtcmv_lograte(&lr, t0) == 0);        /* the burst */
+        assert(rtcmv_lograte(&lr, t0 + 1) == -1);
+        assert(rtcmv_lograte(&lr, t0 + sec / 2) == -1);
+        assert(rtcmv_lograte(&lr, t0 + sec) == 2);      /* a second on */
+        assert(rtcmv_lograte(&lr, t0 + sec + 1) == -1);
+        assert(rtcmv_lograte(&lr, t0 + 3 * sec) == 1);
+        assert(rtcmv_lograte(&lr, t0 + 5 * sec) == 0);  /* none held */
+        printf("the log throttle: a burst, then one a second\n");
     }
 
     printf("test_rtp_reassembly: OK\n");
