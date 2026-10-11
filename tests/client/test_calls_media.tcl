@@ -782,6 +782,56 @@ test media-answer-senders-initiator-is-recvonly \
         list $a [media_remote_direction]
     } -result {a=recvonly a=sendonly}
 
+# $iq (a session-initiate or session-accept) with a webrtc-datachannel
+# content beside its audio, both in one BUNDLE group: what a peer that wants
+# SCTP on the call would send.
+proc media_with_datachannel {iq} {
+    set jingle [xsearch $iq jingle -get node]
+    set dc [j content -creator initiator -name data -senders both {
+        j transport -ns urn:xmpp:jingle:transports:webrtc-datachannel:1 \
+            -sctp-port 5000 -max-message-size 262144 {
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                -ufrag dcu -pwd dcpwdcpwdcpwdcpw {
+                j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 \
+                    -hash sha-256 -setup actpass -body AA:BB
+            }
+        }
+    }]
+    set group [j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics BUNDLE {
+        j content -name audio
+        j content -name data
+    }]
+    dict set jingle children [list {*}[dict get $jingle children] $dc $group]
+    dict set iq children [list $jingle]
+    return $iq
+}
+
+proc media_remote_mlines {} {
+    set sdp [media_opt [lindex [mockrtc::calls set-remote-description] end] -sdp]
+    lmap l [split [string map {"\r" ""} $sdp] "\n"] {
+        if {![string match m=* $l]} continue
+        lindex [split $l] 0
+    }
+}
+
+test media-offer-data-channel-content-is-not-negotiated \
+    {a peer's offer with a webrtc-datachannel content beside its audio reaches the call's pc as audio alone: no m=application, so no SCTP on a pc that reads no data channel} \
+    {*}$media_env -body {
+        c.conn feed [calls_jmi_in propose tk-dc1 $::MEDIA_PEER]
+        c.calls accept -sid tk-dc1
+        c.conn feed [media_with_datachannel [media_session_initiate tk-dc1 $::MEDIA_PEER]]
+        media_answer_extdisco
+        media_remote_mlines
+    } -result {m=audio}
+
+test media-answer-data-channel-content-is-not-negotiated \
+    {a peer's answer with a webrtc-datachannel content beside its audio reaches the call's pc as audio alone} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        c.conn feed [media_with_datachannel [media_session_accept $sid $::MEDIA_PEER]]
+        media_remote_mlines
+    } -result {m=audio}
+
 # -- The rest of XEP-0166's actions --
 
 # An IQ-set of $action on $sid from $from, its <jingle/> holding $script.
