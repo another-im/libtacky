@@ -742,6 +742,9 @@ mod tests {
         assert_eq!(parse_fingerprint(&hex.replace(':', "").to_lowercase()), Some(d));
         assert_eq!(parse_fingerprint("BA:78"), None);
         assert_eq!(parse_fingerprint(&"zz".repeat(32)), None);
+        // A sign is not a hex digit, though from_str_radix takes one.
+        assert_eq!(parse_fingerprint(&"+f".repeat(32)), None);
+        assert_eq!(parse_fingerprint(&"-0".repeat(32)), None);
     }
 
     #[test]

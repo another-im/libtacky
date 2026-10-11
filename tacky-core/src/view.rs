@@ -870,7 +870,9 @@ impl Drop for CertReportView {
 /// case; `None` when it is not 32 bytes of hex.
 pub fn parse_sha256_hex(s: &str) -> Option<[u8; 32]> {
     let hex: Vec<u8> = s.bytes().filter(|c| !matches!(c, b':' | b' ')).collect();
-    if hex.len() != 64 {
+    // Hex digits only: from_str_radix also takes a sign, so "+f" would
+    // pass as 0x0f.
+    if hex.len() != 64 || !hex.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
     let mut out = [0u8; 32];
