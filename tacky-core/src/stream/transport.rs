@@ -1399,8 +1399,12 @@ impl Transport {
         if conn.is_handshaking() || conn.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_2) {
             return None;
         }
+        // RFC 9266 §2's context is a zero-length string: RFC 5705's form
+        // with a context, which under TLS 1.2 differs from the one without
+        // (`None`) and is what the servers compute (OpenSSL's
+        // `use_context = 1`).
         let mut out = [0u8; 32];
-        conn.export_keying_material(&mut out, b"EXPORTER-Channel-Binding", None).ok()?;
+        conn.export_keying_material(&mut out, b"EXPORTER-Channel-Binding", Some(&[])).ok()?;
         Some(out.to_vec())
     }
 
@@ -1946,6 +1950,55 @@ mod cov_tests {
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth();
         assert!(!default.require_ems);
+    }
+
+    /// RFC 9266 §2: the exporter's context is a zero-length string, given,
+    /// not absent. Under TLS 1.2 RFC 5705's two forms differ (the provided
+    /// context adds its length to the PRF seed), and the servers compute
+    /// the provided one (ejabberd's fast_tls, OpenSSL `use_context = 1`):
+    /// the client's TLS 1.2 exporter is the server's with `Some(&[])`.
+    #[test]
+    fn the_tls12_exporter_is_the_one_with_an_empty_context() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).unwrap();
+        params.subject_alt_names.push(rcgen::SanType::IpAddress("127.0.0.1".parse().unwrap()));
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        let cfg = std::sync::Arc::new(
+            rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS12])
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![cert.der().clone()],
+                    rustls::pki_types::PrivateKeyDer::try_from(key.serialize_der()).unwrap(),
+                )
+                .unwrap(),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut conn = rustls::ServerConnection::new(cfg).unwrap();
+            while conn.is_handshaking() {
+                conn.complete_io(&mut s).unwrap();
+            }
+            let label = b"EXPORTER-Channel-Binding";
+            let (mut empty, mut absent) = ([0u8; 32], [0u8; 32]);
+            conn.export_keying_material(&mut empty, label, Some(&[])).unwrap();
+            conn.export_keying_material(&mut absent, label, None).unwrap();
+            tx.send((empty, absent)).unwrap();
+            let _ = s.read(&mut [0u8; 1]);
+        });
+        let trust = TlsTrust { extra_roots: vec![cert.der().to_vec()], ..Default::default() };
+        let mut t = Transport::connect(&Candidate::DirectTls { host: "127.0.0.1".into(), port }, "localhost", &trust, &|_| ())
+            .unwrap_or_else(|e| panic!("{e}"));
+        t.finish_handshake(Duration::from_secs(10)).unwrap_or_else(|e| panic!("{}", e.error));
+        assert_eq!(t.link().tls_version, "TLSv1.2");
+        assert!(t.tls_exporter().is_none(), "kind 1 is TLS 1.3's");
+        let (empty, absent) = rx.recv().unwrap();
+        assert_ne!(empty, absent, "the two RFC 5705 forms differ under TLS 1.2");
+        assert_eq!(t.tls12_exporter().unwrap(), empty.to_vec());
+        t.shutdown();
+        h.join().unwrap();
     }
 
     #[test]

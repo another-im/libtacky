@@ -365,7 +365,9 @@ fn hex(b: &[u8]) -> String {
 fn channel(ctx: &Ctx, sock: &Sock) -> (String, String, String, String) {
     let Some(conn) = sock.tls() else { return (String::new(), String::new(), String::new(), String::new()) };
     let mut out = [0u8; 32];
-    let exported = conn.export_keying_material(&mut out, b"EXPORTER-Channel-Binding", None).is_ok();
+    // RFC 9266's zero-length context, as the servers give it (under TLS 1.2
+    // the form without one is another value).
+    let exported = conn.export_keying_material(&mut out, b"EXPORTER-Channel-Binding", Some(&[])).is_ok();
     let v13 = conn.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3);
     let version = if v13 { "TLSv1.3" } else { "TLSv1.2" };
     let (e13, e12) = match (exported, v13) {
