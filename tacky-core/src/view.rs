@@ -480,6 +480,14 @@ unsafe fn build(
     let (wire_ns, mapped) = NsMap::apply(map, Cow::Borrowed(ns), within);
     let wire_ns = wire_ns.into_owned();
     let mut b = Element::builder(name.as_str(), wire_ns);
+    // The counts are the host's: capped before any slice is formed from
+    // them, so a garbage count is an argument error, not a wild slice.
+    if n.n_attrs > crate::stream::xml::MAX_ATTRIBUTES {
+        return Err(format!("element {tag} has {} attributes, over the {} the reader takes", n.n_attrs, crate::stream::xml::MAX_ATTRIBUTES));
+    }
+    if n.n_children > MAX_ELEMENTS {
+        return Err(format!("element {tag} has {} children, over the {MAX_ELEMENTS} elements a tree holds", n.n_children));
+    }
     let attrs = unsafe { items(n.attrs, n.n_attrs, "attrs") }?;
     // The reader counts a start tag's namespace declarations among its
     // MAX_ATTRIBUTES, and the writer adds them: a default `xmlns` where
