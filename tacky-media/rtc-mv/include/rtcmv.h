@@ -168,9 +168,14 @@ RtcmvSender *rtcmv_sender_new(const RtcmvSenderConfig *);
 void         rtcmv_sender_destroy(RtcmvSender *);   /* implicit detach   */
 
 /* Resolve the "VP8" payload type off the track, chain the inbound
- * PLI/REMB handlers, wire the RTP send path. */
+ * PLI/REMB handlers, wire the RTP send path, open the camera. A camera
+ * that does not open leaves the sender attached (0), with nothing to
+ * send until rtcmv_sender_reopen opens one. */
 int rtcmv_sender_attach(RtcmvSender *, int rtc_track);
 int rtcmv_sender_detach(RtcmvSender *);
+/* Start sending. -1 when not attached, when the camera has stopped, or
+ * when none is open: then the sender is still armed, and a camera
+ * rtcmv_sender_reopen opens starts at once. */
 int rtcmv_sender_start(RtcmvSender *);
 int rtcmv_sender_reopen(RtcmvSender *, const char *device_id);
 int rtcmv_sender_set_enabled(RtcmvSender *, int on);  /* camera mute     */

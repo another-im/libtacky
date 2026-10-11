@@ -352,7 +352,10 @@ int rtcmv_sender_start(RtcmvSender *s)
     }
     atomic_store(&s->started, 1);
     if (s->cam) return rtcmv_cam_start(s->cam);
-    return 0;
+    /* No camera opened (attach said why): nothing will be sent, and the
+     * caller hears so rather than success. The sender stays armed: a
+     * camera rtcmv_sender_reopen opens later starts at once. */
+    return -1;
 }
 
 int rtcmv_sender_reopen(RtcmvSender *s, const char *device_id)
