@@ -143,7 +143,9 @@
 # A backup carries the device/ rows alone (backup.tcl): a restored install
 # is a new device that keeps what the user decided about others. Blind trust
 # and the per-chat switches are settings (omemo.blind_trust,
-# omemo.enabled.<jid>, omemo.mode.<jid>, omemo.device_label). The rows of omemo_own, omemo_muc and omemo_verified
+# omemo.enabled.<jid>, omemo.mode.<jid>, omemo.device_label); the switches
+# and modes are synced with our other devices (omemochatsync.tcl, stamped
+# omemo.chats_ts: chatsTs, chatsSnapshot, applyRemoteChats). The rows of omemo_own, omemo_muc and omemo_verified
 # are described where they are used. Device lists and bundles are not kept:
 # they are what the server said this connection.
 #
@@ -6318,11 +6320,13 @@ snit::type tacky_omemo {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
             $self EmitRoomStatus $room
             $self EmitChatState $room
+            $self ChatChoiceChanged
             return $v
         }
         $client setting set -key omemo.enabled.$peerJid -value $v
         $client emit omemo <Enabled> -jid $peerJid -value [$self IsEnabled $peerJid]
         $self EmitChatState $peerJid
+        $self ChatChoiceChanged
         return $v
     }
 
@@ -6571,6 +6575,89 @@ snit::type tacky_omemo {
         $self EmitTrustList $peerJid
     }
 
+    # -- Synced with our other devices: the chats' choices -------------------
+    #
+    # The per-chat switch and mode (omemo.enabled.<jid>, omemo.mode.<jid>)
+    # go to the account's other devices through omemochatsync.tcl, as one
+    # list stamped omemo.chats_ts (microseconds), the list's own stamp: moved
+    # past the clock and past the last stamp at every change here
+    # (ChatChoiceChanged), taken from a newer list applied from elsewhere
+    # (applyRemoteChats). Only chats with an explicit choice are listed.
+
+    method ChatChoiceChanged {} {
+        set old [$self chatsTs]
+        set now [clock microseconds]
+        $client setting set -key omemo.chats_ts -value [expr {$now > $old ? $now : $old + 1}]
+        catch {$client omemochatsync publish}
+    }
+
+    method chatsTs {} {
+        set v ""
+        catch {set v [$client setting get -key omemo.chats_ts]}
+        expr {[string is entier -strict $v] ? $v : 0}
+    }
+
+    # {ts entries}: every chat with an explicit choice, sorted by JID, each
+    # {jid J enabled 0|1|"" mode auto|legacy|modern} ("" for no switch of
+    # the user's, the default deciding).
+    method chatsSnapshot {} {
+        set chats {}
+        foreach key [$client setting list] {
+            if {![regexp {^omemo\.(enabled|mode)\.(.+)$} $key -> kind jid]} continue
+            set v [$client setting get -key $key]
+            if {$kind eq "enabled"} {
+                if {$v eq ""} continue
+                dict set chats $jid enabled [expr {!![string is true -strict $v]}]
+            } elseif {[dict exists $::xmpp::client::omemo::MODES $v] && $v ne "auto"} {
+                dict set chats $jid mode $v
+            }
+        }
+        set out {}
+        foreach jid [lsort [dict keys $chats]] {
+            lappend out [dict create jid $jid enabled [dict getdef $chats $jid enabled ""] \
+                mode [dict getdef $chats $jid mode auto]]
+        }
+        list [$self chatsTs] $out
+    }
+
+    # A newer list from another device of ours ($ts past chatsTs; checked
+    # by omemochatsync): it replaces the choices here whole, a chat it does
+    # not list going back to the default, and is not published back. The
+    # hosts are told what moved as the user's own switch would tell them:
+    # <Enabled> and <ChatState>, a room's <RoomStatus>.
+    method applyRemoteChats {ts entries} {
+        set want {}
+        foreach e $entries { dict set want [dict get $e jid] $e }
+        set before [lindex [$self chatsSnapshot] 1]
+        set had {}
+        foreach e $before { dict set had [dict get $e jid] $e }
+        set touched {}
+        dict for {jid e} $had {
+            if {![dict exists $want $jid]} { lappend touched $jid }
+        }
+        dict for {jid e} $want {
+            if {[dict getdef $had $jid ""] ne $e} { lappend touched $jid }
+        }
+        foreach jid $touched {
+            set e [dict getdef $want $jid {enabled "" mode auto}]
+            set en [dict get $e enabled]
+            set mode [dict get $e mode]
+            $client setting set -key omemo.enabled.$jid -value $en
+            $client setting set -key omemo.mode.$jid -value [expr {$mode eq "auto" ? "" : $mode}]
+        }
+        $client setting set -key omemo.chats_ts -value $ts
+        foreach jid $touched {
+            if {[$self IsRoom $jid]} {
+                $client emit omemo <Enabled> -jid $jid -value [$self IsRoomEnabled $jid]
+                $self EmitRoomStatus $jid
+            } else {
+                $client emit omemo <Enabled> -jid $jid -value [$self IsEnabled $jid]
+            }
+            $self EmitChatState $jid
+        }
+        return $touched
+    }
+
     # The per-chat OMEMO mode: which profiles a chat speaks --
     #   auto    both, each device under the best it speaks (OMEMO 2 over
     #           0.3; the double envelope when they are mixed), the default
@@ -6595,6 +6682,7 @@ snit::type tacky_omemo {
             -value [expr {$mode eq "auto" ? "" : $mode}]
         # The versions a send would use follow the mode.
         $self RefreshChatState $key
+        $self ChatChoiceChanged
         return ""
     }
     tackymethod mode {args} {

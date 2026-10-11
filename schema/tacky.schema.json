@@ -7050,7 +7050,7 @@
         },
         "set_enabled": {
           "kind": "request",
-          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken.",
+          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken. Since 1.0.0-beta4 the choice goes to the account's other devices (omemochatsync), and one made there arrives as <Enabled> and <ChatState>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7061,7 +7061,7 @@
         },
         "set_mode": {
           "kind": "request",
-          "doc": "Choose the chat's OMEMO mode (OmemoMode): auto (\"Prefer OMEMO 2\": both versions, each device under the newest it speaks; the default), modern (\"Require OMEMO 2\": OMEMO 2 with XEP-0420 only; devices on the legacy list alone are not reached) or legacy (\"OMEMO 0.3 only\", for debugging). Whether the chat is encrypted at all is set_enabled (\"No encryption\" is set_enabled 0). Kept in the account's settings per chat, a room under its bare JID; another mode is refused ({OMEMO BAD_ARGS}). It decides what is sent, never what is read.",
+          "doc": "Choose the chat's OMEMO mode (OmemoMode): auto (\"Prefer OMEMO 2\": both versions, each device under the newest it speaks; the default), modern (\"Require OMEMO 2\": OMEMO 2 with XEP-0420 only; devices on the legacy list alone are not reached) or legacy (\"OMEMO 0.3 only\", for debugging). Whether the chat is encrypted at all is set_enabled (\"No encryption\" is set_enabled 0). Kept in the account's settings per chat, a room under its bare JID; another mode is refused ({OMEMO BAD_ARGS}). It decides what is sent, never what is read. Since 1.0.0-beta4 the mode goes to the account's other devices (omemochatsync), and one set there arrives as <ChatState>.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7235,6 +7235,13 @@
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now. Until 2026-10-07 the module `autotrust`'s."
         }
       }
+    },
+    "omemochatsync": {
+      "doc": "Since 1.0.0-beta4. The PEP sync behind the per-chat OMEMO choice for one account (omemochatsync.tcl): whether a chat is encrypted (omemo set_enabled) and its mode (omemo set_mode), for the chats with an explicit choice, as one list on the account's private node urn:tacky:omemo-chats:0 (`<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1) and stamped with the list's own time. Read when the session is ready and on every PEP event: a list that is not sealed, not signed by a device of ours, or no newer than the list here is refused, so the server can neither read it, switch encryption off, nor replay an old choice; a newer one replaces the choices here whole without being published back, told as omemo <Enabled>, <ChatState> and a room's <RoomStatus>. Published whenever set_enabled or set_mode changes a choice here; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/omemochatsync.tcl"],
+      "methods": {},
+      "events": {}
     },
     "otr": {
       "doc": "OTR v3 secret chats (XEP-0364, OTR version 3 with SMP): a secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`), bound to the peer's full JID, beside the ordinary 1:1; every stanza of it carries the XEP-0334 no-copy, no-store and no-permanent-store hints and the carbons <private/>, so neither the server's archive nor a carbon keeps it, and its history is kept on this device only (Message.encryption `otr`). Its lock has three states (OtrTrust): untrusted, verified by SMP (`smp`) and verified manually by fingerprint (`manual`), smp ranking over manual. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: otr <method> (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", nothing is sent or stored, no event is emitted and no disco feature is advertised; an OTR message that arrives is the foreign-encryption notice. The working implementation (otr.tcl over the tclotr extension), removed from develop by de90b3d, is on branch otr-v3-secret-chats.",

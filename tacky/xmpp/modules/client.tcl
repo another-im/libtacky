@@ -5,7 +5,7 @@ snit::type tacky_client {
     # XEP-0085), nick and the rest one or the other.
     set mods {
         pubsub caps bob message mam roster bookmarks presence avatar muc vcard
-        nick chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync tagsync chatpinsync autofetchsync blocking clients push
+        nick chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync tagsync chatpinsync autofetchsync omemochatsync blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
         stickers stories spaces otr payment microblog
