@@ -174,7 +174,7 @@ integration suites (`tests/integration`) run the client against a real
 server in a container, with independent OMEMO echo bots beside it (python-omemo:
 one OMEMO 0.3 only, one OMEMO 2 only, one speaking both).
 The two rigs run side by side on their own ports; on the tree tagged
-v1.0.0-beta1:
+v1.0.0-beta2:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
