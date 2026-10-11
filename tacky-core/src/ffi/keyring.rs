@@ -825,6 +825,8 @@ mod tests {
             static PATTERNS: Cell<[[u8; LEN]; MAX]> = const { Cell::new([[0; LEN]; MAX]) };
             static COUNT: Cell<usize> = const { Cell::new(0) };
             static HITS: Cell<[usize; MAX]> = const { Cell::new([0; MAX]) };
+            static BIG: Cell<usize> = const { Cell::new(usize::MAX) };
+            static BIG_DIRTY: Cell<usize> = const { Cell::new(0) };
         }
 
         pub struct Scanning;
@@ -850,6 +852,12 @@ mod tests {
                         }
                     }
                     HITS.with(|h| h.set(hits));
+                    if layout.size() >= BIG.with(Cell::get) {
+                        // SAFETY: as above.
+                        if (0..layout.size()).any(|i| unsafe { ptr.add(i).read_volatile() } != 0) {
+                            BIG_DIRTY.with(|d| d.set(d.get() + 1));
+                        }
+                    }
                 }
                 // SAFETY: passed on from the caller.
                 unsafe { System.dealloc(ptr, layout) }
@@ -871,6 +879,20 @@ mod tests {
             f();
             ARMED.with(|a| a.set(false));
             HITS.with(Cell::get)[..patterns.len()].to_vec()
+        }
+
+        /// How many blocks of at least `min` bytes were freed holding
+        /// anything but zeros while `f` ran on this thread: working memory
+        /// whose contents are not known in advance (Argon2's).
+        pub fn dirty_big_frees_while(min: usize, f: impl FnOnce()) -> usize {
+            COUNT.with(|c| c.set(0));
+            BIG.with(|b| b.set(min));
+            BIG_DIRTY.with(|d| d.set(0));
+            ARMED.with(|a| a.set(true));
+            f();
+            ARMED.with(|a| a.set(false));
+            BIG.with(|b| b.set(usize::MAX));
+            BIG_DIRTY.with(Cell::get)
         }
     }
 
@@ -916,6 +938,21 @@ mod tests {
         };
         assert_eq!(scan::hits_while(&[PLAIN, &DEK], open), vec![0, 0], "open");
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// Audit 2026-10-12, crypto L1: Argon2's working memory, whose last block
+    /// is one hash from the KEK, is wiped before it is freed. At 64 KiB, so
+    /// the scan is quick; the scanner first sees a dirty block as dirty.
+    #[test]
+    fn argon2_leaves_no_working_memory_in_what_it_frees() {
+        assert_eq!(scan::dirty_big_frees_while(65536, || drop(vec![7u8; 65536])), 1);
+        let salt = [5u8; 16];
+        let derive = || {
+            let mut key = [0u8; 32];
+            let code = unsafe { tacky_keyring_argon2id(s("sentinel-passphrase-123"), salt.as_ptr(), salt.len(), 64, 1, 1, key.as_mut_ptr()) };
+            assert_eq!(code, TACKY_KEYRING_OK);
+        };
+        assert_eq!(scan::dirty_big_frees_while(65536, derive), 0);
     }
 
     #[test]

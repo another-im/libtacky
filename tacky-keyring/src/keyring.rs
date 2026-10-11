@@ -1291,8 +1291,12 @@ pub(crate) fn argon2id(secret: &[u8], salt: &[u8], p: Argon2Params) -> Result<Ze
         ))
     })?;
     let mut out = Zeroizing::new([0u8; 32]);
+    // The working memory is ours, wiped when dropped: hash_password_into
+    // frees its own unwiped, and with p = 1 the KEK is one hash of its last
+    // block (audit 2026-10-12, crypto L1).
+    let mut memory = Zeroizing::new(vec![argon2::Block::default(); params.block_count()]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(secret, salt, out.as_mut())
+        .hash_password_into_with_memory(secret, salt, out.as_mut(), memory.as_mut_slice())
         .map_err(|e| KeyringError::Arg(format!("argon2 could not derive a key: {e}")))?;
     Ok(out)
 }
