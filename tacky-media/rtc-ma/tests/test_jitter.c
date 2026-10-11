@@ -481,6 +481,37 @@ static void test_crosses_sign_boundary(void)
     printf("  crosses_sign_boundary: ok\n");
 }
 
+/* Only the slot of a packet speexdsp refuses comes back on a put, never
+ * one it still holds. Two packets stored during the resync, the second
+ * ending just under 2^31 samples ahead of the first: speexdsp keeps the
+ * second (its own expiry test says it lies ahead), and a reclaim test that
+ * wraps the other way must not free its slot under it, or the next put
+ * would store a second packet in the same buffer. */
+static void test_far_ahead_slot_stays_held(void)
+{
+    RtcmaJitter j;
+    assert(rtcma_jitter_init(&j, FRAME) == 0);
+
+    const uint32_t a = 1000, b = a + 0x80000000u - 500;
+    assert(put_at(&j, a));
+    assert(put_at(&j, b));
+    int b_slot = -1;
+    for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i)
+        if (j.pool[i].live && j.pool[i].ts == b) b_slot = i;
+    assert(b_slot >= 0);
+
+    uint8_t buf[64]; int len = 0;
+    assert(pull(&j, buf, sizeof(buf), &len) == RTCMA_JITTER_FRAME);
+    assert(tag_matches(buf, len, a));
+
+    assert(put_at(&j, a + FRAME));
+    assert(j.pool[b_slot].live);
+    assert(tag_matches(j.pool[b_slot].data, j.pool[b_slot].len, b));
+
+    rtcma_jitter_destroy(&j);
+    printf("  far_ahead_slot_stays_held: ok\n");
+}
+
 static void test_oversized_payload_rejected(void)
 {
     RtcmaJitter j;
@@ -564,6 +595,7 @@ int main(void)
     test_backlog_release_keeps_every_payload();
     test_late_packet_gives_its_slot_back();
     test_crosses_sign_boundary();
+    test_far_ahead_slot_stays_held();
     test_oversized_payload_rejected();
     test_pool_exhausted_drops_without_overwriting();
     printf("test_jitter: all ok\n");
