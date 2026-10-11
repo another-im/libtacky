@@ -241,5 +241,3 @@ test autofetch-stays-local-without-an-identity {without an OMEMO identity nothin
         list [tacky autofetch hosts] [af_publishes] \
             [llength [lsearch -all -glob $::af_log "chatsync: auto-download hosts stay on this device: no OMEMO identity*"]]
     } -result {{a.example b.example} 0 1}
-
-cleanupTests
