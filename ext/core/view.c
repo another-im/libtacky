@@ -20,11 +20,27 @@
 static const char XML_NS[] = "http://www.w3.org/XML/1998/namespace";
 static const tacky_str_t EMPTY = {"", 0};
 
+/* A NUL is valid UTF-8 and a certificate's names can carry one (certtrust's
+ * string_of keeps it), but in a Tcl value it is an embedded NUL that a
+ * consumer reading a C string stops at ("CN=bank.example\0.attacker" shown
+ * as CN=bank.example): each becomes U+FFFD. Nothing else the core reports
+ * holds one; the XML reader refuses it. */
 Tcl_Obj *
 view_str(tacky_str_t s)
 {
+    static const char FFFD[] = "\xef\xbf\xbd";
+    Tcl_Obj *o;
+    const char *p, *end, *nul;
     if (s.p == NULL || s.len == 0) return Tcl_NewObj();
-    return Tcl_NewStringObj(s.p, (Tcl_Size) s.len);
+    if (memchr(s.p, 0, s.len) == NULL) return Tcl_NewStringObj(s.p, (Tcl_Size) s.len);
+    o = Tcl_NewObj();
+    for (p = s.p, end = s.p + s.len; p < end; p = nul + 1) {
+        nul = memchr(p, 0, (size_t) (end - p));
+        if (nul == NULL) nul = end;
+        Tcl_AppendToObj(o, p, (Tcl_Size) (nul - p));
+        if (nul < end) Tcl_AppendToObj(o, FFFD, 3);
+    }
+    return o;
 }
 
 /* The six keys of a node dict, made once per conversion. */

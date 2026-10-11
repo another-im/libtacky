@@ -894,6 +894,18 @@ set s [tacky::core::net::tls::socket -cafile $pem2 -pin [dict get $cert sha256] 
 check "and its pin accepts it all the same" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
 close $srv2
+# A NUL in a subject (an O of "bank.example\0.attacker"): reported as
+# U+FFFD, so a consumer reading a C string does not stop at it.
+set pem3 [file join $tmp nul.pem]
+set srv3 [open |[list $server --cert $pem3 --nul-in-subject] r+]
+gets $srv3 line
+regexp {^port (\d+)$} $line -> port3
+set s [tacky::core::net::tls::socket localhost $port3]
+catch {tacky::core::net::tls::handshake $s}
+set cert [dict get [tacky::core::net::tls::status $s] certificate]
+close $s
+close $srv3
+check "a NUL in a certificate's subject is reported as U+FFFD" {[string first \0 [dict get $cert subject]] < 0 && [string match "*O=bank.example\ufffd.attacker*" [dict get $cert subject]] && [string match "CN=tls-test-server*" [dict get $cert subject]]}
 
 close $srv
 file delete -force $tmp
