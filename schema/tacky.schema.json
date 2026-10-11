@@ -2224,6 +2224,54 @@
         }
       }
     },
+    "autofetch": {
+      "doc": "The hosts whose files a host fetches without asking: the user's whitelist, one list for every account at once. A host fetches a file whose URL names a listed host, exactly, without asking, as long as it is no larger than its own size limit, which stays on each device and is no part of the list; a subdomain is a host of its own. The list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:tacky:autofetch:0, sealed to the account's own devices and signed as drafts are (autofetchsync.tcl, chatsync.tcl), so the server can neither read it nor plant a host in it; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
+      "scope": "process",
+      "tcl": ["tacky/xmpp/modules/autofetch.tcl"],
+      "methods": {
+        "add": {
+          "kind": "request",
+          "doc": "Add a host to the list (nothing changes when it is there already); `<Changed>` says so when it was not. Refused for what is no host name: letters, digits, hyphens and dots, no empty label, at most 253 characters.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "host": {"type": "string", "required": true, "doc": "The host name as a URL carries it (`files.example.org`, `192.0.2.7`), any case, a trailing dot dropped."}
+          },
+          "reply": "list<string>"
+        },
+        "hosts": {
+          "kind": "request",
+          "doc": "The listed hosts, lowercase, in the order added.",
+          "since": "1.0.0-beta2",
+          "args": {},
+          "reply": "list<string>"
+        },
+        "remove": {
+          "kind": "request",
+          "doc": "Take a host off the list (nothing changes when it is not there); `<Changed>` says so when it was.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "host": {"type": "string", "required": true, "doc": "The host name as a URL carries it (`files.example.org`, `192.0.2.7`), any case, a trailing dot dropped."}
+          },
+          "reply": "list<string>"
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "The list changed, here or on another device: the whole list, so a host needs nothing else.",
+          "since": "1.0.0-beta2",
+          "args": {
+            "hosts": {"type": "list<string>", "required": true, "doc": "Every listed host, as `autofetch hosts` answers."}
+          }
+        }
+      }
+    },
+    "autofetchsync": {
+      "doc": "The PEP sync behind `autofetch` for one account (autofetchsync.tcl): reads the account's urn:tacky:autofetch:0 node when the session is ready, applies a newer sealed list from it (an item that is not sealed, or not signed by a device of ours, is refused), and publishes the installation's list, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1), whenever it changes here. No methods: `autofetch` is the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/autofetchsync.tcl"],
+      "methods": {},
+      "events": {}
+    },
     "avatar": {
       "doc": "XEP-0084 avatars: our own (publish, disable) and the cache of everyone else's.",
       "scope": "account",

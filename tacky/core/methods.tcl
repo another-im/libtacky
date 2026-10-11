@@ -27,6 +27,9 @@ namespace eval ::tacky::core::wire {
         author {
             get
         }
+        autofetch {
+            add hosts remove
+        }
         avatar {
             cancel data disable inject invisible metadata publish refresh
             visible
@@ -235,6 +238,8 @@ namespace eval ::tacky::core::wire {
         audio/set_preferred_device {id kind}
         audio/set_volume {kind volume}
         author/get {acc chat}
+        autofetch/add {host}
+        autofetch/remove {host}
         avatar/cancel {acc tag}
         avatar/data {acc hash}
         avatar/disable {acc}

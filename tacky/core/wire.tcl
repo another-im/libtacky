@@ -326,6 +326,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         tags/list               {list tag}
         tags/set                tag
         tags/match              {list tag_match}
+        autofetch/hosts         list
+        autofetch/add           list
+        autofetch/remove        list
         spaces/list             {list space}
         jinglefile/proxies      {list socks5_proxy}
         jinglefile/transports   list
@@ -547,6 +550,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
         tags/<Changed>          {dict {tags {list tag}}}
+        autofetch/<Changed>     {dict {hosts list}}
         media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}
         debugtap/<Stanza>       {dict {tap int stanza node}}
     } \
