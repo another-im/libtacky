@@ -4457,24 +4457,24 @@ test message-search-cancel-suppresses-callback {cancel tag prevents search callb
         set ::result
     } -result UNTOUCHED
 
-test message-search-error-returns-error-dict {search error returns error dict} \
+test message-search-error-fails-the-request {a remote search the archive refuses fails with the reason, -command never hearing an error-shaped page} \
     {*}$msg_common \
     -body {
         msg_prime_search
-        set result {}
+        set ::result NEVER
+        set ::err NEVER
         tacky message search -source remote -acc $acc -chat alice@example.com \
             -query "test" \
-            -command [list apply {{r} { set ::result $r }}]
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{e} { set ::err $e }}]
 
         set iqId [dict get [lindex [$::_client conn get_written] end] attrs id]
         $::_client iq feed [j iq -type error -id $iqId {
-            j error -type cancel { j feature-not-implemented }
+            j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
 
-        list [dict get $result error] \
-             [dict get $result messages] \
-             [dict get $result complete]
-    } -result {1 {} 0}
+        list $::result $::err
+    } -result {NEVER {This server keeps no message archive}}
 
 # Search: hole wrapping
 #
@@ -4793,19 +4793,18 @@ test message-search-diacritic-hit-reports-no-range {the tokenizer strips diacrit
 # Dropping the term and querying anyway would return the tail of the archive
 # as if every message matched, and store+hole each row on the way out.
 
-test message-search-remote-unsupported-sends-no-query {an archive advertising no fulltext field is never queried with the term dropped} \
+test message-search-remote-unsupported-sends-no-query {an archive advertising no fulltext field is never queried with the term dropped, and the search fails saying so} \
     {*}$msg_common \
     -body {
         msg_prime_search_unsupported
-        set ::result {}
+        set ::result NEVER
+        set ::err NEVER
         tacky message search -source remote -acc $acc -chat alice@example.com \
             -query "needle" -limit 10 \
-            -command [list apply {{r} { set ::result $r }}]
-        list [mam_query_count] \
-             [dict get $::result error] \
-             [dict get $::result unsupported] \
-             [llength [dict get $::result messages]]
-    } -result {0 1 1 0}
+            -command [list apply {{r} { set ::result $r }}] \
+            -onerror [list apply {{e} { set ::err $e }}]
+        list [mam_query_count] $::result $::err
+    } -result {0 NEVER {This server cannot search its archive}}
 
 test message-search-remote-unsupported-leaves-cache-alone {a search the archive cannot run stores nothing and holes nothing} \
     {*}$msg_common \

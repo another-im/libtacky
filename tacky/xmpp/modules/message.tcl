@@ -5712,8 +5712,9 @@ snit::type tacky_message {
 
         $self CheckCursor $source $chatJid $before $beforeChat $beforeId
 
-        # A search answers its own failures as a page (error 1); its
-        # -onerror is only for `cancel`'s answer.
+        # A remote search the archive refuses or cannot run fails through
+        # -onerror, as `cancel` answers it; -source both falls back to the
+        # store instead.
         set onerror [expr {[info exists opts(-onerror)] ? $opts(-onerror) : ""}]
         if {$tag ne ""} { $self TagStart $tag callback onerror }
 
@@ -5733,7 +5734,7 @@ snit::type tacky_message {
             }
             remote {
                 $self MamSearch $chatJid $query $limit $beforeId $opts(-field) \
-                    [mymethod OnSearch $chatJid $query $callback $tag]
+                    [mymethod OnSearch $chatJid $query $callback $onerror $tag]
             }
             default {
                 error "search: unknown -source \"$source\""
@@ -5828,17 +5829,16 @@ snit::type tacky_message {
         $self LocalSearch $chatJid $query $limit "" "" $callback
     }
 
-    method OnSearch {chatJid query callback tag mamResult} {
+    method OnSearch {chatJid query callback onerror tag mamResult} {
         # A search the caller cancelled was answered by the cancel: nothing more, an error included.
         if {$tag ne "" && ![info exists ActiveTags($tag)]} return
         if {[dict exists $mamResult error]} {
-            set err [dict create messages {} complete 0 \
-                last "" last_chat_jid "" last_id "" error 1]
-            if {[dict exists $mamResult error_condition]
-                && [dict get $mamResult error_condition] eq "fulltext-unsupported"} {
-                dict set err unsupported 1
+            set cond [dict getdef $mamResult error_condition ""]
+            if {$onerror ne ""} {
+                {*}$onerror [expr {$cond eq "fulltext-unsupported"
+                    ? "This server cannot search its archive"
+                    : [$self ArchiveErrorText $cond]}]
             }
-            {*}$callback $err
             return
         }
 

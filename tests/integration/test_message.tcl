@@ -70,9 +70,14 @@ namespace eval ::test::message_int {
         set var [namespace current]::_search_[incr [namespace current]::_awaitCounter]
         set ${var}_done 0
 
+        # A failure answers as {error TEXT}.
         tacky message search {*}$args \
             -command [list apply {{dv rv result} {
                 set $rv $result
+                set $dv 1
+            }} ${var}_done $var] \
+            -onerror [list apply {{dv rv err} {
+                set $rv [list error $err]
                 set $dv 1
             }} ${var}_done $var]
 
@@ -224,7 +229,7 @@ namespace eval ::test::message_int {
         } -result {1}
 
     test message-int-search-remote-reports-unsupported \
-        {an archive advertising no fulltext field answers unsupported, not the whole archive} \
+        {an archive advertising no fulltext field fails the search saying so, not answering the whole archive} \
         {*}$common -constraints {withServer notEjabberd} \
         -body {
             sendAndReceive "another needle"
@@ -232,8 +237,8 @@ namespace eval ::test::message_int {
 
             set r [searchWait -acc $ROMEO -chat $JULIET \
                        -query "no-such-text-anywhere" -source remote]
-            list [dict exists $r unsupported] [llength [dict get $r messages]]
-        } -result {1 0}
+            set r
+        } -result {error {This server cannot search its archive}}
 
     test message-int-search-both-falls-back-to-store \
         {both still answers from the store when the archive cannot search} \

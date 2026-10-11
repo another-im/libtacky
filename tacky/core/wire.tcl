@@ -289,7 +289,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         file/export             string
         file/plain_copy         string
         file/get_thumbnail      {dict {data base64 mime string width int height int}}
-        message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string error bool unsupported bool}}
+        message/search          {dict {messages {list message} complete bool last int last_chat_jid string last_id string}}
         muc/join                {dict {}}
         muc/get_list            {list {dict {}}}
         muc/discover_rooms      {list {dict {}}}

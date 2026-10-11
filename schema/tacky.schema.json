@@ -1284,12 +1284,10 @@
       "open": true,
       "fields": {
         "complete": {"type": "bool", "required": true},
-        "error": {"type": "bool"},
         "last": {"type": "timestamp_us", "required": true, "doc": "The store's cursor for the next page, 0 when there is none."},
         "last_chat_jid": {"type": "string"},
         "last_id": {"type": "string"},
-        "messages": {"type": "list<Message>", "required": true},
-        "unsupported": {"type": "bool"}
+        "messages": {"type": "list<Message>", "required": true}
       }
     },
     "SearchRow": {
@@ -5437,7 +5435,7 @@
         },
         "search": {
           "kind": "request",
-          "doc": "Search messages, locally or in the archive, a page at a time.",
+          "doc": "Search messages, locally or in the archive, a page at a time. A remote search the archive refuses, or cannot run (no full-text field), is an error reply saying so (it used to be a page with error, and unsupported, set); `both` answers from the store instead.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
