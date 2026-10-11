@@ -203,29 +203,87 @@ test mam-metadata-empty-archive {an empty archive's metadata has every value emp
         list $to $::got
     } -result {{} {start_id {} start_timestamp {} end_id {} end_timestamp {}}}
 
-test mam-metadata-error-text {a refused metadata request reports error with the server's text} \
+test mam-metadata-error-text {a refused metadata request fails with the server's text, -command never hearing it} \
     {*}$mam_common \
     -body {
-        set ::got {}
-        c mam metadata -command {apply {{m} { set ::got $m }}}
+        set ::got NEVER
+        set ::err NEVER
+        c mam metadata -command {apply {{m} { set ::got $m }}} \
+            -onerror {apply {{e} { set ::err $e }}}
         mamf_answer error {
             j error -type cancel {
                 j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas
                 j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body {no metadata here}
             }
         }
-        list [dict get $::got error] [dict get $::got error_text] [dict get $::got end_id]
-    } -result {1 {no metadata here} {}}
+        list $::got $::err
+    } -result {NEVER {no metadata here}}
 
-test mam-metadata-error-condition {a refused metadata request without text reports the condition} \
+test mam-metadata-error-condition {a refused metadata request without text fails with the condition} \
     {*}$mam_common \
     -body {
-        set ::got {}
-        c mam metadata -command {apply {{m} { set ::got $m }}}
+        set ::got NEVER
+        set ::err NEVER
+        c mam metadata -command {apply {{m} { set ::got $m }}} \
+            -onerror {apply {{e} { set ::err $e }}}
         mamf_answer error {
             j error -type cancel {
                 j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas
             }
         }
-        list [dict get $::got error] [dict get $::got error_text]
-    } -result {1 service-unavailable}
+        list $::got $::err
+    } -result {NEVER service-unavailable}
+
+# -- form fields and fulltext_supported refused -----------------------------
+
+test mam-form-fields-error-fails-the-request {a refused form request fails form_fields with the server's text rather than answering no fields} \
+    {*}$mam_common \
+    -body {
+        set ::got NEVER
+        set ::err NEVER
+        c mam form_fields -to room@muc.example.com -command {apply {{f} { set ::got $f }}} \
+            -onerror {apply {{e} { set ::err $e }}}
+        mamf_answer error {
+            j error -type cancel {
+                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body {members only}
+            }
+        }
+        list $::got $::err
+    } -result {NEVER {members only}}
+
+test mam-fulltext-supported-error-fails-and-is-not-cached {a refused form request fails fulltext_supported, and the next call asks again} \
+    {*}$mam_common \
+    -body {
+        set ::got NEVER
+        set ::err NEVER
+        c mam fulltext_supported -chat room@muc.example.com?join \
+            -command {apply {{r} { set ::got $r }}} \
+            -onerror {apply {{e} { set ::err $e }}}
+        mamf_answer error {
+            j error -type wait {
+                j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        set n [mamf_count]
+        c mam fulltext_supported -chat room@muc.example.com?join -command {apply {{r} {}}}
+        list $::got $::err [expr {[mamf_count] - $n}]
+    } -result {NEVER remote-server-timeout 1}
+
+test mam-search-discovery-error-still-means-no-fulltext {a fulltext query whose form request is refused fails as unsupported, as before} \
+    {*}$mam_common \
+    -body {
+        set ::got {}
+        c mam query -to room@muc.example.com -fulltext hello \
+            -command {apply {{r} { set ::got $r }}}
+        mamf_answer error {
+            j error -type cancel {
+                j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }
+        # The disco#info question CacheFields asks next.
+        mamf_answer result {
+            j query -ns http://jabber.org/protocol/disco#info
+        }
+        list [dict get $::got error] [dict get $::got error_condition]
+    } -result {1 fulltext-unsupported}

@@ -116,11 +116,8 @@ snit::type tacky_mam {
             $self SendQuery $queryId $opts
         } elseif {$ftVal ne "" && ![info exists FieldCache($cacheKey)]} {
             # Discover fulltext field before sending query
-            set ffArgs [list -command [mymethod OnFieldsThenQuery $queryId $opts]]
-            if {$cacheKey ne ""} {
-                lappend ffArgs -to $cacheKey
-            }
-            $self form_fields {*}$ffArgs
+            $self RequestFields $cacheKey \
+                [mymethod OnFieldsThenQuery $queryId $opts] ""
         } else {
             $self SendQuery $queryId $opts
         }
@@ -143,11 +140,7 @@ snit::type tacky_mam {
             return
         }
 
-        set ffArgs [list -command [mymethod OnDiscoverFields $toJid $callback]]
-        if {$toJid ne ""} {
-            lappend ffArgs -to $toJid
-        }
-        $self form_fields {*}$ffArgs
+        $self RequestFields $toJid [mymethod OnDiscoverFields $toJid $callback] ""
     }
 
     # fulltextVar ?target?
@@ -159,12 +152,14 @@ snit::type tacky_mam {
         return ""
     }
 
-    # fulltext_supported -chat $jid -command cb
+    # fulltext_supported -chat $jid -command cb ?-onerror ecb?
     # Whether this chat's archive advertises a fulltext field, discovering
     # and caching it first when unknown. Routes like queryChat: a room asks
-    # its own archive, a DM the user's. Callback receives a boolean.
+    # its own archive, a DM the user's. Callback receives a boolean; a
+    # refused form request reaches -onerror (the server's text, else its
+    # condition) and is not cached.
     method fulltext_supported {args} {
-        set defaults [dict create -chat "" -command ""]
+        set defaults [dict create -chat "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
         set callback [dict get $opts -command]
         if {![regexp {(.*)\?join$} [dict get $opts -chat] -> target]} {
@@ -176,11 +171,9 @@ snit::type tacky_mam {
             return
         }
 
-        set ffArgs [list -command [mymethod OnSupportedFields $target $callback]]
-        if {$target ne ""} {
-            lappend ffArgs -to $target
-        }
-        $self form_fields {*}$ffArgs
+        $self RequestFields $target \
+            [mymethod OnSupportedFields $target $callback] \
+            [dict get $opts -onerror]
     }
 
     method OnSupportedFields {target callback fields} {
@@ -352,20 +345,21 @@ snit::type tacky_mam {
         {*}$then
     }
 
-    # metadata ?-to jid? -command cmd
+    # metadata ?-to jid? -command cmd ?-onerror ecb?
     # Queries the MAM archive metadata (oldest/newest message info).
     # Callback receives dict: start_id start_timestamp end_id end_timestamp
     # Empty archive: all values are empty strings.
-    # IQ error: dict includes {error 1}.
+    # IQ error: -onerror, with the server's text or else its condition.
     method metadata {args} {
-        set defaults [dict create -to "" -command ""]
+        set defaults [dict create -to "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
 
         set payload [j metadata -ns urn:xmpp:mam:2]
 
         set iqArgs [list -type get \
                         -payload $payload \
-                        -command [mymethod OnMetadataResponse [dict get $opts -command]]]
+                        -command [mymethod OnMetadataResponse \
+                            [dict get $opts -command] [dict get $opts -onerror]]]
         set toJid [dict get $opts -to]
         if {$toJid ne ""} {
             lappend iqArgs -to $toJid
@@ -374,22 +368,13 @@ snit::type tacky_mam {
         $client iq request {*}$iqArgs
     }
 
-    method OnMetadataResponse {callback stanza} {
+    method OnMetadataResponse {callback onerror stanza} {
         set iqType [xsearch $stanza -get @type]
         if {$iqType eq "error"} {
-            set errText [xsearch $stanza error text -get body]
-            if {$errText eq ""} {
-                set errChild [xsearch $stanza error 0 -get node]
-                if {$errChild ne ""} {
-                    set errText [dict get $errChild tag]
-                }
-            }
-            {*}$callback [dict create \
-                start_id "" start_timestamp "" \
-                end_id "" end_timestamp "" \
-                error 1 error_text $errText]
+            if {$onerror ne ""} { {*}$onerror [stanza_error_text $stanza] }
             return
         }
+        if {$callback eq ""} return
 
         set startId ""
         set startTs ""
@@ -418,35 +403,43 @@ snit::type tacky_mam {
             end_id $endId end_timestamp $endTs]
     }
 
-    # form_fields ?-to jid? -command cmd
+    # form_fields ?-to jid? -command cmd ?-onerror ecb?
     # Queries the MAM archive for supported query filter fields.
     # Callback receives a list of field var names
     # (e.g. {with start end {{urn:xmpp:fulltext:0}fulltext}}).
-    # On error, callback receives empty list.
+    # IQ error: -onerror, with the server's text or else its condition.
     method form_fields {args} {
-        set defaults [dict create -to "" -command ""]
+        set defaults [dict create -to "" -command "" -onerror ""]
         set opts [dict merge $defaults $args]
+        $self RequestFields [dict get $opts -to] \
+            [dict get $opts -command] [dict get $opts -onerror]
+    }
 
-        set payload [j query -ns urn:xmpp:mam:2]
-
+    # The field list of $toJid's archive ("" = ours). With no $onerror an
+    # IQ error answers {} -- "no fulltext field" to our own callers (a
+    # search's discovery, discover_fields); a host's request fails instead.
+    method RequestFields {toJid command onerror} {
         set iqArgs [list -type get \
-                        -payload $payload \
-                        -command [mymethod OnFormFields [dict get $opts -command]]]
-        set toJid [dict get $opts -to]
+                        -payload [j query -ns urn:xmpp:mam:2] \
+                        -command [mymethod OnFormFields $command $onerror]]
         if {$toJid ne ""} {
             lappend iqArgs -to $toJid
         }
-
         $client iq request {*}$iqArgs
     }
 
-    method OnFormFields {callback stanza} {
+    method OnFormFields {callback onerror stanza} {
         set iqType [xsearch $stanza -get @type]
         if {$iqType eq "error"} {
-            {*}$callback {}
+            if {$onerror ne ""} {
+                {*}$onerror [stanza_error_text $stanza]
+            } elseif {$callback ne ""} {
+                {*}$callback {}
+            }
             return
         }
 
+        if {$callback eq ""} return
         set queryNode [xsearch $stanza query -ns urn:xmpp:mam:2]
         if {$queryNode eq ""} {
             {*}$callback {}

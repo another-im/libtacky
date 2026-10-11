@@ -440,7 +440,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
         mam/query               {dict {messages list complete bool}}
-        mam/metadata            {dict {start_timestamp int end_timestamp int error bool}}
+        mam/metadata            {dict {start_timestamp int end_timestamp int}}
         mam/form_fields          list
         mam/fulltext_supported  bool
         omemo/trust_list        {list omemo_trust}

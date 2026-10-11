@@ -647,7 +647,6 @@
       "open": true,
       "fields": {
         "end_timestamp": {"type": "int"},
-        "error": {"type": "bool"},
         "start_timestamp": {"type": "int"}
       }
     },
@@ -4962,7 +4961,7 @@
         },
         "form_fields": {
           "kind": "request",
-          "doc": "The archive's search form fields.",
+          "doc": "The archive's search form fields. A refusal is an error reply with the server's text, or else its condition (it used to answer an empty list).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4972,7 +4971,7 @@
         },
         "fulltext_supported": {
           "kind": "request",
-          "doc": "Whether a chat's archive offers full-text search.",
+          "doc": "Whether a chat's archive offers full-text search. A refused form request is an error reply with the server's text, or else its condition, and is not remembered (it used to answer false).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4982,7 +4981,7 @@
         },
         "metadata": {
           "kind": "request",
-          "doc": "The archive's first and last stamps (XEP-0313 metadata).",
+          "doc": "The archive's first and last stamps (XEP-0313 metadata); an empty archive answers every field empty. A refusal is an error reply with the server's text, or else its condition (it used to be a reply with error set).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

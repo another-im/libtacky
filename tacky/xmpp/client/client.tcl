@@ -55,6 +55,13 @@ proc stanza_error {stanza} {
         text [xsearch $stanza error text -get body]]
 }
 
+# What a refused request fails with: the server's <text/>, or else the
+# defined condition (stanza_error).
+proc stanza_error_text {stanza} {
+    set err [stanza_error $stanza]
+    expr {[dict get $err text] ne "" ? [dict get $err text] : [dict get $err condition]}
+}
+
 # `PRAGMA key` is issued by tacky/core/storage.tcl (tacky::core::storage over the sqlite3
 # package) as the connection's first statement, before
 # anything else touches the file -- which is the only order that works against
