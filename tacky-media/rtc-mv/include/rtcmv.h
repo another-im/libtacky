@@ -154,7 +154,7 @@ typedef struct {
     const char *device_id;     /* NULL / "" = system default; "test" = synthetic */
     int width, height;         /* capture request; 0 = 640x480          */
     int fps;                   /* 0 = 30                                 */
-    int start_bitrate;         /* bps; 0 = 600000                       */
+    int start_bitrate;         /* bps; 0 = 400000                       */
     int want_preview;          /* also expose a pre-encode preview stream */
     const char *stream_dir;    /* see rtcmv_stream_create                */
     /* The camera stopped by itself (unplugged): called once per camera
