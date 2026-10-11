@@ -135,10 +135,12 @@ test answers-message-retryupload {message retry_upload answers, even when there 
         set ::ra_got
     } -result {{ok {}}}
 
-test answers-message-sendfile {message send_file of an uploaded url answers once the row is stored} \
+test answers-message-sendfile {message send_file of an uploaded url answers once the row is stored, with the row's timestamp} \
     {*}$answers_common \
     -body {
         c message send_file -chat a@example.com -url https://up.example.com/f.png \
             -name f.png -size 4 -mime image/png -command [ra_cmd] -onerror [ra_err]
-        set ::ra_got
-    } -result {{ok {}}}
+        set row [lindex [c message messagestore rows a@example.com] 0]
+        list [llength $::ra_got] [lindex $::ra_got 0 0] \
+            [expr {[lindex $::ra_got 0 1] == [dict get $row timestamp]}]
+    } -result {1 ok 1}

@@ -1213,6 +1213,28 @@ test message-send-stored-as-pending {sent message stored with empty server_id an
              [expr {[dict get $msg own_id] ne ""}]
     } -result {{} pending 1}
 
+test message-send-answers-the-row-timestamp {a send answers the stored row's timestamp, the key its <New> carries} \
+    {*}$msg_common \
+    -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        set ::sent NEVER
+        tacky message send -acc $acc -chat alice@example.com -body "outgoing" \
+            -command [list apply {{ts} { set ::sent $ts }}]
+        set msg [lindex [msg_store_latest alice@example.com] 0]
+        list [string is entier -strict $::sent] [expr {$::sent == [dict get $msg timestamp]}]
+    } -result {1 1}
+
+test message-send-refusal-answers-onerror {a send refused before anything is stored answers -onerror, not a timestamp} \
+    {*}$msg_common \
+    -body {
+        set ::sent {}
+        tacky message send -acc $acc -chat alice@example.com -body "hi" \
+            -mentions {{begin 0 end 9 uri xmpp:bob@example.com}} \
+            -command [list apply {{ts} { lappend ::sent ok $ts }}] \
+            -onerror [list apply {{e} { lappend ::sent err }}]
+        list $::sent [llength [msg_store_latest alice@example.com]]
+    } -result {err 0}
+
 # The message row dict carries `encryption` (intent) and `fail_reason`
 # (why a send failed) so the GUI can tell "couldn't encrypt" from a
 # delivery failure and render the right resend affordance. fail_reason

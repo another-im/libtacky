@@ -2974,7 +2974,10 @@ snit::type tacky_message {
     # 0.9.9-alpha6 for XEP-0513 explicit mentions and XEP-0452 room mention
     # notifications -- are accepted and dropped (CheckMentions keeps begin,
     # end and uri): the message goes out as it would without them.
-    method send {args} {
+    #
+    # Answers the stored row's timestamp (the key its <New> carries), so a
+    # host can match the bubble it drew while waiting.
+    tackymethod send {args} {
         array set opts {-mentions {}}
         array set opts $args
         set opts(-body) [XmlText $opts(-body)]
@@ -3067,6 +3070,7 @@ snit::type tacky_message {
             $self MarkWired $oid
             $client write $stanza
         }
+        return [dict get $dbMsg timestamp]
     }
 
     # Look up the replied-to row and resolve its reply id (reply::pick_id).
@@ -3119,6 +3123,8 @@ snit::type tacky_message {
     # from step 3 on -- the OOB stanza, the OMEMO branch, the stored row and
     # every status that follows -- is what must not be written twice, and is
     # not.
+    #
+    # Answers the stored row's timestamp, as `send` does.
     tackymethod send_file {args} {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -kind "" -duration 0 \
@@ -3160,7 +3166,7 @@ snit::type tacky_message {
             # Steps 1 and 2 were the caller's; this is step 3 reached at once,
             # by the same method the file module would have reached it by.
             $self OnUploaded $chatJid $oid $ts $att $encMode $opts(-url)
-            return
+            return $ts
         }
         # A file goes direct when DirectTarget names a device (JINGLE-FT.md
         # §0.1, §3.2); otherwise it uploads, the target being "" there.
@@ -3168,9 +3174,10 @@ snit::type tacky_message {
                 -to $target -path $opts(-path) -att $att \
                 -encrypt [expr {$encMode eq "omemo"}] \
                 -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $opts(-path)]]} {
-            return
+            return $ts
         }
         $self StartUpload $chatJid $oid $ts $opts(-path) $att $encMode
+        return $ts
     }
 
     # --- Albums ---------------------------------------------------------------

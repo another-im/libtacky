@@ -715,6 +715,20 @@ test file-sendfile-optimistic-row {send_file stores the message immediately as u
     set res
 } -result [list 1 uploading url= [file join /tmp uptest_[pid].bin]]
 
+test file-sendfile-answers-the-row-timestamp {send_file answers the stored row's timestamp, with a path and with a url alike} {*}$file_env -body {
+    set tmp /tmp/upts_[pid].bin
+    set f [open $tmp w]; puts -nonewline $f "data"; close $f
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    set byPath [tacky message send_file -acc $acc -chat bob@example.com -path $tmp]
+    set rowPath [lindex [$::_client message messagestore rows bob@example.com] 0]
+    set byUrl [$::_client message send_file -chat carol@example.com \
+        -url https://dl.example/GET/pic.png -name pic.png -size 2048 -mime image/png]
+    set rowUrl [lindex [$::_client message messagestore rows carol@example.com] 0]
+    file delete $tmp
+    list [expr {$byPath == [dict get $rowPath timestamp]}] \
+         [expr {$byUrl == [dict get $rowUrl timestamp]}]
+} -result {1 1}
+
 # origin_id is a reply-target key, so a share's row needs it like a send's does.
 test file-sendfile-records-its-origin-id {a share's row carries an origin id} {*}$file_env -body {
     set tmp /tmp/uporigin_[pid].bin

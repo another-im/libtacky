@@ -436,6 +436,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         log/read                {dict {text string truncated bool path string}}
         debugtap/on             int
         message/raw_xml          string
+        message/send            int
+        message/send_file       int
         message/own_read        {dict {timestamp int unread int}}
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
@@ -916,8 +918,8 @@ proc dispatch {msg} {
     }
     if {$token ne ""} {
         # Only a known schema is worth recording: an unknown key serialises
-        # the same either way, and a method that never replies (send,
-        # send_file, retry_upload) would pin its entry forever.
+        # the same either way, and a method that never replies (a notify
+        # such as retry_upload) would pin its entry forever.
         if {[jsonify has_schema $module/$method]} {
             variable token_schemas
             dict set token_schemas $token $module/$method

@@ -5452,8 +5452,8 @@
           "reply": "SearchPage"
         },
         "send": {
-          "kind": "notify",
-          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack.",
+          "kind": "request",
+          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5463,7 +5463,8 @@
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}
-          }
+          },
+          "reply": "timestamp_us"
         },
         "send_album": {
           "kind": "request",
@@ -5494,7 +5495,7 @@
         },
         "send_file": {
           "kind": "request",
-          "doc": "Send a file: upload it, then send the message that carries it.",
+          "doc": "Send a file: upload it, then send the message that carries it. Answers the stored row's timestamp, the key its <New> carries (it used to answer \"\").",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5515,7 +5516,7 @@
             "url": {"type": "string", "required": false, "doc": "An already uploaded file's URL, in place of -path."},
             "width": {"type": "int", "required": false, "doc": "The original's width in pixels, for a picture or a video (XEP-0446 <width/>); the host's to measure."}
           },
-          "reply": "string"
+          "reply": "timestamp_us"
         },
         "send_location": {
           "kind": "request",
