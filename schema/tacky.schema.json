@@ -5906,7 +5906,7 @@
         },
         "affiliation": {
           "kind": "request",
-          "doc": "Set an occupant's affiliation in a room.",
+          "doc": "Set an occupant's affiliation in a room. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5932,7 +5932,7 @@
         },
         "cancel_config": {
           "kind": "request",
-          "doc": "Cancel a room configuration in progress.",
+          "doc": "Cancel a room configuration in progress. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5942,7 +5942,7 @@
         },
         "create_instant": {
           "kind": "request",
-          "doc": "Create an instant room with the default configuration.",
+          "doc": "Create an instant room with the default configuration. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5988,7 +5988,7 @@
         },
         "destroy_room": {
           "kind": "request",
-          "doc": "Destroy a room we own.",
+          "doc": "Destroy a room we own. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6122,7 +6122,7 @@
         },
         "kick": {
           "kind": "request",
-          "doc": "Kick an occupant (role none).",
+          "doc": "Kick an occupant (role none). Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6276,7 +6276,7 @@
         },
         "role": {
           "kind": "request",
-          "doc": "Set an occupant's role in a room.",
+          "doc": "Set an occupant's role in a room. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6330,7 +6330,7 @@
         },
         "set_config": {
           "kind": "request",
-          "doc": "Submit the room's configuration form.",
+          "doc": "Submit the room's configuration form. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6341,7 +6341,7 @@
         },
         "set_registration": {
           "kind": "request",
-          "doc": "Submit the room's registration form.",
+          "doc": "Submit the room's registration form. Answers \"\" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6747,7 +6747,7 @@
         },
         "publish": {
           "kind": "request",
-          "doc": "Publish our nick over PEP.",
+          "doc": "Publish our nick over PEP. Answers \"\" once the server has stored the PEP nick (it used to answer the server's result stanza); a refusal is an error reply with the server's text.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6757,7 +6757,7 @@
         },
         "set": {
           "kind": "request",
-          "doc": "Set our nick in PEP, vcard-temp and the bookmarks.",
+          "doc": "Set our nick in PEP, vcard-temp and the bookmarks. Answers \"\" once the server has stored the PEP nick (it used to answer the server's result stanza); a refusal is an error reply with the server's text.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
