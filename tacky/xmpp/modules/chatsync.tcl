@@ -966,13 +966,24 @@ snit::type tacky_chatsync {
     # opened with this device's key ({CHATSYNC UNREADABLE}, as for no
     # OMEMO identity here). An error with one of their fixed reasons
     # otherwise, never the text.
-    method openSealed {context ts node} {
+    #
+    # $signer `verified` asks more of the signer: this device, or one of
+    # ours the user verified ({CHATSYNC UNVERIFIED} for one OMEMO would
+    # merely encrypt to). For what changes OMEMO itself (trust decisions,
+    # a chat's encryption): our device list is the server's to serve, and
+    # under blind trust a device it adds is one OMEMO encrypts to, so that
+    # alone would let the server decide them.
+    method openSealed {context ts node {signer usable}} {
         set h [$self OmemoHandle]
         if {$h eq ""} {
             return -code error -errorcode {CHATSYNC UNREADABLE} "no OMEMO identity"
         }
         if {[catch {$self VerifyDraft $h $context $ts $node} r]} {
             return -code error -errorcode {CHATSYNC REFUSED} $r
+        }
+        if {$signer eq "verified" && $r != [$h device_id] && ![OwnDeviceVerified $h [$h account_jid] $r]} {
+            return -code error -errorcode {CHATSYNC UNVERIFIED} \
+                "signed by a device of ours the user has not verified"
         }
         if {[catch {$self OpenDraft $h $context $ts $node} r]} {
             return -code error -errorcode {CHATSYNC UNREADABLE} $r
@@ -1026,6 +1037,16 @@ snit::type tacky_chatsync {
         switch -- [$h trustOf $acc $dev] {
             trusted { return 1 }
             undecided - "" { return [expr {[$h blind_trust] && ![OwnVerified $h $acc]}] }
+        }
+        return 0
+    }
+
+    # Whether $dev, a device of ours, is one the user verified: trusted, not
+    # by blind trust, under the key it was verified with (trust_list's
+    # `verified`).
+    proc OwnDeviceVerified {h acc dev} {
+        foreach row [$h trust_list -jid $acc] {
+            if {[dict get $row device] == $dev} { return [dict get $row verified] }
         }
         return 0
     }

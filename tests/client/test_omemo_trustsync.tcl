@@ -101,6 +101,14 @@ proc ot_event {payload} {
 
 proc ot_logged {pattern} { llength [lsearch -all -glob $::ot_log $pattern] }
 
+# The other own device, 777, verified here: a trust list is taken only from
+# a device of ours the user verified (openSealed `verified`), never from one
+# that blind trust alone would encrypt to.
+proc ot_verify_other {} {
+    $::_client omemo trust -jid $::acc -device 777 -state trusted
+    set ::ot_events {}
+}
+
 # -- publishing ---------------------------------------------------------------
 
 test omemo-trustsync-decision-is-published-bound-to-the-key {trusting a device after checking it, refusing one, or accepting a new key goes to the node sealed to this device and a trusted own device and signed, bound to the key's fingerprint, never in clear; a blind trust does not} \
@@ -135,6 +143,7 @@ test omemo-trustsync-verification-from-another-device-applies-to-the-same-key {a
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
         set h1 [ot_romeo 4242]
         set h2 [ot_romeo 5151]
         ot_fetch 4242; ot_fetch 5151
@@ -145,10 +154,33 @@ test omemo-trustsync-verification-from-another-device-applies-to-the-same-key {a
             [$::_client omemo Usable $ROMEO 5151 [$::_client omemo AnyVerified $ROMEO]] $::ot_events
     } -result [list {trusted 1} 1 0 [list [list $ROMEO 4242 trusted]]]
 
+test omemo-trustsync-list-from-an-own-device-not-verified-is-ignored {a trust list signed by an own device that blind trust alone takes (one the server may have added to our list) is ignored, said at debug, and changes no trust and no stamp, even one making that device itself trusted; once the user verified that device, its next list applies} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set before [$::_client setting get -key omemo.trust_sync_ts]
+        set ts [clock microseconds]
+        set item [ot_from_other $other $ts [list \
+            [list $ROMEO 4242 [$h1 fingerprint] trusted $ts] \
+            [list $acc 777 [$::_client omemo Fingerprint $acc 777] trusted $ts]]]
+        ot_event $item
+        set ignored [list [lrange [ot_row 4242] 0 1] [$::_client omemo trustOf $acc 777] \
+            [expr {[$::_client setting get -key omemo.trust_sync_ts] eq $before}] $::ot_events \
+            [ot_logged "omemotrustsync: an OMEMO trust list on the server was ignored: signed by a device of ours the user has not verified"]]
+        # Verifying it publishes a decision of ours, stamped past that list.
+        ot_verify_other
+        set ts [expr {[clock microseconds] + 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
+        list $ignored [lrange [ot_row 4242] 0 1]
+    } -result {{{undecided 0} undecided 1 {} 1} {trusted 1}}
+
 test omemo-trustsync-decision-for-another-key-is-ignored {a decision another own device made for a key this device does not hold for that device changes nothing here} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
         set h1 [ot_romeo 4242]
         set impostor [omemo_peer $ROMEO 4242]
         set ::ot_peers(4242,x) $impostor
@@ -162,6 +194,7 @@ test omemo-trustsync-decision-waits-for-the-key {a decision for a device whose k
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
         set h1 [ot_romeo 4242]
         set ts [clock microseconds]
         ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] untrusted $ts]]]
@@ -200,6 +233,7 @@ test omemo-trustsync-unsigned-unsealed-or-foreign-list-is-refused {a list in cle
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
         set h1 [ot_romeo 4242]
         ot_fetch 4242
         set ts [clock microseconds]
@@ -217,6 +251,7 @@ test omemo-trustsync-older-list-or-entry-is-ignored {a list stamped no newer tha
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
         set h1 [ot_romeo 4242]
         set h2 [ot_romeo 5151]
         ot_fetch 4242; ot_fetch 5151
@@ -239,6 +274,7 @@ test omemo-trustsync-merged-list-goes-up-when-the-node-is-behind {a decision tak
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
         set h1 [ot_romeo 4242]
         set h2 [ot_romeo 5151]
         ot_fetch 4242; ot_fetch 5151
@@ -250,5 +286,8 @@ test omemo-trustsync-merged-list-goes-up-when-the-node-is-behind {a decision tak
         $::_client conn fire_ready 0
         ::drafts_h::settle $acc
         update
-        list [lindex [ot_row 4242] 0] [lmap e [ot_opened $other] { list [lindex $e 1] [lindex $e 3] }]
+        list [lindex [ot_row 4242] 0] [lmap e [ot_opened $other] {
+            if {[lindex $e 0] ne $ROMEO} continue
+            list [lindex $e 1] [lindex $e 3]
+        }]
     } -result {trusted {{4242 trusted} {5151 untrusted}}}
