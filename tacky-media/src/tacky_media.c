@@ -438,6 +438,20 @@ static void RTC_API cb_data_channel(int pc, int dc, void *ptr)
     raw_push(ptr, IT_DATA_CHANNEL, dc, 0, NULL, NULL);
 }
 
+/* A peer's channel on a pc that is not a data pc (a call's): deleted as it
+ * arrives. With no callback libdatachannel parks it unread, and once its
+ * receive queue (1024 messages) is full the SCTP thread pushing into it
+ * blocks -- one of the process-wide pool's threads, for good: closing the
+ * channel does not stop that queue, only deleting it does, and the pc's
+ * teardown would wait on that thread too. */
+static void RTC_API cb_data_channel_refused(int pc, int dc, void *ptr)
+{
+    (void)pc;
+    (void)ptr;
+    flog(TACKY_MEDIA_LOG_WARNING, "a peer's data channel on a pc that is not a data pc: deleted");
+    dc_destroy(dc);
+}
+
 #ifdef TACKY_MEDIA_TESTING
 /* What libdatachannel does when the pc's channel fails, which a test cannot
  * make it do. */
@@ -1450,8 +1464,9 @@ int tacky_media_create_peer(tacky_media_backend *b, const char *id, const tacky_
     rtcSetSignalingStateChangeCallback(pc->pc, cb_signaling);
     rtcSetTrackCallback(pc->pc, cb_track);
     /* A data pc takes the peer's channel as it arrives (the responder's
-     * side of the data channel above, tacky_media.h); a call's pc has no use for one. */
-    if (pc->data) rtcSetDataChannelCallback(pc->pc, cb_data_channel);
+     * side of the data channel above, tacky_media.h); a call's pc has no use
+     * for one and deletes it (cb_data_channel_refused). */
+    rtcSetDataChannelCallback(pc->pc, pc->data ? cb_data_channel : cb_data_channel_refused);
     pc->next = b->pcs;
     b->pcs = pc;
     b->live++;

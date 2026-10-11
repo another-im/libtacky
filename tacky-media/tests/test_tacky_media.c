@@ -33,6 +33,9 @@
  *             nothing of it in the receiver's queue, libdatachannel's queue
  *             bounded, the sender held back by flow control; then every
  *             message delivered, in order and intact
+ *   refused   a data pc's channel to a pc that is not one (a call's):
+ *             deleted on arrival, the opener told it closed, nothing to
+ *             the other host
  *   sdp       an offer with extmaps answered with and without
  *             TACKY_MEDIA_FLAG_SANITIZE_SDP, a line with no codec of ours,
  *             a line with VP8 at two payload types sending
@@ -1384,6 +1387,39 @@ static void t_flood(void)
     A.route = B.route = 0;
 }
 
+/* A's data channel to a pc of B's that is not a data pc (a call's): B
+ * deletes it as it arrives and tells its host nothing, so A hears it closed.
+ * Before, B set no callback and libdatachannel parked the channel open and
+ * unread, its receive queue blocking an SCTP thread for good once full. */
+static int refused_closed(int from)
+{
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_DATA_CHANNEL &&
+            g_rec[i].i1 == TACKY_MEDIA_DATA_CLOSED && strcmp(g_rec[i].pc, "nodata") == 0)
+            return 1;
+    return 0;
+}
+
+static void t_refused(void)
+{
+    int from = g_nrec;
+    tacky_media_pc *a = NULL;
+    tacky_media_peer_config c = local_cfg(1, TACKY_MEDIA_ROLE_AUTO);
+    EQ(tacky_media_create_peer(A.b, "nodata", &c, &a), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_open_data_channel(a, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, refused_closed, from));
+    settle(0.2);
+    EQ(count(&B, "nodata", TACKY_MEDIA_EV_DATA_CHANNEL, from), 0);
+    tacky_media_pc *b = tacky_media_peer(B.b, "nodata");
+    CHECK(b);
+    EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    A.route = B.route = 0;
+    printf("  refused: the peer's channel on a pc that is not a data pc is closed at once\n");
+}
+
 /* ------------------------------------------------------------------ */
 /* sdp                                                                  */
 /* ------------------------------------------------------------------ */
@@ -2060,6 +2096,7 @@ int main(void)
     printf("lost\n");    t_lost();
     printf("data\n");    t_data();
     printf("flood\n");   t_flood();
+    printf("refused\n"); t_refused();
     printf("sdp\n");     t_sdp();
     printf("orphans\n"); t_orphans();
     printf("errors\n");  t_errors();
