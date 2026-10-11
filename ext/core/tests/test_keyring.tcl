@@ -118,6 +118,13 @@ set info [tacky::core::keyring::info $keys]
 check "pin_device replaces the pin slot and makes it hardware" {[lsort [dict get $info slots]] eq {device passphrase pin} && [dict get $info hardware] eq {pin}}
 check "pin_device unwraps" {[dek_of $keys $pindev] eq $dek}
 check "the pin alone is refused as ARG, told the slot is device-bound" {[errname {tacky::core::keyring::unwrap $keys $pin}] eq "ARG" && [string match {*bound to this device*} [errmsg {tacky::core::keyring::unwrap $keys $pin}]]}
+# One value as the secret and the dek: a 32-byte string that is also a
+# secret dict. The secret's dict conversion frees the byte array the dek
+# was read from, so the command copies the dek out first (audit
+# 2026-10-12); here the dek is not this keyring's, refused as an equal
+# copy is.
+set alias "kind pin secret 0123456789abcdef"
+check "one value as the secret and the dek is read as two equal values are" {[string length $alias] == 32 && [errmsg {tacky::core::keyring::native::set_slot $keys $alias $alias}] eq [errmsg {tacky::core::keyring::native::set_slot $keys [string range "y$alias" 1 end] [string range "x$alias" 1 end]}] && [string match {*not the one this keyring wraps*} [errmsg {tacky::core::keyring::native::set_slot $keys $alias $alias}]]}
 check "the pin with another device does not either" {[errname {tacky::core::keyring::unwrap $keys [dict create kind pin_device secret 1234 device [tacky::core::keyring::random 32]]}] eq "WRONG_SECRET"}
 check "set_slot refuses a dek that is not the one the keyring wraps" {[errname {tacky::core::keyring::set_slot $keys $pin [tacky::core::keyring::random 32]}] eq "ARG" && [dek_of $keys $pindev] eq $dek}
 tacky::core::keyring::set_slot $keys $pin $dek
@@ -195,6 +202,12 @@ check "less than 8 KiB per lane is refused" {[errname {tacky::core::keyring::arg
 check "more than the build's ceiling is refused before allocating" {[errname {tacky::core::keyring::argon2id password $salt 2000000 1 1}] eq "ARG"}
 check "1 GiB and 32 passes, which a backup could ask for until 2026-10-08, are refused" {[errname {tacky::core::keyring::argon2id password $salt 1048576 32 1}] eq "ARG" && [string match {*beyond what this build derives*} [errmsg {tacky::core::keyring::argon2id password $salt 1048576 32 1}]]}
 check "a negative parameter is ARG at the Tcl layer" {[errname {tacky::core::keyring::argon2id password $salt 64 -1 1}] eq "ARG"}
+# One value as the salt and a count: the count's conversion makes it an
+# integer, freeing the byte array the salt was read from, so the command
+# copies the salt out first (audit 2026-10-12). "00000064" is 8 bytes of
+# salt and 64 KiB.
+set alias 00000064
+check "one value as the salt and m derives what two equal values do" {[tacky::core::keyring::native::argon2id password $alias $alias 2 1] eq [tacky::core::keyring::native::argon2id password [string cat 0000 0064] [string cat 00 000064] 2 1]}
 
 puts "-- seal and open"
 set key [tacky::core::keyring::random 32]
