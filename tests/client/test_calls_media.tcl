@@ -1004,6 +1004,22 @@ test media-content-remove-of-the-last-content-ends-the-session \
             [lindex [lindex [calls_events] end] 0]
     } -result {{result {}} {set session-terminate} 0 <Ended>}
 
+test media-content-remove-of-the-audio-beside-a-dropped-data-channel-ends-the-session \
+    {the webrtc-datachannel content dropped from a peer's offer is no content of the call, so removing its audio leaves a void session, which is terminated} \
+    {*}$media_env -body {
+        c.conn feed [calls_jmi_in propose tk-cr2 $::MEDIA_PEER]
+        c.calls accept -sid tk-cr2
+        c.conn feed [media_with_datachannel [media_session_initiate tk-cr2 $::MEDIA_PEER]]
+        media_answer_extdisco
+        c.conn clear
+        c.conn feed [media_action content-remove tk-cr2 $::MEDIA_PEER {
+            j content -creator initiator -name audio
+        }]
+        set term [lsearch -inline -index 1 [media_written] session-terminate]
+        list [lindex [media_written] 0] $term [dict exists [calls_state] tk-cr2] \
+            [lindex [lindex [calls_events] end] 0]
+    } -result {{result {}} {set session-terminate} 0 <Ended>}
+
 test media-session-initiate-naming-another-initiator-is-refused \
     {a session-initiate whose initiator is not its sender is bad-request and the call fails} \
     {*}$media_env -body {

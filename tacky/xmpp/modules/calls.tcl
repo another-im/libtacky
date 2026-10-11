@@ -2426,7 +2426,7 @@ snit::type tacky_calls {
         dict set Calls $sid state new
         dict set Calls $sid jingle 1
         dict set Calls $sid remote_jingle $filtered
-        $self NoteContents $sid $jingle
+        $self NoteContents $sid $filtered
         $self NoteRemoteIce $sid $filtered
         $self AckIq $stanza
         # Fetch ICE servers (XEP-0215) before standing up the pc.
