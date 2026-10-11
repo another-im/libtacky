@@ -6849,7 +6849,7 @@
       "methods": {
         "accept_identity": {
           "kind": "request",
-          "doc": "Accept a device's new identity key: forget the old key and session and start over, undecided (untrusted if the user had refused the device).",
+          "doc": "Accept a device's new identity key: forget the old key and session and start over, undecided (untrusted if the user had refused the device). Since 1.0.0-beta4 the acceptance goes to the account's other devices (omemotrustsync), which accept the same key when they see the device claim it.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7072,7 +7072,7 @@
         },
         "trust": {
           "kind": "request",
-          "doc": "Set a device's trust: undecided, trusted or untrusted. trusted alone is the user's own verification (OmemoTrust's verified); with blind 1, the device is trusted without being verified (blind trust for that one device, the new-device prompt's \"Blind trust\"), and does not end blind trust for that JID's other devices as a verified one does. untrusted is the prompt's \"Decline\".",
+          "doc": "Set a device's trust: undecided, trusted or untrusted. trusted alone is the user's own verification (OmemoTrust's verified); with blind 1, the device is trusted without being verified (blind trust for that one device, the new-device prompt's \"Blind trust\"), and does not end blind trust for that JID's other devices as a verified one does. untrusted is the prompt's \"Decline\". Since 1.0.0-beta4 the decision (not a blind one) goes to the account's other devices bound to the device's key (omemotrustsync), and applies there to that key alone; one made there arrives as <TrustChanged> and <TrustList>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7240,6 +7240,13 @@
       "doc": "Since 1.0.0-beta4. The PEP sync behind the per-chat OMEMO choice for one account (omemochatsync.tcl): whether a chat is encrypted (omemo set_enabled) and its mode (omemo set_mode), for the chats with an explicit choice, as one list on the account's private node urn:tacky:omemo-chats:0 (`<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1) and stamped with the list's own time. Read when the session is ready and on every PEP event: a list that is not sealed, not signed by a device of ours, or no newer than the list here is refused, so the server can neither read it, switch encryption off, nor replay an old choice; a newer one replaces the choices here whole without being published back, told as omemo <Enabled>, <ChatState> and a room's <RoomStatus>. Published whenever set_enabled or set_mode changes a choice here; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/omemochatsync.tcl"],
+      "methods": {},
+      "events": {}
+    },
+    "omemotrustsync": {
+      "doc": "Since 1.0.0-beta4. The PEP sync behind the user's OMEMO trust decisions for one account (omemotrustsync.tcl): each decision about a contact's device or another of ours -- `trusted` after checking it (omemo trust without -blind), `untrusted`, `undecided`, or a new key `accepted` (omemo accept_identity) -- bound to the fingerprint of the key it was about, on the account's private node urn:tacky:omemo-trust:0 (`<decisions xmlns='urn:tacky:omemo-trust:0'><device jid='J' id='D' fp='F' state='S' ts='T'/>...</decisions>`, T in microseconds), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1). A list that is not sealed, not signed by a device of ours, or no newer than the last applied or published is refused; within a list the newest stamp wins per device. A decision from another device applies here only to the same key, and only once this device has itself pinned that key (or, for `accepted`, seen it claimed) under a bundle's signature or the ratchet; until then it waits. A synced `trusted` counts as verified here (it ends blind trust for that contact), and a synced `accepted` accepts the same new key here when this device sees it claimed. What it changes is told as omemo <TrustChanged> and <TrustList>. Blind trust is never synced; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/omemotrustsync.tcl"],
       "methods": {},
       "events": {}
     },

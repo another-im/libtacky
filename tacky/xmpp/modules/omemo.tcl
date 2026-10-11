@@ -145,13 +145,16 @@
 # and the per-chat switches are settings (omemo.blind_trust,
 # omemo.enabled.<jid>, omemo.mode.<jid>, omemo.device_label); the switches
 # and modes are synced with our other devices (omemochatsync.tcl, stamped
-# omemo.chats_ts: chatsTs, chatsSnapshot, applyRemoteChats). The rows of omemo_own, omemo_muc and omemo_verified
+# omemo.chats_ts: chatsTs, chatsSnapshot, applyRemoteChats), and so are the
+# user's trust decisions, bound to the key they were about (omemotrustsync.tcl,
+# rows of omemo_decision: see "Synced with our other devices"). The rows of omemo_own, omemo_muc and omemo_verified
 # are described where they are used. Device lists and bundles are not kept:
 # they are what the server said this connection.
 #
 # Security invariants:
 #   1. A pinned key is replaced by the user (accept_identity, with the
-#      fingerprint they were shown), or by blind trust while it still decides
+#      fingerprint they were shown, here or on another device of ours for
+#      the same key this device sees claimed: TryDecision), or by blind trust while it still decides
 #      for the peer: blind trust on and no device of the peer verified, the
 #      device one the user never looked at (undecided, trusted blind, or
 #      compromised by an earlier change). Then a changed key is taken, as
@@ -262,6 +265,9 @@ namespace eval ::xmpp::client::omemo {
     # "jid device" -> the fingerprint they trusted. Blind trust writes none,
     # so a key trusted that way is told apart from one a person vouched for.
     variable VERIFIED_MODULE omemo_verified
+    # The module name of the trust decisions synced with our other devices
+    # (omemotrustsync.tcl): "jid device" -> {fp F state S ts T done D}.
+    variable DECISION_MODULE omemo_decision
     # How often, and how soon, a device of ours that has only just been
     # listed is asked for its bundle again when it is not there yet: a new
     # device publishes its list before its bundle (OwnBundleGone).
@@ -1177,6 +1183,7 @@ snit::type tacky_omemo {
         }
         catch {after cancel $RepublishToken}
         catch {after cancel $NewDeviceRetry}
+        catch {after cancel $DecisionRetryToken}
         dict for {key retry} $ListRetries { catch {after cancel [dict get $retry token]} }
         $self CancelOwnGone
         $self CancelBundleTimers
@@ -2735,6 +2742,7 @@ snit::type tacky_omemo {
     # there to ask.
     method NewRowMade {jid dev} {
         set k [list $jid $dev]
+        $self RetryDecisions $jid $dev
         if {[dict exists $PendingBlind $k]} {
             dict unset PendingBlind $k
             set row [$self Row $jid $dev]
@@ -3450,6 +3458,7 @@ snit::type tacky_omemo {
         foreach q {legacy v2} { $self ForgetDevice $jid $dev $q }
         $self PutRow $jid $dev [dict remove [dict replace $row key $key trust undecided new_key ""] key_v2 blind]
         $self NoteVerified $jid $dev undecided
+        $self RetryDecisions $jid $dev
         jlog inform "OMEMO $jid/$dev: identity key changed; taken under blind trust"
         $client emit omemo <FingerprintChanged> -jid $jid -device $dev -fingerprint $key
         if {$before ne "undecided"} {
@@ -3473,6 +3482,7 @@ snit::type tacky_omemo {
         if {$trust eq "undecided"} { set trust compromised }
         set new [dict replace $row trust $trust new_key $key]
         if {$new eq $row} { return 0 }
+        $self RetryDecisions $jid $dev
         jlog warn "OMEMO $jid/$dev: identity key changed; [expr {$trust eq [dict get $row trust]
             ? "still $trust, the new key recorded" : "now $trust"}]"
         $self PutRow $jid $dev $new
@@ -6423,6 +6433,9 @@ snit::type tacky_omemo {
         if {$blind} { dict set new blind 1 } else { dict unset new blind }
         $self PutRow $peerJid $peerDev $new
         $self NoteVerified $peerJid $peerDev [expr {$blind ? "blind" : $newState}]
+        # The user's word goes to our other devices (omemotrustsync.tcl);
+        # a blind one is this device's alone.
+        if {!$blind} { $self RecordDecision $peerJid $peerDev $newState }
         if {$current eq $newState} {
             if {$new ne $row} { $self EmitTrustList $peerJid }
             return
@@ -6482,11 +6495,13 @@ snit::type tacky_omemo {
             return
         }
         set row [dict replace $row trust $state]
+        set blind 0
         if {[dict exists $PendingBlind [list $jid $dev]]} {
             dict unset PendingBlind [list $jid $dev]
-            if {$state eq "trusted"} { dict set row blind 1 }
+            if {$state eq "trusted"} { dict set row blind 1; set blind 1 }
         }
         $self PutRow $jid $dev $row
+        if {!$blind} { $self RecordDecision $jid $dev $state }
         $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
         $self EmitTrustList $jid
     }
@@ -6562,10 +6577,18 @@ snit::type tacky_omemo {
             return -code error -errorcode {OMEMO FINGERPRINT_MISMATCH} \
                 "$peerJid/$peerDev now claims another key than the one shown"
         }
+        $self AcceptKey $peerJid $peerDev $newKey
+        $self RecordDecision $peerJid $peerDev accepted
+    }
+
+    # accept_identity's change, once the key is the one the device claims
+    # (new_key): the old key's sessions and bundles go under both profiles
+    # (the key is the device's, whichever profile it speaks), and the device
+    # starts over pinned to $newKey, undecided, or untrusted if it was.
+    method AcceptKey {peerJid peerDev newKey} {
+        set row [$self Row $peerJid $peerDev]
         set before [dict get $row trust]
         set trust [expr {$before eq "untrusted" ? "untrusted" : "undecided"}]
-        # The old key's sessions and bundles go under both profiles: the key
-        # is the device's, whichever profile it speaks.
         foreach q {legacy v2} { $self ForgetDevice $peerJid $peerDev $q }
         $self PutRow $peerJid $peerDev [dict remove [dict replace $row key $newKey trust $trust new_key ""] key_v2]
         $self NoteVerified $peerJid $peerDev $trust
@@ -6656,6 +6679,176 @@ snit::type tacky_omemo {
             $self EmitChatState $jid
         }
         return $touched
+    }
+
+    # -- Synced with our other devices: trust decisions ----------------------
+    #
+    # What the user decided about a device -- trusted after checking it
+    # (`trusted`, never a blind trust), `untrusted`, back to `undecided`, or
+    # a new key accepted (`accepted`, accept_identity) -- goes to the
+    # account's other devices through omemotrustsync.tcl, bound to the key
+    # it was about: {jid device} -> {fp F state S ts T done D}, F the key's
+    # fingerprint (the key pinned when the decision was made; for accepted
+    # the key accepted), T when (microseconds), D whether it is in force
+    # here (local only). Kept as rows of module omemo_decision ("jid dev").
+    # Per device the newest stamp wins. One from another device is applied
+    # here only to the same key, and only to a key this device has itself
+    # pinned (its row's key, for trusted, untrusted and undecided) or seen
+    # claimed (its row's new_key, for accepted) -- each vouched for here by
+    # a bundle's signature or the ratchet (invariant 3) -- so a synced entry
+    # never pins anything; until then it waits (RetryDecisions, whenever a
+    # device's row is made or its key changes). A synced `trusted` is a
+    # verification here too: it ends blind trust for the JID (AnyVerified).
+    # A compromised device is left as it is (only accept_identity, or an
+    # `accepted` for the key it claims, moves it). This device is never in
+    # it.
+    variable Decisions {}
+    variable DecisionsLoaded 0
+    # {jid dev} -> 1 for the waiting decisions to try again, at idle.
+    variable DecisionRetry {}
+    variable DecisionRetryToken ""
+
+    method LoadDecisions {} {
+        if {$DecisionsLoaded} return
+        set DecisionsLoaded 1
+        set Decisions {}
+        if {[catch {$store module_prefix $accountId $::xmpp::client::omemo::DECISION_MODULE ""} rows]} return
+        foreach {key value} $rows {
+            set d [encoding convertfrom utf-8 $value]
+            if {[catch {dict get $d ts}] || [llength $key] != 2} continue
+            dict set Decisions $key $d
+        }
+    }
+
+    method PutDecision {jid dev d} {
+        dict set Decisions [list $jid $dev] $d
+        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            $::xmpp::client::omemo::DECISION_MODULE [list $jid $dev] $d]]}
+    }
+
+    # The user decided $state about $jid's device $dev here: kept, in
+    # force, stamped past the clock and the last decision about it, and
+    # published.
+    method RecordDecision {jid dev state} {
+        if {$Keys eq "" || ($jid eq $accountJid && $dev == $Device)} return
+        set fp [dict getdef [$self Row $jid $dev] key ""]
+        if {$fp eq ""} return
+        $self LoadDecisions
+        set kept [dict getdef $Decisions [list $jid $dev] {}]
+        if {$kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq $state
+                && [dict get $kept done]} return
+        # Past the clock, the last decision about the device and the last
+        # list applied or published (omemotrustsync LastTs), so the sync
+        # tells a decision not yet up by its stamp.
+        set ts [clock microseconds]
+        set last 0
+        catch {set last [$client setting get -key omemo.trust_sync_ts]}
+        if {![string is entier -strict $last]} { set last 0 }
+        foreach floor [list [dict getdef $kept ts 0] $last] {
+            if {$ts <= $floor} { set ts [expr {$floor + 1}] }
+        }
+        $self PutDecision $jid $dev [dict create fp $fp state $state ts $ts done 1]
+        catch {$client omemotrustsync publish}
+    }
+
+    # Every decision kept, {jid J device D fingerprint F state S ts T}, in
+    # force here or waiting: what omemotrustsync publishes.
+    method decisionsSnapshot {} {
+        if {$Keys eq ""} { return {} }
+        $self LoadDecisions
+        set out {}
+        foreach k [lsort [dict keys $Decisions]] {
+            lassign $k jid dev
+            set d [dict get $Decisions $k]
+            lappend out [dict create jid $jid device $dev fingerprint [dict get $d fp] \
+                state [dict get $d state] ts [dict get $d ts]]
+        }
+        return $out
+    }
+
+    # Decisions from another device of ours (omemotrustsync, the list
+    # checked): each newer than the one kept for its device replaces it and
+    # is tried here (TryDecision); an older or equal one is ignored. 1 when
+    # what is kept here has something the list lacks or holds older, so the
+    # list should go up again.
+    method applyRemoteDecisions {entries} {
+        if {$Keys eq ""} { return 0 }
+        $self LoadDecisions
+        set seen {}
+        foreach e $entries {
+            set jid [dict get $e jid]
+            set dev [dict get $e device]
+            set k [list $jid $dev]
+            dict set seen $k [dict get $e ts]
+            if {$jid eq $accountJid && $dev == $Device} continue
+            if {[dict exists $Decisions $k] && [dict get $Decisions $k ts] >= [dict get $e ts]} continue
+            $self PutDecision $jid $dev [dict create fp [dict get $e fingerprint] \
+                state [dict get $e state] ts [dict get $e ts] done 0]
+            $self TryDecision $jid $dev
+        }
+        dict for {k d} $Decisions {
+            if {![dict exists $seen $k] || [dict get $seen $k] < [dict get $d ts]} { return 1 }
+        }
+        return 0
+    }
+
+    # The decisions about $jid ($dev, or all of the JID's) still waiting,
+    # tried again at idle: a row made or a key changed mid-message is left
+    # to finish first.
+    method RetryDecisions {jid {dev ""}} {
+        $self LoadDecisions
+        dict for {k d} $Decisions {
+            if {[dict get $d done]} continue
+            lassign $k j v
+            if {$j ne $jid || ($dev ne "" && $v != $dev)} continue
+            dict set DecisionRetry $k 1
+        }
+        if {[dict size $DecisionRetry] && $DecisionRetryToken eq ""} {
+            set DecisionRetryToken [after idle [mymethod RunDecisionRetry]]
+        }
+    }
+
+    method RunDecisionRetry {} {
+        set DecisionRetryToken ""
+        set due $DecisionRetry
+        set DecisionRetry {}
+        dict for {k _} $due { $self TryDecision {*}$k }
+    }
+
+    # A decision from elsewhere put in force when its key is the one this
+    # device holds for the device (see above); left waiting otherwise.
+    method TryDecision {jid dev} {
+        set k [list $jid $dev]
+        set d [dict getdef $Decisions $k {}]
+        if {$d eq "" || [dict get $d done] || $Keys eq ""} return
+        set row [$self Row $jid $dev]
+        if {$row eq "" || [dict get $row trust] eq "compromised" && [dict get $d state] ne "accepted"} return
+        set fp [dict get $d fp]
+        set state [dict get $d state]
+        if {$state eq "accepted"} {
+            if {[dict get $row key] eq $fp} {
+                # Accepted here already, or taken under blind trust.
+            } elseif {[dict getdef $row new_key ""] eq $fp} {
+                jlog inform "OMEMO $jid/$dev: a new key accepted on another device of ours, accepted here"
+                $self AcceptKey $jid $dev $fp
+            } else {
+                return
+            }
+        } else {
+            if {[dict get $row key] ne $fp} return
+            set before [dict get $row trust]
+            set new [dict remove [dict replace $row trust $state] blind]
+            if {$new ne $row || ($state eq "trusted" && ![$self Verified $jid $dev $fp])} {
+                $self PutRow $jid $dev $new
+                $self NoteVerified $jid $dev $state
+                jlog inform "OMEMO $jid/$dev: $state on another device of ours, here too"
+                if {$before ne $state} {
+                    $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
+                }
+                $self EmitTrustList $jid
+            }
+        }
+        $self PutDecision $jid $dev [dict replace $d done 1]
     }
 
     # The per-chat OMEMO mode: which profiles a chat speaks --
