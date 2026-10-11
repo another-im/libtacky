@@ -362,4 +362,106 @@ namespace eval ::test::mucsub_int {
                 [count $JULIET "after unsubscribing"] \
                 [expr {!![call mucsub subscribed -acc $JULIET -jid $ROOM]}]
         } -result {0 1 0 0}
+
+    # The room made persistent by its owner, romeo, as anotherim-server's
+    # rooms are by default (the rig's are not): a restart keeps it, and its
+    # subscribers, rather than dropping a temporary room.
+    proc makePersistent {} {
+        variable ROMEO
+        variable ROOM
+        set form [call muc get_config -acc $ROMEO -jid $ROOM]
+        set form [::tacky::forms::apply $form [list muc#roomconfig_persistentroom 1]]
+        call muc set_config -acc $ROMEO -jid $ROOM -form $form
+    }
+
+    # ejabberd restarted through its HTTP API (mod_http_api; the rig lets
+    # the loopback run every command but stop and start), as a server
+    # upgrade or a crash would: every room process is gone, and comes back
+    # from the database.
+    proc restartServer {} {
+        package require http
+        set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
+            ? $::env(XMPP_HTTP_PORT) : 5280}]
+        set tok [::http::geturl http://127.0.0.1:$port/api/restart \
+            -type application/json -query "{}" -timeout 20000]
+        try {
+            set code [::http::ncode $tok]
+            set body [::http::data $tok]
+        } finally {
+            ::http::cleanup $tok
+        }
+        if {$code != 200} { error "restart: HTTP $code: [string range $body 0 200]" }
+    }
+
+    # Both accounts down and connected again after the restart, the
+    # catch-up and the domain walk (which asks the conference service for
+    # the subscriptions) done.
+    proc reconnected {} {
+        variable ROMEO
+        variable JULIET
+        set ::test::mucsub_int::_states {}
+        set tag [tacky listen conn <State> [list apply {{argsL} {
+            lappend ::test::mucsub_int::_states [dict get $argsL -acc] [dict get $argsL -state]
+        }}]]
+        try {
+            restartServer
+            foreach acc [list $ROMEO $JULIET] {
+                set ok [pollUntil {[::test::mucsub_int::cameBack $acc]} 120000]
+                if {!$ok} { error "$acc did not connect again after the restart: $::test::mucsub_int::_states" }
+            }
+        } finally {
+            tacky unlisten $tag
+        }
+        # The catch-up and the service walk after the connect.
+        settle 5000
+    }
+
+    # Whether $acc went down and then connected again since the restart.
+    proc cameBack {acc} {
+        set down 0
+        foreach {a st} $::test::mucsub_int::_states {
+            if {$a ne $acc} continue
+            if {$st ne "connected"} { set down 1 } elseif {$down} { return 1 }
+        }
+        return 0
+    }
+
+    # Whether $acc is in the test's room now.
+    proc joined {acc} {
+        variable ROOM
+        expr {![catch {[tacky client $acc] muc is_joined -jid $ROOM} j] && $j}
+    }
+
+    # Last: it restarts the server under every client of the run.
+    test mucsub-int-subscription-survives-a-server-restart \
+        {after ejabberd restarts, the conference service still lists juliet's subscription to the persistent room, the module keeps it, and the room's next message reaches her without a join} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable CHAT
+            makePersistent
+            subscribe
+            reconnected
+            # The room is not joined by anyone yet: the service must find
+            # the subscription in its database, not among running rooms.
+            set listed {}
+            foreach s [call mucsub subscriptions -acc $JULIET] {
+                if {[dict get $s jid] eq $ROOM} { lappend listed [dict get $s nick] }
+            }
+            set kept [expr {!![call mucsub subscribed -acc $JULIET -jid $ROOM]}]
+            # romeo back in the room (muc rejoins it after a reconnect, or
+            # we join it here), then a message that must reach juliet.
+            if {![pollUntil {[::test::mucsub_int::joined $::test::mucsub_int::ROMEO]} 30000]} {
+                joinRoom $ROMEO romeo
+            }
+            romeoSays "after the restart"
+            list $listed $kept [count $JULIET "after the restart"]
+        } \
+        -cleanup {
+            catch {call muc destroy_room -acc $::test::mucsub_int::ROMEO -jid $::test::mucsub_int::ROOM}
+            ::test::mucsub_int::cleanup
+        } \
+        -result {juliet 1 1}
 }
