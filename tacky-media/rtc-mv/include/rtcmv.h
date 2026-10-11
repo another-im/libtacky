@@ -97,7 +97,9 @@ int          rtcmv_stream_publish(RtcmvStream *,
 /* Disconnect the reader, stop serving, remove the socket file. */
 void         rtcmv_stream_destroy(RtcmvStream *);
 /* Remove socket files in dir left by a stream whose process died (they
- * refuse connections). Returns how many were removed; 0 on Windows. */
+ * refuse connections). Only sockets owned by the effective uid are
+ * probed, without blocking (100 ms at most each). Returns how many were
+ * removed; 0 on Windows. */
 int          rtcmv_stream_sweep(const char *dir);
 
 /* Reader side. Connect to a stream by name: returns a blocking fd on
@@ -152,7 +154,7 @@ typedef struct {
     const char *device_id;     /* NULL / "" = system default; "test" = synthetic */
     int width, height;         /* capture request; 0 = 640x480          */
     int fps;                   /* 0 = 30                                 */
-    int start_bitrate;         /* bps; 0 = 600000                       */
+    int start_bitrate;         /* bps; 0 = 400000                       */
     int want_preview;          /* also expose a pre-encode preview stream */
     const char *stream_dir;    /* see rtcmv_stream_create                */
     /* The camera stopped by itself (unplugged): called once per camera
@@ -166,9 +168,14 @@ RtcmvSender *rtcmv_sender_new(const RtcmvSenderConfig *);
 void         rtcmv_sender_destroy(RtcmvSender *);   /* implicit detach   */
 
 /* Resolve the "VP8" payload type off the track, chain the inbound
- * PLI/REMB handlers, wire the RTP send path. */
+ * PLI/REMB handlers, wire the RTP send path, open the camera. A camera
+ * that does not open leaves the sender attached (0), with nothing to
+ * send until rtcmv_sender_reopen opens one. */
 int rtcmv_sender_attach(RtcmvSender *, int rtc_track);
 int rtcmv_sender_detach(RtcmvSender *);
+/* Start sending. -1 when not attached, when the camera has stopped, or
+ * when none is open: then the sender is still armed, and a camera
+ * rtcmv_sender_reopen opens starts at once. */
 int rtcmv_sender_start(RtcmvSender *);
 int rtcmv_sender_reopen(RtcmvSender *, const char *device_id);
 int rtcmv_sender_set_enabled(RtcmvSender *, int on);  /* camera mute     */

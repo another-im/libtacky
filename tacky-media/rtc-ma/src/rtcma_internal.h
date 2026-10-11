@@ -265,7 +265,19 @@ typedef struct {
     /* The payload rtcma_recv_track_pull_pcm takes off the buffer: here,
      * not on the audio thread's stack. */
     uint8_t          opus_buf[RTCMA_JITTER_MAX_PAYLOAD];
+    /* The decode-failure log's throttle (rtcma_track.c): failures since
+     * attach, those not logged since the last line, and when that line
+     * was. Audio thread only. */
+    uint64_t         decode_fail;
+    uint64_t         decode_fail_held;
+    int64_t          decode_fail_log_ns;
 } RtcmaRecvTrack;
+
+/* A peer's packet whose TOC parses but whose body does not decode fails
+ * on every pull, 50 times a second: the first RTCMA_DECODE_FAIL_BURST
+ * failures are logged, then at most one line a second, saying how many
+ * went unlogged. */
+#define RTCMA_DECODE_FAIL_BURST 4
 
 typedef struct {
     int              rtc_track_id;    /* -1 when not attached */

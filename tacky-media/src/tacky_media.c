@@ -36,8 +36,13 @@
  * 1024 messages) fills while the host is busy; then its SCTP thread waits,
  * usrsctp's receive buffer (1 MiB) fills and the window closes: the peer's
  * buffered amount grows and its own pacing holds it back. What waits for a
- * host that does not poll is bounded by those two, 16 MiB plus 1 MiB for
- * the 16 KiB chunks of TACKY_MEDIA_DATA_CHUNK, and nothing is dropped.
+ * host that does not poll is bounded by those two, per channel: 1024
+ * messages plus 1 MiB, nothing dropped. In bytes that is the peer's
+ * message size times 1024: 16 MiB for the 16 KiB chunks of
+ * TACKY_MEDIA_DATA_CHUNK, which the clients we know send, and 256 MiB for
+ * a peer sending the largest message libdatachannel takes (its local
+ * max-message-size, 256 KiB). Advertising a smaller max-message-size would
+ * cap it, at the cost of refusing a peer whose chunks are larger.
  * Switching to pull mode only past a cap, the other way to do it, would
  * have to clear the message callback from inside that callback, which
  * destroys libdatachannel's std::function while it runs. */
@@ -740,7 +745,9 @@ static void finish_section(section *s, const char *start, const char *end)
             size_t i = 9;
             int v = 0, digits = 0;
             while (i < n && isdigit((unsigned char)l[i]) && digits < 4) { v = v * 10 + (l[i] - '0'); i++; digits++; }
-            if (digits && i < n && l[i] == ' ' && ci_prefix(l + i + 1, n - i - 1, codec)) s->pt = v;
+            /* An RTP payload type is 7 bits: one past 127 is no codec of
+             * this line, and the search goes on. */
+            if (digits && v <= 127 && i < n && l[i] == ' ' && ci_prefix(l + i + 1, n - i - 1, codec)) s->pt = v;
         }
     }
     if (s->pt < 0) return;
@@ -751,6 +758,22 @@ static void finish_section(section *s, const char *start, const char *end)
             sb_str(&s->lines, "\r\n");
         }
     }
+}
+
+/* The most m-lines a remote description may carry. A call is one audio and
+ * one video line, a data pc one application line; the cap is far above
+ * any of those and keeps an offer from making a track and an event per
+ * line by the thousand, each line's mid checked against every track
+ * (have_mid), under the backend's lock. */
+#define TM_MAX_MLINES 64
+
+static size_t count_mlines(const char *sdp)
+{
+    size_t n, k = 0;
+    const char *after, *l;
+    for (const char *p = sdp; (l = next_line(p, &n, &after)); p = after)
+        k += line_starts(l, n, "m=");
+    return k;
 }
 
 /* The audio and video m-sections of an SDP; *count of them. */
@@ -1113,7 +1136,7 @@ static int deliver(tacky_media_backend *b, item *it)
 }
 
 /* Data messages pulled per channel per round, at most: 1 MiB of 16 KiB
- * chunks. A host slower than the wire still gets back to its loop, and
+ * chunks (16 MiB of the largest a peer may send). A host slower than the wire still gets back to its loop, and
  * the rest waits in libdatachannel, holding the peer back. */
 #define PULL_BUDGET 64
 
@@ -1674,6 +1697,13 @@ int tacky_media_set_remote_description(tacky_media_pc *pc, const char *sdp, cons
 {
     if (!sdp || !valid_type(type, 1)) return TACKY_MEDIA_E_INVALID;
     PC_ENTER(pc);
+    const size_t mlines = count_mlines(sdp);
+    if (mlines > TM_MAX_MLINES) {
+        char why[96];
+        snprintf(why, sizeof(why), "%zu m-lines, more than the %d taken", mlines, TM_MAX_MLINES);
+        emit_error(pc, "setRemoteDescription", why, 1, TACKY_MEDIA_DEVICE_NONE, type);
+        PC_LEAVE(TACKY_MEDIA_OK);
+    }
     arq_node *added = strcmp(type, "offer") == 0 ? pre_add_tracks(pc, sdp) : NULL;
     uint64_t mark = arq_mark(&b->q);
     ldc_clear();

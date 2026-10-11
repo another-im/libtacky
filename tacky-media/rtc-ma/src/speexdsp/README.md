@@ -21,7 +21,11 @@ resampler, no echo canceller. The files are verbatim from the release except
 Built with `FLOATING_POINT`, `EXPORT=` and `DISABLE_WARNINGS`, and without
 `HAVE_CONFIG_H` so no generated `config.h` is needed. `DISABLE_WARNINGS`
 matters: four `fprintf(stderr)` calls are reachable from the playback path,
-and that path runs on the audio device thread.
+and that path runs on the audio device thread. And with `-fwrapv`:
+`jitter.c` subtracts timestamps cast to `spx_int32_t` (`jitter_buffer_put`'s
+late-packet timing, `jitter_buffer_get`'s offsets), which overflows when a
+peer's RTP timestamps cross 0x80000000; the code wants the wrap, and
+`-fwrapv` makes it defined rather than undefined behaviour.
 
 `rtcma_jitter.c` is the adapter. It drives the buffer in RTP timestamp units
 and hands it a no-op destroy callback, which puts it in zero-copy mode and

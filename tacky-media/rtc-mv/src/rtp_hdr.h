@@ -1,11 +1,8 @@
 /* rtp_hdr.h - RFC 3550 fixed header parse.
  *
- * VENDORED. Byte-identical copies live at
- *   rtc-ma/src/rtp_hdr.h
- *   rtc-mv/src/rtp_hdr.h
- * along with the equally identical tests/test_rtp_hdr.c. Edit one, copy
- * to the other; the shared test is what catches a divergence, since the
- * two libraries have no build-time relationship.
+ * rtc-mv's own, tested by tests/test_rtp_hdr.c. rtc-ma does not use it:
+ * it parses with its own rtcma_parse_rtp (rtc-ma/src/rtcma_track.c),
+ * which unlike this one takes a padding count of 0.
  *
  * RFC 3550 only. No payload-format knowledge (no VP8 descriptor, no PT
  * filtering) and no size policy - callers layer that on top. Reports

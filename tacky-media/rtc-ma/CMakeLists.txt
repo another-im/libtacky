@@ -97,10 +97,14 @@ set(_rtcma_sources
 
 # See src/speexdsp/README.md. HAVE_CONFIG_H stays undefined so no
 # configure-generated header is needed, and DISABLE_WARNINGS keeps
-# speexdsp's fprintf(stderr) calls off the audio device thread.
+# speexdsp's fprintf(stderr) calls off the audio device thread. -fwrapv:
+# jitter.c subtracts RTP timestamps cast to spx_int32_t (the late-packet
+# timing in jitter_buffer_put, the offsets in jitter_buffer_get), and a
+# peer's timestamps crossing 0x80000000 overflow those; it relies on the
+# wrap, which -fwrapv makes defined.
 set_source_files_properties(src/speexdsp/jitter.c PROPERTIES
   COMPILE_DEFINITIONS "FLOATING_POINT;EXPORT=;DISABLE_WARNINGS"
-  COMPILE_OPTIONS "-Wno-sign-compare;-Wno-unused-parameter")
+  COMPILE_OPTIONS "-Wno-sign-compare;-Wno-unused-parameter;-fwrapv")
 
 # miniaudio is dlopen-based - PipeWire/PulseAudio/ALSA/JACK are picked at
 # runtime. No link-time audio backend deps; just libdl + libm + pthread.

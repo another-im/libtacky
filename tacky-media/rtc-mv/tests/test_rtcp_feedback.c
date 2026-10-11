@@ -222,8 +222,9 @@ int main(void)
     assert(wait_seen(W_NOTOPEN, 3000));
     rtcmv_sender_destroy(idle);
 
-    /* A camera that does not open leaves the sender attached and startable,
-     * sending nothing. */
+    /* A camera that does not open leaves the sender attached; starting
+     * it reports the failure instead of success, and leaves it armed, so
+     * a camera opened later runs at once. */
     unsetenv("RTCMV_CAMERA");
     RtcmvSenderConfig nc = sc;
     nc.device_id = "/nonexistent/video9";
@@ -231,9 +232,12 @@ int main(void)
     assert(blind);
     assert(rtcmv_sender_attach(blind, tr_idle) == 0);
     assert(atomic_load(&g_seen[W_NOCAM]) && atomic_load(&g_seen[W_NODEV]));
+    assert(rtcmv_sender_start(blind) == -1);
+    setenv("RTCMV_CAMERA", "test", 1);
+    assert(rtcmv_sender_reopen(blind, "") == 0);
+    assert(rtcmv_sender_camera_failed(blind) == 0);
     assert(rtcmv_sender_start(blind) == 0);
     rtcmv_sender_destroy(blind);
-    setenv("RTCMV_CAMERA", "test", 1);
     atomic_store(&g_seen[W_NODEV], 0);
     rtcDeletePeerConnection(pc_idle);
 

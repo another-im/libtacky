@@ -167,24 +167,21 @@ bool rtcma_jitter_put(RtcmaJitter *j, uint32_t timestamp, uint16_t seq,
     /* speexdsp stores a packet only if it is not hopelessly late, that is
      * if timestamp + span + delay_step reaches its play point, and when it
      * refuses one it does not call destroy: the slot would stay live for
-     * ever. Reclaim those here. It is exact because the same put began by
-     * dropping, through destroy, every stored packet that had ended at or
-     * before the play point, and the play point has not moved since; so a
-     * live slot that fails the test now is one speexdsp never took. While
-     * the buffer is resynchronising after a reset its play point is zero
-     * and it stores everything, so there is nothing to reclaim then and
-     * the test is skipped: a leftover from an earlier put waits for the
-     * next one after the resync. */
-    if (play_ts != 0) {
+     * ever. Take back the slot of this packet alone, by the negation of
+     * that same test (speexdsp's GE32, on the same play point: a put does
+     * not move it). Every other live slot is one speexdsp holds, or gave
+     * back through destroy, and is left alone: a sweep over the whole pool
+     * by this test freed a packet speexdsp had stored during a resync that
+     * ends within delay_step of 2^31 samples ahead of the play point, where
+     * speexdsp's own expiry test and this one disagree under int32 wrap,
+     * and the next put then reused the slot under it. While the buffer is
+     * resynchronising after a reset (play point zero) it stores everything,
+     * so there is nothing to take back then. */
+    if (play_ts != 0 && slot->live) {
         spx_int32_t step = 0;
         jitter_buffer_ctl(j->jb, JITTER_BUFFER_GET_DELAY_STEP, &step);
-        for (int i = 0; i < RTCMA_JITTER_SLOTS; ++i) {
-            RtcmaJitterSlot *s = &j->pool[i];
-            if (s->live && ts_lt(s->ts + (uint32_t)s->span + (uint32_t)step,
-                                 play_ts)) {
-                s->live = false;
-            }
-        }
+        if (ts_lt(timestamp + (uint32_t)span + (uint32_t)step, play_ts))
+            slot->live = false;
     }
 
     pthread_mutex_unlock(&j->lock);

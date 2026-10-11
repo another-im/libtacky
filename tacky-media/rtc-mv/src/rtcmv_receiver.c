@@ -73,6 +73,10 @@ struct RtcmvReceiver {
     atomic_uint kf_gen;       /* keyframes admitted (rtcmv_kfgate_*_gen) */
 
     atomic_uint frames_in, frames_dec;
+
+    /* The WARN lines a peer drives once a packet or a frame, throttled
+     * (RTCMV_WARN_RATED); all under cb_lock. */
+    RtcmvLogRate lr_gate, lr_loss, lr_parse;
 };
 
 /* At most one keyframe request per 250 ms. */
@@ -185,7 +189,9 @@ static void reasm_on_frame(const uint8_t *frame, size_t len, int keyframe,
      * wasn't - decoding it would just extend the corruption to the screen
      * instead of leaving the last good frame up. */
     if (!rtcmv_kfgate_admit(&r->need_keyframe, keyframe)) {
-        RTCMV_WARN("gate dropped interframe ts=%u len=%zu (waiting for keyframe)", ts, len);
+        RTCMV_WARN_RATED(&r->lr_gate,
+                         "gate dropped interframe ts=%u len=%zu (waiting for keyframe)",
+                         ts, len);
         return;
     }
     RTCMV_DBG("reassembled frame ts=%u len=%zu keyframe=%d", ts, len, keyframe);
@@ -236,7 +242,7 @@ static void reasm_on_frame(const uint8_t *frame, size_t len, int keyframe,
 static void reasm_want_key(void *ud)
 {
     RtcmvReceiver *r = ud;
-    RTCMV_WARN("frame loss detected by reassembler");
+    RTCMV_WARN_RATED(&r->lr_loss, "frame loss detected by reassembler");
     rtcmv_kfgate_on_loss(&r->need_keyframe);
     receiver_request_keyframe(r);
 }
@@ -266,7 +272,7 @@ static void on_msg(int id, const char *msg, int size, void *ptr)
         } else if (rtcmv_rtp_parse((const uint8_t *)msg, (size_t)size, &v) != 0) {
             /* Malformed: its sequence number stays a hole, so the frame
              * it belonged to is given up, not completed without it. */
-            RTCMV_WARN("rtp parse failed, size=%d", size);
+            RTCMV_WARN_RATED(&r->lr_parse, "rtp parse failed, size=%d", size);
         } else if (r->pt_known && !r->pt_ok[v.pt & 0x7f]) {
             RTCMV_DBG("dropping packet pt=%u (not VP8's) seq=%u", v.pt, v.seq);
             rtcmv_reasm_note_seq(r->reasm, v.seq, v.ssrc);

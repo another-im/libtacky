@@ -523,7 +523,9 @@ TACKY_MEDIA_API int tacky_media_set_local_description(tacky_media_pc *pc, const 
  * after the description applied; an offer with one line is libdatachannel's
  * own, which reports the peer's track itself. The answer follows as
  * localDescription (autoAnswer). An SDP libdatachannel rejects is
- * `error op setRemoteDescription fatal 1 sdp_type <type>`. */
+ * `error op setRemoteDescription fatal 1 sdp_type <type>`; so, in
+ * libtackymedia, is one with more than 64 m-lines, and a line's codec at a
+ * payload type past 127 is not one it decodes. */
 TACKY_MEDIA_API int tacky_media_set_remote_description(tacky_media_pc *pc, const char *sdp, const char *type);
 
 /* One candidate of the peer's (addRemoteCandidate); `mid` NULL or "" for the

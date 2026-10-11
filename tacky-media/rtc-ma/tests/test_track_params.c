@@ -12,8 +12,9 @@
  *      override out of range, a second attach on a bound track.
  *   3. pull_pcm's decode paths that a well-behaved peer never takes:
  *      a packet opus cannot decode (as a frame and as the FEC source for
- *      a gap), and a packet overlapping audio already played, whose
- *      overlap is dropped - all of it when the whole packet was played.
+ *      a gap, and a stream of them, whose failures are logged throttled),
+ *      and a packet overlapping audio already played, whose overlap is
+ *      dropped - all of it when the whole packet was played.
  *   4. The logger: the level filter, a callback, and the stderr sink.
  */
 
@@ -163,6 +164,20 @@ static void attach_refusals(int pc)
     rtcma_recv_track_detach(&r);
     rtcma_recv_track_detach(NULL);
 
+    /* A media section longer than 4 KB (a peer's many codecs, rtcp-fb
+     * lines and extmaps): the description is fetched whole, so its fmtp
+     * still counts, rather than the attach failing on a fixed buffer. */
+    static char longp[6000];
+    int lp = snprintf(longp, sizeof(longp), "sprop-stereo=1;x-pad=");
+    memset(longp + lp, 'p', sizeof(longp) - (size_t)lp - 1);
+    int big = add_track(pc, RTC_CODEC_OPUS, 111, "r2", longp);
+    assert(rtcGetTrackDescription(big, NULL, 0) > 4096);
+    assert(rtcma_recv_track_attach(&r, big, 0, 0) == 0);
+    assert(r.channels == 2);
+    rtcma_recv_track_detach(&r);
+    assert(rtcma_send_track_attach(&s, big, 0, 0) == 0);
+    rtcma_send_track_detach(&s);
+
     /* Detached: pull is silence, and argument errors are errors. */
     int16_t pcm[RTCMA_DECODE_MAX_SAMPLES * 2];
     assert(rtcma_recv_track_pull_pcm(&r, pcm, sizeof(pcm) / 2) == 0);
@@ -190,6 +205,12 @@ static void free_recv(RtcmaRecvTrack *t)
 {
     opus_decoder_destroy(t->dec);
     rtcma_jitter_destroy(&t->jitter);
+}
+
+static int g_decode_lines;
+static void count_decode_lines(rtcmaLogLevel level, const char *msg)
+{
+    if (level == RTCMA_LOG_ERROR && strstr(msg, "opus_decode")) g_decode_lines++;
 }
 
 static void decode_paths(void)
@@ -247,6 +268,25 @@ static void decode_paths(void)
     assert(rtcma_recv_track_pull_pcm(&t, out, cap) == 960);
     assert(rtcma_jitter_put(&t.jitter, 0, 1, good, good_len, 1920));
     assert(rtcma_recv_track_pull_pcm(&t, out, cap) == 0);
+    free_recv(&t);
+
+    /* A peer sending such packets steadily: every pull fails, but only
+     * the first few failures are logged, then one line a second at most,
+     * so the host's sink is not hit from the audio thread 50 times a
+     * second. All of them are counted. */
+    fake_recv(&t);
+    rtcmaInitLogger(RTCMA_LOG_VERBOSE, count_decode_lines);
+    g_decode_lines = 0;
+    int fails = 0;
+    for (uint32_t i = 0; i < 40; ++i)
+        assert(rtcma_jitter_put(&t.jitter, i * 960, (uint16_t)i, broken,
+                                sizeof(broken), 960));
+    for (int i = 0; i < 40; ++i)
+        fails += rtcma_recv_track_pull_pcm(&t, out, cap) == -1;
+    assert(fails >= 20 && t.decode_fail == (uint64_t)fails);
+    assert(g_decode_lines >= RTCMA_DECODE_FAIL_BURST
+           && g_decode_lines <= RTCMA_DECODE_FAIL_BURST + 1);
+    rtcmaInitLogger(RTCMA_LOG_VERBOSE, log_cb);
     free_recv(&t);
 
     opus_encoder_destroy(enc);

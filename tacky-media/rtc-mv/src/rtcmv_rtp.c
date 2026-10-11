@@ -169,6 +169,7 @@ struct RtcmvReasm {
     uint16_t prev_next;
     uint32_t ssrc;
     RtcmvReasmStats stats;
+    RtcmvLogRate lr_lost, lr_cap;   /* the peer-driven WARN lines below */
 };
 
 /* How many packets past the hole we'll wait for a straggler before
@@ -188,6 +189,18 @@ int rtcmv_kf_throttle(int64_t *last_ns, int64_t now_ns, int64_t min_gap_ns)
     if (*last_ns != 0 && now_ns - *last_ns < min_gap_ns) return 0;
     *last_ns = now_ns;
     return 1;
+}
+
+long long rtcmv_lograte(RtcmvLogRate *r, int64_t now_ns)
+{
+    if (++r->count > RTCMV_LOGRATE_BURST && now_ns - r->last_ns < 1000000000LL) {
+        r->held++;
+        return -1;
+    }
+    const long long held = (long long)r->held;
+    r->held    = 0;
+    r->last_ns = now_ns;
+    return held;
 }
 
 void rtcmv_reasm_stats(const RtcmvReasm *r, RtcmvReasmStats *out)
@@ -277,8 +290,9 @@ static void reasm_emit(RtcmvReasm *r)
          * Asking here shuts the receiver's gate until a keyframe is
          * admitted and sends the PLI; without it they decode against a
          * stale reference, silently, until the sender's next keyframe. */
-        RTCMV_WARN("frame ts=%u over the %d-byte reassembly cap: dropped",
-                   r->ts, RTCMV_REASM_MAX_FRAME);
+        RTCMV_WARN_RATED(&r->lr_cap,
+                         "frame ts=%u over the %d-byte reassembly cap: dropped",
+                         r->ts, RTCMV_REASM_MAX_FRAME);
         r->stats.frames_abandoned++;
         reasm_req_key(r);
     }
@@ -419,8 +433,9 @@ static void reasm_push1(RtcmvReasm *r, const RtcmvRtpView *v)
         /* An interframe after a gap depends on a frame we never got. */
         if (r->have_prev && v->ssrc == r->ssrc &&
             seq_cmp(v->seq, r->prev_next) > 0 && (v->payload[0] & 0x01)) {
-            RTCMV_WARN("frame lost between frames: seq %u, expected %u",
-                       v->seq, r->prev_next);
+            RTCMV_WARN_RATED(&r->lr_lost,
+                             "frame lost between frames: seq %u, expected %u",
+                             v->seq, r->prev_next);
             r->stats.frames_missing++;
             reasm_req_key(r);
         }
