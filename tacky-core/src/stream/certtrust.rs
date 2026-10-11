@@ -170,63 +170,88 @@ pub fn describe(host: &str, der: &[u8]) -> CertReport {
 /// RFC 5929 §4.1's `tls-server-end-point` channel binding for a server
 /// certificate: its DER hashed with the hash of its own signature algorithm,
 /// SHA-256 where that is MD5 or SHA-1 -- and here also where the algorithm
-/// names no hash of its own (Ed25519, Ed448) or one this cannot read, the
-/// choice other XMPP implementations make, since RFC 5929 has no rule for
-/// them. What `HT-SHA-256-ENDP` (XEP-0484) binds a FAST token to.
-pub fn tls_server_end_point(der: &[u8]) -> Vec<u8> {
-    use sha2::{Sha384, Sha512};
-    match end_point_hash(der) {
+/// names no hash of its own (Ed25519, Ed448), the choice other XMPP
+/// implementations make, since RFC 5929 has no rule for them. `None` for a
+/// signature algorithm (or an RSASSA-PSS hash) this does not know, or a
+/// certificate it cannot read: a binding guessed with another hash than the
+/// server's would only fail, so none is offered. What `HT-SHA-256-ENDP`
+/// (XEP-0484) binds a FAST token to.
+pub fn tls_server_end_point(der: &[u8]) -> Option<Vec<u8>> {
+    use sha2::{Sha224, Sha384, Sha512};
+    Some(match end_point_hash(der)? {
+        EndPointHash::Sha224 => Sha224::digest(der).to_vec(),
+        EndPointHash::Sha256 => Sha256::digest(der).to_vec(),
         EndPointHash::Sha384 => Sha384::digest(der).to_vec(),
         EndPointHash::Sha512 => Sha512::digest(der).to_vec(),
-        EndPointHash::Sha256 => Sha256::digest(der).to_vec(),
-    }
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum EndPointHash {
+    Sha224,
     Sha256,
     Sha384,
     Sha512,
 }
 
 /// The hash `tls_server_end_point` uses for a certificate, read off its
-/// outer `signatureAlgorithm` (RFC 5280 §4.1.1.2).
-fn end_point_hash(der: &[u8]) -> EndPointHash {
-    // sha384WithRSAEncryption, sha512WithRSAEncryption; ecdsa-with-SHA384,
-    // -SHA512 (the OIDs' DER contents).
+/// outer `signatureAlgorithm` (RFC 5280 §4.1.1.2); `None` when that is not
+/// one this knows.
+fn end_point_hash(der: &[u8]) -> Option<EndPointHash> {
+    // The OIDs' DER contents. PKCS #1: md5-, sha1-, sha224-, sha256-,
+    // sha384-, sha512WithRSAEncryption and RSASSA-PSS.
+    const RSA_MD5: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x04];
+    const RSA_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05];
+    const RSA_SHA224: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0e];
+    const RSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
     const RSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
     const RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
     const RSA_PSS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a];
+    // ecdsa-with-SHA1, -SHA224, -SHA256, -SHA384, -SHA512 (RFC 5758).
+    const ECDSA_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01];
+    const ECDSA_SHA224: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x01];
+    const ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
     const ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
     const ECDSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04];
-    // id-sha384, id-sha512 (NIST), as RSASSA-PSS names its hash.
+    // id-dsa-with-sha1, dsa-with-sha224, dsa-with-sha256.
+    const DSA_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x03];
+    const DSA_SHA224: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x01];
+    const DSA_SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x02];
+    // id-Ed25519, id-Ed448 (RFC 8410): no hash of their own.
+    const ED25519: &[u8] = &[0x2b, 0x65, 0x70];
+    const ED448: &[u8] = &[0x2b, 0x65, 0x71];
+    // id-sha1, id-sha224, id-sha256, id-sha384, id-sha512, as RSASSA-PSS
+    // names its hash.
+    const SHA1: &[u8] = &[0x2b, 0x0e, 0x03, 0x02, 0x1a];
+    const SHA224: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04];
+    const SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
     const SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
     const SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
-    let alg = || -> Option<(&[u8], &[u8])> {
-        let (cert, _) = der_expect(der, 0x30)?;
-        let (_, rest) = der_expect(cert, 0x30)?; // tbsCertificate
-        let (alg, _) = der_expect(rest, 0x30)?; // signatureAlgorithm
-        let (oid, params) = der_expect(alg, 0x06)?;
-        Some((oid, params))
-    };
-    let Some((oid, params)) = alg() else { return EndPointHash::Sha256 };
+    let (cert, _) = der_expect(der, 0x30)?;
+    let (_, rest) = der_expect(cert, 0x30)?; // tbsCertificate
+    let (alg, _) = der_expect(rest, 0x30)?; // signatureAlgorithm
+    let (oid, params) = der_expect(alg, 0x06)?;
     match oid {
-        RSA_SHA384 | ECDSA_SHA384 => EndPointHash::Sha384,
-        RSA_SHA512 | ECDSA_SHA512 => EndPointHash::Sha512,
+        RSA_MD5 | RSA_SHA1 | ECDSA_SHA1 | DSA_SHA1 => Some(EndPointHash::Sha256),
+        RSA_SHA224 | ECDSA_SHA224 | DSA_SHA224 => Some(EndPointHash::Sha224),
+        RSA_SHA256 | ECDSA_SHA256 | DSA_SHA256 | ED25519 | ED448 => Some(EndPointHash::Sha256),
+        RSA_SHA384 | ECDSA_SHA384 => Some(EndPointHash::Sha384),
+        RSA_SHA512 | ECDSA_SHA512 => Some(EndPointHash::Sha512),
         RSA_PSS => {
-            // RSASSA-PSS-params: [0] EXPLICIT hashAlgorithm, SHA-1 when absent.
-            let hash = der_expect(params, 0x30)
-                .and_then(|(p, _)| der_expect(p, 0xa0))
-                .and_then(|(h, _)| der_expect(h, 0x30))
-                .and_then(|(h, _)| der_expect(h, 0x06))
-                .map(|(o, _)| o);
-            match hash {
-                Some(SHA384) => EndPointHash::Sha384,
-                Some(SHA512) => EndPointHash::Sha512,
-                _ => EndPointHash::Sha256,
+            // RSASSA-PSS-params: [0] EXPLICIT hashAlgorithm, SHA-1 when
+            // absent (as are the parameters when all are defaults).
+            let seq = if params.is_empty() { &[][..] } else { der_expect(params, 0x30)?.0 };
+            let Some((h, _)) = der_expect(seq, 0xa0) else { return Some(EndPointHash::Sha256) };
+            let (h, _) = der_expect(h, 0x30)?;
+            match der_expect(h, 0x06)?.0 {
+                SHA1 | SHA256 => Some(EndPointHash::Sha256),
+                SHA224 => Some(EndPointHash::Sha224),
+                SHA384 => Some(EndPointHash::Sha384),
+                SHA512 => Some(EndPointHash::Sha512),
+                _ => None,
             }
         }
-        _ => EndPointHash::Sha256,
+        _ => None,
     }
 }
 
@@ -863,15 +888,15 @@ mod tests {
             params.self_signed(&key).unwrap().der().to_vec()
         };
         let p256 = made(&rcgen::PKCS_ECDSA_P256_SHA256);
-        assert_eq!(end_point_hash(&p256), EndPointHash::Sha256);
-        assert_eq!(tls_server_end_point(&p256), Sha256::digest(&p256).to_vec());
+        assert_eq!(end_point_hash(&p256), Some(EndPointHash::Sha256));
+        assert_eq!(tls_server_end_point(&p256), Some(Sha256::digest(&p256).to_vec()));
         let p384 = made(&rcgen::PKCS_ECDSA_P384_SHA384);
-        assert_eq!(end_point_hash(&p384), EndPointHash::Sha384);
-        assert_eq!(tls_server_end_point(&p384), Sha384::digest(&p384).to_vec());
+        assert_eq!(end_point_hash(&p384), Some(EndPointHash::Sha384));
+        assert_eq!(tls_server_end_point(&p384), Some(Sha384::digest(&p384).to_vec()));
         let ed = made(&rcgen::PKCS_ED25519);
-        assert_eq!(tls_server_end_point(&ed), Sha256::digest(&ed).to_vec(), "no hash of its own: SHA-256");
-        // Not a certificate at all: still a binding, never a panic.
-        assert_eq!(tls_server_end_point(b"junk"), Sha256::digest(b"junk").to_vec());
+        assert_eq!(tls_server_end_point(&ed), Some(Sha256::digest(&ed).to_vec()), "no hash of its own: SHA-256");
+        // Not a certificate at all: no binding, never a panic.
+        assert_eq!(tls_server_end_point(b"junk"), None);
     }
 
     #[test]
@@ -917,16 +942,52 @@ mod tests {
         let pss = |hash: &[u8]| tlv(0x30, &tlv(0xa0, &tlv(0x30, &tlv(0x06, hash))));
         for oid in [RSA_SHA512, ECDSA_SHA512] {
             let der = signed_with(oid, &[]);
-            assert_eq!(end_point_hash(&der), EndPointHash::Sha512);
-            assert_eq!(tls_server_end_point(&der), Sha512::digest(&der).to_vec());
+            assert_eq!(end_point_hash(&der), Some(EndPointHash::Sha512));
+            assert_eq!(tls_server_end_point(&der), Some(Sha512::digest(&der).to_vec()));
         }
-        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA384))), EndPointHash::Sha384);
-        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA512))), EndPointHash::Sha512);
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA384))), Some(EndPointHash::Sha384));
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA512))), Some(EndPointHash::Sha512));
         // SHA-1 named, or the hash left to its SHA-1 default: SHA-256, as for
         // any weaker hash.
-        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA1))), EndPointHash::Sha256);
-        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &tlv(0x30, &[]))), EndPointHash::Sha256);
-        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &[])), EndPointHash::Sha256);
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA1))), Some(EndPointHash::Sha256));
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &tlv(0x30, &[]))), Some(EndPointHash::Sha256));
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &[])), Some(EndPointHash::Sha256));
+    }
+
+    /// RFC 5929 §4.1 (audit 2026-10-12, crypto L3): the certificate's own
+    /// hash, SHA-256 only for MD5 and SHA-1, and no binding for an algorithm
+    /// this does not know rather than a SHA-256 the server would not compute.
+    #[test]
+    fn the_end_point_binding_takes_sha224_maps_md5_and_sha1_and_refuses_the_unknown() {
+        use sha2::Sha224;
+        const RSA_MD5: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x04];
+        const RSA_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05];
+        const RSA_SHA224: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0e];
+        const RSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+        const ECDSA_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01];
+        const ECDSA_SHA224: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x01];
+        const RSA_PSS: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a];
+        const SHA224: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04];
+        const SHA3_256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08];
+        // ecdsa-with-SHA3-256, id-RSASSA-PKCS1-v1_5-with-sha3-256, MD2 with RSA.
+        const ECDSA_SHA3_256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x0a];
+        const RSA_SHA3_256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x0e];
+        const RSA_MD2: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x02];
+        let pss = |hash: &[u8]| tlv(0x30, &tlv(0xa0, &tlv(0x30, &tlv(0x06, hash))));
+        for oid in [RSA_SHA224, ECDSA_SHA224] {
+            let der = signed_with(oid, &[]);
+            assert_eq!(tls_server_end_point(&der), Some(Sha224::digest(&der).to_vec()));
+        }
+        assert_eq!(end_point_hash(&signed_with(RSA_PSS, &pss(SHA224))), Some(EndPointHash::Sha224));
+        for oid in [RSA_MD5, RSA_SHA1, ECDSA_SHA1, RSA_SHA256] {
+            let der = signed_with(oid, &[]);
+            assert_eq!(tls_server_end_point(&der), Some(Sha256::digest(&der).to_vec()));
+        }
+        for oid in [ECDSA_SHA3_256, RSA_SHA3_256, RSA_MD2] {
+            assert_eq!(tls_server_end_point(&signed_with(oid, &[])), None);
+        }
+        assert_eq!(tls_server_end_point(&signed_with(RSA_PSS, &pss(SHA3_256))), None);
+        assert_eq!(tls_server_end_point(&signed_with(RSA_PSS, &tlv(0x04, &[]))), None, "PSS parameters that are not a SEQUENCE");
     }
 
     #[test]

@@ -1407,11 +1407,12 @@ impl Transport {
     /// RFC 5929 `tls-server-end-point`: the server certificate's hash (see
     /// [`super::certtrust::tls_server_end_point`]), what `HT-SHA-256-ENDP`
     /// binds a FAST token to. Unlike the exporter it holds under TLS 1.2
-    /// too. `None` on a plain connection or before the handshake.
+    /// too. `None` on a plain connection, before the handshake, or for a
+    /// certificate signed with a hash it does not know.
     pub fn tls_server_end_point(&self) -> Option<Vec<u8>> {
         let conn = self.tls_conn()?;
         let leaf = conn.peer_certificates()?.first()?;
-        Some(super::certtrust::tls_server_end_point(leaf))
+        super::certtrust::tls_server_end_point(leaf)
     }
 
     /// RFC 9266 `tls-exporter` of a finished TLS 1.3 handshake, for
