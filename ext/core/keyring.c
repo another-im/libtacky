@@ -449,19 +449,29 @@ SetSlotCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     Text path, text;
     tacky_keyring_secret_t secret;
-    const unsigned char *dek;
+    const unsigned char *p;
+    unsigned char dek[32];
     int rc;
     (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "path secret dek");
-    if ((dek = fixed_bytes(interp, objv[3], 32, "dek")) == NULL) return TCL_ERROR;
-    if (path_get(interp, objv[1], &path) != TCL_OK) return TCL_ERROR;
+    /* Copied out at once: secret_get makes objv[2] a dict, which frees the
+     * byte array a pointer into objv[3] would point at when the script
+     * passed one value for both. */
+    if ((p = fixed_bytes(interp, objv[3], 32, "dek")) == NULL) return TCL_ERROR;
+    memcpy(dek, p, sizeof dek);
+    if (path_get(interp, objv[1], &path) != TCL_OK) {
+        wipe(dek, sizeof dek);
+        return TCL_ERROR;
+    }
     if (secret_get(interp, objv[2], &secret, &text) != TCL_OK) {
         text_free(&path);
+        wipe(dek, sizeof dek);
         return TCL_ERROR;
     }
     rc = tacky_keyring_set_slot(path.s, &secret, dek);
     text_free(&path);
     text_free(&text);
+    wipe(dek, sizeof dek);
     return rc == TACKY_KEYRING_OK ? TCL_OK : fail(interp, rc);
 }
 
@@ -537,21 +547,29 @@ static int
 Argon2idCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     Text text;
-    const unsigned char *salt;
+    const unsigned char *bytes;
+    unsigned char *salt;
     Tcl_Size saltLen;
     uint32_t m, t, p;
     unsigned char key[32];
     int rc;
     (void) cd;
     if (objc != 6) return atcl_wrong_args(interp, 1, objv, "text salt m t p");
-    if ((salt = atcl_bytes(interp, objv[2], &saltLen)) == NULL) return TCL_ERROR;
+    /* Copied out at once: the counts' conversions make their values
+     * integers, which frees the byte array a pointer into objv[2] would
+     * point at when the script passed one value for the salt and a count. */
+    if ((bytes = atcl_bytes(interp, objv[2], &saltLen)) == NULL) return TCL_ERROR;
+    salt = (unsigned char *) Tcl_Alloc(saltLen > 0 ? (size_t) saltLen : 1);
+    memcpy(salt, bytes, (size_t) saltLen);
     if (u32_get(interp, objv[3], "m", &m) != TCL_OK || u32_get(interp, objv[4], "t", &t) != TCL_OK
-        || u32_get(interp, objv[5], "p", &p) != TCL_OK) {
+        || u32_get(interp, objv[5], "p", &p) != TCL_OK
+        || text_get(interp, objv[1], "text", &text) != TCL_OK) {
+        Tcl_Free((char *) salt);
         return TCL_ERROR;
     }
-    if (text_get(interp, objv[1], "text", &text) != TCL_OK) return TCL_ERROR;
     rc = tacky_keyring_argon2id(text.s, salt, (size_t) saltLen, m, t, p, key);
     text_free(&text);
+    Tcl_Free((char *) salt);
     if (rc != TACKY_KEYRING_OK) {
         wipe(key, sizeof key);
         return fail(interp, rc);

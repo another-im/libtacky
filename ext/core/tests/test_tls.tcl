@@ -722,10 +722,17 @@ puts $f {
     fconfigure $::sock -blocking 0 -translation binary
     set ::once 0
     set ::nested {}
+    set ::armed ""
     proc relay {op chan args} {
         switch -- $op {
             initialize { return {initialize finalize watch read write blocking} }
             finalize { catch {close $::sock} }
+            watch - blocking {
+                if {$::armed eq $op} {
+                    set ::armed ""
+                    set ::nested [list [catch {close $::r} m] $m]
+                }
+            }
             read {
                 if {!$::once} {
                     set ::once 1
@@ -745,15 +752,36 @@ puts $f {
     set ::r [chan create {read write} relay]
     tacky::core::net::tls::import $::r -servername localhost -cafile $pem -close-wait-ms 2000
     fconfigure $::r -translation binary
-    set ::nestedScript [dict get {
-        write {puts -nonewline $::r x; flush $::r}
-        read {read $::r 1}
-        close {close $::r}
-    } $what]
+    if {$what eq "watch"} {
+        # The close comes from the watch proc below, which the layer's
+        # watch calls when an event handler is set on the stack.
+        set ::once 1
+        tacky::core::net::tls::handshake $::r
+        set ::armed watch
+        set rc [catch {fileevent $::r writable {set ::w 1}} m]
+        # A timer armed on the freed layer would run here.
+        after 200 {set ::done 1}
+        vwait ::done
+        puts [list $::nested $rc $m]
+        exit 0
+    }
+    if {$what eq "blocking"} {
+        # The close comes from the blocking-mode proc below, which a
+        # blocking handshake calls to bound its wait.
+        set ::once 1
+        set ::armed blocking
+        set ::nestedScript {}
+    } else {
+        set ::nestedScript [dict get {
+            write {puts -nonewline $::r x; flush $::r}
+            read {read $::r 1}
+            close {close $::r}
+        } $what]
+    }
     set t0 [clock milliseconds]
     set rc [catch {tacky::core::net::tls::handshake $::r} m]
     puts [list $::nested $rc $m [expr {[clock milliseconds] - $t0}]]
-    if {$what ne "close"} { catch {close $::r} }
+    if {$what ni {close blocking}} { catch {close $::r} }
     exit 0
 }
 close $f
@@ -780,6 +808,10 @@ set out [reenter read]
 check "so is a read from there: $out" {[string match {*invalid argument*} [lindex $out 0 1]] && [lindex $out 0 0] == 1 && [lrange $out 1 2] eq {0 1}}
 set out [reenter close]
 check "a close from there frees nothing under the read, and the handshake ends as IO: $out" {[lindex $out 0 0] == 0 && [lindex $out 1] == 1 && [string match {*bad file*} [lindex $out 2]] && [lindex $out 3] < 1500}
+set out [reenter blocking]
+check "so does a close from the blocking-mode proc below: $out" {[lindex $out 0 0] == 0 && [lindex $out 1] == 1 && [string match {*bad file*} [lindex $out 2]] && [lindex $out 3] < 1500}
+set out [reenter watch]
+check "and one from the watch proc below, nothing touched after it: $out" {[lindex $out 0 0] == 0 && [lindex $out 1] in {0 1}}
 
 puts "-- the http package over tacky::core::net::tls::socket"
 package require http
@@ -862,6 +894,18 @@ set s [tacky::core::net::tls::socket -cafile $pem2 -pin [dict get $cert sha256] 
 check "and its pin accepts it all the same" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
 close $srv2
+# A NUL in a subject (an O of "bank.example\0.attacker"): reported as
+# U+FFFD, so a consumer reading a C string does not stop at it.
+set pem3 [file join $tmp nul.pem]
+set srv3 [open |[list $server --cert $pem3 --nul-in-subject] r+]
+gets $srv3 line
+regexp {^port (\d+)$} $line -> port3
+set s [tacky::core::net::tls::socket localhost $port3]
+catch {tacky::core::net::tls::handshake $s}
+set cert [dict get [tacky::core::net::tls::status $s] certificate]
+close $s
+close $srv3
+check "a NUL in a certificate's subject is reported as U+FFFD" {[string first \0 [dict get $cert subject]] < 0 && [string match "*O=bank.example\ufffd.attacker*" [dict get $cert subject]] && [string match "CN=tls-test-server*" [dict get $cert subject]]}
 
 close $srv
 file delete -force $tmp

@@ -5,7 +5,7 @@
 //! binary so that rcgen stays a dev-dependency.
 //!
 //! ```text
-//! tls-test-server --cert PATH [--name NAME]... [--expired]
+//! tls-test-server --cert PATH [--name NAME]... [--expired] [--nul-in-subject]
 //! ```
 //!
 //! Listens on 127.0.0.1, an ephemeral port; writes the certificate (valid
@@ -55,7 +55,7 @@ fn pem_of(der: &[u8]) -> String {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tls-test-server --cert PATH [--name NAME]... [--expired]");
+    eprintln!("usage: tls-test-server --cert PATH [--name NAME]... [--expired] [--nul-in-subject]");
     std::process::exit(2);
 }
 
@@ -63,12 +63,14 @@ fn main() {
     let mut cert_path = None;
     let mut names = vec!["localhost".to_owned()];
     let mut expired = false;
+    let mut nul_in_subject = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--cert" => cert_path = Some(args.next().unwrap_or_else(|| usage())),
             "--name" => names.push(args.next().unwrap_or_else(|| usage())),
             "--expired" => expired = true,
+            "--nul-in-subject" => nul_in_subject = true,
             _ => usage(),
         }
     }
@@ -77,6 +79,9 @@ fn main() {
     let mut params = rcgen::CertificateParams::new(names).expect("certificate names");
     params.subject_alt_names.push(rcgen::SanType::IpAddress(std::net::IpAddr::from([127, 0, 0, 1])));
     params.distinguished_name.push(rcgen::DnType::CommonName, "tls-test-server");
+    if nul_in_subject {
+        params.distinguished_name.push(rcgen::DnType::OrganizationName, "bank.example\0.attacker");
+    }
     if expired {
         params.not_before = rcgen::date_time_ymd(2019, 1, 1);
         params.not_after = rcgen::date_time_ymd(2020, 1, 1);

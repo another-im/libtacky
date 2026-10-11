@@ -114,6 +114,10 @@ fn a_malformed_c_view_is_refused_and_nothing_is_read_past_it() {
     // fine with nothing in them.
     let bare = tacky_xml_node_t { attrs: ptr::null(), n_attrs: 0, children: ptr::null(), n_children: 0, body: tacky_str_t { p: ptr::null(), len: 0 }, ..good };
     assert!(unsafe { element_from_view(&bare, "", None) }.is_ok());
+    // A garbage count is refused before a slice is formed from it: the
+    // pointers are real but the counts run far past them.
+    check(tacky_xml_node_t { n_attrs: usize::MAX / 2, ..good }, "element a has 9223372036854775807 attributes");
+    check(tacky_xml_node_t { n_children: usize::MAX / 2, ..good }, "element a has 9223372036854775807 children");
 }
 
 #[test]

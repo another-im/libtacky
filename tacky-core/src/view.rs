@@ -480,6 +480,14 @@ unsafe fn build(
     let (wire_ns, mapped) = NsMap::apply(map, Cow::Borrowed(ns), within);
     let wire_ns = wire_ns.into_owned();
     let mut b = Element::builder(name.as_str(), wire_ns);
+    // The counts are the host's: capped before any slice is formed from
+    // them, so a garbage count is an argument error, not a wild slice.
+    if n.n_attrs > crate::stream::xml::MAX_ATTRIBUTES {
+        return Err(format!("element {tag} has {} attributes, over the {} the reader takes", n.n_attrs, crate::stream::xml::MAX_ATTRIBUTES));
+    }
+    if n.n_children > MAX_ELEMENTS {
+        return Err(format!("element {tag} has {} children, over the {MAX_ELEMENTS} elements a tree holds", n.n_children));
+    }
     let attrs = unsafe { items(n.attrs, n.n_attrs, "attrs") }?;
     // The reader counts a start tag's namespace declarations among its
     // MAX_ATTRIBUTES, and the writer adds them: a default `xmlns` where
@@ -870,7 +878,9 @@ impl Drop for CertReportView {
 /// case; `None` when it is not 32 bytes of hex.
 pub fn parse_sha256_hex(s: &str) -> Option<[u8; 32]> {
     let hex: Vec<u8> = s.bytes().filter(|c| !matches!(c, b':' | b' ')).collect();
-    if hex.len() != 64 {
+    // Hex digits only: from_str_radix also takes a sign, so "+f" would
+    // pass as 0x0f.
+    if hex.len() != 64 || !hex.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
     let mut out = [0u8; 32];

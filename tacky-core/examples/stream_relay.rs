@@ -375,7 +375,7 @@ fn channel(ctx: &Ctx, sock: &Sock) -> (String, String, String, String) {
         (true, false) => (String::new(), hex(&out)),
         _ => (String::new(), String::new()),
     };
-    (version.into(), e13, e12, hex(&tacky_core::stream::certtrust::tls_server_end_point(&ctx.cert_der)))
+    (version.into(), e13, e12, hex(&tacky_core::stream::certtrust::tls_server_end_point(&ctx.cert_der).unwrap_or_default()))
 }
 
 // ---------------------------------------------------------------------------

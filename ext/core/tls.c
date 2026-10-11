@@ -369,14 +369,20 @@ static Tcl_WideInt now_us(void);
 
 /* The driver of the channel below set to non-blocking (1) or back to
  * blocking (0), for a wait this layer bounds itself; Tcl keeps the stack's
- * own mode. 1 when it took. */
+ * own mode. 1 when it took. A scripted channel below runs Tcl here, which
+ * can close this layer: busy for the call, as a raw call is, and 0 when it
+ * did (the caller holds `c`, Tcl_Preserve, and checks `closed`). */
 static int
 below_mode(tls_chan *c, int nonblocking)
 {
     Tcl_DriverBlockModeProc *mode = Tcl_ChannelBlockModeProc(Tcl_GetChannelType(c->parent));
+    int was = c->busy, r;
     if (!mode) return 0;
-    return mode(Tcl_GetChannelInstanceData(c->parent),
-                nonblocking ? TCL_MODE_NONBLOCKING : TCL_MODE_BLOCKING) == 0;
+    c->busy = 1;
+    r = mode(Tcl_GetChannelInstanceData(c->parent),
+             nonblocking ? TCL_MODE_NONBLOCKING : TCL_MODE_BLOCKING) == 0;
+    c->busy = was;
+    return r && !c->closed;
 }
 
 /* Wait, at most `left` microseconds (and 100 ms), for the channel below to
@@ -457,9 +463,13 @@ drive_handshake_now(tls_chan *c, int *err)
 {
     int r;
     if (c->nonblocking) return drive_step(c, DRIVE_POLL, err);
-    if (!below_mode(c, 1)) return drive_step(c, DRIVE_ONCE, err);
+    if (!below_mode(c, 1)) {
+        if (c->closed) { *err = EBADF; return -1; }
+        return drive_step(c, DRIVE_ONCE, err);
+    }
     r = drive_step(c, DRIVE_POLL, err);
     if (!c->closed) (void) below_mode(c, 0);
+    if (c->closed) { *err = EBADF; return -1; }
     return r;
 }
 
@@ -472,7 +482,10 @@ drive_handshake_wait(tls_chan *c, int *err)
 {
     Tcl_WideInt deadline, left;
     int r;
-    if (!below_mode(c, 1)) return drive_step(c, DRIVE_BLOCK, err);
+    if (!below_mode(c, 1)) {
+        if (c->closed) { *err = EBADF; return -1; }
+        return drive_step(c, DRIVE_BLOCK, err);
+    }
     deadline = now_us() + (Tcl_WideInt) c->hs_wait_ms * 1000;
     for (;;) {
         r = drive_step(c, DRIVE_POLL, err);
@@ -490,6 +503,7 @@ drive_handshake_wait(tls_chan *c, int *err)
         wait_below(c, left);
     }
     if (!c->closed) (void) below_mode(c, 0);
+    if (c->closed) { *err = EBADF; return -1; }
     return r;
 }
 
@@ -569,7 +583,16 @@ update_watch(tls_chan *c)
         }
     }
     watch = Tcl_ChannelWatchProc(Tcl_GetChannelType(c->parent));
-    if (watch) watch(Tcl_GetChannelInstanceData(c->parent), below);
+    if (watch) {
+        /* A scripted channel below runs Tcl here, which can close this
+         * layer: busy for the call, and nothing more once it did (every
+         * caller holds `c`, Tcl_Preserve). */
+        int was = c->busy;
+        c->busy = 1;
+        watch(Tcl_GetChannelInstanceData(c->parent), below);
+        c->busy = was;
+        if (c->closed) return;
+    }
     if (c->pending_below || readable_held(c)) {
         if (!c->timer) c->timer = Tcl_CreateTimerHandler(0, timer_run, c);
     } else {
@@ -582,7 +605,9 @@ TlsWatch(void *cd, int mask)
 {
     tls_chan *c = (tls_chan *) cd;
     c->upmask = mask & (TCL_READABLE | TCL_WRITABLE | TCL_EXCEPTION);
+    Tcl_Preserve(c);
     update_watch(c);
+    Tcl_Release(c);
 }
 
 /* An event from below: flush, advance a handshake, pass up what is true. */
