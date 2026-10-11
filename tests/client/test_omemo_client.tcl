@@ -478,6 +478,57 @@ proc ::test::omemoclient::latest {chat} {
     dict get [c message messagestore get latest $chat] messages
 }
 
+# The same without tacky's notices (an OMEMO 0.3 session started is one).
+proc ::test::omemoclient::said {chat} {
+    lmap m [latest $chat] {
+        if {[dict getdef $m content type ""] eq "omemo_session"} continue
+        set m
+    }
+}
+
+# The stored rows of romeo's chat that are no notice, oldest first.
+proc ::test::omemoclient::romeoRows {} {
+    lmap r [c message messagestore rows $::test::omemoclient::ROMEO] {
+        if {[dict get $r notice] ne ""} continue
+        set r
+    }
+}
+
+# A device's trust does not decide what is read; the row says whether its
+# sender is trusted now (Message.untrusted_sender), read when it is served.
+test omemo-client-untrusted-sender-is-stored-and-flagged {a message from a device the user marked untrusted is stored, its row flagged untrusted_sender with the device's sender_fp until the user trusts the device} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        catch {c omemo encrypt $::test::omemoclient::ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c omemo trust -jid $::test::omemoclient::ROMEO -device $::test::omemoclient::RDEV -state untrusted
+        c conn feed [::test::omemoclient::romeoSends "from a refused device"]
+        ::test::omemoclient::settleClient
+        set m [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0]
+        set before [list [dict get $m content body] [dict getdef $m untrusted_sender 0] \
+            [expr {[dict get $m sender_fp] eq [$::R fingerprint]}]]
+        c omemo trust -jid $::test::omemoclient::ROMEO -device $::test::omemoclient::RDEV -state trusted
+        set m [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0]
+        list $before [dict exists $m untrusted_sender]
+    } -result {{{from a refused device} 1 1} 0}
+
+test omemo-client-undecided-sender-is-flagged-without-blind-trust {an undecided device's message is flagged while blind trust is off, and not once it is on} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c omemo set_blind_trust -value 0
+        c conn feed [::test::omemoclient::romeoSends "who is this"]
+        ::test::omemoclient::settleClient
+        set m [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0]
+        set strict [list [dict get $m content body] [dict getdef $m untrusted_sender 0]]
+        c omemo set_blind_trust -value 1
+        set m [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0]
+        list $strict [dict getdef $m untrusted_sender 0]
+    } -result {{{who is this} 1} 0}
+
 # Bring romeo up under $p and let him send $text; returns the stanza fed.
 proc ::test::omemoclient::romeoUpAndSends {p text} {
     up
@@ -495,7 +546,7 @@ test omemo-client-legacy-outer-replace-corrects {beside a legacy ciphertext the 
         c conn feed [::test::omemoclient::romeoSends "hello world" legacy [list \
             [j replace -ns urn:xmpp:message-correct:0 -id [xsearch $first -get @id]]]]
         ::test::omemoclient::settleClient
-        set rows [::test::omemoclient::latest $::test::omemoclient::ROMEO]
+        set rows [::test::omemoclient::said $::test::omemoclient::ROMEO]
         list [lmap m $rows { dict get $m content body }] [lmap m $rows { dict get $m edited }]
     } -result {{{hello world}} 1}
 
@@ -507,7 +558,7 @@ test omemo-client-outer-oob-is-no-attachment {an unencrypted <x oob/> beside the
         c conn feed [::test::omemoclient::romeoSends "look" legacy [list \
             [j x -ns jabber:x:oob { j url -body https://attacker.example/x.png }]]]
         ::test::omemoclient::settleClient
-        set m [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
+        set m [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] 0]
         list [dict get $m content type] [dict get $m content body] [dict get $m encryption]
     } -result {text look omemo}
 
@@ -1086,9 +1137,9 @@ test omemo-client-correction-takes-the-profiles-it-went-out-in {our correction o
         ::test::omemoclient::settleClient
         catch {c omemo encrypt_message $::test::omemoclient::ROMEO warm-up}
         ::test::omemoclient::settleClient
-        set row [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+        set row [lindex [::test::omemoclient::romeoRows] end]
         c message edit -chat $::test::omemoclient::ROMEO -timestamp [dict get $row timestamp] -body "second"
-        set row [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+        set row [lindex [::test::omemoclient::romeoRows] end]
         list $before [dict get $row body] [dict get $row omemo_profiles]
     } -result {v2 second {v2 legacy}}
 
@@ -1162,3 +1213,86 @@ test omemo-client-chat-state-is-told-again-when-the-versions-change {a device li
             list [dict get $st profiles] [dict get $st legacy_jids]
         }
     } -result {{{v2 legacy} romeo@montague.lit} {v2 romeo@montague.lit} {v2 {}}}
+
+# Notices (message.tcl): an OMEMO 0.3 session that comes into being with a
+# device of the chat under mode auto is told once in its history, so the
+# user sees a device written in 0.3 where OMEMO 2 was possible.
+proc ::test::omemoclient::notices {} {
+    set out {}
+    foreach m [::test::omemoclient::latest $::test::omemoclient::ROMEO] {
+        if {[dict getdef $m content type ""] ne "omemo_session"} continue
+        set c [dict get $m content]
+        lappend out [list [dict get $c direction] [dict get $c jid] [dict get $c device] \
+            [dict get $c profile]]
+    }
+    return $out
+}
+
+test omemo-client-legacy-session-we-start-is-a-notice-once {a send under mode auto to a device on the 0.3 list alone starts an OMEMO 0.3 session, told once in the chat as an omemo_session notice that is neither unread, notified nor the chat's preview} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] {}
+        set ::_emitted {}
+        ::test::omemoclient::sendRomeo "first"
+        ::test::omemoclient::sendRomeo "second"
+        set n [lindex [lmap m [::test::omemoclient::latest $::test::omemoclient::ROMEO] {
+            if {[dict get $m content type] ne "omemo_session"} continue; set m }] 0]
+        list [::test::omemoclient::notices] [dict get $n content body] [dict get $n from_jid] \
+            [dict get $n is_outgoing] \
+            [c message messagestore unreadCount $::test::omemoclient::ROMEO] \
+            [dict get [c message messagestore lastMessage $::test::omemoclient::ROMEO] content body] \
+            [llength [lmap e $::_emitted { if {[lindex $e 1] ne "<Notify>"} continue; set e }]]
+    } -result [list [list [list out $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] \
+        "OMEMO 0.3 session started with $::test::omemoclient::ROMEO's device $::test::omemoclient::RDEV" \
+        {} 0 0 second 0]
+
+test omemo-client-omemo-2-session-is-no-notice {a send to a device on the OMEMO 2 list, alone or on both lists, starts no notice} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] \
+            [list $::test::omemoclient::RDEV 4343]
+        ::test::omemoclient::sendRomeo "modern"
+        ::test::omemoclient::notices
+    } -result {}
+
+foreach ::mode {legacy modern} {
+    test omemo-client-legacy-session-is-no-notice-under-$::mode \
+        "under mode $::mode a 0.3 session started is no notice: the user chose the versions" \
+        {*}$::test::omemoclient::common -body {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoDevice 4343
+            # 4343 speaks 0.3 alone; RDEV both.
+            ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] \
+                [list $::test::omemoclient::RDEV]
+            c omemo set_mode -jid $::test::omemoclient::ROMEO -mode $::mode
+            ::test::omemoclient::sendRomeo "chosen"
+            ::test::omemoclient::notices
+        } -result {}
+}
+unset ::mode
+
+test omemo-client-legacy-key-exchange-is-a-notice-once {a peer's OMEMO 0.3 key exchange under mode auto starts a session told once as an omemo_session notice, direction in} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoUpAndSends legacy "hello"
+        c conn feed [::test::omemoclient::romeoSends "again"]
+        ::test::omemoclient::settleClient
+        list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+    } -result [list [list [list in $::test::omemoclient::ROMEO $::test::omemoclient::RDEV legacy]] {hello again}]
+
+test omemo-client-omemo-2-key-exchange-is-no-notice {a peer's OMEMO 2 key exchange is no notice} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::romeoUpAndSends v2 "hello"
+        ::test::omemoclient::notices
+    } -result {}
+
+test omemo-client-legacy-key-exchange-is-no-notice-under-legacy {under mode legacy a peer's 0.3 key exchange is no notice} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        c omemo set_mode -jid $::test::omemoclient::ROMEO -mode legacy
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c conn feed [::test::omemoclient::romeoSends "hello"]
+        ::test::omemoclient::settleClient
+        list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+    } -result {{} hello}

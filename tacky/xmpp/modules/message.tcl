@@ -244,7 +244,8 @@ snit::type tacky_message {
         set client $options(-client)
         install messagestore using tacky_messagestore $self.messagestore \
             -store [$client store] -account [$client account_id] -client $client \
-            -invitecmd [mymethod InviteContent]
+            -invitecmd [mymethod InviteContent] \
+            -sendertrustcmd [mymethod SenderUntrusted]
         array set PendingRetry {}
         array set ActiveTags {}
         array set TagCalls {}
@@ -268,6 +269,9 @@ snit::type tacky_message {
         # retry pending OMEMO sends once they do.
         $client bus subscribe $self omemo:<SelfReady> \
             [mymethod OnOmemoSelfReady]
+        # A notice for the chat (see "Notices").
+        $client bus subscribe $self omemo:<LegacySession> \
+            [mymethod OnOmemoLegacySession]
         $client bus subscribe $self <Ready>      [mymethod OnReady]
         # Every message and presence holds the offline and resume windows
         # open (OfflineWindowTick).
@@ -2109,6 +2113,15 @@ snit::type tacky_message {
     # (invite_state), else `pending`. Membership moving re-sends every invite
     # to the room as <Edited> (OnRoomMembership).
 
+    # Whether an OMEMO row's sender device is not trusted now, for
+    # messagestore's RowToDict (-sendertrustcmd): omemo's word, the bare JID
+    # of a 1:1 sender (a room's row names an occupant, which omemo looks
+    # past).
+    method SenderUntrusted {fromJid fp} {
+        if {[catch {$client omemo senderUntrusted [jid bare $fromJid] $fp} r]} { return 0 }
+        return $r
+    }
+
     # A row's content, for messagestore's RowToDict (-invitecmd).
     method InviteContent {row} {
         set inv [dict get $row invite]
@@ -2326,6 +2339,33 @@ snit::type tacky_message {
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
         return [dict get $dbMsg timestamp]
+    }
+
+    # Notices. A row tacky writes into a chat's history about the chat
+    # itself, not anyone's message: the column `notice` holds its dict, the
+    # wire its content (messagestore RowToDict, with an English `body`).
+    # Never unread, notified, a chat's preview or its recency, nor backed
+    # up; no ids and no sender (from_jid ''). One kind since 1.0.0-beta4:
+    #   omemo_session {jid J device D profile legacy direction out|in}
+    #     an OMEMO 0.3 session came into being with device D of J, a
+    #     recipient of the chat, where it had none, while the chat's mode is
+    #     auto (omemo.tcl LegacyStarted): `out` we started it from the
+    #     device's 0.3 bundle for a send, `in` its 0.3 key exchange did. So
+    #     the user sees a device written in 0.3: one that could speak OMEMO 2
+    #     but is reached in 0.3, or a new 0.3-only device. Once per session
+    #     start, not per message.
+    method OnOmemoLegacySession {args} {
+        set chatJid [dict get $args -chat]
+        set notice [dict create type omemo_session jid [dict get $args -jid] \
+            device [dict get $args -device] profile legacy \
+            direction [dict get $args -direction]]
+        set msg [dict create timestamp [clock microseconds] chat_jid $chatJid \
+            from_jid "" body "" server_status "" notice $notice]
+        set inserted [dict get [$messagestore store [list $msg]] inserted]
+        if {![llength $inserted]} return
+        $client emit message <New> -jid $chatJid \
+            -message [lindex [$messagestore get ids $chatJid $inserted] 0]
+        $self EmitTail $chatJid
     }
 
     # The account's logged calls, newest first, as message dicts (their

@@ -202,9 +202,14 @@ proc ::t::groupchat {h real nick occ text p {affixFrom ""} {outer {}}} {
     }]
 }
 
+# The room's stored rows, oldest first, without tacky's notices (an OMEMO
+# 0.3 session started with a member's device is one).
 proc ::t::rows {} {
     variable ROOM
-    c message messagestore rows $ROOM?join
+    lmap r [c message messagestore rows $ROOM?join] {
+        if {[dict get $r notice] ne ""} continue
+        set r
+    }
 }
 
 proc ::t::bodies {} {
@@ -669,6 +674,7 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             # The one with no occupant-id is nobody's: counted in the day's
             # run as unknown_sender, not a placeholder row of its own.
             lmap m [dict get [c message messagestore get latest $::t::ROOM?join 100] messages] {
+                if {[dict get $m content type] eq "omemo_session"} continue
                 expr {[dict getdef $m unreadable ""] eq "run"
                     ? "run:[dict get $m content unknown_sender]" : [dict get $m content body]}
             }
@@ -924,6 +930,31 @@ test omemo-muc-proven-v2-member-0.3-message-is-read {a 0.3 room message from a d
         ::t::settle
         list [dict get [lindex [::t::rows] end] body] [::t::events <DecryptFailed>]
     } -result {{as ever} {}}
+
+test omemo-muc-untrusted-member-device-is-read-and-flagged {a room message from a member's device the user marked untrusted is read and stored, the row flagged untrusted_sender} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::settle
+        c omemo trust -jid $::t::ROMEO -device 11 -state untrusted
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "still read" legacy]
+        ::t::settle
+        set m [lindex [dict get [c message messagestore get latest $::t::ROOM?join] messages] end]
+        list [dict get $m content body] [dict getdef $m untrusted_sender 0] [::t::events <DecryptFailed>]
+    } -result {{still read} 1 {}}
+
+test omemo-muc-legacy-sessions-are-notices-in-the-room {a room message under mode auto to members whose devices speak 0.3 alone starts a session with each, told once in the room as an omemo_session notice per device} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::say "first"
+        ::t::say "second"
+        set out {}
+        foreach r [c message messagestore rows $::t::ROOM?join] {
+            if {[dict get $r notice] eq ""} continue
+            lappend out [list [dict get $r notice direction] [dict get $r notice jid] [dict get $r notice device]]
+        }
+        list [lsort $out] [::t::bodies]
+    } -result [list [lsort [list [list out $::t::MERC 21] [list out $::t::ROMEO 11] [list out $::t::ROMEO 12]]] {first second}]
 
 test omemo-muc-v2-envelope-without-to-is-refused {a :2 room message whose envelope names no <to/> is refused: a group message must say the room (XEP-0384)} \
     {*}$::t::common -body {

@@ -3281,6 +3281,12 @@ proc jingle_open_transport {client transport peer} {
         return [list failed \
             "sealed fingerprint could not be opened$who: [dict get $d reason]"]
     }
+    # A device's trust no longer stops its messages being read (omemo.tcl
+    # Unwrap); a call sealed by a device the user refused is refused still,
+    # as a JET transfer from one is (jinglefile.tcl).
+    if {[dict getdef $d trust ""] in {untrusted compromised}} {
+        return [list failed "sealed fingerprint from device [dict get $d device], marked [dict get $d trust]"]
+    }
     set body [string trim [dict get $d plaintext]]
     if {![regexp {^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})+$} $body]} {
         return [list failed "sealed fingerprint is not a fingerprint"]

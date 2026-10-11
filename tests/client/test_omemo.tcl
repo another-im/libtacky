@@ -1547,6 +1547,62 @@ test omemo-inbound-from-changed-identity-leaves-the-session {a key exchange unde
     } \
     -result {{{[OMEMO] Sender's identity key changed - possible MITM}} 1 1 compromised 1}
 
+# A device's trust does not decide what is read (upstream tacky e316811):
+# what an untrusted or compromised device sends under the key pinned for it
+# opens, live and from the archive, with its sender_fp for the row's flag;
+# what comes under another key than the pin still does not.
+test omemo-untrusted-device-is-read {a message from a device the user marked untrusted is decrypted, live and from the archive, and carries its sender_fp} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        ::test::omemo::romeoLearnsJuliet
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
+        c clear
+        c feed [::test::omemo::romeoSends "live"]
+        set out [c omemo decryptForwarded [::test::omemo::romeoSends "archived"]]
+        list [::test::omemo::bodies] [xsearch $out body -get body] \
+            [expr {[dict get $out sender_fp] eq [$::R fingerprint]}] \
+            [c omemo senderUntrusted $::test::omemo::ROMEO [$::R fingerprint]] \
+            [c events <DecryptFailed>]
+    } -result {live archived 1 1 {}}
+
+test omemo-compromised-device-is-read-under-its-pinned-key {a compromised device's messages under the key pinned for it are read; one under the key it now claims is not, and is told once} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        c feed [::test::omemo::romeoSends first]
+        ::test::omemo::settle
+        c omemo set_blind_trust -value 0
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        c clear
+        c feed [::test::omemo::romeoSends impostor legacy $::R2]
+        ::test::omemo::settle
+        c feed [::test::omemo::romeoSends "still me"]
+        c feed [::test::omemo::romeoSends "impostor again" legacy $::R2]
+        list [::test::omemo::bodies] [dict get [::test::omemo::romeoRow] trust] \
+            [c omemo senderUntrusted $::test::omemo::ROMEO [$::R fingerprint]] \
+            [c omemo senderUntrusted $::test::omemo::ROMEO [$::R2 fingerprint]]
+    } -result {{{[OMEMO] Sender's identity key changed - possible MITM} {still me}} compromised 1 0}
+
+test omemo-sender-untrusted-follows-blind-trust {an undecided device is a sender not trusted while blind trust does not decide for its JID, and a trusted one never is} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set fp [$::R fingerprint]
+        set blind [c omemo senderUntrusted $::test::omemo::ROMEO $fp]
+        c omemo set_blind_trust -value 0
+        set strict [c omemo senderUntrusted $::test::omemo::ROMEO $fp]
+        # A room's row names no real JID: the key is looked for everywhere.
+        set inRoom [c omemo senderUntrusted room@conference.lit $fp]
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        list $blind $strict $inRoom [c omemo senderUntrusted $::test::omemo::ROMEO $fp] \
+            [c omemo senderUntrusted $::test::omemo::ROMEO ffff]
+    } -result {0 1 1 0 0}
+
 # A key exchange on a pre-key already spent is a repeat -- unless it comes
 # under another identity than the device's pinned one, which is a key change
 # and is told as one rather than dropped as a duplicate.

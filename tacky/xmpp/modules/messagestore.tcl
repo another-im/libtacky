@@ -90,6 +90,11 @@ snit::type tacky_messagestore {
     # an invite's state reads (the room's bookmark, the call's liveness) is
     # the client's, not the store's. Unset, an invite reads as text.
     option -invitecmd -default ""
+    # Optional: the command prefix that says whether an OMEMO row's sender
+    # device is one the user does not trust now ({*}$cmd $fromJid $senderFp
+    # -> 0|1, omemo.tcl's senderUntrusted): Message.untrusted_sender, read
+    # when the row is served, so a trust decision made since counts.
+    option -sendertrustcmd -default ""
 
     variable store ""
     variable account ""
@@ -120,7 +125,7 @@ snit::type tacky_messagestore {
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
                 invite invite_room invite_id invite_state omemo_profiles
-                unreadable unreadable_run}
+                unreadable unreadable_run notice}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "]] $text
@@ -305,14 +310,14 @@ snit::type tacky_messagestore {
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
-                            unreadable)
+                            unreadable, notice)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
-                            $omemo_profiles, $unreadable)}
+                            $omemo_profiles, $unreadable, $notice)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -338,7 +343,7 @@ snit::type tacky_messagestore {
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
-                   invite invite_state omemo_profiles unreadable} {
+                   invite invite_state omemo_profiles unreadable notice} {
             dict set row $k [dict getdef $m $k ""]
         }
         # An invite's room and id are the dict's, kept beside it as columns.
@@ -381,7 +386,9 @@ snit::type tacky_messagestore {
             # check below, as an id-less stanza always did.
             if {$hit ne "" || $server_id ne "" || $own_id ne ""} { return $hit }
         }
-        if {[dict get $m call] ne ""} {
+        if {[dict get $m call] ne "" || [dict get $m notice] ne ""} {
+            # A notice has neither ids nor a body either, and two (two
+            # devices' sessions started by one send) are two.
             # A call log has no ids and no body, and two calls with the same
             # peer in one second are two calls -- a decline and the retry
             # right after it. Until 2026-09-23 the content fallback below took
@@ -835,7 +842,7 @@ snit::type tacky_messagestore {
         set out {}
         $db eval {SELECT timestamp, mentions_me, from_jid, body, attachments FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
-              AND own_id='' AND retracted=0 AND unreadable='' AND timestamp > $floorTs
+              AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND timestamp > $floorTs
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)
             ORDER BY timestamp DESC LIMIT $limit} r {
@@ -847,7 +854,7 @@ snit::type tacky_messagestore {
     method unreadTally {chatJid} {
         lassign [$db eval {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND call=''
-              AND own_id='' AND retracted=0 AND unreadable=''
+              AND own_id='' AND retracted=0 AND unreadable='' AND notice=''
               AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
                                         WHERE account_id=$account AND chat_jid=$chatJid), 0)}] \
             unread mentions
@@ -865,7 +872,7 @@ snit::type tacky_messagestore {
             FROM chat_message m
             LEFT JOIN chat_own_read r ON r.account_id=m.account_id AND r.chat_jid=m.chat_jid
             WHERE m.account_id=$account AND m.kind='message' AND m.call='' AND m.own_id='' AND m.retracted=0
-              AND m.unreadable=''
+              AND m.unreadable='' AND m.notice=''
               AND m.timestamp > COALESCE(r.read_ts, 0)
             GROUP BY m.chat_jid} r {
             dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions)]
@@ -1538,7 +1545,7 @@ snit::type tacky_messagestore {
             : "$n encrypted messages cannot be read on this device"}]
         set d $row
         foreach k {body attachments mentions_me kind call forward invite invite_room
-                   invite_id invite_state unreadable_run mentions} { dict unset d $k }
+                   invite_id invite_state unreadable_run mentions notice} { dict unset d $k }
         dict set d is_outgoing 0
         dict set d edited 0
         dict set d retracted 0
@@ -1780,6 +1787,7 @@ snit::type tacky_messagestore {
     method lastMessage {chatJid} {
         set row [lindex [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND unreadable=''
+              AND notice=''
             ORDER BY timestamp DESC LIMIT 1}] 0]
         if {$row eq ""} { return "" }
         return [$self RowToDict $row]
@@ -1793,10 +1801,10 @@ snit::type tacky_messagestore {
         foreach row [Rows $db {SELECT COLS FROM chat_message
                 JOIN (SELECT chat_jid AS tail_jid, MAX(timestamp) AS tail_ts
                       FROM chat_message WHERE account_id=$account AND kind='message'
-                        AND unreadable=''
+                        AND unreadable='' AND notice=''
                       GROUP BY chat_jid) tail
                   ON chat_jid=tail_jid AND timestamp=tail_ts
-                WHERE account_id=$account AND kind='message' AND unreadable=''
+                WHERE account_id=$account AND kind='message' AND unreadable='' AND notice=''
                 ORDER BY timestamp DESC}] {
             dict set out [dict get $row chat_jid] [$self RowToDict $row]
         }
@@ -1807,7 +1815,7 @@ snit::type tacky_messagestore {
     # device cannot read (lastMessage) moves no chat up.
     method activity {} {
         $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
-            WHERE account_id=$account AND kind='message' AND unreadable=''
+            WHERE account_id=$account AND kind='message' AND unreadable='' AND notice=''
             GROUP BY chat_jid ORDER BY MAX(timestamp) DESC}
     }
 
@@ -2020,7 +2028,12 @@ snit::type tacky_messagestore {
         # Fold the payload into a typed content union; a retracted row is a
         # tombstone with no content. A logged call is its own content type:
         # the call record, nothing of a message's (see message.tcl log_call).
-        if {[dict exists $d call] && [dict get $d call] ne ""} {
+        if {[dict getdef $d notice ""] ne ""} {
+            # A notice (message.tcl, "Notices"): its own content type, with
+            # an English line for a host that draws no notice of its own.
+            set n [dict get $d notice]
+            dict set d content [dict merge $n [dict create body [NoticeBody $n]]]
+        } elseif {[dict exists $d call] && [dict get $d call] ne ""} {
             dict set d content [dict merge \
                 {type call state ended direction in duration_ms 0 video 0 sid "" reason ""} \
                 [dict get $d call]]
@@ -2067,8 +2080,13 @@ snit::type tacky_messagestore {
             dict unset d mentions
         }
         foreach k {body caption attachments mentions_me kind call forward unstyled
-                   invite invite_room invite_id invite_state unreadable_run} { dict unset d $k }
+                   invite invite_room invite_id invite_state unreadable_run notice} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"
+                && [dict get $d sender_fp] ne ""
+                && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
+            dict set d untrusted_sender 1
+        }
         set reactions [$self reactionsForMessage \
             [dict get $d chat_jid] [dict get $d timestamp]]
         if {[dict size $reactions] > 0} {
@@ -2094,6 +2112,20 @@ proc fts_match_expr {query} {
     join [lmap w [search_query_words $query] {
         format {"%s"*} [string map {\" \"\"} $w]
     }] " "
+}
+
+# A notice's line in English (RowToDict), for a host that words none.
+proc NoticeBody {n} {
+    switch -- [dict getdef $n type ""] {
+        omemo_session {
+            set who "[dict getdef $n jid ""]'s device [dict getdef $n device ""]"
+            if {[dict getdef $n direction ""] eq "in"} {
+                return "$who started an OMEMO 0.3 session"
+            }
+            return "OMEMO 0.3 session started with $who"
+        }
+    }
+    return ""
 }
 
 proc ReplyPreview {body} {

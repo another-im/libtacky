@@ -467,6 +467,27 @@ test calls-omemo-accept-that-will-not-open-fails-closed {an accept whose seal ha
              [dict exists [calls_state] $sid]
     } -result {1 security-error 1 0 0}
 
+# A device's trust no longer stops its messages being read; a call sealed
+# by a device the user refused is refused still.
+test calls-omemo-accept-sealed-by-an-untrusted-device-fails-closed {an accept sealed by a device the user marked untrusted ends the call with security-error, and no badge} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls]
+        ::test::callsomemo::romeoLearnsJuliet
+        c omemo trust -jid $::test::callsomemo::ROMEO -device $::test::callsomemo::RDEV -state untrusted
+        c conn clear
+        c conn feed [::test::callsomemo::session session-accept $sid \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active]]]
+        ::test::callsomemo::settle
+        set term [::test::callsomemo::jingleSent session-terminate]
+        set failed [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
+        list [expr {[::test::callsomemo::remoteSdp] eq ""}] \
+             [expr {$term ne "" ? [xsearch $term reason * -get tag] : "no terminate"}] \
+             [regexp {marked untrusted} [dict get $failed -reason]] \
+             [llength [::test::callsomemo::eventsNamed <Encryption>]]
+    } -result {1 security-error 1 0}
+
 # Audit N4: romeo announced his device, so his description seals its
 # fingerprint; one with a plaintext fingerprint alone is what a server that
 # stripped the seal would hand us, and the call fails closed.

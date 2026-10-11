@@ -81,6 +81,9 @@ namespace eval ::test::omemo_peer_int {
         set tag [tacky listen {*}$listenerArgs [list apply {{var argsL} {
             if {[dict exists $argsL -message]
                 && [dict get $argsL -message is_outgoing]} return
+            # Nor on tacky's notice of an OMEMO 0.3 session it started.
+            if {[dict exists $argsL -message]
+                && [dict getdef [dict get $argsL -message] content type ""] eq "omemo_session"} return
             set $var $argsL
         }} $var]]
         uplevel 1 $script

@@ -734,13 +734,15 @@
         "reply_to": {"type": "jid"},
         "reply_to_ts": {"type": "timestamp_us", "required": true},
         "retracted": {"type": "bool", "required": true},
+        "sender_fp": {"type": "string", "doc": "On an `omemo` row received (or one our other device sent), the fingerprint of the sending device's identity key, lowercase hex, as trust_list's `fingerprint` names it; empty on our own sends from this device, on a placeholder and on a row of no OMEMO. Documented since 1.0.0-beta4 (it was always sent). Join it with trust_list for the device's id and trust; `untrusted_sender` is that join made for the host."},
         "server_id": {"type": "string", "doc": "The XEP-0359 ids as stored: what a reply, or a thread (THREADS.md §2), names a row by."},
         "server_status": {"type": "string", "doc": "Not in the typed table, so a string: `sent`, `delivered`, ..."},
         "styled": {"type": "list<StyledBlock>", "doc": "XEP-0393 message styling, parsed once by tacky (`styling.tcl`): present only when the shown text has a directive character and the sender did not send the `<unstyled/>` hint."},
         "thread": {"type": "string", "doc": "XEP-0201: the thread this row is in, `\"\"` (or absent) on the chat's timeline, and the thread that one branched from."},
         "thread_parent": {"type": "string"},
         "timestamp": {"type": "timestamp_us", "required": true, "doc": "Microseconds, and also the row's key within a chat."},
-        "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is ever a chat list entry's `last_message`, counted as unread or notified; absent on every other row."}
+        "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is ever a chat list entry's `last_message`, counted as unread or notified; absent on every other row."},
+        "untrusted_sender": {"type": "bool", "doc": "Since 1.0.0-beta4. True on an `omemo` row whose sending device (the one holding `sender_fp` as its key) is one the user does not trust now: `untrusted`, `compromised` (a message under the key pinned before the change; one under the key it now claims is never read), or `undecided` while blind trust does not decide for its JID (off, or a device of that JID verified) -- a device a send would not be encrypted to. Such messages are decrypted and stored like any other (as Conversations does); draw them marked, e.g. \"not trusted\" by the sender. Read when the row is served, so a trust decision made since counts: after omemo <TrustList> or <TrustChanged> a host reloading its rows gets the current value. Absent otherwise, and on a row whose key no device holds any more (forgotten, or replaced by accept_identity)."}
       }
     },
     "MessageContent": {
@@ -751,16 +753,17 @@
         "accuracy": {"type": "double", "doc": "`location` only (reserved, XEP-0080): horizontal accuracy in metres, absent when not known."},
         "active": {"type": "bool", "doc": "`call_invite`: whether we are in that call right now."},
         "attachments": {"type": "list<Attachment>", "doc": "`media` only."},
-        "body": {"type": "string", "doc": "`text`; on `unreadable` an English line saying how many messages cannot be read; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
+        "body": {"type": "string", "doc": "`text`; on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
         "caption": {"type": "string", "doc": "`media` only."},
         "count": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto` plus `unknown_sender`."},
         "crypto": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt."},
-        "direction": {"type": "string", "doc": "`call` only."},
+        "device": {"type": "int", "doc": "Since 1.0.0-beta4. `omemo_session` only: the device id."},
+        "direction": {"type": "string", "doc": "`call`: `in` or `out`. Since 1.0.0-beta4 `omemo_session`: `out` when this device started the session (from the device's OMEMO 0.3 bundle, for a message to the chat), `in` when the device's OMEMO 0.3 key exchange started it."},
         "duration_ms": {"type": "int", "doc": "`call` only: milliseconds connected, 0 unless `state` is `ended`."},
         "first_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the oldest message counted; the newest is `last_ts`, which is also the row's own timestamp (the run moves there as newer ones join it, told as `message <Removed>` and `<New>`)."},
         "id": {"type": "string", "doc": "`call_invite`: the XEP-0482 invite id the answers to it name."},
         "inviter": {"type": "jid", "doc": "`invite` and `call_invite`: who invites, as a bare JID; `\"\"` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides). For a relayed (XEP-0045) invite it is only the room's word."},
-        "jid": {"type": "jid", "doc": "`contact` only (reserved): the shared contact's bare JID."},
+        "jid": {"type": "jid", "doc": "`contact` only (reserved): the shared contact's bare JID. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member)."},
         "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
         "lat": {"type": "double", "doc": "`location` only (reserved, XEP-0080): latitude in decimal degrees, WGS84."},
         "live": {"type": "bool", "doc": "`call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has."},
@@ -769,12 +772,13 @@
         "name": {"type": "string", "doc": "`contact` only (reserved): the name the sender gave the contact, '' for none."},
         "not_for_us": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were not encrypted for this device."},
         "poll": {"type": "Poll", "doc": "`poll` only (reserved): the poll as it stands, votes folded in."},
+        "profile": {"type": "string", "doc": "Since 1.0.0-beta4. `omemo_session` only: the OMEMO version of the session, `legacy` (OMEMO 0.3, the only one told today)."},
         "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty. `invite`: the inviter's reason, often empty."},
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`."},
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
         "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
         "text": {"type": "string", "doc": "`location` only (reserved, XEP-0080): a description of the place, '' for none."},
-        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). A host shows an unknown type as its fallback body."},
+        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): an OMEMO 0.3 session came into being with a device of the chat's recipients where there was none, while the chat's mode is `auto` -- a device written in OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now reached in 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. A host shows an unknown type as its fallback body."},
         "unknown_sender": {"type": "int", "doc": "Since 1.0.0-alpha12. `unreadable` only: how many of `count` came from senders the room did not name (a group chat's or a room private message's, read with no session since the room did not say who wrote it). A run stored by an older tacky reads 0."},
         "video": {"type": "bool", "doc": "`call`; and `call_invite`: whether the inviter started it as a video call."}
       }
@@ -1015,7 +1019,7 @@
       }
     },
     "OmemoMode": {
-      "doc": "Which OMEMO profiles a chat speaks (omemo mode, set_mode): auto (the default) both, each device under the newest it speaks, OMEMO 2 over OMEMO 0.3, with the double envelope when a chat's devices are mixed; legacy OMEMO 0.3 alone, every device on a legacy list (one on the OMEMO 2 list alone is not reached); modern OMEMO 2 with XEP-0420 alone (a device on the legacy list alone is not reached, and a peer or member with nothing else makes the send fail). What is read is never limited by it.",
+      "doc": "Which OMEMO profiles a chat speaks (omemo mode, set_mode): auto (the default) both, each device under the newest it speaks, OMEMO 2 over OMEMO 0.3, with the double envelope when a chat's devices are mixed; legacy OMEMO 0.3 alone, every device on a legacy list (one on the OMEMO 2 list alone is not reached); modern OMEMO 2 with XEP-0420 alone (a device on the legacy list alone is not reached, and a peer or member with nothing else makes the send fail). What is read is never limited by it. A host offers the four choices as: \"Prefer OMEMO 2\" = set_enabled 1 with `auto` (the default); \"Require OMEMO 2\" = set_enabled 1 with `modern`; \"OMEMO 0.3 only\" = set_enabled 1 with `legacy` (for debugging); \"No encryption\" = set_enabled 0 (the mode is kept for when it is switched on again). Under `auto` an OMEMO 0.3 session started with a device of the chat is told in its history (MessageContent `omemo_session`).",
       "kind": "enum",
       "values": ["legacy", "modern", "auto"]
     },
@@ -6845,7 +6849,7 @@
       "methods": {
         "accept_identity": {
           "kind": "request",
-          "doc": "Accept a device's new identity key: forget the old key and session and start over, undecided (untrusted if the user had refused the device).",
+          "doc": "Accept a device's new identity key: forget the old key and session and start over, undecided (untrusted if the user had refused the device). Since 1.0.0-beta4 the acceptance goes to the account's other devices (omemotrustsync), which accept the same key when they see the device claim it.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7046,7 +7050,7 @@
         },
         "set_enabled": {
           "kind": "request",
-          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken.",
+          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken. Since 1.0.0-beta4 the choice goes to the account's other devices (omemochatsync), and one made there arrives as <Enabled> and <ChatState>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7057,7 +7061,7 @@
         },
         "set_mode": {
           "kind": "request",
-          "doc": "Choose the chat's OMEMO mode (OmemoMode): auto (both versions, each device under the newest it speaks; the default), legacy (OMEMO 0.3 only) or modern (OMEMO 2 with XEP-0420 only; devices on the legacy list alone are not reached). Kept in the account's settings per chat, a room under its bare JID; another mode is refused ({OMEMO BAD_ARGS}). It decides what is sent, never what is read.",
+          "doc": "Choose the chat's OMEMO mode (OmemoMode): auto (\"Prefer OMEMO 2\": both versions, each device under the newest it speaks; the default), modern (\"Require OMEMO 2\": OMEMO 2 with XEP-0420 only; devices on the legacy list alone are not reached) or legacy (\"OMEMO 0.3 only\", for debugging). Whether the chat is encrypted at all is set_enabled (\"No encryption\" is set_enabled 0). Kept in the account's settings per chat, a room under its bare JID; another mode is refused ({OMEMO BAD_ARGS}). It decides what is sent, never what is read. Since 1.0.0-beta4 the mode goes to the account's other devices (omemochatsync), and one set there arrives as <ChatState>.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7068,7 +7072,7 @@
         },
         "trust": {
           "kind": "request",
-          "doc": "Set a device's trust: undecided, trusted or untrusted. trusted alone is the user's own verification (OmemoTrust's verified); with blind 1, the device is trusted without being verified (blind trust for that one device, the new-device prompt's \"Blind trust\"), and does not end blind trust for that JID's other devices as a verified one does. untrusted is the prompt's \"Decline\".",
+          "doc": "Set a device's trust: undecided, trusted or untrusted. trusted alone is the user's own verification (OmemoTrust's verified); with blind 1, the device is trusted without being verified (blind trust for that one device, the new-device prompt's \"Blind trust\"), and does not end blind trust for that JID's other devices as a verified one does. untrusted is the prompt's \"Decline\". Since 1.0.0-beta4 the decision (not a blind one) goes to the account's other devices bound to the device's key (omemotrustsync), and applies there to that key alone; one made there arrives as <TrustChanged> and <TrustList>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7231,6 +7235,20 @@
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now. Until 2026-10-07 the module `autotrust`'s."
         }
       }
+    },
+    "omemochatsync": {
+      "doc": "Since 1.0.0-beta4. The PEP sync behind the per-chat OMEMO choice for one account (omemochatsync.tcl): whether a chat is encrypted (omemo set_enabled) and its mode (omemo set_mode), for the chats with an explicit choice, as one list on the account's private node urn:tacky:omemo-chats:0 (`<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1) and stamped with the list's own time. Read when the session is ready and on every PEP event: a list that is not sealed, not signed by a device of ours, or no newer than the list here is refused, so the server can neither read it, switch encryption off, nor replay an old choice; a newer one replaces the choices here whole without being published back, told as omemo <Enabled>, <ChatState> and a room's <RoomStatus>. Published whenever set_enabled or set_mode changes a choice here; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/omemochatsync.tcl"],
+      "methods": {},
+      "events": {}
+    },
+    "omemotrustsync": {
+      "doc": "Since 1.0.0-beta4. The PEP sync behind the user's OMEMO trust decisions for one account (omemotrustsync.tcl): each decision about a contact's device or another of ours -- `trusted` after checking it (omemo trust without -blind), `untrusted`, `undecided`, or a new key `accepted` (omemo accept_identity) -- bound to the fingerprint of the key it was about, on the account's private node urn:tacky:omemo-trust:0 (`<decisions xmlns='urn:tacky:omemo-trust:0'><device jid='J' id='D' fp='F' state='S' ts='T'/>...</decisions>`, T in microseconds), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1). A list that is not sealed, not signed by a device of ours, or no newer than the last applied or published is refused; within a list the newest stamp wins per device. A decision from another device applies here only to the same key, and only once this device has itself pinned that key (or, for `accepted`, seen it claimed) under a bundle's signature or the ratchet; until then it waits. A synced `trusted` counts as verified here (it ends blind trust for that contact), and a synced `accepted` accepts the same new key here when this device sees it claimed. What it changes is told as omemo <TrustChanged> and <TrustList>. Blind trust is never synced; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/omemotrustsync.tcl"],
+      "methods": {},
+      "events": {}
     },
     "otr": {
       "doc": "OTR v3 secret chats (XEP-0364, OTR version 3 with SMP): a secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`), bound to the peer's full JID, beside the ordinary 1:1; every stanza of it carries the XEP-0334 no-copy, no-store and no-permanent-store hints and the carbons <private/>, so neither the server's archive nor a carbon keeps it, and its history is kept on this device only (Message.encryption `otr`). Its lock has three states (OtrTrust): untrusted, verified by SMP (`smp`) and verified manually by fingerprint (`manual`), smp ranking over manual. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: otr <method> (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", nothing is sent or stored, no event is emitted and no disco feature is advertised; an OTR message that arrives is the foreign-encryption notice. The working implementation (otr.tcl over the tclotr extension), removed from develop by de90b3d, is on branch otr-v3-secret-chats.",

@@ -371,6 +371,14 @@ whether at v3 or v4 (storage.tcl `OMEMO_COLUMNS`).
 `DeviceProfile`, read-only twins of Plan's choice, peers only) are
 re-emitted through `RefreshChatState` against `ChatShown`, the state the
 host was last told, from EmitTrustList, EmitRoomStatus and set_mode.
+A row's `notice` column (2026-10-12, added in place like
+`omemo_profiles`, NOTICE_COLUMNS) is a notice tacky writes into a chat,
+content type `omemo_session` so far: an OMEMO 0.3 session that came into
+being with a recipient's device under mode auto (omemo.tcl `LegacyStarted`,
+bus `omemo:<LegacySession>`, message.tcl `OnOmemoLegacySession`); never
+unread, notified, a preview, a chat's recency or backed up. Suites that read
+a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
+`::t::rows`, the integration listeners).
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
 A call's sealed DTLS fingerprint (`encrypt`) and JET key transports
 (`keyTransport`) stay 0.3, which carries an `<iv/>`. The unit suites run

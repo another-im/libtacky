@@ -655,10 +655,12 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
 
     # The archive: every row, oldest first, across the account's chats. A
     # chat's run of OMEMO messages this device cannot read is a count of
-    # this device's, not a message (messagestore absorbUnreadable).
+    # this device's, not a message (messagestore absorbUnreadable); a
+    # notice is about this device's own sessions, which a restored install,
+    # a new device, does not have.
     set opened 0
     $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
-              AND unreadable != 'run' ORDER BY timestamp, chat_jid" r {
+              AND unreadable != 'run' AND notice = '' ORDER BY timestamp, chat_jid" r {
         if {!$opened} {
             append out "      [OpenTag archive $NS_PIE_MAM {}]\n"
             set opened 1
