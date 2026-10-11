@@ -1424,6 +1424,9 @@ test omemo-identity-change-is-compromised-and-sticky {a changed identity key fli
         catch {c omemo encrypt $::test::omemo::ROMEO x}
         ::test::omemo::settle
         set oldFp [$::R fingerprint]
+        # The strict case: blind trust no longer decides for romeo, so the
+        # change is recorded rather than taken (AutoAcceptKey).
+        c omemo set_blind_trust -value 0
         # Romeo's device 4242 reappears with a new identity.
         set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
         srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242] current \
@@ -1439,6 +1442,7 @@ test omemo-identity-change-is-compromised-and-sticky {a changed identity key fli
         c omemo accept_identity -jid $::test::omemo::ROMEO -device 4242
         set states [lmap e [c events <TrustChanged>] { dict get $e -state }]
         set after [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] trust]
+        c omemo set_blind_trust -value 1
         c omemo FetchBundle $::test::omemo::ROMEO 4242 legacy [list apply {args {}}]
         ::test::omemo::settle
         set node [c omemo encrypt $::test::omemo::ROMEO "new key"]
@@ -1483,6 +1487,9 @@ test omemo-inbound-from-changed-identity-is-refused {a key exchange under a new 
         ::test::omemo::up
         ::test::omemo::learnsJulietWithPrekey $::R 0
         c feed [::test::omemo::romeoSends first]
+        # The strict case: blind trust no longer decides for romeo, so the
+        # change is recorded rather than taken (AutoAcceptKey).
+        c omemo set_blind_trust -value 0
         set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
         ::test::omemo::learnsJulietWithPrekey $::R2 1
         c clear
@@ -1523,6 +1530,9 @@ test omemo-inbound-from-changed-identity-leaves-the-session {a key exchange unde
         set sess [c omemo Session $::test::omemo::ROMEO $::test::omemo::RDEV]
         set before [list [tacky::omemo::ratchet session to_bytes $sess] \
             [llength [dict get [c omemo OwnBundle legacy] prekeys]]]
+        # The strict case: blind trust no longer decides for romeo, so the
+        # change is recorded rather than taken (AutoAcceptKey).
+        c omemo set_blind_trust -value 0
         set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
         ::test::omemo::romeoLearnsJuliet legacy $::R2
         c clear
@@ -1550,6 +1560,9 @@ test omemo-inbound-spent-prekey-under-a-new-identity-is-a-key-change {an exchang
         ::test::omemo::learnsJulietWithPrekey $::R3 0
         $::R3 set_device_list $::test::omemo::ROMEO legacy {5151}
         c feed [::test::omemo::romeoSends "spends it" legacy $::R3]
+        # The strict case: blind trust no longer decides for romeo, so the
+        # change is recorded rather than taken (AutoAcceptKey).
+        c omemo set_blind_trust -value 0
         set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
         ::test::omemo::learnsJulietWithPrekey $::R2 0
         c clear
@@ -1560,11 +1573,80 @@ test omemo-inbound-spent-prekey-under-a-new-identity-is-a-key-change {an exchang
             [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}]
     } -result {{{[OMEMO] Sender's identity key changed - possible MITM}} compromised 1}
 
+test omemo-key-change-under-blind-trust-is-taken {under blind trust, with no device of romeo verified, a device that comes back under a new identity (a reinstall) keeps going: still undecided, pinned to the new key with no pending one, <FingerprintChanged> told, and the next message reaches the new identity, as Conversations does} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
+        c clear
+        ::test::omemo::romeoBundleIs $::R2
+        set row [::test::omemo::romeoRow]
+        set node [c omemo encrypt $::test::omemo::ROMEO "after the reinstall"]
+        $::R2 set_device_list $::test::omemo::ROMEO legacy {4242}
+        set d [$::R2 decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $node]]
+        list [dict get $row trust] [expr {[dict get $row fingerprint] eq [$::R2 fingerprint]}] \
+            [dict get $row new_fingerprint] \
+            [lmap e [c events <FingerprintChanged>] { expr {[dict get $e -fingerprint] eq [$::R2 fingerprint]} }] \
+            [lmap e [c events <TrustChanged>] { dict get $e -state }] [dict get $d status]
+    } -result {undecided 1 {} 1 {} ok}
+
+test omemo-compromised-device-heals-under-blind-trust {a device left compromised by a change made while blind trust did not decide is taken at its next bundle once it does again: undecided under the key it claims} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        c omemo set_blind_trust -value 0
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
+        ::test::omemo::romeoBundleIs $::R2
+        set stuck [dict get [::test::omemo::romeoRow] trust]
+        c omemo set_blind_trust -value 1
+        c clear
+        ::test::omemo::romeoBundleIs $::R2
+        set row [::test::omemo::romeoRow]
+        list $stuck [dict get $row trust] [expr {[dict get $row fingerprint] eq [$::R2 fingerprint]}] \
+            [dict get $row new_fingerprint] [lmap e [c events <TrustChanged>] { dict get $e -state }]
+    } -result {compromised undecided 1 {} undecided}
+
+test omemo-inbound-from-reinstalled-device-under-blind-trust-is-read {under blind trust a key exchange from a device back under a new identity is read, and the device is pinned to that identity} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::learnsJulietWithPrekey $::R 0
+        c feed [::test::omemo::romeoSends first]
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::learnsJulietWithPrekey $::R2 1
+        c clear
+        c feed [::test::omemo::romeoSends "new install"]
+        c feed [::test::omemo::romeoSends "new install" legacy $::R2]
+        set row [::test::omemo::romeoRow]
+        list [lrange [::test::omemo::bodies] end end] [dict get $row trust] \
+            [expr {[dict get $row fingerprint] eq [$::R2 fingerprint]}] [dict get $row new_fingerprint]
+    } -result {{{new install}} undecided 1 {}}
+
+test omemo-key-change-after-a-verified-device-is-not-taken {once the user has verified a device of romeo, blind trust no longer decides for him, and another device of his that changes its key is compromised, the change recorded for the user to accept} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        c omemo ApplyDevicelist $::test::omemo::ROMEO legacy [list $::test::omemo::RDEV 5151]
+        set ::R3 [omemo_peer $::test::omemo::ROMEO 5151]
+        ::test::omemo::romeoBundleIs $::R3 5151
+        c omemo trust -jid $::test::omemo::ROMEO -device 5151 -state trusted
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
+        ::test::omemo::romeoBundleIs $::R2
+        set row [::test::omemo::romeoRow]
+        list [dict get $row trust] [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}] \
+            [dict get [::test::omemo::romeoRow 5151] trust]
+    } -result {compromised 1 trusted}
+
 test omemo-accept-identity-pins-the-key-shown {accept_identity with the fingerprint the user was shown is refused when the device has claimed another key since, changing nothing, and pins the key shown otherwise (written in any case, with spaces)} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
         ::test::omemo::warm
+        # The strict case: blind trust no longer decides for romeo, so the
+        # change is recorded rather than taken (AutoAcceptKey).
+        c omemo set_blind_trust -value 0
         set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
         ::test::omemo::romeoBundleIs $::R2
         set shown [dict get [::test::omemo::romeoRow] new_fingerprint]
@@ -2799,6 +2881,9 @@ test omemo-v2-bundle-under-another-key-is-a-key-change {a :2 bundle whose identi
         ::test::omemo::romeoOffers legacy
         catch {c omemo prepare_chat -jid $::test::omemo::ROMEO}
         ::test::omemo::settle
+        # The strict case: blind trust no longer decides for romeo, so the
+        # change is recorded rather than taken (AutoAcceptKey).
+        c omemo set_blind_trust -value 0
         set ::R3 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
         srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
             [::xmpp::client::omemo::deviceListToNode v2 [list $::test::omemo::RDEV]]

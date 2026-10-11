@@ -145,14 +145,18 @@
 # they are what the server said this connection.
 #
 # Security invariants:
-#   1. A pinned key is replaced only by the user (accept_identity, with the
-#      fingerprint they were shown). A changed key -- in a key exchange from
-#      whoever can send from the peer's JID, or in a bundle its server
-#      serves -- is recorded beside the pin (new_key, <FingerprintChanged>)
-#      and its messages are not read. An undecided device becomes
-#      `compromised` until then, and nothing here clears that on its own; a
-#      trusted or untrusted one keeps what the user decided, still pinned to
-#      its old key (KeyChanged).
+#   1. A pinned key is replaced by the user (accept_identity, with the
+#      fingerprint they were shown), or by blind trust while it still decides
+#      for the peer: blind trust on and no device of the peer verified, the
+#      device one the user never looked at (undecided, trusted blind, or
+#      compromised by an earlier change). Then a changed key is taken, as
+#      Conversations takes one, since blind trust would encrypt to the same
+#      key under a new device id anyway (AutoAcceptKey). Otherwise a changed
+#      key -- in a key exchange from whoever can send from the peer's JID, or
+#      in a bundle its server serves -- is recorded beside the pin (new_key,
+#      <FingerprintChanged>) and its messages are not read. An undecided
+#      device becomes `compromised` until then; a trusted or untrusted one
+#      keeps what the user decided, still pinned to its old key (KeyChanged).
 #   2. encrypt never falls back to cleartext: it returns an <encrypted/> node
 #      or raises. tacky_message surfaces the error as a send failure.
 #   3. A key is pinned only once its signature (a bundle) or the ratchet (a
@@ -2867,8 +2871,11 @@ snit::type tacky_omemo {
         }
         set row [$self Row $jid $dev]
         if {$row ne "" && [dict get $row key] ne $key} {
-            $self KeyChanged $jid $dev $key
-            return -code error -errorcode {TACKY_OMEMO UNTRUSTED} "the identity key changed"
+            if {![$self AutoAcceptKey $jid $dev $key]} {
+                $self KeyChanged $jid $dev $key
+                return -code error -errorcode {TACKY_OMEMO UNTRUSTED} "the identity key changed"
+            }
+            set row [$self Row $jid $dev]
         }
         if {[dict getdef $row trust ""] eq "compromised"} {
             return -code error -errorcode {TACKY_OMEMO UNTRUSTED} "the device is compromised"
@@ -3200,9 +3207,13 @@ snit::type tacky_omemo {
                     set key [::xmpp::client::omemo::pinOf $p \
                         [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]]
                     if {$row ne "" && [dict get $row key] ne $key} {
-                        set changed [$self KeyChanged $jid $dev $key]
-                        return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
-                            trust_changed $changed key_changed $changed sender_fingerprint $key]
+                        if {![$self AutoAcceptKey $jid $dev $key]} {
+                            set changed [$self KeyChanged $jid $dev $key]
+                            return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
+                                trust_changed $changed key_changed $changed sender_fingerprint $key]
+                        }
+                        set row [$self Row $jid $dev]
+                        dict set d trust_changed 1
                     }
                     set r [tacky::omemo::ratchet session accept $Keys [dict get $mine data] {*}$popt]
                     set sess [dict get $r session]
@@ -3220,6 +3231,12 @@ snit::type tacky_omemo {
                     if {$kex && $row ne "" && ![catch {::xmpp::client::omemo::pinOf $p \
                             [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]} key]
                             && [dict get $row key] ne $key} {
+                        # Taken under blind trust, the exchange is still a
+                        # repeat on a spent pre-key: the device's next one
+                        # starts the session under the key now pinned.
+                        if {[$self AutoAcceptKey $jid $dev $key]} {
+                            return [dict replace $d status duplicate trust_changed 1]
+                        }
                         set changed [$self KeyChanged $jid $dev $key]
                         return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                             trust_changed $changed key_changed $changed sender_fingerprint $key]
@@ -3232,6 +3249,13 @@ snit::type tacky_omemo {
         set saves [list [list session $jid $dev $p]]
         set remote [tacky::omemo::ratchet session remote_identity $sess]
         set key [::xmpp::client::omemo::pinOf $p $remote]
+        if {$row ne "" && [dict get $row key] ne $key && [$self AutoAcceptKey $jid $dev $key]} {
+            # Taken under blind trust: the old key's sessions went with it,
+            # and the one just read under the new key is the device's now.
+            $self SetSession $jid $dev $sess $p
+            set row [$self Row $jid $dev]
+            dict set d trust_changed 1
+        }
         if {$row ne "" && [dict get $row key] ne $key} {
             # Another identity under this device id: nothing of it stays, and
             # the key is recorded, never pinned (KeyChanged).
@@ -3361,6 +3385,39 @@ snit::type tacky_omemo {
         }
         if {[catch {tacky::omemo::ratchet verify $key $bytes $sig} ok] || !$ok} { return bad }
         return ok
+    }
+
+    # A device of $jid claims $key, which is not the one pinned for it, while
+    # blind trust still decides for $jid (on, and no device of $jid
+    # verified): the key is taken, as Conversations takes one under BTBV (the
+    # user, 2026-10-12: "Yes for now let's use Conversations behaviour"). A
+    # device the user never looked at -- undecided, trusted blind, or
+    # compromised by an earlier change -- is no more to be believed under
+    # its old key than a device that appears under a new id, which blind
+    # trust encrypts to on sight, so stopping at the change protected
+    # nothing and left every reinstall of a peer's client compromised for
+    # good, with nothing in the hosts to accept it. As accept_identity does:
+    # the old key's sessions and bundles go under both profiles and the
+    # device starts over undecided under $key. Refused (0, nothing changed)
+    # once the user has verified a device of $jid, and for a device the user
+    # trusted after checking it or refused: KeyChanged keeps those decisions.
+    # 1 when the key was taken.
+    method AutoAcceptKey {jid dev key} {
+        if {![$self blind_trust] || [$self AnyVerified $jid]} { return 0 }
+        set row [$self Row $jid $dev]
+        if {$row eq ""} { return 0 }
+        set before [dict get $row trust]
+        if {$before eq "untrusted" || ($before eq "trusted" && ![dict getdef $row blind 0])} { return 0 }
+        foreach q {legacy v2} { $self ForgetDevice $jid $dev $q }
+        $self PutRow $jid $dev [dict remove [dict replace $row key $key trust undecided new_key ""] key_v2 blind]
+        $self NoteVerified $jid $dev undecided
+        jlog inform "OMEMO $jid/$dev: identity key changed; taken under blind trust"
+        $client emit omemo <FingerprintChanged> -jid $jid -device $dev -fingerprint $key
+        if {$before ne "undecided"} {
+            $client emit omemo <TrustChanged> -jid $jid -device $dev -state undecided
+        }
+        $self EmitTrustList $jid
+        return 1
     }
 
     # A device of $jid claims $key, which is not the one pinned for it.
