@@ -478,6 +478,41 @@ proc ::test::omemoclient::latest {chat} {
     dict get [c message messagestore get latest $chat] messages
 }
 
+# A device's trust does not decide what is read; the row says whether its
+# sender is trusted now (Message.untrusted_sender), read when it is served.
+test omemo-client-untrusted-sender-is-stored-and-flagged {a message from a device the user marked untrusted is stored, its row flagged untrusted_sender with the device's sender_fp until the user trusts the device} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        catch {c omemo encrypt $::test::omemoclient::ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c omemo trust -jid $::test::omemoclient::ROMEO -device $::test::omemoclient::RDEV -state untrusted
+        c conn feed [::test::omemoclient::romeoSends "from a refused device"]
+        ::test::omemoclient::settleClient
+        set m [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
+        set before [list [dict get $m content body] [dict getdef $m untrusted_sender 0] \
+            [expr {[dict get $m sender_fp] eq [$::R fingerprint]}]]
+        c omemo trust -jid $::test::omemoclient::ROMEO -device $::test::omemoclient::RDEV -state trusted
+        set m [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
+        list $before [dict exists $m untrusted_sender]
+    } -result {{{from a refused device} 1 1} 0}
+
+test omemo-client-undecided-sender-is-flagged-without-blind-trust {an undecided device's message is flagged while blind trust is off, and not once it is on} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        c omemo set_blind_trust -value 0
+        c conn feed [::test::omemoclient::romeoSends "who is this"]
+        ::test::omemoclient::settleClient
+        set m [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
+        set strict [list [dict get $m content body] [dict getdef $m untrusted_sender 0]]
+        c omemo set_blind_trust -value 1
+        set m [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
+        list $strict [dict getdef $m untrusted_sender 0]
+    } -result {{{who is this} 1} 0}
+
 # Bring romeo up under $p and let him send $text; returns the stanza fed.
 proc ::test::omemoclient::romeoUpAndSends {p text} {
     up

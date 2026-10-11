@@ -244,7 +244,8 @@ snit::type tacky_message {
         set client $options(-client)
         install messagestore using tacky_messagestore $self.messagestore \
             -store [$client store] -account [$client account_id] -client $client \
-            -invitecmd [mymethod InviteContent]
+            -invitecmd [mymethod InviteContent] \
+            -sendertrustcmd [mymethod SenderUntrusted]
         array set PendingRetry {}
         array set ActiveTags {}
         array set TagCalls {}
@@ -2108,6 +2109,15 @@ snit::type tacky_message {
     # (however that came about), else `declined` once turned down
     # (invite_state), else `pending`. Membership moving re-sends every invite
     # to the room as <Edited> (OnRoomMembership).
+
+    # Whether an OMEMO row's sender device is not trusted now, for
+    # messagestore's RowToDict (-sendertrustcmd): omemo's word, the bare JID
+    # of a 1:1 sender (a room's row names an occupant, which omemo looks
+    # past).
+    method SenderUntrusted {fromJid fp} {
+        if {[catch {$client omemo senderUntrusted [jid bare $fromJid] $fp} r]} { return 0 }
+        return $r
+    }
 
     # A row's content, for messagestore's RowToDict (-invitecmd).
     method InviteContent {row} {

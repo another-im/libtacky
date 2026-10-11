@@ -90,6 +90,11 @@ snit::type tacky_messagestore {
     # an invite's state reads (the room's bookmark, the call's liveness) is
     # the client's, not the store's. Unset, an invite reads as text.
     option -invitecmd -default ""
+    # Optional: the command prefix that says whether an OMEMO row's sender
+    # device is one the user does not trust now ({*}$cmd $fromJid $senderFp
+    # -> 0|1, omemo.tcl's senderUntrusted): Message.untrusted_sender, read
+    # when the row is served, so a trust decision made since counts.
+    option -sendertrustcmd -default ""
 
     variable store ""
     variable account ""
@@ -2069,6 +2074,11 @@ snit::type tacky_messagestore {
         foreach k {body caption attachments mentions_me kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"
+                && [dict get $d sender_fp] ne ""
+                && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
+            dict set d untrusted_sender 1
+        }
         set reactions [$self reactionsForMessage \
             [dict get $d chat_jid] [dict get $d timestamp]]
         if {[dict size $reactions] > 0} {

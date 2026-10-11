@@ -925,6 +925,18 @@ test omemo-muc-proven-v2-member-0.3-message-is-read {a 0.3 room message from a d
         list [dict get [lindex [::t::rows] end] body] [::t::events <DecryptFailed>]
     } -result {{as ever} {}}
 
+test omemo-muc-untrusted-member-device-is-read-and-flagged {a room message from a member's device the user marked untrusted is read and stored, the row flagged untrusted_sender} \
+    {*}$::t::common -body {
+        ::t::privateRoom legacy
+        ::t::settle
+        c omemo trust -jid $::t::ROMEO -device 11 -state untrusted
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) legacy
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "still read" legacy]
+        ::t::settle
+        set m [lindex [dict get [c message messagestore get latest $::t::ROOM?join] messages] end]
+        list [dict get $m content body] [dict getdef $m untrusted_sender 0] [::t::events <DecryptFailed>]
+    } -result {{still read} 1 {}}
+
 test omemo-muc-v2-envelope-without-to-is-refused {a :2 room message whose envelope names no <to/> is refused: a group message must say the room (XEP-0384)} \
     {*}$::t::common -body {
         ::t::privateRoom v2

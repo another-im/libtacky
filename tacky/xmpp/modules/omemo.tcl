@@ -165,6 +165,12 @@
 #      known only when the sender's list names it (or, read before the list,
 #      provisionally, until the list comes), and only a listed device is
 #      healed (Unwrap, Heal).
+#   5. Trust decides what is sent, not what is read (upstream tacky e316811,
+#      as Conversations does): a message from an untrusted, compromised or
+#      undecided device opens under the key pinned for it and is stored, its
+#      row flagged (senderUntrusted: Message.untrusted_sender); what comes
+#      under another key than the pin is not read (1). A call or a JET file
+#      sealed by an untrusted or compromised device is still refused.
 #
 # Blind trust follows the server's device list: what is encrypted to under
 # it is every undecided device the peer's list names, as the peer's server
@@ -3109,9 +3115,9 @@ snit::type tacky_omemo {
     # seconds, 0 for now): the sender device's last activity. Raises for an
     # element that is not one (malformed: dropped). Returns
     #   status              ok, not_for_us (no key for this device; or ours,
-    #                       which nothing here reads back), untrusted (the
-    #                       device is untrusted, compromised, or its key just
-    #                       changed: key_changed), duplicate (read before),
+    #                       which nothing here reads back), untrusted (it
+    #                       came under another key than the one pinned:
+    #                       key_changed), duplicate (read before),
     #                       no_session, crypto (both: heal), payload (the key
     #                       opened, the payload did not: altered on the way,
     #                       the session is fine), unlisted (a key exchange from
@@ -3156,9 +3162,11 @@ snit::type tacky_omemo {
         set rowBefore $row
         set pending ""
         dict set d sender_fingerprint [dict getdef $row key ""]
-        if {[dict getdef $row trust ""] in {untrusted compromised}} {
-            return [dict replace $d status untrusted sender_trust [dict get $row trust]]
-        }
+        # A device's trust does not decide what is read (upstream tacky
+        # e316811, as Conversations does): a message from an untrusted,
+        # compromised or undecided device opens like any other under the
+        # key pinned for it, and its row is flagged (senderUntrusted). What
+        # comes under another key than the pin is still not read (below).
         set kex [dict get $mine kex]
         set sess [$self Session $jid $dev $p]
         if {$sess eq "" && !$kex} { return [dict set d status no_session] }
@@ -3693,6 +3701,26 @@ snit::type tacky_omemo {
     method trustOf {peerJid dev} {
         if {$Keys eq ""} { return "" }
         dict getdef [$self Row [jid bare $peerJid] $dev] trust ""
+    }
+
+    # Whether the device that sent a row read under key $fp is one the user
+    # does not trust now (message.tcl's Message.untrusted_sender): the device
+    # holding $fp as its pin -- among $jid's when it is a bare JID we hold
+    # devices of (a 1:1 peer, ourselves), else among every JID's (a room's
+    # row names an occupant, not a real JID) -- is not Usable: untrusted,
+    # compromised, or undecided while blind trust does not decide for its
+    # JID (off, or a device of it verified). 0 for a key no device holds any
+    # more (forgotten, or replaced by accept_identity): nothing to say of it.
+    method senderUntrusted {jid fp} {
+        if {$Keys eq "" || $fp eq ""} { return 0 }
+        set jids [expr {[dict exists $Devs $jid] ? [list $jid] : [dict keys $Devs]}]
+        foreach j $jids {
+            dict for {dev row} [dict get $Devs $j] {
+                if {[dict getdef $row key ""] ne $fp} continue
+                return [expr {![$self Usable $j $dev [$self AnyVerified $j]]}]
+            }
+        }
+        return 0
     }
 
     # An <encrypted/> carried by something other than a <message/> -- the
@@ -4246,9 +4274,9 @@ snit::type tacky_omemo {
                 return [Failed payload $fp $p $dev]
             }
             untrusted {
-                # Just detected: say so, the user can act on it. Already
-                # blocked (untrusted, or compromised and not accepted): silent,
-                # as before -- nothing new to tell.
+                # Under another key than the pin. Just detected: say so, the
+                # user can act on it. Already recorded (the same new key
+                # again): silent -- nothing new to tell.
                 if {[dict get $d trust_changed] && $hasPayload} {
                     return [Failed untrusted $fp $p $dev]
                 }
