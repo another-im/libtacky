@@ -36,8 +36,13 @@
  * 1024 messages) fills while the host is busy; then its SCTP thread waits,
  * usrsctp's receive buffer (1 MiB) fills and the window closes: the peer's
  * buffered amount grows and its own pacing holds it back. What waits for a
- * host that does not poll is bounded by those two, 16 MiB plus 1 MiB for
- * the 16 KiB chunks of TACKY_MEDIA_DATA_CHUNK, and nothing is dropped.
+ * host that does not poll is bounded by those two, per channel: 1024
+ * messages plus 1 MiB, nothing dropped. In bytes that is the peer's
+ * message size times 1024: 16 MiB for the 16 KiB chunks of
+ * TACKY_MEDIA_DATA_CHUNK, which the clients we know send, and 256 MiB for
+ * a peer sending the largest message libdatachannel takes (its local
+ * max-message-size, 256 KiB). Advertising a smaller max-message-size would
+ * cap it, at the cost of refusing a peer whose chunks are larger.
  * Switching to pull mode only past a cap, the other way to do it, would
  * have to clear the message callback from inside that callback, which
  * destroys libdatachannel's std::function while it runs. */
@@ -1117,7 +1122,7 @@ static int deliver(tacky_media_backend *b, item *it)
 }
 
 /* Data messages pulled per channel per round, at most: 1 MiB of 16 KiB
- * chunks. A host slower than the wire still gets back to its loop, and
+ * chunks (16 MiB of the largest a peer may send). A host slower than the wire still gets back to its loop, and
  * the rest waits in libdatachannel, holding the peer back. */
 #define PULL_BUDGET 64
 
