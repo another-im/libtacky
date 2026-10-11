@@ -4025,7 +4025,7 @@
         },
         "download": {
           "kind": "request",
-          "doc": "Fetch a source to disk and answer the local path; empty on failure.",
+          "doc": "Fetch a source to disk and answer the local path: \"\" for a file kept encrypted at rest (read it with `read`) and for an automatic download the policy held back. A failed download is an error reply with the reason, a cancelled one the error `cancelled` (both used to answer \"\").",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

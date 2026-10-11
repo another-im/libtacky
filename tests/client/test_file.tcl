@@ -1230,7 +1230,7 @@ proc land {url bytes {cmd ""} {from ""}} {
         $::_client file SetTransfer $id mediakey $key
         $::_client file SetTransfer $id mediaiv $iv
     }
-    if {$cmd ne ""} { $::_client file SetTransfer $id cmds [list $cmd] }
+    if {$cmd ne ""} { $::_client file AddWaiter $id $cmd "" }
     set full [$::_client file AttachPath $url]
     # As `download` sets it: the .part is the transfer's to delete.
     $::_client file SetTransfer $id tmpfile $full.part
@@ -1986,6 +1986,46 @@ test file-cancel-coalesced-download {cancelling a shared download resolves every
         cx_stop $srv
         set res
     } -result {{idle {}} first=1 second=1}
+
+# A host's download answers once: the path, or an error. A failure or a
+# cancel is the error (-onerror), never "" to -command; without -onerror, as
+# our own callers ask, "" is still the answer.
+test file-download-failure-reaches-onerror {a download that fails answers -onerror with the reason, and -command never} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set src [file join $::_upcache elsewhere-too.png]
+        set ::_dl {}
+        $::_client file download -url $src \
+            -command [list apply {{p} {lappend ::_dl ok $p}}] \
+            -onerror [list apply {{e} {lappend ::_dl err $e}}]
+        list [af_last] $::_dl
+    } -result {{failed {unsupported url scheme}} {err {unsupported url scheme}}}
+
+test file-download-cancel-reaches-onerror {cancelling a shared download answers each caller's -onerror with cancelled, and a caller without one hears ""} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [cx_start silent] srv port
+        set url http://127.0.0.1:$port/shared-err.png
+        set ::_dl {}
+        $::_client file download -url $url \
+            -command [list apply {{p} {lappend ::_dl first-ok $p}}] \
+            -onerror [list apply {{e} {lappend ::_dl first-err $e}}]
+        $::_client file download -url $url \
+            -command [list apply {{p} {lappend ::_dl second-ok $p}}]
+        $::_client file cancel -url $url
+        set res [list [af_last] $::_dl]
+        cx_stop $srv
+        set res
+    } -result {{idle {}} {first-err cancelled second-ok {}}}
+
+test file-download-held-back-answers-empty {an automatic download the policy holds back answers "" to -command, not an error} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        af_policy contacts
+        set ::_dl {}
+        $::_client file download -url https://h/held.png -auto 1 \
+            -from stranger@elsewhere.example \
+            -command [list apply {{p} {lappend ::_dl ok $p}}] \
+            -onerror [list apply {{e} {lappend ::_dl err $e}}]
+        list [af_last] $::_dl
+    } -result {{idle {}} {ok {}}}
 
 test file-cancel-unknown-transfer {cancelling something that isn't running does nothing} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
