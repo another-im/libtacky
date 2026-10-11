@@ -110,6 +110,9 @@
 #   omemo:<DevicelistResolved>  -jid $peerJid    a peer's list arrived (or is known empty)
 #   omemo:<SelfReady>                            our own lists/bundles settled
 #   omemo:<Devicelist>          -jid $peerJid -devices L   raw list delta
+#   omemo:<LegacySession>       -chat C -jid J -device D -direction out|in
+#                     an OMEMO 0.3 session started with a device of chat C
+#                     under mode auto (LegacyStarted): message.tcl's notice
 #
 # Storage: rows of module `omemo` in the account's store, written as each
 # change happens -- a ratchet that moved in memory and not on disk is the
@@ -1085,6 +1088,10 @@ snit::type tacky_omemo {
     # openKeyTransport, whose caller wants the reason a key transport did not
     # open where the outcome table folds every payload-less case into one.
     variable KtStatus ""
+    # The chat a message's plan is made for while encrypt_message makes it
+    # ("" otherwise): where a 0.3 session the plan starts is told
+    # (LegacyStarted).
+    variable NoticeChat ""
     # Group chats, by room JID (normalised bare): what this connection knows
     # of each room we are in or joining --
     #   members    bare JID -> affiliation, everyone who reads the room
@@ -3010,6 +3017,7 @@ snit::type tacky_omemo {
                         dict set Bundles $slot failed 1
                         continue
                     }
+                    if {$p eq "legacy"} { $self LegacyStarted $jid $dev out $NoticeChat }
                 }
                 lappend targets [list $jid $dev $p $sess]
             }
@@ -3037,6 +3045,22 @@ snit::type tacky_omemo {
             return [dict create status no_recipients unreached $unreached left $left]
         }
         return [dict create status ok targets $targets left $left]
+    }
+
+    # An OMEMO 0.3 session came into being with $jid's device $dev where it
+    # had none: started by a send's plan (direction out, Plan) or by the
+    # device's key exchange (in, DoDecrypt). Told to $chat as a notice
+    # (omemo:<LegacySession>, message.tcl "Notices") when $chat's mode is
+    # auto, so the user sees a device written in 0.3 where OMEMO 2 was
+    # possible: one that speaks OMEMO 2 reached in 0.3, or a new 0.3-only
+    # device. Not under legacy or modern (the user chose), not for our own
+    # devices (no chat's recipient), not for a send that is no message (a
+    # call's seal, a JET key: $chat ""), and never for an OMEMO 2 session.
+    method LegacyStarted {jid dev direction chat} {
+        if {$chat eq "" || $jid eq $accountJid} return
+        if {[$self ModeOf $chat] ne "auto"} return
+        $client bus publish omemo:<LegacySession> -chat $chat -jid $jid \
+            -device $dev -direction $direction
     }
 
     # Whether a device of $jid is proven to speak OMEMO 2 (a :2 bundle that
@@ -3128,6 +3152,8 @@ snit::type tacky_omemo {
     #   is_key_transport    no payload; `key` the material it carried
     #   plaintext           the payload's bytes
     #   session_established a key exchange built the session
+    #   session_new         ... where the device had no session under the
+    #                       profile before (LegacyStarted)
     #   bundle_changed      a one-time pre-key was spent and refilled: republish
     #   heartbeat_due       53 read since we last sent the device a key
     #   ack_due             a key exchange nothing sent since has answered:
@@ -3142,7 +3168,7 @@ snit::type tacky_omemo {
         }
         set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
             trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
-            session_established 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
+            session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
         set mine ""
         foreach k [dict get $enc keys] {
             # A :2 key names the JID it is for, which must be ours.
@@ -3292,6 +3318,9 @@ snit::type tacky_omemo {
         if {$kex} {
             lappend saves ratchet
             dict set d session_established 1
+            # A session where there was none under this profile (not one
+            # started over: a heal, a restart).
+            dict set d session_new [expr {[lindex $kept 1] eq ""}]
             # A new exchange (the session just made or started over, which
             # spends a pre-key) wants answering whatever we sent before; a
             # repeat, only when nothing has gone back since.
@@ -3501,12 +3530,19 @@ snit::type tacky_omemo {
     # to PlanRoom, which chooses the members; its envelope is addressed to
     # the room.
     method encrypt_message {chatJid plaintext {extra {}}} {
-        if {[string match {*\?join} $chatJid]} {
-            set to [::xmpp::client::omemo::roomOf $chatJid]
-            set r [$self PlanRoom $to [$self ModeProfiles $to]]
-        } else {
-            set to [jid bare $chatJid]
-            set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
+        # The chat a 0.3 session the plan starts is told in (LegacyStarted).
+        try {
+            if {[string match {*\?join} $chatJid]} {
+                set to [::xmpp::client::omemo::roomOf $chatJid]
+                set NoticeChat "$to?join"
+                set r [$self PlanRoom $to [$self ModeProfiles $to]]
+            } else {
+                set to [jid bare $chatJid]
+                set NoticeChat $to
+                set r [$self PlanWith $chatJid [$self ModeProfiles $chatJid]]
+            }
+        } finally {
+            set NoticeChat ""
         }
         set out {}
         set ps [lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]]
@@ -4207,6 +4243,9 @@ snit::type tacky_omemo {
         }
         if {$isMam} { set mamHadOmemo 1 }
         jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}]"
+        if {$p eq "legacy" && [dict get $d session_new] && $status in {ok payload}} {
+            $self LegacyStarted $peerJid $dev in [expr {$sceGroup ? "$sceTo?join" : $peerJid}]
+        }
 
         # XEP-0384's heartbeat: after 53 messages read from a device with
         # none sent back, an empty one. Whatever becomes of this message --

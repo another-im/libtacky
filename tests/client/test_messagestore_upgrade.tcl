@@ -1,7 +1,8 @@
 # The message store over a file brought up from each version it can start
 # at (storage.tcl Migrate): the v3 -> v4 step and the omemo_profiles column
-# added after the steps must leave every starting point able to store a row
-# with its OMEMO versions and a run of unreadable messages beside it.
+# added after the steps, and the notice column (1.0.0-beta4) added the same
+# way, must leave every starting point able to store a row with its OMEMO
+# versions, a notice and a run of unreadable messages beside it.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::client
@@ -15,6 +16,7 @@ set up_V3 {DROP TABLE chat_unreadable_msg;
            ALTER TABLE chat_message DROP COLUMN unreadable;
            ALTER TABLE chat_message DROP COLUMN unreadable_run;
            ALTER TABLE chat_message DROP COLUMN omemo_profiles;
+           ALTER TABLE chat_message DROP COLUMN notice;
            PRAGMA user_version = 3}
 set up_V2 {DROP TABLE chat_archive_mark;
            ALTER TABLE chat_message DROP COLUMN edited_clock;
@@ -31,7 +33,8 @@ set up_starts [dict create \
     v1 [list $up_V3 $up_V2 $up_V1] \
     v3 [list $up_V3] \
     v3-with-omemo-profiles [list $up_V3 {ALTER TABLE chat_message ADD COLUMN omemo_profiles TEXT NOT NULL DEFAULT ''}] \
-    v4-without-omemo-profiles [list {ALTER TABLE chat_message DROP COLUMN omemo_profiles}]]
+    v4-without-omemo-profiles [list {ALTER TABLE chat_message DROP COLUMN omemo_profiles}] \
+    v4-without-notice [list {ALTER TABLE chat_message DROP COLUMN notice}]]
 
 # A store file at $start, opened by this build, with a message store on it.
 proc up_open {start} {
@@ -57,20 +60,25 @@ proc up_close {} {
 
 foreach start [dict keys $up_starts] {
     test messagestore-upgrade-$start-stores-versions-and-runs \
-        "a store brought up from $start is at v4 and keeps a row's OMEMO versions beside a run row that has none" \
+        "a store brought up from $start is at v4 and keeps a row's OMEMO versions beside a notice and a run row that have none" \
         -setup [list up_open $start] -cleanup up_close -body {
             set db [up_store db]
             up_ms store [list [dict create timestamp 1000000 chat_jid alice@example.com \
                 from_jid alice@example.com/phone body hi server_id s1 own_id "" raw_xml "" \
                 encryption omemo omemo_profiles v2]]
+            up_ms store [list [dict create timestamp 1000200 chat_jid alice@example.com \
+                notice [dict create type omemo_session jid alice@example.com device 7 \
+                    profile legacy direction out]]]
             up_ms absorbUnreadable alice@example.com \
                 [dict create timestamp 1000500 server_id s2 from_jid alice@example.com/phone] \
                 not_for_us
             set rows [dict get [up_ms get latest alice@example.com] messages]
             list [$db onecolumn {PRAGMA user_version}] \
                 [lmap m $rows { list [dict get $m content type] [dict getdef $m omemo_profiles ""] \
-                    [dict getdef $m unreadable ""] }]
-        } -result {4 {{text v2 {}} {unreadable {} run}}}
+                    [dict getdef $m unreadable ""] }] \
+                [up_ms unreadCount alice@example.com] \
+                [dict get [up_ms lastMessage alice@example.com] content type]
+        } -result {4 {{text v2 {}} {omemo_session {} {}} {unreadable {} run}} 1 text}
 }
 
 test messagestore-upgrade-keeps-a-test-builds-versions {a v3 store whose rows got omemo_profiles in place keeps them through the v3 -> v4 step} \

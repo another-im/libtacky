@@ -69,6 +69,9 @@ namespace eval ::test::omemo_int {
         set tag [tacky listen {*}$listenerArgs [list apply {{var argsL} {
             if {[dict exists $argsL -message]
                 && [dict get $argsL -message is_outgoing]} return
+            # Nor on tacky's notice of an OMEMO 0.3 session it started.
+            if {[dict exists $argsL -message]
+                && [dict getdef [dict get $argsL -message] content type ""] eq "omemo_session"} return
             set $var $argsL
         }} $var]]
         uplevel 1 $script
@@ -259,6 +262,7 @@ namespace eval ::test::omemo_int {
             [list apply {{accVar want ev} {
                 set m [dict get $ev -message]
                 if {[dict get $m is_outgoing]} return
+                if {[dict getdef $m content type ""] eq "omemo_session"} return
                 lappend $accVar [string trimright \
                     [::test::helpers::msgText $m]]
                 if {[llength [set $accVar]] >= $want} {

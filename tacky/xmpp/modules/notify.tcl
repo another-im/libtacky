@@ -212,6 +212,9 @@ snit::type tacky_notify {
         # itself rang while it was live.
         if {[dict exists $opts(-message) content]
                 && [dict get $opts(-message) content type] eq "call"} return
+        # Nor is a notice tacky wrote into the chat (message.tcl, "Notices").
+        if {[dict exists $opts(-message) content]
+                && [dict get $opts(-message) content type] eq "omemo_session"} return
         # An OMEMO message this device cannot read, alone or a day's run of
         # them, is nothing the user can read either (message.tcl,
         # "OMEMO messages this device cannot read").

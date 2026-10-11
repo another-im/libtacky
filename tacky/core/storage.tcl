@@ -283,6 +283,10 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- counts are the Tcl dict in unreadable_run; '' on every other row.
         unreadable     TEXT   NOT NULL DEFAULT '',
         unreadable_run TEXT   NOT NULL DEFAULT '',
+        -- A notice the row is, written by tacky and not by anyone in the
+        -- chat (NOTICE_COLUMNS): a Tcl dict with its `type` (since
+        -- 1.0.0-beta4 `omemo_session`), or '' on every other row.
+        notice         TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -475,6 +479,14 @@ set ::tacky::core::storage::INVITE_COLUMNS {
 set ::tacky::core::storage::OMEMO_COLUMNS {
     omemo_profiles {TEXT NOT NULL DEFAULT ''}
 }
+# chat_message's notice (HISTORY_SQL), added in place the same way, after
+# the steps, whatever version a file came up from (1.0.0-beta4): a row
+# tacky writes into a chat's history about the chat itself -- an OMEMO 0.3
+# session started with a device of it (message.tcl, "Notices") -- never
+# unread, notified, a preview or backed up.
+set ::tacky::core::storage::NOTICE_COLUMNS {
+    notice {TEXT NOT NULL DEFAULT ''}
+}
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
@@ -636,12 +648,14 @@ proc ::tacky::core::storage::Migrate {db path} {
                 $db eval "ALTER TABLE accounts ADD COLUMN $col TEXT"
             }
         }
-        # The invite columns (INVITE_COLUMNS) and omemo_profiles
-        # (OMEMO_COLUMNS), NOT NULL with a default.
+        # The invite columns (INVITE_COLUMNS), omemo_profiles
+        # (OMEMO_COLUMNS) and notice (NOTICE_COLUMNS), NOT NULL with a
+        # default.
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
+        variable NOTICE_COLUMNS
         $db transaction {
-            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS] {
+            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
