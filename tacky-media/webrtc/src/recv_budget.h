@@ -23,7 +23,11 @@ namespace tackywebrtc {
 // channel is closed with a fatal error the host sees, after the messages
 // already queued, and nothing more of it is queued.
 //
-// One budget per channel. Charge is called on one thread only (the signaling
+// One budget per pc, shared by its channels (webrtc_backend.cc's Peer): a
+// channel that replaces a closed one charges the same budget, so closing a
+// channel and opening another while the host is not reading does not start
+// the count again (review 2026-10-12 media M2). Tripped, it stays tripped:
+// the error is fatal to the pc. Charge is called on one thread only (the signaling
 // thread, where OnMessage runs); Release on another (the polling thread, once the
 // event has been handled). The counter is atomic for that pair; the cap
 // check is not a compare-and-swap because nothing else adds.

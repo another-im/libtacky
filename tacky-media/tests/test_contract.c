@@ -34,9 +34,13 @@
  *             an on_log, and set_log_level on that one takes it back
  *   callback  close and poll refused inside the callback; no event of a
  *             pc closed with events on their way
+ *   refused   a data pc's channel to the peer's pc made without data:
+ *             refused there, the opener told it closed, the other host
+ *             nothing
  *   hooks     (test_contract_webrtc only, through webrtc/src/test_hooks.h)
  *             the shared camera opened once for every sender and held while
- *             one is left; the receive cap's prefix, error and close
+ *             one is left; the receive cap's prefix, error and close, and
+ *             the cap the pc's across a closed channel and its replacement
  *   exit      a process that exits with a backend open, a pc sending
  *             audio and video on it, exits cleanly: no engine torn down by
  *             the static destructors under its own threads
@@ -1011,6 +1015,30 @@ static tacky_media_pc *flood_pair(int from)
 }
 
 #ifdef TEST_WEBRTC_HOOKS
+/* A's last word on "flood" is closed, or open. */
+static int a_flood_closed(int from)
+{
+    rec *r = find_last(&A, "flood", TACKY_MEDIA_EV_DATA_CHANNEL, from);
+    return r && r->i1 == TACKY_MEDIA_DATA_CLOSED;
+}
+static int a_flood_open(int from)
+{
+    rec *r = find_last(&A, "flood", TACKY_MEDIA_EV_DATA_CHANNEL, from);
+    return r && r->i1 == TACKY_MEDIA_DATA_OPEN;
+}
+
+/* pump with A alone polled: B's events stay queued, as a host that does not
+ * read leaves them. */
+static int a_only(double secs, int (*done)(int), int from)
+{
+    double end = now_s() + secs;
+    while (!done(from)) {
+        if (now_s() > end) return 0;
+        CHECK(tacky_media_poll(A.b, 5) >= 0);
+    }
+    return 1;
+}
+
 static void t_hooks(void)
 {
     /* One camera for every sender: a second attach on a pc and a second
@@ -1070,6 +1098,41 @@ static void t_hooks(void)
     EQ(tacky_media_close_peer(tacky_media_peer(B.b, "flood")), TACKY_MEDIA_OK);
     EQ(tacky_media_test_recv_cap(0), tacky_media_test_recv_cap(-1));
     CHECK(tacky_media_test_recv_cap(-1) > cap);
+
+    /* The cap is the pc's, not each channel's: three quarters of it on one
+     * channel, that channel closed and another opened, three quarters more
+     * on the new one, B polled by nobody all along -- B trips. With a
+     * budget per channel each started from nothing and B queued it all. */
+    EQ(tacky_media_test_recv_cap(cap), cap);
+    from = g_nrec;
+    a = flood_pair(from);
+    uint32_t k = 0;
+    for (; k < 48; k++) {   /* 768 KiB */
+        flood_fill(m, k);
+        EQ(tacky_media_send_data(a, m, sizeof(m)), TACKY_MEDIA_OK);
+        CHECK(tacky_media_poll(A.b, 0) >= 0);
+    }
+    int mark = g_nrec;
+    EQ(tacky_media_close_data(a), TACKY_MEDIA_OK);
+    CHECK(a_only(10.0, a_flood_closed, mark));
+    mark = g_nrec;
+    EQ(tacky_media_open_data_channel(a, "again"), TACKY_MEDIA_OK);
+    CHECK(a_only(10.0, a_flood_open, mark));
+    for (; k < 96; k++) {   /* 768 KiB more, on the new channel */
+        flood_fill(m, k);
+        EQ(tacky_media_send_data(a, m, sizeof(m)), TACKY_MEDIA_OK);
+        CHECK(tacky_media_poll(A.b, 0) >= 0);
+    }
+    usleep(1000 * 1000);
+    settle(2.0);
+    e = NULL;
+    for (int i = from; i < g_nrec && !e; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, "flood") == 0) e = &g_rec[i];
+    printf("  recv cap across channels: B took %d of 96, then: %s\n", g_flood_next, e ? e->text : "(no error)");
+    CHECK(e && strcmp(e->a, "dataChannel") == 0 && e->i1 == 1 && strstr(e->text, "receive queue over 1048576 bytes"));
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(tacky_media_peer(B.b, "flood")), TACKY_MEDIA_OK);
+    EQ(tacky_media_test_recv_cap(0), tacky_media_test_recv_cap(-1));
 }
 #endif
 
@@ -1283,12 +1346,44 @@ static void t_logsink(void)
     printf("  logsink: the sink passed on at close and taken by set_log_level\n");
 }
 
+/* refused: a data pc's channel to a pc of the peer's made without data (a
+ * call's) is refused there: the opener hears it closed, and the other host
+ * is told nothing. A call's pc reads no channel, and one left to the engine
+ * filled (libdatachannel: a pool thread blocked for good) or was queued for
+ * a host that reads none (libwebrtc). */
+static int refused_closed(int from)
+{
+    rec *r = find_last(&A, "nodata", TACKY_MEDIA_EV_DATA_CHANNEL, from);
+    return r && r->i1 == TACKY_MEDIA_DATA_CLOSED;
+}
+
+static void t_refused(void)
+{
+    int from = g_nrec;
+    tacky_media_peer_config c = local_cfg(1, TACKY_MEDIA_ROLE_AUTO);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "nodata", &c, &a), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_open_data_channel(a, NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(15.0, refused_closed, from));
+    settle(0.3);
+    EQ(count(&B, "nodata", TACKY_MEDIA_EV_DATA_CHANNEL, from), 0);
+    EQ(count(&B, "nodata", TACKY_MEDIA_EV_DATA_MESSAGE, from), 0);
+    A.route = B.route = 0;
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    tacky_media_pc *b = tacky_media_peer(B.b, "nodata");
+    CHECK(b);
+    EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
+}
+
 /* Each test in order; `test_contract name...` runs only those (after open
  * and caps, which every other one needs). */
 static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "handles", t_handles }, { "preview", t_preview }, { "ice", t_ice }, { "call", t_call },
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
-    { "callback", t_callback },
+    { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
     { "hooks", t_hooks },
 #endif

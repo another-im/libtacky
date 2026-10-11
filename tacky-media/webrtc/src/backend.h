@@ -101,7 +101,9 @@ class Peer : public webrtc::PeerConnectionObserver {
     // Out of line: the channel observer is a complete type only in
     // webrtc_backend.cc, and an inline constructor would instantiate the
     // member's destructor in every file that includes this header.
-    Peer(uint64_t tag, std::string handle);
+    // `data`: the pc was made for data (tacky_media_peer_config.data); one
+    // that was not refuses the peer's channels (OnDataChannel).
+    Peer(uint64_t tag, std::string handle, bool data);
     ~Peer() override;
 
     // What its events are addressed by (Emit), and the caller's id, for logs.
@@ -137,6 +139,10 @@ class Peer : public webrtc::PeerConnectionObserver {
     // Whether this observer is the current channel's; the observer's callbacks
     // ask before emitting (signaling thread).
     bool IsCurrentObserver(const ChannelObs* obs) const;
+    // The receive budget every channel of this pc charges (recv_budget.h):
+    // one per pc, so a channel that replaces a closed one starts from what
+    // the closed one's messages still hold, not from nothing.
+    const std::shared_ptr<tackywebrtc::RecvBudget>& recv_budget() const { return recv_budget_; }
     // The send-side low-water mark: true while more than DATA_LOW_MARK bytes
     // were buffered at the last send, so the next drop below it is a dataLow.
     std::atomic<bool> data_above{false};
@@ -151,6 +157,8 @@ class Peer : public webrtc::PeerConnectionObserver {
  private:
     const uint64_t tag_;
     std::string handle_;
+    const bool data_;
+    const std::shared_ptr<tackywebrtc::RecvBudget> recv_budget_;
     webrtc::scoped_refptr<webrtc::PeerConnectionInterface> pc_;
     mutable std::mutex remote_mu_;
     std::map<std::string, webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>> remote_tracks_;

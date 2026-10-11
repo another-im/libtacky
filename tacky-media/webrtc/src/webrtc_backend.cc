@@ -70,7 +70,7 @@ void RegDel(uint64_t tag) {
     g_reg.erase(tag);
 }
 
-// The receive cap every new channel's budget takes (RecvBudget::kDefaultCap);
+// The receive cap every new pc's budget takes (RecvBudget::kDefaultCap);
 // tacky_media_test_recv_cap lowers it so a test can reach it on loopback.
 std::atomic<uint64_t> g_recv_cap{RecvBudget::kDefaultCap};
 
@@ -206,8 +206,7 @@ void EmitDataLow(uint64_t tag) { Emit(tag, NewItem(TACKY_MEDIA_EV_DATA_LOW)); }
 class ChannelObs : public DataChannelObserver {
  public:
     ChannelObs(Peer* peer, scoped_refptr<DataChannelInterface> channel)
-        : peer_(peer), channel_(std::move(channel)),
-          budget_(std::make_shared<RecvBudget>(g_recv_cap.load())) {}
+        : peer_(peer), channel_(std::move(channel)), budget_(peer->recv_budget()) {}
 
     void OnStateChange() override {
         if (!peer_->IsCurrentObserver(this)) return;
@@ -227,7 +226,7 @@ class ChannelObs : public DataChannelObserver {
     }
 
     // Every message is copied to the backend's queue and counted against the
-    // channel's budget until the host has had it (recv_budget.h says why the
+    // pc's budget until the host has had it (recv_budget.h says why the
     // cap closes the channel rather than pausing or dropping). The message
     // that goes over is not queued: the fatal error follows the ones already
     // queued, so the host sees an unbroken prefix of the stream and then the
@@ -291,7 +290,9 @@ bool IncomingWins(int incoming_id, int current_id,
 
 }  // namespace
 
-Peer::Peer(uint64_t tag, std::string handle) : tag_(tag), handle_(std::move(handle)) {}
+Peer::Peer(uint64_t tag, std::string handle, bool data)
+    : tag_(tag), handle_(std::move(handle)), data_(data),
+      recv_budget_(std::make_shared<RecvBudget>(g_recv_cap.load())) {}
 
 Peer::~Peer() {
     DropChannel();
@@ -389,9 +390,15 @@ void Peer::DropChannel() {
     }
 }
 
-// The peer's channel (signaling thread). A pc that was not made for data still
-// takes it: the caller decides what to do with the event.
+// The peer's channel (signaling thread). A pc that was not made for data (a
+// call's) refuses it: closed at once, never registered, so nothing of it is
+// queued for a host that reads no data channel on that pc.
 void Peer::OnDataChannel(scoped_refptr<DataChannelInterface> channel) {
+    if (!data_) {
+        RTC_LOG(LS_WARNING) << "pc " << handle_ << ": a peer's data channel on a pc that is not a data pc: closed";
+        channel->Close();
+        return;
+    }
     SetChannel(std::move(channel));
 }
 
@@ -1056,7 +1063,7 @@ int tacky_media_create_peer(tacky_media_backend* b, const char* id,
     }
     // Registered before the pc exists, so nothing it says is lost.
     RegAdd(pc.get());
-    pc->peer = std::make_unique<Peer>(pc->tag, pc->id);
+    pc->peer = std::make_unique<Peer>(pc->tag, pc->id, pc->data);
     auto result = e->factory->CreatePeerConnectionOrError(cfg, PeerConnectionDependencies(pc->peer.get()));
     if (!result.ok()) {
         RTC_LOG(LS_ERROR) << "pc " << id << ": " << result.error().message();
