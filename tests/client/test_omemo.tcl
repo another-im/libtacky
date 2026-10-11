@@ -1603,10 +1603,77 @@ test omemo-sender-untrusted-follows-blind-trust {an undecided device is a sender
             [c omemo senderUntrusted $::test::omemo::ROMEO ffff]
     } -result {0 1 1 0 0}
 
-# A key exchange on a pre-key already spent is a repeat -- unless it comes
-# under another identity than the device's pinned one, which is a key change
-# and is told as one rather than dropped as a duplicate.
-test omemo-inbound-spent-prekey-under-a-new-identity-is-a-key-change {an exchange under another identity on a spent pre-key marks the device changed, not a silent duplicate} \
+# The legacy key exchange $msg carries for juliet, its one-time pre-key id
+# rewritten to $id: what anyone can make of a captured stanza. Nothing of the
+# exchange is checked before the ratchet looks the pre-key up, so one it does
+# not hold is refused (STATE) with the identity the message claims unread
+# by anything that verifies.
+proc ::test::omemo::prekeyIdIs {msg id} {
+    set rid [c omemo device_id]
+    set varint {apply {{v} {
+        set out {}
+        while {$v >= 0x80} { lappend out [expr {($v & 0x7f) | 0x80}]; set v [expr {$v >> 7}] }
+        lappend out $v
+    }}}
+    set children {}
+    foreach c [dict get $msg children] {
+        if {[dict get $c tag] eq "encrypted"} {
+            set inner {}
+            foreach cc [dict get $c children] {
+                if {[dict get $cc tag] eq "header"} {
+                    set keys {}
+                    foreach k [dict get $cc children] {
+                        if {[xsearch $k -get @rid] eq $rid} {
+                            binary scan [binary decode base64 [dict get $k body]] cu* b
+                            # The version byte, then protobuf fields; field 1
+                            # is the one-time pre-key id.
+                            set out [list [lindex $b 0]]
+                            set i 1
+                            while {$i < [llength $b]} {
+                                set start $i
+                                set key 0; set shift 0
+                                while 1 {
+                                    set x [lindex $b $i]; incr i
+                                    set key [expr {$key | (($x & 0x7f) << $shift)}]; incr shift 7
+                                    if {$x < 0x80} break
+                                }
+                                set len 0; set shift 0
+                                while 1 {
+                                    set x [lindex $b $i]; incr i
+                                    set len [expr {$len | (($x & 0x7f) << $shift)}]; incr shift 7
+                                    if {$x < 0x80} break
+                                }
+                                if {($key & 7) == 2} {
+                                    lappend out {*}[lrange $b $start [expr {$i + $len - 1}]]
+                                    incr i $len
+                                } elseif {$key >> 3 == 1} {
+                                    lappend out 0x08 {*}[{*}$varint $id]
+                                } else {
+                                    lappend out {*}[lrange $b $start [expr {$i - 1}]]
+                                }
+                            }
+                            dict set k body [binary encode base64 [binary format cu* $out]]
+                        }
+                        lappend keys $k
+                    }
+                    dict set cc children $keys
+                }
+                lappend inner $cc
+            }
+            dict set c children $inner
+        }
+        lappend children $c
+    }
+    dict set msg children $children
+    return $msg
+}
+
+# A key exchange on a pre-key we do not hold, spent or never ours, is refused
+# before the ratchet checks anything of it, so the identity it claims is no
+# one's word: it is a repeat, whatever that identity, and never a key change
+# (the 2026-10-12 OMEMO audit's M1). A real key change is told by an
+# exchange the ratchet authenticated, or by the device's next bundle.
+test omemo-inbound-spent-prekey-under-a-new-identity-is-a-duplicate {an exchange under another identity on a spent pre-key is dropped as a repeat and changes nothing of the device's trust} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
@@ -1616,18 +1683,39 @@ test omemo-inbound-spent-prekey-under-a-new-identity-is-a-key-change {an exchang
         ::test::omemo::learnsJulietWithPrekey $::R3 0
         $::R3 set_device_list $::test::omemo::ROMEO legacy {5151}
         c feed [::test::omemo::romeoSends "spends it" legacy $::R3]
-        # The strict case: blind trust no longer decides for romeo, so the
-        # change is recorded rather than taken (AutoAcceptKey).
+        # The strict case, where a key change would be recorded
+        # (KeyChanged); the forged exchange below is read under blind trust,
+        # where one would be taken (AutoAcceptKey).
         c omemo set_blind_trust -value 0
         set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
         ::test::omemo::learnsJulietWithPrekey $::R2 0
+        set before [::test::omemo::romeoRow]
         c clear
         c feed [::test::omemo::romeoSends impostor legacy $::R2]
         ::test::omemo::settle
+        list [::test::omemo::bodies] [expr {[::test::omemo::romeoRow] eq $before}] \
+            [dict get $before trust] [dict get $before new_fingerprint] \
+            [llength [c events <FingerprintChanged>]] [llength [c events <TrustChanged>]]
+    } -result {{} 1 undecided {} 0 0}
+
+test omemo-inbound-forged-prekey-id-under-a-foreign-identity-changes-no-trust {a captured key exchange under another identity, its pre-key id rewritten to one we never had, neither marks the pinned device compromised nor offers its key as the device's new fingerprint} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::learnsJulietWithPrekey $::R2 0
+        set before [::test::omemo::romeoRow]
+        set spare [llength [dict get [c omemo OwnBundle legacy] prekeys]]
+        c clear
+        c feed [::test::omemo::prekeyIdIs [::test::omemo::romeoSends forged legacy $::R2] 0xDEADBEEF]
+        ::test::omemo::settle
         set row [::test::omemo::romeoRow]
-        list [::test::omemo::bodies] [dict get $row trust] \
-            [expr {[dict get $row new_fingerprint] eq [$::R2 fingerprint]}]
-    } -result {{{[OMEMO] Sender's identity key changed - possible MITM}} compromised 1}
+        list [::test::omemo::bodies] [expr {$row eq $before}] [dict get $row trust] \
+            [dict get $row new_fingerprint] [expr {[dict get $row fingerprint] ne [$::R2 fingerprint]}] \
+            [llength [c events <FingerprintChanged>]] [llength [c events <TrustChanged>]] \
+            [expr {[llength [dict get [c omemo OwnBundle legacy] prekeys]] == $spare}]
+    } -result {{} 1 undecided {} 1 0 0 1}
 
 test omemo-key-change-under-blind-trust-is-taken {under blind trust, with no device of romeo verified, a device that comes back under a new identity (a reinstall) keeps going: still undecided, pinned to the new key with no pending one, <FingerprintChanged> told, and the next message reaches the new identity, as Conversations does} \
     {*}$common -body {
