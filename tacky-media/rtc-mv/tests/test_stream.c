@@ -13,6 +13,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -335,6 +336,32 @@ int main(void)
     rtcmv_stream_destroy(live);
     unlink(plain);
     printf("sweep removes only dead sockets, a live one's reader stays: OK\n");
+
+    /* A listener that never accepts, its backlog full, neither holds the
+     * sweep nor goes (the probe is non-blocking; a blocking connect waited
+     * on it for ever). */
+    char stuck[100];
+    snprintf(stuck, sizeof(stuck), "%s/tv-stuck.sock", dir);
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", stuck);
+    const int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(bind(lfd, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+    assert(listen(lfd, 0) == 0);
+    int fill[4];
+    for (int i = 0; i < 4; i++) {
+        fill[i] = socket(AF_UNIX, SOCK_STREAM, 0);
+        fcntl(fill[i], F_SETFL, fcntl(fill[i], F_GETFL) | O_NONBLOCK);
+        (void)connect(fill[i], (struct sockaddr *)&sa, sizeof(sa));
+    }
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    assert(rtcmv_stream_sweep(dir) == 0);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    assert((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 < 2000);
+    assert(stat(stuck, &st) == 0);
+    for (int i = 0; i < 4; i++) close(fill[i]);
+    close(lfd);
+    unlink(stuck);
+    printf("sweep does not block on a listener that never accepts: OK\n");
 
     /* A directory too deep for sun_path fails cleanly. */
     char deep[300];

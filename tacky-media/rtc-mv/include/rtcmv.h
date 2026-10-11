@@ -97,7 +97,9 @@ int          rtcmv_stream_publish(RtcmvStream *,
 /* Disconnect the reader, stop serving, remove the socket file. */
 void         rtcmv_stream_destroy(RtcmvStream *);
 /* Remove socket files in dir left by a stream whose process died (they
- * refuse connections). Returns how many were removed; 0 on Windows. */
+ * refuse connections). Only sockets owned by the effective uid are
+ * probed, without blocking (100 ms at most each). Returns how many were
+ * removed; 0 on Windows. */
 int          rtcmv_stream_sweep(const char *dir);
 
 /* Reader side. Connect to a stream by name: returns a blocking fd on

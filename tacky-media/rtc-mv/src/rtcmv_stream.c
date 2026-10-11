@@ -481,14 +481,33 @@ int rtcmv_stream_sweep(const char *dir)
             continue;
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        /* Only our own sockets: another user's in a shared directory is
+         * not ours to probe or remove. */
         struct stat st;
-        if (lstat(path, &st) != 0 || !S_ISSOCK(st.st_mode)) continue;
+        if (lstat(path, &st) != 0 || !S_ISSOCK(st.st_mode) ||
+            st.st_uid != geteuid())
+            continue;
         struct sockaddr_un a;
         if (make_addr(path, &a) != 0) continue;
         const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
         if (fd < 0) continue;
-        const int dead = connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0 &&
-                         errno == ECONNREFUSED;
+        /* Non-blocking, so a listener that never accepts with its backlog
+         * full (EAGAIN on Linux) cannot hold the sweep; where connect is
+         * left in progress, wait 100 ms at most. Only a refusal is dead. */
+        set_flags(fd, 1);
+        int dead = 0;
+        if (connect(fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+            if (errno == ECONNREFUSED) {
+                dead = 1;
+            } else if (errno == EINPROGRESS) {
+                struct pollfd p = { .fd = fd, .events = POLLOUT };
+                int err = 0;
+                socklen_t len = sizeof(err);
+                if (poll(&p, 1, 100) == 1 &&
+                    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0)
+                    dead = err == ECONNREFUSED;
+            }
+        }
         close(fd);
         if (dead && unlink(path) == 0) removed++;
     }
