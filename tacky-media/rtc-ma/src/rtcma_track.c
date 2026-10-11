@@ -1,5 +1,6 @@
 #include "rtcma_internal.h"
 
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -114,15 +115,38 @@ static int resolve_pt_and_params(int rtc_track_id,
         *pt_inout = pts[0];
     }
 
-    char sdp[4096];
-    int got = rtcGetTrackDescription(rtc_track_id, sdp, sizeof(sdp));
+    /* The media section is as long as the peer made it (codecs, rtcp-fb,
+     * extmaps): ask its size, then fetch it. libdatachannel answers a NULL
+     * buffer with the size the text needs, and RTC_ERR_TOO_SMALL should
+     * the description have grown in between, which asks again. */
+    char *sdp = NULL;
+    int   got = RTC_ERR_TOO_SMALL;
+    for (int tries = 0; tries < 3 && got == RTC_ERR_TOO_SMALL; ++tries) {
+        int need = rtcGetTrackDescription(rtc_track_id, NULL, 0);
+        if (need <= 0) {
+            got = need;
+            break;
+        }
+        char *grown = realloc(sdp, (size_t)need);
+        if (!grown) {
+            free(sdp);
+            rtcma_log(RTCMA_LOG_ERROR,
+                      "no memory for track %d's %d-byte description",
+                      rtc_track_id, need);
+            return -1;
+        }
+        sdp = grown;
+        got = rtcGetTrackDescription(rtc_track_id, sdp, need);
+    }
     if (got <= 0) {
+        free(sdp);
         rtcma_log(RTCMA_LOG_ERROR,
                   "rtcGetTrackDescription returned %d on track %d",
                   got, rtc_track_id);
         return -1;
     }
     rtcma_opus_params_from_sdp(sdp, *pt_inout, params);
+    free(sdp);
 
     if (channels_override != 0) params->channels = channels_override;
 

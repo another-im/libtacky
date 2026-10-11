@@ -163,6 +163,20 @@ static void attach_refusals(int pc)
     rtcma_recv_track_detach(&r);
     rtcma_recv_track_detach(NULL);
 
+    /* A media section longer than 4 KB (a peer's many codecs, rtcp-fb
+     * lines and extmaps): the description is fetched whole, so its fmtp
+     * still counts, rather than the attach failing on a fixed buffer. */
+    static char longp[6000];
+    int lp = snprintf(longp, sizeof(longp), "sprop-stereo=1;x-pad=");
+    memset(longp + lp, 'p', sizeof(longp) - (size_t)lp - 1);
+    int big = add_track(pc, RTC_CODEC_OPUS, 111, "r2", longp);
+    assert(rtcGetTrackDescription(big, NULL, 0) > 4096);
+    assert(rtcma_recv_track_attach(&r, big, 0, 0) == 0);
+    assert(r.channels == 2);
+    rtcma_recv_track_detach(&r);
+    assert(rtcma_send_track_attach(&s, big, 0, 0) == 0);
+    rtcma_send_track_detach(&s);
+
     /* Detached: pull is silence, and argument errors are errors. */
     int16_t pcm[RTCMA_DECODE_MAX_SAMPLES * 2];
     assert(rtcma_recv_track_pull_pcm(&r, pcm, sizeof(pcm) / 2) == 0);
