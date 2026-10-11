@@ -221,7 +221,11 @@ proc ::tacky::xmpp::session::fast::Present {S mechs} {
 # else the most strongly bound one this stream can honour: -EXPR (bound to
 # this very connection), then -ENDP (TLS 1.2, where the exporter is not
 # offered; it binds to a certificate the server may read from another file),
-# then -NONE under TLS alone. "" asks for nothing.
+# then -NONE under TLS alone. A server offering -ENDP on a stream whose end
+# point cannot be computed (a certificate signed with a hash RFC 5929 names
+# no binding for) gets no -NONE request: that certificate is whoever
+# terminates TLS's to choose, and an unbound token is what it would be for.
+# "" asks for nothing.
 proc ::tacky::xmpp::session::fast::Request {S mechs} {
     variable NONE
     variable EXPR
@@ -240,7 +244,10 @@ proc ::tacky::xmpp::session::fast::Request {S mechs} {
                 break
             }
         }
-        if {$m eq "" && $noneOk && $NONE in $mechs} { set m $NONE }
+        if {$m eq "" && $noneOk && $NONE in $mechs
+                && !($ENDP in $mechs && ![lindex [Binding $S $ENDP 1] 0])} {
+            set m $NONE
+        }
     }
     Put $S requested $m
     return $m

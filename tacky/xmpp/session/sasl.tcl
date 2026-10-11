@@ -22,7 +22,9 @@
 # offered -PLUS under a list naming no type it has, is refused rather than
 # answered with `n`: the list is whoever terminates TLS's to write. A server
 # naming no types is taken at its mechanism list, the exporter being RFC
-# 5802's meaning there; the end point alone (TLS 1.2) is not guessed at.
+# 5802's meaning there; the end point alone (TLS 1.2) is not guessed at. A
+# stream under TLS counts as one that can bind even when its end point cannot
+# be computed (a certificate signed with a hash RFC 5929 gives no binding).
 #
 # The exception rule (R3). A certificate accepted only by the user's
 # time-limited exception (`exception` in the link, a pin not counting) may be
@@ -220,7 +222,11 @@ proc ::tacky::xmpp::session::sasl::SelectWith {offered creds encrypted bindable 
     set exporter [dict get $bindable exporter]
     set endPoint [dict get $bindable end-point]
     set ours [expr {$exporter ne "" ? "tls-exporter" : ""}]
-    set bindable [expr {$ours ne "" || $endPoint ne ""}]
+    # A stream under TLS can bind in principle even when this cannot compute
+    # its end point (a certificate signed with a hash RFC 5929 names no
+    # binding for): -PLUS under a list naming no type it has is refused
+    # there too, not answered with `n`.
+    set bindable [expr {$ours ne "" || $endPoint ne "" || $encrypted}]
     set plusOffered [expr {"SCRAM-SHA-256-PLUS" in $offered || "SCRAM-SHA-1-PLUS" in $offered}]
     set named [expr {$cbtypes ne "absent"}]
 
@@ -245,7 +251,10 @@ proc ::tacky::xmpp::session::sasl::SelectWith {offered creds encrypted bindable 
         if {$ours ne ""} { lappend have $ours }
         if {$endPoint ne ""} { lappend have tls-server-end-point }
         set list [expr {[llength $cbtypes] ? [join $cbtypes ", "] : "no type"}]
-        Refuse "authentication failed: the server binds SCRAM only to $list, and this stream can offer [join $have { and }] alone"
+        if {[llength $have]} {
+            Refuse "authentication failed: the server binds SCRAM only to $list, and this stream can offer [join $have { and }] alone"
+        }
+        Refuse "authentication failed: the server binds SCRAM only to $list, and this stream can offer no channel binding (its certificate is signed with a hash tls-server-end-point names none for)"
     }
     if {$cbtype ne ""} {
         foreach m {SCRAM-SHA-256-PLUS SCRAM-SHA-1-PLUS} {

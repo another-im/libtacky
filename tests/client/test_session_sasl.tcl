@@ -245,18 +245,19 @@ test policy-order-plus-then-plain-scram-then-plain {-PLUS (SHA-256, then SHA-1) 
          [pick [mechs PLAIN] {} {}]
 } -result {SCRAM-SHA-256-PLUS SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-1 PLAIN}
 
-test policy-gs2-flags {the gs2 flag: p=tls-exporter for -PLUS, y for a bindable stream not offered -PLUS, n with nothing to bind (auth.rs, the same case's headers)} -body {
+test policy-gs2-flags {the gs2 flag: p=tls-exporter for -PLUS, y for a bindable stream not offered -PLUS, n with nothing to bind (a stream in the clear), y on a stream under TLS whose binding cannot be computed, since it can bind in principle (auth.rs, the same case's headers)} -body {
     set out {}
-    foreach {offer bindings} [list [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1] [dict create exporter $::arig::EX] \
-                                   [mechs SCRAM-SHA-1 PLAIN] [dict create exporter $::arig::EX] \
-                                   [mechs SCRAM-SHA-1 PLAIN] {}] {
+    foreach {offer link bindings} [list [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1] {} [dict create exporter $::arig::EX] \
+                                   [mechs SCRAM-SHA-1 PLAIN] {} [dict create exporter $::arig::EX] \
+                                   [mechs SCRAM-SHA-1 PLAIN] {encrypted 0 tls_version ""} {} \
+                                   [mechs SCRAM-SHA-1 PLAIN] {} {}] {
         arig::new
-        arig::open {} $bindings
+        arig::open $link $bindings
         feats $offer
         lappend out [lindex [split [encoding convertfrom utf-8 [initial [lindex [out] 0]]] ,] 0]
     }
     set out
-} -result {p=tls-exporter y n}
+} -result {p=tls-exporter y n y}
 
 test policy-plus-only-for-a-named-type {XEP-0440: -PLUS for the exporter when named; tls-server-end-point alone (ejabberd) binds -PLUS to the certificate's hash, signed into c=; that list without the hash, or naming only tls-unique, is refused before anything is sent; no types named takes the list at its word (spec_stream.rs plus_is_taken_only_for_a_channel_binding_type_the_server_named)} -body {
     set plus [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256]
@@ -285,27 +286,31 @@ test policy-plus-only-for-a-named-type {XEP-0440: -PLUS for the exporter when na
     lappend r [pick $plus {} [dict create exporter $::arig::EX]]
 } -result {SCRAM-SHA-256-PLUS SCRAM-SHA-256-PLUS p=tls-server-end-point,, 1 0 1 0 1 0 1 SCRAM-SHA-256-PLUS}
 
-test policy-end-point-select-with-cases {the end-point rules beside the exporter: both named takes the exporter; TLS 1.2 with the end point named binds to it; TLS 1.2 naming nothing is n; not offered -PLUS is y; an empty list is refused (auth.rs a_server_binding_only_to_tls_server_end_point_gets_scram_plus_bound_to_its_certificate)} -body {
+test policy-end-point-select-with-cases {the end-point rules beside the exporter: both named takes the exporter; TLS 1.2 with the end point named binds to it; TLS 1.2 naming nothing is n; not offered -PLUS is y; an empty list is refused; TLS 1.2 naming the end point alone on a stream that cannot compute it (a certificate signed with a hash RFC 5929 names no binding for) is refused, not answered with n (auth.rs a_server_binding_only_to_tls_server_end_point_gets_scram_plus_bound_to_its_certificate)} -body {
     set offer [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1 PLAIN]
+    set tls12 {tls_version TLSv1.2}
     set out {}
-    foreach {feat bindings} [list \
-            "$offer[cbtypes tls-server-end-point tls-exporter]" [dict create exporter $::arig::EX end-point $::arig::EP] \
-            "$offer[cbtypes tls-server-end-point]" [dict create end-point $::arig::EP] \
-            $offer [dict create end-point $::arig::EP] \
-            [mechs SCRAM-SHA-1 PLAIN] [dict create end-point $::arig::EP] \
-            "$offer[cbtypes]" [dict create exporter $::arig::EX end-point $::arig::EP]] {
+    foreach {link feat bindings} [list \
+            {} "$offer[cbtypes tls-server-end-point tls-exporter]" [dict create exporter $::arig::EX end-point $::arig::EP] \
+            $tls12 "$offer[cbtypes tls-server-end-point]" [dict create end-point $::arig::EP] \
+            $tls12 $offer [dict create end-point $::arig::EP] \
+            $tls12 [mechs SCRAM-SHA-1 PLAIN] [dict create end-point $::arig::EP] \
+            {} "$offer[cbtypes]" [dict create exporter $::arig::EX end-point $::arig::EP] \
+            $tls12 "$offer[cbtypes tls-server-end-point]" {}] {
         arig::new
-        arig::open {} $bindings
+        arig::open $link $bindings
         feats $feat
         set w [out]
         if {[llength $w]} {
             lappend out [attr [lindex $w 0] mechanism]:[lindex [split [encoding convertfrom utf-8 [initial [lindex $w 0]]] ,] 0]
         } else {
-            lappend out [string match *only*no\ type* [auth_reason [notable]]]
+            set r [auth_reason [notable]]
+            lappend out [expr {[string match *only*no\ type* $r] ? "no-type"
+                : [string match *only\ to\ tls-server-end-point*offer\ no\ channel\ binding* $r] ? "no-binding" : $r}]
         }
     }
     set out
-} -result {SCRAM-SHA-1-PLUS:p=tls-exporter SCRAM-SHA-1-PLUS:p=tls-server-end-point SCRAM-SHA-1:n SCRAM-SHA-1:y 1}
+} -result {SCRAM-SHA-1-PLUS:p=tls-exporter SCRAM-SHA-1-PLUS:p=tls-server-end-point SCRAM-SHA-1:n SCRAM-SHA-1:y no-type no-binding}
 
 test policy-plain-refused-in-the-clear {PLAIN offered on an unencrypted stream is refused, the password never sent (negotiate.rs plain_is_refused_on_an_unencrypted_stream)} -body {
     arig::new
