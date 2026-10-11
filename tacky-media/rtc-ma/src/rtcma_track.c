@@ -205,6 +205,9 @@ int rtcma_recv_track_attach(RtcmaRecvTrack *t, int rtc_track_id,
     t->payload_type    = pt;
     t->channels        = params.channels;
     t->pending_conceal = 0;
+    t->decode_fail        = 0;
+    t->decode_fail_held   = 0;
+    t->decode_fail_log_ns = 0;
 
     /* User pointer must be set BEFORE the callback so on_track_message
      * never sees a NULL ptr. */
@@ -247,7 +250,8 @@ void rtcma_recv_track_detach(RtcmaRecvTrack *t)
     t->pending_conceal = 0;
     rtcma_log(RTCMA_LOG_INFO,
               "recv jitter stats: put=%llu reject=%llu full=%llu frame=%llu "
-              "conceal=%llu conceal_fec=%llu conceal_dry=%llu stretch=%llu",
+              "conceal=%llu conceal_fec=%llu conceal_dry=%llu stretch=%llu "
+              "decode_fail=%llu",
               (unsigned long long)t->jitter.stat_put,
               (unsigned long long)t->jitter.stat_put_reject,
               (unsigned long long)t->jitter.stat_put_full,
@@ -255,8 +259,36 @@ void rtcma_recv_track_detach(RtcmaRecvTrack *t)
               (unsigned long long)t->jitter.stat_conceal,
               (unsigned long long)t->jitter.stat_conceal_fec,
               (unsigned long long)t->jitter.stat_conceal_dry,
-              (unsigned long long)t->jitter.stat_stretch);
+              (unsigned long long)t->jitter.stat_stretch,
+              (unsigned long long)t->decode_fail);
     rtcma_jitter_destroy(&t->jitter);
+}
+
+/* Log an opus_decode failure, throttled (RTCMA_DECODE_FAIL_BURST): a
+ * peer controls how often it happens, and the line goes to the host's
+ * sink from the audio thread. */
+static void log_decode_failure(RtcmaRecvTrack *t, const char *what, int err)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const int64_t now = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+
+    if (++t->decode_fail > RTCMA_DECODE_FAIL_BURST
+        && now - t->decode_fail_log_ns < 1000000000LL) {
+        t->decode_fail_held++;
+        return;
+    }
+    if (t->decode_fail_held > 0) {
+        rtcma_log(RTCMA_LOG_ERROR,
+                  "opus_decode%s failed: %d (%llu more failures not logged, "
+                  "%llu since attach)", what, err,
+                  (unsigned long long)t->decode_fail_held,
+                  (unsigned long long)t->decode_fail);
+    } else {
+        rtcma_log(RTCMA_LOG_ERROR, "opus_decode%s failed: %d", what, err);
+    }
+    t->decode_fail_held   = 0;
+    t->decode_fail_log_ns = now;
 }
 
 int rtcma_recv_track_conceal(RtcmaRecvTrack *t, int span,
@@ -284,8 +316,7 @@ int rtcma_recv_track_conceal(RtcmaRecvTrack *t, int span,
         ? opus_decode(t->dec, fec, fec_len, pcm, now, 1)
         : opus_decode(t->dec, NULL, 0, pcm, now, 0);
     if (decoded < 0) {
-        rtcma_log(RTCMA_LOG_ERROR, "opus_decode (%s) failed: %d",
-                  use_fec ? "FEC" : "PLC", decoded);
+        log_decode_failure(t, use_fec ? " (FEC)" : " (PLC)", decoded);
         return -1;
     }
     return decoded;
@@ -321,7 +352,7 @@ int rtcma_recv_track_pull_pcm(RtcmaRecvTrack *t, int16_t *pcm,
         int decoded = opus_decode(t->dec, opus_buf, opus_len,
                                   pcm, RTCMA_DECODE_MAX_SAMPLES, 0);
         if (decoded < 0) {
-            rtcma_log(RTCMA_LOG_ERROR, "opus_decode failed: %d", decoded);
+            log_decode_failure(t, "", decoded);
             return -1;
         }
         if (skip > 0) {
