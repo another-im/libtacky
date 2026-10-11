@@ -3746,8 +3746,9 @@ snit::type tacky_omemo {
     # devices of (a 1:1 peer, ourselves), else among every JID's (a room's
     # row names an occupant, not a real JID) -- is not Usable: untrusted,
     # compromised, or undecided while blind trust does not decide for its
-    # JID (off, or a device of it verified). 0 for a key no device holds any
-    # more (forgotten, or replaced by accept_identity): nothing to say of it.
+    # JID (off, or a device of it verified). 1 too for a key no device holds
+    # any more (forgotten, or replaced by accept_identity or a key change
+    # taken under blind trust): no trust vouches for it now, so it fails safe.
     method senderUntrusted {jid fp} {
         if {$Keys eq "" || $fp eq ""} { return 0 }
         set jids [expr {[dict exists $Devs $jid] ? [list $jid] : [dict keys $Devs]}]
@@ -3757,7 +3758,7 @@ snit::type tacky_omemo {
                 return [expr {![$self Usable $j $dev [$self AnyVerified $j]]}]
             }
         }
-        return 0
+        return 1
     }
 
     # An <encrypted/> carried by something other than a <message/> -- the

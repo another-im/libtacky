@@ -1585,9 +1585,9 @@ test omemo-compromised-device-is-read-under-its-pinned-key {a compromised device
         list [::test::omemo::bodies] [dict get [::test::omemo::romeoRow] trust] \
             [c omemo senderUntrusted $::test::omemo::ROMEO [$::R fingerprint]] \
             [c omemo senderUntrusted $::test::omemo::ROMEO [$::R2 fingerprint]]
-    } -result {{{[OMEMO] Sender's identity key changed - possible MITM} {still me}} compromised 1 0}
+    } -result {{{[OMEMO] Sender's identity key changed - possible MITM} {still me}} compromised 1 1}
 
-test omemo-sender-untrusted-follows-blind-trust {an undecided device is a sender not trusted while blind trust does not decide for its JID, and a trusted one never is} \
+test omemo-sender-untrusted-follows-blind-trust {an undecided device is a sender not trusted while blind trust does not decide for its JID, a trusted one never is, and a key no device holds is not trusted (it fails safe)} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
@@ -1601,7 +1601,7 @@ test omemo-sender-untrusted-follows-blind-trust {an undecided device is a sender
         c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
         list $blind $strict $inRoom [c omemo senderUntrusted $::test::omemo::ROMEO $fp] \
             [c omemo senderUntrusted $::test::omemo::ROMEO ffff]
-    } -result {0 1 1 0 0}
+    } -result {0 1 1 0 1}
 
 # The legacy key exchange $msg carries for juliet, its one-time pre-key id
 # rewritten to $id: what anyone can make of a captured stanza. Nothing of the
