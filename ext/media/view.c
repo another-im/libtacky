@@ -50,11 +50,15 @@
 #define VIEW_E_INVALID (-1)
 #define VIEW_E_FAILURE (-8)
 
-/* The largest side a frame is shown at: rtc-mv's reader refuses a header
- * past it (rtcmv_stream_reader.c), and it keeps width * 4, the photo
- * block's pitch, well inside an int. Restated here so this file does not
- * rest on the reader for the bound its arithmetic needs. */
-#define VIEW_MAX_SIDE 16384
+/* The largest side a frame is shown at: rtc-mv's decoder takes no
+ * keyframe past 4096 on a side (RTCMV_DEC_MAX_WIDTH/HEIGHT), so neither
+ * does the far end's picture here, whose size the peer picks. The reader
+ * takes up to 16384 (rtcmv_stream_reader.c), which in RGBA would be a
+ * gigabyte a view, plus as much again in the photo. A larger frame (a
+ * preview of a camera past 4096) is skipped. Restated here so this file
+ * does not rest on the reader for the bound its arithmetic needs: width *
+ * 4, the photo block's pitch, stays well inside an int. */
+#define VIEW_MAX_SIDE 4096
 
 static void ViewError(Tcl_Interp *interp, int code, const char *name, Tcl_Obj *msg) {
     Tcl_SetObjResult(interp, msg);
@@ -168,7 +172,11 @@ static void Blit(View *v, const uint8_t *planes, const RtcmvFrameMeta *m) {
     if (!photo) return;
     const size_t need = (size_t)m->width * m->height * 4;
     if (need > v->rgbacap) {
-        v->rgba = (uint8_t *)ckrealloc((char *)v->rgba, need);
+        /* ckrealloc would panic the process on failure: the frame is
+         * skipped instead, the old buffer kept for the next. */
+        uint8_t *grown = (uint8_t *)attemptckrealloc((char *)v->rgba, need);
+        if (!grown) return;
+        v->rgba = grown;
         v->rgbacap = need;
     }
     const size_t ys = (size_t)m->width * m->height;
@@ -242,13 +250,20 @@ static int Cmd_view_open(void *cd, Tcl_Interp *interp, int objc, Tcl_Obj *const 
     Tcl_SetChannelOption(NULL, chan, "-blocking", "0");
     Tcl_SetChannelOption(NULL, chan, "-translation", "binary");
 
+    RtcmvFrameReader *reader = rtcmv_frame_reader_new();
+    if (!reader) {
+        Tcl_UnregisterChannel(NULL, chan);
+        ViewError(interp, VIEW_E_FAILURE, "FAILURE",
+                  Tcl_NewStringObj("out of memory for the stream's reader", -1));
+        return TCL_ERROR;
+    }
     View *v = (View *)ckalloc(sizeof(*v));
     memset(v, 0, sizeof(*v));
     v->interp = interp;
     v->chan = chan;
     v->photo = objv[2];
     Tcl_IncrRefCount(v->photo);
-    v->reader = rtcmv_frame_reader_new();
+    v->reader = reader;
     v->chunk = (uint8_t *)ckalloc(READ_CHUNK);
     Tcl_CreateChannelHandler(chan, TCL_READABLE, OnReadable, v);
     v->watching = 1;
