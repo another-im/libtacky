@@ -2869,12 +2869,39 @@ snit::type tacky_omemo {
     }
 
     # A session started from a device's bundle, under the bundle's profile,
-    # in place of the one there is (how a heal re-keys) once it is built: a
-    # bundle the ratchet refuses raises and leaves the old session as it
-    # was. The one-time pre-key is taken at random, not the first: every
-    # client taking the first would drain one key and share the rest.
+    # in place of the one there is (how a heal re-keys where there is none,
+    # or one under another identity) once it is built: a bundle the ratchet
+    # refuses raises and leaves the old session as it was.
     method StartSession {jid dev bundle} {
         set p [dict get $bundle profile]
+        set sess [tacky::omemo::ratchet session initiate $Keys {*}[BundleOpts $bundle] \
+            {*}[::xmpp::client::omemo::popt $p]]
+        $self SetSession $jid $dev $sess $p
+        $self Save [list session $jid $dev $p]
+        return $sess
+    }
+
+    # The session $sess with a device started over from its bundle in place,
+    # the state it had kept as the ratchet's previous one (Rekey says why),
+    # and saved: 1. 0, with nothing changed, when the bundle's identity is
+    # not the session's; a bundle the ratchet refuses otherwise raises, as
+    # for StartSession.
+    method RestartSession {jid dev sess bundle} {
+        set p [dict get $bundle profile]
+        try {
+            tacky::omemo::ratchet session restart $sess $Keys {*}[BundleOpts $bundle]
+        } trap {TACKY tacky::omemo -7 IDENTITY} {} {
+            return 0
+        }
+        $self Save [list session $jid $dev $p]
+        return 1
+    }
+
+    # A bundle as the ratchet's initiate and restart take it: -identity,
+    # -signed_prekey, and -prekey one of its one-time pre-keys taken at
+    # random, not the first: every client taking the first would drain one
+    # key and share the rest.
+    proc BundleOpts {bundle} {
         set spk [dict create id [dict get $bundle signed_pre_key_id] \
             key [::xmpp::client::omemo::raw [dict get $bundle signed_pre_key]] \
             signature [dict get $bundle signature]]
@@ -2885,11 +2912,7 @@ snit::type tacky_omemo {
             set pk [lindex $pks [expr {$r % [llength $pks]}]]
             lappend opts -prekey [dict create id [dict get $pk id] key [::xmpp::client::omemo::raw [dict get $pk key]]]
         }
-        set sess [tacky::omemo::ratchet session initiate $Keys {*}$opts \
-            {*}[::xmpp::client::omemo::popt $p]]
-        $self SetSession $jid $dev $sess $p
-        $self Save [list session $jid $dev $p]
-        return $sess
+        return $opts
     }
 
     # The session with oneself under $p: this device is a recipient of every
@@ -3170,6 +3193,16 @@ snit::type tacky_omemo {
     # it. {status ok enc E}, or a status saying why not (untrusted, not_ready:
     # no fresh bundle). A bundle the ratchet refuses raises, the old session
     # left in place.
+    #
+    # Where there is a session it is started over in place (RestartSession),
+    # its state kept as the ratchet's previous one: what sets a heal off
+    # (crypto) is refused before anything of it is checked, so anyone can
+    # send one, and a heal
+    # that threw the session away would lose every message the peer sends
+    # under it until our key exchange reaches them. Kept, such a message
+    # still opens, and the session it opens on is current again. A session
+    # under another identity than the bundle's is replaced (StartSession):
+    # the bundle is the device's word now, and trust has had its say on it.
     method Rekey {jid dev p} {
         if {$jid eq $accountJid && $dev == $Device} { return {status self} }
         if {[$self trustOf $jid $dev] in {untrusted compromised}} { return {status untrusted} }
@@ -3178,7 +3211,11 @@ snit::type tacky_omemo {
             return {status not_ready}
         }
         dict set Bundles $slot used 1
-        $self StartSession $jid $dev [dict get $Bundles $slot bundle]
+        set bundle [dict get $Bundles $slot bundle]
+        set sess [$self Session $jid $dev $p]
+        if {$sess eq "" || ![$self RestartSession $jid $dev $sess $bundle]} {
+            $self StartSession $jid $dev $bundle
+        }
         dict create status ok enc [$self EmptyMessage $jid $dev $p]
     }
 

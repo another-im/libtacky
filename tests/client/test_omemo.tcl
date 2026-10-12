@@ -925,6 +925,27 @@ test omemo-inbound-broken-session-heals {a message the ratchet refuses on a work
             romeo [dict get $d status] [dict get $d is_key_transport] [dict get $d session_established]
     } -result {{{[OMEMO] Could not decrypt message}} 1 fetched 1 payload 0 hint 1 romeo ok 1 1}
 
+# What sets a heal off is refused before anything of it is checked, so it
+# may be anyone's: the heal starts the session over in place, the state it
+# had kept (Rekey), and romeo's next message on the session as it was still
+# reads, before he has read the heal and after.
+test omemo-heal-keeps-the-session-it-rekeys {a heal on a working session keeps it: romeo's message on it reads before he has read the heal's key transport, and his message after it reads too} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        c feed [::test::omemo::breakKey [::test::omemo::romeoSends broken]]
+        ::test::omemo::settle
+        set transport ""
+        foreach st [c written] {
+            if {[dict get $st tag] eq "message" && [xsearch $st -get @to] eq $::test::omemo::ROMEO} { set transport $st }
+        }
+        c feed [::test::omemo::romeoSends "on the old session"]
+        set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode [lindex [xsearch $transport encrypted] 0]]]
+        c feed [::test::omemo::romeoSends "after the heal"]
+        list [::test::omemo::bodies] [dict get $d status] [dict get $d session_established]
+    } -result {{{[OMEMO] Could not decrypt message} {on the old session} {after the heal}} ok 1}
+
 test omemo-inbound-tampered-payload-does-not-heal {a payload altered on the way, its key intact, shows the placeholder but fetches no bundle and sends no key transport: the session is fine} \
     {*}$common -body {
         ::test::omemo::up
