@@ -672,6 +672,24 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   XEP-0198 turns it off for its own session (`conn configure -sm 0`, before
   the account is enabled); `tests/servers/with_prosody.sh --no-sm` sweeps a
   whole suite without it.
+- Fuzzing and ThreadSanitizer are two lanes beside the gate, never in it
+  (`fuzz.mk`). `docker/run.sh docker/in-image.sh fuzz FUZZ_SECONDS=600`
+  runs every libFuzzer target at once (`fuzz-list` names them,
+  `fuzz-<target>` runs one): the Rust ones are each crate's `fuzz/`
+  staticlib, instrumented by SanitizerCoverage on the image's stable rustc
+  and linked by clang under `tools/fuzz/shim.c` (no cargo-fuzz, nothing
+  fetched; Rust code gets no ASan, its heap does), the C ones
+  `tacky-media/fuzz/` with ASan and UBSan. Corpora, crashes and logs land
+  in `_build/fuzz/`; the checked-in seeds are each target's
+  `fuzz/corpus/<target>/` (`make fuzz-seeds` writes them again), and a
+  minimised crash goes to `fuzz/regressions/<target>/`, which
+  `make fuzz-regress` replays with `TACKY_FUZZ_STRICT=1` (a harness steps
+  around an open finding only without it). `make test-tsan` builds
+  libdatachannel, rtc-ma, rtc-mv and libtackymedia with
+  `-fsanitize=thread` in `_build/tsan` and runs tacky-media's ctest suites;
+  `tacky-media/tsan.supp` holds third-party suppressions only, each
+  explained. Rust under TSan needs `-Zsanitizer` and a std built with it
+  (nightly and rust-src), which the image does not have: not covered.
 - Timing in suites: assert bounds, not the clock. `make test` runs every
   suite at once, so wall-clock assertions fail under load.
 - Commits are signed. If a repository's `user.signingkey` names a key you
