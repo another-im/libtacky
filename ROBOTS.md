@@ -360,6 +360,12 @@ profile brought it (`pinOf`, `identity_convert`), sessions are kept per
 profile (`session/<p>/...`), and `Plan` gives each device one key under
 the best profile it is listed under that the chat's `mode` allows, the
 double envelope for mixed devices, with the downgrade rule (`Downgraded`).
+A :2 bundle verifies as XEP-0384 0.9 has it (Ed25519 under the published
+key, over the 32-byte signed pre-key) or as libomemo-c signs (V2::verify's
+fallback); one in OMEMO 0.3's form (a 33-byte 0x05 identity key and
+libsignal's signature over the 33-byte key), which this library's builds
+before 2026-09-30 published under :2 over a 0.3 ratchet, is refused by
+name (2026-10-12, SetBundle), not taken as speaking OMEMO 2.
 The version indicator (2026-10-10): a row's `omemo_profiles` column is
 the profile that decrypted it (SynthesisePlain's `omemo_profile`, set only
 when the message opened) or the profiles of the `<encrypted/>` elements

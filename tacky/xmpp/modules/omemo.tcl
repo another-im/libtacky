@@ -2910,6 +2910,9 @@ snit::type tacky_omemo {
 
     # A bundle fetched for a device: checked, its key pinned at first sight,
     # and kept for the sessions to start from (Bundles). Raises
+    #   {TACKY_OMEMO ENCODING}   an OMEMO 2 bundle whose identity key is in
+    #                           OMEMO 0.3's form, 33 bytes beginning 0x05 (see
+    #                           below); nothing is recorded
     #   {TACKY_OMEMO CRYPTO}     the signed pre-key's signature does not
     #                           verify under the bundle's identity key; nothing
     #                           is recorded, so a forged first bundle cannot
@@ -2922,7 +2925,24 @@ snit::type tacky_omemo {
     #                           compromised
     method SetBundle {jid dev bundle} {
         set p [dict get $bundle profile]
-        set ik [::xmpp::client::omemo::raw [dict get $bundle identity_key]]
+        set ik [dict get $bundle identity_key]
+        # OMEMO 2 publishes the identity as a 32-byte Ed25519 key, and every
+        # OMEMO 2 client does (twomemo, libomemo-c and so QXmpp, libomemo.js,
+        # picomemo, this one). A :2 bundle with the X25519 key and its 0x05
+        # byte, its signed pre-key the same and libsignal's signature over
+        # those 33 bytes, is OMEMO 0.3's bundle under the :2 name: what this
+        # library's builds before 2026-09-30 published, whose :2 sessions
+        # were OMEMO 0.3's ratchet, which no OMEMO 2 client reads either.
+        # Its signature is the identity's own, but taking the device as
+        # speaking OMEMO 2 would start sessions it cannot read and, once
+        # proven, keep it from 0.3 (Downgraded); so it is refused, and named
+        # for what it is rather than as a bad signature.
+        if {$p eq "v2" && [string length $ik] == 33 && [string index $ik 0] eq "\x05"} {
+            return -code error -errorcode {TACKY_OMEMO ENCODING} \
+                "its OMEMO 2 bundle carries an OMEMO 0.3 identity key (33 bytes\
+                beginning 0x05, where OMEMO 2 publishes a 32-byte Ed25519 key)"
+        }
+        set ik [::xmpp::client::omemo::raw $ik]
         # Under 0.3 over the key in its 0x05 form, as every OMEMO 0.3 client
         # signs (XEdDSA); under OMEMO 2 over the 32 bytes, Ed25519 under the
         # identity in its Ed25519 form.
