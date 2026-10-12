@@ -346,6 +346,13 @@ namespace eval ::xmpp::client::omemo {
     variable HEAL_WINDOW_MS 60000
     # How many devices may be inside their heal window at once (Heal).
     variable HEAL_MAX 512
+    # How many heals in a row may only send an unanswered re-key's key
+    # exchange again (Heal) before the next one fetches a bundle and starts
+    # over: a peer that can never take that exchange (its pre-key spent on
+    # both sides, the peer's answers lost past MAX_SKIP) is not left
+    # unreadable for good, and a forger keeps a working session's state
+    # waiting at most this many heal windows.
+    variable HEAL_RESENDS 3
     # How many devices of one JID a key exchange may make known while that
     # JID's device list is not (Unwrap's provisional devices): the list, once
     # read, forgets those it does not name.
@@ -998,6 +1005,10 @@ snit::type tacky_omemo {
     # across reconnects on purpose (see HEAL_WINDOW_MS). Per profile, as a
     # session is; so are the two postponements below.
     variable HealAt
+    # {jid device profile} -> heals in a row that only sent an unanswered
+    # re-key's key exchange again (HEAL_RESENDS); forgotten once a message
+    # from the device reads (Unwrap). Kept across reconnects with HealAt.
+    variable HealResends
     # MAM postponement: side effects of decrypts during an archive query are
     # held until mam:<QueryEnd>, so a page of old pre-key messages produces one
     # republish and one heal per device and profile rather than one per
@@ -1142,7 +1153,7 @@ snit::type tacky_omemo {
         set client $options(-client)
         set store [$client store]
         set accountId [$client account_id]
-        foreach v {Lists ListWaiters BundleWaiters BundleTimers HealAt PostponedHeals PostponedBeats} {
+        foreach v {Lists ListWaiters BundleWaiters BundleTimers HealAt HealResends PostponedHeals PostponedBeats} {
             set $v [dict create]
         }
         # Known before the stream binds, so an offline account still answers
@@ -3473,6 +3484,8 @@ snit::type tacky_omemo {
                 "what the message moved could not be stored, and is undone: $err"
         }
         if {$rowBefore eq ""} { $self NewRowMade $jid $dev }
+        # The device has been heard: a heal's run of resends starts over.
+        dict unset HealResends [list $jid $dev $p]
         if {$provisional} {
             dict set Provisional $jid $dev $p
             $self FetchDevicelist $jid $p [list apply {args {}}]
@@ -3500,6 +3513,7 @@ snit::type tacky_omemo {
         foreach q [expr {$p eq "" ? {legacy v2} : [list $p]}] {
             dict unset Bundles [list $jid $dev $q]
             dict unset HealAt [list $jid $dev $q]
+            dict unset HealResends [list $jid $dev $q]
             dict unset Answered [list $jid $dev $q]
             $self SetSession $jid $dev "" $q
             $self Save [list session $jid $dev $q]
@@ -5406,17 +5420,26 @@ snit::type tacky_omemo {
         # A session our last heal restarted and the peer has not answered
         # yet: another restart would let go of the state before it, which
         # the peer may still be sending under (Rekey). The key exchange
-        # goes again on the current state instead, nothing fetched; the
-        # user's reset still starts over.
+        # goes again on the current state instead, nothing fetched -- for
+        # HEAL_RESENDS heals in a row with nothing read from the device;
+        # the next one starts over from a fresh bundle, as does the user's
+        # reset.
         if {!$force && $Keys ne ""} {
             set sess [$self Session $jid $dev $p]
-            if {$sess ne "" && [tacky::omemo::ratchet session restart_pending $sess]} {
-                if {[$self trustOf $jid $dev] in {untrusted compromised}} return
+            set resends [dict getdef $HealResends $key 0]
+            if {$sess ne "" && [tacky::omemo::ratchet session restart_pending $sess]
+                    && $resends < $::xmpp::client::omemo::HEAL_RESENDS} {
+                if {[$self trustOf $jid $dev] in {untrusted compromised}} {
+                    jlog debug "OMEMO heal $jid/$dev ($p): untrusted, not healed"
+                    return
+                }
+                dict set HealResends $key [incr resends]
                 $self SendEmpty $jid $p [$self EmptyMessage $jid $dev $p]
-                jlog debug "OMEMO heal $jid/$dev ($p): the last re-key is unanswered, its key exchange sent again"
+                jlog debug "OMEMO heal $jid/$dev ($p): the last re-key is unanswered, its key exchange sent again ($resends)"
                 return
             }
         }
+        dict unset HealResends $key
         jlog debug "OMEMO heal $jid/$dev ($p): fetching bundle[expr {$force ? " (reset)" : ""}]"
         $self FetchBundle $jid $dev $p [mymethod AfterHealBundle]
     }

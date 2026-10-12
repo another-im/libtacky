@@ -1649,13 +1649,13 @@ test omemo-sender-untrusted-follows-blind-trust {an undecided device is a sender
             [c omemo senderUntrusted $::test::omemo::ROMEO ffff]
     } -result {0 1 1 0 0}
 
-# The legacy key exchange $msg carries for juliet, its one-time pre-key id
-# rewritten to $id: what anyone can make of a captured stanza. Nothing of the
-# exchange is checked before the ratchet looks the pre-key up, so one it does
-# not hold is refused (STATE) with the identity the message claims unread
-# by anything that verifies.
-proc ::test::omemo::prekeyIdIs {msg id} {
-    set rid [c omemo device_id]
+# The legacy key exchange $msg carries for juliet (or for device $rid), its
+# one-time pre-key id rewritten to $id: what anyone can make of a captured
+# stanza. Nothing of the exchange is checked before the ratchet looks the
+# pre-key up, so one it does not hold is refused (PREKEY) with the identity
+# the message claims unread by anything that verifies.
+proc ::test::omemo::prekeyIdIs {msg id {rid ""}} {
+    if {$rid eq ""} { set rid [c omemo device_id] }
     set varint {apply {{v} {
         set out {}
         while {$v >= 0x80} { lappend out [expr {($v & 0x7f) | 0x80}]; set v [expr {$v >> 7}] }
@@ -1896,6 +1896,46 @@ test omemo-second-heal-before-an-answer-resends-the-key-exchange {a second heal 
         list [lrange [::test::omemo::bodies] 2 end] fetched $fetched heals [llength $heals] \
             [expr {[lindex $bases 0] eq [lindex $bases 1]}] romeo [dict get $d status]
     } -result {{{on the old session} {after the heal}} fetched 1 heals 2 1 romeo ok}
+
+# Both sides started over naming a one-time pre-key the other no longer
+# has (stood in for here by rewriting the id in every exchange that crosses):
+# neither can take the other's exchange, and a heal that only sent its own
+# again would leave them so for good. After HEAL_RESENDS such heals the next
+# one fetches a fresh bundle and starts over, which romeo takes, and the two
+# converge.
+test omemo-heals-that-only-resend-give-way-to-a-fresh-rekey {with juliet's and romeo's exchanges both unreadable to the other, juliet's heals resend her pending exchange three times, the fourth fetches a bundle and starts over with a new exchange romeo takes, and his next message reads} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        set ::xmpp::client::omemo::HEAL_WINDOW_MS 0
+        set node [::xmpp::client::omemo::bundlesNode legacy 4242]
+        # Romeo starts over too, his exchange naming a pre-key juliet lacks.
+        $::R forget_session $::test::omemo::JBARE [c omemo device_id]
+        set sent 0
+        for {set i 0} {$i < 5} {incr i} {
+            c feed [::test::omemo::prekeyIdIs [::test::omemo::romeoSends "stale $i"] 0xDEADBEEF]
+            ::test::omemo::settle
+            # Juliet's exchanges as romeo sees them: lacking his pre-key,
+            # but for the last heal's, which is the fresh one.
+            set heals [::test::omemo::keyExchangesToRomeo]
+            foreach h [lrange $heals $sent end] {
+                set enc [lindex [xsearch $h encrypted] 0]
+                if {$i < 4} { set enc [lindex [xsearch [::test::omemo::prekeyIdIs [j message {j #as-is $enc}] 0xDEADBEEF 4242] encrypted] 0] }
+                set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $enc]]
+                lappend seen [dict get $d status]
+            }
+            set sent [llength $heals]
+            lappend fetches [::test::omemo::fetchesOf $::test::omemo::ROMEO $node]
+        }
+        set bases [lmap h $heals {
+            set k [lindex [xsearch [lindex [xsearch $h encrypted] 0] header key -get body] 0]
+            binary encode hex [string range [binary decode base64 $k] 0 60]
+        }]
+        c clear
+        c feed [::test::omemo::romeoSends "converged"]
+        list $fetches [llength $heals] [llength [lsort -unique [lrange $bases 0 3]]] \
+            [expr {[lindex $bases 4] ne [lindex $bases 0]}] $seen [::test::omemo::bodies]
+    } -result {{1 1 1 1 2} 5 1 1 {crypto crypto crypto crypto ok} converged}
 
 test omemo-key-change-under-blind-trust-is-taken {under blind trust, with no device of romeo verified, a device that comes back under a new identity (a reinstall) keeps going: still undecided, pinned to the new key with no pending one, <FingerprintChanged> told, and the next message reaches the new identity, as Conversations does} \
     {*}$common -body {
