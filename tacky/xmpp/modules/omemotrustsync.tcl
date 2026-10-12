@@ -1,65 +1,45 @@
-# tacky_omemotrustsync - the PEP sync behind the user's OMEMO trust
-# decisions, one per account: what the user decided about a contact's
-# device, or another of ours, synced to the account's other devices through
-# a private node of the account
+# tacky_omemotrustsync - the user's OMEMO trust decisions about a contact's
+# device or another of ours, synced to the account's other devices through a
+# private PEP node, one per account.
 #
-#   urn:tacky:omemo-trust:0   no XEP carries it (XEP-0450's trust messages
-#       are reserved, `omemo auto_trust`), so the namespace is ours
-#       (ROBOTS.md 7). One item, id `current`, every decision each time, as
-#       a XEP-0477 (PTE) item under our mechanism urn:tacky:sealed:1, the
-#       envelope chatsync.tcl's header describes, with the list as the
-#       plaintext:
+#   urn:tacky:omemo-trust:0   our own namespace (XEP-0450's trust messages are
+#       only reserved: omemo auto_trust). One item, `current`, every decision
+#       each time, as a XEP-0477 (PTE) item under our mechanism
+#       urn:tacky:sealed:1 (chatsync.tcl's header), with
+#       {urn:tacky:omemo-trust:0 current} as its context:
 #         <decisions xmlns='urn:tacky:omemo-trust:0'>
 #           <device jid='J' id='D' fp='F' state='S' ts='T'/>...
 #         </decisions>
-#       one <device/> per device decided about: J its bare JID, D its
-#       device id, F the fingerprint of the key the decision is about
-#       (lowercase hex, as trust_list's `fingerprint`), S `trusted` (the
-#       user checked the key; never a blind trust), `untrusted`,
-#       `undecided` (the user took a decision back) or `accepted` (the user
-#       accepted F as the device's new key: accept_identity), T when, in
-#       microseconds; and {urn:tacky:omemo-trust:0 current} as its context.
-#       Sealed to the account's own devices OMEMO trusts and signed by the
-#       publishing device's identity (chatsync sealFor), opened only when
-#       `by` is this account and the signature verifies under a device of
-#       ours the user verified (pteEnvelope, openSealed's `verified`: one
-#       OMEMO would merely encrypt to under blind trust may be one the
-#       server added to our list; its list is ignored). The item's own
-#       stamp is when it was
-#       published, past the clock and past every stamp this device has seen
-#       on the node.
+#       a <device/> per device decided about: its bare JID and device id, F
+#       the fingerprint of the key the decision is about (as trust_list's), S
+#       trusted (the user checked the key; never a blind trust), untrusted,
+#       undecided (a decision taken back) or accepted (F accepted as the
+#       device's new key), T when, in microseconds. Sealed and opened as
+#       omemochatsync.tcl's list is, for the same reasons. The item's stamp is
+#       when it was published, past the clock and every stamp seen on the
+#       node.
 #
-# A node of its own beside urn:tacky:omemo-chats:0 (omemochatsync.tcl): the
-# two merge differently -- that list is replaced whole by a newer one, this
-# one is merged decision by decision, the newest stamp winning per device --
-# and a trust list of every contact's devices need not go up again for every
-# chat switched, nor the other way round.
+# A node of its own beside omemochatsync's: that list is replaced whole, this
+# one merged per device, the newest stamp winning, and neither need go up
+# again for a change of the other.
 #
-# Never read in clear (an item that is not sealed is refused: the server
-# could otherwise trust a key of its own making), never an older list (one
-# stamped no newer than the newest list this device has applied or
-# published, omemo.trust_sync_ts, is ignored), and within a list an entry
-# no newer than the decision kept here for its device changes nothing. What
-# a decision does here is omemo.tcl's (applyRemoteDecisions, TryDecision):
-# it binds only the key it names, and only once this device has itself
-# pinned that key, or seen it claimed, under a bundle's signature or the
-# ratchet; until then it waits, so a synced entry never pins a key. A
-# decision taken here goes up at once (omemo RecordDecision -> publish), and
-# a read that finds the node lacking or behind something kept here
-# publishes the merged list. A list's stamp is past every decision in it, and
-# a decision taken here is stamped past the last list, so a decision newer
-# than the last list is one taken here since (offline, say) and goes up at
-# the next read.
+# Never read in clear (the server could trust a key of its own making), never
+# a list no newer than the last applied or published (omemo.trust_sync_ts),
+# and an entry no newer than the decision kept for its device changes nothing.
+# A decision binds only the key it names, and only once this device has itself
+# pinned that key or seen it claimed (omemo applyRemoteDecisions,
+# TryDecision), so a synced entry never pins a key. A decision taken here goes
+# up at once (omemo RecordDecision); a read that finds the node lacking or
+# behind publishes the merged list. A list's stamp is past every decision in
+# it and a decision here is stamped past the last list, so a decision newer
+# than the last list was taken here since and goes up at the next read.
 #
-# The node is read once on <Ready> and a PEP event is read the same way. A
-# device without an OMEMO identity publishes nothing and reads nothing
-# (there is nothing to bind a decision to); a server without PEP or
-# publish-options is told of once a connection. What the node holds that is
-# refused is logged with a fixed reason, never the content.
+# The node is read at <Ready>, and a PEP event read likewise. Without an OMEMO
+# identity nothing is published or read. What the node holds that is refused
+# is logged with a fixed reason, never its content.
 #
-# No verbs: `omemo trust` and `omemo accept_identity` are the face hosts
-# call; what a synced decision changes here is told as theirs would be,
-# omemo <TrustChanged> and <TrustList>.
+# No verbs: hosts call omemo trust and accept_identity, and what a synced
+# decision changes is told as theirs would be (<TrustChanged>, <TrustList>).
 
 snit::type tacky_omemotrustsync {
     option -client -readonly yes

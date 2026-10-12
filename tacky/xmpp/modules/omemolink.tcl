@@ -1,72 +1,61 @@
 # tacky_omemolink - the OMEMO verification a device link carries, one per
-# account: the two devices of an account that a QR code linked (account
-# link_device on the device that shows it, add_from_uri on the one that
-# scans it) end up verified for each other's OMEMO identity, since the code
-# went from one screen to the other camera and the server never saw it.
+# account. Two devices of an account that a QR code linked (account
+# link_device on the one that shows it, add_from_uri on the one that scans it)
+# end up verified for each other's OMEMO identity, since the code went from
+# one screen to the other camera and the server never saw it.
 #
-# The link (account.tcl LoginUri) carries, beside the FAST token, the
-# showing device's OMEMO device id (`omemo`), the fingerprint of its
-# identity key (`ofp`, lowercase hex as trust_list's `fingerprint`: one key
-# per device under both profiles) and a one-time secret of 32 random bytes
-# (`osec`, base64url without padding). A link without the three links as
-# before and verifies nothing.
+# The link (account.tcl LoginUri) carries, beside the FAST token, the showing
+# device's OMEMO device id (`omemo`), its identity's fingerprint (`ofp`, as
+# trust_list's) and a one-time secret of 32 random bytes (`osec`, base64url).
+# A link without them verifies nothing.
 #
-# The showing device (`offer`). link_device asks for an offer once the
-# server's token is in: the secret is drawn and kept in the account's store
-# (module omemo_link, key offer/<hex of its first 8 bytes>, {secret
-# <base64> created <unix microseconds>}), so a link that the new device
-# signs in with after this device restarted still verifies. At most OFFERS_MAX are kept
-# (the oldest goes) and each for OFFER_TTL seconds.
+# The showing device (`offer`): the secret is drawn and kept in the account's
+# store (module omemo_link, key offer/<hex of its first 8 bytes>, {secret
+# <base64> created <unix microseconds>}), so a link used after a restart still
+# verifies; at most OFFERS_MAX, each for OFFER_TTL seconds.
 #
-# The scanning device (`expect`). add_from_uri hands the three on: kept in
-# the account's store (key expect, {device D fingerprint F secret <base64>
-# created <unix>}), the one link this device was made from. Once OMEMO has
-# pinned a key for device D of our own account (under its bundle's
-# signature, as every key is: omemo.tcl SetBundle) it is compared with F:
-# the same, D becomes trusted and verified here (omemo trust, the user's own
-# verification: it ends blind trust for our other devices, as a manual one
-# does, and goes to our other devices through omemotrustsync); another key,
-# nothing is verified and <LinkVerifyFailed> says key_mismatch. Then, only
-# after a match, this device publishes its claim on the account's private
+# The scanning device (`expect`): the three are kept (key expect, {device D
+# fingerprint F secret <base64> created <unix>}). Once OMEMO pinned a key for
+# our device D (under its bundle's signature: omemo.tcl SetBundle), it is
+# compared with F: the same, D is trusted as the user's own verification
+# (omemo trust, which ends blind trust for our devices and syncs through
+# omemotrustsync); another, nothing is verified and <LinkVerifyFailed> says
+# key_mismatch. Only after a match does it publish its claim on the private
 # PEP node urn:tacky:omemo-link:0, item id its own device id:
 #
 #   <claim xmlns='urn:tacky:omemo-link:0' device='B' fp='FB' for='D'
 #          mac='M'/>
 #
-# M being base64 of HMAC-SHA-256(secret, "urn:tacky:omemo-link:0" NUL
-# account NUL D NUL B NUL FB). The expectation is dropped once the claim is
-# published (kept for the next connection when the publish fails), and
-# after OFFER_TTL without D's key.
+# M being base64 of HMAC-SHA-256(secret, "urn:tacky:omemo-link:0" NUL account
+# NUL D NUL B NUL FB). The expectation goes once the claim is published (kept
+# for the next connection when the publish fails), or after OFFER_TTL.
 #
-# The showing device reads the node at <Ready> and on its PEP events. A
-# claim `for` another device is not its own; one whose MAC no offer kept
-# here produces (compared in constant time) is ignored, said in the log;
-# one that matches spends the offer -- one use -- and is retracted from the
-# node. Its device B is then verified when the key OMEMO pinned for B is FB,
-# and <LinkVerifyFailed> key_mismatch otherwise; a claim for a device whose
-# key is not in yet waits, in memory, for the bundle (asked for), and is
-# compared again whenever our own devices settle (omemo:<SelfReady>).
+# The showing device reads the node at <Ready> and on its events. A claim
+# `for` another device is not its own; one whose MAC no kept offer produces
+# (compared in constant time) is ignored and logged; one that matches spends
+# the offer and is retracted. Its device B is then verified when the key OMEMO
+# pinned for B is FB, <LinkVerifyFailed> otherwise; a claim whose key is not
+# in yet waits in memory, its bundle asked for, until our devices settle
+# (omemo:<SelfReady>).
 #
-# Why this is a proof. The secret travelled only on the screen, so a claim
-# with its MAC is the scanning device's; it names that device's key, and
-# the showing device's key went in the code itself. The server can replay a
-# claim (its offer is spent), refuse to store it (nothing is verified), or
-# serve another key for either device id (key_mismatch); it cannot make
-# either device verify a key it chose. Whoever photographed the code holds
-# the account's token as well, which is the stronger thing to lose.
+# Why this is a proof: the secret travelled only on the screen, so a claim
+# with its MAC is the scanning device's, naming its key, and the showing
+# device's key was in the code itself. The server can replay a claim (its
+# offer is spent), refuse to store it (nothing is verified) or serve another
+# key for either device (key_mismatch); it cannot make either device verify a
+# key it chose. Whoever photographed the code also holds the account's token,
+# the bigger loss.
 #
 # Events (on the omemo module):
 #   omemo <LinkVerified>      -device D -fingerprint F -role shown|scanned
-#       our own device D was verified through the link: `shown` on the
-#       device that showed the code (D scanned it), `scanned` on the device
-#       that scanned it (D showed it); omemo <TrustChanged> and <TrustList>
-#       follow as for any verification
+#       our device D verified through the link, on the device that showed
+#       the code (D scanned it) or scanned it (D showed it); <TrustChanged>
+#       and <TrustList> follow as for any verification
 #   omemo <LinkVerifyFailed>  -device D -reason key_mismatch -role shown|scanned
-#       the key our server serves for device D is not the one the link
-#       vouched for: nothing was verified
+#       the key our server serves for D is not the one the link vouched for
 #
-# Internal (account.tcl): `offer` -> {device D fingerprint F secret S} or ""
-# (no identity yet); `expect D F S`.
+# Internal (account.tcl): `offer` -> {device D fingerprint F secret S}, or ""
+# with no identity yet; `expect D F S`.
 
 snit::type tacky_omemolink {
     option -client -readonly yes

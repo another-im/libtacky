@@ -1,53 +1,38 @@
-# tacky_omemochatsync - the PEP sync behind the per-chat OMEMO choice, one
-# per account: whether a chat is encrypted (omemo set_enabled) and under
-# which versions (omemo set_mode), synced to the account's other devices
-# through a private node of the account
+# tacky_omemochatsync - the per-chat OMEMO switch (omemo set_enabled) and mode
+# (omemo set_mode), synced to the account's other devices through a private
+# PEP node, one per account.
 #
-#   urn:tacky:omemo-chats:0   no XEP carries it, so the namespace is ours
-#       (ROBOTS.md 7). One item, id `current`, the whole list each time, as
-#       a XEP-0477 (PTE) item under our mechanism urn:tacky:sealed:1, the
-#       envelope chatsync.tcl's header describes, with the list as the
-#       plaintext:
+#   urn:tacky:omemo-chats:0   our own namespace, no XEP carrying it. One item,
+#       `current`, the whole list each time, as a XEP-0477 (PTE) item under
+#       our mechanism urn:tacky:sealed:1 (chatsync.tcl's header), with
+#       {urn:tacky:omemo-chats:0 current} as its context:
 #         <chats xmlns='urn:tacky:omemo-chats:0'>
 #           <chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...
 #         </chats>
-#       one <chat/> per chat with an explicit choice (a 1:1 chat's bare JID
-#       or a room's), sorted by JID; `enabled` absent when the user never
-#       switched the chat (the default decides), `mode` auto when not set;
-#       and {urn:tacky:omemo-chats:0 current} as its context. Sealed to the
-#       account's own devices OMEMO trusts and signed by the publishing
-#       device's identity (chatsync sealFor), opened only when `by` is this
-#       account and the signature verifies under a device of ours the user
-#       verified (pteEnvelope, openSealed's `verified`: one OMEMO would
-#       merely encrypt to under blind trust may be one the server added to
-#       our list; its list is ignored). The stamp is the list's own, in
-#       microseconds (the account's setting omemo.chats_ts, omemo.tcl
-#       ChatChoiceChanged), so every device carries the same one for the
-#       same list.
+#       a <chat/> per chat with an explicit choice (a 1:1 chat's or a room's
+#       bare JID), sorted by JID; `enabled` absent when the user never
+#       switched the chat, `mode` auto when not set. Sealed to our own devices
+#       OMEMO trusts and signed by the publishing device (chatsync sealFor);
+#       opened only when `by` is this account and the signature verifies under
+#       a device of ours the user verified (openSealed `verified`), since a
+#       device OMEMO encrypts to under blind trust may be one the server added.
+#       Its stamp is the list's own (omemo.chats_ts, microseconds), so every
+#       device carries the same one for the same list.
 #
-# Never read in clear: an item that is not sealed is refused, since the
-# server could otherwise switch a chat's encryption off. Never an older
-# list: one stamped no newer than the list here is ignored, so the server
-# cannot replay an old "off" (the last applied, or made here, is the floor).
-# A newer one replaces the choices here whole (omemo applyRemoteChats, which
-# publishes nothing back and tells the hosts through omemo <Enabled>,
-# <ChatState> and a room's <RoomStatus>).
+# Never read in clear, or the server could switch a chat's encryption off;
+# never an older list than the one here, or it could replay an old "off". A
+# newer list replaces the choices here whole (omemo applyRemoteChats, which
+# tells the hosts and publishes nothing back).
 #
-# The node is read once on <Ready>; when it holds nothing or something
-# older the list here is published to it. A PEP event is applied the same
-# way while the session is up. The list is published again whenever the
-# user's switch or mode changes here, once the session is ready; a change
-# made while it is not waits for the next <Ready>, whose read then finds the
-# node older and publishes. A list sealed but not to this device (it got its
-# OMEMO identity later) counts as the node's by its stamp, so a list here no
-# newer than it is not published over it. A device without an OMEMO
-# identity publishes nothing (chatsync says so once a connection) and its
-# choices stay on it; a server without PEP or publish-options is told of
-# once a connection. What the node holds that is refused is logged with a
-# fixed reason, never the content.
+# The node is read at <Ready>, and our list published when it holds nothing,
+# something older or nothing readable; a PEP event is applied likewise. A
+# change here is published once the session is ready, or found older by the
+# next <Ready>'s read. A list sealed but not to this device (its identity is
+# newer) still counts by its stamp. Without an OMEMO identity nothing is
+# published. What the node holds that is refused is logged with a fixed
+# reason, never its content.
 #
-# No verbs: `omemo set_enabled` and `omemo set_mode` are the face hosts
-# call.
+# No verbs: hosts call omemo set_enabled and set_mode.
 
 snit::type tacky_omemochatsync {
     option -client -readonly yes
