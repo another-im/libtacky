@@ -966,6 +966,26 @@ mod tests {
         }
     }
 
+    // Upstream tacky's zippy read pre-key ids as a signed byte (fixed
+    // there 2026-10-12): a peer's key exchange naming one past 127 found no
+    // key. Here the id crosses the wire and the store as a u32 varint.
+    #[test]
+    fn a_prekey_id_past_a_byte_is_found_and_consumed() {
+        for first in [128, 255, 256, 70_000, (1 << 24) + 5, (1 << 31) + 7, u32::MAX - 200] {
+            let alice = Store::generate().unwrap();
+            let mut bob = Store::generate().unwrap();
+            bob.renumber_prekeys(first).unwrap();
+            let bundle = bundle_of(&bob, true);
+            assert_eq!(bundle.prekey.unwrap().0, first);
+            let mut a = Omemo::initiate(&alice, &bundle).unwrap();
+            let (message, _) = a.encrypt_key(&alice, b"wide").unwrap();
+            let mut bob = Store::from_bytes(&bob.to_bytes()).unwrap();
+            let (_, unwrapped) = Omemo::accept(&mut bob, &message).unwrap();
+            assert_eq!(unwrapped.used_prekey, Some(first), "pre-key {first}");
+            assert!(bob.bundle().prekeys.iter().all(|(id, _)| *id != first), "consumed");
+        }
+    }
+
     #[test]
     fn a_long_conversation_steps_the_ratchet_both_ways() {
         let (mut alice, mut a, mut bob, mut b) = established();
