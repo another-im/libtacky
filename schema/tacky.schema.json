@@ -8450,10 +8450,11 @@
         },
         "encrypt": {
           "kind": "request",
-          "doc": "Turn encryption on with a passphrase or a PIN as the first slot.",
+          "doc": "Turn encryption on with a passphrase, a PIN or a device key as the first slot. With `key` (since 1.0.0-beta7) the device slot is the first and only one: the store opens with 32 bytes the host keeps in the platform's key store (Android Keystore, Apple Keychain, an OS keyring), no passphrase at all, and losing them loses the data; a PIN may be added beside it once open (set_pin).",
           "since": "0.18.0-alpha1",
           "args": {
-            "deviceKey": {"type": "base64", "required": false, "doc": "A device key slot to add beside the PIN."},
+            "deviceKey": {"type": "base64", "required": false, "doc": "Not taken: refused with an error. A PIN bound to the device is set_pin -deviceKey once the store is open."},
+            "key": {"type": "base64", "required": false, "doc": "The 32-byte device key of the first slot instead of a passphrase or PIN (since 1.0.0-beta7)."},
             "passphrase": {"type": "string", "required": false, "doc": "The passphrase of the first slot."},
             "pin": {"type": "string", "required": false, "doc": "A PIN as the first slot instead of a passphrase."}
           },
