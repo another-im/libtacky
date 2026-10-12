@@ -233,8 +233,7 @@ namespace eval ::xmpp::client::omemo {
     # The profiles spoken, best first: what every device list, bundle and
     # session is fetched and kept under (see the header).
     variable PROFILES {v2 legacy}
-    # XEP-0420's envelope, and the namespace its <body/> names.
-    variable NS_SCE    urn:xmpp:sce:1
+    # The namespace an XEP-0420 envelope's <body/> names.
     variable NS_CLIENT jabber:client
     # The per-chat modes (mode, set_mode) and the profiles each lets a
     # message go out under, best first.
@@ -2682,14 +2681,6 @@ snit::type tacky_omemo {
         }
     }
 
-    # A peer became sendable-to (a session was built by an inbound key
-    # exchange or a heal). Suppressed while fetches for that peer are still
-    # out: encrypt needs every device warm, so an early tick would only drive a
-    # retry that is still not ready.
-    method NotifySessionReady {jid} {
-        $self ResolvedBundleFetch $jid
-    }
-
     # =====================================================================
     # The account: devices, trust, sessions
     # =====================================================================
@@ -3642,7 +3633,7 @@ snit::type tacky_omemo {
     # put an envelope: the DTLS fingerprint of a call (calls.tcl), opened by
     # decryptElement. Raises as encrypt_message does, and
     # {TACKY_OMEMO_TERMINAL MODE} for a chat set to OMEMO 2 alone.
-    method encrypt {chatJid plaintext {extra {}}} {
+    method encrypt {chatJid plaintext} {
         set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
         set r [$self LegacyPlan $chatJid]
         set keys [$self Wrap [dict get $r targets] legacy [dict get $sealed key_material]]
@@ -3688,7 +3679,7 @@ snit::type tacky_omemo {
         # Raises while a list of the peer's is to come, or when none names
         # a device; our own lists and the plan take every profile allowed,
         # so our devices are reached whichever the peer's speak.
-        $self ProfilesFor $chatJid $ps
+        $self RequirePeerDevices $chatJid $ps
         foreach p $ps {
             if {![dict exists $Lists [list $accountJid $p]]} {
                 $self FetchDevicelist $accountJid $p [list apply {args {}}]
@@ -3924,30 +3915,28 @@ snit::type tacky_omemo {
         return [lindex $content 0]
     }
 
-    # The profiles of $ps (best first) that $chatJid lists a device under.
-    # A list still unknown is fetched and holds the send
+    # Raises unless $chatJid's lists under $ps are all in and one names a
+    # device: a list still unknown is fetched and holds the send
     # (TACKY_OMEMO_NOT_READY); a peer with none is TACKY_OMEMO_TERMINAL.
-    method ProfilesFor {chatJid {ps ""}} {
-        if {$ps eq ""} { set ps $::xmpp::client::omemo::PROFILES }
+    method RequirePeerDevices {chatJid ps} {
         set unknown [list]
-        set out [list]
+        set any 0
         foreach p $ps {
             if {![dict exists $Lists [list $chatJid $p]]} {
                 lappend unknown $p
                 $self FetchDevicelist $chatJid $p [list apply {args {}}]
-                continue
+            } elseif {[llength [dict get $Lists [list $chatJid $p]]]} {
+                set any 1
             }
-            if {[llength [dict get $Lists [list $chatJid $p]]]} { lappend out $p }
         }
         if {[llength $unknown]} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "device list fetch in flight for $chatJid ($unknown)"
         }
-        if {![llength $out]} {
+        if {!$any} {
             return -code error -errorcode TACKY_OMEMO_TERMINAL \
                 "no devices on $chatJid's [join $ps { or }] device lists"
         }
-        return $out
     }
 
     # =====================================================================
@@ -4104,8 +4093,10 @@ snit::type tacky_omemo {
         set sid [xsearch $encNode header -get @sid]
         set from [xsearch $stanza -get @from]
         set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
-        # A room's private message is its occupant's (PmSender), never the
-        # room's own JID's.
+        # A room's private message is its occupant's (RoomSender), never the
+        # room's own JID's. Its client encrypts it with the sessions of its
+        # 1:1 chat with us, so it is read as a 1:1 message; the plaintext
+        # still goes to the room/nick chat (message.tcl PeerChat).
         set room [$self PmRoom $stanza]
         # The stranger rule (message.tcl StrangerBlocked, MEDIA.md §5.4)
         # before anything is read: a 1:1 <encrypted/> from a bare JID we have
@@ -4154,7 +4145,7 @@ snit::type tacky_omemo {
             return 1
         }
         if {$room ne ""} {
-            set peerJid [$self PmSender $room $stanza 0]
+            set peerJid [$self RoomSender $room $stanza 0]
             if {$peerJid eq ""} {
                 lassign [Failed unknown_sender "" [::xmpp::client::omemo::profileOf $encNode] $sid] \
                     kind body fp p dev reason
@@ -4206,19 +4197,6 @@ snit::type tacky_omemo {
     method StrangerBlocked {peerJid stanza} {
         if {[catch {$client message StrangerBlocked $peerJid $stanza} blocked]} { return 0 }
         return [expr {$blocked eq "1"}]
-    }
-
-    # Who wrote a room's private message: the occupant's real bare JID as
-    # the room gives it (RoomSender, the rule a room message is read by),
-    # or "" when it does not. It was read as the room's own bare JID, which
-    # pinned an identity, built a session and answered key exchanges under
-    # the room's JID. An occupant's client encrypts a private message with
-    # the sessions of its 1:1 chat with us -- the only devices it knows are
-    # ours -- so this reads it with those, as a 1:1 message; the plaintext
-    # still goes to the room/nick chat (message.tcl PeerChat). Sending one
-    # is not supported: tacky_muc's `pm` writes in the clear.
-    method PmSender {room stanza isMam} {
-        return [$self RoomSender $room $stanza $isMam]
     }
 
     # Result shapes of DoDecrypt, as {kind body fingerprint profile device reason}:
@@ -4340,7 +4318,7 @@ snit::type tacky_omemo {
                 if {[dict get $d bundle_changed]} {
                     if {$isMam} { set PostponedRepublish 1 } else { $self SchedulePublishBundle }
                 }
-                if {[dict get $d session_established]} { $self NotifySessionReady $peerJid }
+                if {[dict get $d session_established]} { $self ResolvedBundleFetch $peerJid }
                 if {[dict get $d is_key_transport]} {
                     # The body slot carries the transported key: nothing to
                     # show a user, but a JET transfer (openKeyTransport) is
@@ -4384,7 +4362,7 @@ snit::type tacky_omemo {
                 if {[dict get $d bundle_changed]} {
                     if {$isMam} { set PostponedRepublish 1 } else { $self SchedulePublishBundle }
                 }
-                if {[dict get $d session_established]} { $self NotifySessionReady $peerJid }
+                if {[dict get $d session_established]} { $self ResolvedBundleFetch $peerJid }
                 return [Failed payload $fp $p $dev]
             }
             untrusted {
@@ -4613,10 +4591,10 @@ snit::type tacky_omemo {
         set from [xsearch $msgNode -get @from]
         set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
         # A room's private message in our archive: its occupant's, by the
-        # occupant-id the room vouches for, or nobody's (PmSender).
+        # occupant-id the room vouches for, or nobody's (RoomSender).
         set room [$self PmRoom $msgNode]
         if {$room ne ""} {
-            set peerJid [$self PmSender $room $msgNode 1]
+            set peerJid [$self RoomSender $room $msgNode 1]
             if {$peerJid eq ""} {
                 return [$self SynthesisePlain $msgNode \
                     [dict get $::xmpp::client::omemo::DECRYPT_FAILED unknown_sender] "" $p {} unknown_sender]
@@ -5403,7 +5381,7 @@ snit::type tacky_omemo {
         }
         $self SendEmpty $jid $p [dict get $h enc]
         jlog debug "OMEMO heal $jid/$dev ($p): re-keyed, key transport sent"
-        $self NotifySessionReady $jid
+        $self ResolvedBundleFetch $jid
     }
 
     # An empty OMEMO message to one device over the session there is --
@@ -6191,7 +6169,7 @@ snit::type tacky_omemo {
         }
         # A room's private message (room@muc/nick) goes in the clear: its
         # occupant is nobody whose devices this client can look up by that
-        # address, and sending one encrypted is not supported (PmSender).
+        # address, and sending one encrypted is not supported.
         # A contact's full JID (a call's JMI) is not a room's and stays as
         # below.
         if {[jid resource $peerJid] ne "" && [$self IsRoom [jid bare $peerJid]]} { return 0 }
