@@ -1,11 +1,12 @@
-# Fuzzing: a check beside the gate, never in it (`make test` and
-# `docker/in-image.sh all test REQUIRE=1` do not run it).
+# Fuzzing and the ThreadSanitizer lane: two checks beside the gate, never in
+# it (`make test` and `docker/in-image.sh all test REQUIRE=1` run neither).
 #
 #   make fuzz                     every target below, FUZZ_SECONDS each, at once
 #   make fuzz-<target>            one of them (make fuzz-list names them)
 #   make fuzz-build               build them all, run nothing
 #   make fuzz-regress             replay every fuzz/regressions/<target>/ input
 #   make fuzz-seeds               write the checked-in seed corpora again
+#   make test-tsan                tacky-media's C tests under ThreadSanitizer
 #
 # Everything lands in FUZZ_DIR (_build/fuzz): bin/ the fuzzers,
 # corpus/<target>/ what each found (seeded from the checked-in corpus, never
@@ -193,3 +194,14 @@ fuzz-regress: fuzz-build
 	        else echo "FAIL  $$t $${f##*/}"; fail=1; fi; \
 	    done; \
 	 done; exit $$fail
+
+# ---- ThreadSanitizer --------------------------------------------------------
+## test-tsan: tacky-media's C tests (rtc-ma, rtc-mv and libtackymedia on the
+##   datachannel backend) built and run under ThreadSanitizer, libdatachannel
+##   itself built with it too, in TSAN_DIR (fuzz.mk; not part of the gate);
+##   tacky-media's tsan.supp names the third-party reports suppressed
+TSAN_DIR ?= $(abspath $(TACKY_DIR))/_build/tsan
+override TSAN_DIR := $(abspath $(TSAN_DIR))
+.PHONY: test-tsan
+test-tsan: tacky-media-checkout $(LIBRESSL_LIB)
+	$(TACKY_MEDIA_MAKE) test-tsan TSAN_DIR=$(TSAN_DIR)
