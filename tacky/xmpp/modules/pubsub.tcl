@@ -74,7 +74,7 @@
 #     $client pubsub encryptItem $type $node $itemId $payload ?$target?
 #         -> the <encrypted xmlns='urn:xmpp:pte:0'/> to publish as item
 #         $itemId of $node in $payload's place. $type urn:tacky:sealed:1
-#         seals to the account's own devices (chatsync sealFor; an error
+#         seals to the account's own devices (pte_seal sealFor; an error
 #         {TACKY_PTE NO_IDENTITY} without an OMEMO identity); urn:xmpp:omemo:2
 #         encrypts to $target's devices and ours (omemo encrypt_item; $target
 #         defaults to our own bare JID; its TACKY_OMEMO_NOT_READY / TERMINAL
@@ -317,7 +317,7 @@ snit::type tacky_pubsub {
     method encryptItem {mech node itemId payload {target ""}} {
         switch -- $mech {
             urn:tacky:sealed:1 {
-                set enc [$client chatsync sealFor "$node items" $node $itemId \
+                set enc [$client pte_seal sealFor "$node items" $node $itemId \
                     [clock microseconds] [::tacky::core::xml::write $payload]]
                 if {$enc eq ""} {
                     return -code error -errorcode {TACKY_PTE NO_IDENTITY} \
@@ -348,7 +348,7 @@ snit::type tacky_pubsub {
                 if {[jid norm $owner] ne [jid norm $me]} {
                     return -code error -errorcode {TACKY_PTE BY} "a sealed item on another account's service"
                 }
-                lassign [$client chatsync openPte $node [xsearch $itemNode -get @id] $enc] ts xml
+                lassign [$client pte_seal openPte $node [xsearch $itemNode -get @id] $enc] ts xml
                 if {[catch {::tacky::core::xml::parse $xml} payload]} {
                     return -code error -errorcode {TACKY_PTE MALFORMED} "the plaintext is no XML element"
                 }

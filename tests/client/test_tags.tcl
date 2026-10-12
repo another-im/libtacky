@@ -1,4 +1,4 @@
-# Tests for the chat list's tags (tags.tcl, tagsync.tcl): the three fixed
+# Tests for the chat list's tags (tags.tcl, synced through pte_seal.tcl): the three fixed
 # built-in tags and the custom ones made, changed and removed here; the
 # filters refused and the ones kept; the active tag on this device; `match`
 # over the account's chat rows; and the custom list synced through the
@@ -99,7 +99,7 @@ proc tags_from_other {o ts tags} {
             }
         }
     }]]
-    return [::drafts_h::fromOther $::_client $o $::NS_TAGS $ts $xml]
+    return [::drafts_h::pteFromOther $::_client $o $::NS_TAGS current $ts $xml]
 }
 
 # -- a second account ---------------------------------------------------------
@@ -163,7 +163,7 @@ proc tags_agents {} { set [tacky tags info vars Agents] }
 
 # A sealed list from another device whose text is $xml as it stands.
 proc tags_raw_from_other {o ts xml} {
-    ::drafts_h::fromOther $::_client $o $::NS_TAGS $ts $xml
+    ::drafts_h::pteFromOther $::_client $o $::NS_TAGS current $ts $xml
 }
 
 # -- the built-ins and the list ----------------------------------------------
@@ -383,7 +383,7 @@ test tags-unsigned-list-is-refused {a sealed list without a signature -- the ser
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current \
             [::drafts_h::unsigned [tags_from_other $other $ts {{tphone001 Planted {}}}]]
-        list [tag_ids] [llength [lsearch -all -glob $::tags_log "tagsync: a tags list on the server was refused: not signed"]]
+        list [tag_ids] [llength [lsearch -all -glob $::tags_log "pte_seal: a tags list on the server was refused: not signed"]]
     } -result {{all unread groupchats} 1}
 
 test tags-unknown-filter-from-another-device-is-kept {a criterion a newer client wrote is kept through this device's edits and ignored by match} \
@@ -454,7 +454,7 @@ test tags-stay-local-without-an-identity {without an OMEMO identity nothing is p
             if {[xsearch $st pubsub publish -get @node] eq $NS_TAGS} { incr published }
         }
         list [llength [tag_ids]] $published \
-            [llength [lsearch -all -glob $::tags_log "chatsync: tags stay on this device: no OMEMO identity*"]]
+            [llength [lsearch -all -glob $::tags_log "pte_seal: tags stay on this device: no OMEMO identity*"]]
     } -result {5 0 1}
 
 # -- the audit of 5 October: editing, matching and the sync's edges ----------
@@ -602,7 +602,7 @@ test tags-malformed-remote-list-is-not-read {a signed, newer item whose text is 
         ::drafts_h::event $::_client $acc $NS_TAGS current \
             [tags_raw_from_other $other [incr ts] {<tags xmlns='urn:other:0'/>}]
         list [expr {[tag_ids] eq [list all unread groupchats $mine]}] $::tag_events \
-            [llength [lsearch -all -glob $::tags_log "tagsync: a tags list on the server was not read: *"]]
+            [llength [lsearch -all -glob $::tags_log "pte_seal: a tags list on the server was not read: *"]]
     } -result {1 {} 3}
 
 test tags-remote-list-junk-is-left-out {from another device: a tag with no id, no name, a built-in's id or an id seen before is left out; a value that is none of a known key's is dropped, an account that is no JID kept} \
@@ -679,7 +679,7 @@ test tags-two-accounts-one-without-an-identity {a change is published sealed on 
         update
         list [tags_publishes $::_client] [tags_publishes $c2] \
             [expr {[tags_stored] ne ""}] [llength [tag_ids]] \
-            [llength [lsearch -all -glob $::tags_log "chatsync: tags stay on this device: no OMEMO identity*"]]
+            [llength [lsearch -all -glob $::tags_log "pte_seal: tags stay on this device: no OMEMO identity*"]]
     } -result {2 0 1 5 1}
 
 test tags-account-removed-mid-sync {an account removed while its node read is still out leaves the module: later changes and remote lists go to the remaining account alone, without an error} \

@@ -1,5 +1,5 @@
 # Tests for the sync of the user's OMEMO trust decisions (omemo trust /
-# accept_identity, omemotrustsync.tcl): each decision published to the
+# accept_identity, pte_seal.tcl): each decision published to the
 # account's private node urn:tacky:omemo-trust:0, sealed and signed as a
 # draft is, bound to the key's fingerprint, never a blind trust; a decision
 # from another own device applied here when this device holds the same key
@@ -168,7 +168,7 @@ test omemo-trustsync-list-from-an-own-device-not-verified-is-ignored {a trust li
         ot_event $item
         set ignored [list [lrange [ot_row 4242] 0 1] [$::_client omemo trustOf $acc 777] \
             [expr {[$::_client setting get -key omemo.trust_sync_ts] eq $before}] $::ot_events \
-            [ot_logged "omemotrustsync: an OMEMO trust list on the server was ignored: signed by a device of ours the user has not verified"]]
+            [ot_logged "pte_seal: an OMEMO trust list on the server was ignored: signed by a device of ours the user has not verified"]]
         # Verifying it publishes a decision of ours, stamped past that list.
         ot_verify_other
         set ts [expr {[clock microseconds] + 1000000}]
@@ -242,9 +242,9 @@ test omemo-trustsync-unsigned-unsealed-or-foreign-list-is-refused {a list in cle
         ot_event [::drafts_h::unsigned [ot_from_other $other $ts $e]]
         ot_event [ot_from_other $other [incr ts] $e mallory@evil.example]
         list [lrange [ot_row 4242] 0 1] \
-            [ot_logged "omemotrustsync: an OMEMO trust list on the server was refused: not sealed"] \
-            [ot_logged "omemotrustsync: an OMEMO trust list on the server was refused: not signed"] \
-            [ot_logged "omemotrustsync: an OMEMO trust list on the server was refused: published by another account"]
+            [ot_logged "pte_seal: an OMEMO trust list on the server was refused: not sealed"] \
+            [ot_logged "pte_seal: an OMEMO trust list on the server was refused: not signed"] \
+            [ot_logged "pte_seal: an OMEMO trust list on the server was refused: published by another account"]
     } -result {{undecided 0} 1 1 1}
 
 test omemo-trustsync-older-list-or-entry-is-ignored {a list stamped no newer than the last one applied changes nothing, nor an entry no newer than the decision kept here for its device} \

@@ -1,0 +1,938 @@
+# tacky_pte_seal - our own XEP-0477 (PTE) mechanism, urn:tacky:sealed:1: the
+# seal every private node of the account is encrypted under (chatsync.tcl's
+# mute list, pins and drafts; the synced lists below; pubsub.tcl's
+# encryptItem), the keys it is sealed to, and the one way a list of the
+# account is kept in step with its other devices.
+#
+# None of these nodes has a XEP, so the namespaces are ours and said so
+# (ROBOTS.md 7). What each node's items carry is a PTE item (pte.tcl) under
+# our mechanism:
+#
+#   <encrypted xmlns='urn:xmpp:pte:0' by='<account bare JID>'
+#              type='urn:tacky:sealed:1'>
+#     <sealed xmlns='urn:tacky:sealed:1' ts='RFC3339' usec='N'>
+#       <payload iv='B64'>B64 of AES-256-GCM(plaintext) || tag</payload>
+#       <key rid='DEVICE'>B64 of the content key sealed to DEVICE</key>...
+#       <sig by='DEVICE'>B64 XEdDSA signature by DEVICE's OMEMO identity</sig>
+#     </sealed>
+#   </encrypted>
+#
+# where the plaintext is the XML of the item's real payload. Sealed so only
+# the account's own devices read it (the server and anyone it shows the node
+# to do not), and signed so only one of them can have written it.
+#
+#   Sealing (::xmpp::client::pte_seal::seal): a fresh 32-byte content key
+#   and 12-byte IV; the plaintext (UTF-8) under AES-256-GCM, the associated
+#   data
+#     "urn:tacky:sealed:1" 0x00 <node> 0x00 <item id> 0x00 <stamp in
+#     microseconds, decimal>
+#   so neither the node, the item, nor the stamp can be changed; the
+#   content key sealed to each recipient's seal key (urn:tacky:drafts-keys:0,
+#   below) with tackycrypto box_seal (the push envelope: X25519,
+#   HKDF-SHA256, AES-256-GCM) under the label "urn:tacky:sealed:1 key"; and
+#   the whole signed by this device's OMEMO identity (omemo sign) over
+#   (::xmpp::client::pte_seal::sigMessage)
+#     "urn:tacky:sealed:1" 0x00 <account bare JID> 0x00
+#       <signing device id, 4 bytes big-endian> <node> 0x00 <item id> 0x00
+#       <stamp in microseconds, decimal> 0x00
+#     and then, each with a 4-byte big-endian length in front: the IV,
+#     the ciphertext, the number of <key/>s, and for each <key/> in order
+#     its rid (4 bytes big-endian) and its sealed key
+#   so neither the node, the item, the stamp, the content nor the
+#   recipients can be moved, altered or added to: an item copied into
+#   another node, or under another id, does not verify. This device is
+#   always a recipient, with every own device whose seal key verifies and
+#   that OMEMO would encrypt to (SealRecipients).
+#
+#   Reading: an item is applied only when the PTE element is well formed
+#   (exactly one mechanism element, `by` a bare JID, a `type`), `by` is this
+#   account's bare JID (pteEnvelope; whatever the server put in the event's
+#   from), `type` is urn:tacky:sealed:1 -- an item under another
+#   mechanism, OMEMO 2 say, is refused: a ratchet opens it once per device,
+#   and these nodes are read again at every connect -- the signature
+#   verifies under the identity OMEMO holds for the signing device of ours
+#   (omemo verify) and OMEMO would encrypt to that device (this one; or one
+#   trusted, or undecided under blind trust while no device of ours is
+#   verified: the rule an item is sealed under, OwnDeviceTrusted), and it
+#   then opens with this device's key. Anything else is refused with a fixed
+#   reason, never the content; one that is merely not sealed to this device
+#   (it joined later) is told apart (UNREADABLE). The nodes are whitelist,
+#   so no contact writes them, but the server does, and it holds every
+#   device's public seal key (it serves the keys node), so it could seal an
+#   item of its own making to our devices; that is why a sealed item without
+#   a signature is refused as well.
+#
+#   The server can still hand back an older item this device itself sealed
+#   (a replay of the node's past): a synced list or a draft older than the
+#   one here is never applied (their stamps); chatsync.tcl's mute list and
+#   pins carry no ordering a device keeps.
+#
+#   A device without an OMEMO identity (or a build without OMEMO) cannot
+#   seal: sealFor says so once a connection, by its caller's name, and
+#   returns nothing to publish. No key is ever logged.
+#
+#   urn:tacky:drafts:1, the <draft/> envelope of v0.9.9-alpha3 and alpha4
+#   (the same cipher, "urn:tacky:drafts:1" in the associated data, the
+#   signature and the key label, the chat JID as the context, the body text
+#   as the plaintext), is still opened for chatsync.tcl's drafts, never
+#   written.
+#
+# The keys node:
+#
+#   urn:tacky:drafts-keys:0  one item per device, id = its OMEMO device id,
+#     in clear (public keys, signed):
+#       <key xmlns='urn:tacky:drafts-keys:0' device='N'>
+#         <pub>B64 X25519 public key</pub><sig>B64 XEdDSA signature</sig>
+#       </key>
+#     Each device's seal key, the one every sealed item's content key is
+#     sealed to: an X25519 pair of its own, made the way the push envelope
+#     key is (keypair.tcl) but never the same key. Named for the drafts,
+#     which were sealed first; kept, with the device ids it was published
+#     under, in the module store under `chatsync` (drafts_private_key,
+#     drafts_public_key, drafts_key_devices), where it has been since then.
+#     sig is the device's OMEMO identity key over
+#       "urn:tacky:drafts-keys:0" 0x00 <account bare JID> 0x00
+#         <device id, 4 bytes big-endian> <pub>
+#     (::xmpp::client::pte_seal::keyMessage), so the server cannot slip a key
+#     of its own in: a key is sealed to only when that signature verifies
+#     under the identity OMEMO holds for that device of ours and OMEMO would
+#     encrypt to that device. Read once on <Ready>; this device's key is
+#     published after the node answers, or when OMEMO makes its identity
+#     (omemo <IdentityReady>). The node is published XEP-0223 style
+#     (whitelist, persistent) and its namespace is in our caps with +notify,
+#     beside urn:xmpp:pte:0 and urn:tacky:sealed:1 (XEP-0477 §5: the wrapper
+#     and the mechanism we speak).
+#
+# The synced lists (`sync`, tacky_pte_list below): one item, id `current`,
+# the whole list each time, sealed, stamped with the list's own stamp in
+# microseconds, so every device carries the same one for the same list. The
+# module that owns the data declares it and serialises it:
+#
+#   urn:tacky:chatpins:0      the chat list's pinned chats (chatlist.tcl)
+#   urn:tacky:tags:0          the installation's custom tags (tags.tcl, on
+#                             every account's node; chatlist.tcl declares it)
+#   urn:tacky:autofetch:0     the hosts whose files are fetched without asking
+#                             (autofetch.tcl, on every account's node;
+#                             file.tcl declares it)
+#   urn:tacky:omemo-chats:0   the per-chat OMEMO switch and mode (omemo.tcl)
+#   urn:tacky:omemo-trust:0   the user's OMEMO trust decisions (omemo.tcl),
+#                             merged per device rather than replaced
+#
+# Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
+#   $client pte_seal sealFor $what $node $itemId $ts $text -> PTE node or ""
+#   $client pte_seal seal $node $itemId $ts $text  -> PTE node or "", silently
+#   $client pte_seal pteEnvelope $encNode   -> the <sealed/>, or an error
+#   $client pte_seal openPte $node $itemId $encNode -> {ts text}, or an error
+#   $client pte_seal openSealed $context $ts $node ?usable|verified? -> text,
+#       or an error (errorcode {TACKY_PTE_SEAL REFUSED|UNREADABLE|UNVERIFIED})
+#   $client pte_seal sync $name -node NS ... -> a tacky_pte_list
+#   $client pte_seal publish $name          (the list $name to its node)
+#   $client pte_seal nodeTs $name           (the newest stamp its node showed)
+
+snit::type tacky_pte_seal {
+    option -client -readonly yes
+
+    typevariable NS_SEALED1 urn:tacky:sealed:1
+    typevariable NS_PTE urn:xmpp:pte:0
+    typevariable NS_KEYS urn:tacky:drafts-keys:0
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    # The module store the seal key has always been kept under.
+    typevariable STORE chatsync
+
+    variable client
+    # 1 once this connection logged that something stays here for want of an
+    # OMEMO identity.
+    variable NoSealLogged 0
+    # 1 once this connection logged that the server keeps nothing private.
+    variable NoPepLogged 0
+    # device -> {pub P sig S}: the seal keys our keys node holds, raw bytes,
+    # as read; checked each time an item is sealed (SealRecipients).
+    variable DraftKeys {}
+    # This device's seal keypair once read or made (DraftKeypair).
+    variable KeyPair ""
+    # name -> the tacky_pte_list kept in step for it.
+    variable Lists {}
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        $client pubsub handler $NS_KEYS -own-only [mymethod OnKeysEvent]
+        $client caps addFeature $NS_KEYS+notify
+        # XEP-0477: we read and write PTE items, under our own mechanism.
+        $client caps addFeature $NS_PTE
+        $client caps addFeature $NS_SEALED1
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self omemo:<IdentityReady> [mymethod PublishOwnKey]
+    }
+
+    destructor {
+        dict for {name list} $Lists { catch {$list destroy} }
+        catch {$client pubsub unhandler $NS_KEYS}
+        catch {$client bus unsubscribe $self}
+    }
+
+    # Before the lists' own reads (this module is installed ahead of their
+    # owners): the keys come back first, so a list published on its read is
+    # sealed to every own device already known.
+    method OnReady {args} {
+        set NoSealLogged 0
+        set NoPepLogged 0
+        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $NS_KEYS
+        }] -command [mymethod OnKeysResult]
+    }
+
+    # -- the synced lists ------------------------------------------------
+
+    # A list of the account kept in step with its other devices through
+    # node -node (tacky_pte_list's options); made once per name.
+    method sync {name args} {
+        if {[dict exists $Lists $name]} {
+            error "a list named $name is synced already"
+        }
+        set list [tacky_pte_list ${selfns}::list_[string map {- _} $name] \
+            -client $client {*}$args]
+        dict set Lists $name $list
+        return $list
+    }
+
+    method publish {name} {
+        if {[dict exists $Lists $name]} { [dict get $Lists $name] publish }
+    }
+
+    method nodeTs {name} {
+        if {![dict exists $Lists $name]} { return 0 }
+        return [[dict get $Lists $name] nodeTs]
+    }
+
+    # -- the envelope ----------------------------------------------------
+
+    # The PTE item payload for $text in item $itemId of $node: <encrypted
+    # xmlns='urn:xmpp:pte:0' by='<account>' type='urn:tacky:sealed:1'> around
+    # the <sealed/> envelope, sealed to this device and every own device an
+    # item is sealed to and signed by this device's OMEMO identity, stamped
+    # $ts (microseconds), with {$node $itemId} as its context so it opens only
+    # there; "" when there is no OMEMO identity to seal with (logged once a
+    # connection, by the caller's name $what).
+    method sealFor {what node itemId ts text} {
+        set sealed [$self seal $node $itemId $ts $text]
+        if {$sealed eq "" && !$NoSealLogged} {
+            set NoSealLogged 1
+            jlog inform "pte_seal: $what stay on this device: no OMEMO identity to seal them with"
+        }
+        return $sealed
+    }
+
+    # sealFor without the word: "" for no identity, the caller says why.
+    method seal {node itemId ts text} {
+        set recipients [$self SealRecipients]
+        if {![llength $recipients]} { return "" }
+        set h [$self OmemoHandle]
+        return [::xmpp::client::pte::wrap [jid bare [$h account_jid]] $NS_SEALED1 \
+            [::xmpp::client::pte_seal::seal [list $node $itemId] $ts $text $recipients $h $NS_SEALED1]]
+    }
+
+    # The <sealed/> inside a PTE element of one of our nodes, once the
+    # wrapper is well formed, says it was published by this account (`by`,
+    # whatever the server put in the event's from) and names our mechanism;
+    # an error with one fixed reason otherwise (errorcode {TACKY_PTE_SEAL
+    # REFUSED}). A mechanism this node is not read under -- an OMEMO 2
+    # item, which a device can open only once -- is refused the same way.
+    method pteEnvelope {encNode} {
+        if {[catch {::xmpp::client::pte::unwrap $encNode} w]} {
+            Refused "malformed PTE element: $w"
+        }
+        set me [jid norm [jid bare [$client cget -jid]]]
+        if {[catch {jid norm [dict get $w by]} by] || $by ne $me} {
+            Refused "published by another account"
+        }
+        if {[dict get $w type] ne $NS_SEALED1} {
+            Refused "encrypted with a mechanism this node is not read under"
+        }
+        set inner [dict get $w inner]
+        if {[dict get $inner tag] ne "sealed" || [dict get $inner ns] ne $NS_SEALED1} {
+            Refused "no <sealed/> of $NS_SEALED1"
+        }
+        return $inner
+    }
+
+    proc Refused {reason} {
+        return -level 2 -code error -errorcode {TACKY_PTE_SEAL REFUSED} $reason
+    }
+
+    # {ts text}: the PTE item payload sealFor made for item $itemId of
+    # $node (here or on another own device), checked (pteEnvelope),
+    # verified and opened (openSealed). An error with one fixed reason
+    # otherwise, never the text.
+    method openPte {node itemId encNode} {
+        set sealed [$self pteEnvelope $encNode]
+        set ts [::xmpp::client::pte_seal::stampOf $sealed]
+        return [list $ts [$self openSealed [list $node $itemId] $ts $sealed]]
+    }
+
+    # The text of a sealed envelope: a <sealed/> of a PTE item ($context
+    # {node itemId}) or a <draft/> of urn:tacky:drafts:1 still on a server
+    # ($context the chat). Verified first (Verify: signed by a device of ours
+    # OMEMO would encrypt to; errorcode {TACKY_PTE_SEAL REFUSED}), then opened
+    # with this device's key ({TACKY_PTE_SEAL UNREADABLE}, as for no OMEMO
+    # identity here). An error with one of their fixed reasons otherwise,
+    # never the text.
+    #
+    # $signer `verified` asks more of the signer: this device, or one of
+    # ours the user verified ({TACKY_PTE_SEAL UNVERIFIED} for one OMEMO would
+    # merely encrypt to). For what changes OMEMO itself (trust decisions,
+    # a chat's encryption): our device list is the server's to serve, and
+    # under blind trust a device it adds is one OMEMO encrypts to, so that
+    # alone would let the server decide them.
+    method openSealed {context ts node {signer usable}} {
+        set h [$self OmemoHandle]
+        if {$h eq ""} {
+            return -code error -errorcode {TACKY_PTE_SEAL UNREADABLE} "no OMEMO identity"
+        }
+        if {[catch {$self Verify $h $context $ts $node} r]} {
+            return -code error -errorcode {TACKY_PTE_SEAL REFUSED} $r
+        }
+        if {$signer eq "verified" && $r != [$h device_id] && ![OwnDeviceVerified $h [$h account_jid] $r]} {
+            return -code error -errorcode {TACKY_PTE_SEAL UNVERIFIED} \
+                "signed by a device of ours the user has not verified"
+        }
+        if {[catch {$self Open $h $context $ts $node} r]} {
+            return -code error -errorcode {TACKY_PTE_SEAL UNREADABLE} $r
+        }
+        return $r
+    }
+
+    # -- the keys items are sealed to ------------------------------------
+
+    # The omemo module, which signs and checks as this device (omemo
+    # handle); "" while there is no identity (or no OMEMO).
+    method OmemoHandle {} {
+        if {[catch {$client omemo handle} h]} { return "" }
+        return $h
+    }
+
+    # {priv pub}: this device's seal key, made on first use.
+    method DraftKeypair {} {
+        if {$KeyPair eq ""} {
+            set KeyPair [::xmpp::client::keypair::ensure $client $STORE \
+                drafts_private_key drafts_public_key]
+        }
+        return $KeyPair
+    }
+
+    # {device pub} for every device an item is sealed to now: this one, and
+    # each own device whose published key carries a valid signature by the
+    # identity OMEMO holds for it and that OMEMO would encrypt to. Empty
+    # without an OMEMO identity.
+    method SealRecipients {} {
+        set h [$self OmemoHandle]
+        if {$h eq ""} { return {} }
+        set acc [$h account_jid]
+        set own [$h device_id]
+        set out [list [list $own [lindex [$self DraftKeypair] 1]]]
+        dict for {dev entry} $DraftKeys {
+            if {$dev == $own} continue
+            set msg [::xmpp::client::pte_seal::keyMessage $acc $dev [dict get $entry pub]]
+            if {[catch {$h verify $acc $dev \
+                    $msg [dict get $entry sig]} verdict] || $verdict ne "ok"} continue
+            if {![OwnDeviceTrusted $h $acc $dev]} continue
+            lappend out [list $dev [dict get $entry pub]]
+        }
+        return $out
+    }
+
+    # Whether OMEMO would encrypt to $dev, a device of ours: trusted, or
+    # undecided under blind trust as OMEMO applies it, only while no device
+    # of ours has been verified.
+    proc OwnDeviceTrusted {h acc dev} {
+        switch -- [$h trustOf $acc $dev] {
+            trusted { return 1 }
+            undecided - "" { return [expr {[$h blind_trust] && ![OwnVerified $h $acc]}] }
+        }
+        return 0
+    }
+
+    # Whether $dev, a device of ours, is one the user verified: trusted, not
+    # by blind trust, under the key it was verified with (trust_list's
+    # `verified`).
+    proc OwnDeviceVerified {h acc dev} {
+        foreach row [$h trust_list -jid $acc] {
+            if {[dict get $row device] == $dev} { return [dict get $row verified] }
+        }
+        return 0
+    }
+
+    proc OwnVerified {h acc} {
+        foreach row [$h trust_list -jid $acc] {
+            if {[dict get $row trust] eq "trusted"} { return 1 }
+        }
+        return 0
+    }
+
+    # The device of ours that signed a sealed envelope, once its signature
+    # verifies under the identity OMEMO holds for that device and OMEMO
+    # would encrypt to it (this device, or OwnDeviceTrusted); an error
+    # naming one fixed reason otherwise, never the text.
+    method Verify {h context ts node} {
+        set acc [$h account_jid]
+        lassign [::xmpp::client::pte_seal::signature $acc $context $ts $node] dev msg sig
+        if {[catch {$h verify $acc $dev $msg $sig} verdict]
+                || $verdict ne "ok"} {
+            error "the signature does not verify under a device of ours"
+        }
+        if {$dev != [$h device_id] && ![OwnDeviceTrusted $h $acc $dev]} {
+            error "signed by a device of ours that is not trusted"
+        }
+        return $dev
+    }
+
+    # The text of a sealed envelope, opened with this device's key; an error
+    # when there is no key for this device or the item does not open.
+    method Open {h context ts node} {
+        ::xmpp::client::pte_seal::open $context $ts $node [$h device_id] \
+            [lindex [$self DraftKeypair] 0]
+    }
+
+    method OnKeysResult {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} {
+            set DraftKeys {}
+            xsearch $stanza pubsub items item -script itemNode {
+                $self ApplyKeyItem $itemNode
+            }
+        }
+        $self PublishOwnKey
+    }
+
+    method OnKeysEvent {stanza} {
+        set eventNodes [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event]
+        if {[llength $eventNodes] == 0} return
+        set eventNode [lindex $eventNodes 0]
+        if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
+            set DraftKeys {}
+            return
+        }
+        xsearch $eventNode items item -script itemNode {
+            $self ApplyKeyItem $itemNode
+        }
+        xsearch $eventNode items retract -script retractNode {
+            dict unset DraftKeys [xsearch $retractNode -get @id]
+        }
+    }
+
+    # One device's key as published; its signature is checked when an item
+    # is sealed, against the identity OMEMO holds for that device then.
+    method ApplyKeyItem {itemNode} {
+        set id [xsearch $itemNode -get @id]
+        set keyNode [lindex [xsearch $itemNode key -ns $NS_KEYS] 0]
+        if {$keyNode eq "" || ![::xmpp::client::pte_seal::isDeviceId $id]
+                || [xsearch $keyNode -get @device] ne $id} return
+        if {[catch {
+            set pub [binary decode base64 -strict [xsearch $keyNode pub -get body]]
+            set sig [binary decode base64 -strict [xsearch $keyNode sig -get body]]
+        }] || [string length $pub] != 32 || [string length $sig] != 64} return
+        dict set DraftKeys $id [dict create pub $pub sig $sig]
+    }
+
+    # Publishes this device's seal key, signed by its OMEMO identity, unless
+    # the node already holds exactly that. The items this installation
+    # published under an earlier device id (an identity renewed, omemo.tcl
+    # RenewIdentity) are retracted (RetireOwnKeys).
+    method PublishOwnKey {args} {
+        set h [$self OmemoHandle]
+        if {$h eq ""} return
+        if {[catch {$client pubsub pep} pep] || $pep eq "unsupported"} return
+        set acc [$h account_jid]
+        set dev [$h device_id]
+        set pub [lindex [$self DraftKeypair] 1]
+        $self RetireOwnKeys $dev
+        if {[dict exists $DraftKeys $dev]} {
+            set have [dict get $DraftKeys $dev]
+            if {[dict get $have pub] eq $pub && [$h verify $acc $dev \
+                    [::xmpp::client::pte_seal::keyMessage $acc $dev $pub] [dict get $have sig]] eq "ok"} return
+        }
+        set sig [$h sign [::xmpp::client::pte_seal::keyMessage $acc $dev $pub]]
+        dict set DraftKeys $dev [dict create pub $pub sig $sig]
+        $client pubsub publishPrivate $NS_KEYS [j item -id $dev {
+            j key -ns $NS_KEYS -device $dev {
+                j pub -body [binary encode base64 $pub]
+                j sig -body [binary encode base64 $sig]
+            }
+        }] [::xmpp::client::pte_seal::privateOptions max] [mymethod OnPublishResult]
+    }
+
+    method OnPublishResult {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set condition [::xmpp::client::pte_seal::errorCondition $stanza]
+        # No PEP, or none we may keep private: said once.
+        if {$condition in {feature-not-implemented service-unavailable}} {
+            if {$NoPepLogged} return
+            set NoPepLogged 1
+        }
+        jlog inform "pte_seal: could not publish the seal key: $condition"
+    }
+
+    # The device ids this installation published a seal key under, kept in
+    # the account's store. Every one but $dev, the identity's now, is an
+    # identity this device no longer holds: its item is retracted, or other
+    # devices would go on sealing to a key whose owner is gone. An id is
+    # forgotten once the server has answered its retraction (an error too:
+    # there was nothing to retract, or it never will be); a timeout leaves
+    # it for the next publish.
+    method OwnKeyDevices {} {
+        set raw [[$client store] module_get_text [$client account_id] $STORE drafts_key_devices]
+        lmap d $raw { if {![::xmpp::client::pte_seal::isDeviceId $d]} continue; set d }
+    }
+
+    method SaveOwnKeyDevices {devs} {
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] $STORE drafts_key_devices [lsort -unique -integer $devs]]]
+    }
+
+    method RetireOwnKeys {dev} {
+        set devs [$self OwnKeyDevices]
+        if {$dev ni $devs} { $self SaveOwnKeyDevices [concat $devs $dev] }
+        foreach old $devs {
+            if {$old == $dev} continue
+            dict unset DraftKeys $old
+            $client iq request -type set -command [mymethod OnOwnKeyRetired $old] -payload \
+                [j pubsub -ns $NS_PUBSUB {
+                    j retract -node $NS_KEYS -notify true {
+                        j item -id $old
+                    }
+                }]
+        }
+    }
+
+    method OnOwnKeyRetired {old stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {$cond eq "remote-server-timeout"} return
+            jlog debug "pte_seal: retracting the seal key of device $old: $cond"
+        }
+        set devs [$self OwnKeyDevices]
+        set i [lsearch -exact $devs $old]
+        if {$i < 0} return
+        $self SaveOwnKeyDevices [lreplace $devs $i $i]
+    }
+}
+
+# tacky_pte_list - one list of the account kept in step with its other
+# devices through a private node of ours (`pte_seal sync`): one item, id
+# `current`, the whole list each time, sealed (pte_seal sealFor) and stamped
+# with the list's own stamp in microseconds.
+#
+# The node is read on <Ready>. An item is refused -- logged with a fixed
+# reason, never its content, and changing nothing -- when it is not sealed,
+# not by this account, not stamped, not signed by a device of ours (by one
+# the user verified, for -signer verified), or no list of the owner's
+# (-apply's error). One no newer than the list here (-stamp) is ignored; a
+# newer one that opens here is the owner's to apply (-apply), which publishes
+# nothing back. The newest stamp the node showed this connection is kept
+# (nodeTs): an item ignored as older, applied, or sealed but not to this
+# device (it got its identity later) counts, a refused one does not. After
+# the read, the list here goes up when it is ahead of the node (-ahead; by
+# default its stamp newer than nodeTs): the node held nothing, something
+# older, or nothing readable. A PEP event is read the same way, and publishes
+# nothing unless the list merges (-merge).
+#
+# A change here is published by the owner (`publish`) once the session is
+# ready; one made while it is not waits for the next <Ready>, whose read then
+# finds the node behind. An identity made after the read publishes what could
+# not be sealed then. A device without an OMEMO identity publishes nothing
+# (pte_seal says so once a connection); a server without PEP or
+# publish-options is told of once a connection.
+#
+# Options, each command called with the arguments shown appended:
+#   -node NS          the node, and the list's namespace
+#   -what WORDS       what the list holds, plural ("pinned chats")
+#   -list WORDS       the list itself in a log line ("a pinned chats list")
+#   -signer usable|verified   the signer openSealed asks for
+#   -stamp CMD        -> the list's stamp here, 0 for none
+#   -snapshot CMD     -> {ts xml} to publish; nothing for a ts of 0
+#   -apply CMD ts xml from -> the owner applies a newer list ($from this
+#                     object, for an owner that passes it on to its other
+#                     nodes); an error for one that is no list of its
+#   -merge 0|1        1: -apply answers whether the list here has something
+#                     the node's lacks, and it goes up again if so
+#   -ahead CMD nodeTs -> 1 when the list here should go up after a read
+#   -published CMD ts after a list sealed at $ts went to the node
+
+snit::type tacky_pte_list {
+    option -client -readonly yes
+    option -node -readonly yes
+    option -what -readonly yes
+    option -list -readonly yes
+    option -signer -readonly yes -default usable
+    option -stamp -readonly yes
+    option -snapshot -readonly yes
+    option -apply -readonly yes
+    option -merge -readonly yes -default 0
+    option -ahead -readonly yes -default ""
+    option -published -readonly yes -default ""
+
+    typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable ITEM current
+
+    variable client
+    variable node
+    # 1 while the session is up and the node has been asked for.
+    variable Ready 0
+    # The newest stamp the node was seen to hold this connection; 0 for none.
+    variable NodeTs 0
+    # 1 once this connection logged that the server keeps nothing private.
+    variable NoPepLogged 0
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set node $options(-node)
+        $client pubsub handler $node -own-only [mymethod OnEvent]
+        $client caps addFeature $node+notify
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self <Interrupted> [mymethod OnDown]
+        $client bus subscribe $self omemo:<IdentityReady> [mymethod OnIdentity]
+    }
+
+    destructor {
+        catch {$client pubsub unhandler $node}
+        catch {$client bus unsubscribe $self}
+    }
+
+    method nodeTs {} { return $NodeTs }
+
+    # -- the session --------------------------------------------------------
+
+    method OnReady {args} {
+        set NoPepLogged 0
+        set Ready 0
+        set NodeTs 0
+        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $node
+        }] -command [mymethod OnResult]
+    }
+
+    # A resumed stream kept the node's events; the list here is what it was.
+    method OnResumed {args} {
+        set Ready 1
+    }
+
+    method OnDown {args} {
+        set Ready 0
+    }
+
+    # An identity made after the read: the list could not be sealed then.
+    method OnIdentity {args} {
+        if {$Ready && [$self Ahead]} { $self publish }
+    }
+
+    method OnResult {stanza} {
+        set Ready 1
+        set behind 0
+        if {[xsearch $stanza -get @type] ne "error"} {
+            xsearch $stanza pubsub items item -script itemNode {
+                if {[$self Apply $itemNode]} { set behind 1 }
+            }
+        }
+        if {$behind || [$self Ahead]} { $self publish }
+    }
+
+    method Ahead {} {
+        if {$options(-ahead) ne ""} { return [{*}$options(-ahead) $NodeTs] }
+        return [expr {[{*}$options(-stamp)] > $NodeTs}]
+    }
+
+    method OnEvent {stanza} {
+        set eventNodes [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event]
+        if {[llength $eventNodes] == 0} return
+        # A purged or deleted node holds no list; ours stays and goes back
+        # up with the next change.
+        set behind 0
+        xsearch [lindex $eventNodes 0] items item -script itemNode {
+            if {[$self Apply $itemNode]} { set behind 1 }
+        }
+        if {$behind} { $self publish }
+    }
+
+    # The item applied when it is a newer list than ours that opens here; 1
+    # when a merging list should go up again, 0 otherwise.
+    method Apply {itemNode} {
+        set enc [::xmpp::client::pte::find $itemNode]
+        if {$enc eq ""} {
+            $self Refused "not sealed"
+            return 0
+        }
+        if {[catch {$client pte_seal pteEnvelope $enc} sealed]} {
+            $self Refused $sealed
+            return 0
+        }
+        set ts [::xmpp::client::pte_seal::stampOf $sealed]
+        if {![string is entier -strict $ts] || $ts <= 0} {
+            $self Refused "no stamp"
+            return 0
+        }
+        if {$ts <= [{*}$options(-stamp)]} {
+            $self SawStamp $ts
+            return 0
+        }
+        set context [list $node [xsearch $itemNode -get @id]]
+        if {[catch {$client pte_seal openSealed $context $ts $sealed $options(-signer)} xml opts]} {
+            # One of pte_seal's fixed reasons, never the list.
+            switch -- [lindex [dict get $opts -errorcode] 1] {
+                UNREADABLE {
+                    jlog debug "pte_seal: $options(-list) on the server is not readable here: $xml"
+                    $self SawStamp $ts
+                }
+                UNVERIFIED {
+                    # What changes OMEMO itself comes only from a device the
+                    # user verified.
+                    jlog debug "pte_seal: $options(-list) on the server was ignored: $xml"
+                }
+                default { $self Refused $xml }
+            }
+            return 0
+        }
+        if {[catch {{*}$options(-apply) $ts $xml $self} behind]} {
+            jlog inform "pte_seal: $options(-list) on the server was not read: $behind"
+            return 0
+        }
+        $self SawStamp $ts
+        return [expr {$options(-merge) && $behind}]
+    }
+
+    method Refused {reason} {
+        jlog inform "pte_seal: $options(-list) on the server was refused: $reason"
+    }
+
+    method SawStamp {ts} {
+        if {$ts > $NodeTs} { set NodeTs $ts }
+    }
+
+    # -- publishing ---------------------------------------------------------
+
+    # The list here to the node, sealed; nothing while the session is down
+    # (the next <Ready> catches up), before it has a stamp, or without an
+    # identity to seal with.
+    method publish {} {
+        if {!$Ready} return
+        lassign [{*}$options(-snapshot)] ts xml
+        if {![string is entier -strict $ts] || $ts <= 0} return
+        set sealed [$client pte_seal sealFor $options(-what) $node $ITEM $ts $xml]
+        if {$sealed eq ""} return
+        $self SawStamp $ts
+        if {$options(-published) ne ""} { {*}$options(-published) $ts }
+        $client pubsub publishPrivate $node [j item -id $ITEM { j #as-is $sealed }] \
+            [::xmpp::client::pte_seal::privateOptions 1] [mymethod OnPublishResult]
+    }
+
+    method OnPublishResult {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        set condition [::xmpp::client::pte_seal::errorCondition $stanza]
+        if {$condition in {feature-not-implemented service-unavailable}} {
+            if {$NoPepLogged} return
+            set NoPepLogged 1
+        }
+        jlog inform "pte_seal: could not publish the $options(-what): $condition"
+    }
+}
+
+# The cipher, apart from the module so a test can play another device of the
+# account with it. One cipher, two envelopes, told apart by the element's
+# namespace:
+#   urn:tacky:drafts:1  <draft/>, the context a chat JID (drafts as
+#       v0.9.9-alpha3 and alpha4 published them); read, never written.
+#   urn:tacky:sealed:1  <sealed/>, the PTE mechanism (pte.tcl): the
+#       context {node itemId}, so an item opens only in the node and under
+#       the id it was sealed for.
+# The namespace leads the associated data, the signed message and the key
+# label, so an envelope of one kind can never be read as the other.
+namespace eval ::xmpp::client::pte_seal {
+    variable NS_SEALED urn:tacky:drafts:1
+    variable NS_SEALED1 urn:tacky:sealed:1
+    variable NS_KEYS urn:tacky:drafts-keys:0
+    variable LABEL "urn:tacky:drafts:1 key"
+    variable LABEL1 "urn:tacky:sealed:1 key"
+}
+
+# The publish-options every private node carries (XEP-0223), $maxItems
+# items. pubsub publishPrivate sends them, refuses a server that cannot keep
+# a node private, and configures a node that exists otherwise instead of
+# publishing it bare.
+proc ::xmpp::client::pte_seal::privateOptions {maxItems} {
+    return [list pubsub#persist_items true pubsub#max_items $maxItems \
+        pubsub#send_last_published_item never pubsub#access_model whitelist]
+}
+
+# The defined condition of an error answer, `unknown` for none.
+proc ::xmpp::client::pte_seal::errorCondition {stanza} {
+    set condition [xsearch $stanza error * -get tag]
+    if {$condition eq ""} { return unknown }
+    return $condition
+}
+
+# What a device's OMEMO identity signs to vouch for its seal key.
+proc ::xmpp::client::pte_seal::keyMessage {acc dev pub} {
+    variable NS_KEYS
+    return [binary format a*ca*cIa* $NS_KEYS 0 [encoding convertto utf-8 $acc] 0 $dev $pub]
+}
+
+# The envelope namespace of a sealed node, or an error for any other node.
+proc ::xmpp::client::pte_seal::kindOf {node} {
+    variable NS_SEALED
+    variable NS_SEALED1
+    set ns [expr {[dict exists $node ns] ? [dict get $node ns] : ""}]
+    if {$ns ni [list $NS_SEALED $NS_SEALED1]} { error "not a sealed envelope" }
+    return $ns
+}
+
+# The context as the associated data and the signature carry it: under
+# drafts:1 the chat in UTF-8; under sealed:1 the node namespace, 0x00, the
+# item id.
+proc ::xmpp::client::pte_seal::contextBytes {ns context} {
+    variable NS_SEALED
+    if {$ns eq $NS_SEALED} { return [encoding convertto utf-8 $context] }
+    if {[llength $context] != 2} { error "the context is {node itemId}" }
+    lassign $context node id
+    return [binary format a*ca* [encoding convertto utf-8 $node] 0 [encoding convertto utf-8 $id]]
+}
+
+proc ::xmpp::client::pte_seal::label {ns} {
+    variable NS_SEALED
+    variable LABEL
+    variable LABEL1
+    expr {$ns eq $NS_SEALED ? $LABEL : $LABEL1}
+}
+
+proc ::xmpp::client::pte_seal::aad {context ts {ns ""}} {
+    variable NS_SEALED
+    if {$ns eq ""} { set ns $NS_SEALED }
+    return [binary format a*ca*ca* $ns 0 [contextBytes $ns $context] 0 $ts]
+}
+
+# What the publishing device's OMEMO identity signs over a sealed envelope:
+# the account, the device, the context and the stamp, then every byte the
+# item carries (the IV, the ciphertext, each recipient's id and sealed key
+# in order), each variable part with its length in front so no two inputs
+# read the same. $keys: {rid wrapped} per <key/>, raw bytes.
+proc ::xmpp::client::pte_seal::sigMessage {acc dev context ts iv ct keys {ns ""}} {
+    variable NS_SEALED
+    if {$ns eq ""} { set ns $NS_SEALED }
+    set parts [list \
+        [binary format a*ca*cIa*ca*c $ns 0 [encoding convertto utf-8 $acc] 0 $dev \
+            [contextBytes $ns $context] 0 $ts 0] \
+        [binary format Ia*Ia*I [string length $iv] $iv [string length $ct] $ct [llength $keys]]]
+    foreach k $keys {
+        lassign $k rid wrapped
+        lappend parts [binary format IIa* $rid [string length $wrapped] $wrapped]
+    }
+    return [binary format [string repeat a* [llength $parts]] {*}$parts]
+}
+
+# A device id as the keys and sig elements carry it.
+proc ::xmpp::client::pte_seal::isDeviceId {id} {
+    expr {[regexp {^[1-9][0-9]{0,9}$} $id] && $id <= 0x7fffffff}
+}
+
+# The microsecond stamp a sealed envelope carries (ts, whole seconds in
+# RFC 3339, and usec), 0 when it has none.
+proc ::xmpp::client::pte_seal::stampOf {node} {
+    set stamp [xsearch $node -get @ts]
+    if {$stamp eq "" || [catch {
+        clock scan $stamp -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1
+    } secs]} { return 0 }
+    set ts [expr {$secs * 1000000}]
+    set usec [xsearch $node -get @usec]
+    if {[regexp {^[0-9]{1,6}$} $usec]} { incr ts [scan $usec %d] }
+    return $ts
+}
+
+# The envelope for $text under $context, stamped $ts (microseconds), sealed
+# to each {device pub} of $recipients and signed by the OMEMO identity
+# of $h, the publishing device (the omemo module, or a test's peer: what
+# answers account_jid, device_id and sign): a <draft/> of
+# urn:tacky:drafts:1 by default (what the tests play older devices
+# with), a <sealed/> of urn:tacky:sealed:1 when $ns says so.
+proc ::xmpp::client::pte_seal::seal {context ts text recipients h {ns ""}} {
+    variable NS_SEALED
+    if {$ns eq ""} { set ns $NS_SEALED }
+    set label [label $ns]
+    set key [tacky::crypto::random 32]
+    set iv [tacky::crypto::random 12]
+    set ct [tacky::crypto::aead_seal $key $iv [aad $context $ts $ns] [encoding convertto utf-8 $text]]
+    set wrapped {}
+    foreach r $recipients {
+        lassign $r dev pub
+        lappend wrapped [list $dev [tacky::crypto::box_seal $label $pub $key]]
+    }
+    set acc [$h account_jid]
+    set dev [$h device_id]
+    set sig [$h sign [sigMessage $acc $dev $context $ts $iv $ct $wrapped $ns]]
+    set tag [expr {$ns eq $NS_SEALED ? "draft" : "sealed"}]
+    return [j $tag -ns $ns -ts [clock format [expr {$ts / 1000000}] \
+            -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1] -usec [expr {$ts % 1000000}] {
+        j payload -iv [binary encode base64 $iv] -body [binary encode base64 $ct]
+        foreach k $wrapped {
+            lassign $k rid w
+            j key -rid $rid -body [binary encode base64 $w]
+        }
+        j sig -by $dev -body [binary encode base64 $sig]
+    }]
+}
+
+# {dev message sig}: the device a sealed envelope for $context at $ts says
+# signed it, what that signature must be over (sigMessage, rebuilt from
+# the item as it arrived) and the signature's 64 bytes; an error, one of
+# a few fixed reasons, when the item carries no signature or a malformed
+# one. Whether the signature holds is for the caller, with the identity it
+# has.
+proc ::xmpp::client::pte_seal::signature {acc context ts node} {
+    set ns [kindOf $node]
+    set sigNode [lindex [xsearch $node sig] 0]
+    if {$sigNode eq ""} { error "not signed" }
+    set dev [xsearch $sigNode -get @by]
+    set payload [lindex [xsearch $node payload] 0]
+    set keys {}
+    if {![isDeviceId $dev] || $payload eq "" || [catch {
+        set sig [binary decode base64 -strict [xsearch $sigNode -get body]]
+        set iv [binary decode base64 -strict [xsearch $payload -get @iv]]
+        set ct [binary decode base64 -strict [xsearch $payload -get body]]
+        xsearch $node key -script keyNode {
+            set rid [xsearch $keyNode -get @rid]
+            if {![isDeviceId $rid]} { error "not a device id" }
+            lappend keys [list $rid [binary decode base64 -strict [xsearch $keyNode -get body]]]
+        }
+    }] || [string length $sig] != 64} { error "malformed signature" }
+    if {[catch {sigMessage $acc $dev $context $ts $iv $ct $keys $ns} msg]} {
+        error "malformed signature"
+    }
+    return [list $dev $msg $sig]
+}
+
+# The text of a sealed envelope for device $dev holding the seal private
+# key $priv; an error when no key is for $dev or anything fails to open.
+proc ::xmpp::client::pte_seal::open {context ts node dev priv} {
+    set ns [kindOf $node]
+    set wrapped ""
+    xsearch $node key -script keyNode {
+        if {$wrapped eq "" && [xsearch $keyNode -get @rid] eq $dev} {
+            set wrapped [xsearch $keyNode -get body]
+        }
+    }
+    if {$wrapped eq ""} { error "no key for this device" }
+    set payload [lindex [xsearch $node payload] 0]
+    if {$payload eq ""} { error "no payload" }
+    if {[catch {
+        set wrapped [binary decode base64 -strict $wrapped]
+        set iv [binary decode base64 -strict [xsearch $payload -get @iv]]
+        set ct [binary decode base64 -strict [xsearch $payload -get body]]
+    }]} { error "not base64" }
+    if {[catch {tacky::crypto::box_open [label $ns] $priv $wrapped} key]} { error "the key does not open" }
+    if {[catch {aad $context $ts $ns} ad] || [catch {tacky::crypto::aead_open $key $iv $ad $ct} plain]} {
+        error "the draft does not open"
+    }
+    if {[catch {encoding convertfrom -profile strict utf-8 $plain} text]} {
+        error "the draft is not UTF-8"
+    }
+    return $text
+}

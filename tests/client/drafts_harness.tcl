@@ -1,7 +1,7 @@
 # Helpers for the sealed-drafts suites (chatsync.tcl): a client brought up
 # with an OMEMO identity against omemo_fake_server's PEP, and other devices
 # of the same account played with an omemo_test_peer and a drafts
-# keypair of their own, sealing and opening with ::xmpp::client::drafts the way the
+# keypair of their own, sealing and opening with ::xmpp::client::pte_seal the way the
 # module does: in the form of v0.9.9-alpha3/alpha4 (fromOther, a
 # urn:tacky:drafts:1 envelope) or as this release's XEP-0477 item
 # (pteFromOther, draftFromOther).
@@ -85,7 +85,7 @@ proc ::drafts_h::keyItem {acc o {signer ""} {pub ""}} {
     if {$signer eq ""} { set signer [dict get $o h] }
     if {$pub eq ""} { set pub [dict get $o pub] }
     set dev [dict get $o dev]
-    set sig [$signer sign [::xmpp::client::drafts::keyMessage $acc $dev $pub]]
+    set sig [$signer sign [::xmpp::client::pte_seal::keyMessage $acc $dev $pub]]
     return [j key -ns $NS_KEYS -device $dev {
         j pub -body [binary encode base64 $pub]
         j sig -body [binary encode base64 $sig]
@@ -163,7 +163,7 @@ proc ::drafts_h::stamp {draft} {
 # by $o's OMEMO identity.
 proc ::drafts_h::fromOther {client o chat ts text} {
     set me [self $client]
-    ::xmpp::client::drafts::seal $chat $ts $text \
+    ::xmpp::client::pte_seal::seal $chat $ts $text \
         [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
         [dict get $o h]
 }
@@ -184,7 +184,7 @@ proc ::drafts_h::pteFromOther {client o node itemId ts text {by ""}} {
     variable NS_SEALED1
     set me [self $client]
     if {$by eq ""} { set by [[dict get $o h] account_jid] }
-    ::xmpp::client::pte::wrap $by $NS_SEALED1 [::xmpp::client::drafts::seal [list $node $itemId] $ts $text \
+    ::xmpp::client::pte::wrap $by $NS_SEALED1 [::xmpp::client::pte_seal::seal [list $node $itemId] $ts $text \
         [list [list [dict get $me dev] [dict get $me pub]] [list [dict get $o dev] [dict get $o pub]]] \
         [dict get $o h] $NS_SEALED1]
 }
@@ -214,14 +214,14 @@ proc ::drafts_h::unsigned {draft} {
 proc ::drafts_h::open {what draft o} {
     variable NS_DRAFT
     if {![isPte $draft]} {
-        return [::xmpp::client::drafts::open $what [stamp $draft] $draft [dict get $o dev] [dict get $o priv]]
+        return [::xmpp::client::pte_seal::open $what [stamp $draft] $draft [dict get $o dev] [dict get $o priv]]
     }
     if {[string match urn:* $what]} {
         set context [list $what current]
     } else {
         set context [list $NS_DRAFT $what]
     }
-    set text [::xmpp::client::drafts::open $context [stamp $draft] [inner $draft] [dict get $o dev] [dict get $o priv]]
+    set text [::xmpp::client::pte_seal::open $context [stamp $draft] [inner $draft] [dict get $o dev] [dict get $o priv]]
     if {[lindex $context 0] ne $NS_DRAFT} { return $text }
     return [xsearch [::tacky::core::xml::parse $text] body -get body]
 }

@@ -1,5 +1,5 @@
 # Tests for the sync of the per-chat OMEMO choice (omemo set_enabled /
-# set_mode, omemochatsync.tcl): the chats with an explicit choice published
+# set_mode, pte_seal.tcl): the chats with an explicit choice published
 # to the account's private node urn:tacky:omemo-chats:0, sealed and signed
 # as a draft is, on every change and never in clear; a newer list from
 # another own device replacing the choices here and telling the hosts, an
@@ -127,7 +127,7 @@ test omemo-chatsync-stays-local-without-an-identity {without an OMEMO identity n
         $::_client omemo set_enabled -jid alice@example.com -value 0
         update
         list [oc_publishes] [oc_choice alice@example.com] \
-            [oc_logged "chatsync: OMEMO chat choices stay on this device: no OMEMO identity*"]
+            [oc_logged "pte_seal: OMEMO chat choices stay on this device: no OMEMO identity*"]
     } -result {0 {0 auto} 1}
 
 # -- reading ------------------------------------------------------------------
@@ -158,7 +158,7 @@ test omemo-chatsync-list-from-an-own-device-not-verified-is-ignored {a newer lis
         set item [oc_from_other $other $ts {{alice@example.com 0 legacy}}]
         oc_event $item
         set ignored [list [oc_choice alice@example.com] [expr {[oc_ts] == $before}] $::oc_events \
-            [oc_logged "omemochatsync: an OMEMO chat list on the server was ignored: signed by a device of ours the user has not verified"]]
+            [oc_logged "pte_seal: an OMEMO chat list on the server was ignored: signed by a device of ours the user has not verified"]]
         oc_verify_other
         oc_event $item
         list $ignored [oc_choice alice@example.com] [expr {[oc_ts] == $ts}]
@@ -189,9 +189,9 @@ test omemo-chatsync-unsealed-unsigned-or-foreign-list-is-refused {a <chats/> in 
             [::tacky::core::xml::write [j chats -ns $NS_OC { j chat -jid alice@example.com -enabled 0 }]] \
             mallory@evil.example]
         list [oc_choice alice@example.com] [oc_ts] \
-            [oc_logged "omemochatsync: an OMEMO chat list on the server was refused: not sealed"] \
-            [oc_logged "omemochatsync: an OMEMO chat list on the server was refused: not signed"] \
-            [oc_logged "omemochatsync: an OMEMO chat list on the server was refused: published by another account"] \
+            [oc_logged "pte_seal: an OMEMO chat list on the server was refused: not sealed"] \
+            [oc_logged "pte_seal: an OMEMO chat list on the server was refused: not signed"] \
+            [oc_logged "pte_seal: an OMEMO chat list on the server was refused: published by another account"] \
             [oc_logged "*alice@example.com*"]
     } -result {{{} auto} 0 1 1 1 0}
 

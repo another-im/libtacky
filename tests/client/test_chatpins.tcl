@@ -1,5 +1,5 @@
 # Tests for the sync of the chat list's pinned chats (chatlist.tcl pin /
-# unpin, chatpinsync.tcl): the pin order published to the account's private
+# unpin, pte_seal.tcl): the pin order published to the account's private
 # node urn:tacky:chatpins:0 sealed and signed as a draft is, on every change
 # and never in clear; a newer list from another own device replacing the
 # pins here and re-emitting the rows it moves, an older, unsigned, foreign
@@ -193,7 +193,7 @@ test chatpins-stay-local-without-an-identity {without an OMEMO identity nothing 
         $::_client chatlist pin -jid bob@example.com
         update
         list [chatpins_publishes] [$::_client setting get -key chatlist_pinned] \
-            [chatpins_logged "chatsync: pinned chats stay on this device: no OMEMO identity*"]
+            [chatpins_logged "pte_seal: pinned chats stay on this device: no OMEMO identity*"]
     } -result {0 {alice@example.com bob@example.com} 1}
 
 # -- reading ------------------------------------------------------------------
@@ -246,7 +246,7 @@ test chatpins-unsigned-list-is-refused {a sealed list without a signature -- the
         set ts [expr {[clock microseconds] + 60000000}]
         chatpins_event [::drafts_h::unsigned [chatpins_from_other $other $ts {alice@example.com}]]
         list [$::_client chatlist pinsSnapshot] \
-            [chatpins_logged "chatpinsync: a pinned chats list on the server was refused: not signed"]
+            [chatpins_logged "pte_seal: a pinned chats list on the server was refused: not signed"]
     } -result {{0 {}} 1}
 
 test chatpins-foreign-or-clear-list-is-refused {a list published by another account, or a <chats/> in clear, is refused with a fixed reason and never applied} \
@@ -260,8 +260,8 @@ test chatpins-foreign-or-clear-list-is-refused {a list published by another acco
             mallory@evil.example]
         chatpins_event [j chats -ns $NS_PINS { j chat -jid alice@example.com }]
         list [$::_client chatlist pinsSnapshot] \
-            [chatpins_logged "chatpinsync: a pinned chats list on the server was refused: published by another account"] \
-            [chatpins_logged "chatpinsync: a pinned chats list on the server was refused: not sealed"] \
+            [chatpins_logged "pte_seal: a pinned chats list on the server was refused: published by another account"] \
+            [chatpins_logged "pte_seal: a pinned chats list on the server was refused: not sealed"] \
             [chatpins_logged "*alice@example.com*"]
     } -result {{0 {}} 1 1 0}
 
@@ -276,7 +276,7 @@ test chatpins-malformed-remote-list-is-not-read {a signed, newer item whose text
         chatpins_event [chatpins_from_other $other $ts {} {<chats xmlns='urn:tacky:chatpins:0'><chat jid=}]
         chatpins_event [chatpins_from_other $other [incr ts] {} {<chats xmlns='urn:other:0'><chat jid='zed@example.com'/></chats>}]
         list [$::_client setting get -key chatlist_pinned] $::chatpins_events \
-            [chatpins_logged "chatpinsync: a pinned chats list on the server was not read: not a list of urn:tacky:chatpins:0"] \
+            [chatpins_logged "pte_seal: a pinned chats list on the server was not read: not a list of urn:tacky:chatpins:0"] \
             [chatpins_logged "*zed@example.com*"]
     } -result {alice@example.com {} 2 0}
 
@@ -420,12 +420,12 @@ test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer lis
         set ts [expr {[chatpins_ts] + 5000000}]
         set xml [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]
         ::drafts_srv put $acc $NS_PINS current [::xmpp::client::pte::wrap $acc urn:tacky:sealed:1 \
-            [::xmpp::client::drafts::seal [list $NS_PINS current] $ts $xml \
+            [::xmpp::client::pte_seal::seal [list $NS_PINS current] $ts $xml \
                 [list [list [dict get $other dev] [dict get $other pub]]] [dict get $other h] urn:tacky:sealed:1]]
         $::_client conn clear
         $::_client conn fire_ready 0
         ::drafts_h::settle $acc
         list [$::_client setting get -key chatlist_pinned] [chatpins_publishes] \
             [expr {[::drafts_h::stamp [chatpins_stored]] == $ts}] \
-            [chatpins_logged "chatpinsync: a pinned chats list on the server is not readable here: *"]
+            [chatpins_logged "pte_seal: a pinned chats list on the server is not readable here: *"]
     } -result {alice@example.com 0 1 1}

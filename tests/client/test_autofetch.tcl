@@ -1,4 +1,4 @@
-# Tests for the auto-download hosts (autofetch.tcl, autofetchsync.tcl): the
+# Tests for the auto-download hosts (autofetch.tcl, pte_seal.tcl): the
 # list added to and taken from, host names kept canonical and what is none
 # refused, the list kept across a restart, and its sync through the
 # account's private PEP node sealed and signed as a draft is: published on
@@ -174,7 +174,7 @@ test autofetch-unsigned-list-is-refused {a sealed list without a signature -- th
         ::drafts_h::event $::_client $acc $NS_AF current \
             [::drafts_h::unsigned [af_from_other $other $ts {planted.example}]]
         list [tacky autofetch hosts] \
-            [llength [lsearch -all -glob $::af_log "autofetchsync: a host list on the server was refused: not signed"]]
+            [llength [lsearch -all -glob $::af_log "pte_seal: a host list on the server was refused: not signed"]]
     } -result {{} 1}
 
 test autofetch-list-in-clear-is-refused {a list put on the node in clear -- which the server could write -- is refused and logged, never applied} \
@@ -183,7 +183,7 @@ test autofetch-list-in-clear-is-refused {a list put on the node in clear -- whic
         ::drafts_h::event $::_client $acc $NS_AF current \
             [j hosts -ns $NS_AF { j host -name planted.example }]
         list [tacky autofetch hosts] \
-            [llength [lsearch -all -glob $::af_log "autofetchsync: a host list on the server was refused: not sealed"]]
+            [llength [lsearch -all -glob $::af_log "pte_seal: a host list on the server was refused: not sealed"]]
     } -result {{} 1}
 
 test autofetch-remote-junk-is-left-out {from another device: a name that is no host name is left out and a repeated one kept once} \
@@ -239,5 +239,5 @@ test autofetch-stays-local-without-an-identity {without an OMEMO identity nothin
         tacky autofetch add -host b.example
         update
         list [tacky autofetch hosts] [af_publishes] \
-            [llength [lsearch -all -glob $::af_log "chatsync: auto-download hosts stay on this device: no OMEMO identity*"]]
+            [llength [lsearch -all -glob $::af_log "pte_seal: auto-download hosts stay on this device: no OMEMO identity*"]]
     } -result {{a.example b.example} 0 1}

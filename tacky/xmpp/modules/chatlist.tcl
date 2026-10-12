@@ -23,15 +23,24 @@
 # in the account's `setting` bucket (key chatlist_pinned, a list of chat JIDs)
 # with its stamp (chatlist_pinned_ts, microseconds; 0 for pins made before
 # the sync), and goes to the account's other devices through a private PEP
-# node of ours, urn:tacky:chatpins:0 (chatpinsync.tcl): no XEP carries a pin
-# for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only. Each change here
+# node of ours, urn:tacky:chatpins:0, a list pte_seal.tcl keeps in step (no
+# XEP carries a pin for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only):
+#   <chats xmlns='urn:tacky:chatpins:0'><chat jid='J'/>...</chats>
+# in pin order, first pinned first, sealed and stamped with the list's
+# stamp. Each change here
 # stamps the list past both the clock and the stamp it had, so it is newer
 # than a list read from a device whose clock runs ahead; a newer list from
 # another device replaces this one whole. That list may name a chat this
 # device has no row for yet: it is kept, in its place, and the places count
 # it, so a row's `pinned` may skip a number until that chat's row appears.
-# Internal, for chatpinsync.tcl: pinsTs, pinsSnapshot ({ts jids}), stampPins
-# (unstamped pins stamped now) and applyRemotePins $ts $jids.
+# Pins made before the sync have no stamp (0): the first read of the node
+# stamps and publishes them when it holds no list, and a list there wins
+# and replaces them. Closed chats are never synced. An entry of a list read
+# whose jid is no chat JID is left out, a repeated one kept once.
+#
+# The chat list's tags (tags.tcl, the installation's) are synced on this
+# account's node urn:tacky:tags:0 the same way; this module declares that
+# list too, where there is a backend holding them.
 #
 # `closed` is 1 for a chat the user closed (`close`): the row stays in the
 # collection -- a contact is still a contact, a bookmark still a bookmark,
@@ -121,7 +130,25 @@ snit::type tacky_chatlist {
         # A room subscribed to or unsubscribed from (MUC/Sub): bus only,
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
+        $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
+            -list "a pinned chats list" -stamp [mymethod pinsTs] \
+            -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
+            -ahead [mymethod PinsAhead]
+        set backend [$client cget -owner]
+        if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
+            set TagsList [$client pte_seal sync tags -node urn:tacky:tags:0 \
+                -what tags -list "a tags list" -stamp [list $backend tags ts] \
+                -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote]]
+            $backend tags attach $TagsList
+            set Backend $backend
+        }
     }
+
+    typevariable NS_PINS urn:tacky:chatpins:0
+    # The backend whose tags this account syncs, and the list doing it; ""
+    # without one (a bare test client).
+    variable Backend ""
+    variable TagsList ""
 
     # bare JID -> the callable and the presence last put in an entry, to
     # tell a presence change that moved one of them from the many that
@@ -130,6 +157,7 @@ snit::type tacky_chatlist {
     variable Shown -array {}
 
     destructor {
+        catch {$Backend tags detach $TagsList}
         catch {$client bus unsubscribe $self}
     }
 
@@ -178,7 +206,7 @@ snit::type tacky_chatlist {
     # is already pinned. Every pinned entry is re-emitted rather than the one
     # touched: an unpin moves the places of everything behind it, and the
     # frontend sorts on the place, not on membership. A change is stamped
-    # and published (chatpinsync); a pin or unpin that changes nothing is
+    # and published (pte_seal); a pin or unpin that changes nothing is
     # neither.
     tackymethod pin {args} {
         set chatJid [$self PinArg $args]
@@ -205,7 +233,7 @@ snit::type tacky_chatlist {
 
     method PinsChangedHere {pins} {
         $self SetPins $pins [$self FreshPinsTs] EmitEntry
-        catch {$client chatpinsync publish}
+        catch {$client pte_seal publish chatpins}
     }
 
     method PinArg {opts} {
@@ -243,9 +271,48 @@ snit::type tacky_chatlist {
         return [expr {$now > $ts ? $now : $ts + 1}]
     }
 
-    # {ts jids}: what chatpinsync publishes.
+    # {ts jids}: the pins and their stamp.
     method pinsSnapshot {} {
         return [list [$self pinsTs] [$self Pins]]
+    }
+
+    # {ts xml}: what goes to the node.
+    method PinsItem {} {
+        lassign [$self pinsSnapshot] ts jids
+        list $ts [::tacky::core::xml::write [j chats -ns $NS_PINS {
+            foreach jid $jids { j chat -jid $jid }
+        }]]
+    }
+
+    # A newer list from the node: its chat JIDs in order, one that is no
+    # chat JID left out, a repeated one kept once; an error for XML that is
+    # no such list.
+    method ApplyPinsItem {ts xml from} {
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "chats" || [dict get $node ns] ne $NS_PINS} {
+            error "not a list of $NS_PINS"
+        }
+        set jids {}
+        xsearch $node chat -script chatNode {
+            set jid [xsearch $chatNode -get @jid]
+            if {![::tacky_chatsync::IsChatJid $jid] || $jid in $jids} continue
+            lappend jids $jid
+        }
+        $self applyRemotePins $ts $jids
+    }
+
+    # Whether the pins go up after the node's read: when newer than what it
+    # showed; unstamped ones only to a node that showed no list, stamped then.
+    method PinsAhead {nodeTs} {
+        set ts [$self pinsTs]
+        if {$ts == 0} {
+            if {$nodeTs > 0 || ![llength [$self Pins]]} { return 0 }
+            if {[catch {$self stampPins} ts]} {
+                jlog inform "chatlist: the pinned chats could not be stamped: $ts"
+                return 0
+            }
+        }
+        expr {$ts > $nodeTs}
     }
 
     # Pins made before the sync stamped now, so they can go up; the stamp.

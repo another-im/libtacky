@@ -12,8 +12,8 @@
 # does, beside the mechanisms it speaks).
 #
 # Two mechanisms are spoken here:
-#   urn:tacky:sealed:1  our own, the drafts' seal (chatsync.tcl's header,
-#       ::xmpp::client::drafts): a content key sealed to each own device's
+#   urn:tacky:sealed:1  our own (pte_seal.tcl, whose header says it all,
+#       ::xmpp::client::pte_seal): a content key sealed to each own device's
 #       long-lived drafts key and the whole signed by the publishing
 #       device's OMEMO identity. Every device reads it again at every
 #       connect, which is what the account's state nodes (mutes, pins,

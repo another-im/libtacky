@@ -196,9 +196,27 @@ snit::type tacky_file {
         if {[catch {$self SealOnce} err]} {
             jlog inform "attachment seal: [log_redact $err]"
         }
+        # The installation's auto-download hosts (autofetch.tcl), synced on
+        # this account's private node urn:tacky:autofetch:0 (pte_seal.tcl),
+        # where there is a backend holding them.
+        set backend [$client cget -owner]
+        if {[info commands $backend] ne "" && ![catch {$backend autofetch ts}]} {
+            set HostsList [$client pte_seal sync autofetch -node urn:tacky:autofetch:0 \
+                -what "auto-download hosts" -list "a host list" \
+                -stamp [list $backend autofetch ts] -snapshot [list $backend autofetch snapshot] \
+                -apply [list $backend autofetch applyRemote]]
+            $backend autofetch attach $HostsList
+            set Backend $backend
+        }
     }
 
+    # The backend whose auto-download hosts this account syncs, and the
+    # list doing it; "" without one (a bare test client).
+    variable Backend ""
+    variable HostsList ""
+
     destructor {
+        catch {$Backend autofetch detach $HostsList}
         catch {$self SweepCancel}
         catch {$client bus unsubscribe $self}
         foreach id [array names Transfers] {

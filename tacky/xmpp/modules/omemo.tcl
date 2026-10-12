@@ -46,7 +46,7 @@
 #   ForeignEncryption, SynthesisePlain, IsEnabled, DefaultPlaintext, usable,
 #   usableAnnounced, trustOf, senderUntrusted, retireDevice, listed_device_id
 #   handle            this module once the identity exists, "" before: what
-#                     chatsync signs and checks with
+#                     pte_seal signs and checks with
 #
 # Internal bus events:
 #   omemo:<SessionReady>        -jid J    a peer became sendable-to
@@ -80,8 +80,9 @@
 # a new device that keeps what the user decided about others. Blind trust, the
 # per-chat switches and modes and the device label are settings
 # (omemo.blind_trust, omemo.enabled.<jid>, omemo.mode.<jid>,
-# omemo.device_label); the switches and modes sync to our other devices
-# (omemochatsync.tcl), as do trust decisions (omemotrustsync.tcl). Device
+# omemo.device_label); the switches and modes sync to our other devices, as
+# do trust decisions: two lists of pte_seal.tcl's this module declares
+# (urn:tacky:omemo-chats:0, urn:tacky:omemo-trust:0; below). Device
 # lists and bundles are not kept: they are what the server said this
 # connection.
 #
@@ -158,6 +159,12 @@ namespace eval ::xmpp::client::omemo {
         modern {v2}
     }
 
+    # The private nodes the chats' choices and the trust decisions are synced
+    # through (pte_seal.tcl).
+    variable NS_CHATS urn:tacky:omemo-chats:0
+    variable NS_TRUST urn:tacky:omemo-trust:0
+    variable TRUST_STATES {trusted untrusted undecided accepted}
+
     # The modules of our rows in the account's store (see the header and where
     # each is used).
     variable MODULE omemo
@@ -167,7 +174,7 @@ namespace eval ::xmpp::client::omemo {
     # blind trust writes none, so it is told apart from a person's word.
     variable VERIFIED_MODULE omemo_verified
     # "jid device" -> {fp F state S ts T done D}: decisions synced with our
-    # other devices (omemotrustsync.tcl).
+    # other devices (urn:tacky:omemo-trust:0).
     variable DECISION_MODULE omemo_decision
     # <DecryptFailed>'s `reason` per way a message fails to open, and the
     # placeholder shown in its place (the event's `text`, the row's body); the
@@ -1049,6 +1056,21 @@ snit::type tacky_omemo {
         catch {
             $client muc SetMemberSource [mymethod PeopleMembers]
             $client muc AddPersonField keys [mymethod PersonKeys]
+        }
+        # The chats' choices and the trust decisions, synced with our other
+        # devices; read only when signed by a device of ours the user
+        # verified, since one OMEMO encrypts to under blind trust may be the
+        # server's. A stub client of a test may have no pte_seal.
+        catch {
+            $client pte_seal sync omemo-chats -node $::xmpp::client::omemo::NS_CHATS \
+                -what "OMEMO chat choices" -list "an OMEMO chat list" -signer verified \
+                -stamp [mymethod chatsTs] -snapshot [mymethod ChatsItem] \
+                -apply [mymethod ApplyChatsItem]
+            $client pte_seal sync omemo-trust -node $::xmpp::client::omemo::NS_TRUST \
+                -what "OMEMO trust decisions" -list "an OMEMO trust list" -signer verified \
+                -stamp [mymethod TrustSyncTs] -snapshot [mymethod DecisionsItem] \
+                -apply [mymethod ApplyDecisionsItem] -merge 1 \
+                -ahead [mymethod DecisionsAhead] -published [mymethod TrustPublished]
         }
     }
 
@@ -5987,15 +6009,65 @@ snit::type tacky_omemo {
 
     # -- Synced with our other devices: the chats' switches and modes --------
     #
-    # omemochatsync.tcl carries the chats with an explicit choice as one list
-    # stamped omemo.chats_ts (microseconds): moved past the clock and the last
-    # stamp at each change here, taken from a newer list from elsewhere.
+    # The chats with an explicit choice go as one list on our private node
+    # urn:tacky:omemo-chats:0 (pte_seal.tcl), stamped omemo.chats_ts
+    # (microseconds): moved past the clock and the last stamp at each change
+    # here, taken from a newer list from elsewhere:
+    #   <chats xmlns='urn:tacky:omemo-chats:0'>
+    #     <chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...
+    #   </chats>
+    # a <chat/> per chat with an explicit choice (a 1:1 chat's or a room's
+    # bare JID), sorted by JID; `enabled` absent when the user never switched
+    # the chat, `mode` auto when not set. Never read in clear, or the server
+    # could switch a chat's encryption off; never an older list than the one
+    # here, or it could replay an old "off".
 
     method ChatChoiceChanged {} {
         set old [$self chatsTs]
         set now [clock microseconds]
         $client setting set -key omemo.chats_ts -value [expr {$now > $old ? $now : $old + 1}]
-        catch {$client omemochatsync publish}
+        catch {$client pte_seal publish omemo-chats}
+    }
+
+    # {ts xml}: what goes to the node.
+    method ChatsItem {} {
+        lassign [$self chatsSnapshot] ts entries
+        list $ts [::tacky::core::xml::write [j chats -ns $::xmpp::client::omemo::NS_CHATS {
+            foreach e $entries {
+                if {[dict get $e enabled] eq ""} {
+                    j chat -jid [dict get $e jid] -mode [dict get $e mode]
+                } else {
+                    j chat -jid [dict get $e jid] -enabled [dict get $e enabled] \
+                        -mode [dict get $e mode]
+                }
+            }
+        }]]
+    }
+
+    # A newer list from the node: each entry {jid J enabled 0|1|"" mode M},
+    # one whose jid is no chat's bare JID, whose enabled is no 0 or 1 or
+    # whose mode is no mode left out, a repeated JID kept once (its first);
+    # an error for XML that is no such list.
+    method ApplyChatsItem {ts xml from} {
+        set ns $::xmpp::client::omemo::NS_CHATS
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "chats" || [dict get $node ns] ne $ns} {
+            error "not a list of $ns"
+        }
+        set entries {}
+        set seen {}
+        xsearch $node chat -script chatNode {
+            set jid [xsearch $chatNode -get @jid]
+            set en [xsearch $chatNode -get @enabled]
+            set mode [xsearch $chatNode -get @mode]
+            if {$mode eq ""} { set mode auto }
+            if {[string match {*\?join} $jid] || ![::tacky_chatsync::IsChatJid $jid]} continue
+            if {$en ni {"" 0 1} || ![dict exists $::xmpp::client::omemo::MODES $mode]
+                    || [dict exists $seen $jid]} continue
+            dict set seen $jid 1
+            lappend entries [dict create jid $jid enabled $en mode $mode]
+        }
+        $self applyRemoteChats $ts $entries
     }
 
     method chatsTs {} {
@@ -6025,7 +6097,7 @@ snit::type tacky_omemo {
         list [$self chatsTs] $out
     }
 
-    # A newer list from another device of ours (checked by omemochatsync): it
+    # A newer list from another device of ours (checked by pte_seal): it
     # replaces the choices here whole, a chat it does not list back to the
     # default, and is not published back. The hosts hear what moved as they
     # would of the user's own switch.
@@ -6066,7 +6138,8 @@ snit::type tacky_omemo {
     #
     # What the user decided about a device (trusted after checking it, never
     # blind; untrusted; back to undecided; or a new key accepted) goes to our
-    # other devices through omemotrustsync.tcl, bound to the key it was about:
+    # other devices through our private node urn:tacky:omemo-trust:0
+    # (pte_seal.tcl), bound to the key it was about:
     # {jid device} -> {fp F state S ts T done D}, rows of omemo_decision. Per
     # device the newest stamp wins. One from elsewhere is applied only to the
     # same key, and only once this device has itself pinned it (trusted,
@@ -6109,8 +6182,7 @@ snit::type tacky_omemo {
         if {$kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq $state
                 && [dict get $kept done]} return
         # Past the clock, the last decision about the device and the last list
-        # (omemotrustsync LastTs), so the sync tells a decision not yet up by
-        # its stamp.
+        # (TrustSyncTs), so the sync tells a decision not yet up by its stamp.
         set ts [clock microseconds]
         set last [$self Setting omemo.trust_sync_ts]
         if {![string is entier -strict $last]} { set last 0 }
@@ -6118,11 +6190,11 @@ snit::type tacky_omemo {
             if {$ts <= $floor} { set ts [expr {$floor + 1}] }
         }
         $self PutDecision $jid $dev [dict create fp $fp state $state ts $ts done 1]
-        catch {$client omemotrustsync publish}
+        catch {$client pte_seal publish omemo-trust}
     }
 
     # Every decision kept, in force or waiting, {jid J device D fingerprint F
-    # state S ts T}: what omemotrustsync publishes.
+    # state S ts T}: what goes to the node.
     method decisionsSnapshot {} {
         if {$Keys eq ""} { return {} }
         $self LoadDecisions
@@ -6136,7 +6208,7 @@ snit::type tacky_omemo {
         return $out
     }
 
-    # Decisions from another device of ours (checked by omemotrustsync): each
+    # Decisions from another device of ours (checked by pte_seal): each
     # newer than the one kept for its device replaces it and is tried here. 1
     # when what is kept here has something the list lacks or holds older, so
     # the list should go up again.
@@ -6159,6 +6231,95 @@ snit::type tacky_omemo {
             if {![dict exists $seen $k] || [dict get $seen $k] < [dict get $d ts]} { return 1 }
         }
         return 0
+    }
+
+    # The list as it goes to the node, every decision each time:
+    #   <decisions xmlns='urn:tacky:omemo-trust:0'>
+    #     <device jid='J' id='D' fp='F' state='S' ts='T'/>...
+    #   </decisions>
+    # a <device/> per device decided about: its bare JID and device id, F
+    # the fingerprint of the key the decision is about (as trust_list's), S
+    # trusted (the user checked the key; never a blind trust), untrusted,
+    # undecided (a decision taken back) or accepted (F accepted as the
+    # device's new key), T when, in microseconds. Merged per device, the
+    # newest stamp winning, so a list no newer than the last applied or
+    # published (omemo.trust_sync_ts) is not read. The list's stamp is when
+    # it was published, past the clock, that stamp, the node's and every
+    # decision in it; a decision here is stamped past the last list, so one
+    # newer than it was taken here since and goes up at the next read.
+
+    # The newest list stamp this device applied or published.
+    method TrustSyncTs {} {
+        set v [$self Setting omemo.trust_sync_ts]
+        expr {[string is entier -strict $v] ? $v : 0}
+    }
+
+    method TrustPublished {ts} {
+        $client setting set -key omemo.trust_sync_ts -value $ts
+    }
+
+    # {ts xml}: every decision kept, stamped now; nothing (0) with none.
+    method DecisionsItem {} {
+        set entries [$self decisionsSnapshot]
+        if {![llength $entries]} { return {0 ""} }
+        set ts [clock microseconds]
+        foreach floor [list [$self TrustSyncTs] [$client pte_seal nodeTs omemo-trust] [NewestDecision $entries]] {
+            if {$ts <= $floor} { set ts [expr {$floor + 1}] }
+        }
+        list $ts [::tacky::core::xml::write [j decisions -ns $::xmpp::client::omemo::NS_TRUST {
+            foreach e $entries {
+                j device -jid [dict get $e jid] -id [dict get $e device] \
+                    -fp [dict get $e fingerprint] -state [dict get $e state] -ts [dict get $e ts]
+            }
+        }]]
+    }
+
+    proc NewestDecision {entries} {
+        set n 0
+        foreach e $entries { if {[dict get $e ts] > $n} { set n [dict get $e ts] } }
+        return $n
+    }
+
+    # Whether the list goes up after the node's read: the node showed
+    # nothing, or older than the last list here, or a decision was taken
+    # here since that list.
+    method DecisionsAhead {nodeTs} {
+        set entries [$self decisionsSnapshot]
+        if {![llength $entries]} { return 0 }
+        set last [$self TrustSyncTs]
+        expr {$nodeTs == 0 || $nodeTs < $last || [NewestDecision $entries] > $last}
+    }
+
+    # A newer list from the node: entries {jid J device D fingerprint F
+    # state S ts T}, one whose jid is no bare JID, whose id is no device id,
+    # whose fp is no hex key, whose state is none of ours or whose ts is no
+    # positive integer left out, of two for one device the newer; merged
+    # here (applyRemoteDecisions). 1 when the list should go up again; an
+    # error for XML that is no such list.
+    method ApplyDecisionsItem {ts xml from} {
+        set ns $::xmpp::client::omemo::NS_TRUST
+        if {[catch {::tacky::core::xml::parse $xml} node]
+                || [dict get $node tag] ne "decisions" || [dict get $node ns] ne $ns} {
+            error "not a list of $ns"
+        }
+        set out {}
+        xsearch $node device -script d {
+            set jid [xsearch $d -get @jid]
+            set dev [xsearch $d -get @id]
+            set fp [xsearch $d -get @fp]
+            set state [xsearch $d -get @state]
+            set t [xsearch $d -get @ts]
+            if {[catch {jid norm $jid} bare] || $bare ne $jid || [jid bare $jid] ne $jid} continue
+            if {![::xmpp::client::omemo::isDeviceId $dev]} continue
+            if {![::xmpp::client::omemo::isFingerprint $fp]
+                    || $state ni $::xmpp::client::omemo::TRUST_STATES} continue
+            if {![string is entier -strict $t] || $t <= 0} continue
+            set k [list $jid $dev]
+            if {[dict exists $out $k] && [dict get $out $k ts] >= $t} continue
+            dict set out $k [dict create jid $jid device $dev fingerprint $fp state $state ts $t]
+        }
+        $client setting set -key omemo.trust_sync_ts -value $ts
+        $self applyRemoteDecisions [dict values $out]
     }
 
     # The waiting decisions about $jid ($dev, or all of the JID's), tried
