@@ -7,6 +7,7 @@
 #include "rtcmv_internal.h"
 
 #include <assert.h>
+#include <stdatomic.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,8 +17,10 @@
 #include <rtc/rtc.h>
 
 static int pc_off, pc_ans;
-static int tr_off = -1, tr_ans = -1;
-static int off_connected, ans_connected;
+static int tr_off = -1;
+/* Set on libdatachannel\'s threads, polled by main: atomic. */
+static _Atomic int tr_ans = -1;
+static _Atomic int off_connected, ans_connected;
 
 static void off_desc(int pc, const char *sdp, const char *type, void *p)
 { (void)pc; (void)p; rtcSetRemoteDescription(pc_ans, sdp, type); }
