@@ -123,7 +123,10 @@ and the Rust core, statically linked); the browser build is
 **Trust.** Peers' `from`, delay stamps, hashes and ids are checked before
 use; secrets are redacted from logs; a certificate that fails verification
 is reported to the host, which may pin that exact certificate or accept
-failures for the host for 7 days.
+failures for the host for 7 days. The native crates wipe their secrets,
+but that ends at the ABI: key material and plaintext handed to Tcl live
+in Tcl values, which cannot be wiped; the control there is the stores'
+encryption at rest (SQLCipher, the sealed keyring).
 
 ## Where things are
 
