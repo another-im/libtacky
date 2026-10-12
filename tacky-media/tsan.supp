@@ -2,43 +2,76 @@
 # third-party code only, each with the report it silences and why. A report
 # whose racing accesses are in rtc-ma, rtc-mv, libtackymedia or their tests
 # is never suppressed here. Reviewed on the run of 2026-10-12 (libdatachannel
-# v0.24.6 with patches/, every part of it built with -fsanitize=thread).
+# v0.24.6 with patches/ and its submodules built with -fsanitize=thread;
+# LibreSSL, Opus and libvpx are not instrumented).
+#
+# The form matters: `race:PATTERN` suppresses a report when PATTERN matches
+# the function, file or module of ANY frame of either access's stack
+# (compiler-rt, tsan_suppressions.cpp), and libdatachannel's threads call
+# our callbacks from inside its own and usrsctp's frames. So a broad
+# `race:usrsctplib` or `race:plog::` would also hide a future race in our
+# data-channel, candidate or log callbacks. Each entry is therefore either
+# `race_top:` (only the top frame of an access, the code that did the
+# access) or `race:` on a function that never has our code below it.
 
 # usrsctp (libdatachannel's SCTP, deps/usrsctp): some 150 reports a data
-# channel run, all inside usrsctplib/netinet (sctp_output.c, sctp_indata.c,
-# sctputil.c, sctp_input.c, sctp_callout.c, sctp_pcb.c, user_socket.c),
-# between its timer thread and the threads libdatachannel feeds it from.
-# The FreeBSD stack reads counters and flags under its own lock macros
-# unevenly by design; it is a known TSan noise source upstream and nothing
-# of ours is in either access.
-race:usrsctplib
+# channel run, every access inside usrsctplib/netinet (sctp_output.c,
+# sctp_indata.c, sctputil.c, sctp_input.c, sctp_callout.c, sctp_pcb.c) or
+# user_socket.c, between its timer thread and the threads libdatachannel
+# feeds it from. The FreeBSD stack reads counters and flags under its own
+# lock macros unevenly by design; a known TSan noise source upstream.
+race_top:usrsctplib/
 
 # libjuice (libdatachannel's ICE, deps/libjuice): conn_poll_init
-# (conn_poll.c:557) against conn.c:225, and ice_add_candidate (ice.c:252)
-# against ice.c:299, both at agent creation and candidate gathering, both
-# accesses in libjuice.
-race:deps/libjuice
+# (conn_poll.c:557) against conn_create's `agent->conn_impl =` (conn.c:225),
+# and ice_add_candidate's `*pos = *candidate` (ice.c:252) against the SDP
+# generation reading the candidate array (ice.c:299), at agent creation and
+# candidate gathering. The second can at worst yield a torn candidate line
+# in a local SDP (Low, libjuice's).
+race_top:deps/libjuice/
 
 # plog (libdatachannel's logger, deps/plog): the Singleton's instance
-# pointer (Util.h:614/625) set while a worker first logs, and
-# Logger::setMaxSeverity (Logger.h:38) against checkSeverity (Logger.h:43),
-# an int read unlocked on every log line. libtackymedia's apply_log_level
-# (tacky_media.c:185, rtcInitLogger) is what changes the severity while a
-# pc runs; the race is plog's unlocked read, benign for an int.
-race:plog::
+# pointer (Util.h:614/625) set by rtcInitLogger while a worker logs its
+# first line, and Logger::setMaxSeverity (Logger.h:38) against
+# checkSeverity (Logger.h:43), an int read unlocked on every log line.
+# libtackymedia's apply_log_level (tacky_media.c:185) is what changes the
+# severity while a pc runs; benign for an int and a pointer set once.
+race_top:plog::
 
-# libdatachannel's own: Channel::resetCallbacks (channel.cpp:88) assigning
-# synchronized_stored_callback by its copy operator, which copies `stored`
-# without the mutex, while a worker sets or calls it (utils.hpp:105/123);
-# and IceTransport::processCandidate (icetransport.cpp:329) against
-# icetransport.cpp:223. Both accesses are libdatachannel's.
-race:rtc::synchronized_stored_callback
-race:rtc::impl::IceTransport::processCandidate
+# libdatachannel upstream race 1 (not patched here; still on upstream master
+# as of 2026-10-12): synchronized_stored_callback (include/rtc/utils.hpp)
+# declares no assignment operator, so Channel::resetCallbacks
+# (src/impl/channel.cpp:88, `openCallback = nullptr` and the like) uses
+# the implicit copy-assignment, whose base part locks the mutex but whose
+# `stored` member is copied without it (utils.hpp:105). It races a second
+# resetCallbacks on the same track (rtcDeleteTrack's ~Track on the host
+# thread against PeerConnection::closeTracks -> Track::close on a worker,
+# both on every call teardown) and a worker's `stored.emplace` in call()
+# (utils.hpp:123). For the argument-less callbacks `stored` is one byte;
+# for errorCallback<string> a racing double reset could free a stored
+# string twice, which needs a track error with no error callback set (we
+# set none on tracks) racing teardown. Low. Suppressed by the operator=
+# frame, which is on one of the two stacks in every such report and never
+# has our code below it (our callbacks run under call(), not operator=).
+race:rtc::synchronized_stored_callback<*>::operator=
+
+# libdatachannel upstream race 2 (not patched here): IceTransport::
+# processCandidate (src/impl/icetransport.cpp:329) builds each gathered
+# candidate with `Candidate(candidate, mMid)` on libjuice's thread while
+# setRemoteDescription assigns `mMid = description.bundleMid()` (:223) on
+# the thread applying the answer. Reachable for an offerer whose srflx or
+# relay candidates arrive while the host applies the answer; at worst a
+# candidate carries a wrong mid (Low). Suppressed by the writer's frame,
+# IceTransport::setRemoteDescription, rather than processCandidate, whose
+# stack continues into our candidate callback.
+race:rtc::impl::IceTransport::setRemoteDescription
 
 # libdatachannel's capi: rtcCleanup holds the capi mutex while it destroys
 # tracks (eraseAll, capi.cpp:128 -> Channel::resetCallbacks), and a worker
 # delivering a message holds the track's callback mutex while it takes the
 # capi mutex (getUserPointer, capi.cpp:44): a lock-order cycle reported in
-# the rtc-mv tests that call rtcCleanup with tracks still receiving.
-# libtackymedia never calls rtcCleanup.
+# the rtc-mv tests that call rtcCleanup with tracks still receiving. Only
+# eraseAll destroys under the capi mutex; libtackymedia never calls
+# rtcCleanup, and its rtcDeleteTrack/rtcDeletePeerConnection/rtcDelete
+# paths take the mutex for map lookups alone (verified 2026-10-12).
 deadlock:rtcCleanup
