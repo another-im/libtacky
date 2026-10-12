@@ -166,7 +166,7 @@ namespace eval ::tacky::core::wire {
             decrypt_envelope disable enable remove_target set_target supported
         }
         register {
-            cancel connect form invite media submit
+            cancel connect form invite media set_challenge submit
         }
         roster {
             accept_invite add approve deny get invite invites item
@@ -533,6 +533,7 @@ namespace eval ::tacky::core::wire {
         push/supported {acc}
         register/invite {acc}
         register/media {var}
+        register/set_challenge {challenge}
         register/submit {values}
         roster/accept_invite {acc uri}
         roster/add {acc jid}

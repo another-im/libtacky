@@ -7812,6 +7812,7 @@
           "doc": "Open a registration session with a server; events follow under -token. It dials as an account with the same host, port, tls and websocket_url does (`account add`): with none of host, port and direct TLS named, the domain's SRV records (_xmpps-client, then _xmpp-client), then the domain on 5222.",
           "since": "0.18.0-alpha1",
           "args": {
+            "challenge": {"type": "string", "required": false, "doc": "The XEP-0158 challenge to answer when the server's form offers both a proof of work and a CAPTCHA (ejabberd with captcha_pow and captcha_cmd): `pow` (the default; solved here on submit, its field never shown) or `captcha` (the image and its answer field). The other challenge's fields are left out of the form and the submit; `<Form>` carries `challenges` (what the server offers: pow, captcha) and `challenge` (the one answered) (since 1.0.0-beta7)."},
             "domain": {"type": "string", "required": false, "doc": "The server's domain, registered at (since 1.0.0-beta2; required, unless the deprecated host names it)."},
             "host": {"type": "string", "required": false, "doc": "With domain, a host to dial in place of the domain (the certificate is still the domain's), as account add's. Without domain, deprecated: the old spelling of domain, accepted for one release."},
             "port": {"type": "int", "required": false, "doc": "The TCP port to dial; 5222, or 5223 under direct TLS, when a host or direct TLS is named, and the SRV lookup when nothing is (until 1.0.0-beta2 it defaulted to 5222)."},
@@ -7823,7 +7824,7 @@
         },
         "form": {
           "kind": "request",
-          "doc": "The server's registration form for a session.",
+          "doc": "The server's registration form for a session, with the fields of the XEP-0158 challenge not answered left out (a proof of work's field is always hidden: libtacky solves it).",
           "since": "0.18.0-alpha1",
           "args": {
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."}
@@ -7859,6 +7860,15 @@
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."}
           },
           "notes": "A plain method that returns its value to Tcl callers; a frame gets no answer."
+        },
+        "set_challenge": {
+          "kind": "notify",
+          "doc": "Answer the other XEP-0158 challenge of a form that offers both (since 1.0.0-beta7): the form is rebuilt with that challenge's fields, and `<Form>` fires again (with `challenges` and `challenge`), followed by `<MediaReady>` for a CAPTCHA's image. Errors: no form, a challenge the form does not offer, a proof of work being solved.",
+          "since": "1.0.0-beta7",
+          "args": {
+            "challenge": {"type": "string", "required": true, "doc": "`pow` or `captcha`."},
+            "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."}
+          }
         },
         "submit": {
           "kind": "notify",

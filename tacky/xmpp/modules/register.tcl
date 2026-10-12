@@ -21,6 +21,7 @@ if 0 {
 
     tacky register connect -domain $d ?-host $h? ?-port $p? ?-tls $t?
                            ?-url $wss? ?-token $tok? ?-preauth $invitation?
+                           ?-challenge pow|captcha?
         → Start registration handshake. Fires <Form> on success. Where it
           dials is an account's choice (account.tcl endpointOptions): -host
           and -port in place of $d and 5222, -tls starttls or direct, -url an
@@ -30,7 +31,15 @@ if 0 {
           the form is asked of. -host without -domain is the old spelling of
           the domain, kept for one release. -preauth is an XEP-0445
           invitation token (below); left out, the one `account add_from_uri`
-          held for the domain, if any.
+          held for the domain, if any. -challenge is the XEP-0158
+          challenge to answer when the server's form offers both (below):
+          pow, the default, or captcha.
+
+    tacky register set_challenge ?-token $tok? -challenge pow|captcha
+        → Answer the other challenge of a form that offers both: the form
+          is rebuilt with that challenge's fields and fires <Form> again
+          (and <MediaReady> for a captcha's image). Errors: no form, a
+          challenge the form does not offer.
 
     tacky register form ?-token $tok?
         → Returns the form as a dict (see tacky/xmpp/forms.tcl).
@@ -50,10 +59,27 @@ if 0 {
 
     == Events ==
 
-    <Form>       -token $tok                Form received, ready to query
+    <Form>       -token $tok -challenges L -challenge C
+                                            Form received, ready to query:
+                                            L the XEP-0158 challenges the
+                                            server offers (pow, captcha;
+                                            {} for none), C the one the
+                                            form now answers ("" for none)
     <MediaReady> -token $tok -var $v        Media data available for field
     <Success>    -token $tok                Registration succeeded
     <Error>      -token $tok -message $msg  Registration failed
+
+    == Proof of work or a CAPTCHA (XEP-0158) ==
+
+    A server's form may carry a proof of work (the SHA-256 hashcash field,
+    solved here on submit, never shown), a human challenge (ocr, qa and
+    the other XEP-0158 answer fields, with their XEP-0231 images and the
+    captcha-fallback-text/-url fields), or both: ejabberd 26.09 with
+    captcha_pow and captcha_cmd marks both required and takes whichever is
+    answered (the proof of work when its field has a value). The form the
+    host sees answers one: the proof of work unless -challenge captcha
+    (connect) or set_challenge chose the other; the other challenge's
+    fields are left out of the form and so of the submit.
 
     == XEP-0445 Pre-Authenticated In-Band Registration ==
 
@@ -124,8 +150,11 @@ snit::type tacky_register {
     }
 
     method connect {args} {
-        array set opts {-domain "" -host "" -port "" -tls "" -url "" -token "" -preauth ""}
+        array set opts {-domain "" -host "" -port "" -tls "" -url "" -token "" -preauth "" -challenge pow}
         array set opts $args
+        if {$opts(-challenge) ni {pow captcha}} {
+            error "register connect: -challenge is pow or captcha, not \"$opts(-challenge)\""
+        }
         # -host was the domain until -domain came (one release, gone after
         # it); beside -domain it is the host to dial, as an account's.
         if {$opts(-domain) eq ""} {
@@ -151,7 +180,7 @@ snit::type tacky_register {
         }
         set Sessions($opts(-token)) [tacky_register_session $self.session-[clock microseconds] \
             -host $opts(-domain) {*}$endpoint \
-            -preauth $opts(-preauth) -username $username \
+            -preauth $opts(-preauth) -username $username -challenge $opts(-challenge) \
             -conn-options [$self ConnOptions] \
             -tls-overrides [::tacky_cert::overrides [$self HeldFor $domain]] \
             -oncertificate [mymethod OnCertificate $opts(-token)] \
@@ -164,6 +193,13 @@ snit::type tacky_register {
         array set opts $args
         $self RequireSession $opts(-token)
         $Sessions($opts(-token)) form
+    }
+
+    method set_challenge {args} {
+        array set opts {-token "" -challenge ""}
+        array set opts $args
+        $self RequireSession $opts(-token)
+        $Sessions($opts(-token)) set_challenge $opts(-challenge)
     }
 
     tackymethod media {args} {
@@ -411,6 +447,9 @@ snit::type tacky_register_session {
     # name the invitation was for (filled into an empty username field).
     option -preauth -default ""
     option -username -default ""
+    # The XEP-0158 challenge to answer when the form offers both: pow or
+    # captcha (the header's proof of work or a CAPTCHA).
+    option -challenge -default pow
 
     variable idCounter 0
     # The id of the XEP-0445 <preauth/> in flight, "" when none.
@@ -422,6 +461,15 @@ snit::type tacky_register_session {
     variable SubmitId ""
     variable headerSent 0
     variable currentForm ""
+    # The form as the server sent it (restored), both challenges in it;
+    # currentForm is it with the challenge not answered left out.
+    variable FullForm ""
+    # The challenges FullForm offers ({pow captcha}, either, or none), and
+    # the one currentForm answers.
+    variable Offered {}
+    variable Answering ""
+    # The server's pow label and prefix, kept while the captcha is answered.
+    variable FullPowLabel ""
     variable mediaBytes {}
     variable submitting 0
     # XEP-0158 SHA-256 hashcash (mod_register_pow): the hex suffix the digest
@@ -464,6 +512,14 @@ snit::type tacky_register_session {
 
     # The legacy branch turns a field's var into an element name, so only
     # the XEP-0077 set is allowed through; the server picks these strings.
+    # XEP-0158 §3.4's answer fields a person fills in, and the fallback
+    # fields that go with them.
+    typevariable HumanFields {
+        audio_recog ocr picture_q picture_recog qa speech_q speech_recog
+        video_q video_recog
+    }
+    typevariable FallbackFields {captcha-fallback-text captcha-fallback-url}
+
     typevariable LegacyFields {
         username password nick name first last email address city state
         zip phone url date misc text key
@@ -890,7 +946,15 @@ snit::type tacky_register_session {
             lappend fields $field
         }
         dict set form fields $fields
-        set currentForm $form
+        set FullForm $form
+        set FullPowLabel $PowLabel
+        set Offered {}
+        set vars [lmap f [dict get $form fields] { dict get $f var }]
+        if {$PowLabel ne ""} { lappend Offered pow }
+        foreach v $vars {
+            if {$v in $HumanFields} { lappend Offered captcha; break }
+        }
+        $self Answer
         set mediaBytes {}
         set FormLive 1
 
@@ -927,10 +991,63 @@ snit::type tacky_register_session {
             }
         }
 
-        $self FireEvent <Form>
+        # Every image the form carries is kept, also one of a challenge
+        # not answered now, for a set_challenge later.
+        foreach dataNode [xsearch $queryNode data -ns urn:xmpp:bob] {
+            set cid [xsearch $dataNode -get @cid]
+            set full [::tacky::forms::mediaMap $FullForm]
+            if {[dict exists $full $cid] && ![dict exists $mediaBytes [dict get $full $cid]]} {
+                if {![catch {::tacky::bob::check $cid [dict get $dataNode body] [form_media_max]} bytes]} {
+                    dict set mediaBytes [dict get $full $cid] $bytes
+                }
+            }
+        }
+
+        $self FireEvent <Form> -challenges $Offered -challenge $Answering
 
         foreach var $readyVars {
             $self FireEvent <MediaReady> -var $var
+        }
+    }
+
+    # currentForm from FullForm for the challenge to answer: the one asked
+    # for when offered, else the one offered, the other's fields left out.
+    method Answer {} {
+        set want $options(-challenge)
+        if {$want in $Offered} {
+            set Answering $want
+        } elseif {[llength $Offered]} {
+            set Answering [lindex $Offered 0]
+        } else {
+            set Answering ""
+        }
+        set drop {}
+        if {$Answering eq "pow"} { set drop [concat $HumanFields $FallbackFields] }
+        if {$Answering eq "captcha"} { set drop SHA-256 }
+        set form $FullForm
+        dict set form fields [lmap f [dict get $FullForm fields] {
+            if {[dict get $f var] in $drop} continue
+            set f
+        }]
+        set PowLabel [expr {$Answering eq "pow" ? $FullPowLabel : ""}]
+        set currentForm $form
+    }
+
+    # The host's choice of the other challenge (tacky_register set_challenge).
+    method set_challenge {challenge} {
+        if {$FullForm eq ""} { error "No registration form available" }
+        if {$challenge ni {pow captcha}} {
+            error "set_challenge: the challenge is pow or captcha, not \"$challenge\""
+        }
+        if {$challenge ni $Offered} {
+            error "The server's form offers no [expr {$challenge eq "pow" ? "proof of work" : "CAPTCHA"}]"
+        }
+        if {$PowPending ne ""} { error "The proof of work is being solved; wait for the answer" }
+        set options(-challenge) $challenge
+        $self Answer
+        $self FireEvent <Form> -challenges $Offered -challenge $Answering
+        foreach {cid var} [::tacky::forms::mediaMap $currentForm] {
+            if {[dict exists $mediaBytes $var]} { $self FireEvent <MediaReady> -var $var }
         }
     }
 
