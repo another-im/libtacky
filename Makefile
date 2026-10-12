@@ -943,4 +943,8 @@ win-lib:
 # The release archives (release.mk: make release).
 include $(TACKY_DIR)/release.mk
 
+# Fuzzing and the ThreadSanitizer lane (fuzz.mk: make fuzz, make test-tsan),
+# beside the gate, never in it.
+include $(TACKY_DIR)/fuzz.mk
+
 endif # DELEGATE: the rules above run in the container (or with HOST=1)
