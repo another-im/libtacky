@@ -966,6 +966,10 @@ snit::type tacky_omemo {
     # way is warned about once, not at every fetch; forgotten when one is
     # taken. Kept across reconnects, which refetch every bundle.
     variable RefusedBundles {}
+    # {jid device profile} -> the pre-key ids its bundle was last read
+    # without (bundleFromNode's skipped), warned about once a run the same
+    # way; not forgotten when the bundle is taken, which it then is.
+    variable SkippedPrekeys {}
     # {jid device profile} -> 1 once a key went to that device since the last key
     # exchange read from it: the answer such an exchange waits for (Unwrap's
     # ack_due). In memory: a reconnect is no answer, and a restart at worst
@@ -2292,10 +2296,18 @@ snit::type tacky_omemo {
                 if {[catch {
                     set parsed [::xmpp::client::omemo::bundleFromNode $bnode $p skipped]
                     if {[llength $skipped]} {
-                        jlog warn "OMEMO bundle fetch $jid/$dev ($p): ignoring\
-                            [llength $skipped] pre-key(s) with an unusable id\
-                            ([join $skipped {, }]); [llength [dict get $parsed prekeys]]\
-                            left"
+                        # Once per device a run, as a refusal is: a client
+                        # numbering its pre-keys from 0 publishes the same
+                        # id 0 at every fetch.
+                        set note "ignoring [llength $skipped] pre-key(s) with an unusable id\
+                            ([join $skipped {, }]); [llength [dict get $parsed prekeys]] left"
+                        set k [list $jid $dev $p]
+                        if {[dict getdef $SkippedPrekeys $k ""] ne $skipped} {
+                            jlog warn "OMEMO bundle fetch $jid/$dev ($p): $note"
+                            dict set SkippedPrekeys $k $skipped
+                        } else {
+                            jlog debug "OMEMO bundle fetch $jid/$dev ($p): $note (again)"
+                        }
                     }
                     $self SetBundle $jid $dev $parsed
                 } err opts]} {

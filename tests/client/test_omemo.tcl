@@ -3000,6 +3000,22 @@ test omemo-v2-bundle-in-omemo-0.3-form-is-refused-as-such-once {a :2 bundle carr
             [c omemo Fingerprint $::test::omemo::ROMEO 5003]
     } -result {{warning debug debug} 1 {}}
 
+test omemo-unusable-prekey-id-is-warned-about-once {a bundle whose pre-key ids start at 0, as converse.js numbers them, is taken without that key, and the skipped id warned about at the first fetch only} \
+    {*}$common -body {
+        ::test::omemo::up
+        set b [$::R bundle legacy]
+        set pks [dict get $b prekeys]
+        dict set b prekeys [linsert $pks 0 [dict replace [lindex $pks 0] id 0]]
+        dict set b prekeys [lrange [dict get $b prekeys] 0 end-1]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy $::test::omemo::RDEV] \
+            current [::xmpp::client::omemo::bundleToNode $b]
+        set log [::test::omemo::logged "*unusable id*" {
+            ::test::omemo::fetchThrice $::test::omemo::ROMEO $::test::omemo::RDEV legacy
+        }]
+        list [lmap l $log { lindex $l 0 }] [string match "*(0); * left*" [lindex $log 0 1]] \
+            [expr {[c omemo Fingerprint $::test::omemo::ROMEO $::test::omemo::RDEV] ne ""}]
+    } -result {{warning debug debug} 1 1}
+
 test omemo-v2-double-envelope-for-mixed-devices {a peer with one device on the :2 list and one on the legacy list alone gets both elements, 0.3 first; each device reads its own, and the extras ride in the :2 envelope only} \
     {*}$common -body {
         ::test::omemo::up
