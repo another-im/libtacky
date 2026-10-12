@@ -24,7 +24,7 @@ here stores, fetches or trusts anything.
 | `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC (appended for OMEMO 0.3, an `OMEMOAuthenticatedMessage` for OMEMO 2) |
 | `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them; `sign_ed25519`, `verify_ed25519` and `ed25519_identity` as the specification makes them, for OMEMO 2; the two identity forms converted; over curve25519-dalek |
 | `src/store.rs` | `Store`: identity, signed pre-key (signed for both profiles) and the one before it, 100 one-time pre-keys, `Bundle` per profile, `to_bytes` |
-| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions; `AnySession`, either profile behind one type, and `record_profile` |
+| `src/session.rs` | `Session<P>`: `initiate`, `restart`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions; `AnySession`, either profile behind one type, and `record_profile` |
 | `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together; `seal_v2` and `open_v2`: OMEMO 2's HKDF, AES-256-CBC and truncated HMAC |
 | `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |
@@ -148,7 +148,10 @@ In short:
   has is `Prekey` (`TACKY_OMEMO_E_PREKEY`), under both profiles. It and `Gap`
   are refused before any check, so either may be forged; a real one means
   the two sides have parted and only a new key exchange joins them again.
-  libsignal and picomemo report both as one error. A panic caught at the C boundary is
+  `restart` (`tacky_omemo_session_restart`) makes one from the peer's bundle
+  and keeps the state it replaces as the previous one, so a host re-keying
+  on such a refusal never loses a session that still works. libsignal and
+  picomemo report both as one error. A panic caught at the C boundary is
   `TACKY_OMEMO_E_INTERNAL`, never mistaken for any of these.
 - A bundle without one-time pre-keys can still start a session. picomemo
   requires one.

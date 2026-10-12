@@ -195,6 +195,25 @@ impl<P: Profile> Session<P> {
         Ok(Self::typed(State::initiate::<P>(store, bundle)?, None, Vec::new()))
     }
 
+    /// Start the session over from the peer's bundle, as
+    /// [`Session::initiate`] does, keeping the state it replaces as the
+    /// previous one (the one before that is let go): a message the peer
+    /// still sends under the old state opens on it, as after a restart
+    /// from the peer's side, until the peer has taken the new key exchange.
+    /// A host re-keying a session that may still be good -- on a message
+    /// refused before any check, which anyone can forge -- loses nothing
+    /// that worked. [`Error::Identity`] when the bundle's identity is not
+    /// the session's, with nothing changed: that is a new session, not
+    /// this one started over.
+    pub fn restart(&mut self, store: &Store, bundle: &PeerBundle) -> Result<(), Error> {
+        let state = State::initiate::<P>(store, bundle)?;
+        if state.remote_identity != self.state.remote_identity {
+            return Err(Error::Identity);
+        }
+        self.previous = Some(std::mem::replace(&mut self.state, state));
+        Ok(())
+    }
+
     /// Accept a session as the responder (Bob) from the first message a
     /// peer sent us: a pre-key message. The one-time pre-key it names is
     /// taken from the store (consumed; [`Error::Prekey`] when the store no
@@ -429,6 +448,11 @@ impl AnySession {
             crate::V2::ID => Ok(AnySession::V2(Session::from_bytes(bytes)?)),
             _ => Err(Error::Encoding),
         }
+    }
+
+    /// [`Session::restart`].
+    pub fn restart(&mut self, store: &Store, bundle: &PeerBundle) -> Result<(), Error> {
+        each!(self, s => s.restart(store, bundle))
     }
 
     /// [`Session::encrypt_key`].
@@ -1924,5 +1948,51 @@ mod tests {
         let (bytes, _) = Omemo::initiate(&alice, &unsigned).unwrap().encrypt_key(&alice, b"never read").unwrap();
         assert_eq!(b.decrypt_key(&mut bob, &bytes, true).unwrap_err(), Error::Prekey);
         assert_eq!((b.to_bytes(), &bob), (session, &store));
+    }
+
+    #[test]
+    fn a_restart_keeps_the_old_state_and_both_sides_converge() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        // Bob re-keys a session that still works (a forged refusal made
+        // him); Alice has not seen his key exchange yet and goes on.
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        let (heal, prekey) = b.encrypt_key(&bob, b"").unwrap();
+        assert!(prekey, "the new state's first message carries its key exchange");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"under the old state");
+        deliver(&bob, &mut b, &mut alice, &mut a, b"answered under it too");
+        // The key exchange reaches her: she starts over from it, and the
+        // two talk under the new state.
+        assert_eq!(*a.decrypt_key(&mut alice, &heal, true).unwrap().key_material, b"");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"under the new state");
+        deliver(&bob, &mut b, &mut alice, &mut a, b"and back");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"onwards");
+        let restored = Omemo::from_bytes(&b.to_bytes()).unwrap();
+        assert_eq!(restored, b);
+    }
+
+    #[test]
+    fn a_gap_past_max_skip_is_gap_and_a_restart_brings_the_peer_back() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        let sent: Vec<_> = (0..MAX_SKIP + 2).map(|_| a.encrypt_key(&alice, b"k").unwrap().0).collect();
+        let (session, store) = (b.to_bytes(), bob.clone());
+        assert_eq!(b.decrypt_key(&mut bob, &sent[sent.len() - 1], false).unwrap_err(), Error::Gap);
+        assert_eq!((b.to_bytes(), &bob), (session, &store));
+        // Bob starts over; Alice takes his key exchange, and her next
+        // message reads, while the old chain stays out of reach.
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        let (heal, _) = b.encrypt_key(&bob, b"").unwrap();
+        a.decrypt_key(&mut alice, &heal, true).unwrap();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"read again");
+        deliver(&bob, &mut b, &mut alice, &mut a, b"and answered");
+    }
+
+    #[test]
+    fn a_restart_from_another_identitys_bundle_is_identity_and_changes_nothing() {
+        let (alice, _, bob, mut b) = established();
+        let stranger = Store::generate().unwrap();
+        let before = b.to_bytes();
+        assert_eq!(b.restart(&bob, &bundle_of(&stranger, true)).unwrap_err(), Error::Identity);
+        assert_eq!(b.to_bytes(), before);
+        assert!(b.restart(&bob, &bundle_of(&alice, false)).is_ok());
     }
 }

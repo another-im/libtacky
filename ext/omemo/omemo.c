@@ -20,6 +20,9 @@
  *   tacky::omemo::ratchet session initiate STORE -identity KEY
  *                        -signed_prekey {id N key KEY signature SIG}
  *                        ?-prekey {id N key KEY}? ?-profile PROFILE? -> SESSION
+ *   tacky::omemo::ratchet session restart SESSION STORE -identity KEY
+ *                        -signed_prekey {id N key KEY signature SIG}
+ *                        ?-prekey {id N key KEY}?                  -> ""
  *   tacky::omemo::ratchet session accept STORE BYTES ?-profile PROFILE?
  *                        -> {session SESSION key_material BYTES used_prekey N}
  *   tacky::omemo::ratchet session profile SESSION              -> PROFILE
@@ -540,6 +543,47 @@ IdentityConvertCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
 
 /* ---- sessions ------------------------------------------------------------ */
 
+/* A peer's bundle as initiate and restart take it: the options from
+ * objv[first] on, -identity and -signed_prekey required, -prekey optional,
+ * -profile only where `profile` is not NULL. */
+typedef struct {
+    const unsigned char *identity, *spk, *signature, *prekey;
+    uint32_t spk_id, prekey_id;
+} peer_bundle;
+
+static int
+bundle_args(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], Tcl_Size first,
+            const char *usage, peer_bundle *b, int *profile)
+{
+    static const char *const options[] = {"-identity", "-signed_prekey", "-prekey", "-profile", NULL};
+    Tcl_Obj *given[4] = {NULL, NULL, NULL, NULL};
+    Tcl_Obj *v;
+    Tcl_Size i;
+    int which;
+    b->prekey = NULL;
+    b->prekey_id = 0;
+    if ((objc - first) % 2 != 0) return atcl_wrong_args(interp, 1, objv, usage);
+    for (i = first; i < objc; i += 2) {
+        if (Tcl_GetIndexFromObj(interp, objv[i], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
+        if (which == 3 && profile == NULL) return atcl_wrong_args(interp, 1, objv, usage);
+        given[which] = objv[i + 1];
+    }
+    if (given[0] == NULL || given[1] == NULL) return atcl_wrong_args(interp, 1, objv, usage);
+    if (given[3] != NULL && get_profile(interp, given[3], profile) != TCL_OK) return TCL_ERROR;
+    if ((b->identity = fixed_bytes(interp, given[0], 32, "-identity")) == NULL) return TCL_ERROR;
+    if ((v = field(interp, given[1], "-signed_prekey", "id")) == NULL || get_id(interp, v, &b->spk_id) != TCL_OK) return TCL_ERROR;
+    if ((v = field(interp, given[1], "-signed_prekey", "key")) == NULL
+        || (b->spk = fixed_bytes(interp, v, 32, "-signed_prekey's key")) == NULL) return TCL_ERROR;
+    if ((v = field(interp, given[1], "-signed_prekey", "signature")) == NULL
+        || (b->signature = fixed_bytes(interp, v, 64, "-signed_prekey's signature")) == NULL) return TCL_ERROR;
+    if (given[2] != NULL) {
+        if ((v = field(interp, given[2], "-prekey", "id")) == NULL || get_id(interp, v, &b->prekey_id) != TCL_OK) return TCL_ERROR;
+        if ((v = field(interp, given[2], "-prekey", "key")) == NULL
+            || (b->prekey = fixed_bytes(interp, v, 32, "-prekey's key")) == NULL) return TCL_ERROR;
+    }
+    return TCL_OK;
+}
+
 /* tacky::omemo::ratchet session initiate STORE -identity KEY
  *     -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}?
  *     ?-profile PROFILE? -> SESSION */
@@ -549,37 +593,40 @@ static int
 SessionInitiateCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     tacky_omemo_store_t *store;
-    static const char *const options[] = {"-identity", "-signed_prekey", "-prekey", "-profile", NULL};
-    Tcl_Obj *given[4] = {NULL, NULL, NULL, NULL};
-    const unsigned char *identity, *spk, *signature, *prekey = NULL;
-    uint32_t spk_id, prekey_id = 0;
     tacky_omemo_session_t *session = NULL;
-    Tcl_Obj *v;
-    Tcl_Size i;
-    int which, rc, profile = TACKY_OMEMO_PROFILE_LEGACY;
+    peer_bundle b;
+    int rc, profile = TACKY_OMEMO_PROFILE_LEGACY;
     (void) cd;
-    if (objc < 6 || objc % 2 != 0) return atcl_wrong_args(interp, 1, objv, INITIATE_USAGE);
+    if (objc < 6) return atcl_wrong_args(interp, 1, objv, INITIATE_USAGE);
     if ((store = store_arg(interp, objv[1])) == NULL) return TCL_ERROR;
-    for (i = 2; i < objc; i += 2) {
-        if (Tcl_GetIndexFromObj(interp, objv[i], options, "option", 0, &which) != TCL_OK) return TCL_ERROR;
-        given[which] = objv[i + 1];
-    }
-    if (given[0] == NULL || given[1] == NULL) return atcl_wrong_args(interp, 1, objv, INITIATE_USAGE);
-    if (given[3] != NULL && get_profile(interp, given[3], &profile) != TCL_OK) return TCL_ERROR;
-    if ((identity = fixed_bytes(interp, given[0], 32, "-identity")) == NULL) return TCL_ERROR;
-    if ((v = field(interp, given[1], "-signed_prekey", "id")) == NULL || get_id(interp, v, &spk_id) != TCL_OK) return TCL_ERROR;
-    if ((v = field(interp, given[1], "-signed_prekey", "key")) == NULL
-        || (spk = fixed_bytes(interp, v, 32, "-signed_prekey's key")) == NULL) return TCL_ERROR;
-    if ((v = field(interp, given[1], "-signed_prekey", "signature")) == NULL
-        || (signature = fixed_bytes(interp, v, 64, "-signed_prekey's signature")) == NULL) return TCL_ERROR;
-    if (given[2] != NULL) {
-        if ((v = field(interp, given[2], "-prekey", "id")) == NULL || get_id(interp, v, &prekey_id) != TCL_OK) return TCL_ERROR;
-        if ((v = field(interp, given[2], "-prekey", "key")) == NULL
-            || (prekey = fixed_bytes(interp, v, 32, "-prekey's key")) == NULL) return TCL_ERROR;
-    }
-    rc = tacky_omemo_session_initiate_profile(profile, store, identity, spk_id, spk, signature, prekey_id, prekey, &session);
+    if (bundle_args(interp, objc, objv, 2, INITIATE_USAGE, &b, &profile) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_session_initiate_profile(profile, store, b.identity, b.spk_id, b.spk, b.signature, b.prekey_id, b.prekey, &session);
     if (rc != 0) return fail(interp, objv, rc);
     Tcl_SetObjResult(interp, atcl_handle_new(sessions(interp), session));
+    return TCL_OK;
+}
+
+/* tacky::omemo::ratchet session restart SESSION STORE -identity KEY
+ *     -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}?
+ * The session started over in place under its own profile, its old state
+ * kept as the previous one. */
+#define RESTART_USAGE \
+    "session store -identity key -signed_prekey {id n key key signature sig} ?-prekey {id n key key}?"
+static int
+SessionRestartCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_session_t *session;
+    tacky_omemo_store_t *store;
+    peer_bundle b;
+    int rc;
+    (void) cd;
+    if (objc < 7) return atcl_wrong_args(interp, 1, objv, RESTART_USAGE);
+    if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    if ((store = store_arg(interp, objv[2])) == NULL) return TCL_ERROR;
+    if (bundle_args(interp, objc, objv, 3, RESTART_USAGE, &b, NULL) != TCL_OK) return TCL_ERROR;
+    rc = tacky_omemo_session_restart(session, store, b.identity, b.spk_id, b.spk, b.signature, b.prekey_id, b.prekey);
+    if (rc != 0) return fail(interp, objv, rc);
+    Tcl_ResetResult(interp);
     return TCL_OK;
 }
 
@@ -893,6 +940,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::verify",                      VerifyCmd},
         {"::tacky::omemo::ratchet::identity_convert",            IdentityConvertCmd},
         {"::tacky::omemo::ratchet::session::initiate",           SessionInitiateCmd},
+        {"::tacky::omemo::ratchet::session::restart",            SessionRestartCmd},
         {"::tacky::omemo::ratchet::session::accept",             SessionAcceptCmd},
         {"::tacky::omemo::ratchet::session::encrypt_key",        SessionEncryptCmd},
         {"::tacky::omemo::ratchet::session::decrypt_key",        SessionDecryptCmd},

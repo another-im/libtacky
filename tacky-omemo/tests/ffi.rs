@@ -271,9 +271,10 @@ fn accept_and_decrypt_refuse_and_change_nothing() {
 }
 
 /// The two refusals a peer's message may earn before any check, each with
-/// nothing changed.
+/// nothing changed, and the restart that mends a real one while keeping the
+/// session that still works.
 #[test]
-fn gap_and_prekey_refuse_and_change_nothing() {
+fn gap_and_prekey_refuse_and_a_restart_keeps_the_session() {
     let (alice, bob) = (new_store(), new_store());
     let a = initiate(alice, bob);
     let (first, _) = encrypt(a, alice, b"first");
@@ -292,6 +293,27 @@ fn gap_and_prekey_refuse_and_change_nothing() {
     let (exchange, _) = encrypt(forged, alice, b"never read");
     assert_eq!(decrypt(b, bob, &exchange, 1), Err(TACKY_OMEMO_E_PREKEY));
     assert_eq!((session_bytes(b), store_bytes(bob)), (session, store), "nothing changed");
+
+    // Bob starts over from Alice's bundle; her message under the old state
+    // still reads, and so does the next one once she has his key exchange.
+    let session = session_bytes(b);
+    let (other, other_key, other_signature, _) = bundle(bob);
+    let rc = unsafe { tacky_omemo_session_restart(b, bob, &identity(bob), other, &other_key, &other_signature, 0, null()) };
+    assert_eq!(rc, TACKY_OMEMO_E_IDENTITY, "a valid bundle of another identity than the session's");
+    assert_eq!(session_bytes(b), session);
+    let (id, key, signature, prekeys) = bundle(alice);
+    assert_eq!(unsafe { tacky_omemo_session_restart(b, bob, &identity(alice), id, &key, &signature, 0, &prekeys[0].key) }, TACKY_OMEMO_E_ENCODING);
+    assert_eq!(unsafe { tacky_omemo_session_restart(null_mut(), bob, &identity(alice), id, &key, &signature, 0, null()) }, TACKY_OMEMO_E_NULL);
+    assert_eq!(unsafe { tacky_omemo_session_restart(b, bob, &identity(alice), id, &key, &signature, prekeys[0].id, &prekeys[0].key) }, 0);
+    let (heal, prekey) = encrypt(b, bob, b"");
+    assert_eq!(prekey, 1);
+    let (old, _) = encrypt(a, alice, b"under the old state");
+    assert_eq!(decrypt(b, bob, &old, 0).unwrap(), b"under the old state");
+    let mut used = u32::MAX;
+    let key = fetch(|out, cap, len| unsafe { tacky_omemo_session_decrypt_key(a, alice, heal.as_ptr(), heal.len(), 1, out, cap, len, &mut used) });
+    assert_eq!((key.unwrap(), used), (Vec::new(), prekeys[0].id), "Alice starts over from it");
+    let (new, _) = encrypt(a, alice, b"under the new state");
+    assert_eq!(decrypt(b, bob, &new, 0).unwrap(), b"under the new state");
 
     // 2001 messages ahead of Bob's chain.
     let ahead = (0..2002).map(|_| encrypt(a, alice, b"k").0).last().unwrap();
@@ -415,7 +437,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 35);
+    assert_eq!(defined.len(), 36);
     assert_eq!(defined, declared);
 }
 

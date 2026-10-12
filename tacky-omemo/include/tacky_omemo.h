@@ -79,7 +79,8 @@ extern "C" {
 /* A message too far ahead of its chain: more than 2000 message keys would
  * have to be derived to reach it. Refused before its MAC, so anyone can
  * forge one; a real one means the peer's chain ran away from ours, which
- * only a new key exchange mends. The session is unchanged. */
+ * only a new key exchange (tacky_omemo_session_restart) mends. The session
+ * is unchanged. */
 #define TACKY_OMEMO_E_GAP      (-8)
 /* A pre-key message naming a one-time or signed pre-key the store no longer
  * has (spent, rotated out and forgotten, or never ours), the same under
@@ -266,6 +267,23 @@ int tacky_omemo_session_initiate_profile(int profile,
                                            const uint8_t signature[64],
                                            uint32_t prekey_id, const uint8_t prekey[32],
                                            tacky_omemo_session_t **out);
+
+/* Start `session` over from the peer's bundle, as _initiate_profile would
+ * under the session's profile, keeping the state it replaces as the
+ * previous one (and letting the one before that go): a message the peer
+ * still sends under the old state opens on it until the peer has taken the
+ * new key exchange, which the session's next messages carry. For re-keying
+ * a session on a refusal anyone can forge (TACKY_OMEMO_E_GAP,
+ * TACKY_OMEMO_E_PREKEY) without losing one that works. Arguments and
+ * statuses as for _initiate; TACKY_OMEMO_E_IDENTITY, with nothing changed,
+ * when the bundle's identity is not the session's. Persist the session. */
+int tacky_omemo_session_restart(tacky_omemo_session_t *session,
+                                const tacky_omemo_store_t *store,
+                                const uint8_t identity[32],
+                                uint32_t signed_prekey_id,
+                                const uint8_t signed_prekey[32],
+                                const uint8_t signature[64],
+                                uint32_t prekey_id, const uint8_t prekey[32]);
 
 /* Start a session as the responder from a pre-key message (prekey='true')
  * from a device we have no session with, into `*out`; the key material it

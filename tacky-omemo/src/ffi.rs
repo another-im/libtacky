@@ -457,6 +457,35 @@ pub unsafe extern "C" fn tacky_omemo_session_initiate_profile(profile_number: c_
     })
 }
 
+/// The session started over from the peer's bundle, its old state kept as
+/// the previous one.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_restart`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_restart(session: *mut Omemo, store: *const Store, identity: *const Key, signed_prekey_id: u32, signed_prekey: *const Key, signature: *const Signature, prekey_id: u32, prekey: *const Key) -> c_int {
+    run(|| {
+        // Ids are never 0 (a bundle without a pre-key passes NULL).
+        if prekey_id == 0 && !prekey.is_null() {
+            return Err(TACKY_OMEMO_E_ENCODING);
+        }
+        // SAFETY: the header asks for a live session, not in use elsewhere, a live store, the bundle's keys and signature readable and `prekey` NULL or readable.
+        let (session, store, bundle) = unsafe {
+            let bundle = PeerBundle {
+                identity: *get(identity)?,
+                signed_prekey: (signed_prekey_id, *get(signed_prekey)?),
+                signature: *get(signature)?,
+                prekey: prekey.as_ref().map(|key| (prekey_id, *key)),
+            };
+            (get_mut(session)?, get(store)?, bundle)
+        };
+        let mut next = session.clone();
+        next.restart(store, &bundle).map_err(code)?;
+        *session = next;
+        Ok(())
+    })
+}
+
 /// A session accepted from the peer's first pre-key message, OMEMO 0.3.
 ///
 /// # Safety
