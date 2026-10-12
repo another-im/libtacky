@@ -634,6 +634,22 @@
         "url": {"type": "string", "required": true, "doc": "The link as it appears in the body."}
       }
     },
+    "Location": {
+      "doc": "The last XEP-0080 location a JID published that we may read, ours included (geoloc get, list, <Changed>).",
+      "kind": "object",
+      "fields": {
+        "accuracy": {"type": "double", "doc": "Horizontal accuracy in metres; absent when not given."},
+        "active": {"type": "bool", "required": true, "doc": "Whether a location is published; false (with the other fields empty) for none, or one stopped."},
+        "country": {"type": "string", "doc": "The country, '' for none."},
+        "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
+        "lat": {"type": "double", "doc": "Latitude in decimal degrees, WGS84; absent when not active."},
+        "locality": {"type": "string", "doc": "The town or city, '' for none."},
+        "lon": {"type": "double", "doc": "Longitude in decimal degrees, WGS84; absent when not active."},
+        "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when not active."},
+        "text": {"type": "string", "doc": "The publisher's description of the place, '' for none."},
+        "timestamp": {"type": "timestamp_us", "doc": "When the publisher says it was there (its own clock, unchecked); 0 when it did not say."}
+      }
+    },
     "LogTail": {
       "doc": "The end of the log file (log read).",
       "kind": "object",
@@ -706,7 +722,7 @@
         "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (reserved at 0.9.9-alpha6, never set yet: a row of an OTR v3 secret chat, kept on this device only), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words for the user; absent when it said nothing."},
         "expires_at": {"type": "timestamp_us", "doc": "Reserved (XEP-0466 ephemeral messages, module `ephemeral`): when the row disappears, here and on the peer's side; unset today. At that time it is deleted and announced as `message <Expired>`."},
-        "fail_reason": {"type": "string"},
+        "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
         "forward_author": {"type": "string", "doc": "A XEP-0297 forward, as `messagestore` flattens its header: who wrote the original, and when -- in seconds, unlike every other stamp here."},
         "forward_chat": {"type": "jid", "doc": "On a forward of ours, the chat the original is kept in on this device, for a view to go back to it; absent on a forward received."},
         "forward_date": {"type": "int"},
@@ -752,10 +768,10 @@
       "kind": "object",
       "open": true,
       "fields": {
-        "accuracy": {"type": "double", "doc": "`location` only (reserved, XEP-0080): horizontal accuracy in metres, absent when not known."},
+        "accuracy": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): horizontal accuracy in metres, absent when not known."},
         "active": {"type": "bool", "doc": "`call_invite`: whether we are in that call right now."},
         "attachments": {"type": "list<Attachment>", "doc": "`media` only."},
-        "body": {"type": "string", "doc": "`text`; on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
+        "body": {"type": "string", "doc": "`text`; since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
         "caption": {"type": "string", "doc": "`media` only."},
         "count": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto` plus `unknown_sender`."},
         "crypto": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt."},
@@ -767,9 +783,9 @@
         "inviter": {"type": "jid", "doc": "`invite` and `call_invite`: who invites, as a bare JID; `\"\"` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides). For a relayed (XEP-0045) invite it is only the room's word."},
         "jid": {"type": "jid", "doc": "`contact` only (reserved): the shared contact's bare JID. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member)."},
         "last_ts": {"type": "timestamp_us", "doc": "Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted."},
-        "lat": {"type": "double", "doc": "`location` only (reserved, XEP-0080): latitude in decimal degrees, WGS84."},
+        "lat": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): latitude in decimal degrees, WGS84."},
         "live": {"type": "bool", "doc": "`call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has."},
-        "lon": {"type": "double", "doc": "`location` only (reserved, XEP-0080): longitude in decimal degrees, WGS84."},
+        "lon": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): longitude in decimal degrees, WGS84."},
         "matches": {"type": "list<TextRange>", "doc": "Only on a search hit."},
         "name": {"type": "string", "doc": "`contact` only (reserved): the name the sender gave the contact, '' for none."},
         "not_for_us": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were not encrypted for this device."},
@@ -779,8 +795,8 @@
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`."},
         "sid": {"type": "string", "doc": "`call` only: the Jingle sid."},
         "state": {"type": "string", "doc": "`call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row."},
-        "text": {"type": "string", "doc": "`location` only (reserved, XEP-0080): a description of the place, '' for none."},
-        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `location` (XEP-0080; lat, lon, accuracy, text), `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): an OMEMO 0.3 session came into being with a device of the chat's recipients where there was none, while the chat's mode is `auto` -- a device written in OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now reached in 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. A host shows an unknown type as its fallback body."},
+        "text": {"type": "string", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): a description of the place, '' for none."},
+        "type": {"type": "string", "required": true, "doc": "`text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Reserved at 0.9.9-alpha6, sent and stored by nothing yet: `poll` (urn:tacky:poll:0; poll) and `contact` (urn:tacky:contact:0; jid, name). Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): an OMEMO 0.3 session came into being with a device of the chat's recipients where there was none, while the chat's mode is `auto` -- a device written in OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now reached in 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. A host shows an unknown type as its fallback body."},
         "unknown_sender": {"type": "int", "doc": "Since 1.0.0-alpha12. `unreadable` only: how many of `count` came from senders the room did not name (a group chat's or a room private message's, read with no session since the room did not say who wrote it). A run stored by an older tacky reads 0."},
         "video": {"type": "bool", "doc": "`call`; and `call_invite`: whether the inviter started it as a video call."}
       }
@@ -824,6 +840,21 @@
         "via": {"type": "string", "doc": "For a repost, the original's URI (<link rel='via'/>); '' when none."},
         "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text."}
       }
+    },
+    "Mood": {
+      "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list).",
+      "kind": "object",
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
+        "mood": {"type": "string", "required": true, "doc": "A MoodValue, or \"\" for no mood (none published, or cleared). A value outside the XEP's list arrives as `undefined`."},
+        "received": {"type": "timestamp_us", "required": true, "doc": "When this device learnt it; 0 for no mood."},
+        "text": {"type": "string", "required": true, "doc": "The mood's free text, '' for none; at most 1024 characters."}
+      }
+    },
+    "MoodValue": {
+      "doc": "A XEP-0107 (version 1.2) mood value. `undefined` is the XEP's value for a mood its list does not name, which a text alone goes out as.",
+      "kind": "enum",
+      "values": ["afraid", "amazed", "amorous", "angry", "annoyed", "anxious", "aroused", "ashamed", "bored", "brave", "calm", "cautious", "cold", "confident", "confused", "contemplative", "contented", "cranky", "crazy", "creative", "curious", "dejected", "depressed", "disappointed", "disgusted", "dismayed", "distracted", "embarrassed", "envious", "excited", "flirtatious", "frustrated", "grateful", "grieving", "grumpy", "guilty", "happy", "hopeful", "hot", "humbled", "humiliated", "hungry", "hurt", "impressed", "in_awe", "in_love", "indignant", "interested", "intoxicated", "invincible", "jealous", "lonely", "lost", "lucky", "mean", "moody", "nervous", "neutral", "offended", "outraged", "playful", "proud", "relaxed", "relieved", "remorseful", "restless", "sad", "sarcastic", "satisfied", "serious", "shocked", "shy", "sick", "sleepy", "spontaneous", "stressed", "strong", "surprised", "thankful", "thirsty", "tired", "undefined", "weak", "worried"]
     },
     "MucHistory": {
       "doc": "How much of a room's history to ask for on joining (XEP-0045 §7.2.13); every field is optional, and the room applies all that are given.",
@@ -1229,8 +1260,11 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "explicit_status": {"type": "string", "doc": "Since 1.0.0-beta8. The explicit status text, sent when the status does not follow the mood."},
+        "follow_mood": {"type": "bool", "doc": "Since 1.0.0-beta8. Whether the status follows our mood."},
         "idle_since": {"type": "timestamp_us", "doc": "Our XEP-0319 idle time, 0 when not idle."},
-        "priority": {"type": "int"}
+        "priority": {"type": "int"},
+        "status": {"type": "string", "doc": "The status our presence carries: the mood's text while it follows the mood, else the explicit one."}
       }
     },
     "PushEnvelope": {
@@ -4317,6 +4351,107 @@
       },
       "events": {}
     },
+    "geoloc": {
+      "doc": "XEP-0080 User Location over PEP, shared only with an allowed list (the node's whitelist), and our contacts' locations.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/geoloc.tcl"],
+      "methods": {
+        "allowed": {
+          "kind": "request",
+          "doc": "Who may read our location, as `set_allowed` last set it here.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<jid>"
+        },
+        "fetch": {
+          "kind": "request",
+          "doc": "Ask a contact's location node for its location now; the answer is kept and announced as a pushed one is. When the read is allowed, our bare JID is subscribed to the node, so the next change arrives on a server that tells a whitelist's readers by subscription alone (ejabberd 26.09; Prosody 13 notifies them through +notify too). A read refused means no location may be seen there now, and the one kept is forgotten (`active` false).",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A contact's bare JID."}
+          },
+          "reply": "Location",
+          "notes": "A host calls it when it shows a contact's location (a profile, a map): on ejabberd nothing arrives live from a contact before it."
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The last location a JID published that we may read, ours included, kept across restarts; `active` false for none.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Location"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every location kept: ours and our contacts', ordered by JID.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Location>"
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Publish where we are to the node http://jabber.org/protocol/geoloc, readable only by the JIDs of the allowed list (`set_allowed`): the node is kept at access model whitelist through publish-options, and the list's JIDs are made its members before the item goes out (a member no longer listed is taken off by deleting the node and publishing afresh). Refused, with nothing published, when the server has no PEP, does not advertise publish-options, cannot make the node a whitelist (precondition-not-met and a refused reconfiguration), cannot read or set the node's affiliations, or there is no stream. Answers \"\" once the server has it.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "accuracy": {"type": "double", "required": false, "doc": "Horizontal accuracy in metres."},
+            "country": {"type": "string", "required": false, "doc": "The country."},
+            "lat": {"type": "double", "required": true, "doc": "Latitude in decimal degrees, WGS84, -90..90."},
+            "locality": {"type": "string", "required": false, "doc": "The town or city."},
+            "lon": {"type": "double", "required": true, "doc": "Longitude in decimal degrees, WGS84, -180..180."},
+            "text": {"type": "string", "required": false, "doc": "A description of the place."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "When we were there; now when omitted (the wire carries whole seconds)."}
+          },
+          "reply": "string",
+          "notes": "An empty allowed list publishes to no one but our own devices."
+        },
+        "set_allowed": {
+          "kind": "request",
+          "doc": "Set who may read our location: the bare JIDs are made the node's members. A member no longer listed is taken off by deleting the node and publishing the location afresh to the list (ejabberd 26.09 keeps delivering to a reader's own subscription after its affiliation is set to none or outcast), so its readers see it stop and the others get it again. Kept in the account's settings and applied at once on a live stream (answered once the server has it), otherwise at the next sign-in and before any publish. Someone added is sent the location we share now.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jids": {"type": "list<jid>", "required": true, "doc": "Bare JIDs; [] for no one. Our own is left out."}
+          },
+          "reply": "string"
+        },
+        "stop": {
+          "kind": "request",
+          "doc": "Stop sharing: publish an empty <geoloc/> (XEP-0080), under the same whitelist. Refused as `publish` is. Answers \"\" once the server has it.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A JID's location changed, or stopped (`active` false): a contact's, or ours from this device or another of ours.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "accuracy": {"type": "double", "doc": "Horizontal accuracy in metres; absent when not given."},
+            "active": {"type": "bool", "doc": "Whether a location is published; false (with the other fields empty) for none, or one stopped."},
+            "country": {"type": "string", "doc": "The country, '' for none."},
+            "jid": {"type": "jid", "doc": "The publisher's bare JID."},
+            "lat": {"type": "double", "doc": "Latitude in decimal degrees, WGS84; absent when not active."},
+            "locality": {"type": "string", "doc": "The town or city, '' for none."},
+            "lon": {"type": "double", "doc": "Longitude in decimal degrees, WGS84; absent when not active."},
+            "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when not active."},
+            "text": {"type": "string", "doc": "The publisher's description of the place, '' for none."},
+            "timestamp": {"type": "timestamp_us", "doc": "When the publisher says it was there (its own clock, unchecked); 0 when it did not say."}
+          }
+        }
+      }
+    },
     "groupcall": {
       "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's.",
       "scope": "account",
@@ -5532,7 +5667,7 @@
         },
         "send_location": {
           "kind": "request",
-          "doc": "Share a location in a chat (XEP-0080 User Location): a <geoloc/> in the message with a geo: URI as the body, stored with content type `location`.",
+          "doc": "Share a location in a chat (XEP-0080 User Location): a <geoloc/> in the message (inside the OMEMO envelope in an encrypted chat) with a geo: URI (RFC 5870, `u=` the accuracy) as the body other clients show, stored with content type `location`. Answers the stored row's timestamp, as `send` does. A received message with a <geoloc/>, or whose body is only a geo: URI, is stored as `location` too.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5542,8 +5677,7 @@
             "lon": {"type": "double", "required": true, "doc": "Longitude in decimal degrees, WGS84."},
             "text": {"type": "string", "required": false, "doc": "A description of the place."}
           },
-          "reply": "string",
-          "notes": "Reserved at 0.9.9-alpha6: until it is implemented every call fails with the error \"not implemented: message send_location (XEP-0080; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. It will answer the new row's id, as the message then goes the way `message send` does."
+          "reply": "timestamp_us"
         },
         "thread_id": {
           "kind": "request",
@@ -5735,7 +5869,7 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "encryption": {"type": "string"},
-            "fail_reason": {"type": "string"},
+            "fail_reason": {"type": "string", "doc": "The row's new fail_reason (Message), when it changed: set when it fails, '' when an upload starts again."},
             "jid": {"type": "jid"},
             "omemo_profiles": {"type": "list<string>", "doc": "Since 1.0.0-beta2. The row's new `omemo_profiles` (Message), when a retry or a finished upload sent it in other OMEMO versions than were recorded."},
             "remote_status": {"type": "string"},
@@ -5898,6 +6032,66 @@
             "jid": {"type": "jid", "required": true, "doc": "Whose post it was."}
           },
           "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+        }
+      }
+    },
+    "mood": {
+      "doc": "XEP-0107 User Mood over PEP: ours, account-wide, and our contacts'. Our presence status follows our mood unless an explicit status is set (presence set -follow_mood).",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/mood.tcl"],
+      "methods": {
+        "clear": {
+          "kind": "request",
+          "doc": "Take our mood back: publish an empty <mood/> (XEP-0107). A status following the mood empties too. Answers \"\" once the server has it.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The last mood a JID published, ours included, kept across restarts; mood \"\" for none.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Mood"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every mood kept: ours and our contacts', ordered by JID.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Mood>"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Publish our mood to the node http://jabber.org/protocol/mood (seen by whoever sees our presence). A text without a mood goes out as `undefined` with it. Our own presence status follows it unless an explicit one is set. Answers \"\" once the server has it; a refusal is an error with the server's text.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "mood": {"type": "MoodValue", "required": false, "doc": "One of the XEP-0107 values."},
+            "text": {"type": "string", "required": false, "doc": "A free text, e.g. what a presence status said."}
+          },
+          "reply": "string",
+          "notes": "One of mood and text is needed; to take the mood back use `clear`."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A JID's mood changed: a contact's, ours from this device or from another of our devices. Said once per change (our publish and the server's echo of it are one).",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "Whose mood."},
+            "mood": {"type": "string", "doc": "The MoodValue, \"\" when cleared."},
+            "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when cleared."},
+            "text": {"type": "string", "doc": "Its text, '' for none."}
+          }
         }
       }
     },
@@ -7667,7 +7861,7 @@
         },
         "own": {
           "kind": "request",
-          "doc": "Our own presence: show, status, priority and idle time.",
+          "doc": "Our own presence: show, the status sent, priority, idle time, whether the status follows our mood, and the explicit status kept for when it does not.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -7690,9 +7884,10 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "follow_mood": {"type": "bool", "required": false, "doc": "Since 1.0.0-beta8. Whether the status follows our mood (XEP-0107, the default): while on, the status sent is the mood's text (or its value in words), empty without a mood, and moves with the mood set here or on another of our devices. Omitted, a `status` given turns it off (an explicit status) and otherwise it stays as it was."},
             "priority": {"type": "int", "required": false, "doc": "The priority."},
             "show": {"type": "string", "required": true, "doc": "available, chat, away, xa or dnd."},
-            "status": {"type": "string", "required": false, "doc": "The status text."}
+            "status": {"type": "string", "required": false, "doc": "The explicit status text; giving it stops the status following the mood unless `follow_mood` is given too."}
           },
           "reply": "string"
         },
@@ -7722,14 +7917,15 @@
           }
         },
         "Own": {
-          "doc": "Our own presence changed.",
+          "doc": "Our own presence changed, or the status following our mood moved.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "follow_mood": {"type": "bool", "doc": "Since 1.0.0-beta8. Whether the status follows our mood."},
             "idle_since": {"type": "timestamp_us", "doc": "Our XEP-0319 idle time, 0 when not idle."},
             "priority": {"type": "int"},
             "show": {"type": "string"},
-            "status": {"type": "string"}
+            "status": {"type": "string", "doc": "The status our presence carries (the mood's text while it follows the mood)."}
           }
         }
       }

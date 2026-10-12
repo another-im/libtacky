@@ -297,6 +297,15 @@ impl Store {
         }
     }
 
+    /// Every one-time pre-key replaced by fresh ones numbered from
+    /// `first`: for the tests of ids past a byte and up to 2^32 - 1.
+    #[cfg(test)]
+    pub(crate) fn renumber_prekeys(&mut self, first: u32) -> Result<(), Error> {
+        self.prekeys.clear();
+        self.next_id = first;
+        self.refill_prekeys().map(|_| ())
+    }
+
     /// The next id, counted on. After 2^32 - 1 keys the counter wraps
     /// past 0, which no key may have; no device lives that long.
     fn take_id(&mut self) -> u32 {
@@ -555,6 +564,31 @@ mod tests {
         assert_eq!((store.signed_prekey(first), store.accepted.len()), (None, 0));
         assert!(store.signed_prekey(store.signed.id).is_some(), "the current one stays");
         assert_eq!(Store::from_bytes(&store.to_bytes()).unwrap(), store);
+    }
+
+    // A signed-byte reading of an id (upstream tacky's zippy, 2026-10-12)
+    // would turn 128 into -128; ids are protobuf varints here, read back as
+    // u32 whatever their size, and refused only past it.
+    #[test]
+    fn prekey_ids_past_a_byte_survive_to_bytes() {
+        let wide = [127, 128, 255, 256, 300, 65_535, 65_536, (1 << 24) - 1, 1 << 24, (1 << 31) - 1, 1 << 31, u32::MAX - 1];
+        let mut store = Store::generate().unwrap();
+        store.prekeys.truncate(wide.len());
+        for (prekey, id) in store.prekeys.iter_mut().zip(wide) {
+            prekey.id = id;
+        }
+        store.next_id = u32::MAX;
+        let back = Store::from_bytes(&store.to_bytes()).unwrap();
+        assert_eq!(back, store);
+        assert_eq!(back.bundle().prekeys.iter().map(|(id, _)| *id).collect::<Vec<_>>(), wide);
+        for id in wide {
+            assert!(back.clone().take_prekey(id).is_some(), "pre-key {id}");
+        }
+        // A refill from such a store numbers on past the byte too.
+        let mut renumbered = Store::generate().unwrap();
+        renumbered.renumber_prekeys(126).unwrap();
+        let ids = ids(&Store::from_bytes(&renumbered.to_bytes()).unwrap());
+        assert!(ids.contains(&127) && ids.contains(&128) && ids.contains(&225), "{ids:?}");
     }
 
     #[test]

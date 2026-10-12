@@ -3072,6 +3072,9 @@ snit::type tacky_message {
         }
         # Content, like the body: inside an OMEMO envelope with it.
         set extra [MentionNodes $mentions $fbEnd]
+        # send_location's place (internal: no host sends -location).
+        set location [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
+        if {$location ne ""} { lappend extra [GeolocNode $location] }
         set stanza ""
         set status "pending"
         set failReason ""
@@ -3109,7 +3112,8 @@ snit::type tacky_message {
             server_status $status \
             encryption $encMode \
             omemo_profiles [StanzaProfiles $stanza] \
-            fail_reason $failReason]
+            fail_reason $failReason \
+            location $location]
 
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
@@ -3148,12 +3152,34 @@ snit::type tacky_message {
         list [dict getdef $row thread ""] [dict getdef $row thread_parent ""]
     }
 
-    # A location share (XEP-0080 User Location, a <geoloc/> in the message
-    # with a geo: URI as its body), reserved at 0.9.9-alpha6 (reserved.tcl):
-    # it answers the reserved error and sends nothing. Its row will carry
-    # content type `location` {lat lon accuracy text}.
+    # A location share (XEP-0080 User Location): a <geoloc/> in the message
+    # with lat, lon, accuracy and text, and a geo: URI (RFC 5870, the
+    # accuracy as its u=) as the body every other client shows -- the body
+    # Conversations sends alone. It goes the way `send` does (stored first,
+    # inside the OMEMO envelope in an encrypted chat, retried with its
+    # <geoloc/>), and its row carries content type `location` {lat lon
+    # accuracy text}. Answers the row's timestamp, as `send` does.
     tackymethod send_location {args} {
-        tacky_not_implemented "message send_location" XEP-0080
+        set loc [dict create]
+        foreach {k lo hi} {lat -90 90 lon -180 180} {
+            set v [dict getdef $args -$k ""]
+            if {![string is double -strict $v] || [catch {expr {double($v)}} v]
+                    || $v != $v || $v < $lo || $v > $hi} {
+                error "message send_location: -$k must be decimal degrees in $lo..$hi"
+            }
+            dict set loc $k $v
+        }
+        set acc [dict getdef $args -accuracy ""]
+        if {$acc ne ""} {
+            if {![string is double -strict $acc] || [catch {expr {double($acc)}} acc]
+                    || $acc != $acc || $acc < 0 || $acc > 1e9} {
+                error "message send_location: -accuracy must be metres, 0 or more"
+            }
+        }
+        dict set loc accuracy $acc
+        dict set loc text [string trim [dict getdef $args -text ""]]
+        $self send -acc [dict get $args -acc] -chat [dict get $args -jid] \
+            -body [GeoUri $loc] -location $loc
     }
 
     # A contact card (no XEP; urn:tacky:contact:0, with the contact's
@@ -3345,7 +3371,7 @@ snit::type tacky_message {
         if {$url eq ""} {
             $messagestore markUploadFailed $chatJid $oid
             $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         set row [$messagestore rowByOwnId $chatJid $oid]
@@ -3724,7 +3750,7 @@ snit::type tacky_message {
         if {$url eq ""} {
             $messagestore markUploadFailed $chatJid $oid
             $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -3807,7 +3833,7 @@ snit::type tacky_message {
             set oid [dict get $row own_id]
             $messagestore markUploading $chatJid $oid
             $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status uploading
+                -timestamp $ts -server_status uploading -fail_reason ""
             $self AlbumNext $chatJid $oid [dict get $row timestamp]
             return
         }
@@ -3822,7 +3848,7 @@ snit::type tacky_message {
             ? [dict get $row encryption] : ""}]
         $messagestore markUploading $chatJid $oid
         $client emit message <Status> -jid $chatJid \
-            -timestamp $ts -server_status uploading
+            -timestamp $ts -server_status uploading -fail_reason ""
         $self StartUpload $chatJid $oid $ts $path [dict remove $att url] $encMode
     }
 
@@ -4087,6 +4113,10 @@ snit::type tacky_message {
         lassign [RowThread $dbRow] thread threadParent
         if {$dbRow ne ""} {
             lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
+            # A location share's <geoloc/> (send_location).
+            if {[dict getdef $dbRow location ""] ne ""} {
+                lappend extra [GeolocNode [dict get $dbRow location]]
+            }
         }
 
         jlog debug "RetrySend $chatJid oid=$oid encMode=$encMode"
@@ -4811,7 +4841,7 @@ snit::type tacky_message {
         if {$path eq "" || ![file isfile $path]} {
             $messagestore markUploadFailed $target $oid
             $client emit message <Status> -jid $target \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         $client file upload -id $ts -path $path -encrypt 0 \
@@ -4827,7 +4857,7 @@ snit::type tacky_message {
         if {$url eq ""} {
             $messagestore markUploadFailed $target $oid
             $client emit message <Status> -jid $target \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         set share [dict replace $att url $url]
@@ -6835,6 +6865,10 @@ snit::type tacky_message {
                 if {$callOwn} { set inviteState joined }
             }
         }
+        # A shared place (XEP-0080 <geoloc/>, or a geo: URI body); one that
+        # came bodyless shows its geo: URI.
+        set location [ParseLocation $msgNode $body]
+        if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
         if {[ClassifyMessage $msgNode $body] ne "message"
                 && [llength $attachments] == 0} {
             return ""
@@ -6928,6 +6962,7 @@ snit::type tacky_message {
             mentions   $mentions \
             invite     $invite \
             invite_state $inviteState \
+            location   $location \
             unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}]
     }
 
@@ -7366,6 +7401,51 @@ proc ParseCallInvite {msgNode} {
     if {$room eq "" || ![jid valid $room] || [jid username $room] eq ""} { return "" }
     dict create kind call room [jid norm [jid bare $room]] id [xsearch $inv -get @id] \
         video [expr {[xsearch $inv -get @video] in {true 1}}]
+}
+
+# The place a <message> shares, as {lat lon accuracy text}, or "": its
+# XEP-0080 <geoloc/> when that has a valid lat and lon (geoloc_parse), else
+# a body that is nothing but a geo: URI (RFC 5870, WGS84, `u=` the
+# accuracy in metres), which Conversations and others send alone. A geo:
+# URI inside other words is a link in a text, not a location.
+proc ParseLocation {msgNode body} {
+    set node [lindex [xsearch $msgNode geoloc -ns http://jabber.org/protocol/geoloc] 0]
+    if {$node ne ""} {
+        set loc [geoloc_parse $node]
+        if {$loc ne ""} { return $loc }
+    }
+    set num {[+-]?[0-9]+(?:\.[0-9]+)?}
+    set re [string map [list N $num] {^geo:(N),(N)(?:,N)?((?:;[^;\s]*)*)$}]
+    if {![regexp -nocase $re [string trim $body] -> lat lon params]} {
+        return ""
+    }
+    if {$lat < -90 || $lat > 90 || $lon < -180 || $lon > 180} { return "" }
+    set acc ""
+    foreach p [split [string range $params 1 end] ";"] {
+        lassign [split $p =] k v
+        if {[string tolower $k] eq "crs" && [string tolower $v] ne "wgs84"} { return "" }
+        if {[string tolower $k] eq "u" && [string is double -strict $v] && $v >= 0} {
+            set acc [expr {double($v)}]
+        }
+    }
+    dict create lat [expr {double($lat)}] lon [expr {double($lon)}] accuracy $acc text ""
+}
+
+# The geo: URI (RFC 5870) of a location dict: geo:LAT,LON with ;u=ACCURACY.
+proc GeoUri {loc} {
+    set uri "geo:[dict get $loc lat],[dict get $loc lon]"
+    if {[dict getdef $loc accuracy ""] ne ""} { append uri ";u=[dict get $loc accuracy]" }
+    return $uri
+}
+
+# A location's <geoloc/> (XEP-0080), its children in the schema's order.
+proc GeolocNode {loc} {
+    j geoloc -ns http://jabber.org/protocol/geoloc {
+        if {[dict getdef $loc accuracy ""] ne ""} { j accuracy -body [dict get $loc accuracy] }
+        j lat -body [dict get $loc lat]
+        j lon -body [dict get $loc lon]
+        if {[dict getdef $loc text ""] ne ""} { j text -body [dict get $loc text] }
+    }
 }
 
 proc CallBody {call own} {

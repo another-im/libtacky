@@ -244,6 +244,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
+        mood        {received int}
+        location    {active bool lat double lon double accuracy double timestamp int received int}
         omemo_trust {device int active bool profiles list downgrade bool last_active int verified bool}
         omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}}}
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool}
@@ -378,7 +380,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         presence/is_online      bool
         presence/idle           int
         presence/resources      {map presence}
-        presence/own            {dict {priority int idle_since int}}
+        presence/own            {dict {priority int idle_since int follow_mood bool}}
         caps/software_version   {dict {}}
         caps/time               {dict {offset_ms int}}
         audio/get_volume        double
@@ -409,6 +411,12 @@ snit::type ::tacky::core::wire::jsonify_type {
         avatar/data             base64
         avatar/inject           string
         nick/get                string
+        mood/get                mood
+        mood/list               {list mood}
+        geoloc/get              location
+        geoloc/list             {list location}
+        geoloc/fetch            location
+        geoloc/allowed          list
         color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
         vcard/nick              string
@@ -438,6 +446,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/raw_xml          string
         message/send            int
         message/send_file       int
+        message/send_location   int
         message/own_read        {dict {timestamp int unread int}}
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
@@ -477,7 +486,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         account/<XmlConsole>    {dict {bytes int ts int}}
         account/<ServiceOutage> {dict {active bool planned bool beginning int expected_end int}}
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}
-        presence/<Own>          {dict {priority int idle_since int}}
+        presence/<Own>          {dict {priority int idle_since int follow_mood bool}}
+        mood/<Changed>          mood
+        geoloc/<Changed>        location
         presence/<Changed>      {dict {idle_since int}}
         message/<New>           {dict {message message}}
         message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string omemo_profiles {list string}}}
