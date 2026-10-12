@@ -199,6 +199,11 @@ pub fn parse_prekey_message<P: Profile>(bytes: &[u8]) -> Result<PreKeyMessage, E
     let f = P::FIELDS;
     let fields = protobuf::fields(strip_version::<P>(bytes)?)?;
     Ok(PreKeyMessage {
+        // Optional under both profiles, though XEP-0384 declares OMEMO 2's
+        // OMEMOKeyExchange.pk_id required (python-twomemo and libomemo-c
+        // refuse one without): an OMEMO 2 exchange without it is taken as
+        // an OMEMO 0.3 one from a bundle with no one-time pre-key left is,
+        // the store noting its base key against replay.
         prekey_id: uint32(&fields, f.prekey_id)?,
         signed_prekey_id: required(uint32(&fields, f.signed_prekey_id))?,
         identity: decode_key::<P>(required(protobuf::bytes(&fields, f.prekey_identity))?)?,

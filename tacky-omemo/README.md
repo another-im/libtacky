@@ -137,7 +137,8 @@ In short:
   cannot be recreated from one either.
 - The session's bytes carry a format version (2) and the profile; a record
   of version 1, from before 2026-10-07, is read and written back as 2.
-- A message replayed in the current chain is `State`. One from a chain the
+- A message replayed in the current chain is `State`, and so is one the
+  previous state has read, whatever the current state says of it. One from a chain the
   ratchet has left is `Crypto`, but for a repeated key exchange, which an
   initiator sends only on its first chain: `State`. libsignal remembers
   five old chains to tell the rest apart; this crate and picomemo do not.
@@ -150,8 +151,10 @@ In short:
   the two sides have parted and only a new key exchange joins them again.
   `restart` (`tacky_omemo_session_restart`) makes one from the peer's bundle
   and keeps the state it replaces as the previous one, so a host re-keying
-  on such a refusal never loses a session that still works. libsignal and
-  picomemo report both as one error. A panic caught at the C boundary is
+  on such a refusal does not lose a session that still works
+  (`restart_pending` says when another restart would). libsignal tells the
+  two apart as well (an invalid pre-key id, a message too far into the
+  future); picomemo reports both as one error. A panic caught at the C boundary is
   `TACKY_OMEMO_E_INTERNAL`, never mistaken for any of these.
 - A bundle without one-time pre-keys can still start a session. picomemo
   requires one.
