@@ -1263,7 +1263,7 @@ snit::type tacky_omemo {
         after cancel $SpkForgetToken
         after cancel $NewDeviceRetry
         after cancel $DecisionRetryToken
-        dict for {key retry} $ListRetries { after cancel [dict get $retry token] }
+        $self DropRetries ListRetries
         $self CancelOwnGone
         $self CancelBundleTimers
         $self CloseKeys
@@ -1281,10 +1281,44 @@ snit::type tacky_omemo {
     method CancelBundleTimers {} {
         dict for {key tok} $BundleTimers { after cancel $tok }
         set BundleTimers [dict create]
-        dict for {key recheck} $PeerGone { after cancel [dict get $recheck token] }
-        set PeerGone [dict create]
-        dict for {key recheck} $OwnNew { after cancel [dict get $recheck token] }
-        set OwnNew [dict create]
+        $self DropRetries PeerGone
+        $self DropRetries OwnNew
+    }
+
+    # Retries that back off. $var names a dict of key -> {token T tries N},
+    # T the timer while one waits and "" once it has fired. Retry arms
+    # $command after $base ms, doubled at each try and at most $cap ms when
+    # given, unless one is waiting or $limit tries were made: whether it
+    # armed one.
+    method Retry {var key base limit cap command} {
+        upvar 0 $var retries
+        set tries [dict getdef $retries $key tries 0]
+        if {[dict getdef $retries $key token ""] ne "" || ($limit ne "" && $tries >= $limit)} {
+            return 0
+        }
+        set delay [expr {$base << min($tries, 16)}]
+        if {$cap ne ""} { set delay [expr {min($delay, $cap)}] }
+        dict set retries $key [dict create token [after $delay $command] tries [incr tries]]
+        return 1
+    }
+    # A retry's timer fired: whether it is still wanted.
+    method RetryFired {var key} {
+        upvar 0 $var retries
+        if {![dict exists $retries $key]} { return 0 }
+        dict set retries $key token ""
+        return 1
+    }
+    # A retry no longer wanted, and its timer.
+    method RetryDone {var key} {
+        upvar 0 $var retries
+        if {![dict exists $retries $key]} return
+        after cancel [dict get $retries $key token]
+        dict unset retries $key
+    }
+    method DropRetries {var} {
+        upvar 0 $var retries
+        dict for {key retry} $retries { after cancel [dict get $retry token] }
+        set retries [dict create]
     }
 
     # =====================================================================
@@ -1594,8 +1628,7 @@ snit::type tacky_omemo {
         set NewDeviceLists {}
         set NewDeviceUnread {}
         set NewDeviceTries 0
-        dict for {key retry} $ListRetries { after cancel [dict get $retry token] }
-        set ListRetries [dict create]
+        $self DropRetries ListRetries
         foreach v {ListHeld BundleUnavailable SendRefetch} { set $v [dict create] }
         $self CancelOwnGone
         foreach v {Lists Labels ListWaiters BundleWaiters PostponedHeals PostponedBeats Rooms} { set $v [dict create] }
@@ -1718,18 +1751,14 @@ snit::type tacky_omemo {
     # the connection drops.
     method RetryDevicelist {jid p} {
         set key [list $jid $p]
-        set tries [dict getdef $ListRetries $key tries 0]
-        if {$jid ne $accountJid && $tries >= $::xmpp::client::omemo::LIST_RETRIES} {
-            jlog warn "OMEMO $p device list of $jid unavailable after $tries tries;\
-                asked for again at the next send"
-            return
+        set own [expr {$jid eq $accountJid}]
+        if {![$self Retry ListRetries $key $::xmpp::client::omemo::LIST_RETRY_MS \
+                [expr {$own ? "" : $::xmpp::client::omemo::LIST_RETRIES}] \
+                [expr {$own ? $::xmpp::client::omemo::OWN_LIST_RETRY_MAX_MS : ""}] \
+                [mymethod FetchDevicelist $jid $p]]} {
+            jlog warn "OMEMO $p device list of $jid unavailable after\
+                [dict get $ListRetries $key tries] tries; asked for again at the next send"
         }
-        set delay [expr {$::xmpp::client::omemo::LIST_RETRY_MS << min($tries, 16)}]
-        if {$jid eq $accountJid} {
-            set delay [expr {min($delay, $::xmpp::client::omemo::OWN_LIST_RETRY_MAX_MS)}]
-        }
-        set token [after $delay [mymethod FetchDevicelist $jid $p]]
-        dict set ListRetries $key [dict create token $token tries [expr {$tries + 1}]]
     }
 
     # PEP +notify for one profile's device list node.
@@ -2409,18 +2438,14 @@ snit::type tacky_omemo {
         } else {
             if {$gone} {
                 $self OwnBundleGone $dev $p
-            } elseif {$ok && [dict exists $OwnNew [list $dev $p]]} {
-                after cancel [dict get $OwnNew [list $dev $p] token]
-                dict unset OwnNew [list $dev $p]
+            } else {
+                # Anything but the server's word that it is not there -- a
+                # bundle, a bad bundle, another error -- starts over.
+                if {$ok} { $self RetryDone OwnNew [list $dev $p] }
                 if {[dict exists $OwnGone [list $dev $p]]} {
                     after cancel [dict get $OwnGone [list $dev $p]]
                     dict unset OwnGone [list $dev $p]
                 }
-            } elseif {[dict exists $OwnGone [list $dev $p]]} {
-                # Anything but the server's word that it is not there -- a
-                # bundle, a bad bundle, another error -- starts over.
-                after cancel [dict get $OwnGone [list $dev $p]]
-                dict unset OwnGone [list $dev $p]
             }
         }
         notify $waiters $jid $dev $p $ok
@@ -2439,28 +2464,19 @@ snit::type tacky_omemo {
         dict set BundleUnavailable $key [dict exists $SendRefetch $key]
         dict unset SendRefetch $key
         if {!$gone} return
-        set tries [dict getdef $PeerGone $key tries 0]
-        if {[dict getdef $PeerGone $key token ""] ne ""} return
-        if {$tries >= $::xmpp::client::omemo::PEER_BUNDLE_RECHECKS} return
-        dict set PeerGone $key [dict create tries [expr {$tries + 1}] \
-            token [after [expr {$::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS << $tries}] \
-                [mymethod RecheckPeerBundle $jid $dev $p]]]
+        $self Retry PeerGone $key $::xmpp::client::omemo::PEER_BUNDLE_RECHECK_MS \
+            $::xmpp::client::omemo::PEER_BUNDLE_RECHECKS "" [mymethod RecheckPeerBundle $jid $dev $p]
     }
 
     method PeerBundleHad {jid dev p} {
         set key [list $jid $dev $p]
         dict unset BundleUnavailable $key
         dict unset SendRefetch $key
-        if {[dict exists $PeerGone $key]} {
-            after cancel [dict get $PeerGone $key token]
-            dict unset PeerGone $key
-        }
+        $self RetryDone PeerGone $key
     }
 
     method RecheckPeerBundle {jid dev p} {
-        set key [list $jid $dev $p]
-        if {![dict exists $PeerGone $key]} return
-        dict set PeerGone $key token ""
+        if {![$self RetryFired PeerGone [list $jid $dev $p]]} return
         # Off the list since: nobody asks for it.
         if {$dev ni [dict getdef $Lists [list $jid $p] {}]} return
         $self FetchBundle $jid $dev $p
@@ -2519,12 +2535,8 @@ snit::type tacky_omemo {
         # its bundle: asked again in a few seconds, a few times, before the
         # slow recheck that may take it off the list. Until it is had, it has
         # no key, so the trust list could show it but nobody could trust it.
-        set tries [dict getdef $OwnNew $key tries 0]
-        if {[dict getdef $OwnNew $key token ""] eq "" && $tries < $::xmpp::client::omemo::NEW_OWN_RECHECKS} {
-            dict set OwnNew $key [dict create tries [expr {$tries + 1}] \
-                token [after [expr {$::xmpp::client::omemo::NEW_OWN_RECHECK_MS << $tries}] \
-                    [mymethod RecheckNewOwn $dev $p]]]
-        }
+        $self Retry OwnNew $key $::xmpp::client::omemo::NEW_OWN_RECHECK_MS \
+            $::xmpp::client::omemo::NEW_OWN_RECHECKS "" [mymethod RecheckNewOwn $dev $p]
         if {![dict exists $OwnGone $key]} {
             dict set OwnGone $key [after $::xmpp::client::omemo::STALE_OWN_RECHECK_MS \
                 [mymethod RecheckOwnBundle $dev $p]]
@@ -2537,9 +2549,7 @@ snit::type tacky_omemo {
     }
 
     method RecheckNewOwn {dev p} {
-        set key [list $dev $p]
-        if {![dict exists $OwnNew $key]} return
-        dict set OwnNew $key token ""
+        if {![$self RetryFired OwnNew [list $dev $p]]} return
         if {$dev ni [dict getdef $Lists [list $accountJid $p] {}]} return
         $self FetchBundle $accountJid $dev $p
     }
