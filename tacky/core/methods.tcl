@@ -90,6 +90,9 @@ namespace eval ::tacky::core::wire {
         gateway {
             prompt resolve translate
         }
+        geoloc {
+            allowed fetch get list publish set_allowed stop
+        }
         groupcall {
             decline in_call invite join leave list participants set_video
             start status
@@ -347,6 +350,13 @@ namespace eval ::tacky::core::wire {
         gateway/prompt {acc jid}
         gateway/resolve {acc address}
         gateway/translate {acc address jid}
+        geoloc/allowed {acc}
+        geoloc/fetch {acc jid}
+        geoloc/get {acc jid}
+        geoloc/list {acc}
+        geoloc/publish {acc lat lon}
+        geoloc/set_allowed {acc jids}
+        geoloc/stop {acc}
         groupcall/decline {acc chat timestamp}
         groupcall/in_call {acc jid}
         groupcall/invite {acc jid to}
@@ -644,6 +654,8 @@ namespace eval ::tacky::core::wire {
         file/slot {personal bool size int}
         file/transfer_progress {total int}
         file/upload {encrypt bool personal bool}
+        geoloc/publish {accuracy double lat double lon double timestamp int}
+        geoloc/set_allowed {jids list}
         groupcall/decline {timestamp int}
         groupcall/join {timestamp int video bool}
         groupcall/set_video {on bool}

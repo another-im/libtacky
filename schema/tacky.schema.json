@@ -634,6 +634,22 @@
         "url": {"type": "string", "required": true, "doc": "The link as it appears in the body."}
       }
     },
+    "Location": {
+      "doc": "The last XEP-0080 location a JID published that we may read, ours included (geoloc get, list, <Changed>).",
+      "kind": "object",
+      "fields": {
+        "accuracy": {"type": "double", "doc": "Horizontal accuracy in metres; absent when not given."},
+        "active": {"type": "bool", "required": true, "doc": "Whether a location is published; false (with the other fields empty) for none, or one stopped."},
+        "country": {"type": "string", "doc": "The country, '' for none."},
+        "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
+        "lat": {"type": "double", "doc": "Latitude in decimal degrees, WGS84; absent when not active."},
+        "locality": {"type": "string", "doc": "The town or city, '' for none."},
+        "lon": {"type": "double", "doc": "Longitude in decimal degrees, WGS84; absent when not active."},
+        "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when not active."},
+        "text": {"type": "string", "doc": "The publisher's description of the place, '' for none."},
+        "timestamp": {"type": "timestamp_us", "doc": "When the publisher says it was there (its own clock, unchecked); 0 when it did not say."}
+      }
+    },
     "LogTail": {
       "doc": "The end of the log file (log read).",
       "kind": "object",
@@ -4334,6 +4350,107 @@
         }
       },
       "events": {}
+    },
+    "geoloc": {
+      "doc": "XEP-0080 User Location over PEP, shared only with an allowed list (the node's whitelist), and our contacts' locations.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/geoloc.tcl"],
+      "methods": {
+        "allowed": {
+          "kind": "request",
+          "doc": "Who may read our location, as `set_allowed` last set it here.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<jid>"
+        },
+        "fetch": {
+          "kind": "request",
+          "doc": "Ask a contact's location node for its location now; the answer is kept and announced as a pushed one is. When the read is allowed, our bare JID is subscribed to the node, so the next change arrives on a server that tells a whitelist's readers by subscription alone (ejabberd 26.09; Prosody 13 notifies them through +notify too). A read refused means no location may be seen there now, and the one kept is forgotten (`active` false).",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A contact's bare JID."}
+          },
+          "reply": "Location",
+          "notes": "A host calls it when it shows a contact's location (a profile, a map): on ejabberd nothing arrives live from a contact before it."
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The last location a JID published that we may read, ours included, kept across restarts; `active` false for none.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Location"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every location kept: ours and our contacts', ordered by JID.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Location>"
+        },
+        "publish": {
+          "kind": "request",
+          "doc": "Publish where we are to the node http://jabber.org/protocol/geoloc, readable only by the JIDs of the allowed list (`set_allowed`): the node is kept at access model whitelist through publish-options, and the list's JIDs are made its members before the item goes out (a member no longer listed is taken off by deleting the node and publishing afresh). Refused, with nothing published, when the server has no PEP, does not advertise publish-options, cannot make the node a whitelist (precondition-not-met and a refused reconfiguration), cannot read or set the node's affiliations, or there is no stream. Answers \"\" once the server has it.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "accuracy": {"type": "double", "required": false, "doc": "Horizontal accuracy in metres."},
+            "country": {"type": "string", "required": false, "doc": "The country."},
+            "lat": {"type": "double", "required": true, "doc": "Latitude in decimal degrees, WGS84, -90..90."},
+            "locality": {"type": "string", "required": false, "doc": "The town or city."},
+            "lon": {"type": "double", "required": true, "doc": "Longitude in decimal degrees, WGS84, -180..180."},
+            "text": {"type": "string", "required": false, "doc": "A description of the place."},
+            "timestamp": {"type": "timestamp_us", "required": false, "doc": "When we were there; now when omitted (the wire carries whole seconds)."}
+          },
+          "reply": "string",
+          "notes": "An empty allowed list publishes to no one but our own devices."
+        },
+        "set_allowed": {
+          "kind": "request",
+          "doc": "Set who may read our location: the bare JIDs are made the node's members. A member no longer listed is taken off by deleting the node and publishing the location afresh to the list (ejabberd 26.09 keeps delivering to a reader's own subscription after its affiliation is set to none or outcast), so its readers see it stop and the others get it again. Kept in the account's settings and applied at once on a live stream (answered once the server has it), otherwise at the next sign-in and before any publish. Someone added is sent the location we share now.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jids": {"type": "list<jid>", "required": true, "doc": "Bare JIDs; [] for no one. Our own is left out."}
+          },
+          "reply": "string"
+        },
+        "stop": {
+          "kind": "request",
+          "doc": "Stop sharing: publish an empty <geoloc/> (XEP-0080), under the same whitelist. Refused as `publish` is. Answers \"\" once the server has it.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A JID's location changed, or stopped (`active` false): a contact's, or ours from this device or another of ours.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "accuracy": {"type": "double", "doc": "Horizontal accuracy in metres; absent when not given."},
+            "active": {"type": "bool", "doc": "Whether a location is published; false (with the other fields empty) for none, or one stopped."},
+            "country": {"type": "string", "doc": "The country, '' for none."},
+            "jid": {"type": "jid", "doc": "The publisher's bare JID."},
+            "lat": {"type": "double", "doc": "Latitude in decimal degrees, WGS84; absent when not active."},
+            "locality": {"type": "string", "doc": "The town or city, '' for none."},
+            "lon": {"type": "double", "doc": "Longitude in decimal degrees, WGS84; absent when not active."},
+            "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when not active."},
+            "text": {"type": "string", "doc": "The publisher's description of the place, '' for none."},
+            "timestamp": {"type": "timestamp_us", "doc": "When the publisher says it was there (its own clock, unchecked); 0 when it did not say."}
+          }
+        }
+      }
     },
     "groupcall": {
       "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's.",

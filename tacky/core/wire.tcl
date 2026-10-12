@@ -245,6 +245,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
         mood        {received int}
+        location    {active bool lat double lon double accuracy double timestamp int received int}
         omemo_trust {device int active bool profiles list downgrade bool last_active int verified bool}
         omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}}}
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool}
@@ -412,6 +413,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         nick/get                string
         mood/get                mood
         mood/list               {list mood}
+        geoloc/get              location
+        geoloc/list             {list location}
+        geoloc/fetch            location
+        geoloc/allowed          list
         color/of                {dict {angle double rgb {list int}}}
         color/batch             {map string}
         vcard/nick              string
@@ -482,6 +487,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}
         presence/<Own>          {dict {priority int idle_since int follow_mood bool}}
         mood/<Changed>          mood
+        geoloc/<Changed>        location
         presence/<Changed>      {dict {idle_since int}}
         message/<New>           {dict {message message}}
         message/<Status>        {dict {timestamp int server_status string remote_status string fail_reason string encryption string omemo_profiles {list string}}}

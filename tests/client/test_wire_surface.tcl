@@ -202,6 +202,10 @@ proc isArgs {module method} {
         mucsub/unsubscribe_user     { return [list acc $A jid $R user_jid $P] }
         mood/set                    { return [list acc $A mood happy text {at the sea}] }
         mood/get                    { return [list acc $A jid $P] }
+        geoloc/publish              { return [list acc $A lat 52.52 lon 13.40 accuracy 20 text Berlin] }
+        geoloc/set_allowed          { return [list acc $A jids [list $P]] }
+        geoloc/get                  { return [list acc $A jid $P] }
+        geoloc/fetch                { return [list acc $A jid $P] }
         nick/get                    { return [list acc $A jid $P] }
         nick/publish                { return [list acc $A nick Alice] }
         nick/set                    { return [list acc $A nick Alice] }
@@ -465,7 +469,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 378 answered}
+    } -result {all 385 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \
