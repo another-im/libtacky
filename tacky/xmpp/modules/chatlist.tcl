@@ -96,6 +96,8 @@ snit::type tacky_chatlist {
         set client $options(-client)
 
         $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
+        # A published nickname names a row the roster leaves unnamed.
+        $client bus subscribe $self nick:<Changed> [mymethod OnNickChanged]
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarkChanged]
         $client bus subscribe $self bookmarks:<RoomState> [mymethod OnRoomState]
         # A new message, either way, brings a closed chat back.
@@ -452,6 +454,15 @@ snit::type tacky_chatlist {
             dict set entry room_name [expr {$bm ne "" && [dict exists $bm name] ? [dict get $bm name] : ""}]
             if {[dict get $entry name] eq ""} { dict set entry name $nick }
         }
+        # A person's row is named as the author module names its messages
+        # (author.tcl): the roster name, else the nickname they publish
+        # (XEP-0172, nick.tcl), so the list and the roster read as the
+        # replies and the notices do; "" (the host shows the address) only
+        # when neither says.
+        if {!$isRoomEntry && !$pm && [dict get $entry name] eq ""
+                && ![catch {$client nick get -jid $chatJid} published] && $published ne ""} {
+            dict set entry name $published
+        }
         if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
         # A room we are not in, listed because an invite to it is waiting.
         dict set entry invited [expr {$isRoomEntry && ![dict get $entry autojoin]
@@ -508,6 +519,17 @@ snit::type tacky_chatlist {
             return
         }
         $self EmitEntry $opts(-jid)
+    }
+
+    method OnNickChanged {args} {
+        array set opts {-jid ""}
+        array set opts $args
+        if {$opts(-jid) eq ""} return
+        # Only a row the list has: a nickname heard from anyone else is no
+        # chat to add, nor one to remove.
+        set bare [jid bare $opts(-jid)]
+        set entry [$self EntryFor $bare]
+        if {$entry ne ""} { $client emit chatlist <Item> -jid $bare -item $entry }
     }
 
     method OnBookmarkChanged {args} {
