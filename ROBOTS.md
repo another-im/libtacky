@@ -60,8 +60,9 @@ CSI, the liveness rules and reconnects, the XML console (the Rust session,
 tacky-xmpp, did this until 2026-10-07). The bound on what goes out is the
 writer's, where the bytes are counted: its own 1 MiB always, and the
 server's XEP-0478 limit, which the session sets on each dial's stream
-(see "Stanza bounds" below). Everything above the session
-(messages, archive, rooms, encryption, calls, files) is backend's Tcl too.
+(see "Stanza bounds" below); and the outbox's, 8 MiB not yet on the
+wire. Everything above the session (messages, archive, rooms,
+encryption, calls, files) is backend's Tcl too.
 
 **The store.** Each account has its own SQLCipher database (`<jid>.aps`); a
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
@@ -817,7 +818,14 @@ the vCard mirror and a room's vCard avatar alike; an OMEMO message to more
 than about 1,630 devices with sessions (160 bytes a key) or 940 needing a
 pre-key (278 bytes); a text body past some 256 KB, or 192 KB under OMEMO.
 A XEP-0231 thumbnail (64 KiB raw at most, some 88 KB in base64), IBB
-blocks, Jingle offers and bookmarks lists all fit.
+blocks, Jingle offers and bookmarks lists all fit. The outbox holds 8 MiB
+not yet on the wire (`OUTPUT_CAP` in common.rs, `queued_out` in stats; the
+browser's `bufferedAmount`): a send that would pass it is CLOSED at the
+call and ends the stream, CLOSED io "the server is not reading", which the
+session redials like any transport end, the stanza kept for the replay
+(session.tcl Write). Writes have no timeout: the liveness rules end a
+stalled stream, and a close or destroy cuts the socket under a parked
+write.
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
 `tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and

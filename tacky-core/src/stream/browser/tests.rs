@@ -544,3 +544,33 @@ fn a_frame_with_a_512_kib_attribute_is_read_and_the_bound_is_the_stanzas() {
         "{evs:?}"
     );
 }
+
+/// A send that would take the socket's `bufferedAmount` past the output
+/// cap ends the connection, CLOSED io, and writes nothing; one that fits
+/// goes out.
+#[test]
+fn a_send_past_the_output_cap_ends_the_connection() {
+    let (mut s, n) = connected();
+    msg(&server_open("1"));
+    drain(&mut s);
+    let el = Element::builder("message", "jabber:client").attr(nc("id"), "x").build();
+    let len = {
+        let mut out = Vec::new();
+        el.write_to(&mut out).unwrap();
+        out.len() as u64
+    };
+    page(|p| p.buffered = OUTPUT_CAP as u64 - len);
+    assert_eq!(s.send(&el).unwrap() as u64, len);
+    let frames = sent().len();
+    page(|p| p.buffered = OUTPUT_CAP as u64 - len + 1);
+    let before = woke(&n);
+    assert_eq!(s.send(&el), Err(StreamError::Closed));
+    assert_eq!(sent().len(), frames, "nothing written");
+    assert!(woke(&n) > before, "the host is woken for the CLOSED");
+    let evs = quiet(drain(&mut s));
+    assert!(
+        matches!(evs.as_slice(), [Event::Closed(ClosedCode::Io, r)] if r.contains("not reading") && r.contains(&OUTPUT_CAP.to_string())),
+        "{evs:?}"
+    );
+    assert_eq!(s.send(&el), Err(StreamError::Closed));
+}

@@ -94,9 +94,9 @@ use super::hostmeta;
 use super::xml::{Framing, Incoming, NS_FRAMING, Reader};
 
 pub use super::common::{
-    CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
+    CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, OUTPUT_CAP, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
 };
-use super::common::{header_event, header_text, nc};
+use super::common::{header_event, header_text, nc, output_cap_reason};
 
 #[cfg(target_os = "emscripten")]
 mod sys;
@@ -830,7 +830,9 @@ impl Stream {
     /// # Errors
     ///
     /// [`StreamError::State`] before the first open, [`StreamError::Closed`]
-    /// after the end, [`StreamError::Arg`] for an element the writer
+    /// after the end or when the element would take the socket's
+    /// `bufferedAmount` past [`OUTPUT_CAP`] (which ends the connection,
+    /// CLOSED io), and [`StreamError::Arg`] for an element the writer
     /// refuses or one longer written than the reader's stanza bound
     /// (nothing is written then).
     pub fn send(&mut self, el: &Element) -> Result<usize, StreamError> {
@@ -842,6 +844,11 @@ impl Stream {
         el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
         crate::stream::xml::check_sent(out.len(), self.max_bytes).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
+        let queued = self.socket.as_ref().map_or(0, sys::Socket::buffered_amount);
+        if queued + len as u64 > OUTPUT_CAP as u64 {
+            self.end_here(ClosedCode::Io, output_cap_reason(queued, len));
+            return Err(StreamError::Closed);
+        }
         self.frame(&out);
         Ok(len)
     }
@@ -891,8 +898,14 @@ impl Stream {
             self.arm(CLOSE_GRACE, Deadline::Footer);
             return Ok(());
         }
-        // At once: the socket goes, and with it whatever the browser had
-        // posted for it.
+        self.end_here(ClosedCode::Eof, "closed by the host".into());
+        Ok(())
+    }
+
+    /// The connection ends on the host's side, at once: the socket goes,
+    /// and with it whatever the browser had posted for it; CLOSED `code`
+    /// with `reason` is the one event left to poll.
+    fn end_here(&mut self, code: ClosedCode, reason: String) {
         self.state = State::Closing;
         self.socket = None;
         self.fetch = None;
@@ -903,8 +916,7 @@ impl Stream {
         self.ready.clear();
         self.mail.items.borrow_mut().clear();
         self.ended = true;
-        self.post(Event::Closed(ClosedCode::Eof, "closed by the host".into()));
-        Ok(())
+        self.post(Event::Closed(code, reason));
     }
 
     /// No channel binding: a browser does not expose one.
