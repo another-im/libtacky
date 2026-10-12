@@ -3196,8 +3196,8 @@ snit::type tacky_omemo {
     #
     # Where there is a session it is started over in place (RestartSession),
     # its state kept as the ratchet's previous one: what sets a heal off
-    # (crypto) is refused before anything of it is checked, so anyone can
-    # send one, and a heal
+    # (crypto, and the GAP and PREKEY Unwrap reads as crypto) is refused
+    # before anything of it is checked, so anyone can send one, and a heal
     # that threw the session away would lose every message the peer sends
     # under it until our key exchange reaches them. Kept, such a message
     # still opens, and the session it opens on is current again. A session
@@ -3227,11 +3227,18 @@ snit::type tacky_omemo {
     #                       which nothing here reads back), untrusted (it
     #                       came under another key than the one pinned:
     #                       key_changed), duplicate (read before),
-    #                       no_session, crypto (both: heal), payload (the key
+    #                       no_session, crypto (both: heal; crypto also for
+    #                       a message too far ahead of its chain or a key
+    #                       exchange on a pre-key we do not hold, the
+    #                       ratchet's GAP and PREKEY), payload (the key
     #                       opened, the payload did not: altered on the way,
     #                       the session is fine), unlisted (a key exchange from
     #                       a device the sender does not list, not read)
     #   sender_device sender_fingerprint sender_trust
+    #   refused             with crypto, the ratchet's word when it refused
+    #                       before checking anything (gap, prekey), or
+    #                       internal for a fault of the ratchet's own, which
+    #                       is not healed; else empty
     #   trust_changed       its row was made or changed what trust_list shows
     #   key_changed         it came under another key than the one pinned
     #   is_key_transport    no payload; `key` the material it carried
@@ -3252,7 +3259,7 @@ snit::type tacky_omemo {
             error "sender device $dev is no device id"
         }
         set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
-            trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
+            refused "" trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
             session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
         set mine ""
         foreach k [dict get $enc keys] {
@@ -3342,16 +3349,35 @@ snit::type tacky_omemo {
         } trap {TACKY tacky::omemo} {err opts} {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
-                STATE - GAP - PREKEY - INTERNAL {
-                    # The ratchet's STATE was these four until it told them
-                    # apart; read as it was, for now.
-                    # A key exchange on a pre-key we do not hold (spent, or
-                    # never ours) is a repeat, whatever identity it claims:
-                    # the ratchet refuses it before any DH, MAC or signature,
-                    # so that identity is no one's word and changes no trust.
-                    # A real key change comes through an exchange the ratchet
-                    # authenticated (above) or the device's next bundle.
+                STATE  {
+                    # Read before: a key the ratchet has used, or a key
+                    # exchange it accepted before and has left. Nothing is
+                    # wrong with the session, and nothing is shown.
                     return [dict set d status duplicate]
+                }
+                GAP - PREKEY {
+                    # A message more than 2000 ahead of its chain, or a key
+                    # exchange on a pre-key we do not hold (spent, rotated
+                    # out, or never ours): refused before any DH, MAC or
+                    # signature, so it may be anyone's, and the identity a
+                    # key exchange claims is no one's word and changes no
+                    # trust. A real one is a session the sender has and we
+                    # cannot follow: unreadable, and healed like a broken one
+                    # (crypto), within the heal window, by a re-key that
+                    # keeps the session there is (Rekey), so a forged one
+                    # loses nothing that works. A real key change comes
+                    # through an exchange the ratchet authenticated (above)
+                    # or the device's next bundle.
+                    set why [string tolower [lindex [dict get $opts -errorcode] 3]]
+                    jlog inform "OMEMO $p from $jid/$dev: refused unchecked ($why), unreadable"
+                    return [dict replace $d status crypto refused $why]
+                }
+                INTERNAL {
+                    # The ratchet's own fault (a panic it caught), not the
+                    # message's or the session's: unreadable, and nothing
+                    # to heal.
+                    jlog error "OMEMO $p from $jid/$dev: the ratchet failed: $err"
+                    return [dict replace $d status crypto refused internal]
                 }
             }
             return -options $opts $err
@@ -4407,8 +4433,12 @@ snit::type tacky_omemo {
                 # the heal ping-pongs across the device list. Drop it.
                 if {!$hasPayload} { return [list keytransport "" $fp $p $dev ""] }
                 # isMam 2, a first walk's archive: the session broke before
-                # this device could have had it; nothing to repair.
-                if {$isMam == 2} {
+                # this device could have had it; nothing to repair. A fault
+                # of the ratchet's own (Unwrap logged it) is no broken
+                # session either.
+                if {[dict get $d refused] eq "internal"} {
+                    jlog debug "OMEMO $p from $peerJid/$dev: the ratchet's fault, no heal"
+                } elseif {$isMam == 2} {
                     jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
                 } elseif {$isMam} {
                     dict set PostponedHeals [list $peerJid $dev $p] 1

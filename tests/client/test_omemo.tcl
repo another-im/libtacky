@@ -1691,11 +1691,13 @@ proc ::test::omemo::prekeyIdIs {msg id} {
 }
 
 # A key exchange on a pre-key we do not hold, spent or never ours, is refused
-# before the ratchet checks anything of it, so the identity it claims is no
-# one's word: it is a repeat, whatever that identity, and never a key change
-# (the 2026-10-12 OMEMO audit's M1). A real key change is told by an
+# before the ratchet checks anything of it (PREKEY), so the identity it
+# claims is no one's word: whatever that identity, it is never a key change
+# (the 2026-10-12 OMEMO audit's M1). It is unreadable, the placeholder of a
+# broken session (and healed as one: omemo-inbound-forged-prekey-on-a-
+# working-session-heals-once-and-keeps-it). A real key change is told by an
 # exchange the ratchet authenticated, or by the device's next bundle.
-test omemo-inbound-spent-prekey-under-a-new-identity-is-a-duplicate {an exchange under another identity on a spent pre-key is dropped as a repeat and changes nothing of the device's trust} \
+test omemo-inbound-spent-prekey-under-a-new-identity-changes-no-trust {an exchange under another identity on a spent pre-key is unreadable and changes nothing of the device's trust} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
@@ -1718,7 +1720,7 @@ test omemo-inbound-spent-prekey-under-a-new-identity-is-a-duplicate {an exchange
         list [::test::omemo::bodies] [expr {[::test::omemo::romeoRow] eq $before}] \
             [dict get $before trust] [dict get $before new_fingerprint] \
             [llength [c events <FingerprintChanged>]] [llength [c events <TrustChanged>]]
-    } -result {{} 1 undecided {} 0 0}
+    } -result {{{[OMEMO] Could not decrypt message}} 1 undecided {} 0 0}
 
 test omemo-inbound-forged-prekey-id-under-a-foreign-identity-changes-no-trust {a captured key exchange under another identity, its pre-key id rewritten to one we never had, neither marks the pinned device compromised nor offers its key as the device's new fingerprint} \
     {*}$common -body {
@@ -1737,7 +1739,112 @@ test omemo-inbound-forged-prekey-id-under-a-foreign-identity-changes-no-trust {a
             [dict get $row new_fingerprint] [expr {[dict get $row fingerprint] ne [$::R2 fingerprint]}] \
             [llength [c events <FingerprintChanged>]] [llength [c events <TrustChanged>]] \
             [expr {[llength [dict get [c omemo OwnBundle legacy] prekeys]] == $spare}]
-    } -result {{} 1 undecided {} 1 0 0 1}
+    } -result {{{[OMEMO] Could not decrypt message}} 1 undecided {} 1 0 0 1}
+
+# The messages juliet wrote to romeo that carry a key exchange for him: a
+# heal's key transport (the empty message that answers a key exchange goes
+# on the session there is, and carries none).
+proc ::test::omemo::keyExchangesToRomeo {} {
+    lmap st [c written] {
+        if {!([dict get $st tag] eq "message" && [xsearch $st -get @to] eq $::test::omemo::ROMEO
+                && "true" in [xsearch $st encrypted header key -get @prekey])} continue
+        set st
+    }
+}
+
+# A message more than 2000 ahead of the chain (the ratchet's GAP) is refused
+# before its MAC; a real one is a sender whose chain ran away from ours, and
+# nothing but a new key exchange brings the two back: unreadable, like a
+# broken session, and healed like one.
+test omemo-inbound-gap-past-max-skip-heals-and-the-next-message-reads {a message 2002 ahead of the chain is the crypto placeholder, marked unreadable, re-keys the device once, changes no trust, and once romeo has read the heal his next message reads} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        set before [::test::omemo::romeoRow]
+        # Romeo's chain runs 2001 messages ahead of what juliet has read.
+        for {set i 0} {$i < 2001} {incr i} { $::R encrypt legacy [list $::test::omemo::JBARE] [encoding convertto utf-8 lost] }
+        c clear
+        c feed [::test::omemo::romeoSends "too far ahead"]
+        ::test::omemo::settle
+        set placeholder [lindex [c delivered] 0]
+        set heals [::test::omemo::keyExchangesToRomeo]
+        set fetched [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
+        set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode [lindex [xsearch [lindex $heals 0] encrypted] 0]]]
+        c feed [::test::omemo::romeoSends "after the heal"]
+        list [::test::omemo::bodies] [dict getdef $placeholder omemo_unreadable ""] \
+            [lmap e [c events <DecryptFailed>] { dict get $e -reason }] fetched $fetched heals [llength $heals] \
+            romeo [dict get $d status] [dict get $d session_established] \
+            [expr {[::test::omemo::romeoRow] eq $before}] \
+            [llength [c events <FingerprintChanged>]] [llength [c events <TrustChanged>]]
+    } -result {{{[OMEMO] Could not decrypt message} {after the heal}} crypto crypto fetched 1 heals 1 romeo ok 1 1 0 0}
+
+# A key exchange on a pre-key juliet never had is anyone's to make; on a
+# session that works it must not cost the session: it is unreadable and
+# heals at most once a window, and the heal keeps the session it re-keys
+# (Rekey), so romeo's next message on it still reads before he has seen
+# the heal, and after it too. No trust moves.
+test omemo-inbound-forged-prekey-on-a-working-session-heals-once-and-keeps-it {two forged key exchanges naming a pre-key juliet never had, on a working session, are two placeholders and one heal, change no trust, and romeo's messages read before and after he takes the heal} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        set ::R2 [omemo_peer $::test::omemo::ROMEO $::test::omemo::RDEV]
+        ::test::omemo::learnsJulietWithPrekey $::R2 0
+        set before [::test::omemo::romeoRow]
+        c clear
+        c feed [::test::omemo::prekeyIdIs [::test::omemo::romeoSends forged legacy $::R2] 0xDEADBEEF]
+        ::test::omemo::settle
+        c feed [::test::omemo::prekeyIdIs [::test::omemo::romeoSends "forged again" legacy $::R2] 0xDEADBEEF]
+        ::test::omemo::settle
+        set heals [::test::omemo::keyExchangesToRomeo]
+        set fetched [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
+        # Romeo has not read the heal: his message goes on the session as it was.
+        c feed [::test::omemo::romeoSends "on the old session"]
+        set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode [lindex [xsearch [lindex $heals 0] encrypted] 0]]]
+        c feed [::test::omemo::romeoSends "after the heal"]
+        list [::test::omemo::bodies] fetched $fetched heals [llength $heals] romeo [dict get $d status] \
+            [expr {[::test::omemo::romeoRow] eq $before}] \
+            [llength [c events <FingerprintChanged>]] [llength [c events <TrustChanged>]]
+    } -result {{{[OMEMO] Could not decrypt message} {[OMEMO] Could not decrypt message} {on the old session} {after the heal}} fetched 1 heals 1 romeo ok 1 0 0}
+
+# A fault of the ratchet's own (a panic it caught: INTERNAL) is no broken
+# session: the message is unreadable, logged as an error, and nothing heals.
+test omemo-inbound-ratchet-fault-is-unreadable-and-not-healed {a message the ratchet fails on internally is the crypto placeholder, fetches no bundle, sends no key transport, and the session reads romeo's next message} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        rename ::tacky::omemo::ratchet::session::decrypt_key ::test::omemo::decrypt_key
+        proc ::tacky::omemo::ratchet::session::decrypt_key {args} {
+            return -code error -errorcode {TACKY tacky::omemo -10 INTERNAL} \
+                "::tacky::omemo::ratchet::session::decrypt_key: an internal failure of the ratchet"
+        }
+        try {
+            c feed [::test::omemo::romeoSends faulted]
+            ::test::omemo::settle
+        } finally {
+            rename ::tacky::omemo::ratchet::session::decrypt_key {}
+            rename ::test::omemo::decrypt_key ::tacky::omemo::ratchet::session::decrypt_key
+        }
+        set placeholder [lindex [c delivered] 0]
+        c feed [::test::omemo::romeoSends "read on"]
+        list [::test::omemo::bodies] [dict getdef $placeholder omemo_unreadable ""] \
+            [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]] \
+            [llength [::test::omemo::keyExchangesToRomeo]]
+    } -result {{{[OMEMO] Could not decrypt message} {read on}} crypto 0 0}
+
+test omemo-inbound-plain-duplicate-is-silent {a plain message read before, delivered again under another stanza id, shows nothing, fails nothing and heals nothing} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        set m [::test::omemo::romeoSends once]
+        c clear
+        c feed $m
+        c feed [dict set m attrs id again]
+        ::test::omemo::settle
+        list [::test::omemo::bodies] [llength [c events <DecryptFailed>]] \
+            [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]] \
+            [llength [::test::omemo::keyExchangesToRomeo]]
+    } -result {once 0 0 0}
 
 test omemo-key-change-under-blind-trust-is-taken {under blind trust, with no device of romeo verified, a device that comes back under a new identity (a reinstall) keeps going: still undecided, pinned to the new key with no pending one, <FingerprintChanged> told, and the next message reaches the new identity, as Conversations does} \
     {*}$common -body {
