@@ -1,5 +1,5 @@
 # XEP-0477 (Pubsub Targeted Encryption) on the account's own state nodes
-# (chatsync.tcl, tagsync.tcl, pte.tcl): the mute list, the pins, the tags
+# (chatsync.tcl, pte_seal.tcl, pte.tcl): the mute list, the pins, the tags
 # list and the drafts go out as <encrypted xmlns='urn:xmpp:pte:0'
 # by='<account>' type='urn:tacky:sealed:1'> around the drafts' seal, and
 # are read back from another own device; an item naming another account,
@@ -50,7 +50,7 @@ proc pte_muted {jid} { dict get [$::_client notify get -chat $jid] muted }
 
 # The plaintext of a stored PTE item of $node, opened as device $o.
 proc pte_open {node itemId payload o} {
-    ::xmpp::client::drafts::open [list $node $itemId] [::drafts_h::stamp $payload] \
+    ::xmpp::client::pte_seal::open [list $node $itemId] [::drafts_h::stamp $payload] \
         [::drafts_h::inner $payload] [dict get $o dev] [dict get $o priv]
 }
 
@@ -163,7 +163,7 @@ test pte-item-by-another-account-is-refused {an item sealed and signed by a devi
             $NS_TAGS current $ts "<tags xmlns='urn:tacky:tags:0'/>" mallory@example.com]
         list [pte_muted bob@example.com] [tacky chats drafts -acc $acc] \
             [pte_logged "*refused: published by another account"]
-    } -result {0 {} {{chatsync: the mute list on the server was refused: published by another account} {chatsync: draft for bob@example.com refused: published by another account} {tagsync: a tags list on the server was refused: published by another account}}}
+    } -result {0 {} {{chatsync: the mute list on the server was refused: published by another account} {chatsync: draft for bob@example.com refused: published by another account} {pte_seal: a tags list on the server was refused: published by another account}}}
 
 test pte-item-of-another-mechanism-is-refused {a PTE item whose type is not urn:tacky:sealed:1 -- OMEMO 2, which opens once per device -- is refused and logged, and changes nothing} \
     {*}$pte_env -body {
@@ -206,7 +206,7 @@ test pte-item-not-for-this-device-changes-nothing {a PTE mute list sealed to the
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
         tacky chats mute -acc $acc -jid bob@example.com
-        set item [::xmpp::client::pte::wrap $acc $NS_SEALED1 [::xmpp::client::drafts::seal [list $NS_MUTE current] [pte_later] \
+        set item [::xmpp::client::pte::wrap $acc $NS_SEALED1 [::xmpp::client::pte_seal::seal [list $NS_MUTE current] [pte_later] \
             [pte_mutes_xml {}] [list [list 777 [dict get $other pub]]] [dict get $other h] $NS_SEALED1]]
         ::drafts_h::event $::_client $acc $NS_MUTE current $item
         list [pte_muted bob@example.com] [llength [pte_logged "*refused*"]] \

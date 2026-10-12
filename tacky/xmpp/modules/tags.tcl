@@ -48,12 +48,12 @@
 # <account/> per value. The stamp decides between devices: the newer list
 # wins whole, an equal one is ours (last writer wins, as the mute list).
 #
-# Sync is tagsync.tcl's, one per account: each account's private PEP node
-# urn:tacky:tags:0 holds the whole list in one item, sealed to the
-# account's own devices and signed by the publishing one exactly as a draft
-# is (chatsync sealFor / openSealed), so the server reads nothing and can
-# plant nothing; the agents register here (attach) and are told to publish
-# when the list changes. A newer list read from any account's node is
+# Sync is a synced list of pte_seal.tcl's on every account, declared by
+# chatlist.tcl: each account's private PEP node urn:tacky:tags:0 holds the
+# whole list in one item, sealed to the account's own devices and signed by
+# the publishing one, so the server reads nothing and can plant nothing; the
+# lists register here (attach) and are told to publish when the list
+# changes. A newer list read from any account's node is
 # applied here (applyRemote) and passed on to the other accounts' nodes.
 #
 # Verbs (process-wide, no -acc):
@@ -87,7 +87,7 @@ snit::type tacky_tags {
     variable Custom {}
     # The list's stamp, microseconds; 0 for a list never written.
     variable Ts 0
-    # The tagsync of every live account (attach/detach).
+    # The synced tags list of every live account (attach/detach; chatlist.tcl).
     variable Agents {}
 
     constructor args {

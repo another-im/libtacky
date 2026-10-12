@@ -2,10 +2,12 @@ snit::type tacky_client {
     # Install order matters: a module's constructor may register with one
     # installed before it (pubsub handlers, caps features), never after.
     # pubsub and caps therefore come first; message needs both (XEP-0490,
-    # XEP-0085), nick and the rest one or the other.
+    # XEP-0085), nick and the rest one or the other. pte_seal next: the
+    # modules that sync a list (chatlist, omemo, file) declare it there, and
+    # its <Ready> read of the seal keys goes out before their lists' reads.
     set mods {
-        pubsub caps bob message mam roster bookmarks presence avatar muc vcard
-        nick mood geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync tagsync chatpinsync autofetchsync omemochatsync omemotrustsync omemolink blocking clients push
+        pubsub caps pte_seal bob message mam roster bookmarks presence avatar muc vcard
+        nick mood geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify chatsync omemolink blocking clients push
         search adhoc disco captcha serverinfo mucsub
         ephemeral polls webxdc
         stickers stories spaces otr payment microblog

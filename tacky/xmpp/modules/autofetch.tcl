@@ -27,12 +27,12 @@
 # The stamp decides between devices: the newer list wins whole, an equal
 # one is ours (last writer wins, as the tags list).
 #
-# Sync is autofetchsync.tcl's, one per account, as tags.tcl's is
-# tagsync.tcl's: each account's private PEP node urn:tacky:autofetch:0
-# holds the whole list in one item, sealed to the account's own devices
-# and signed by the publishing one (chatsync sealFor / openSealed), so the
-# server can neither read it nor plant a host of its own; the agents
-# register here (attach) and are told to publish when the list changes. A
+# Sync is a synced list of pte_seal.tcl's on every account, declared by
+# file.tcl, as the tags' is: each account's private PEP node
+# urn:tacky:autofetch:0 holds the whole list in one item, sealed to the
+# account's own devices and signed by the publishing one, so the server can
+# neither read it nor plant a host of its own; the lists register here
+# (attach) and are told to publish when the list changes. A
 # newer list read from any account's node is applied here (applyRemote)
 # and passed on to the other accounts' nodes. Without an OMEMO identity the
 # list stays on this device.
@@ -56,7 +56,7 @@ snit::type tacky_autofetch {
     variable Hosts {}
     # The list's stamp, microseconds; 0 for a list never written.
     variable Ts 0
-    # The autofetchsync of every live account (attach/detach).
+    # The synced host list of every live account (attach/detach; file.tcl).
     variable Agents {}
 
     constructor args {

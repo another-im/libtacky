@@ -19,7 +19,7 @@
 # our device D (under its bundle's signature: omemo.tcl SetBundle), it is
 # compared with F: the same, D is trusted as the user's own verification
 # (omemo trust, which ends blind trust for our devices and syncs through
-# omemotrustsync); another, nothing is verified and <LinkVerifyFailed> says
+# the trust decisions list); another, nothing is verified and <LinkVerifyFailed> says
 # key_mismatch. Only after a match does it publish its claim on the private
 # PEP node urn:tacky:omemo-link:0, item id its own device id:
 #

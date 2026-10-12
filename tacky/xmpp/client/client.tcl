@@ -280,10 +280,10 @@ snit::type tacky_type {
     # XEP-0392 colours (modules/color.tcl): pure, per process, no account.
     component color -public color
     # The chat list's tags (modules/tags.tcl): one list for the installation,
-    # synced by every account's tagsync.
+    # synced on every account's node (pte_seal.tcl; chatlist.tcl declares it).
     component tags -public tags
     # The hosts whose files are fetched without asking (modules/autofetch.tcl):
-    # one list for the installation, synced by every account's autofetchsync.
+    # one list for the installation, synced on every account's node (pte_seal.tcl; file.tcl declares it).
     component autofetch -public autofetch
     component storage -public storage
     # `storage info` is the lock screen's request; snit keeps `info` for its
@@ -532,10 +532,10 @@ snit::type tacky_type {
             -cache-dir $options(-cache-dir)
         install color using tacky_color ${selfns}::color
         # The chat list's tags (modules/tags.tcl): the installation's, read
-        # from its settings; before the clients, whose tagsync attaches here.
+        # from its settings; before the clients, whose synced tags list attaches here.
         install tags using tacky_tags ${selfns}::tags -owner $self
         # The auto-download hosts (modules/autofetch.tcl), likewise before
-        # the clients, whose autofetchsync attaches here.
+        # the clients, whose synced host list attaches here.
         install autofetch using tacky_autofetch ${selfns}::autofetch -owner $self
         foreach jid [$self account list] {
             $self emit account <Added> -acc $jid

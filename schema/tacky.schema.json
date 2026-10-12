@@ -1552,7 +1552,7 @@
       }
     },
     "Tag": {
-      "doc": "One tag of the chat list (`tags list`): a named set of display filters a host narrows its list of conversations by, Telegram's folders. The three built-in ones (`all`, `unread`, `groupchats`) are fixed and never editable; custom ones are the user's, kept for the installation and synced to the account's other devices through every account's private PEP node urn:tacky:tags:0, sealed and signed as drafts are (tagsync.tcl).",
+      "doc": "One tag of the chat list (`tags list`): a named set of display filters a host narrows its list of conversations by, Telegram's folders. The three built-in ones (`all`, `unread`, `groupchats`) are fixed and never editable; custom ones are the user's, kept for the installation and synced to the account's other devices through every account's private PEP node urn:tacky:tags:0, sealed and signed as drafts are (pte_seal).",
       "kind": "object",
       "open": true,
       "fields": {
@@ -2268,7 +2268,7 @@
       }
     },
     "autofetch": {
-      "doc": "The hosts whose files a host fetches without asking: the user's whitelist, one list for every account at once. A file whose URL names a listed host, exactly, is fetched without asking, as long as it is no larger than the host's own size limit, which stays on each device and is no part of the list; a subdomain is a host of its own. libtacky's own automatic fetches (`file download -auto`, `http download -auto`) take a listed host whatever attachment_autofetch, attachment_autofetch_foreign or the sender would say, and follow a redirect to one. The list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:tacky:autofetch:0, sealed to the account's own devices and signed as drafts are (autofetchsync.tcl, chatsync.tcl), so the server can neither read it nor plant a host in it; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
+      "doc": "The hosts whose files a host fetches without asking: the user's whitelist, one list for every account at once. A file whose URL names a listed host, exactly, is fetched without asking, as long as it is no larger than the host's own size limit, which stays on each device and is no part of the list; a subdomain is a host of its own. libtacky's own automatic fetches (`file download -auto`, `http download -auto`) take a listed host whatever attachment_autofetch, attachment_autofetch_foreign or the sender would say, and follow a redirect to one. The list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:tacky:autofetch:0, sealed to the account's own devices and signed as drafts are (pte_seal), so the server can neither read it nor plant a host in it; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/autofetch.tcl"],
       "methods": {
@@ -2307,13 +2307,6 @@
           }
         }
       }
-    },
-    "autofetchsync": {
-      "doc": "The PEP sync behind `autofetch` for one account (autofetchsync.tcl): reads the account's urn:tacky:autofetch:0 node when the session is ready, applies a newer sealed list from it (an item that is not sealed, or not signed by a device of ours, is refused), and publishes the installation's list, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1), whenever it changes here. No methods: `autofetch` is the face hosts call.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/autofetchsync.tcl"],
-      "methods": {},
-      "events": {}
     },
     "avatar": {
       "doc": "XEP-0084 avatars: our own (publish, disable) and the cache of everyone else's.",
@@ -3281,7 +3274,7 @@
         },
         "pin": {
           "kind": "request",
-          "doc": "Pin a chat to the foot of the pinned run. The pin order is the account's and synced to its other devices through the private PEP node urn:tacky:chatpins:0, sealed to the account's own devices and signed as drafts are (chatpinsync.tcl); a newer list from another device replaces it whole, and without an OMEMO identity it stays on this device. Pinning a pinned chat changes nothing. Fails on a chat the list has no row for.",
+          "doc": "Pin a chat to the foot of the pinned run. The pin order is the account's and synced to its other devices through the private PEP node urn:tacky:chatpins:0, sealed to the account's own devices and signed as drafts are (pte_seal); a newer list from another device replaces it whole, and without an OMEMO identity it stays on this device. Pinning a pinned chat changes nothing. Fails on a chat the list has no row for.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -3336,13 +3329,6 @@
           }
         }
       }
-    },
-    "chatpinsync": {
-      "doc": "The PEP sync behind the chat list's pinned chats for one account (chatpinsync.tcl): reads the account's urn:tacky:chatpins:0 node when the session is ready, applies a newer sealed list from it, and publishes the account's pin order, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1), whenever `chatlist pin` or `unpin` changes it here. Pins made before the sync go up when the node is empty and give way to a list already there. Closed chats are not synced. No methods: `chatlist` is the face hosts call.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/chatpinsync.tcl"],
-      "methods": {},
-      "events": {}
     },
     "chats": {
       "doc": "Per-chat mute policy, pinned messages and drafts, synced to our other devices (NOTIFY.md §2-§3) through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed to our own devices under urn:tacky:sealed:1. Without an OMEMO identity drafts stay on this device and the mute list and pins go out in clear. Also which chats the host has on screen and how far down (show, hide, view, looking): memory-only, so the host hides its chats when the app goes to the background or the screen locks.",
@@ -7049,7 +7035,7 @@
       "methods": {
         "accept_identity": {
           "kind": "request",
-          "doc": "Accept a device's new identity key: forget the old key and session and start over, undecided (untrusted if the user had refused the device). Since 1.0.0-beta4 the acceptance goes to the account's other devices (omemotrustsync), which accept the same key when they see the device claim it.",
+          "doc": "Accept a device's new identity key: forget the old key and session and start over, undecided (untrusted if the user had refused the device). Since 1.0.0-beta4 the acceptance goes to the account's other devices (pte_seal), which accept the same key when they see the device claim it.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7250,7 +7236,7 @@
         },
         "set_enabled": {
           "kind": "request",
-          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken. Since 1.0.0-beta4 the choice goes to the account's other devices (omemochatsync), and one made there arrives as <Enabled> and <ChatState>.",
+          "doc": "Turn OMEMO on or off for a chat, or for a room by its bare JID: the user's choice, kept, and always above the default. Switched on for a peer with no device, a send fails closed rather than going out in the clear. Turning it on for a room that is not eligible is an error naming the reasons (OmemoRoomStatus.reasons), and changes nothing; turning it off is always taken. Since 1.0.0-beta4 the choice goes to the account's other devices (pte_seal), and one made there arrives as <Enabled> and <ChatState>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7261,7 +7247,7 @@
         },
         "set_mode": {
           "kind": "request",
-          "doc": "Choose the chat's OMEMO mode (OmemoMode): auto (\"Prefer OMEMO 2\": both versions, each device under the newest it speaks; the default), modern (\"Require OMEMO 2\": OMEMO 2 with XEP-0420 only; devices on the legacy list alone are not reached) or legacy (\"OMEMO 0.3 only\", for debugging). Whether the chat is encrypted at all is set_enabled (\"No encryption\" is set_enabled 0). Kept in the account's settings per chat, a room under its bare JID; another mode is refused ({OMEMO BAD_ARGS}). It decides what is sent, never what is read. Since 1.0.0-beta4 the mode goes to the account's other devices (omemochatsync), and one set there arrives as <ChatState>.",
+          "doc": "Choose the chat's OMEMO mode (OmemoMode): auto (\"Prefer OMEMO 2\": both versions, each device under the newest it speaks; the default), modern (\"Require OMEMO 2\": OMEMO 2 with XEP-0420 only; devices on the legacy list alone are not reached) or legacy (\"OMEMO 0.3 only\", for debugging). Whether the chat is encrypted at all is set_enabled (\"No encryption\" is set_enabled 0). Kept in the account's settings per chat, a room under its bare JID; another mode is refused ({OMEMO BAD_ARGS}). It decides what is sent, never what is read. Since 1.0.0-beta4 the mode goes to the account's other devices (pte_seal), and one set there arrives as <ChatState>.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7272,7 +7258,7 @@
         },
         "trust": {
           "kind": "request",
-          "doc": "Set a device's trust: undecided, trusted or untrusted. trusted alone is the user's own verification (OmemoTrust's verified); with blind 1, the device is trusted without being verified (blind trust for that one device, the new-device prompt's \"Blind trust\"), and does not end blind trust for that JID's other devices as a verified one does. untrusted is the prompt's \"Decline\". Since 1.0.0-beta4 the decision (not a blind one) goes to the account's other devices bound to the device's key (omemotrustsync), and applies there to that key alone; one made there arrives as <TrustChanged> and <TrustList>.",
+          "doc": "Set a device's trust: undecided, trusted or untrusted. trusted alone is the user's own verification (OmemoTrust's verified); with blind 1, the device is trusted without being verified (blind trust for that one device, the new-device prompt's \"Blind trust\"), and does not end blind trust for that JID's other devices as a verified one does. untrusted is the prompt's \"Decline\". Since 1.0.0-beta4 the decision (not a blind one) goes to the account's other devices bound to the device's key (pte_seal), and applies there to that key alone; one made there arrives as <TrustChanged> and <TrustList>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7456,24 +7442,10 @@
         }
       }
     },
-    "omemochatsync": {
-      "doc": "Since 1.0.0-beta4. The PEP sync behind the per-chat OMEMO choice for one account (omemochatsync.tcl): whether a chat is encrypted (omemo set_enabled) and its mode (omemo set_mode), for the chats with an explicit choice, as one list on the account's private node urn:tacky:omemo-chats:0 (`<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1) and stamped with the list's own time. Read when the session is ready and on every PEP event: a list that is not sealed, not signed by a device of ours, or no newer than the list here is refused, and one signed by a device of ours the user has not verified (one blind trust alone would encrypt to, which the server can add to our device list) is ignored, so the server can neither read it, switch encryption off, nor replay an old choice; a newer one replaces the choices here whole without being published back, told as omemo <Enabled>, <ChatState> and a room's <RoomStatus>. Published whenever set_enabled or set_mode changes a choice here; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/omemochatsync.tcl"],
-      "methods": {},
-      "events": {}
-    },
     "omemolink": {
-      "doc": "Since 1.0.0-beta7. The OMEMO verification a device link carries, for one account (omemolink.tcl). account link_device puts this device's OMEMO device id, its identity key's fingerprint and a one-time secret of 32 random bytes in the link (`omemo`, `ofp`, `osec`); the secret is kept in the account's store for a day (at most eight at a time). The device made from the link (add_from_uri) verifies the showing device once our server serves that device id with exactly that key, then publishes on the account's private PEP node urn:tacky:omemo-link:0, as item id its own device id, `<claim xmlns='urn:tacky:omemo-link:0' device='B' fp='FB' for='A' mac='M'/>`, M the base64 of HMAC-SHA-256(secret, \"urn:tacky:omemo-link:0\" NUL account NUL A NUL B NUL FB). The showing device verifies B when the MAC is one of its secrets' (constant-time; the secret is then spent and the claim retracted) and the key it pinned for B is FB. A wrong MAC, a replayed or expired one and a claim for another device verify nothing; a key that differs from the one vouched for is <LinkVerifyFailed>. A verification here is the user's own (it ends blind trust for our other devices and goes to them through omemotrustsync). What it changes is told as omemo <LinkVerified>, <TrustChanged> and <TrustList>. No methods: `account` and `omemo` are the face hosts call.",
+      "doc": "Since 1.0.0-beta7. The OMEMO verification a device link carries, for one account (omemolink.tcl). account link_device puts this device's OMEMO device id, its identity key's fingerprint and a one-time secret of 32 random bytes in the link (`omemo`, `ofp`, `osec`); the secret is kept in the account's store for a day (at most eight at a time). The device made from the link (add_from_uri) verifies the showing device once our server serves that device id with exactly that key, then publishes on the account's private PEP node urn:tacky:omemo-link:0, as item id its own device id, `<claim xmlns='urn:tacky:omemo-link:0' device='B' fp='FB' for='A' mac='M'/>`, M the base64 of HMAC-SHA-256(secret, \"urn:tacky:omemo-link:0\" NUL account NUL A NUL B NUL FB). The showing device verifies B when the MAC is one of its secrets' (constant-time; the secret is then spent and the claim retracted) and the key it pinned for B is FB. A wrong MAC, a replayed or expired one and a claim for another device verify nothing; a key that differs from the one vouched for is <LinkVerifyFailed>. A verification here is the user's own (it ends blind trust for our other devices and goes to them through pte_seal). What it changes is told as omemo <LinkVerified>, <TrustChanged> and <TrustList>. No methods: `account` and `omemo` are the face hosts call.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/omemolink.tcl"],
-      "methods": {},
-      "events": {}
-    },
-    "omemotrustsync": {
-      "doc": "Since 1.0.0-beta4. The PEP sync behind the user's OMEMO trust decisions for one account (omemotrustsync.tcl): each decision about a contact's device or another of ours -- `trusted` after checking it (omemo trust without -blind), `untrusted`, `undecided`, or a new key `accepted` (omemo accept_identity) -- bound to the fingerprint of the key it was about, on the account's private node urn:tacky:omemo-trust:0 (`<decisions xmlns='urn:tacky:omemo-trust:0'><device jid='J' id='D' fp='F' state='S' ts='T'/>...</decisions>`, T in microseconds), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1). A list that is not sealed, not signed by a device of ours, or no newer than the last applied or published is refused, and one signed by a device of ours the user has not verified (one blind trust alone would encrypt to, which the server can add to our device list) is ignored; within a list the newest stamp wins per device. A decision from another device applies here only to the same key, and only once this device has itself pinned that key (or, for `accepted`, seen it claimed) under a bundle's signature or the ratchet; until then it waits. A synced `trusted` counts as verified here (it ends blind trust for that contact), and a synced `accepted` accepts the same new key here when this device sees it claimed. What it changes is told as omemo <TrustChanged> and <TrustList>. Blind trust is never synced; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/omemotrustsync.tcl"],
       "methods": {},
       "events": {}
     },
@@ -7929,6 +7901,13 @@
           }
         }
       }
+    },
+    "pte_seal": {
+      "doc": "Since 1.0.0-beta9. Our own XEP-0477 (PTE) mechanism, urn:tacky:sealed:1, for one account (pte_seal.tcl): the seal every private node of the account is encrypted under, and the account's synced lists. An item is a content key sealed to each own device's seal key (published, signed by the device's OMEMO identity, on urn:tacky:drafts-keys:0) and the whole signed by the publishing device's OMEMO identity, bound to the node, the item id and its stamp; it is read only when published by this account, signed by a device of ours OMEMO would encrypt to, and opened with this device's key, so the server can neither read an item nor plant one. A device without an OMEMO identity seals nothing. The synced lists are one item, `current`, the whole list each time, stamped with the list's own time: read when the session is ready and on every PEP event, a newer one replacing the list here whole (merged per device for the trust decisions) without being published back, an older or equal one ignored, and the list here published when the node holds nothing, something older or nothing readable. The lists: the chat list's pinned chats (urn:tacky:chatpins:0, `chatlist pin`; closed chats are not synced, pins made before the sync go up when the node is empty and give way to a list already there); the installation's custom tags (urn:tacky:tags:0, `tags`) and auto-download hosts (urn:tacky:autofetch:0, `autofetch`), on every account's node; the per-chat OMEMO choice (urn:tacky:omemo-chats:0, `<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat; omemo set_enabled and set_mode, told as <Enabled>, <ChatState> and a room's <RoomStatus>); and the user's OMEMO trust decisions (urn:tacky:omemo-trust:0, `<decisions xmlns='urn:tacky:omemo-trust:0'><device jid='J' id='D' fp='F' state='S' ts='T'/>...</decisions>`, each bound to the fingerprint of the key it was about: `trusted` after checking it, `untrusted`, `undecided`, or a new key `accepted`; one applies here only to the same key, once this device has itself pinned it or, for `accepted`, seen it claimed; a synced `trusted` counts as verified here; blind trust is never synced; told as <TrustChanged> and <TrustList>). The two OMEMO lists are read only when signed by this device or one of ours the user verified (one blind trust alone would encrypt to may be the server's), so the server cannot switch encryption off, replay an old choice or decide a key. Before 1.0.0-beta9 each list had a module of its own (chatpinsync, tagsync, autofetchsync, omemochatsync, omemotrustsync) and the seal was chatsync's; the nodes and their items are unchanged. No methods: `chatlist`, `tags`, `autofetch` and `omemo` are the faces hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/pte_seal.tcl"],
+      "methods": {},
+      "events": {}
     },
     "push": {
       "doc": "XEP-0357 push targets this device wants registered with the account's server.",
@@ -8936,7 +8915,7 @@
       }
     },
     "tags": {
-      "doc": "The chat list's tags (Telegram's folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:tacky:tags:0, sealed to the account's own devices and signed as drafts are (tagsync.tcl, chatsync.tcl), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
+      "doc": "The chat list's tags (Telegram's folders): named sets of display filters a host shows its conversations under, one for every account at once. Three built-in tags are fixed (`all`: no filter; `unread`: unread chats; `groupchats`: rooms); custom tags are made, edited and removed here, and the active tag is the one in front on this device. The custom list belongs to the installation and is synced to the user's other devices through every account's private PEP node urn:tacky:tags:0, sealed to the account's own devices and signed as drafts are (pte_seal), so the server can neither read nor plant one; a newer list from any account wins. Without an OMEMO identity the list stays on this device.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/tags.tcl"],
       "methods": {
@@ -9005,13 +8984,6 @@
           }
         }
       }
-    },
-    "tagsync": {
-      "doc": "The PEP sync behind `tags` for one account (tagsync.tcl): reads the account's urn:tacky:tags:0 node when the session is ready, applies a newer sealed list from it, and publishes the installation's list, sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1), whenever it changes here. No methods: `tags` is the face hosts call.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/tagsync.tcl"],
-      "methods": {},
-      "events": {}
     },
     "transfer": {
       "doc": "The backend's HTTP transfer object; hosts answer its `file <Transfer>` through `file transfer_progress/transfer_done`.",
