@@ -966,6 +966,10 @@ snit::type tacky_omemo {
     # way is warned about once, not at every fetch; forgotten when one is
     # taken. Kept across reconnects, which refetch every bundle.
     variable RefusedBundles {}
+    # {jid device profile} -> the pre-key ids its bundle was last read
+    # without (bundleFromNode's skipped), warned about once a run the same
+    # way; not forgotten when the bundle is taken, which it then is.
+    variable SkippedPrekeys {}
     # {jid device profile} -> 1 once a key went to that device since the last key
     # exchange read from it: the answer such an exchange waits for (Unwrap's
     # ack_due). In memory: a reconnect is no answer, and a restart at worst
@@ -2292,10 +2296,18 @@ snit::type tacky_omemo {
                 if {[catch {
                     set parsed [::xmpp::client::omemo::bundleFromNode $bnode $p skipped]
                     if {[llength $skipped]} {
-                        jlog warn "OMEMO bundle fetch $jid/$dev ($p): ignoring\
-                            [llength $skipped] pre-key(s) with an unusable id\
-                            ([join $skipped {, }]); [llength [dict get $parsed prekeys]]\
-                            left"
+                        # Once per device a run, as a refusal is: a client
+                        # numbering its pre-keys from 0 publishes the same
+                        # id 0 at every fetch.
+                        set note "ignoring [llength $skipped] pre-key(s) with an unusable id\
+                            ([join $skipped {, }]); [llength [dict get $parsed prekeys]] left"
+                        set k [list $jid $dev $p]
+                        if {[dict getdef $SkippedPrekeys $k ""] ne $skipped} {
+                            jlog warn "OMEMO bundle fetch $jid/$dev ($p): $note"
+                            dict set SkippedPrekeys $k $skipped
+                        } else {
+                            jlog debug "OMEMO bundle fetch $jid/$dev ($p): $note (again)"
+                        }
                     }
                     $self SetBundle $jid $dev $parsed
                 } err opts]} {
@@ -2910,6 +2922,9 @@ snit::type tacky_omemo {
 
     # A bundle fetched for a device: checked, its key pinned at first sight,
     # and kept for the sessions to start from (Bundles). Raises
+    #   {TACKY_OMEMO ENCODING}   an OMEMO 2 bundle whose identity key is in
+    #                           OMEMO 0.3's form, 33 bytes beginning 0x05 (see
+    #                           below); nothing is recorded
     #   {TACKY_OMEMO CRYPTO}     the signed pre-key's signature does not
     #                           verify under the bundle's identity key; nothing
     #                           is recorded, so a forged first bundle cannot
@@ -2922,7 +2937,24 @@ snit::type tacky_omemo {
     #                           compromised
     method SetBundle {jid dev bundle} {
         set p [dict get $bundle profile]
-        set ik [::xmpp::client::omemo::raw [dict get $bundle identity_key]]
+        set ik [dict get $bundle identity_key]
+        # OMEMO 2 publishes the identity as a 32-byte Ed25519 key, and every
+        # OMEMO 2 client does (twomemo, libomemo-c and so QXmpp, libomemo.js,
+        # picomemo, this one). A :2 bundle with the X25519 key and its 0x05
+        # byte, its signed pre-key the same and libsignal's signature over
+        # those 33 bytes, is OMEMO 0.3's bundle under the :2 name: what this
+        # library's builds before 2026-09-30 published, whose :2 sessions
+        # were OMEMO 0.3's ratchet, which no OMEMO 2 client reads either.
+        # Its signature is the identity's own, but taking the device as
+        # speaking OMEMO 2 would start sessions it cannot read and, once
+        # proven, keep it from 0.3 (Downgraded); so it is refused, and named
+        # for what it is rather than as a bad signature.
+        if {$p eq "v2" && [string length $ik] == 33 && [string index $ik 0] eq "\x05"} {
+            return -code error -errorcode {TACKY_OMEMO ENCODING} \
+                "its OMEMO 2 bundle carries an OMEMO 0.3 identity key (33 bytes\
+                beginning 0x05, where OMEMO 2 publishes a 32-byte Ed25519 key)"
+        }
+        set ik [::xmpp::client::omemo::raw $ik]
         # Under 0.3 over the key in its 0x05 form, as every OMEMO 0.3 client
         # signs (XEdDSA); under OMEMO 2 over the 32 bytes, Ed25519 under the
         # identity in its Ed25519 form.

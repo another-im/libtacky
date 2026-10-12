@@ -2889,6 +2889,133 @@ test omemo-refused-bundle-is-warned-about-once {a device whose bundle is refused
         set ::logged
     } -result {warning debug debug}
 
+# The lines of the log at debug and above whose text matches $pattern, as
+# {level text} pairs, while $script runs.
+proc ::test::omemo::logged {pattern script} {
+    set ::logged {}
+    set old [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+    jlog configure -defaultlevel debug -logproc [list apply {{pattern r} {
+        if {[string match $pattern [dict get $r -text]]} {
+            lappend ::logged [list [dict get $r -level] [dict get $r -text]]
+        }
+    }} $pattern]
+    try {
+        uplevel 1 $script
+    } finally {
+        jlog configure -logproc [lindex $old 0] -defaultlevel [lindex $old 1]
+    }
+    return $::logged
+}
+
+# A signed pre-key libomemo-c made (1f0b37f, the C OMEMO under this library
+# until 2026-10-07; QXmpp 1.18, so Kaidan, publishes its :2 bundle the same
+# way): the :2 bundle as ec_public_key_get_ed, ec_public_key_get_mont and
+# session_signed_pre_key_get_signature_omemo give it, and the 0.3 form
+# beside it (ec_public_key_serialize and the libsignal signature), which
+# this library's builds before 2026-09-30 published under :2 as well. The
+# same vector is tacky-omemo's lib.rs
+# libomemo_c_signed_pre_keys_verify_under_their_own_profile_only.
+namespace eval ::test::omemo {
+    variable LIBOMEMO_C {
+        v2_identity de7bd9d9c50c7c51a94b9e62ddd0c587e9ae3c4887f1a7b1081c3cbfed940a7c
+        v2_signed_prekey 83d3932a1e141fe0cdd348332b85d77240d5df09f48f5b75be7a8e03d39d1b78
+        v2_signature 342a007ef1ea0a8b38966f794ec4e56e89d035c1594438d94fc36f152b8c32ce213346cf1b9e170ac616d4bb76ca7b04b7ae1cc2dd14531118a6ec65438a4204
+        legacy_identity 056b587b4f7e6c759822077a17f834d7b51f4d4fadecbbd732be88b105ae49fe25
+        legacy_signed_prekey 0583d3932a1e141fe0cdd348332b85d77240d5df09f48f5b75be7a8e03d39d1b78
+        legacy_signature f5762d6b4b9bfac1283720727c24b7b93b3417b3342acdd64eca61969339891f5bdc996be3389cd5db2ad8b012b14f3f49074044a33e46878beaba0e2921630a
+    }
+}
+
+# Romeo's device $dev offering, under :2, the libomemo-c signed pre-key in
+# form $form (v2 or legacy), its signature's byte 10 flipped with $forge.
+proc ::test::omemo::libomemoCOffers {dev form {forge 0}} {
+    variable ROMEO; variable LIBOMEMO_C
+    set sig [binary decode hex [dict get $LIBOMEMO_C ${form}_signature]]
+    if {$forge} {
+        set sig [string replace $sig 10 10 [format %c [expr {[scan [string index $sig 10] %c] ^ 1}]]]
+    }
+    set b [dict create profile v2 \
+        identity_key [binary decode hex [dict get $LIBOMEMO_C ${form}_identity]] \
+        signed_pre_key [binary decode hex [dict get $LIBOMEMO_C ${form}_signed_prekey]] \
+        signed_pre_key_id 1 signature $sig prekeys {}]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode v2 $dev] $dev \
+        [::xmpp::client::omemo::bundleToNode $b]
+}
+
+proc ::test::omemo::fetchThrice {jid dev p} {
+    foreach _ {1 2 3} {
+        c omemo FetchBundle $jid $dev $p {apply {args {}}}
+        settle
+    }
+}
+
+test omemo-own-bundles-verify-as-published {our own bundle under either profile, as published, written out as XML and read back, verifies as any device of ours fetching it checks it, under our one fingerprint} \
+    {*}$common -body {
+        ::test::omemo::up
+        set dev [c omemo device_id]
+        set out {}
+        foreach p {legacy v2} other {7001 7002} {
+            set node [srv item $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode $p $dev] \
+                [expr {$p eq "v2" ? $dev : "current"}]]
+            set back [::tacky::core::xml::parse [::tacky::core::xml::write $node]]
+            set b [::xmpp::client::omemo::bundleFromNode $back $p]
+            lappend out $p [catch {c omemo SetBundle $::test::omemo::JBARE $other $b} err] $err \
+                [expr {[c omemo Fingerprint $::test::omemo::JBARE $other] eq [c omemo own_fingerprint]}]
+        }
+        set out
+    } -result {legacy 0 {} 1 v2 0 {} 1}
+
+test omemo-v2-bundle-signed-by-libomemo-c-verifies {a :2 bundle as libomemo-c's clients publish it, XEdDSA under the Ed25519 identity over the 32-byte key, is taken with nothing logged at warning} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::libomemoCOffers 5001 v2
+        set log [::test::omemo::logged "*5001*" {
+            c omemo FetchBundle $::test::omemo::ROMEO 5001 v2 {apply {args {}}}
+            ::test::omemo::settle
+        }]
+        list [lmap l $log { lindex $l 0 }] \
+            [expr {[c omemo Fingerprint $::test::omemo::ROMEO 5001] ne ""}]
+    } -result {debug 1}
+
+test omemo-v2-bundle-with-a-forged-signature-is-refused {the same libomemo-c bundle with one bit of its signature flipped is refused and records no key} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::libomemoCOffers 5002 v2 1
+        set log [::test::omemo::logged "*signed pre-key's signature*" {
+            c omemo FetchBundle $::test::omemo::ROMEO 5002 v2 {apply {args {}}}
+            ::test::omemo::settle
+        }]
+        list [lmap l $log { lindex $l 0 }] [c omemo Fingerprint $::test::omemo::ROMEO 5002]
+    } -result {warning {}}
+
+test omemo-v2-bundle-in-omemo-0.3-form-is-refused-as-such-once {a :2 bundle carrying OMEMO 0.3's 33-byte identity key and libsignal's signature over the 33-byte key (what this library published under :2 before 2026-09-30) is refused, named for what it is, and warned about once over three fetches} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::libomemoCOffers 5003 legacy
+        set log [::test::omemo::logged "*5003 (v2): its OMEMO 2 bundle*" {
+            ::test::omemo::fetchThrice $::test::omemo::ROMEO 5003 v2
+        }]
+        list [lmap l $log { lindex $l 0 }] \
+            [string match "*carries an OMEMO 0.3 identity key*" [lindex $log 0 1]] \
+            [c omemo Fingerprint $::test::omemo::ROMEO 5003]
+    } -result {{warning debug debug} 1 {}}
+
+test omemo-unusable-prekey-id-is-warned-about-once {a bundle whose pre-key ids start at 0, as converse.js numbers them, is taken without that key, and the skipped id warned about at the first fetch only} \
+    {*}$common -body {
+        ::test::omemo::up
+        set b [$::R bundle legacy]
+        set pks [dict get $b prekeys]
+        dict set b prekeys [linsert $pks 0 [dict replace [lindex $pks 0] id 0]]
+        dict set b prekeys [lrange [dict get $b prekeys] 0 end-1]
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy $::test::omemo::RDEV] \
+            current [::xmpp::client::omemo::bundleToNode $b]
+        set log [::test::omemo::logged "*unusable id*" {
+            ::test::omemo::fetchThrice $::test::omemo::ROMEO $::test::omemo::RDEV legacy
+        }]
+        list [lmap l $log { lindex $l 0 }] [string match "*(0); * left*" [lindex $log 0 1]] \
+            [expr {[c omemo Fingerprint $::test::omemo::ROMEO $::test::omemo::RDEV] ne ""}]
+    } -result {{warning debug debug} 1 1}
+
 test omemo-v2-double-envelope-for-mixed-devices {a peer with one device on the :2 list and one on the legacy list alone gets both elements, 0.3 first; each device reads its own, and the extras ride in the :2 envelope only} \
     {*}$common -body {
         ::test::omemo::up

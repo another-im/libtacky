@@ -356,6 +356,46 @@ mod tests {
         assert_eq!(V2::verify(&two, b"spk", &[0; 64]), Err(Error::Encoding), "no point");
     }
 
+    fn hex<const N: usize>(text: &str) -> [u8; N] {
+        let bytes: Vec<u8> = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect();
+        bytes.try_into().unwrap()
+    }
+
+    /// A signed pre-key libomemo-c made (1f0b37f, the revision libtacky's C
+    /// OMEMO built on until 2026-10-07): `signal_protocol_key_helper_generate_signed_pre_key`
+    /// signs the key under both profiles, and the OMEMO 2 bundle is what
+    /// QXmpp 1.18 (Kaidan) publishes, the identity from
+    /// `ec_public_key_get_ed`, the key from `ec_public_key_get_mont` and
+    /// `session_signed_pre_key_get_signature_omemo` (QXmppOmemoManager_p.cpp).
+    /// Its :2 signature is XEdDSA's (`xed25519_sign`), an Ed25519 one under
+    /// that key, and verifies; the 0.3 bundle beside it verifies as 0.3, and
+    /// not as OMEMO 2 with its 0x05 bytes taken off, which is how a :2
+    /// bundle in 0.3's form reads; a bit flipped in either is refused.
+    #[test]
+    fn libomemo_c_signed_pre_keys_verify_under_their_own_profile_only() {
+        let v2_identity: Key = hex("de7bd9d9c50c7c51a94b9e62ddd0c587e9ae3c4887f1a7b1081c3cbfed940a7c");
+        let spk: Key = hex("83d3932a1e141fe0cdd348332b85d77240d5df09f48f5b75be7a8e03d39d1b78");
+        let v2_signature: Signature = hex("342a007ef1ea0a8b38966f794ec4e56e89d035c1594438d94fc36f152b8c32ce213346cf1b9e170ac616d4bb76ca7b04b7ae1cc2dd14531118a6ec65438a4204");
+        let legacy_identity: [u8; 33] = hex("056b587b4f7e6c759822077a17f834d7b51f4d4fadecbbd732be88b105ae49fe25");
+        let legacy_signature: Signature = hex("f5762d6b4b9bfac1283720727c24b7b93b3417b3342acdd64eca61969339891f5bdc996be3389cd5db2ad8b012b14f3f49074044a33e46878beaba0e2921630a");
+        let u: Key = legacy_identity[1..].try_into().unwrap();
+        let encoded = wire::encode_key::<Legacy>(&spk);
+
+        assert_eq!(xeddsa::verify_ed25519(&v2_identity, &spk, &v2_signature), Ok(()), "plain Ed25519");
+        assert_eq!(V2::verify(&v2_identity, &spk, &v2_signature), Ok(()));
+        assert_eq!(xeddsa::ed25519_to_montgomery(&v2_identity), Ok(u), "one identity");
+        assert_eq!(Legacy::verify(&u, &encoded, &legacy_signature), Ok(()));
+
+        // The u read as an Ed25519 key is no point about half the time.
+        assert!(V2::verify(&u, &spk, &legacy_signature).is_err(), "0.3's bundle read as OMEMO 2");
+        let mut forged = v2_signature;
+        forged[10] ^= 1;
+        assert_eq!(V2::verify(&v2_identity, &spk, &forged), Err(Error::Crypto));
+        let mut forged = legacy_signature;
+        forged[10] ^= 1;
+        assert_eq!(Legacy::verify(&u, &encoded, &forged), Err(Error::Crypto));
+    }
+
     #[test]
     fn errors_say_what_went_wrong() {
         for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "step"), (Error::Identity, "identity")] {
