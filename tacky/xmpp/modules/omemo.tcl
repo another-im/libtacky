@@ -505,6 +505,12 @@ namespace eval ::xmpp::client::omemo {
         if {$onerr ne ""} { {*}$onerr $message; return }
         jlog warn "OMEMO: $message ($code)"
     }
+    # The callbacks waiting on a fetch, each with $args; "" is no callback.
+    proc notify {callbacks args} {
+        foreach cb $callbacks {
+            if {$cb ne ""} { {*}$cb {*}$args }
+        }
+    }
 
     # Every device id an inventory (TakeInventory) names, and $own unless 0.
     proc inventoryDevices {inv own} {
@@ -521,6 +527,23 @@ namespace eval ::xmpp::client::omemo {
     proc b64out {bytes} { binary encode base64 $bytes }
     proc b64in {text} {
         binary decode base64 -strict [regsub -all {[ \t\r\n]} $text ""]
+    }
+
+    # A PEP query for a node's items (the one item $item when given), and
+    # the request that deletes a node of ours.
+    proc itemsQuery {node {item ""}} {
+        variable NS_PUBSUB
+        j pubsub -ns $NS_PUBSUB {
+            j items -node $node { if {$item ne ""} { j item -id $item } }
+        }
+    }
+    proc nodeDelete {node} {
+        variable NS_PUBSUB_OWNER
+        j pubsub -ns $NS_PUBSUB_OWNER { j delete -node $node }
+    }
+    # The query for one device's bundle: :2 keeps every device's on one node.
+    proc bundleQuery {p dev} {
+        itemsQuery [bundlesNode $p $dev] [expr {$p eq "v2" ? $dev : ""}]
     }
 
     # ---- device list ----
@@ -929,6 +952,8 @@ namespace eval ::xmpp::client::omemo {
     }
 }
 
+# Its methods call the procs above by their bare names (the path is set
+# after the type: snit::type resets its namespace's).
 snit::type tacky_omemo {
     option -client -readonly yes
 
@@ -1169,14 +1194,14 @@ snit::type tacky_omemo {
         # client without it cannot ingest a message at all. What needs the
         # extension refuses when it is reached, which for a plaintext
         # conversation is never.
-        if {![::xmpp::client::omemo::extension_present]} {
+        if {![extension_present]} {
             jlog warn "OMEMO is unavailable: no tacky::omemo in this build"
             set HaveExtension 0
             return
         }
         $self LoadAccount
         foreach p $::xmpp::client::omemo::PROFILES {
-            set node [::xmpp::client::omemo::devicesNode $p]
+            set node [devicesNode $p]
             $client pubsub handler $node [mymethod OnDevicelistEvent $p]
             $client caps addFeature ${node}+notify
         }
@@ -1202,13 +1227,13 @@ snit::type tacky_omemo {
     destructor {
         catch {$client bus unsubscribe $self}
         foreach p $::xmpp::client::omemo::PROFILES {
-            catch {$client pubsub unhandler [::xmpp::client::omemo::devicesNode $p]}
+            catch {$client pubsub unhandler [devicesNode $p]}
         }
-        catch {after cancel $RepublishToken}
-        catch {after cancel $SpkForgetToken}
-        catch {after cancel $NewDeviceRetry}
-        catch {after cancel $DecisionRetryToken}
-        dict for {key retry} $ListRetries { catch {after cancel [dict get $retry token]} }
+        after cancel $RepublishToken
+        after cancel $SpkForgetToken
+        after cancel $NewDeviceRetry
+        after cancel $DecisionRetryToken
+        dict for {key retry} $ListRetries { after cancel [dict get $retry token] }
         $self CancelOwnGone
         $self CancelBundleTimers
         $self CloseKeys
@@ -1224,11 +1249,11 @@ snit::type tacky_omemo {
     }
 
     method CancelBundleTimers {} {
-        dict for {key tok} $BundleTimers { catch {after cancel $tok} }
+        dict for {key tok} $BundleTimers { after cancel $tok }
         set BundleTimers [dict create]
-        dict for {key recheck} $PeerGone { catch {after cancel [dict get $recheck token]} }
+        dict for {key recheck} $PeerGone { after cancel [dict get $recheck token] }
         set PeerGone [dict create]
-        dict for {key recheck} $OwnNew { catch {after cancel [dict get $recheck token]} }
+        dict for {key recheck} $OwnNew { after cancel [dict get $recheck token] }
         set OwnNew [dict create]
     }
 
@@ -1246,40 +1271,50 @@ snit::type tacky_omemo {
     # on, and a ratchet that moved in memory and not on disk is the state a
     # crash must not find.
     method Save {args} {
+        set m $::xmpp::client::omemo::MODULE
         set ops {}
         foreach what $args {
             lassign $what kind jid dev p
-            if {$p eq ""} { set p legacy }
+            # The row's key and its value, "" for a row deleted.
             switch -- $kind {
                 ratchet {
-                    lappend ops [::tacky::core::storage::op_module_put $accountId \
-                        $::xmpp::client::omemo::MODULE ratchet [tacky::omemo::ratchet store to_bytes $Keys]]
+                    set key ratchet
+                    set value [tacky::omemo::ratchet store to_bytes $Keys]
                 }
                 own {
-                    lappend ops [::tacky::core::storage::op_module_put_text $accountId \
-                        $::xmpp::client::omemo::MODULE own [dict create device $Device rotated $Rotated]]
+                    set key own
+                    set value [dict create device $Device rotated $Rotated]
                 }
                 session {
+                    if {$p eq ""} { set p legacy }
                     set key session/$p/$jid/$dev
-                    if {[dict exists $Sessions [list $jid $dev $p]]} {
-                        lappend ops [::tacky::core::storage::op_module_put $accountId $::xmpp::client::omemo::MODULE \
-                            $key [tacky::omemo::ratchet session to_bytes [dict get $Sessions [list $jid $dev $p]]]]
-                    } else {
-                        lappend ops [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
-                    }
+                    set value [dict getdef $Sessions [list $jid $dev $p] ""]
+                    if {$value ne ""} { set value [tacky::omemo::ratchet session to_bytes $value] }
                 }
                 device {
                     set key device/$jid/$dev
-                    if {[dict exists $Devs $jid $dev]} {
-                        lappend ops [::tacky::core::storage::op_module_put_text $accountId \
-                            $::xmpp::client::omemo::MODULE $key [dict get $Devs $jid $dev]]
-                    } else {
-                        lappend ops [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
-                    }
+                    set value [dict getdef $Devs $jid $dev ""]
                 }
+            }
+            if {$value eq ""} {
+                lappend ops [::tacky::core::storage::op_module_delete $accountId $m $key]
+            } elseif {$kind in {own device}} {
+                lappend ops [::tacky::core::storage::op_module_put_text $accountId $m $key $value]
+            } else {
+                lappend ops [::tacky::core::storage::op_module_put $accountId $m $key $value]
             }
         }
         $store commit $ops
+    }
+
+    # One text row of $module, read or written on its own, and rows deleted.
+    method Text {module key} { $store module_get_text $accountId $module $key }
+    method PutText {module key value} {
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId $module $key $value]]
+    }
+    method DeleteRows {module keys} {
+        if {![llength $keys]} return
+        $store commit [lmap key $keys { ::tacky::core::storage::op_module_delete $accountId $module $key }]
     }
 
     # The identity from the store, and what we know of others with it. No
@@ -1325,19 +1360,18 @@ snit::type tacky_omemo {
     method EnsureAccount {{taken {}}} {
         if {[$self LoadAccount]} return
         for {set draw 1} {1} {incr draw} {
-            set dev [::xmpp::client::omemo::drawDeviceId]
+            set dev [drawDeviceId]
             if {$dev ni $taken} break
             jlog inform "OMEMO new device id $dev is already on our device list; drawing again"
             if {$draw >= $::xmpp::client::omemo::NEW_DEVICE_DRAWS} {
                 error "OMEMO: no free device id in $draw draws"
             }
         }
-        set ops {}
+        set gone {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE] {
-            if {[string match device/* $key]} continue
-            lappend ops [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE $key]
+            if {![string match device/* $key]} { lappend gone $key }
         }
-        if {[llength $ops]} { $store commit $ops }
+        $self DeleteRows $::xmpp::client::omemo::MODULE $gone
         set Keys [tacky::omemo::ratchet store new]
         set Device $dev
         set Rotated [clock seconds]
@@ -1369,7 +1403,7 @@ snit::type tacky_omemo {
             set Rotated $now
             set changed 1
         } elseif {$now - $Rotated >= $::xmpp::client::omemo::SPK_FORGET_SECONDS} {
-            catch {after cancel $SpkForgetToken}
+            after cancel $SpkForgetToken
             set SpkForgetToken [after $::xmpp::client::omemo::SPK_FORGET_DELAY_MS \
                 [mymethod ForgetPreviousSpk $Generation]]
         }
@@ -1413,7 +1447,7 @@ snit::type tacky_omemo {
         # with this device on it waits until the bundle is there (ListHeld).
         foreach p $::xmpp::client::omemo::PROFILES {
             $self PublishBundle $p 1
-            $self FetchDevicelist $accountJid $p [list apply {args {}}]
+            $self FetchDevicelist $accountJid $p
         }
     }
 
@@ -1477,7 +1511,7 @@ snit::type tacky_omemo {
         set NewDeviceLists {}
         set NewDeviceUnread {}
         set NewDeviceTries 0
-        catch {after cancel $NewDeviceRetry}
+        after cancel $NewDeviceRetry
         set NewDeviceRetry ""
         set taken [list]
         dict for {q devs} $lists { lappend taken {*}$devs }
@@ -1521,17 +1555,17 @@ snit::type tacky_omemo {
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
         $self CancelBundleTimers
-        catch {after cancel $RepublishToken}
+        after cancel $RepublishToken
         set RepublishToken ""
-        catch {after cancel $SpkForgetToken}
+        after cancel $SpkForgetToken
         set SpkForgetToken ""
-        catch {after cancel $NewDeviceRetry}
+        after cancel $NewDeviceRetry
         set NewDeviceRetry ""
         set AwaitingNewDevice 0
         set NewDeviceLists {}
         set NewDeviceUnread {}
         set NewDeviceTries 0
-        dict for {key retry} $ListRetries { catch {after cancel [dict get $retry token]} }
+        dict for {key retry} $ListRetries { after cancel [dict get $retry token] }
         set ListRetries [dict create]
         foreach v {ListHeld BundleUnavailable SendRefetch} { set $v [dict create] }
         $self CancelOwnGone
@@ -1582,7 +1616,7 @@ snit::type tacky_omemo {
     # with $known 0 when nothing was recorded (a missing node *is* recorded,
     # as an empty list), and $final 1 when the answer was the server's
     # settled one (listErrorIsFinal), 0 for a passing failure.
-    method FetchDevicelist {jid p cb} {
+    method FetchDevicelist {jid p {cb ""}} {
         set key [list $jid $p]
         if {[dict exists $ListWaiters $key]} {
             dict lappend ListWaiters $key $cb
@@ -1590,16 +1624,18 @@ snit::type tacky_omemo {
         }
         # A retry waiting for this list is this fetch.
         if {[dict exists $ListRetries $key]} {
-            catch {after cancel [dict get $ListRetries $key token]}
+            after cancel [dict get $ListRetries $key token]
             dict set ListRetries $key token ""
         }
         dict set ListWaiters $key [list $cb]
+        $self PepGet $jid [itemsQuery [devicesNode $p]] \
+            [mymethod OnFetchedDevicelist $Generation $jid $p]
+    }
+
+    # A query to $jid's PEP service, ours when $jid is our account.
+    method PepGet {jid payload command} {
         set to [expr {$jid eq $accountJid ? {} : [list -to $jid]}]
-        $client iq request -type get {*}$to \
-            -payload [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-                j items -node [::xmpp::client::omemo::devicesNode $p]
-            }] \
-            -command [mymethod OnFetchedDevicelist $Generation $jid $p]
+        $client iq request -type get {*}$to -payload $payload -command $command
     }
 
     method OnFetchedDevicelist {gen jid p stanza} {
@@ -1626,7 +1662,7 @@ snit::type tacky_omemo {
             # send -- unless a fresh identity is waiting for it, whose own
             # retries run then (OnOwnListForNewDevice).
             set noNode [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
-            set final [::xmpp::client::omemo::listErrorIsFinal $stanza]
+            set final [listErrorIsFinal $stanza]
             set known [expr {$noNode || ($jid ne $accountJid && $final)}]
             jlog debug "OMEMO $p device list of $jid: error\
                 ([xsearch $stanza error * -gather tag])[expr {$noNode ? ", no node" : ""}]"
@@ -1636,14 +1672,14 @@ snit::type tacky_omemo {
             } elseif {$jid ne $accountJid || !$AwaitingNewDevice} {
                 $self RetryDevicelist $jid $p
             }
-            foreach cb $waiters { {*}$cb $jid $p {} $known $final }
+            notify $waiters $jid $p {} $known $final
             return
         }
         dict unset ListRetries $key
         set devices [$self ParseDevicelist $stanza $p]
         jlog debug "OMEMO $p device list of $jid: [llength $devices] device(s) = $devices"
         $self ApplyDevicelist $jid $p $devices
-        foreach cb $waiters { {*}$cb $jid $p $devices 1 1 }
+        notify $waiters $jid $p $devices 1 1
     }
 
     # A list whose fetch failed for a passing reason, asked for again after
@@ -1663,7 +1699,7 @@ snit::type tacky_omemo {
         if {$jid eq $accountJid} {
             set delay [expr {min($delay, $::xmpp::client::omemo::OWN_LIST_RETRY_MAX_MS)}]
         }
-        set token [after $delay [mymethod FetchDevicelist $jid $p [list apply {args {}}]]]
+        set token [after $delay [mymethod FetchDevicelist $jid $p]]
         dict set ListRetries $key [dict create token $token tries [expr {$tries + 1}]]
     }
 
@@ -1691,7 +1727,7 @@ snit::type tacky_omemo {
             # A node's configuration changing says nothing about its items.
             if {[llength [xsearch $stanza event configuration]]} return
             jlog debug "OMEMO $p device list +notify from $jid carries no list; fetching it"
-            $self FetchDevicelist $jid $p [list apply {args {}}]
+            $self FetchDevicelist $jid $p
             return
         }
         jlog debug "OMEMO $p device list +notify from $jid: [llength $devices] device(s) = $devices"
@@ -1714,12 +1750,12 @@ snit::type tacky_omemo {
     method ParseDevicelist {stanza p {foundVar ""}} {
         if {$foundVar ne ""} { upvar 1 $foundVar found }
         set found 0
-        set node [::xmpp::client::omemo::listElementOf $stanza $p]
+        set node [listElementOf $stanza $p]
         if {$node eq ""} { return [list] }
         set found 1
         set skipped [list]
         set labels [dict create]
-        if {[catch {::xmpp::client::omemo::deviceListFromNode $node skipped labels} devices]} {
+        if {[catch {deviceListFromNode $node skipped labels} devices]} {
             jlog warn "OMEMO $p device list unreadable: $devices" -stanza $stanza
             return [list]
         }
@@ -1834,7 +1870,7 @@ snit::type tacky_omemo {
             if {$p eq "legacy" && $jid ne $accountJid
                     && $dev in [dict getdef $Lists [list $jid v2] {}]} continue
             if {[$self trustOf $jid $dev] in {untrusted compromised}} continue
-            $self FetchBundle $jid $dev $p [list apply {args {}}]
+            $self FetchBundle $jid $dev $p
         }
     }
 
@@ -1872,8 +1908,8 @@ snit::type tacky_omemo {
             set d
         }]
         set labels [expr {$p eq "v2" ? [$self ListLabels $devices] : {}}]
-        set item [::xmpp::client::omemo::deviceListToNode $p $devices $labels]
-        $self Publish [::xmpp::client::omemo::devicesNode $p] current $item $withOptions 0 \
+        set item [deviceListToNode $p $devices $labels]
+        $self Publish [devicesNode $p] current $item $withOptions 0 \
             [mymethod OnDevicelistPublished $p $devices $labels]
     }
 
@@ -1959,7 +1995,7 @@ snit::type tacky_omemo {
     # Recorded only on the ack: a failed or unanswered announce stays looking
     # un-announced, so the next +notify or reconnect republishes it.
     method OnDevicelistPublished {p devices labels withOptions stanza} {
-        set node [::xmpp::client::omemo::devicesNode $p]
+        set node [devicesNode $p]
         if {[xsearch $stanza -get @type] ne "error"} {
             dict set Lists [list $accountJid $p] $devices
             if {$p eq "v2"} { dict set Labels $accountJid $labels }
@@ -2070,12 +2106,8 @@ snit::type tacky_omemo {
     method PublishBundle {p {holdList 0}} {
         if {$Keys eq ""} return
         if {$holdList} { dict set ListHeld $p [dict getdef $ListHeld $p 0] }
-        set dev $Device
-        $client iq request -type get -payload [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-            j items -node [::xmpp::client::omemo::bundlesNode $p $dev] {
-                if {$p eq "v2"} { j item -id $dev }
-            }
-        }] -command [mymethod AfterFetchOwnBundle $Generation $p $holdList]
+        $self PepGet $accountJid [bundleQuery $p $Device] \
+            [mymethod AfterFetchOwnBundle $Generation $p $holdList]
     }
 
     method AfterFetchOwnBundle {gen p holdList stanza} {
@@ -2095,8 +2127,8 @@ snit::type tacky_omemo {
             return
         }
         set server [$self FindBundle $stanza $p $Device]
-        if {$server ne "" && ![catch {::xmpp::client::omemo::bundleFromNode $server $p} published]
-            && [::xmpp::client::omemo::sameBundle $published $local]} {
+        if {$server ne "" && ![catch {bundleFromNode $server $p} published]
+            && [sameBundle $published $local]} {
             if {$holdList} { $self ReleaseOwnList $p }
             return
         }
@@ -2108,7 +2140,7 @@ snit::type tacky_omemo {
     # 0x05 type byte (raw), OMEMO 2's as the 32 bytes, its identity the
     # Ed25519 form of the same key and its signature OMEMO 2's.
     method OwnBundle {p} {
-        set popt [::xmpp::client::omemo::popt $p]
+        set popt [popt $p]
         set b [tacky::omemo::ratchet store bundle $Keys {*}$popt]
         set spk [dict get $b signed_prekey]
         set t [expr {$p eq "v2" ? "" : "\x05"}]
@@ -2127,8 +2159,8 @@ snit::type tacky_omemo {
     method DoPublishBundle {p bundle {withOptions 1} {holdList 0}} {
         set dev $Device
         set itemId [expr {$p eq "v2" ? $dev : "current"}]
-        set item [::xmpp::client::omemo::bundleToNode $bundle]
-        $self Publish [::xmpp::client::omemo::bundlesNode $p $dev] $itemId $item $withOptions \
+        set item [bundleToNode $bundle]
+        $self Publish [bundlesNode $p $dev] $itemId $item $withOptions \
             [expr {$p eq "v2"}] [mymethod OnBundlePublished $p $bundle $holdList]
     }
 
@@ -2136,7 +2168,7 @@ snit::type tacky_omemo {
         if {[xsearch $stanza -get @type] ne "error"} {
             if {$Keys eq ""} return
             if {!$withOptions} {
-                $self MakeNodeOpen [::xmpp::client::omemo::bundlesNode $p $Device]
+                $self MakeNodeOpen [bundlesNode $p $Device]
             }
             if {$holdList} { $self ReleaseOwnList $p }
             return
@@ -2192,7 +2224,7 @@ snit::type tacky_omemo {
     # does (ResolvedBundleFetch), so a send waits for its recipients rather
     # than going out without them. $urgent puts the fetch at the head of the
     # queue: what a send is waiting for goes before a warm-up's.
-    method FetchBundle {jid dev p cb {urgent 0}} {
+    method FetchBundle {jid dev p {cb ""} {urgent 0}} {
         set key [list $jid $dev $p]
         if {[dict exists $BundleWaiters $key]} {
             dict lappend BundleWaiters $key $cb
@@ -2225,14 +2257,7 @@ snit::type tacky_omemo {
         set key [list $jid $dev $p]
         dict set BundleTimers $key [after $::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS \
             [mymethod OnBundleFetchTimeout $jid $dev $p]]
-        set to [expr {$jid eq $accountJid ? {} : [list -to $jid]}]
-        $client iq request -type get {*}$to \
-            -payload [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-                j items -node [::xmpp::client::omemo::bundlesNode $p $dev] {
-                    if {$p eq "v2"} { j item -id $dev }
-                }
-            }] \
-            -command [mymethod OnFetchedBundle $Generation $jid $dev $p]
+        $self PepGet $jid [bundleQuery $p $dev] [mymethod OnFetchedBundle $Generation $jid $dev $p]
     }
 
     # Waiters for a key, removing them and their timer, and sending the next
@@ -2241,7 +2266,7 @@ snit::type tacky_omemo {
     # key asked for since, queued or not).
     method TakeBundleWaiters {key} {
         if {[dict exists $BundleTimers $key]} {
-            catch {after cancel [dict get $BundleTimers $key]}
+            after cancel [dict get $BundleTimers $key]
             dict unset BundleTimers $key
         }
         set at [lsearch -exact $BundleQueue $key]
@@ -2260,7 +2285,7 @@ snit::type tacky_omemo {
         jlog debug "OMEMO bundle fetch $jid/$dev ($p): timed out, giving up"
         dict set Bundles [list $jid $dev $p] failed 1
         if {$jid ne $accountJid} { $self PeerBundleUnavailable $jid $dev $p 0 }
-        foreach cb $waiters { {*}$cb $jid $dev $p 0 }
+        notify $waiters $jid $dev $p 0
         $self ResolvedBundleFetch $jid
     }
 
@@ -2293,7 +2318,7 @@ snit::type tacky_omemo {
                 set rowBefore [$self Row $jid $dev]
                 set skipped [list]
                 if {[catch {
-                    set parsed [::xmpp::client::omemo::bundleFromNode $bnode $p skipped]
+                    set parsed [bundleFromNode $bnode $p skipped]
                     if {[llength $skipped]} {
                         # Once per device a run, as a refusal is: a client
                         # numbering its pre-keys from 0 publishes the same
@@ -2358,20 +2383,20 @@ snit::type tacky_omemo {
             if {$gone} {
                 $self OwnBundleGone $dev $p
             } elseif {$ok && [dict exists $OwnNew [list $dev $p]]} {
-                catch {after cancel [dict get $OwnNew [list $dev $p] token]}
+                after cancel [dict get $OwnNew [list $dev $p] token]
                 dict unset OwnNew [list $dev $p]
                 if {[dict exists $OwnGone [list $dev $p]]} {
-                    catch {after cancel [dict get $OwnGone [list $dev $p]]}
+                    after cancel [dict get $OwnGone [list $dev $p]]
                     dict unset OwnGone [list $dev $p]
                 }
             } elseif {[dict exists $OwnGone [list $dev $p]]} {
                 # Anything but the server's word that it is not there -- a
                 # bundle, a bad bundle, another error -- starts over.
-                catch {after cancel [dict get $OwnGone [list $dev $p]]}
+                after cancel [dict get $OwnGone [list $dev $p]]
                 dict unset OwnGone [list $dev $p]
             }
         }
-        foreach cb $waiters { {*}$cb $jid $dev $p $ok }
+        notify $waiters $jid $dev $p $ok
         $self ResolvedBundleFetch $jid
     }
 
@@ -2400,7 +2425,7 @@ snit::type tacky_omemo {
         dict unset BundleUnavailable $key
         dict unset SendRefetch $key
         if {[dict exists $PeerGone $key]} {
-            catch {after cancel [dict get $PeerGone $key token]}
+            after cancel [dict get $PeerGone $key token]
             dict unset PeerGone $key
         }
     }
@@ -2411,7 +2436,7 @@ snit::type tacky_omemo {
         dict set PeerGone $key token ""
         # Off the list since: nobody asks for it.
         if {$dev ni [dict getdef $Lists [list $jid $p] {}]} return
-        $self FetchBundle $jid $dev $p [list apply {args {}}]
+        $self FetchBundle $jid $dev $p
     }
 
     # A send to $chatJid under the profiles $ps found no device to encrypt
@@ -2431,7 +2456,7 @@ snit::type tacky_omemo {
                         && ![dict get $BundleUnavailable $key]} {
                     jlog debug "OMEMO $chatJid/$dev ($p): no bundle yet; a send asks again"
                     dict set SendRefetch $key 1
-                    $self FetchBundle $chatJid $dev $p [list apply {args {}}] 1
+                    $self FetchBundle $chatJid $dev $p {} 1
                     set wait 1
                 }
             }
@@ -2489,14 +2514,14 @@ snit::type tacky_omemo {
         if {![dict exists $OwnNew $key]} return
         dict set OwnNew $key token ""
         if {$dev ni [dict getdef $Lists [list $accountJid $p] {}]} return
-        $self FetchBundle $accountJid $dev $p [list apply {args {}}]
+        $self FetchBundle $accountJid $dev $p
     }
 
     method RecheckOwnBundle {dev p} {
         set key [list $dev $p]
         if {![dict exists $OwnGone $key]} return
         dict set OwnGone $key ""
-        $self FetchBundle $accountJid $dev $p [list apply {args {}}]
+        $self FetchBundle $accountJid $dev $p
     }
 
     # Take $dev off our $p list. The prunes of one burst go out as one
@@ -2602,8 +2627,7 @@ snit::type tacky_omemo {
             dict for {dev at} $pruned {
                 if {$at < $cutoff} { dict unset pruned $dev }
             }
-            catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
-                $::xmpp::client::omemo::OWN_MODULE idle $pruned]]}
+            catch {$self PutText $::xmpp::client::omemo::OWN_MODULE idle $pruned}
         }
     }
 
@@ -2615,7 +2639,7 @@ snit::type tacky_omemo {
     # archive that would show it is read only after the first list applies.
     method NoteWatching {} {
         set now [clock seconds]
-        if {[catch {$store module_get_text $accountId $::xmpp::client::omemo::OWN_MODULE watched} at]
+        if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE watched} at]
                 || ![string is wide -strict $at] || $at <= 0} {
             set AwayFor -1
         } else {
@@ -2625,13 +2649,12 @@ snit::type tacky_omemo {
     }
 
     method StoreWatched {} {
-        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
-            $::xmpp::client::omemo::OWN_MODULE watched [clock seconds]]]}
+        catch {$self PutText $::xmpp::client::omemo::OWN_MODULE watched [clock seconds]}
     }
 
     # device -> when PruneIdleOwn last took it off our lists (unix seconds).
     method IdlePrunedAt {} {
-        if {[catch {$store module_get_text $accountId $::xmpp::client::omemo::OWN_MODULE idle} v]
+        if {[catch {$self Text $::xmpp::client::omemo::OWN_MODULE idle} v]
                 || [catch {dict size $v}]} {
             return [dict create]
         }
@@ -2641,11 +2664,11 @@ snit::type tacky_omemo {
     }
 
     method CancelOwnGone {} {
-        dict for {key tok} $OwnGone { catch {after cancel $tok} }
+        dict for {key tok} $OwnGone { after cancel $tok }
         set OwnGone [dict create]
         set OwnPruned [dict create]
         set OwnIdle [dict create]
-        catch {after cancel $OwnPruneToken}
+        after cancel $OwnPruneToken
         set OwnPruneToken ""
     }
 
@@ -2659,7 +2682,7 @@ snit::type tacky_omemo {
                     set id [xsearch $item -get @id]
                     if {$id ne "" && $id != $dev} continue
                 }
-                set found [xsearch $item bundle -ns [::xmpp::client::omemo::ns $p]]
+                set found [xsearch $item bundle -ns [ns $p]]
                 if {[llength $found]} { return [lindex $found 0] }
             }
         }
@@ -2883,17 +2906,17 @@ snit::type tacky_omemo {
     method StartSession {jid dev bundle} {
         set p [dict get $bundle profile]
         set spk [dict create id [dict get $bundle signed_pre_key_id] \
-            key [::xmpp::client::omemo::raw [dict get $bundle signed_pre_key]] \
+            key [raw [dict get $bundle signed_pre_key]] \
             signature [dict get $bundle signature]]
-        set opts [list -identity [::xmpp::client::omemo::raw [dict get $bundle identity_key]] -signed_prekey $spk]
+        set opts [list -identity [raw [dict get $bundle identity_key]] -signed_prekey $spk]
         set pks [dict get $bundle prekeys]
         if {[llength $pks]} {
             binary scan [tacky::crypto::random 4] Iu r
             set pk [lindex $pks [expr {$r % [llength $pks]}]]
-            lappend opts -prekey [dict create id [dict get $pk id] key [::xmpp::client::omemo::raw [dict get $pk key]]]
+            lappend opts -prekey [dict create id [dict get $pk id] key [raw [dict get $pk key]]]
         }
         set sess [tacky::omemo::ratchet session initiate $Keys {*}$opts \
-            {*}[::xmpp::client::omemo::popt $p]]
+            {*}[popt $p]]
         $self SetSession $jid $dev $sess $p
         $self Save [list session $jid $dev $p]
         return $sess
@@ -2945,15 +2968,15 @@ snit::type tacky_omemo {
                 "its OMEMO 2 bundle carries an OMEMO 0.3 identity key (33 bytes\
                 beginning 0x05, where OMEMO 2 publishes a 32-byte Ed25519 key)"
         }
-        set ik [::xmpp::client::omemo::raw $ik]
+        set ik [raw $ik]
         # Under 0.3 over the key in its 0x05 form, as every OMEMO 0.3 client
         # signs (XEdDSA); under OMEMO 2 over the 32 bytes, Ed25519 under the
         # identity in its Ed25519 form.
-        set spk [::xmpp::client::omemo::raw [dict get $bundle signed_pre_key]]
+        set spk [raw [dict get $bundle signed_pre_key]]
         if {$p ne "v2"} { set spk \x05$spk }
         if {[catch {tacky::omemo::ratchet verify $ik $spk [dict get $bundle signature] \
-                {*}[::xmpp::client::omemo::popt $p]} ok] || !$ok
-                || [catch {::xmpp::client::omemo::pinOf $p $ik} key]} {
+                {*}[popt $p]} ok] || !$ok
+                || [catch {pinOf $p $ik} key]} {
             return -code error -errorcode {TACKY_OMEMO CRYPTO} \
                 "the signed pre-key's signature does not verify under the identity key"
         }
@@ -3237,7 +3260,7 @@ snit::type tacky_omemo {
     method Unwrap {jid enc when} {
         set dev [dict get $enc sender_device]
         set p [dict get $enc profile]
-        set popt [::xmpp::client::omemo::popt $p]
+        set popt [popt $p]
         if {![string is entier -strict $dev] || $dev <= 0 || $dev > 0x7fffffff} {
             error "sender device $dev is no device id"
         }
@@ -3313,7 +3336,7 @@ snit::type tacky_omemo {
                     # another key than the pin, it is the key change below;
                     # under the pin, the session was the stale one, and the
                     # exchange starts a session afresh.
-                    set key [::xmpp::client::omemo::pinOf $p \
+                    set key [pinOf $p \
                         [tacky::omemo::ratchet session prekey_identity [dict get $mine data] {*}$popt]]
                     if {$row ne "" && [dict get $row key] ne $key} {
                         if {![$self AutoAcceptKey $jid $dev $key]} {
@@ -3346,7 +3369,7 @@ snit::type tacky_omemo {
         }
         set saves [list [list session $jid $dev $p]]
         set remote [tacky::omemo::ratchet session remote_identity $sess]
-        set key [::xmpp::client::omemo::pinOf $p $remote]
+        set key [pinOf $p $remote]
         if {$row ne "" && [dict get $row key] ne $key && [$self AutoAcceptKey $jid $dev $key]} {
             # Taken under blind trust: the old key's sessions went with it,
             # and the one just read under the new key is the device's now.
@@ -3375,7 +3398,7 @@ snit::type tacky_omemo {
             dict lappend row proven $p
             if {$dev ni [dict getdef $Lists [list $jid $p] {}]} { dict set d trust_changed 1 }
         }
-        if {$p eq "v2"} { dict set row key_v2 [binary encode hex [::xmpp::client::omemo::raw $remote]] }
+        if {$p eq "v2"} { dict set row key_v2 [binary encode hex [raw $remote]] }
         dict set d sender_fingerprint $key
         dict set d sender_trust [dict get $row trust]
         dict set d heartbeat_due [tacky::omemo::ratchet session wants_heartbeat $sess]
@@ -3437,7 +3460,7 @@ snit::type tacky_omemo {
         if {$rowBefore eq ""} { $self NewRowMade $jid $dev }
         if {$provisional} {
             dict set Provisional $jid $dev $p
-            $self FetchDevicelist $jid $p [list apply {args {}}]
+            $self FetchDevicelist $jid $p
         }
         return $d
     }
@@ -3599,7 +3622,7 @@ snit::type tacky_omemo {
         # The chat a 0.3 session the plan starts is told in (LegacyStarted).
         try {
             if {[string match {*\?join} $chatJid]} {
-                set to [::xmpp::client::omemo::roomOf $chatJid]
+                set to [roomOf $chatJid]
                 set NoticeChat "$to?join"
                 set r [$self PlanRoom $to [$self ModeProfiles $to]]
             } else {
@@ -3622,7 +3645,7 @@ snit::type tacky_omemo {
                 set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
             }
             set keys [$self Wrap [dict get $r targets] $p [dict get $sealed key_material]]
-            lappend out [::xmpp::client::omemo::encToNode [dict create profile $p \
+            lappend out [encToNode [dict create profile $p \
                 sender_device $Device keys $keys iv [dict getdef $sealed iv ""] \
                 payload [dict get $sealed ciphertext]]]
         }
@@ -3637,7 +3660,7 @@ snit::type tacky_omemo {
         set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
         set r [$self LegacyPlan $chatJid]
         set keys [$self Wrap [dict get $r targets] legacy [dict get $sealed key_material]]
-        return [::xmpp::client::omemo::encToNode [dict create profile legacy \
+        return [encToNode [dict create profile legacy \
             sender_device $Device keys $keys iv [dict get $sealed iv] \
             payload [dict get $sealed ciphertext]]]
     }
@@ -3646,7 +3669,7 @@ snit::type tacky_omemo {
     # keyTransport): refused when the chat's mode is modern.
     method LegacyPlan {chatJid} {
         set room [string match {*\?join} $chatJid]
-        set bare [expr {$room ? [::xmpp::client::omemo::roomOf $chatJid] : [jid bare $chatJid]}]
+        set bare [expr {$room ? [roomOf $chatJid] : [jid bare $chatJid]}]
         if {"legacy" ni [$self ModeProfiles $bare]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
                 "$bare is set to OMEMO 2 alone, and this is sent under OMEMO 0.3"
@@ -3682,7 +3705,7 @@ snit::type tacky_omemo {
         $self RequirePeerDevices $chatJid $ps
         foreach p $ps {
             if {![dict exists $Lists [list $accountJid $p]]} {
-                $self FetchDevicelist $accountJid $p [list apply {args {}}]
+                $self FetchDevicelist $accountJid $p
                 return -code error -errorcode TACKY_OMEMO_NOT_READY "own $p device list not fetched yet"
             }
         }
@@ -3718,11 +3741,11 @@ snit::type tacky_omemo {
     method FetchMissing {r urgent} {
         foreach entry [dict get $r missing_device_lists] {
             lassign $entry jid p
-            $self FetchDevicelist $jid $p [list apply {args {}}]
+            $self FetchDevicelist $jid $p
         }
         foreach entry [dict get $r missing_bundles] {
             lassign $entry jid dev p
-            $self FetchBundle $jid $dev $p [list apply {args {}}] $urgent
+            $self FetchBundle $jid $dev $p {} $urgent
         }
     }
 
@@ -3737,7 +3760,7 @@ snit::type tacky_omemo {
         set iv [tacky::crypto::random 12]
         set r [$self LegacyPlan [jid bare $peerBare]]
         set keys [$self Wrap [dict get $r targets] legacy $key]
-        return [dict create enc [::xmpp::client::omemo::encToNode [dict create profile legacy \
+        return [dict create enc [encToNode [dict create profile legacy \
             sender_device $Device keys $keys iv $iv payload ""]] key $key iv $iv]
     }
 
@@ -3773,7 +3796,7 @@ snit::type tacky_omemo {
             set reason [expr {$KtStatus ne "" ? $KtStatus : $kind}]
             return [dict create status $reason reason $reason device $dev fingerprint $fp]
         }
-        return [dict create status ok key $key iv [dict get [::xmpp::client::omemo::encFromNode $encNode] iv] \
+        return [dict create status ok key $key iv [dict get [encFromNode $encNode] iv] \
             device $dev fingerprint $fp trust [$self trustOf $peer $dev]]
     }
 
@@ -3868,7 +3891,7 @@ snit::type tacky_omemo {
             [$self SceSeal [list $payloadNode] $target] -profile v2]
         set keys [$self Wrap [dict get $r targets] v2 [dict get $sealed key_material]]
         return [::xmpp::client::pte::wrap [jid bare $accountJid] $::xmpp::client::pte::OMEMO2 \
-            [::xmpp::client::omemo::encToNode [dict create profile v2 sender_device $Device \
+            [encToNode [dict create profile v2 sender_device $Device \
                 keys $keys iv "" payload [dict get $sealed ciphertext]]]]
     }
 
@@ -3894,7 +3917,7 @@ snit::type tacky_omemo {
             return -code error -errorcode {TACKY_PTE BY} "the item names another publisher"
         }
         set enc [dict get $w inner]
-        if {[::xmpp::client::omemo::profileOf $enc] ne "v2"} {
+        if {[profileOf $enc] ne "v2"} {
             return -code error -errorcode {TACKY_PTE MALFORMED} "no OMEMO 2 <encrypted/> inside"
         }
         if {$Keys eq ""} {
@@ -3924,7 +3947,7 @@ snit::type tacky_omemo {
         foreach p $ps {
             if {![dict exists $Lists [list $chatJid $p]]} {
                 lappend unknown $p
-                $self FetchDevicelist $chatJid $p [list apply {args {}}]
+                $self FetchDevicelist $chatJid $p
             } elseif {[llength [dict get $Lists [list $chatJid $p]]]} {
                 set any 1
             }
@@ -3962,7 +3985,7 @@ snit::type tacky_omemo {
     method FindEncrypted {stanza} {
         set byProfile [dict create]
         foreach n [xsearch $stanza encrypted] {
-            set p [::xmpp::client::omemo::profileOf $n]
+            set p [profileOf $n]
             if {$p ne ""} { dict lappend byProfile $p $n }
         }
         dict for {p nodes} $byProfile {
@@ -3976,12 +3999,12 @@ snit::type tacky_omemo {
         set legacy [lindex [dict getdef $byProfile legacy {}] 0]
         if {$v2 eq ""} { return $legacy }
         if {$legacy eq ""} { return $v2 }
-        if {[catch {::xmpp::client::omemo::encFromNode $v2} enc]
+        if {[catch {encFromNode $v2} enc]
                 || ![string is integer -strict [dict get $enc sender_device]]
                 || [$self KeyedForUs $enc]} {
             return $v2
         }
-        if {![catch {::xmpp::client::omemo::encFromNode $legacy} enc] && [$self KeyedForUs $enc]} {
+        if {![catch {encFromNode $legacy} enc] && [$self KeyedForUs $enc]} {
             return $legacy
         }
         return $v2
@@ -4060,8 +4083,8 @@ snit::type tacky_omemo {
         set children [list [dict create tag body tail {} children {} ns {} attrs {} \
             body "\[$name\] This message is encrypted with $name, which this client cannot read."]]
         foreach c [dict get $origStanza children] {
-            if {[::xmpp::client::omemo::inTable $::xmpp::client::omemo::SERVER_SIDE $c]
-                    || [::xmpp::client::omemo::inTable $::xmpp::client::omemo::PEER_SIGNALS $c]} {
+            if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
+                    || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]} {
                 lappend children $c
             }
         }
@@ -4137,7 +4160,7 @@ snit::type tacky_omemo {
             # has published no keys. The chat gets the placeholder, not
             # silence.
             jlog warn "OMEMO: no identity yet; message not for this device" -stanza $stanza
-            lassign [Failed not_for_us "" [::xmpp::client::omemo::profileOf $encNode] $sid] \
+            lassign [Failed not_for_us "" [profileOf $encNode] $sid] \
                 kind body fp p dev reason
             $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
                 -reason $reason -text $body
@@ -4147,7 +4170,7 @@ snit::type tacky_omemo {
         if {$room ne ""} {
             set peerJid [$self RoomSender $room $stanza 0]
             if {$peerJid eq ""} {
-                lassign [Failed unknown_sender "" [::xmpp::client::omemo::profileOf $encNode] $sid] \
+                lassign [Failed unknown_sender "" [profileOf $encNode] $sid] \
                     kind body fp p dev reason
                 $client emit omemo <DecryptFailed> -jid $from -device $dev \
                     -reason $reason -text $body -room $room
@@ -4184,7 +4207,7 @@ snit::type tacky_omemo {
         if {[xsearch $stanza -get @type] eq "groupchat"} { return "" }
         set from [xsearch $stanza -get @from]
         if {$from eq "" || ![jid valid $from] || [jid resource $from] eq ""} { return "" }
-        set room [::xmpp::client::omemo::roomOf [jid bare $from]]
+        set room [roomOf [jid bare $from]]
         if {$room eq "" || $room eq $accountJid || ![$self IsRoom $room]} { return "" }
         return $room
     }
@@ -4240,7 +4263,7 @@ snit::type tacky_omemo {
     proc Malformed {encNode} {
         set sid [xsearch $encNode header -get @sid]
         if {![string is entier -strict $sid] || $sid <= 0 || $sid > 0x7fffffff} { set sid 0 }
-        return [Failed malformed "" [::xmpp::client::omemo::profileOf $encNode] $sid]
+        return [Failed malformed "" [profileOf $encNode] $sid]
     }
 
     # One <encrypted/> through Unwrap, with every side effect: trust events
@@ -4258,7 +4281,7 @@ snit::type tacky_omemo {
     # and the rest of its <content/> comes back as the result's seventh
     # element, `content`, for SynthesisePlain.
     method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0}} {
-        set p [::xmpp::client::omemo::profileOf $encNode]
+        set p [profileOf $encNode]
         if {[dict exists $encNode refused]} {
             jlog warn "OMEMO $p from $peerJid: [dict get $encNode refused], refused"
             return {}
@@ -4275,7 +4298,7 @@ snit::type tacky_omemo {
             if {!$hasPayload} { return [list keytransport "" "" $p $dev ""] }
             return [Failed not_for_us "" $p $dev]
         }
-        if {[catch {$self Unwrap $peerJid [::xmpp::client::omemo::encFromNode $encNode] $when} d opts]} {
+        if {[catch {$self Unwrap $peerJid [encFromNode $encNode] $when} d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
                 jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
             } else {
@@ -4348,7 +4371,7 @@ snit::type tacky_omemo {
                 # Asked for again, so a device that has only just listed
                 # itself is read from its next message on (it repeats the
                 # key exchange until it is answered).
-                $self FetchDevicelist $peerJid $p [list apply {args {}}]
+                $self FetchDevicelist $peerJid $p
                 if {!$hasPayload} { return [list keytransport "" $fp $p $dev ""] }
                 return [Failed unlisted $fp $p $dev]
             }
@@ -4501,13 +4524,13 @@ snit::type tacky_omemo {
             dict set out archived [dict get $origStanza archived]
         }
         set bodyChild [dict create tag body body $plaintext tail {} children {} ns {} attrs {}]
-        set emeNs [expr {$p eq "" ? [::xmpp::client::omemo::ns legacy] : [::xmpp::client::omemo::ns $p]}]
+        set emeNs [expr {$p eq "" ? [ns legacy] : [ns $p]}]
         set emeChild [dict create tag encryption body {} tail {} children {} \
             ns $::xmpp::client::omemo::NS_EME attrs [dict create namespace $emeNs name OMEMO]]
         set children [list $bodyChild $emeChild]
         set droppedIn {}
         foreach c $content {
-            if {[::xmpp::client::omemo::inTable $::xmpp::client::omemo::SERVER_SIDE $c]
+            if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
                     || [dict get $c tag] in {body encrypted encryption envelope}} {
                 lappend droppedIn [dict get $c tag]
                 continue
@@ -4520,9 +4543,9 @@ snit::type tacky_omemo {
         set droppedOut {}
         foreach c [dict get $origStanza children] {
             if {[dict get $c tag] in {encrypted body encryption}} continue
-            if {[::xmpp::client::omemo::outsideOk $c $p]} {
+            if {[outsideOk $c $p]} {
                 if {$p eq "legacy" && [dict get $c tag] in {file-sharing reference}} {
-                    set c [::xmpp::client::omemo::legacyShare $c]
+                    set c [legacyShare $c]
                 }
                 # Read from the clear, not the envelope: never serialised.
                 if {[dict get $c tag] eq "fallback"} { dict set c outside 1 }
@@ -4564,11 +4587,11 @@ snit::type tacky_omemo {
             if {$foreign eq ""} { return $msgNode }
             return [$self SynthesiseUnreadable $msgNode {*}$foreign]
         }
-        set p [::xmpp::client::omemo::profileOf $encNode]
+        set p [profileOf $encNode]
         # A room's archive: the sender is the occupant the room vouches for
         # (RoomDecrypt), never the room's own JID in @from.
         if {[xsearch $msgNode -get @type] eq "groupchat"} {
-            set room [::xmpp::client::omemo::roomOf [xsearch $msgNode -get @from]]
+            set room [roomOf [xsearch $msgNode -get @from]]
             if {$room eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
@@ -4644,7 +4667,7 @@ snit::type tacky_omemo {
     # remember. Through catch: a bare test double has no muc or bookmarks.
     method IsRoom {jid} {
         if {[string match {*\?join} $jid]} { return 1 }
-        set room [::xmpp::client::omemo::roomOf $jid]
+        set room [roomOf $jid]
         if {$room eq "" || [jid resource $jid] ne ""} { return 0 }
         if {[dict exists $Rooms $room]} { return 1 }
         if {![catch {$client muc IsKnown $room} known] && $known} { return 1 }
@@ -4654,7 +4677,7 @@ snit::type tacky_omemo {
 
     # A row of the group-chat memory, "" when there is none.
     method RoomMemory {key} {
-        if {[catch {$store module_get_text $accountId $::xmpp::client::omemo::MUC_MODULE $key} v]} {
+        if {[catch {$self Text $::xmpp::client::omemo::MUC_MODULE $key} v]} {
             return ""
         }
         return $v
@@ -4662,8 +4685,7 @@ snit::type tacky_omemo {
 
     method SetRoomMemory {key value} {
         if {[$self RoomMemory $key] eq $value} return
-        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
-            $::xmpp::client::omemo::MUC_MODULE $key $value]]
+        $self PutText $::xmpp::client::omemo::MUC_MODULE $key $value
     }
 
     # Why a room cannot use OMEMO, as a list of words ({} when it can):
@@ -4677,7 +4699,7 @@ snit::type tacky_omemo {
     # is written encrypted, and waits for the join like any other).
     method RoomReasons {room} {
         if {![catch {$client muc room_info -jid $room} info] && [dict getdef $info fetched 0]} {
-            return [::xmpp::client::omemo::roomReasons $info]
+            return [roomReasons $info]
         }
         set kept [$self RoomMemory eligible/$room]
         if {$kept eq "ok"} { return {} }
@@ -4735,13 +4757,13 @@ snit::type tacky_omemo {
     method WarmMember {jid} {
         foreach p $::xmpp::client::omemo::PROFILES {
             if {![dict exists $Lists [list $jid $p]]} {
-                $self FetchDevicelist $jid $p [list apply {args {}}]
+                $self FetchDevicelist $jid $p
             }
         }
     }
 
     method OnMucJoining {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         if {$room eq ""} return
         dict unset Rooms $room
         $self RoomEntry $room
@@ -4749,7 +4771,7 @@ snit::type tacky_omemo {
 
     # Joined: the member list, when the room can do OMEMO at all.
     method OnMucJoined {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         if {$room eq ""} return
         $self RoomEntry $room
         if {![llength [$self RoomReasons $room]]} { $self FetchMembers $room }
@@ -4757,7 +4779,7 @@ snit::type tacky_omemo {
     }
 
     method OnMucLeft {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         if {$room eq ""} return
         dict unset Rooms $room
         # Left on purpose: what the room vouched for of its occupants is of
@@ -4769,15 +4791,10 @@ snit::type tacky_omemo {
 
     # Every occupant-id kept for $room, from the store and the cache.
     method ForgetOccupants {room} {
-        set ops {}
         catch {
-            foreach {key -} [$store module_prefix $accountId \
-                    $::xmpp::client::omemo::MUC_MODULE occ/$room/] {
-                lappend ops [::tacky::core::storage::op_module_delete $accountId \
-                    $::xmpp::client::omemo::MUC_MODULE $key]
-            }
+            set rows [$store module_prefix $accountId $::xmpp::client::omemo::MUC_MODULE occ/$room/]
+            $self DeleteRows $::xmpp::client::omemo::MUC_MODULE [dict keys $rows]
         }
-        if {[llength $ops]} { catch {$store commit $ops} }
         dict for {key -} $OccupantJids {
             if {[lindex $key 0] eq $room} { dict unset OccupantJids $key }
         }
@@ -4787,10 +4804,10 @@ snit::type tacky_omemo {
     # The room's disco#info: whether it is eligible, remembered for the next
     # connection; a room that just became eligible has its members asked.
     method OnMucRoomInfo {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         set info [dict get $args -info]
         if {$room eq "" || ![dict getdef $info fetched 0]} return
-        set reasons [::xmpp::client::omemo::roomReasons $info]
+        set reasons [roomReasons $info]
         set before [$self RoomMemory eligible/$room]
         $self SetRoomMemory eligible/$room [expr {[llength $reasons] ? $reasons : "ok"}]
         if {![llength $reasons] && [dict exists $Rooms $room]
@@ -4872,7 +4889,7 @@ snit::type tacky_omemo {
     # be encrypted to. A room whose kind is not known yet is caught up when
     # its disco#info says it is eligible (OnMucRoomInfo).
     method OnMucPresence {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         if {$room eq ""} return
         $self RoomEntry $room
         if {[llength [$self RoomReasons $room]]} return
@@ -4893,7 +4910,7 @@ snit::type tacky_omemo {
     }
 
     method OnMucUnavailable {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         if {$room eq "" || ![dict exists $Rooms $room]} return
         set occ [dict get $args -occupant]
         # Gone is not removed: a member out of the room still reads it (from
@@ -4909,7 +4926,7 @@ snit::type tacky_omemo {
     # An affiliation changed for someone not in the room (the room's own
     # message, muc.tcl).
     method OnMucAffiliation {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         if {$room eq "" || ![dict exists $Rooms $room]} return
         set target [dict getdef $args -target ""]
         if {$target eq "" || [catch {jid norm [jid bare $target]} real]} return
@@ -5000,7 +5017,7 @@ snit::type tacky_omemo {
     # already holds the text, as for our own 1:1 echo), or "" for a
     # malformed element. A sender the room has not named is `unknown_sender`.
     method RoomDecrypt {room stanza encNode isMam {when 0}} {
-        set p [::xmpp::client::omemo::profileOf $encNode]
+        set p [profileOf $encNode]
         set sid [xsearch $encNode header -get @sid]
         if {![string is integer -strict $sid] || $sid <= 0} { return "" }
         # No identity (a new account still reading its lists, a build without
@@ -5030,7 +5047,7 @@ snit::type tacky_omemo {
     method decryptRoomMessage {room stanza} {
         set encNode [$self FindEncrypted $stanza]
         if {$encNode eq ""} { return $stanza }
-        set room [::xmpp::client::omemo::roomOf $room]
+        set room [roomOf $room]
         set r [$self RoomDecrypt $room $stanza $encNode 0 [$self SentAt ${room}?join $stanza]]
         if {$r eq ""} {
             jlog warn "OMEMO: malformed <encrypted/> in $room; a placeholder in its place" -stanza $stanza
@@ -5118,7 +5135,7 @@ snit::type tacky_omemo {
         foreach jid [list $accountJid {*}$members] {
             foreach p $ps {
                 if {![dict exists $Lists [list $jid $p]]} {
-                    $self FetchDevicelist $jid $p [list apply {args {}}]
+                    $self FetchDevicelist $jid $p
                     set unknown 1
                 }
             }
@@ -5299,7 +5316,7 @@ snit::type tacky_omemo {
     # whether it is on, who it is encrypted to, under which profile the
     # last message went and who stopped the last one that failed.
     tackymethod room_status {args} {
-        set room [::xmpp::client::omemo::roomOf [dict get $args -jid]]
+        set room [roomOf [dict get $args -jid]]
         if {$room eq ""} { return -code error "not a room JID: [dict get $args -jid]" }
         return [$self RoomStatus $room]
     }
@@ -5406,10 +5423,10 @@ snit::type tacky_omemo {
     # old stack's did; under 0.3 none does.
     method SendEmpty {jid p enc} {
         $client write [j message -to $jid -type chat {
-            j #as-is [::xmpp::client::omemo::encToNode $enc]
+            j #as-is [encToNode $enc]
             if {$p eq "v2"} {
                 j encryption -ns $::xmpp::client::omemo::NS_EME -name OMEMO \
-                    -namespace [::xmpp::client::omemo::ns v2]
+                    -namespace [ns v2]
             }
             j store -ns $::xmpp::client::omemo::NS_HINTS
         }]
@@ -5478,10 +5495,10 @@ snit::type tacky_omemo {
 
     method OnOwnDevicesInventory {cb onerr inv err} {
         if {$err ne ""} {
-            ::xmpp::client::omemo::answerError $onerr {OMEMO OWN_UNREADABLE} $err
+            answerError $onerr {OMEMO OWN_UNREADABLE} $err
             return
         }
-        ::xmpp::client::omemo::answer $cb [$self OwnDeviceRows $inv]
+        answer $cb [$self OwnDeviceRows $inv]
     }
 
     method OwnDeviceRows {inv} {
@@ -5490,7 +5507,7 @@ snit::type tacky_omemo {
         # when a message of its last decrypted here (trust_list's rows).
         set known [dict getdef $Devs $accountJid {}]
         set rows [list]
-        foreach dev [::xmpp::client::omemo::inventoryDevices $inv $own] {
+        foreach dev [inventoryDevices $inv $own] {
             set label ""
             set entry [dict getdef [dict get $inv labels] $dev {}]
             if {$entry ne ""} { set label [dict get $entry label] }
@@ -5519,7 +5536,7 @@ snit::type tacky_omemo {
     # fingerprint is not this one's).
     method OwnDeviceFingerprint {inv dev own} {
         if {$Keys ne "" && $dev == $own} { return [$self own_fingerprint] }
-        set key [::xmpp::client::omemo::raw [dict getdef [dict get $inv keys] $dev ""]]
+        set key [raw [dict getdef [dict get $inv keys] $dev ""]]
         if {[string length $key] == 32} { return [binary encode hex $key] }
         if {$Keys eq ""} { return "" }
         return [$self Fingerprint $accountJid $dev]
@@ -5579,12 +5596,12 @@ snit::type tacky_omemo {
     method WipeWithInventory {which profiles includeSelf cb onerr inv err} {
         if {$err ne ""} {
             set Wiping 0
-            ::xmpp::client::omemo::answerError $onerr {OMEMO OWN_UNREADABLE} $err
+            answerError $onerr {OMEMO OWN_UNREADABLE} $err
             return
         }
         if {$Keys eq ""} {
             set Wiping 0
-            ::xmpp::client::omemo::answerError $onerr {OMEMO NOT_READY} "OMEMO is not ready"
+            answerError $onerr {OMEMO NOT_READY} "OMEMO is not ready"
             return
         }
         set own $Device
@@ -5626,9 +5643,9 @@ snit::type tacky_omemo {
             set Wiping 0
             set Wiped {}
             if {$which eq "all"} {
-                ::xmpp::client::omemo::answer $cb [dict create ok 1 renewed 0 device $own results {}]
+                answer $cb [dict create ok 1 renewed 0 device $own results {}]
             } else {
-                ::xmpp::client::omemo::answerError $onerr {OMEMO NO_DEVICE} \
+                answerError $onerr {OMEMO NO_DEVICE} \
                     "device $which is on none of our [join $profiles { or }] lists\
                      and has no bundle there"
             }
@@ -5644,16 +5661,16 @@ snit::type tacky_omemo {
 
     method WipeOwnList {p left off labels} {
         dict incr Wipe pending
-        set node [::xmpp::client::omemo::devicesNode $p]
+        set node [devicesNode $p]
         if {![llength $left]} {
             $client iq request -type set -payload \
-                [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER { j delete -node $node }] \
+                [nodeDelete $node] \
                 -command [mymethod OnWipeOwnList $p $left $off]
             return
         }
         # Every other entry and label as published: only the wiped go.
         set labels [dict filter $labels script {dev entry} { expr {$dev in $left} }]
-        $self Publish $node current [::xmpp::client::omemo::deviceListToNode $p $left $labels] 1 0 \
+        $self Publish $node current [deviceListToNode $p $left $labels] 1 0 \
             [mymethod OnWipeOwnListPublished $p $left $off $labels]
     }
 
@@ -5663,19 +5680,19 @@ snit::type tacky_omemo {
             # gets the list bare, and then its node opened.
             jlog warn "OMEMO $p device list publish (wipe) rejected with options\
                 ([xsearch $stanza error * -gather tag]); publishing bare"
-            $self Publish [::xmpp::client::omemo::devicesNode $p] current \
-                [::xmpp::client::omemo::deviceListToNode $p $left $labels] 0 0 \
+            $self Publish [devicesNode $p] current \
+                [deviceListToNode $p $left $labels] 0 0 \
                 [mymethod OnWipeOwnListPublished $p $left $off $labels]
             return
         }
         if {!$withOptions && [xsearch $stanza -get @type] ne "error"} {
-            $self MakeNodeOpen [::xmpp::client::omemo::devicesNode $p]
+            $self MakeNodeOpen [devicesNode $p]
         }
         $self OnWipeOwnList $p $left $off $stanza
     }
 
     method OnWipeOwnList {p left off stanza} {
-        set cond [::xmpp::client::omemo::errorCondition $stanza]
+        set cond [errorCondition $stanza]
         # A list node already gone has nothing left to take anyone off.
         set outcome [expr {$cond eq "" ? "removed"
             : $cond eq "item-not-found" ? "absent" : $cond}]
@@ -5696,18 +5713,16 @@ snit::type tacky_omemo {
             foreach d $devices {
                 dict incr Wipe pending
                 $client iq request -type set -payload \
-                    [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER {
-                        j delete -node [::xmpp::client::omemo::bundlesNode legacy $d]
-                    }] -command [mymethod OnWipeOwnBundle $p [list $d]]
+                    [nodeDelete [bundlesNode legacy $d]] -command [mymethod OnWipeOwnBundle $p [list $d]]
             }
             return
         }
-        set node [::xmpp::client::omemo::bundlesNode v2]
+        set node [bundlesNode v2]
         if {[llength [lmap id $v2items { if {$id in $devices} continue; set id }]] == 0} {
             # Nothing would be left on the :2 bundles node: delete it.
             dict incr Wipe pending
             $client iq request -type set -payload \
-                [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER { j delete -node $node }] \
+                [nodeDelete $node] \
                 -command [mymethod OnWipeOwnBundle $p $devices]
             return
         }
@@ -5720,7 +5735,7 @@ snit::type tacky_omemo {
     }
 
     method OnWipeOwnBundle {p devices stanza} {
-        set cond [::xmpp::client::omemo::errorCondition $stanza]
+        set cond [errorCondition $stanza]
         set outcome [expr {$cond eq "" ? "removed"
             : $cond eq "item-not-found" ? "absent" : $cond}]
         if {$outcome eq $cond} {
@@ -5779,7 +5794,7 @@ snit::type tacky_omemo {
                 }
                 foreach p $ps {
                     if {[dict exists $OwnGone [list $d $p]]} {
-                        catch {after cancel [dict get $OwnGone [list $d $p]]}
+                        after cancel [dict get $OwnGone [list $d $p]]
                         dict unset OwnGone [list $d $p]
                     }
                 }
@@ -5802,7 +5817,7 @@ snit::type tacky_omemo {
             lappend rows [dict create device $d profile $p this [expr {$d == $own}] \
                 {*}[dict get $results $key]]
         }
-        ::xmpp::client::omemo::answer [dict get $w cb] [dict create ok $ok renewed $renew \
+        answer [dict get $w cb] [dict create ok $ok renewed $renew \
             device [expr {$Keys eq "" ? 0 : $Device}] results $rows]
     }
 
@@ -5817,7 +5832,7 @@ snit::type tacky_omemo {
         set old $Device
         $self CloseKeys
         set Answered {}
-        $store commit [list [::tacky::core::storage::op_module_delete $accountId $::xmpp::client::omemo::MODULE ratchet]]
+        $self DeleteRows $::xmpp::client::omemo::MODULE ratchet
         jlog inform "OMEMO this device ($old) was wiped from our lists; making a new identity"
         $self EnsureAccount $taken
         foreach p $::xmpp::client::omemo::PROFILES {
@@ -5851,13 +5866,9 @@ snit::type tacky_omemo {
             lists {legacy {} v2 {}} labels {} bundles {legacy {} v2 {}} \
             v2items {} keys {} nodes "unknown"]
         foreach p {legacy v2} {
-            $self InventoryAsk $n [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-                j items -node [::xmpp::client::omemo::devicesNode $p]
-            }] [list InventoryList $p]
+            $self InventoryAsk $n [itemsQuery [devicesNode $p]] [list InventoryList $p]
         }
-        $self InventoryAsk $n [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-            j items -node [::xmpp::client::omemo::bundlesNode v2]
-        }] InventoryV2Bundles
+        $self InventoryAsk $n [itemsQuery [bundlesNode v2]] InventoryV2Bundles
         $self InventoryAsk $n [j query -ns $::xmpp::client::omemo::NS_DISCO_ITEMS] \
             InventoryNodes $accountJid
     }
@@ -5890,7 +5901,7 @@ snit::type tacky_omemo {
 
     # Records what could not be read; the first such is what the caller hears.
     method InventoryFailed {n what stanza} {
-        set cond [::xmpp::client::omemo::errorCondition $stanza]
+        set cond [errorCondition $stanza]
         jlog warn "OMEMO reading our $what: $cond"
         if {[dict get $Inventories $n error] eq ""} {
             dict set Inventories $n error "our $what could not be read: $cond"
@@ -5898,13 +5909,13 @@ snit::type tacky_omemo {
     }
 
     method InventoryList {p n stanza} {
-        set cond [::xmpp::client::omemo::errorCondition $stanza]
+        set cond [errorCondition $stanza]
         if {$cond eq "item-not-found"} return
         if {$cond ne ""} { $self InventoryFailed $n "$p device list" $stanza; return }
-        set node [::xmpp::client::omemo::listElementOf $stanza $p]
+        set node [listElementOf $stanza $p]
         if {$node eq ""} return
         set labels {}
-        if {[catch {::xmpp::client::omemo::deviceListFromNode $node skipped labels} devices]} {
+        if {[catch {deviceListFromNode $node skipped labels} devices]} {
             jlog warn "OMEMO our $p device list unreadable: $devices"
             set devices {}
         }
@@ -5913,7 +5924,7 @@ snit::type tacky_omemo {
     }
 
     method InventoryV2Bundles {n stanza} {
-        set cond [::xmpp::client::omemo::errorCondition $stanza]
+        set cond [errorCondition $stanza]
         if {$cond eq "item-not-found"} return
         if {$cond ne ""} { $self InventoryFailed $n "OMEMO 2 bundles" $stanza; return }
         set ids {}
@@ -5922,7 +5933,7 @@ snit::type tacky_omemo {
             set id [xsearch $item -get @id]
             if {![string is entier -strict $id]} continue
             lappend ids $id
-            if {[llength [xsearch $item bundle -ns [::xmpp::client::omemo::ns v2]]]} { lappend with $id }
+            if {[llength [xsearch $item bundle -ns [ns v2]]]} { lappend with $id }
         }
         dict set Inventories $n v2items $ids
         dict set Inventories $n bundles v2 $with
@@ -5932,8 +5943,8 @@ snit::type tacky_omemo {
     # bundle nodes are what we want. A server that does not answer it only
     # costs a fetch per device.
     method InventoryNodes {n stanza} {
-        if {[::xmpp::client::omemo::errorCondition $stanza] ne ""} return
-        set prefix [string range [::xmpp::client::omemo::bundlesNode legacy 1] 0 end-1]
+        if {[errorCondition $stanza] ne ""} return
+        set prefix [string range [bundlesNode legacy 1] 0 end-1]
         set devs {}
         foreach item [xsearch $stanza query item] {
             set node [xsearch $item -get @node]
@@ -5954,14 +5965,13 @@ snit::type tacky_omemo {
             [expr {$own ? [list $own] : {}}]]]
         foreach dev $want {
             if {$nodes ne "unknown" && $dev ni $nodes} continue
-            $self InventoryAsk $n [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-                j items -node [::xmpp::client::omemo::bundlesNode legacy $dev]
-            }] [list InventoryLegacyBundle $dev]
+            $self InventoryAsk $n [itemsQuery [bundlesNode legacy $dev]] \
+                [list InventoryLegacyBundle $dev]
         }
     }
 
     method InventoryLegacyBundle {dev n stanza} {
-        set cond [::xmpp::client::omemo::errorCondition $stanza]
+        set cond [errorCondition $stanza]
         if {$cond eq "item-not-found"} return
         if {$cond ne ""} { $self InventoryFailed $n "legacy bundle of $dev" $stanza; return }
         set bnode [$self FindBundle $stanza legacy $dev]
@@ -6090,7 +6100,7 @@ snit::type tacky_omemo {
         set jid [dict get $args -jid]
         if {[$self IsRoom $jid]} {
             set out [list]
-            foreach m [$self RoomMembers [::xmpp::client::omemo::roomOf $jid]] {
+            foreach m [$self RoomMembers [roomOf $jid]] {
                 lappend out {*}[$self trust_list -jid $m]
             }
             return $out
@@ -6165,7 +6175,7 @@ snit::type tacky_omemo {
         # A room is a room's question (IsRoomEnabled): eligible, then on
         # unless switched off.
         if {[$self IsRoom $peerJid]} {
-            return [$self IsRoomEnabled [::xmpp::client::omemo::roomOf $peerJid]]
+            return [$self IsRoomEnabled [roomOf $peerJid]]
         }
         # A room's private message (room@muc/nick) goes in the clear: its
         # occupant is nobody whose devices this client can look up by that
@@ -6236,10 +6246,10 @@ snit::type tacky_omemo {
     # a device that speaks 0.3 alone.
     method ChatState {jid} {
         set v [$self ExplicitChoice [expr {[$self IsRoom $jid]
-            ? [::xmpp::client::omemo::roomOf $jid] : $jid}]]
+            ? [roomOf $jid] : $jid}]]
         set explicit [expr {$v ne ""}]
         if {[$self IsRoom $jid]} {
-            set room [::xmpp::client::omemo::roomOf $jid]
+            set room [roomOf $jid]
             set reasons [$self RoomReasons $room]
             set supports [expr {$reasons eq "unknown" ? "unknown"
                 : [llength $reasons] ? "no" : "yes"}]
@@ -6306,7 +6316,7 @@ snit::type tacky_omemo {
         set out [dict create profiles {} legacy_jids {}]
         if {!$HaveExtension || $Keys eq ""} { return $out }
         if {[$self IsRoom $jid]} {
-            set chat [::xmpp::client::omemo::roomOf $jid]
+            set chat [roomOf $jid]
             set peers [$self RoomMembers $chat]
         } else {
             if {[catch {jid bare $jid} chat]} { set chat $jid }
@@ -6360,7 +6370,7 @@ snit::type tacky_omemo {
         set peerJid [dict get $args -jid]
         set v [expr {!![string is true -strict [dict get $args -value]]}]
         if {[$self IsRoom $peerJid]} {
-            set room [::xmpp::client::omemo::roomOf $peerJid]
+            set room [roomOf $peerJid]
             set reasons [$self RoomReasons $room]
             if {$v && [llength $reasons]} {
                 return -code error -errorcode [list OMEMO ROOM_NOT_ELIGIBLE {*}$reasons] \
@@ -6397,7 +6407,7 @@ snit::type tacky_omemo {
             }
             <ChatState>  { $self EmitChatState $opts(-jid) }
             <RoomStatus> {
-                set room [::xmpp::client::omemo::roomOf $opts(-jid)]
+                set room [roomOf $opts(-jid)]
                 $client emit omemo <RoomStatus> -jid $room -status [$self RoomStatus $room]
             }
             default {
@@ -6501,8 +6511,7 @@ snit::type tacky_omemo {
             if {$jid eq $accountJid && $dev == $Device} continue
             $self ForgetDevice $jid $dev
             dict unset PendingTrust [list $jid $dev]
-            catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
-                $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" ""]]}
+            catch {$self PutText $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" ""}
             incr n
         }
         if {$n} { $self EmitTrustList $jid }
@@ -6552,7 +6561,7 @@ snit::type tacky_omemo {
     # trusted is kept, so a key that changed since is not "verified".
     method Verified {jid dev fp} {
         if {$fp eq ""} { return 0 }
-        if {[catch {$store module_get_text $accountId $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev"} v]} {
+        if {[catch {$self Text $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev"} v]} {
             return 0
         }
         return [expr {$v eq $fp}]
@@ -6562,8 +6571,7 @@ snit::type tacky_omemo {
     # anything else forgets it.
     method NoteVerified {jid dev state} {
         set fp [expr {$state eq "trusted" ? [$self Fingerprint $jid $dev] : ""}]
-        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
-            $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" $fp]]}
+        catch {$self PutText $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" $fp}
     }
 
     # reset_sessions -jid $peerJid -> how many devices it re-keys
@@ -6763,8 +6771,7 @@ snit::type tacky_omemo {
 
     method PutDecision {jid dev d} {
         dict set Decisions [list $jid $dev] $d
-        catch {$store commit [list [::tacky::core::storage::op_module_put_text $accountId \
-            $::xmpp::client::omemo::DECISION_MODULE [list $jid $dev] $d]]}
+        catch {$self PutText $::xmpp::client::omemo::DECISION_MODULE [list $jid $dev] $d}
     }
 
     # The user decided $state about $jid's device $dev here: kept, in
@@ -6926,7 +6933,7 @@ snit::type tacky_omemo {
     # The chat a mode is kept for: a room's bare JID (room@service?join
     # included), else the bare JID.
     method ModeKey {jid} {
-        if {[string match {*\?join} $jid]} { return [::xmpp::client::omemo::roomOf $jid] }
+        if {[string match {*\?join} $jid]} { return [roomOf $jid] }
         if {[catch {jid norm [jid bare $jid]} bare]} { return $jid }
         return $bare
     }
@@ -6959,3 +6966,4 @@ snit::type tacky_omemo {
         tacky_not_implemented "omemo auto_trust" XEP-0450
     }
 }
+namespace eval ::tacky_omemo { namespace path ::xmpp::client::omemo }

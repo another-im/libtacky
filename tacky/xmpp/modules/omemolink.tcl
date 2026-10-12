@@ -284,7 +284,7 @@ snit::type tacky_omemolink {
     # name it under; its key, once pinned, brings <SelfReady> back here.
     method Fetch {account dev} {
         foreach p [$client omemo ListedProfiles $account $dev] {
-            catch {$client omemo FetchBundle $account $dev $p [list apply {args {}}]}
+            catch {$client omemo FetchBundle $account $dev $p}
         }
     }
 
