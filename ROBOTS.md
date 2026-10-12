@@ -669,7 +669,10 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   name and ignores the rest. The Prosody rig needs `PROSODY_MODULES_CACHE`
   in a directory you own. The two rigs run side by side with
   `XMPP_PORT=6222 XMPP_HTTP_PORT=6280 XMPP_COMPONENT_PORT=6347` on the
-  second; a rig refuses to start while one of its ports is taken. Server logs drop lines
+  second; a rig refuses to start while one of its ports is taken. The
+  ejabberd rig grants its component XEP-0356 privileges (roster, outgoing
+  messages, roster presence) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
+  the grant arrives as a `<message>` on every connect. Server logs drop lines
   under load; trace from the client instead (`conn console_backlog 400`,
   then `conn console 1`). Prosody's community `mod_sasl2_bind2` advertises
   CSI inline without `mod_csi`; the session holds its CSI word briefly after
