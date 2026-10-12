@@ -810,10 +810,13 @@ impl Stream {
     /// # Errors
     ///
     /// [`StreamError::State`] before OPEN, [`StreamError::Closed`] after the
-    /// end, [`StreamError::Arg`] for an attribute the header cannot carry.
+    /// end or when the header would take the socket's `bufferedAmount` past
+    /// [`OUTPUT_CAP`] (which ends the connection), [`StreamError::Arg`] for
+    /// an attribute the header cannot carry.
     pub fn open(&mut self, header: &Header) -> Result<usize, StreamError> {
         self.writable("open")?;
         let (text, component) = header_text(header, Framing::Framed)?;
+        self.capped(text.len())?;
         self.component = component;
         if let Some(r) = self.reader.as_mut() {
             r.restart();
@@ -823,6 +826,18 @@ impl Stream {
         let len = text.len();
         self.frame(text.as_bytes());
         Ok(len)
+    }
+
+    /// Whether `len` more bytes keep the socket's `bufferedAmount` within
+    /// [`OUTPUT_CAP`]; past it the server is not reading, and the
+    /// connection ends here, CLOSED io.
+    fn capped(&mut self, len: usize) -> Result<(), StreamError> {
+        let queued = self.socket.as_ref().map_or(0, sys::Socket::buffered_amount);
+        if queued + len as u64 > OUTPUT_CAP as u64 {
+            self.end_here(ClosedCode::Io, output_cap_reason(queued, len));
+            return Err(StreamError::Closed);
+        }
+        Ok(())
     }
 
     /// Write one element as one frame. Answers the bytes it took.
@@ -844,11 +859,7 @@ impl Stream {
         el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
         crate::stream::xml::check_sent(out.len(), self.max_bytes).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
-        let queued = self.socket.as_ref().map_or(0, sys::Socket::buffered_amount);
-        if queued + len as u64 > OUTPUT_CAP as u64 {
-            self.end_here(ClosedCode::Io, output_cap_reason(queued, len));
-            return Err(StreamError::Closed);
-        }
+        self.capped(len)?;
         self.frame(&out);
         Ok(len)
     }

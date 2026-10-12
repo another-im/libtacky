@@ -574,3 +574,19 @@ fn a_send_past_the_output_cap_ends_the_connection() {
     );
     assert_eq!(s.send(&el), Err(StreamError::Closed));
 }
+
+/// An `<open/>` that would take `bufferedAmount` past the output cap ends
+/// the connection as a send does: CLOSED at the call, nothing written,
+/// then CLOSED io.
+#[test]
+fn an_open_past_the_output_cap_ends_the_connection() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    drain(&mut s);
+    let frames = sent().len();
+    page(|p| p.buffered = OUTPUT_CAP as u64);
+    assert_eq!(s.open(&header()), Err(StreamError::Closed));
+    assert_eq!(sent().len(), frames, "nothing written");
+    let evs = quiet(drain(&mut s));
+    assert!(matches!(evs.as_slice(), [Event::Closed(ClosedCode::Io, r)] if r.contains("not reading")), "{evs:?}");
+}
