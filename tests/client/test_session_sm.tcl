@@ -240,6 +240,79 @@ test sm-r13-a-send-past-the-window-ends-the-connection {a host sending past the 
     list [dict get $e reason] [rig::st unacked] [rig::st resumable]
 } -result {{SM queue full: 3 unacknowledged stanzas} 3 1}
 
+# -- the paced flush: a backlog against the core's outbox cap ---------------------------
+
+# A stanza of some 100 KB, its id first in its body.
+proc bigmsg {id} {
+    set m [rig::msg $id]
+    dict set m children [list [dict create tag body ns jabber:client attrs {} \
+        body "$id:[string repeat x 100000]" tail {} children {}]]
+    return $m
+}
+proc ids_in {w} {
+    set out {}
+    foreach {- id} [regexp -all -inline {<message [^>]*id='(m[0-9]+)'} $w] { lappend out $id }
+    return $out
+}
+proc m_upto {n} { set out {}; for {set i 1} {$i <= $n} {incr i} { lappend out m$i }; return $out }
+
+test sm-paced-a-backlog-goes-out-as-the-link-drains {four MB queued before Ready on a link that does not drain by itself: about a mebibyte goes out, the rest when the outbox has drained, in order, each once, far from the core's 8 MiB cap} -body {
+    set S [rig::new]
+    for {set i 1} {$i <= 40} {incr i} { tacky::xmpp::session::send $S [bigmsg m$i] }
+    rig::open
+    set h [rig::h]
+    mockstream::outbox $h 0
+    rig::login
+    set chunks {}
+    set most 0
+    for {set round 0} {$round < 20 && [rig::st pending] > 0} {incr round} {
+        lappend chunks [expr {40 - [rig::st pending]}]
+        set most [expr {max($most, [mockstream::outbox $h])}]
+        rig::advance 50
+        # Nothing more goes out until the link drains.
+        lappend chunks [expr {40 - [rig::st pending]}]
+        mockstream::outbox $h 0
+        rig::advance 50
+    }
+    set most [expr {max($most, [mockstream::outbox $h])}]
+    list $chunks [expr {$most < 2 * 1024 * 1024}] [ids_in [rig::wire]] [rig::st pending] [rig::st unacked] \
+        [lsearch -all -inline [rig::types] *error*]
+} -result [list {11 11 22 22 33 33} 1 [m_upto 40] 0 40 {}]
+
+test sm-paced-a-send-during-the-backlog-queues-behind-it {the host's send while a paced backlog waits goes out after it, not before} -body {
+    set S [rig::new]
+    for {set i 1} {$i <= 20} {incr i} { tacky::xmpp::session::send $S [bigmsg m$i] }
+    rig::open
+    set h [rig::h]
+    mockstream::outbox $h 0
+    rig::login
+    tacky::xmpp::session::send $S [rig::msg m21]
+    mockstream::outbox $h 0
+    rig::advance 50
+    mockstream::outbox $h 0
+    rig::advance 50
+    list [ids_in [rig::wire]] [rig::st pending]
+} -result [list [m_upto 21] 0]
+
+test sm-paced-a-drop-mid-backlog-keeps-it-for-the-resume {the stream drops with a paced backlog half out: what went out is unacked, the rest still pending, nothing is written after the drop, and the resume replays all of it in order} -body {
+    set S [rig::new -autoreconnect 1 -backoff {100}]
+    for {set i 1} {$i <= 40} {incr i} { tacky::xmpp::session::send $S [bigmsg m$i] }
+    rig::open
+    mockstream::outbox [rig::h] 0
+    rig::login
+    set first [ids_in [rig::wire]]
+    rig::events
+    drop
+    set out [list [llength $first] [rig::st unacked] [rig::st pending]]
+    rig::advance 50
+    lappend out [ids_in [rig::wire]]
+    rig::advance 50
+    rig::open
+    rig::login
+    set e [lsearch -inline -index 1 [rig::notable] ready]
+    lappend out [dict get $e resumed] [expr {[ids_in [rig::wire]] eq [m_upto 40]}] [rig::st unacked] [rig::st pending]
+} -result {11 11 29 {} 1 1 40 0}
+
 # -- R14: resume and replay -----------------------------------------------------------
 
 test sm-r14-resume-replays-what-the-server-did-not-count {the socket dies with a stanza in flight: retried after the backoff, resumed with the durable count, and what the server's h does not cover goes out again} -body {

@@ -67,7 +67,7 @@ no `<resume/>`, on either path.
 
 | file | holds |
 |---|---|
-| session.tcl | `::tacky::xmpp::session`: the public commands above; per-handle state (`disconnected connecting authenticating binding connected waiting suspended offline`, Rust's eight); the pending send queue; Ready; the end of a connection split into transport and auth outcomes; `status`; the `link` dict; event emission in the order the hosts rely on (a credential event before `disconnected`, `conn_error` before `waiting`) |
+| session.tcl | `::tacky::xmpp::session`: the public commands above; per-handle state (`disconnected connecting authenticating binding connected waiting suspended offline`, Rust's eight); the pending send queue, flushed paced against the stream's `queued_out`; Ready; the end of a connection split into transport and auth outcomes; `status`; the `link` dict; event emission in the order the hosts rely on (a credential event before `disconnected`, `conn_error` before `waiting`) |
 | stream.tcl | one dial over `tacky::core::stream`: the generation guard (a dying handle's events are ignored), the header and its checks (R21), the restart after `<success/>`, dispatch of inbound elements by phase, `<stream:error/>` with `see-other-host` and `see-other-uri` (R19), the component handshake (R22), bare mode |
 | sasl.tcl | RFC 6120 SASL and XEP-0388 SASL2: mechanism policy (R2), XEP-0440 types, XEP-0474 (R4), PLAIN only under TLS, the exception rule (R3), OAUTHBEARER and X-OAUTH2 with discovery (R8), XEP-0480 tasks (R9), `<user-agent/>`, the one-round-trip `<authenticate/>` carrying Bind 2 and the SM request (R1) |
 | scram.tcl | SCRAM-SHA-1 and SCRAM-SHA-256 with -PLUS (R5): pure procedures over tacky::crypto |

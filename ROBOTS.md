@@ -828,7 +828,10 @@ call and ends the stream, CLOSED io "the server is not reading", which the
 session redials like any transport end, the stanza kept for the replay
 (session.tcl Write). Writes have no timeout: the liveness rules end a
 stalled stream, and a close or destroy cuts the socket under a parked
-write.
+write. The session's Flush (the replay at Ready and the held queue) is
+paced so a backlog on a slow link cannot reach the cap: it sends while
+`queued_out` is under 1 MiB (FLUSH_LOW_WATER) and looks again 50 ms on,
+through liveness's deadlines, the host's sends queuing behind it.
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
 `tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and
