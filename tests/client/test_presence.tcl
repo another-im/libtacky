@@ -246,7 +246,7 @@ proc own_presence_shape {} {
 test presence-own-default {a fresh client is available with no text and priority 0} \
     {*}$presence_common -body {
         c presence own
-    } -result {show available status {} priority 0 idle_since 0}
+    } -result {show available status {} priority 0 idle_since 0 follow_mood 1 explicit_status {}}
 
 test presence-set-writes-the-stanza {set on a live stream sends show, status, priority and the caps node} \
     {*}$presence_common -body {
@@ -271,14 +271,14 @@ test presence-set-offline-sends-nothing {set with no stream up is kept for the b
         c.conn clear
         c presence set -show dnd -status "busy"
         list [llength [c.conn get_written]] [c presence own]
-    } -result {0 {show dnd status busy priority 0 idle_since 0}}
+    } -result {0 {show dnd status busy priority 0 idle_since 0 follow_mood 0 explicit_status busy}}
 
 test presence-set-keeps-what-is-omitted {an omitted -status or -priority keeps the current one} \
     {*}$presence_common -body {
         c presence set -show away -status "back soon" -priority 3
         c presence set -show chat
         c presence own
-    } -result {show chat status {back soon} priority 3 idle_since 0}
+    } -result {show chat status {back soon} priority 3 idle_since 0 follow_mood 0 explicit_status {back soon}}
 
 test presence-set-rejects-a-bad-show {a show outside RFC 6121's five is an error and changes nothing} \
     {*}$presence_common -body {
@@ -286,7 +286,7 @@ test presence-set-rejects-a-bad-show {a show outside RFC 6121's five is an error
         set err2 [catch {c presence set -show away -priority 300} msg2]
         list $err [string match "*-show*" $msg] $err2 [string match "*-priority*" $msg2] \
             [c presence own]
-    } -result {1 1 1 1 {show available status {} priority 0 idle_since 0}}
+    } -result {1 1 1 1 {show available status {} priority 0 idle_since 0 follow_mood 1 explicit_status {}}}
 
 test presence-set-emits-own {every set announces <Own> with show, status and priority} \
     {*}$presence_common -body {
@@ -314,7 +314,7 @@ test presence-own-persists-across-clients {the own presence set on one client co
             -host test.example.com -port 5222 \
             -username user -password pass -resource res
         c2 presence own
-    } -result {show dnd status recording priority 7 idle_since 0}
+    } -result {show dnd status recording priority 7 idle_since 0 follow_mood 0 explicit_status recording}
 
 test presence-own-garbage-settings-fall-back {a stored show outside the five or a priority outside -128..127 (another build's, a hand-edited store) comes back as the default, and the bind presence is the bare one} \
     {*}[tacky_env -mock conn \
@@ -337,7 +337,7 @@ test presence-own-garbage-settings-fall-back {a stored show outside the five or 
         c2.conn fire_bound
         set st [lindex [c2.conn get_written] end]
         list [c2 presence own] [xsearch $st show -get node] [xsearch $st priority -get body]
-    } -result {{show available status kept priority 0 idle_since 0} {} 0}
+    } -result {{show available status kept priority 0 idle_since 0 follow_mood 0 explicit_status kept} {} 0}
 
 test presence-bound-sends-the-stored-presence {a fresh bind sends the stored show and status with the caps node} \
     {*}$presence_common -body {
@@ -396,7 +396,7 @@ test presence-set-during-a-blip-goes-out-on-resume {set while the link waits is 
         c.conn clear
         c.conn fire_ready 1
         list $whileDown $onResume [own_presences_written] [c presence own]
-    } -result {{} {{away {on the train}}} {} {show away status {on the train} priority 0 idle_since 0}}
+    } -result {{} {{away {on the train}}} {} {show away status {on the train} priority 0 idle_since 0 follow_mood 0 explicit_status {on the train}}}
 
 test presence-set-before-a-fresh-bind-is-not-sent-twice {a set while down that the bind then sends is not sent again on a later resume} \
     {*}$presence_common -body {

@@ -5,9 +5,10 @@
 #     XEP-0319 (or XEP-0256): when the contact last used the device they
 #     used last, across resources; 0 while one available resource reports
 #     no idle time, or nothing is online.
-# tacky presence own -acc $jid                      -> {show status priority}
+# tacky presence own -acc $jid
+#     -> {show status priority idle_since follow_mood explicit_status}
 # tacky presence set -acc $jid -show available|chat|away|xa|dnd \
-#     ?-status TEXT? ?-priority N?
+#     ?-status TEXT? ?-priority N? ?-follow_mood 0|1?
 # tacky presence set_idle -acc $jid -since MICROSECONDS    (0: not idle)
 #     XEP-0319: our own <idle since=.../>, sent with our presence from now
 #     on; a time in the future is taken as now. Not kept across restarts.
@@ -23,7 +24,7 @@
 #   later (up to 2 s while the flood lasts). `get` and `resources` are
 #   current all along; the event may lag them, never contradict them.
 # tacky listen presence <Own> -acc $jid $command
-#   -show $show -status $text -priority $n -idle_since $us
+#   -show $show -status $text -priority $n -idle_since $us -follow_mood 0|1
 #                                            (our own presence was set)
 
 if 0 {
@@ -52,13 +53,29 @@ if 0 {
     (client.tcl OnBound, through ownStanza) and `set` sends it again on a
     live stream; a resumed stream keeps the server's copy.
 
+    The status follows the account's mood (XEP-0107, mood.tcl) by default:
+    a mood is account-wide while presence is per resource, so each client
+    puts the mood's text (or its value in words) in its own <status/> for
+    the contacts whose clients read no mood, and an empty one when there is
+    no mood. Our mood changing -- published here or by another of our
+    devices -- sends our presence again (moodChanged); <show/> and the
+    priority stay as they are. `set -status TEXT` makes the status explicit
+    and stops the following (follow_mood 0) unless -follow_mood 1 comes
+    with it; `set -follow_mood 1` goes back to the mood. The flag is kept
+    in presence_follow_mood; an account that never set it follows the mood
+    when its stored status is empty and keeps its explicit status
+    otherwise, so a status set before moods were followed is not lost.
+    `own` and <Own> say the status sent (`status`), whether it follows the
+    mood, and the explicit text kept for when it does not.
+
     Usage:
         Instantiated by Client, not directly.
         $client presence get -jid $bareJid        - best-resource presence dict
         $client presence resources -jid $bareJid  - full resource dict
         $client presence is_online -jid $bareJid   - 1/0
-        $client presence own                      - {show status priority}
-        $client presence set -show S ?-status T? ?-priority N?
+        $client presence own                      - {show status priority ...}
+        $client presence set -show S ?-status T? ?-priority N? ?-follow_mood B?
+        $client presence moodChanged              - our mood moved (mood.tcl)
         $client presence ownStanza                - the <presence/> to send
 
     Events (via $client emit presence ...):
@@ -108,7 +125,7 @@ snit::type tacky_presence {
 
     # Our own presence: what `set` was last given, loaded from the account's
     # settings when the client is built.
-    variable Own {show available status "" priority 0}
+    variable Own {show available status "" priority 0 follow_mood 1}
 
     option -client -readonly yes
 
@@ -297,18 +314,52 @@ snit::type tacky_presence {
                 || $priority < -128 || $priority > 127} {
             set priority 0
         }
-        return [dict create show $show status $status priority $priority]
+        set follow ""
+        catch {set follow [$client setting get -key presence_follow_mood]}
+        if {![string is boolean -strict $follow]} {
+            set follow [expr {$status eq ""}]
+        }
+        return [dict create show $show status $status priority $priority \
+            follow_mood [expr {$follow ? 1 : 0}]]
     }
+
+    # The <status/> we send: the mood's text while the status follows the
+    # mood, the explicit one otherwise.
+    method StatusSent {} {
+        if {[dict get $Own follow_mood]} {
+            set text ""
+            catch {set text [$client mood ownStatus]}
+            return $text
+        }
+        return [dict get $Own status]
+    }
+
+    # The mood module's word that our own mood changed: our presence goes
+    # out again when the status it sends moved.
+    method moodChanged {} {
+        if {![dict get $Own follow_mood]} return
+        if {[$self StatusSent] eq $LastStatus} return
+        $self SendOwn
+    }
+
+    # The status the last own presence carried, or would have (SendOwn).
+    variable LastStatus {}
+
 
     # {show status priority}: what we tell the server, or would if the
     # stream were up.
     tackymethod own {args} {
-        return [dict merge $Own [dict create idle_since $IdleSince]]
+        return [dict create show [dict get $Own show] status [$self StatusSent] \
+            priority [dict get $Own priority] idle_since $IdleSince \
+            follow_mood [dict get $Own follow_mood] explicit_status [dict get $Own status]]
     }
 
     # set -show available|chat|away|xa|dnd ?-status TEXT? ?-priority N?
+    #     ?-follow_mood 0|1?
     # An omitted -status or -priority keeps the current one; -status ""
-    # clears the text. Kept in the account's settings, sent at once when
+    # clears the text. A -status given makes it the explicit one and stops
+    # the status following the mood, unless -follow_mood comes with it;
+    # -follow_mood alone switches the following (the header). Kept in the account's settings, sent at once when
     # the stream is up (the bind sends it otherwise), and announced as
     # <Own> either way so every host view of "me" moves together.
     tackymethod set {args} {
@@ -323,10 +374,21 @@ snit::type tacky_presence {
             error "presence set: -priority must be an integer in -128..127,\
                 got \"$priority\""
         }
-        set Own [dict create show $show status $status priority $priority]
+        set follow [dict get $Own follow_mood]
+        if {[dict exists $args -follow_mood]} {
+            set follow [dict get $args -follow_mood]
+            if {![string is boolean -strict $follow]} {
+                error "presence set: -follow_mood must be a boolean, got \"$follow\""
+            }
+            set follow [expr {$follow ? 1 : 0}]
+        } elseif {[dict exists $args -status]} {
+            set follow 0
+        }
+        set Own [dict create show $show status $status priority $priority follow_mood $follow]
         $client setting set -key presence_show -value $show
         $client setting set -key presence_status -value $status
         $client setting set -key presence_priority -value $priority
+        $client setting set -key presence_follow_mood -value $follow
         $self SendOwn
         return
     }
@@ -340,9 +402,11 @@ snit::type tacky_presence {
         } else {
             set OwnDirty 1
         }
+        set LastStatus [$self StatusSent]
         $client emit presence <Own> \
-            -show [dict get $Own show] -status [dict get $Own status] \
-            -priority [dict get $Own priority] -idle_since $IdleSince
+            -show [dict get $Own show] -status $LastStatus \
+            -priority [dict get $Own priority] -idle_since $IdleSince \
+            -follow_mood [dict get $Own follow_mood]
     }
 
     # set_idle -since MICROSECONDS: our XEP-0319 idle time, 0 for none. A
@@ -376,7 +440,8 @@ snit::type tacky_presence {
     # (XEP-0115) the bare bind presence always carried.
     method ownStanza {} {
         set show [dict get $Own show]
-        set status [dict get $Own status]
+        set status [$self StatusSent]
+        set LastStatus $status
         set priority [dict get $Own priority]
         set caps [$client caps cNode]
         set photoKnown $PhotoKnown

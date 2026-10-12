@@ -825,6 +825,21 @@
         "xhtml": {"type": "string", "doc": "The title or content as XHTML (type='xhtml'), '' when the entry has only text."}
       }
     },
+    "Mood": {
+      "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list).",
+      "kind": "object",
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
+        "mood": {"type": "string", "required": true, "doc": "A MoodValue, or \"\" for no mood (none published, or cleared). A value outside the XEP's list arrives as `undefined`."},
+        "received": {"type": "timestamp_us", "required": true, "doc": "When this device learnt it; 0 for no mood."},
+        "text": {"type": "string", "required": true, "doc": "The mood's free text, '' for none; at most 1024 characters."}
+      }
+    },
+    "MoodValue": {
+      "doc": "A XEP-0107 (version 1.2) mood value. `undefined` is the XEP's value for a mood its list does not name, which a text alone goes out as.",
+      "kind": "enum",
+      "values": ["afraid", "amazed", "amorous", "angry", "annoyed", "anxious", "aroused", "ashamed", "bored", "brave", "calm", "cautious", "cold", "confident", "confused", "contemplative", "contented", "cranky", "crazy", "creative", "curious", "dejected", "depressed", "disappointed", "disgusted", "dismayed", "distracted", "embarrassed", "envious", "excited", "flirtatious", "frustrated", "grateful", "grieving", "grumpy", "guilty", "happy", "hopeful", "hot", "humbled", "humiliated", "hungry", "hurt", "impressed", "in_awe", "in_love", "indignant", "interested", "intoxicated", "invincible", "jealous", "lonely", "lost", "lucky", "mean", "moody", "nervous", "neutral", "offended", "outraged", "playful", "proud", "relaxed", "relieved", "remorseful", "restless", "sad", "sarcastic", "satisfied", "serious", "shocked", "shy", "sick", "sleepy", "spontaneous", "stressed", "strong", "surprised", "thankful", "thirsty", "tired", "undefined", "weak", "worried"]
+    },
     "MucHistory": {
       "doc": "How much of a room's history to ask for on joining (XEP-0045 §7.2.13); every field is optional, and the room applies all that are given.",
       "kind": "object",
@@ -1229,8 +1244,11 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "explicit_status": {"type": "string", "doc": "Since 1.0.0-beta8. The explicit status text, sent when the status does not follow the mood."},
+        "follow_mood": {"type": "bool", "doc": "Since 1.0.0-beta8. Whether the status follows our mood."},
         "idle_since": {"type": "timestamp_us", "doc": "Our XEP-0319 idle time, 0 when not idle."},
-        "priority": {"type": "int"}
+        "priority": {"type": "int"},
+        "status": {"type": "string", "doc": "The status our presence carries: the mood's text while it follows the mood, else the explicit one."}
       }
     },
     "PushEnvelope": {
@@ -5901,6 +5919,66 @@
         }
       }
     },
+    "mood": {
+      "doc": "XEP-0107 User Mood over PEP: ours, account-wide, and our contacts'. Our presence status follows our mood unless an explicit status is set (presence set -follow_mood).",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/mood.tcl"],
+      "methods": {
+        "clear": {
+          "kind": "request",
+          "doc": "Take our mood back: publish an empty <mood/> (XEP-0107). A status following the mood empties too. Answers \"\" once the server has it.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The last mood a JID published, ours included, kept across restarts; mood \"\" for none.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Mood"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every mood kept: ours and our contacts', ordered by JID.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Mood>"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Publish our mood to the node http://jabber.org/protocol/mood (seen by whoever sees our presence). A text without a mood goes out as `undefined` with it. Our own presence status follows it unless an explicit one is set. Answers \"\" once the server has it; a refusal is an error with the server's text.",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "mood": {"type": "MoodValue", "required": false, "doc": "One of the XEP-0107 values."},
+            "text": {"type": "string", "required": false, "doc": "A free text, e.g. what a presence status said."}
+          },
+          "reply": "string",
+          "notes": "One of mood and text is needed; to take the mood back use `clear`."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A JID's mood changed: a contact's, ours from this device or from another of our devices. Said once per change (our publish and the server's echo of it are one).",
+          "since": "1.0.0-beta8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "doc": "Whose mood."},
+            "mood": {"type": "string", "doc": "The MoodValue, \"\" when cleared."},
+            "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when cleared."},
+            "text": {"type": "string", "doc": "Its text, '' for none."}
+          }
+        }
+      }
+    },
     "muc": {
       "doc": "XEP-0045 group chats: join, leave, moderation, configuration and occupants.",
       "scope": "account",
@@ -7667,7 +7745,7 @@
         },
         "own": {
           "kind": "request",
-          "doc": "Our own presence: show, status, priority and idle time.",
+          "doc": "Our own presence: show, the status sent, priority, idle time, whether the status follows our mood, and the explicit status kept for when it does not.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -7690,9 +7768,10 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "follow_mood": {"type": "bool", "required": false, "doc": "Since 1.0.0-beta8. Whether the status follows our mood (XEP-0107, the default): while on, the status sent is the mood's text (or its value in words), empty without a mood, and moves with the mood set here or on another of our devices. Omitted, a `status` given turns it off (an explicit status) and otherwise it stays as it was."},
             "priority": {"type": "int", "required": false, "doc": "The priority."},
             "show": {"type": "string", "required": true, "doc": "available, chat, away, xa or dnd."},
-            "status": {"type": "string", "required": false, "doc": "The status text."}
+            "status": {"type": "string", "required": false, "doc": "The explicit status text; giving it stops the status following the mood unless `follow_mood` is given too."}
           },
           "reply": "string"
         },
@@ -7722,14 +7801,15 @@
           }
         },
         "Own": {
-          "doc": "Our own presence changed.",
+          "doc": "Our own presence changed, or the status following our mood moved.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "follow_mood": {"type": "bool", "doc": "Since 1.0.0-beta8. Whether the status follows our mood."},
             "idle_since": {"type": "timestamp_us", "doc": "Our XEP-0319 idle time, 0 when not idle."},
             "priority": {"type": "int"},
             "show": {"type": "string"},
-            "status": {"type": "string"}
+            "status": {"type": "string", "doc": "The status our presence carries (the mood's text while it follows the mood)."}
           }
         }
       }

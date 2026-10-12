@@ -1171,6 +1171,18 @@ snit::type tacky_store {
         }
     }
 
+    # {publisher payload at publisher payload at ...} for one item id of a
+    # node across every publisher, in publisher order: a module's cache of
+    # its contacts' PEP items (mood, geoloc).
+    method pep_node_items {account node itemId} {
+        $self db
+        $db eval {
+            SELECT publisher, payload, at FROM pep_items
+            WHERE account_id = $account AND node = $node AND item_id = $itemId
+            ORDER BY publisher
+        }
+    }
+
     # The payload of one item as UTF-8 text, or "" when absent.
     method pep_item_text {account publisher node itemId} {
         set b [$self pep_item $account $publisher $node $itemId]

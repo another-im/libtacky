@@ -121,6 +121,9 @@ namespace eval ::tacky::core::wire {
         microblog {
             comment comments posts publish retract subscribe unsubscribe
         }
+        mood {
+            clear get list set
+        }
         muc {
             accept_invite affiliation answer_voice_request cancel_config
             create_instant create_invite_link decline decline_invite
@@ -416,6 +419,10 @@ namespace eval ::tacky::core::wire {
         microblog/retract {acc id}
         microblog/subscribe {acc jid}
         microblog/unsubscribe {acc jid}
+        mood/clear {acc}
+        mood/get {acc jid}
+        mood/list {acc}
+        mood/set {acc}
         muc/accept_invite {acc chat timestamp}
         muc/affiliation {acc affiliation jid target}
         muc/answer_voice_request {acc allow jid nick}
@@ -697,7 +704,7 @@ namespace eval ::tacky::core::wire {
         otr/verify {value bool}
         polls/send {multiple bool options list}
         polls/vote {choices list_int}
-        presence/set {priority int}
+        presence/set {follow_mood bool priority int}
         presence/set_idle {since int}
         push/enable {options dict}
         push/set_target {muteLists bool options dict}

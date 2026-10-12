@@ -200,6 +200,8 @@ proc isArgs {module method} {
         mucsub/supported            { return [list acc $A jid $R] }
         mucsub/unsubscribe          { return [list acc $A jid $R] }
         mucsub/unsubscribe_user     { return [list acc $A jid $R user_jid $P] }
+        mood/set                    { return [list acc $A mood happy text {at the sea}] }
+        mood/get                    { return [list acc $A jid $P] }
         nick/get                    { return [list acc $A jid $P] }
         nick/publish                { return [list acc $A nick Alice] }
         nick/set                    { return [list acc $A nick Alice] }
@@ -235,7 +237,7 @@ proc isArgs {module method} {
         presence/is_online          { return [list acc $A jid $P] }
         presence/own                { return [list acc $A] }
         presence/resources          { return [list acc $A jid $P] }
-        presence/set                { return [list acc $A show available status "at work"] }
+        presence/set                { return [list acc $A show available status "at work" follow_mood 0] }
         push/supported              { return [list acc $A] }
         register/form               { return {token 1} }
         register/invite             { return [list acc $A] }
@@ -463,7 +465,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 374 answered}
+    } -result {all 378 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \
