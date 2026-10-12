@@ -946,6 +946,30 @@ test omemo-heal-keeps-the-session-it-rekeys {a heal on a working session keeps i
         list [::test::omemo::bodies] [dict get $d status] [dict get $d session_established]
     } -result {{{[OMEMO] Could not decrypt message} {on the old session} {after the heal}} ok 1}
 
+# After a heal the session's current state is the new one; a message read
+# before under the old state and delivered again (a stream-management
+# resend, an overlapping archive page) is the duplicate it is, not a broken
+# session: nothing shown, and no heal that would let the old state go. The
+# heal window is opened up so that only the duplicate's own word stops a
+# second heal.
+test omemo-replay-after-a-heal-is-silent {a message read before a heal and delivered again after it shows nothing, fails nothing and heals nothing, and romeo's next message on the old session still reads} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        set m [::test::omemo::romeoSends "read once"]
+        c feed $m
+        c feed [::test::omemo::breakKey [::test::omemo::romeoSends broken]]
+        ::test::omemo::settle
+        set ::xmpp::client::omemo::HEAL_WINDOW_MS 0
+        set fetched [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
+        c clear
+        c feed [dict set m attrs id again]
+        ::test::omemo::settle
+        c feed [::test::omemo::romeoSends "on the old session"]
+        list [::test::omemo::bodies] [llength [c events <DecryptFailed>]] $fetched \
+            [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
+    } -result {{{on the old session}} 0 1 0}
+
 test omemo-inbound-tampered-payload-does-not-heal {a payload altered on the way, its key intact, shows the placeholder but fetches no bundle and sends no key transport: the session is fine} \
     {*}$common -body {
         ::test::omemo::up

@@ -243,7 +243,9 @@ impl<P: Profile> Session<P> {
     /// restarts the session from our side with the store's keys, as the
     /// peer evidently did from theirs, and the state it replaces is kept as
     /// the previous. A ratchet message the current state refuses is tried
-    /// on the previous one, which becomes current if it opens it. The MAC
+    /// on the previous one, which becomes current if it opens it; one the
+    /// previous state has read before is [`Error::State`] whatever the
+    /// current one said. The MAC
     /// is checked before anything is believed ([`Error::Crypto`]); a
     /// message too far ahead is [`Error::Gap`], a restart naming a pre-key
     /// the store no longer has [`Error::Prekey`], both refused before any
@@ -291,9 +293,17 @@ impl<P: Profile> Session<P> {
         };
         if let Some(previous) = self.previous.as_ref().filter(|_| refused != Error::Encoding) {
             let mut state = previous.clone();
-            if let Ok(key_material) = state.receive::<P>(&our_identity, bytes) {
-                self.keep(state, false);
-                return Ok(Unwrapped { key_material, used_prekey: None });
+            match state.receive::<P>(&our_identity, bytes) {
+                Ok(key_material) => {
+                    self.keep(state, false);
+                    return Ok(Unwrapped { key_material, used_prekey: None });
+                }
+                // Read before, under the previous state: a duplicate, as
+                // libsignal answers whichever of its states knows the
+                // message, not the current state's failure to take it as
+                // a ratchet step (Crypto), which a host heals.
+                Err(Error::State) => return Err(Error::State),
+                Err(_) => {}
             }
         }
         Err(refused)
@@ -1994,5 +2004,21 @@ mod tests {
         assert_eq!(b.restart(&bob, &bundle_of(&stranger, true)).unwrap_err(), Error::Identity);
         assert_eq!(b.to_bytes(), before);
         assert!(b.restart(&bob, &bundle_of(&alice, false)).is_ok());
+    }
+
+    #[test]
+    fn a_message_read_before_a_restart_and_delivered_again_is_state() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        let (read, _) = a.encrypt_key(&alice, b"read once").unwrap();
+        assert_eq!(*b.decrypt_key(&mut bob, &read, false).unwrap().key_material, b"read once");
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        let (session, store) = (b.to_bytes(), bob.clone());
+        assert_eq!(b.decrypt_key(&mut bob, &read, false).unwrap_err(), Error::State, "not the new state's Crypto");
+        assert_eq!((b.to_bytes(), &bob), (session, &store));
+        // And once the peer has taken the restart, the same.
+        let (heal, _) = b.encrypt_key(&bob, b"").unwrap();
+        a.decrypt_key(&mut alice, &heal, true).unwrap();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"under the new state");
+        assert_eq!(b.decrypt_key(&mut bob, &read, false).unwrap_err(), Error::State);
     }
 }
