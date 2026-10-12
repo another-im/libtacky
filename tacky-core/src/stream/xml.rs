@@ -9,7 +9,7 @@
 //! Over WebSocket (RFC 7395) there is no `<stream:stream>`: each frame is one
 //! complete element and the header is `<open/>`. [`Framing`] selects which.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use minidom::Element;
 use minidom::tree_builder::TreeBuilder;
@@ -181,12 +181,22 @@ pub struct Reader {
     /// namespace naming the same local attribute (Namespaces in XML §6.3)
     /// are one attribute given twice, which the literal check above cannot
     /// see and minidom, keying by the resolved name, would collapse. Checked
-    /// when the head closes, against `scopes`.
+    /// when the head closes, against `bindings`.
     head_prefixed: Vec<(String, String)>,
     head_decls: Vec<(String, String)>,
-    /// The prefix declarations of every element open in the builder, one
-    /// entry per element (most of them empty), in the builder's order.
-    scopes: Vec<Vec<(String, String)>>,
+    /// Each prefix's namespaces, innermost last, as the elements open in the
+    /// builder declare them: one lookup resolves a prefix, where a walk of
+    /// every open element's declarations per prefixed attribute let a
+    /// crafted stanza (98 levels of 255 declarations, 255 prefixed
+    /// attributes per tag) cost the host's thread 16 times its parse.
+    bindings: HashMap<String, Vec<String>>,
+    /// The prefixes each element open in the builder declared, one entry per
+    /// element (most of them empty), in the builder's order: what its foot
+    /// takes off `bindings`.
+    scopes: Vec<Vec<String>>,
+    /// Prefix lookups made by the resolved-attribute check (tests: its cost
+    /// is one lookup per prefixed attribute, whatever is open around it).
+    lookups: usize,
     /// Bytes fed since the stream ended (see [`Reader::feed`]), and whether
     /// their excess has been reported.
     after_close: usize,
@@ -217,7 +227,9 @@ impl Reader {
             head_attrs: HashSet::new(),
             head_prefixed: Vec::new(),
             head_decls: Vec::new(),
+            bindings: HashMap::new(),
             scopes: Vec::new(),
+            lookups: 0,
             after_close: 0,
             overrun_said: false,
         }
@@ -270,6 +282,7 @@ impl Reader {
         self.head_attrs.clear();
         self.head_prefixed.clear();
         self.head_decls.clear();
+        self.bindings.clear();
         self.scopes.clear();
     }
 
@@ -396,11 +409,25 @@ impl Reader {
                 }
                 RawEvent::ElementHeadClose(..) => {
                     self.head_attrs.clear();
+                    // The tag's own declarations are in scope for its
+                    // attributes: bound first, then checked.
+                    let mut declared = Vec::with_capacity(self.head_decls.len());
+                    for (prefix, ns) in self.head_decls.drain(..) {
+                        self.bindings.entry(prefix.clone()).or_default().push(ns);
+                        declared.push(prefix);
+                    }
+                    self.scopes.push(declared);
                     self.check_resolved_attributes()?;
-                    self.scopes.push(core::mem::take(&mut self.head_decls));
                 }
                 RawEvent::ElementFoot(..) => {
-                    self.scopes.pop();
+                    for prefix in self.scopes.pop().unwrap_or_default() {
+                        if let Some(stack) = self.bindings.get_mut(&prefix) {
+                            stack.pop();
+                            if stack.is_empty() {
+                                self.bindings.remove(&prefix);
+                            }
+                        }
+                    }
                 }
                 RawEvent::Attribute(_, name, value) => {
                     if self.head_attrs.len() >= MAX_ATTRIBUTES {
@@ -515,18 +542,16 @@ impl Reader {
     /// two prefixes bound to one namespace naming one local attribute are
     /// that attribute given twice. A prefix nothing declares is left to the
     /// builder, which refuses it.
-    fn check_resolved_attributes(&self) -> Result<(), Error> {
+    fn check_resolved_attributes(&mut self) -> Result<(), Error> {
         if self.head_prefixed.len() < 2 {
             return Ok(());
         }
-        fn find<'a>(decls: &'a [(String, String)], prefix: &str) -> Option<&'a str> {
-            decls.iter().rev().find(|(p, _)| p == prefix).map(|(_, ns)| ns.as_str())
-        }
+        self.lookups += self.head_prefixed.len();
         let resolve = |prefix: &str| -> Option<&str> {
             if prefix == "xml" {
                 return Some(NS_XML);
             }
-            find(&self.head_decls, prefix).or_else(|| self.scopes.iter().rev().find_map(|d| find(d, prefix)))
+            self.bindings.get(prefix).and_then(|stack| stack.last()).map(String::as_str)
         };
         let mut seen = HashSet::new();
         for (prefix, local) in &self.head_prefixed {
@@ -755,6 +780,64 @@ mod tests {
         feed_str(&mut r, "<message id='1' id='2'/>");
         let err = r.next().expect_err("a doubled attribute").to_string();
         assert_eq!(err, "xml error: attribute id given twice in one tag");
+    }
+
+    /// A prefix resolves to its innermost declaration, the tag's own
+    /// included, and an inner declaration goes with its element: after
+    /// `<x xmlns:b='urn:u'/>` closes, `b` is its outer `urn:v` again, not
+    /// `a`'s namespace. Nothing of a stanza's stays bound after it.
+    #[test]
+    fn a_prefix_resolves_to_its_innermost_declaration_while_that_is_open() {
+        let mut r = opened();
+        feed_str(&mut r, "<message xmlns:a='urn:u' xmlns:b='urn:v'><x xmlns:b='urn:u'/><z a:y='1' b:y='2'/></message>");
+        let next = r.next();
+        assert!(matches!(&next, Ok(Some(Incoming::Stanza(_)))), "{next:?}");
+        assert_eq!(r.bindings.keys().collect::<Vec<_>>(), ["stream"], "only the header's declaration is left");
+        feed_str(&mut r, "<message xmlns:a='urn:u' xmlns:b='urn:v'><x xmlns:b='urn:u' a:y='1' b:y='2'/></message>");
+        let next = r.next();
+        assert!(matches!(&next, Err(Error::Xml(m)) if m.contains("given twice")), "{next:?}");
+        // An inner declaration binding the same prefix elsewhere shadows,
+        // so the two are different attributes there.
+        let mut r = opened();
+        feed_str(&mut r, "<message xmlns:a='urn:u' xmlns:b='urn:u'><x xmlns:b='urn:v' a:y='1' b:y='2'/></message>");
+        let next = r.next();
+        assert!(matches!(&next, Ok(Some(Incoming::Stanza(_)))), "{next:?}");
+    }
+
+    /// The audit's crafted stanza (opus-core L1): 98 levels of 255
+    /// declarations each, and as many tags as fit in a mebibyte carrying
+    /// 255 attributes under a prefix bound at the stanza's root. The old
+    /// check walked every open declaration per prefixed attribute, about
+    /// 25,000 of them each; one lookup per attribute is the bound now.
+    #[test]
+    fn prefixed_attributes_under_deep_declarations_cost_one_lookup_each() {
+        let mut s = String::from("<message xmlns='jabber:client' xmlns:p='urn:p'>");
+        let levels = 98;
+        for _ in 0..levels {
+            s.push_str("<e xmlns='urn:e'");
+            for i in 0..255 {
+                s.push_str(&format!(" xmlns:q{i}='u'"));
+            }
+            s.push('>');
+        }
+        let mut x = String::from("<x");
+        for i in 0..255 {
+            x.push_str(&format!(" p:a{i}=''"));
+        }
+        x.push_str("/>");
+        let tail = "</e>".repeat(levels) + "</message>";
+        let mut targets = 0;
+        while s.len() + x.len() + tail.len() < MAX_STANZA_BYTES {
+            s.push_str(&x);
+            targets += 1;
+        }
+        s.push_str(&tail);
+        assert!(targets > 100, "{targets}");
+        let mut r = opened();
+        feed_str(&mut r, &s);
+        let next = r.next();
+        assert!(matches!(&next, Ok(Some(Incoming::Stanza(_)))), "{next:?}");
+        assert_eq!(r.lookups, targets * 255);
     }
 
     #[test]
