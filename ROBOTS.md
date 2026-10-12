@@ -780,7 +780,9 @@ apply there.
 **Storage.** Roots are created mode 0700 where file modes exist. Each
 account's store is `<jid>.aps`; the data key is sealed in `<store>.keys`
 (Argon2id) under a passphrase, a PIN or a device key (the `storage`
-module). `storage status` may also say `pending-encrypt` or
+module); `storage encrypt -key` makes the device key the first and only
+slot (no passphrase: the host keeps the 32 bytes in the platform's key
+store, libtacky has no OS keyring of its own). `storage status` may also say `pending-encrypt` or
 `pending-decrypt`: a requested migration runs first, reported by
 `storage <MigrateProgress>`, dropped by `storage cancel_pending`.
 
@@ -792,7 +794,18 @@ that host for seven days. Registration is XEP-0077, one session per
 `token`; `register connect` takes the server's `preauth` from an invitation.
 A server behind a proof of work puts an XEP-0158 `SHA-256` field in the
 form whose label is the hex suffix `sha256(from + counter)` must end with;
-the native solver answers it. `account link_device` is XEP-0484 and answers
+the native solver answers it. A form offering both a proof of work and a human
+challenge (ejabberd with `captcha_pow` and `captcha_cmd`: `SHA-256` beside
+`ocr`) is answered by the proof of work unless `register connect
+-challenge captcha` or `register set_challenge` chose the other; the
+fields of the challenge not answered are left out of the form the host
+sees and of the submit, and `<Form>` carries `-challenges` (offered) and
+`-challenge` (answered). OAuth on ejabberd: no OAUTHBEARER, so the
+discovery dial reports `oauth_discovery` with no URL when X-OAUTH2 is
+offered (sasl.tcl PickFailed) and `oauth_begin` answers ejabberd's page,
+the implicit grant (account.tcl's header); the token comes back in the
+redirect's query, which `oauth_finish -url` reads, and the log redaction
+blanks `access_token`/`code` parameters of any URL. `account link_device` is XEP-0484 and answers
 with the JID, mechanism and WebSocket URL as well as the URI; `account add`
 with `token` and `token-mechanism` does the same as `add_from_uri`. After
 the first session each device has its own FAST token. A refused token is

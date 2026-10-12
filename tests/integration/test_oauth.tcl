@@ -24,8 +24,14 @@
 #
 # ejabberd implements none of OAUTHBEARER, RFC 8414 or RFC 7591, but signs
 # in by its own X-OAUTH2 with a token ejabberdctl issues: with_ejabberd.sh
-# mints one for test@ at start-up (XMPP_OAUTH_TOKEN), and the one ejabberd
-# test here signs in with it as a token the host got itself.
+# mints one for test@ at start-up (XMPP_OAUTH_TOKEN), and one ejabberd test
+# here signs in with it as a token the host got itself. The others play the
+# browser on ejabberd's own page: oauth_begin (the discovery dial finds
+# X-OAUTH2 and no OAUTHBEARER) answers /oauth/authorization_token on the
+# rig's HTTP port, given as -authorization_endpoint (the rig serves it on
+# plain http to 127.0.0.1); the suite GETs the form, posts it back with the
+# password as a browser does, reads the 302's Location without following
+# it, and hands that URL to oauth_finish -url.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -299,4 +305,115 @@ namespace eval ::test::oauth_int {
             list [field $TEST password] [expr {$token ne ""}] \
                 [string match HT-SHA-256-* [field $TEST fast_token_mechanism]]
         } -result {{} 1 1}
+
+    # ---- ejabberd's page ------------------------------------------------
+
+    # Every input of a form page, name -> value, whichever quotes the page
+    # writes (ejabberd's XHTML uses single ones).
+    proc formInputs {html} {
+        set out [dict create]
+        foreach tag [regexp -all -inline {<input[^>]*>} $html] {
+            if {![regexp {name=(["'])([^"']*)\1} $tag -> - name]} continue
+            set v ""
+            regexp {value=(["'])([^"']*)\1} $tag -> - v
+            dict set out $name [string map {&amp; & &quot; \" &#39; ' &lt; < &gt; >} $v]
+        }
+        return $out
+    }
+
+    # The browser's part on ejabberd's page: GET the URL oauth_begin
+    # answered, post its form back with the password, and answer the URL
+    # the 302 sends the browser to (not followed).
+    proc ejabberdAuthorize {url pass} {
+        set page [fetch $url]
+        set form [formInputs $page]
+        if {![dict exists $form password]} {
+            error "the authorization page asks for no password: [string range $page 0 400]"
+        }
+        dict set form password $pass
+        dict set form ttl 3600
+        set action [lindex [split $url ?] 0]
+        set tok [::http::geturl $action -timeout 10000 -query [::http::formatQuery {*}$form]]
+        try {
+            set code [::http::ncode $tok]
+            set location ""
+            foreach {k v} [::http::meta $tok] {
+                if {[string tolower $k] eq "location"} { set location $v }
+            }
+        } finally {
+            ::http::cleanup $tok
+        }
+        if {$code != 302 || $location eq ""} {
+            error "the page answered HTTP $code, not a redirect"
+        }
+        return $location
+    }
+
+    proc ejabberdBegin {} {
+        variable TEST
+        call tacky account oauth_begin -acc $TEST -client_id anotherim \
+            -redirect_uri http://127.0.0.1:9/callback \
+            -authorization_endpoint http://127.0.0.1:$::test::server::HTTP_PORT/oauth/authorization_token
+    }
+
+    test oauth-int-ejabberd-page-signs-in-by-x-oauth2 \
+        {on ejabberd, oauth_begin answers its own page (the implicit grant, scope sasl_auth, the JID fixed), the token its redirect carries, brought to oauth_finish -url, makes the account with no password and signs in by X-OAUTH2, a FAST token following} \
+        -constraints {withServer notProsody} \
+        -setup { server_tacky } \
+        -cleanup { ::test::oauth_int::cleanup } \
+        -body {
+            variable TEST
+            variable TIMEOUT
+            set begun [ejabberdBegin]
+            set q [dict create]
+            foreach pair [split [lindex [split [dict get $begun url] ?] 1] &] {
+                lassign [split $pair =] k v
+                dict set q $k [::tacky::UriDecode $v]
+            }
+            set page [fetch [dict get $begun url]]
+            set back [ejabberdAuthorize [dict get $begun url] testpass]
+            set seen [expect_events [list [list conn <State> -acc $TEST -state connected]]]
+            set jid [call tacky account oauth_finish -acc $TEST -url $back]
+            wait_expected $seen $TIMEOUT
+            set token [waitField $TEST fast_token]
+            list [dict get $begun flow] [dict get $q response_type] [dict get $q scope] [dict get $q jid] \
+                [string match "*$TEST*" $page] [string match "http://127.0.0.1:9/callback?access_token=*" $back] \
+                $jid [field $TEST password] [expr {[field $TEST oauth_token] ne ""}] \
+                [expr {$token ne ""}] [string match HT-SHA-256-* [field $TEST fast_token_mechanism]]
+        } -result {implicit token sasl_auth test@example.local 1 1 test@example.local {} 1 1 1}
+
+    test oauth-int-ejabberd-next-sign-in-is-by-fast \
+        {signed in by ejabberd's page once, the device signs in again with its FAST token} \
+        -constraints {withServer notProsody} \
+        -setup { server_tacky } \
+        -cleanup { ::test::oauth_int::cleanup } \
+        -body {
+            variable TEST
+            variable TIMEOUT
+            set begun [ejabberdBegin]
+            set back [ejabberdAuthorize [dict get $begun url] testpass]
+            set seen [expect_events [list [list conn <State> -acc $TEST -state connected]]]
+            call tacky account oauth_finish -acc $TEST -url $back
+            wait_expected $seen $TIMEOUT
+            set token [waitField $TEST fast_token]
+            tacky account set -acc $TEST -oauth_token ""
+            tacky account disable -acc $TEST
+            tacky account enable -acc $TEST
+            wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
+            list [field $TEST oauth_token] [expr {[field $TEST fast_token] ne ""}]
+        } -result {{} 1}
+
+    test oauth-int-ejabberd-wrong-password-is-the-servers-error \
+        {a wrong password on ejabberd's page redirects with error=badpass, which oauth_finish -url reports, making no account} \
+        -constraints {withServer notProsody} \
+        -setup { server_tacky } \
+        -cleanup { ::test::oauth_int::cleanup } \
+        -body {
+            variable TEST
+            set begun [ejabberdBegin]
+            set back [ejabberdAuthorize [dict get $begun url] wrong-password]
+            list [string match "*error=badpass*" $back] \
+                [wait_call_error tacky account oauth_finish -acc $TEST -url $back] \
+                [wait_call tacky account exists -acc $TEST]
+        } -result {1 {The authorization server refused the sign-in: badpass} 0}
 }

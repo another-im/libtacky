@@ -51,6 +51,9 @@
 # token, reports the RFC 7628 error's openid-configuration (https, or http
 # to this machine) as oauth_discovery, and ends with an auth error saying
 # "OAuth discovery complete"; it never signs in and never sends a credential.
+# A server offering ejabberd's X-OAUTH2 and no OAUTHBEARER has nothing to
+# discover: the dial reports oauth_discovery with no URL (mechanism
+# X-OAUTH2) and ends the same way before sending anything.
 #
 # No credential reaches a log line or an error text: not the password, not a
 # token, not a SCRAM message.
@@ -110,6 +113,17 @@ proc ::tacky::xmpp::session::sasl::Take {S key {default ""}} { return [Dget $S s
 # Raise a refusal: the reason the auth error carries.
 proc ::tacky::xmpp::session::sasl::Refuse {reason} {
     return -code error -level 2 -errorcode {TACKY SASL REFUSED} $reason
+}
+
+# The policy refused PICK (its error options POPTS): the dial ends. A
+# discovery dial that found ejabberd's X-OAUTH2 in place of OAUTHBEARER
+# first reports it as oauth_discovery with no URL and the mechanism, so the
+# host's sign-in can go on by ejabberd's own page.
+proc ::tacky::xmpp::session::sasl::PickFailed {S pick popts} {
+    if {[dict get $popts -errorcode] eq {TACKY SASL XOAUTH2}} {
+        session::Emit $S [dict create type oauth_discovery url "" scope "" mechanism X-OAUTH2]
+    }
+    Fail $S $pick
 }
 
 # One key of the bearer mechanism's state: errored status discovered.
@@ -340,6 +354,14 @@ proc ::tacky::xmpp::session::sasl::Pick {S offered cbtypes} {
             Refuse "authentication failed: $EXCEPTION_ONLY, and OAuth discovery is not"
         }
         if {"OAUTHBEARER" ni $offered} {
+            # ejabberd: its own X-OAUTH2 and no XEP-0493 discovery. That is
+            # an answer too: the host's sign-in goes through ejabberd's
+            # authorization page (account.tcl's implicit flow), which the
+            # dial reports (PickFailed) before it ends.
+            if {"X-OAUTH2" in $offered} {
+                return -code error -level 1 -errorcode {TACKY SASL XOAUTH2} \
+                    "authentication failed: OAuth discovery complete: the server offers X-OAUTH2 (ejabberd's own OAuth) and no OAUTHBEARER"
+            }
             Refuse "authentication failed: the server offers no OAUTHBEARER (XEP-0493)"
         }
         return [dict create mech OAUTHBEARER kind bearer gs2 "" cbtype "" cb "" discover 1]
@@ -445,8 +467,8 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
     variable NS_SASL
     Put $S sasl2 0
     Put $S offered $offered
-    if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick]} {
-        Fail $S $pick
+    if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick popts]} {
+        PickFailed $S $pick $popts
         return
     }
     # Authenticating from the moment a mechanism is chosen: a refusal by the
@@ -486,8 +508,8 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
     if {[Cfg $S -oauth-discover]} {
         # Nothing but the empty token: no user agent to key a FAST token on,
         # no bind and no resume id, since this stream never signs in.
-        if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick]} {
-            Fail $S $pick
+        if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick popts]} {
+            PickFailed $S $pick $popts
             return
         }
         stream::Phase $S sasl
@@ -526,8 +548,8 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
             }
             return
         }
-        if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick]} {
-            Fail $S $pick
+        if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick popts]} {
+            PickFailed $S $pick $popts
             return
         }
         set initial [Initial $S $pick]

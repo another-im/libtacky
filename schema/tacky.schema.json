@@ -953,10 +953,12 @@
       }
     },
     "OAuthBegin": {
-      "doc": "What `account oauth_begin` answers: the authorization URL to open in a browser and the state its redirect must bring back.",
+      "doc": "What `account oauth_begin` answers: the authorization URL to open in a browser, the state its redirect must bring back, the flow and the redirect the URL names.",
       "kind": "object",
       "open": false,
       "fields": {
+        "flow": {"type": "string", "required": true, "doc": "`code` (XEP-0493: a code and PKCE) or `implicit` (ejabberd: an access token in the redirect) (since 1.0.0-beta7)."},
+        "redirect_uri": {"type": "string", "required": true, "doc": "The redirect the URL names, which the host watches for (since 1.0.0-beta7)."},
         "state": {"type": "string", "required": true},
         "url": {"type": "string", "required": true}
       }
@@ -1852,28 +1854,31 @@
         },
         "oauth_begin": {
           "kind": "request",
-          "doc": "Start an OAuth sign-in (XEP-0493): learn the account's authorization server from its XMPP server (OAUTHBEARER discovery, RFC 8414 metadata), register this client there when needed (RFC 7591), and answer the authorization URL for the host to open in a browser, with a PKCE S256 challenge (RFC 7636) and a random state. The host brings the code and state the redirect carries to oauth_finish; one sign-in per account at a time, a new one replacing it. The account need not exist yet.",
+          "doc": "Start an OAuth sign-in and answer the authorization URL for the host to open in a browser or a window of its own. On a server with XEP-0493 (Prosody's mod_http_oauth2): learn the authorization server from the XMPP server (OAUTHBEARER discovery, RFC 8414 metadata), register this client there when needed (RFC 7591), the code flow with a PKCE S256 challenge (RFC 7636) and a random state (`flow` code). On ejabberd, which offers its own X-OAUTH2 and no OAUTHBEARER (since 1.0.0-beta7): its page /oauth/authorization_token, the implicit grant with scope sasl_auth, a random state and the account's JID fixed on the page, so the user types only the password (`flow` implicit); the page is authorization_endpoint when given, else the first of the account's WebSocket origin, https://<domain> and https://<domain>:5443 that answers ejabberd's password form. The host brings the URL the browser came back to (or the code and state) to oauth_finish; one sign-in per account at a time, a new one replacing it. The account need not exist yet.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "authorization_endpoint": {"type": "string", "required": false, "doc": "ejabberd's flow: the authorization page's URL (https, or http to this machine), for a server whose page is not at one of the derived places (since 1.0.0-beta7)."},
+            "client_id": {"type": "string", "required": false, "doc": "ejabberd's flow: the client_id sent to the page (a server that allow-lists clients, as anotherim-server's mod_oauth_guard, names the ones it takes); the client name when left out (since 1.0.0-beta7)."},
             "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else libtacky."},
             "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (backend -client-uri), else libtacky's home page."},
-            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the code: a loopback http URL, a private scheme, or urn:ietf:wg:oauth:2.0:oob (the default), which shows the code for the user to copy."}
+            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the browser back: a loopback http URL (any port; the host listens on it), a private scheme the host catches, or urn:ietf:wg:oauth:2.0:oob (the default), which Prosody shows as a code to copy and which only a host intercepting the window's navigation can use with ejabberd."}
           },
           "reply": "OAuthBegin",
-          "notes": "Errors: the server offers no OAUTHBEARER, the metadata cannot be read or lacks an endpoint, client registration refused, timeout."
+          "notes": "Errors: the server offers neither OAUTHBEARER nor X-OAUTH2, the metadata cannot be read or lacks an endpoint, ejabberd's page was not found, client registration refused, timeout."
         },
         "oauth_finish": {
           "kind": "request",
-          "doc": "Finish the OAuth sign-in oauth_begin started: check the state, exchange the code (with the PKCE verifier) for the account's tokens, store them (creating the account, with no password, when there is none) and sign in when the account is new or enabled. Answers the bare JID.",
+          "doc": "Finish the OAuth sign-in oauth_begin started, from what the redirect brought back: `url`, the whole URL the browser came back to (since 1.0.0-beta7; its query and fragment are read, an `error` there fails the sign-in with the server's words), or the `code` and `state`. Checks the state; in the code flow exchanges the code (with the PKCE verifier) for the account's tokens, in ejabberd's implicit flow takes the bearer access token (its scope must hold sasl_auth); stores them (creating the account, with no password, when there is none) and signs in when the account is new or enabled. Answers the bare JID.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "code": {"type": "string", "required": true, "doc": "The authorization code the redirect carried."},
-            "state": {"type": "string", "required": true, "doc": "The state the redirect carried; must be the one oauth_begin answered."}
+            "code": {"type": "string", "required": false, "doc": "The authorization code the redirect carried (the code flow), when url is not given."},
+            "state": {"type": "string", "required": false, "doc": "The state the redirect carried, when url is not given; must be the one oauth_begin answered."},
+            "url": {"type": "string", "required": false, "doc": "The URL the browser was sent back to, whole (since 1.0.0-beta7): code or access_token, state, or error and error_description, in its query or fragment."}
           },
           "reply": "string",
-          "notes": "Errors: no sign-in under way, the state does not match, the token endpoint refused the code."
+          "notes": "Errors: no sign-in under way, the state does not match, the authorization server answered an error, a token that is not bearer or lacks sasl_auth, the token endpoint refused the code."
         },
         "outage_status": {
           "kind": "request",

@@ -34,15 +34,22 @@
 #   code. Errors: no password or OAuth token held, sign-in refused, the
 #   server offers no FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
 # tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
-#                            ?-redirect_uri R? -command $cb ?-onerror $ecb?
-#   learns the account's authorization server and answers {url state}: the
-#   URL for the host to open in a browser. Errors: the server offers no
-#   OAUTHBEARER, its metadata cannot be read, client registration refused.
+#                            ?-redirect_uri R? ?-client_id C? ?-authorization_endpoint URL?
+#                            -command $cb ?-onerror $ecb?
+#   learns the account's authorization server and answers {url state flow
+#   redirect_uri}: the URL for the host to open in a browser, `flow` code
+#   (XEP-0493: OAUTHBEARER, RFC 8414, PKCE) or implicit (ejabberd's own
+#   page and X-OAUTH2). Errors: the server offers neither OAUTHBEARER nor
+#   X-OAUTH2, its metadata or authorization page cannot be found, client
+#   registration refused.
+# tacky::backend account oauth_finish -acc $jid -url U -command $cb ?-onerror $ecb?
 # tacky::backend account oauth_finish -acc $jid -code C -state S -command $cb ?-onerror $ecb?
-#   exchanges the code the redirect brought back for the account's tokens,
-#   stores them (making the account when there is none) and signs in;
-#   answers the bare JID. Errors: no sign-in under way, the state does not
-#   match, the token endpoint refused.
+#   takes what the redirect brought back -- the whole URL the browser came
+#   back to, or its code and state -- exchanges a code for the account's
+#   tokens or takes the access token ejabberd's page issued, stores them
+#   (making the account when there is none) and signs in; answers the bare
+#   JID. Errors: no sign-in under way, the state does not match, the
+#   authorization server answered an error, the token endpoint refused.
 # tacky::backend account user_agent_id -acc $jid
 #   this device's XEP-0388 id for the account, made on first use and kept
 # tacky::backend account store_fast_token -acc $jid -token $t -mechanism $m ?-expiry $e?
@@ -129,6 +136,22 @@
 # urn:ietf:wg:oauth:2.0:oob, scope the server's suggestion or `xmpp`, and
 # `offline_access` beside it when the metadata's scopes_supported lists it
 # (Prosody issues a refresh token only under it).
+# ejabberd (26.09) has none of XEP-0493, RFC 8414 or RFC 7591, and no code
+# grant: its tokens sign in by its own X-OAUTH2 (scope sasl_auth), issued by
+# the implicit grant on its page /oauth/authorization_token, which redirects
+# with access_token, token_type, expires_in, scope and state in the QUERY
+# string. A discovery dial that finds X-OAUTH2 and no OAUTHBEARER answers
+# so (sasl.tcl PickFailed); the page is then the host's
+# -authorization_endpoint, or the first of the account's WebSocket origin,
+# https://<domain> and https://<domain>:5443 (ejabberd's own HTTPS port)
+# whose /oauth/authorization_token answers ejabberd's password form, and
+# oauth_begin answers that page's URL with response_type token, the
+# client_id (-client_id, else the client's name), the redirect, scope
+# sasl_auth, a random state and jid=<the account's JID>, so the page shows
+# the JID fixed and asks for the password only. The host brings the URL
+# the browser came back to (`oauth_finish -url`); the token is stored as
+# the account's oauth_token (no refresh token, no endpoint: ejabberd issues
+# neither) and the account signs in by X-OAUTH2, a FAST token following.
 # Receiving the redirect is the host's job. On a SASL2 server the first
 # OAuth sign-in is also issued a FAST token, which later sign-ins use. A
 # refused token is renewed once with the refresh token, and forgotten
@@ -816,8 +839,13 @@ snit::type tacky_account {
         set uri $options(-client-uri)
         if {$uri eq ""} { set uri $LibtackyHome }
         array set o [list -command "" -onerror "" -client_name $name \
-            -client_uri $uri -redirect_uri urn:ietf:wg:oauth:2.0:oob]
+            -client_uri $uri -redirect_uri urn:ietf:wg:oauth:2.0:oob \
+            -client_id "" -authorization_endpoint ""]
         array set o $args
+        if {$o(-authorization_endpoint) ne ""} {
+            set why [tacky_http_url_refusal $o(-authorization_endpoint)]
+            if {$why ne ""} { error "oauth_begin: the authorization_endpoint is refused: $why" }
+        }
         # What no authorization server takes is refused now, not after a
         # dial and a metadata read (20 s of silence when the server is not
         # reachable, the wire probes of 2026-10-07 found) ending in a
@@ -835,7 +863,8 @@ snit::type tacky_account {
         }
         set OAuth($jid) [dict create seq $d conn $d timer "" \
             command $o(-command) onerror $o(-onerror) client_name $o(-client_name) \
-            client_uri $o(-client_uri) redirect_uri $o(-redirect_uri)]
+            client_uri $o(-client_uri) redirect_uri $o(-redirect_uri) \
+            client_id $o(-client_id) authorization_endpoint $o(-authorization_endpoint)]
         conn $d \
             -host [jid domain $jid] -username [jid username $jid] \
             -oauth-discover 1 -autoreconnect 0 \
@@ -843,7 +872,7 @@ snit::type tacky_account {
             {*}[$self ExtraConnOptions] {*}$endpoint \
             -onoauthdiscovery [mymethod OAuthDiscovered $jid $d] \
             -onautherror [mymethod OAuthFail $jid $d \
-                "the server offers no OAuth sign-in (XEP-0493 OAUTHBEARER): "] \
+                "the server offers no OAuth sign-in (XEP-0493 OAUTHBEARER, or ejabberd's X-OAUTH2): "] \
             -ondisconnect [mymethod OAuthFail $jid $d ""] \
             -onready [mymethod OAuthReadyWithoutToken $jid $d]
         dict set OAuth($jid) timer [after $OAUTH_TIMEOUT \
@@ -858,23 +887,56 @@ snit::type tacky_account {
     # account is new or enabled. Answers -command with the bare JID.
     method oauth_finish {args} {
         set jid [dict get $args -acc]
-        array set o {-command "" -onerror "" -code "" -state ""}
+        array set o {-command "" -onerror "" -code "" -state "" -url ""}
         array set o $args
-        foreach k {code state} {
-            if {$o(-$k) eq ""} { error "oauth_finish needs the $k the redirect carried" }
-        }
-        if {![info exists OAuth($jid)] || ![dict exists $OAuth($jid) verifier]} {
+        if {![info exists OAuth($jid)] || ![dict exists $OAuth($jid) state]} {
             error "No OAuth sign-in is under way for $jid: oauth_begin first"
         }
         set p $OAuth($jid)
-        # RFC 6749 §10.12: a code that is not the answer to our request is
-        # an attacker's, and must not sign this device in.
-        if {$o(-state) ne [dict get $p state]} {
+        set got {}
+        if {$o(-url) ne ""} {
+            set got [RedirectParams $o(-url)]
+            # RFC 6749 §4.1.2.1, §4.2.2.1: the user refused, or the server
+            # did (ejabberd: badpass, invalid_scope). The sign-in is over.
+            if {[dict exists $got error]} {
+                if {[dict getdef $got state ""] eq [dict get $p state]} { unset OAuth($jid) }
+                set why [dict get $got error]
+                if {[dict exists $got error_description]} {
+                    append why ": [dict get $got error_description]"
+                }
+                error "The authorization server refused the sign-in: $why"
+            }
+        } else {
+            if {$o(-code) ne ""} { dict set got code $o(-code) }
+            if {$o(-state) ne ""} { dict set got state $o(-state) }
+        }
+        set flow [dict getdef $p flow code]
+        set what [expr {$flow eq "implicit" ? "access_token" : "code"}]
+        foreach k [list $what state] {
+            if {[dict getdef $got $k ""] eq ""} { error "oauth_finish needs the $k the redirect carried" }
+        }
+        # RFC 6749 §10.12: a code (or token) that is not the answer to our
+        # request is an attacker's, and must not sign this device in.
+        if {[dict get $got state] ne [dict get $p state]} {
             error "The state does not match the OAuth sign-in under way"
+        }
+        if {$flow eq "implicit"} {
+            # RFC 6749 §7.1: a bearer token only; and one that X-OAUTH2 takes
+            # (ejabberd checks the scope sasl_auth).
+            if {[string tolower [dict getdef $got token_type bearer]] ne "bearer"} {
+                error "The authorization server issued a [dict get $got token_type] token, not a bearer one"
+            }
+            if {[dict exists $got scope] && "sasl_auth" ni [split [dict get $got scope] " "]} {
+                error "The token's scope ([dict get $got scope]) does not include sasl_auth, which signing in needs"
+            }
+            unset OAuth($jid)
+            $self OAuthGranted $jid [dict create token_endpoint "" client_id "" client_secret ""] \
+                $o(-command) $o(-onerror) [dict create access_token [dict get $got access_token]]
+            return ""
         }
         unset OAuth($jid)
         $self TokenRequest $jid [dict get $p token_endpoint] [ClientAuth [list \
-            grant_type authorization_code code $o(-code) \
+            grant_type authorization_code code [dict get $got code] \
             redirect_uri [dict get $p redirect_uri] client_id [dict get $p client_id] \
             code_verifier [dict get $p verifier]] [dict get $p client_secret]] \
             [mymethod OAuthGranted $jid $p $o(-command) $o(-onerror)] \
@@ -954,6 +1016,11 @@ snit::type tacky_account {
     method OAuthDiscovered {jid d url scope} {
         if {![$self OAuthAt $jid $d]} return
         $self OAuthEndDial $jid
+        if {$url eq ""} {
+            # ejabberd: X-OAUTH2 and no OAUTHBEARER (the header's ejabberd).
+            $self OAuthEjabberd $jid $d
+            return
+        }
         dict set OAuth($jid) scope $scope
         if {[catch {
             $options(-owner) http request -method GET -url $url {*}[$self HttpAcc $jid] \
@@ -1100,12 +1167,141 @@ snit::type tacky_account {
         }
         set url [dict get $st authorization_endpoint]
         append url [expr {[string first ? $url] >= 0 ? "&" : "?"}] [join $query &]
-        set OAuth($jid) [dict create seq $d verifier $verifier state $state \
+        set OAuth($jid) [dict create seq $d flow code verifier $verifier state $state \
             token_endpoint [dict get $st token_endpoint] client_id $clientId \
             client_secret $clientSecret redirect_uri [dict get $st redirect_uri]]
         if {[dict get $st command] ne ""} {
-            {*}[dict get $st command] [dict create url $url state $state]
+            {*}[dict get $st command] [dict create url $url state $state flow code \
+                redirect_uri [dict get $st redirect_uri]]
         }
+    }
+
+    # ---- ejabberd's page (the header's ejabberd) ----------------------
+
+    # Where ejabberd's authorization page may be, in the order tried: the
+    # host's -authorization_endpoint alone when it named one, else the
+    # account's WebSocket origin (ejabberd serves /oauth beside it on the
+    # same listener), https://<domain> (a reverse proxy on 443) and
+    # https://<domain>:5443 (ejabberd's own HTTPS port in its shipped
+    # configuration), each with /oauth/authorization_token.
+    method OAuthPageCandidates {jid} {
+        set given [dict get $OAuth($jid) authorization_endpoint]
+        if {$given ne ""} { return [list $given] }
+        set out {}
+        set row [$self Row $jid]
+        if {$row ne "" && [dict get $row websocket_url] ne ""} {
+            if {[regexp {^(wss?)://([^/?#]+)} [dict get $row websocket_url] -> scheme hostport]} {
+                lappend out [expr {$scheme eq "wss" ? "https" : "http"}]://$hostport/oauth/authorization_token
+            }
+        }
+        set domain [jid domain $jid]
+        lappend out https://$domain/oauth/authorization_token https://$domain:5443/oauth/authorization_token
+        set seen {}
+        lmap u $out { if {$u in $seen} continue; lappend seen $u; set u }
+    }
+
+    method OAuthEjabberd {jid d} {
+        dict set OAuth($jid) candidates [$self OAuthPageCandidates $jid]
+        dict set OAuth($jid) tried {}
+        $self OAuthProbePage $jid $d
+    }
+
+    # GET the next candidate: ejabberd's page is an HTML form asking for a
+    # password. The first that answers it is the page; none, and the sign-in
+    # fails naming what was tried.
+    method OAuthProbePage {jid d} {
+        if {![$self OAuthAt $jid $d]} return
+        set left [dict get $OAuth($jid) candidates]
+        if {![llength $left]} {
+            set tried [dict get $OAuth($jid) tried]
+            $self OAuthFail $jid $d "" "the server signs in by ejabberd's X-OAUTH2, but its authorization page was not found ([join $tried {; }]); give oauth_begin -authorization_endpoint"
+            return
+        }
+        set url [lindex $left 0]
+        dict set OAuth($jid) candidates [lrange $left 1 end]
+        if {[catch {
+            $options(-owner) http request -method GET -url $url {*}[$self HttpAcc $jid] \
+                -headers {Accept text/html} \
+                -command [mymethod OAuthPageAnswer $jid $d $url] \
+                -onerror [mymethod OAuthPageMissed $jid $d $url]
+        } err]} {
+            $self OAuthPageMissed $jid $d $url $err
+        }
+    }
+
+    method OAuthPageMissed {jid d url why} {
+        if {![$self OAuthAt $jid $d]} return
+        dict lappend OAuth($jid) tried "$url: $why"
+        $self OAuthProbePage $jid $d
+    }
+
+    method OAuthPageAnswer {jid d url r} {
+        if {![$self OAuthAt $jid $d]} return
+        set status [dict get $r status]
+        if {$status != 200 || ![regexp {name=["']password["']} [dict get $r body]]} {
+            $self OAuthPageMissed $jid $d $url "HTTP $status[expr {$status == 200 ? ", no password form" : ""}]"
+            return
+        }
+        $self OAuthImplicit $jid $d $url
+    }
+
+    # The implicit grant's request (RFC 6749 §4.2.1) on ejabberd's page,
+    # with jid= (ejabberd's own parameter: the JID shown fixed) and a
+    # random state; answered to the host as oauth_begin's {url state flow
+    # redirect_uri}.
+    method OAuthImplicit {jid d endpoint} {
+        set st $OAuth($jid)
+        if {[catch {set state [Base64Url [OAuthRandom 16]]} err]} {
+            $self OAuthFail $jid $d "" $err
+            return
+        }
+        set client [dict get $st client_id]
+        if {$client eq ""} { set client [dict get $st client_name] }
+        set query {}
+        foreach {k v} [list response_type token client_id $client \
+                redirect_uri [dict get $st redirect_uri] scope sasl_auth state $state \
+                jid [jid bare $jid]] {
+            lappend query [::tacky::UriEncode $k]=[::tacky::UriEncode $v]
+        }
+        set url $endpoint
+        append url [expr {[string first ? $url] >= 0 ? "&" : "?"}] [join $query &]
+        set OAuth($jid) [dict create seq $d flow implicit state $state \
+            redirect_uri [dict get $st redirect_uri]]
+        jlog inform "OAuth: ejabberd's authorization page is $endpoint" -acc $jid
+        if {[dict get $st command] ne ""} {
+            {*}[dict get $st command] [dict create url $url state $state flow implicit \
+                redirect_uri [dict get $st redirect_uri]]
+        }
+    }
+
+    # The parameters a redirect URL carries, from its query and its
+    # fragment (RFC 6749 §4.1.2 puts a code in the query, §4.2.2 a token in
+    # the fragment; ejabberd puts its token in the query), decoded; the
+    # fragment's win.
+    proc RedirectParams {url} {
+        set out [dict create]
+        set frag ""
+        set hash [string first # $url]
+        if {$hash >= 0} {
+            set frag [string range $url $hash+1 end]
+            set url [string range $url 0 $hash-1]
+        }
+        set q [string first ? $url]
+        set query [expr {$q >= 0 ? [string range $url $q+1 end] : ""}]
+        foreach part [list $query $frag] {
+            foreach pair [split $part &] {
+                if {$pair eq ""} continue
+                set eq [string first = $pair]
+                if {$eq < 0} { set k $pair; set v "" } else {
+                    set k [string range $pair 0 $eq-1]
+                    set v [string range $pair $eq+1 end]
+                }
+                set k [::tacky::UriDecode [string map {+ " "} $k]]
+                set v [::tacky::UriDecode [string map {+ " "} $v]]
+                dict set out $k $v
+            }
+        }
+        return $out
     }
 
     # An exchange of the account's is made as its own (its certificate

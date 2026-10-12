@@ -220,7 +220,7 @@ namespace eval ::tacky::core::wire {
         account/invalidate_fast_token {acc}
         account/link_device {acc}
         account/oauth_begin {acc}
-        account/oauth_finish {acc code state}
+        account/oauth_finish {acc}
         account/outage_status {acc}
         account/parse_uri {uri}
         account/remove {acc}

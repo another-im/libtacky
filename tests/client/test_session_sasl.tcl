@@ -740,16 +740,26 @@ test oauth-discovery-url-only-https-or-loopback {the URL a discovery dial report
     lappend out [$p {http://[::1]:5280/x}] [$p {http://[::1]/x}] [$p http://127.0.0.1:8080/x] [$p {http://[::2]:5280/x}] [$p https://]
 } -result {1 1 1 0 0 0 0 0 1 1 1 0 0}
 
-test oauth-discovery-without-oauthbearer-ends-before-sending {a discovery dial to a server without OAUTHBEARER ends before anything is sent, on both paths (sasl2_stream.rs a_discovery_dial_to_a_server_without_oauthbearer_ends_before_sending_anything)} -body {
+test oauth-discovery-without-oauthbearer-ends-before-sending {a discovery dial to a server without OAUTHBEARER ends before anything is sent, on both paths (sasl2_stream.rs a_discovery_dial_to_a_server_without_oauthbearer_ends_before_sending_anything); with ejabberd's X-OAUTH2 offered it first reports oauth_discovery with no URL and the mechanism, and ends as a discovery that is complete} -body {
     set out {}
     foreach sasl2 {1 0} {
         arig::new -oauth-token oauth-tok -oauth-discover 1
         arig::open
         feats [oauth_features X-OAUTH2 $sasl2]
-        lappend out [llength [out]] [auth_reason [notable]]
+        set ev [notable]
+        set d [lindex [of $ev oauth_discovery] 0]
+        lappend out [llength [out]] [dict get $d url] [dict get $d scope] [dict get $d mechanism] \
+            [lmap e $ev {dict get $e type}] [auth_reason $ev]
+        arig::new -oauth-token oauth-tok -oauth-discover 1
+        arig::open
+        feats [oauth_features SCRAM-SHA-256 $sasl2]
+        set ev [notable]
+        lappend out [llength [out]] [of $ev oauth_discovery] [auth_reason $ev]
     }
     set out
-} -result [lrepeat 2 0 {authentication failed: the server offers no OAUTHBEARER (XEP-0493)}]
+} -result [lrepeat 2 0 {} {} X-OAUTH2 {oauth_discovery auth_error} \
+    {authentication failed: OAuth discovery complete: the server offers X-OAUTH2 (ejabberd's own OAuth) and no OAUTHBEARER} \
+    0 {} {authentication failed: the server offers no OAUTHBEARER (XEP-0493)}]
 
 test oauth-failure-saying-nothing-against-the-token-keeps-it {temporary-auth-failure, aborted, account-disabled and malformed-request say nothing against the token: no rejection, the password not tried; credentials-expired is dead and the password follows; an unnamed failure after an invalid_token challenge is named by the status (sasl2_stream.rs a_failure_that_says_nothing_against_the_oauth_token_keeps_it_and_tries_nothing_else)} -body {
     set out {}
