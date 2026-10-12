@@ -744,8 +744,10 @@ snit::type tacky_messagestore {
         return [::media_kinds $attachments $body]
     }
 
+    # A failed upload names itself (fail_reason `upload`); a direct
+    # transfer's caller then sets its own reason over it (setP2pRow).
     method markUploadFailed {jid ownId} {
-        $db eval {UPDATE chat_message SET server_status='failed'
+        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload'
             WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
         return
     }
@@ -802,14 +804,17 @@ snit::type tacky_messagestore {
         return
     }
 
+    # Retry: a failed upload back to uploading, its reason gone with it.
     method markUploading {jid ownId} {
-        $db eval {UPDATE chat_message SET server_status='uploading'
+        $db eval {UPDATE chat_message SET server_status='uploading', fail_reason=''
             WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='failed'}
         return
     }
 
+    # An upload a restart cut off was never sent (an HTTP PUT does not
+    # resume): failed, and named so.
     method failStaleUploads {} {
-        $db eval {UPDATE chat_message SET server_status='failed'
+        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload'
             WHERE account_id=$account AND kind='message' AND server_status='uploading'}
         return
     }

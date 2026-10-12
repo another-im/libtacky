@@ -3371,7 +3371,7 @@ snit::type tacky_message {
         if {$url eq ""} {
             $messagestore markUploadFailed $chatJid $oid
             $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         set row [$messagestore rowByOwnId $chatJid $oid]
@@ -3750,7 +3750,7 @@ snit::type tacky_message {
         if {$url eq ""} {
             $messagestore markUploadFailed $chatJid $oid
             $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -3833,7 +3833,7 @@ snit::type tacky_message {
             set oid [dict get $row own_id]
             $messagestore markUploading $chatJid $oid
             $client emit message <Status> -jid $chatJid \
-                -timestamp $ts -server_status uploading
+                -timestamp $ts -server_status uploading -fail_reason ""
             $self AlbumNext $chatJid $oid [dict get $row timestamp]
             return
         }
@@ -3848,7 +3848,7 @@ snit::type tacky_message {
             ? [dict get $row encryption] : ""}]
         $messagestore markUploading $chatJid $oid
         $client emit message <Status> -jid $chatJid \
-            -timestamp $ts -server_status uploading
+            -timestamp $ts -server_status uploading -fail_reason ""
         $self StartUpload $chatJid $oid $ts $path [dict remove $att url] $encMode
     }
 
@@ -4841,7 +4841,7 @@ snit::type tacky_message {
         if {$path eq "" || ![file isfile $path]} {
             $messagestore markUploadFailed $target $oid
             $client emit message <Status> -jid $target \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         $client file upload -id $ts -path $path -encrypt 0 \
@@ -4857,7 +4857,7 @@ snit::type tacky_message {
         if {$url eq ""} {
             $messagestore markUploadFailed $target $oid
             $client emit message <Status> -jid $target \
-                -timestamp $ts -server_status failed
+                -timestamp $ts -server_status failed -fail_reason upload
             return
         }
         set share [dict replace $att url $url]
