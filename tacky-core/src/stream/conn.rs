@@ -575,8 +575,7 @@ impl Stream {
         if !self.opened {
             return Err(StreamError::State("send: the stream is not open".into()));
         }
-        let mut out = Vec::new();
-        el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
+        let out = super::xml::write_element(el).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
         super::xml::check_sent(out.len(), self.max_bytes).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
         self.queue_frame(out)?;

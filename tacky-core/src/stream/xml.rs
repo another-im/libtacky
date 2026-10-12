@@ -148,6 +148,58 @@ pub fn check_sent(len: usize, limit: Option<usize>) -> Result<(), String> {
     }
 }
 
+/// `el` serialised, every namespace declaration made by the writer.
+///
+/// Every path that writes an element goes through here: the stream's
+/// `send` (native and browser), `tacky_xml_write` and [`Writer::stanza`].
+/// An element the reader parsed keeps the prefixes its source declared,
+/// and minidom hands them to rxml's writer as fixed declarations, which
+/// panics on some valid XML (a child redeclaring a prefix an ancestor
+/// declared: "prefix declaration conflicts with global prefix"; a prefix
+/// bound to a reserved namespace). The declarations are dropped first, as
+/// an element built from the view has none, and the writer declares what
+/// the names need; and the write runs under `catch_unwind`, so whatever
+/// else rxml refuses by panicking is an error here, never a panic out of
+/// the crate.
+pub fn write_element(el: &Element) -> Result<Vec<u8>, String> {
+    let stripped;
+    let el = if declares_prefixes(el, 1) {
+        let mut copy = el.clone();
+        drop_prefixes(&mut copy, 1);
+        stripped = copy;
+        &stripped
+    } else {
+        el
+    };
+    let mut out = Vec::new();
+    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| el.write_to(&mut out)));
+    let refused = match written {
+        Ok(Ok(())) => return Ok(out),
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => format!("the writer refused <{}/> in {:?}", el.name(), el.ns()),
+    };
+    // What was written of an element that may carry a token.
+    crate::view::wipe(&mut out);
+    Err(refused)
+}
+
+/// Whether `el` or a descendant carries declarations of its source;
+/// [`MAX_DEPTH`] levels at most, past which the writer refuses anyway.
+fn declares_prefixes(el: &Element, depth: usize) -> bool {
+    !el.prefixes.declared_prefixes().is_empty()
+        || (depth <= MAX_DEPTH && el.children().any(|c| declares_prefixes(c, depth + 1)))
+}
+
+/// `el`'s declarations of its source dropped, to [`MAX_DEPTH`].
+fn drop_prefixes(el: &mut Element, depth: usize) {
+    el.prefixes = Default::default();
+    if depth <= MAX_DEPTH {
+        for child in el.children_mut() {
+            drop_prefixes(child, depth + 1);
+        }
+    }
+}
+
 /// Parses a stream incrementally.
 pub struct Reader {
     parser: RawParser,
@@ -845,6 +897,25 @@ mod tests {
         assert_eq!(r.lookups, targets * 255);
     }
 
+    /// A parsed element whose child redeclares a prefix an ancestor
+    /// declared is valid XML that rxml's writer panicked on (fuzz F2,
+    /// regressions/core_xml_element/prefix-redeclared-*): it is written,
+    /// and reads back as the same element.
+    #[test]
+    fn a_parsed_element_redeclaring_a_prefix_is_written_not_a_panic() {
+        for xml in [
+            "<message xmlns='jabber:client' xmlns:p='urn:p'><body xmlns:p='urn:p'>hi</body></message>",
+            "<a xmlns='urn:x' xmlns:p='u'><b xmlns:p='u'/></a>",
+            "<a xmlns='urn:x' xmlns:p='u'><b xmlns:p='v' p:c='1'/></a>",
+        ] {
+            let el = parse_element(xml).unwrap();
+            let out = write_element(&el).unwrap_or_else(|e| panic!("{xml}: {e}"));
+            let back = parse_element(std::str::from_utf8(&out).unwrap()).unwrap();
+            assert_eq!(back, el, "{xml} written as {}", String::from_utf8_lossy(&out));
+            assert_eq!(Writer::new(Framing::Open).stanza(&el).unwrap().into_bytes(), out);
+        }
+    }
+
     #[test]
     fn whitespace_between_stanzas_still_passes() {
         // The keepalive shape: a stanza, some whitespace, another stanza. The
@@ -916,8 +987,12 @@ impl Writer {
         }
     }
 
-    /// One stanza, serialised.
-    pub fn stanza(&self, el: &Element) -> String {
-        String::from(el)
+    /// One stanza, serialised ([`write_element`]).
+    ///
+    /// # Errors
+    ///
+    /// What the writer refuses, in words.
+    pub fn stanza(&self, el: &Element) -> Result<String, String> {
+        String::from_utf8(write_element(el)?).map_err(|e| e.to_string())
     }
 }
