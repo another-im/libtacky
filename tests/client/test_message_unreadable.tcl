@@ -134,10 +134,15 @@ proc unr_runs {jid} {
 
 proc unr_us {iso} { ParseTimestamp $iso }
 
-# An archive stamp $ago seconds back, inside the first walk's 30 days (on
-# the same day as the other one in a test, unless run just after midnight).
-proc msg_iso {ago} {
-    clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
+# An archive stamp at $hour:00 yesterday, local time: inside the first walk's
+# 30 days, in the past whenever the suite runs, and on one day with any other
+# such stamp, by the day a run row counts (messagestore DayBounds: the local
+# calendar day). Stamps taken back from now fell on two days when the suite
+# ran in the first hours after midnight.
+proc msg_iso {hour} {
+    set midnight [clock scan [clock format [clock seconds] -format %Y-%m-%d] -format %Y-%m-%d]
+    set at [clock add $midnight -1 day $hour hours]
+    clock format $at -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC
 }
 
 test message-unreadable-catchup-one-run-per-day \
@@ -214,8 +219,8 @@ test message-unreadable-first-walk-records-the-run \
         $::_client conn configure -bound-jid $::acc/res
         $::_client conn fire_ready 0
         unr_mam_finish [unr_last_mam_iq] [list \
-            [unr_archived f1 [msg_iso 7200] not_for_us] \
-            [unr_archived f2 [msg_iso 3600] crypto]]
+            [unr_archived f1 [msg_iso 10] not_for_us] \
+            [unr_archived f2 [msg_iso 11] crypto]]
         list [lsort -unique $::_skips] [unr_runs alice@example.com]
     } -result {1 {{2 1 1}}}
 
@@ -361,7 +366,7 @@ test message-unreadable-offline-queue-joins-the-run \
         set node [j message -type chat -from alice@example.com/phone -to $::acc -id q1 {
             j stanza-id -ns urn:xmpp:sid:0 -id s-q1 -by $::acc
             j body -body [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us]
-            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_iso 3600]
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_iso 11]
         }]
         dict set node decrypted 1
         dict set node omemo_unreadable not_for_us
