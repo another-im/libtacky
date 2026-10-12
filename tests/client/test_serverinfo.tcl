@@ -220,6 +220,19 @@ test serverinfo-every-checklist-line-is-false-on-a-server-that-says-nothing \
             [dict get $info push]
     } -result {{} 0 {service {} max_file_size {}} {supported 0 targets 0}}
 
+test serverinfo-roster-versioning-from-a-stored-version \
+    {a session that saw no rosterver feature (bound inside SASL2, where the post-authentication features may never come) reads roster versioning true once the server has handed us a roster version, and false with neither} \
+    {*}$si_ready \
+    -body {
+        bare_server
+        serve
+        set before [dict get [line [server_info] "RFC 6121"] supported]
+        [$::_client store] commit [list [::tacky::core::storage::op_roster_version [$::_client account_id] v42]]
+        bare_server
+        serve
+        list $before [dict get [line [server_info] "RFC 6121"] supported]
+    } -result {0 1}
+
 test serverinfo-names-the-services-and-the-upload-limit \
     {the MUC service, the proxy and the upload service are named, with the upload limit in bytes} \
     {*}$si_ready \

@@ -602,6 +602,17 @@ snit::type tacky_serverinfo {
 
     # The checklist, in a fixed order. Every line reads evidence the
     # session already has; see the header.
+    # Whether the server versions this account's roster as far as it has
+    # shown: a roster version it handed us is stored (roster.tcl OnResult).
+    # A session bound inside SASL2 (XEP-0386 Bind 2) may get no
+    # post-authentication stream features, so the rosterver feature is never
+    # seen there although the server versions the roster -- roster.tcl sends
+    # `ver` for that case anyway -- and the line read unsupported on such a
+    # server (ejabberd with mod_roster versioning on, the user's report).
+    method RosterVersioned {} {
+        expr {![catch {[$client store] roster_version [$client account_id]} v] && $v ne ""}
+    }
+
     method Checklist {features forms link connection stream upload max pushSupported} {
         set own [$client pubsub ownFeatures]
         set pep [expr {[$client pubsub pep] eq "supported"}]
@@ -632,7 +643,8 @@ snit::type tacky_serverinfo {
 
         set out {}
         foreach {xep name supported detail} [list \
-            "RFC 6121" "Roster Versioning" [expr {"urn:xmpp:features:rosterver" in $stream}] "" \
+            "RFC 6121" "Roster Versioning" [expr {"urn:xmpp:features:rosterver" in $stream
+                || [$self RosterVersioned]}] "" \
             0198 "Stream Management" [expr {"urn:xmpp:sm:3" in $stream || [dict get $connection sm] ne "off"}] [dict get $connection sm] \
             0352 "Client State Indication" [expr {"urn:xmpp:csi:0" in $stream || [dict get $connection csi]}] "" \
             0388 "Extensible SASL Profile (SASL2)" [dict get $connection sasl2] $mech \
