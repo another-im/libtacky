@@ -1128,7 +1128,7 @@ mod v2 {
         let mut new = Pico::new();
         assert_eq!(new.initiate(&modern, 0), 0, "the same pre-key, from the bundle as it was");
         let (bytes, _) = new.encrypt(b"from OMEMO 2");
-        assert_eq!(Session::<V2>::accept(&mut store.clone(), &bytes).unwrap_err(), Error::State, "the pre-key went with the other");
+        assert_eq!(Session::<V2>::accept(&mut store.clone(), &bytes).unwrap_err(), Error::Prekey, "the pre-key went with the other");
         new.session = Box::new(unsafe { zeroed() });
         assert_eq!(new.initiate(&store.bundle_for::<V2>(), 0), 0);
         let (bytes, _) = new.encrypt(b"from OMEMO 2");

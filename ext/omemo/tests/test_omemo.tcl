@@ -172,8 +172,8 @@ set b_ [dict get $accepted session]
 check "the material comes out" {[dict get $accepted key_material] eq [dict get $sealed key_material]}
 check "and names the pre-key it took" {[dict get $accepted used_prekey] == [dict get $prekey id]}
 check "which the store no longer has" {[store to_bytes $bob] ne $bob_before && [dict get $prekey id] ni [lmap p [dict get [store bundle $bob] prekeys] {dict get $p id}]}
-check "a second accept of it is STATE: the pre-key is gone" {[errname {session accept $bob [dict get $wrapped bytes]}] eq "STATE"}
-check "errorcode {TACKY tacky::omemo -4 STATE}" {$::errorCode eq {TACKY tacky::omemo -4 STATE}}
+check "a second accept of it is PREKEY: the pre-key is gone" {[errname {session accept $bob [dict get $wrapped bytes]}] eq "PREKEY"}
+check "errorcode {TACKY tacky::omemo -9 PREKEY}" {$::errorCode eq {TACKY tacky::omemo -9 PREKEY}}
 check "refill makes the one" {[store refill_prekeys $bob] == 1}
 check "Bob's session knows Alice" {[session remote_identity $b_] eq $ika}
 check "open: the text" {[payload open [dict get $accepted key_material] [dict get $sealed iv] [dict get $sealed ciphertext]] eq $text}
@@ -190,6 +190,7 @@ check "PREKEY must be a boolean" {[errname {session decrypt_key $b_ $bob [dict g
 set got [session decrypt_key $b_ $bob [dict get $second bytes] yes]
 check "decrypt_key: key_material, used_prekey 0 for a repeat of the base key" {[dict get $got key_material] eq [utf8 second] && [dict get $got used_prekey] == 0}
 check "unwrapped twice is STATE" {[errname {session decrypt_key $b_ $bob [dict get $second bytes] 1}] eq "STATE"}
+check "errorcode {TACKY tacky::omemo -4 STATE}" {$::errorCode eq {TACKY tacky::omemo -4 STATE}}
 
 # Mallory's key exchange under Alice's device: verified, refused, nothing moved.
 set mallory [store new]
@@ -252,6 +253,23 @@ set restart [session encrypt_key $a2 $alice [utf8 again]]
 set got [session decrypt_key $b_ $bob [dict get $restart bytes] 1]
 check "a restart is unwrapped on the old session and takes its pre-key" {[dict get $got key_material] eq [utf8 again] && [dict get $got used_prekey] == [dict get $fresh id]}
 check "and the session talks on" {[dict get [session decrypt_key $a2 $alice [dict get [session encrypt_key $b_ $bob [utf8 ok]] bytes] 0] key_material] eq [utf8 ok]}
+
+# A key exchange naming a one-time pre-key Bob never had, as anyone can make
+# from his bundle: PREKEY, refused before any check, nothing moved.
+set forged [session initiate $alice -identity $ikb -signed_prekey [dict get [store bundle $bob] signed_prekey] \
+    -prekey [dict create id 123456789 key [dict get $fresh key]]]
+set exchange [session encrypt_key $forged $alice [utf8 "never read"]]
+set kept [list [session to_bytes $b_] [store to_bytes $bob]]
+check "a pre-key message naming a pre-key the store lacks is PREKEY" {[errname {session decrypt_key $b_ $bob [dict get $exchange bytes] 1}] eq "PREKEY"}
+check "and changes nothing" {[list [session to_bytes $b_] [store to_bytes $bob]] eq $kept}
+session free $forged
+
+# A message more than 2000 ahead of Bob's chain: GAP, nothing moved.
+for {set i 0} {$i < 2002} {incr i} { set ahead [session encrypt_key $a2 $alice [utf8 k]] }
+set kept [session to_bytes $b_]
+check "a message 2001 ahead of the chain is GAP" {[errname {session decrypt_key $b_ $bob [dict get $ahead bytes] 0}] eq "GAP"}
+check "errorcode {TACKY tacky::omemo -8 GAP}" {$::errorCode eq {TACKY tacky::omemo -8 GAP}}
+check "and changes nothing" {[session to_bytes $b_] eq $kept}
 
 # =============================================================================
 puts "-- payloads"

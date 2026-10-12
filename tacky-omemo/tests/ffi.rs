@@ -4,7 +4,7 @@
 //! provoke; what the ratchet does with the bytes is the modules' business
 //! and is tested there. Two codes no input reaches: TACKY_OMEMO_E_RANDOM
 //! (the operating system's generator does not fail on demand) and
-//! TACKY_OMEMO_E_STATE from a panic caught at the boundary; src/ffi.rs's
+//! TACKY_OMEMO_E_INTERNAL from a panic caught at the boundary; src/ffi.rs's
 //! unit tests reach both, and the Tcl binding's fault suite answers them
 //! through the binding.
 
@@ -247,7 +247,7 @@ fn accept_and_decrypt_refuse_and_change_nothing() {
         assert!(b.is_null());
         assert_eq!(accept(&first, &mut b, &mut used), 0);
         let mut again = null_mut();
-        assert_eq!(accept(&first, &mut again, &mut used), TACKY_OMEMO_E_STATE, "the pre-key is gone");
+        assert_eq!(accept(&first, &mut again, &mut used), TACKY_OMEMO_E_PREKEY, "the pre-key is gone");
     }
 
     // Bob has not answered: Alice's messages are still pre-key messages.
@@ -267,6 +267,43 @@ fn accept_and_decrypt_refuse_and_change_nothing() {
             tacky_omemo_session_free(session);
             tacky_omemo_store_free(store);
         }
+    }
+}
+
+/// The two refusals a peer's message may earn before any check, each with
+/// nothing changed.
+#[test]
+fn gap_and_prekey_refuse_and_change_nothing() {
+    let (alice, bob) = (new_store(), new_store());
+    let a = initiate(alice, bob);
+    let (first, _) = encrypt(a, alice, b"first");
+    let mut b = null_mut();
+    let mut used = 0;
+    fetch(|out, cap, len| unsafe { tacky_omemo_session_accept(bob, first.as_ptr(), first.len(), &mut b, out, cap, len, &mut used) }).unwrap();
+    let (reply, _) = encrypt(b, bob, b"reply");
+    decrypt(a, alice, &reply, 0).unwrap();
+
+    let (session, store) = (session_bytes(b), store_bytes(bob));
+    // A key exchange naming a one-time pre-key Bob never had.
+    let (id, key, signature, prekeys) = bundle(bob);
+    let mut forged = null_mut();
+    let rc = unsafe { tacky_omemo_session_initiate(alice, &identity(bob), id, &key, &signature, u32::MAX, &prekeys[0].key, &mut forged) };
+    assert_eq!(rc, 0);
+    let (exchange, _) = encrypt(forged, alice, b"never read");
+    assert_eq!(decrypt(b, bob, &exchange, 1), Err(TACKY_OMEMO_E_PREKEY));
+    assert_eq!((session_bytes(b), store_bytes(bob)), (session, store), "nothing changed");
+
+    // 2001 messages ahead of Bob's chain.
+    let ahead = (0..2002).map(|_| encrypt(a, alice, b"k").0).last().unwrap();
+    let (session, store) = (session_bytes(b), store_bytes(bob));
+    assert_eq!(decrypt(b, bob, &ahead, 0), Err(TACKY_OMEMO_E_GAP));
+    assert_eq!((session_bytes(b), store_bytes(bob)), (session, store), "nothing changed");
+    unsafe {
+        for session in [a, b, forged] {
+            tacky_omemo_session_free(session);
+        }
+        tacky_omemo_store_free(alice);
+        tacky_omemo_store_free(bob);
     }
 }
 
@@ -403,6 +440,9 @@ fn header_codes_and_layout_match_the_source() {
         ("NULL", TACKY_OMEMO_E_NULL),
         ("LENGTH", TACKY_OMEMO_E_LENGTH),
         ("IDENTITY", TACKY_OMEMO_E_IDENTITY),
+        ("GAP", TACKY_OMEMO_E_GAP),
+        ("PREKEY", TACKY_OMEMO_E_PREKEY),
+        ("INTERNAL", TACKY_OMEMO_E_INTERNAL),
     ];
     assert_eq!(defined, source);
     assert!(header.contains("typedef struct tacky_omemo_prekey {\n    uint32_t id;\n    uint8_t key[32];\n} tacky_omemo_prekey_t;"));

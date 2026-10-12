@@ -3305,7 +3305,9 @@ snit::type tacky_omemo {
         } trap {TACKY tacky::omemo} {err opts} {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
-                STATE  {
+                STATE - GAP - PREKEY - INTERNAL {
+                    # The ratchet's STATE was these four until it told them
+                    # apart; read as it was, for now.
                     # A key exchange on a pre-key we do not hold (spent, or
                     # never ours) is a repeat, whatever identity it claims:
                     # the ratchet refuses it before any DH, MAC or signature,

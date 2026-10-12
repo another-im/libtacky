@@ -49,8 +49,8 @@
  *
  * Errors raise with -errorcode {TACKY tacky::omemo <code> <NAME>}, the ABI's
  * status and its TACKY_OMEMO_E_* name without the prefix (RANDOM,
- * ENCODING, CRYPTO, STATE, NULL, LENGTH, IDENTITY; OTHER for a code this file does
- * not know), and BAD_HANDLE for a handle this interpreter does not have.
+ * ENCODING, CRYPTO, STATE, NULL, LENGTH, IDENTITY, GAP, PREKEY, INTERNAL;
+ * OTHER for a code this file does not know), and BAD_HANDLE for a handle this interpreter does not have.
  *
  * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library (ext/common.h, rule 1).
  */
@@ -74,6 +74,9 @@ code_name(int rc)
     case TACKY_OMEMO_E_NULL:     return "NULL";
     case TACKY_OMEMO_E_LENGTH:   return "LENGTH";
     case TACKY_OMEMO_E_IDENTITY: return "IDENTITY";
+    case TACKY_OMEMO_E_GAP:      return "GAP";
+    case TACKY_OMEMO_E_PREKEY:   return "PREKEY";
+    case TACKY_OMEMO_E_INTERNAL: return "INTERNAL";
     default:                       return "OTHER";
     }
 }
@@ -86,10 +89,13 @@ code_text(int rc)
     case TACKY_OMEMO_E_RANDOM:   return "the operating system gave no random bytes";
     case TACKY_OMEMO_E_ENCODING: return "not the message, record or key it claims to be";
     case TACKY_OMEMO_E_CRYPTO:   return "a MAC, tag or signature did not verify";
-    case TACKY_OMEMO_E_STATE:    return "the ratchet cannot take this step";
+    case TACKY_OMEMO_E_STATE:    return "the ratchet has moved past this message";
     case TACKY_OMEMO_E_NULL:     return "a NULL where the ratchet wanted a pointer";
     case TACKY_OMEMO_E_LENGTH:   return "a result larger than its buffer";
     case TACKY_OMEMO_E_IDENTITY: return "a key exchange under another identity than the session's";
+    case TACKY_OMEMO_E_GAP:      return "a message too far ahead of its chain";
+    case TACKY_OMEMO_E_PREKEY:   return "a pre-key message naming a pre-key the store no longer has";
+    case TACKY_OMEMO_E_INTERNAL: return "an internal failure of the ratchet";
     default:                       return "a status the binding does not know";
     }
 }
