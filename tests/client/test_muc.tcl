@@ -2977,6 +2977,41 @@ test muc-reply-before-the-echo-names-no-origin-id \
         list [llength [xsearch $out reply -ns urn:xmpp:reply:0]] [xsearch $out body -get body]
     } -result {0 {and more}}
 
+# Cheogram puts a reply it sends in a room in a thread of a new id when the
+# message it answers is in none (ConversationFragment quoteMessage), and its
+# quote ends in a blank line the fallback covers. The thread names no
+# message here, so the reply is on the timeline, where the chat list's
+# newest row is too.
+test muc-cheogram-reply-in-a-thread-of-its-own-is-on-the-timeline \
+    {a reply to our room message that Cheogram put in a thread of a new id is paged on the timeline, its quote cut} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me -occupant occ-me
+        set ts [muc_unechoed "Привет 👋 мир"]
+        set oid [dict get [lindex [muc_msgs] 0] own_id]
+        c.conn feed [j message -type groupchat -id $oid -from room@muc.example.com/me {
+            j body -body "Привет 👋 мир"
+            j origin-id -ns urn:xmpp:sid:0 -id $oid
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j stanza-id -ns urn:xmpp:sid:0 -id S-OURS -by room@muc.example.com
+        }]
+        c.conn feed [j message -type groupchat -id c1 -from room@muc.example.com/alice {
+            j thread -ns jabber:client -body 8c1f0e7a-uuid
+            j reply -ns urn:xmpp:reply:0 -to room@muc.example.com/me -id S-OURS
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j body -start 0 -end 16 }
+            j body -body "> Привет 👋 мир\n\nОтвет 🎉"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-alice
+            j stanza-id -ns urn:xmpp:sid:0 -id S-REPLY -by room@muc.example.com
+        }]
+        set ::tl {}
+        c message history -chat room@muc.example.com?join -limit 50 -thread "" -command {set ::tl}
+        set reply [lindex $::tl end]
+        list [lmap m $::tl { dict get $m server_id }] [dict get $reply content body] \
+            [expr {[dict get $reply reply_to_ts] == [dict get [lindex $::tl 0] timestamp]}] \
+            [dict get $reply thread] [dict exists $reply thread_root_ts] \
+            [dict get [c message messagestore lastMessage room@muc.example.com?join] server_id]
+    } -result {{S-OURS S-REPLY} {Ответ 🎉} 1 8c1f0e7a-uuid 0 S-REPLY}
+
 test muc-moderate-before-the-echo-fails \
     {moderating our own room message before its echo fails, saying so, and sends nothing} \
     {*}$muc_common \

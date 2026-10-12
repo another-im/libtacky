@@ -5,6 +5,8 @@
 #   reply::strip_fallback node b  -> body with the quoted-reply span(s) dropped
 #   reply::fallback_ranges node b -> those spans, merged, as {start end} pairs
 #   reply::map_offset ranges n    -> an offset into the body after stripping
+#   reply::quote_end body end     -> where a reply's quote ends, `end` read
+#                                     in the unit that closes a line
 #   reply::quote quoteBody        -> {prefix len}  outgoing "> " quote + its
 #                                     codepoint length (the XEP-0428 fallback end)
 #   reply::pick_id isMuc serverId originId ownId -> the id a peer resolves against
@@ -13,7 +15,7 @@
 # strip_fallback removes it.
 
 namespace eval reply {
-    namespace export parse strip_fallback fallback_ranges strip_ranges map_offset quote pick_id quote_lines
+    namespace export parse strip_fallback fallback_ranges strip_ranges map_offset quote pick_id quote_lines quote_end
 }
 
 # Extract {reply_id reply_to} from a <message> node, or {"" ""}.
@@ -57,6 +59,9 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
             if {$end eq ""}   { set end $len }
             if {![string is entier -strict $start] || ![string is entier -strict $end]
                     || $start < 0 || $end < 0} continue
+            if {$start == 0 && [xsearch $fb -get @for] eq "urn:xmpp:reply:0"} {
+                set end [reply::quote_end $body $end]
+            }
             if {$end > $len} { set end $len }
             if {$start >= $end} continue
             if {$outside && ($start != 0 || ![reply::quote_lines [string range $body 0 [expr {$end - 1}]]])} continue
@@ -74,6 +79,42 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
         }
     }
     return $merged
+}
+
+# Where a reply's quote ends in `body`, given the `end` its fallback names.
+# XEP-0428 counts code points, and every room client but one does, so
+# `end` stands when it closes a line of the body (the quote is whole
+# lines, each client's ending in a newline). When it does not, it is read
+# as UTF-16 code units (Kaidan's QString length, and QXmpp's) and then as
+# UTF-8 bytes, and the first reading that closes a line is taken: counted
+# in code points, a quote with emoji in it reached into the reply's own
+# words, or past them all, and a reply whose text the span covered was
+# dropped as having nothing to show. With no reading closing a line, `end`
+# stands as sent.
+proc reply::quote_end {body end} {
+    set len [string length $body]
+    if {$end > 0 && $end < $len && [string index $body [expr {$end - 1}]] eq "\n"} {
+        return $end
+    }
+    foreach unit {utf16 utf8} {
+        set n 0
+        set i 0
+        foreach ch [split $body ""] {
+            if {$n >= $end} break
+            set c [scan $ch %c]
+            if {$unit eq "utf16"} {
+                incr n [expr {$c > 0xFFFF ? 2 : 1}]
+            } else {
+                incr n [expr {$c < 0x80 ? 1 : $c < 0x800 ? 2 : $c < 0x10000 ? 3 : 4}]
+            }
+            incr i
+        }
+        if {$n == $end && $i > 0 && $i < $len
+                && [string index $body [expr {$i - 1}]] eq "\n"} {
+            return $i
+        }
+    }
+    return $end
 }
 
 # Whether `text` is nothing but quote lines: each non-empty line begins

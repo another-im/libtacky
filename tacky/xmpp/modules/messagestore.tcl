@@ -128,7 +128,35 @@ snit::type tacky_messagestore {
                 unreadable unreadable_run notice}
     }
     proc Sql {text} {
-        string map [list COLS [join [Cols] ", "]] $text
+        string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
+    }
+
+    # `IN_SCOPE` in a statement: whether a row of chat_message is in the
+    # XEP-0201 scope `$thread` (ThreadScope): every row when it is unset,
+    # one thread's rows for an id, and for "" the chat's timeline -- the
+    # rows in no thread and those in a thread that has no root here, whose
+    # id names no message of the chat (Rooted). Such a thread has no row on
+    # the timeline to open it from, so its rows would be drawn nowhere at
+    # all: Cheogram puts every reply it sends in a room in a thread of a new
+    # id (its quoteMessage), and those replies vanished from the timeline
+    # while the chat list, which takes the chat's newest row, showed them.
+    proc ScopeSql {} {
+        return "(\$thread IS NULL OR thread = \$thread\
+            OR (\$thread = '' AND NOT [Rooted chat_message]))"
+    }
+
+    # The SQL condition that the thread of the row `alias` is rooted in its
+    # chat: its id is the stanza-id, origin-id or own id of a message there
+    # (the root `threads` names). One EXISTS per id, each implying its
+    # partial index's condition.
+    proc Rooted {alias} {
+        set terms {}
+        foreach col {server_id origin_id own_id} {
+            lappend terms "EXISTS (SELECT 1 FROM chat_message r\
+                WHERE r.account_id = $alias.account_id AND r.chat_jid = $alias.chat_jid\
+                AND r.kind = 'message' AND r.$col != '' AND r.$col = $alias.thread)"
+        }
+        return "($alias.thread != '' AND ([join $terms { OR }]))"
     }
 
     # A value history bound as an integer: the number, with an integer rep.
@@ -152,7 +180,7 @@ snit::type tacky_messagestore {
     # The first column of the first row, or "" when there is none (or it is
     # NULL): what an aggregate over nothing and a missing row both answer.
     proc One {db sql} {
-        uplevel 1 [list $db onecolumn $sql]
+        uplevel 1 [list $db onecolumn [Sql $sql]]
     }
 
     proc Exists {db sql} {
@@ -460,13 +488,13 @@ snit::type tacky_messagestore {
         if {$hole eq ""} {
             set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp < $cursor
-                  AND ($thread IS NULL OR thread = $thread)
+                  AND IN_SCOPE
                 ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
             return [list $rows 0]
         }
         set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-              AND timestamp < $cursor AND timestamp > $hole AND ($thread IS NULL OR thread = $thread)
+              AND timestamp < $cursor AND timestamp > $hole AND IN_SCOPE
             ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
         return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
     }
@@ -479,13 +507,13 @@ snit::type tacky_messagestore {
         if {$hole eq ""} {
             set rows [Rows $db {SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp > $cursor
-                  AND ($thread IS NULL OR thread = $thread)
+                  AND IN_SCOPE
                 ORDER BY timestamp ASC LIMIT $limit}]
             return [list $rows 0]
         }
         set rows [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-              AND timestamp > $cursor AND timestamp < $hole AND ($thread IS NULL OR thread = $thread)
+              AND timestamp > $cursor AND timestamp < $hole AND IN_SCOPE
             ORDER BY timestamp ASC LIMIT $limit}]
         return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
     }
@@ -509,7 +537,7 @@ snit::type tacky_messagestore {
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
         set latest [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
-            AND chat_jid=$jid AND kind='message' AND ($thread IS NULL OR thread = $thread)}]
+            AND chat_jid=$jid AND kind='message' AND IN_SCOPE}]
         if {$latest eq ""} { return [dict create messages {} bounded 0] }
         # The truncating hole is the newest one strictly older than the newest
         # message; a hole newer than every message separates no clusters.
@@ -520,12 +548,12 @@ snit::type tacky_messagestore {
         if {$trunc eq ""} {
             set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                  AND ($thread IS NULL OR thread = $thread)
+                  AND IN_SCOPE
                 ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
         } else {
             set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND timestamp > $trunc
-                  AND ($thread IS NULL OR thread = $thread)
+                  AND IN_SCOPE
                 ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
         }
         $self Page [list $rows [expr {$anyHole && [llength $rows] < $limit ? 1 : 0}]]
@@ -555,6 +583,17 @@ snit::type tacky_messagestore {
                 first_ts $t(first_ts) last_ts $t(last_ts) root_ts $t(root_ts)]
         }
         return $out
+    }
+
+    # The timestamp of the message the thread `thread` of the chat was
+    # opened from (the root `threads` names), or "" when the chat holds none.
+    method threadRoot {jid thread} {
+        if {$thread eq ""} { return "" }
+        One $db {SELECT timestamp FROM chat_message
+            WHERE account_id = $account AND chat_jid = $jid AND kind = 'message'
+              AND ((server_id != '' AND server_id = $thread) OR (origin_id != '' AND origin_id = $thread)
+                   OR (own_id != '' AND own_id = $thread))
+            ORDER BY timestamp ASC LIMIT 1}
     }
 
     # {rows bounded} -> {messages $dicts bounded $b}.
@@ -602,7 +641,7 @@ snit::type tacky_messagestore {
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
         set anchor [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
-            AND chat_jid=$jid AND kind='message' AND ($thread IS NULL OR thread = $thread)
+            AND chat_jid=$jid AND kind='message' AND IN_SCOPE
             ORDER BY ABS(timestamp - $ts) LIMIT 1}]
         if {$anchor eq ""} {
             return [dict create messages {} anchor "" bounded_before 0 bounded_after 0]
@@ -1967,7 +2006,7 @@ snit::type tacky_messagestore {
         if {[llength $scope]} { set thread [lindex $scope 0] }
         One $db {SELECT server_id FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND kind='message' AND server_id != ''
-            AND ($thread IS NULL OR thread = $thread)
+            AND IN_SCOPE
             ORDER BY timestamp ASC LIMIT 1}
     }
 
@@ -2081,6 +2120,14 @@ snit::type tacky_messagestore {
                 dict set d reply_author_jid \
                     [NormalizeAuthorJid $chatJid [dict get $d reply_to]]
             }
+        }
+        # XEP-0201: where the row's thread was opened from, when this chat
+        # holds that message; a row whose thread has none is on the
+        # timeline as well (ScopeSql), and a host scoping a live row by its
+        # thread reads it there.
+        if {[dict getdef $d thread ""] ne ""} {
+            set rootTs [$self threadRoot [dict get $d chat_jid] [dict get $d thread]]
+            if {$rootTs ne ""} { dict set d thread_root_ts $rootTs }
         }
         # A forward is a message with a header, like a reply: who wrote the
         # original and when. The row keeps a dict {name from date peer id};
