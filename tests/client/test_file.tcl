@@ -2279,8 +2279,9 @@ test message-uploadslot-plaintext {a plaintext chat asks for the file's own size
 
 # XEP-0454 is AES-256-GCM and the tag rides with the ciphertext, so what goes
 # up is 16 bytes longer than the file. The server enforces the size it was
-# told against the body it receives, so it has to be told that one.
-test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size and says so} \
+# told against the body it receives, so it has to be told that one. The type
+# stays the file's: the server serves it, and Gajim previews nothing else.
+test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size under the file's type and says so} \
     {*}$file_env -body {
     slot_resolve_service
     $::_client omemo set_enabled -jid bob@example.com -value 1
@@ -2293,7 +2294,7 @@ test message-uploadslot-omemo {an OMEMO chat asks for the ciphertext's size and 
     slot_answer
     list [xsearch $req -get @filename] [xsearch $req -get @size] \
          [xsearch $req -get @content-type] [dict get $::_got encrypt]
-} -result {pic.png 2064 application/octet-stream 1}
+} -result {pic.png 2064 image/png 1}
 
 # --- send_file with the bytes already up ------------------------------------
 

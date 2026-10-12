@@ -190,20 +190,26 @@ test file-upload-broken-put-fails-with-the-transport-error \
         upf_last
     } -result {failed {PUT status=error code=0 (TLS handshake failed)}}
 
+# The ciphertext goes up under the file's own type, as Gajim and
+# Conversations upload theirs: a server serves the type it was told, and
+# Gajim previews only a Content-Type it can show, so an octet-stream picture
+# was offered as a download instead of drawn.
 test file-upload-encrypted-share-is-an-aesgcm-url \
-    {an encrypted upload PUTs octet-stream ciphertext and ends with an aesgcm:// URL holding the key} \
+    {an encrypted upload PUTs the ciphertext under the file's type and ends with an aesgcm:// URL holding the key} \
     {*}$upf_env -body {
         upf_upload [upf_file pic.png 2048] -encrypt 1
         upf_serve_disco
-        set slotSize [xsearch [upf_request urn:xmpp:http:upload:0] request -get @size]
+        set req [upf_request urn:xmpp:http:upload:0]
+        set slotSize [xsearch $req request -get @size]
+        set slotType [xsearch $req request -get @content-type]
         upf_serve_slot
         set t [lindex [upf_events <Transfer>] 0]
         set tmp [dict get $t -path]
         tacky file transfer_done -id [dict get $t -id] -status 201 -error ""
         lassign [aesgcm_parse $::upf_res] http iv key
-        list $slotSize [dict get $t -type] [upf_last] $http \
+        list $slotSize $slotType [dict get $t -type] [upf_last] $http \
             [string length $iv] [string length $key] [file exists $tmp]
-    } -result [list 2064 application/octet-stream {done {}} $UPF_GET 12 32 0]
+    } -result [list 2064 image/png image/png {done {}} $UPF_GET 12 32 0]
 
 test file-upload-cancelled-put-ends-idle-once \
     {cancelling during the PUT ends the upload idle, and the PUT's own end adds nothing} \

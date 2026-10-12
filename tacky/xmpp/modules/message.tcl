@@ -3674,12 +3674,11 @@ snit::type tacky_message {
         set size $opts(-size)
         set mime $opts(-mime)
         if {$mime eq ""} { set mime [attachment_mime $name] }
-        if {$encrypt} {
-            incr size 16
-            # The ciphertext is opaque to the server; the *name* keeps its
-            # extension, so the recipient still reads the kind off the url.
-            set mime application/octet-stream
-        }
+        # The file's type, encrypted or not, as `file upload` asks for it:
+        # the name keeps its extension, so the type tells the server nothing
+        # the url does not, and a server serves the type it was told -- the
+        # one a reader such as Gajim checks before it previews a picture.
+        if {$encrypt} { incr size 16 }
         $client file slot -name $name -size $size -mime $mime \
             -personal [$self IsSelfChat $chatJid] \
             -onerror $opts(-onerror) \

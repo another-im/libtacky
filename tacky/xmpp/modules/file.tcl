@@ -1648,8 +1648,15 @@ snit::type tacky_file {
             $self Terminal $id failed "file is empty"
             return
         }
-        # URL keeps the original filename (extension drives kind detection);
-        # an encrypted share PUTs the ciphertext as application/octet-stream.
+        # URL keeps the original filename (extension drives kind detection),
+        # and the content type is the file's, encrypted or not: the name in
+        # the url tells the server the kind already, and a reader may go by
+        # the type the server serves. Gajim fetches a preview only of a
+        # Content-Type it can show (gtk/preview/preview.py hands
+        # ALL_MIME_TYPES to the download, multiprocess/http.py refuses any
+        # other), so an aesgcm:// picture PUT as application/octet-stream
+        # was offered as a download and never drawn; Gajim and Conversations
+        # upload their own encrypted files with the file's type.
         set name [file tail $path]
         set putPath $path
         set mime [attachment_mime $name]
@@ -1662,7 +1669,6 @@ snit::type tacky_file {
             dict set Transfers($id) tmpfile $putPath
             dict set Transfers($id) mediakey $key
             dict set Transfers($id) mediaiv  $iv
-            set mime application/octet-stream
         }
         set size [file size $putPath]
         dict set Transfers($id) total $size
