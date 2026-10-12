@@ -2014,3 +2014,24 @@ test messagestore-id-lookups-take-the-indexes-not-the-chat \
         }
         set out
     } -result {few few}
+
+test messagestore-pending-sends-read-the-pending-rows-not-the-account \
+    {pendingSends, asked whenever an OMEMO session comes ready, costs the same beside 3,000 stored rows as beside 30} \
+    {*}$ms_common -body {
+        set out {}
+        foreach n {30 3000} {
+            set chat p$n@example.com
+            set batch {}
+            for {set i 0} {$i < $n} {incr i} {
+                lappend batch [ms_msg chat_jid $chat timestamp [expr {1000000 + $i * 1000}] \
+                    server_id s$i own_id w$i from_jid me@example.com/x]
+            }
+            store store $batch
+            store store [list [ms_msg chat_jid $chat timestamp 9000000000 \
+                own_id waiting from_jid me@example.com/x server_status pending]]
+            set rows {}
+            set ops [ms_vm_ops { set rows [store pendingSends] }]
+            lappend out [lmap r $rows {dict get $r own_id}] [expr {$ops < 5 ? "few" : $ops}]
+        }
+        set out
+    } -result {waiting few {waiting waiting} few}
