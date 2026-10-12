@@ -110,6 +110,22 @@ chmod 644 "${TEST_DIR}/certs/${DOMAIN}.pem"
 
 # ─── ejabberd config ─────────────────────────────────────────────────────────
 
+# XEP-0356 for the component (XMPP_COMPONENT_PRIVILEGE=1): the roster,
+# outgoing messages and the roster's presence, what a gateway's deployment
+# grants it (anotherim-server's ejabberd.yml). Off by default: with it on
+# the server sends the component a <message> with its grants on every
+# connect, which the component suite does not expect.
+PRIVILEGE_YAML=""
+if [ "${XMPP_COMPONENT_PRIVILEGE:-0}" = "1" ]; then
+  PRIVILEGE_YAML="  mod_privilege:
+    roster:
+      both: component_privilege
+    message:
+      outgoing: component_privilege
+    presence:
+      roster: component_privilege"
+fi
+
 cat > "${TEST_DIR}/conf/ejabberd.yml" <<EOF
 loglevel: warning
 
@@ -178,10 +194,17 @@ acl:
   admin:
     user:
       - admin@${DOMAIN}
+  # The rig's one component (ejabberd_service above), for mod_privilege.
+  component_acl:
+    server: "${COMPONENT_DOMAIN}"
 
 access_rules:
   local:
     allow: local
+  # mod_privilege names an access rule, not an ACL: with the ACL's name
+  # there ejabberd grants nothing ("Granting no permissions"), silently.
+  component_privilege:
+    allow: component_acl
   c2s:
     deny: blocked
     allow: all
@@ -204,6 +227,7 @@ shaper_rules:
   s2s_shaper: fast
 
 modules:
+${PRIVILEGE_YAML}
   mod_adhoc: {}
   mod_admin_extra: {}
   # XEP-0484 FAST, offered inside SASL2 (see the header).
