@@ -1170,10 +1170,6 @@ snit::type tacky_omemo {
     variable Wiped {}
     variable Inventories {}
     variable InventorySerial 0
-    # Unwrap's status for the last element DoDecrypt opened; read by
-    # openKeyTransport, whose caller wants the reason a key transport did not
-    # open where the outcome table folds every payload-less case into one.
-    variable KtStatus ""
     # The chat a message's plan is made for while encrypt_message makes it
     # ("" otherwise): where a 0.3 session the plan starts is told
     # (LegacyStarted).
@@ -3808,17 +3804,18 @@ snit::type tacky_omemo {
         if {$r eq ""} {
             return [dict create status refused reason "<encrypted/> refused" device ""]
         }
-        lassign $r kind key fp p dev reason
-        if {$kind eq "plaintext"} {
+        set dev [dict get $r dev]
+        set fp [dict get $r fp]
+        set key [dict get $r body]
+        if {[dict get $r kind] eq "plaintext"} {
             return [dict create status refused \
                 reason "a message with a body, not a key transport" device $dev fingerprint $fp]
         }
-        if {$kind ne "keytransport" || $key eq ""} {
-            # DoDecrypt folds every status of a payload-less element into
-            # `keytransport` with an empty key (not_for_us, no_session,
-            # crypto: nothing to show, nothing to heal); Unwrap's own word,
-            # kept in KtStatus, is what the caller wants to know.
-            set reason [expr {$KtStatus ne "" ? $KtStatus : $kind}]
+        if {[dict get $r kind] ne "keytransport" || $key eq ""} {
+            # Every payload-less element that does not open is a key
+            # transport with no key; why is Unwrap's word.
+            set reason [dict get $r status]
+            if {$reason eq ""} { set reason [dict get $r kind] }
             return [dict create status $reason reason $reason device $dev fingerprint $fp]
         }
         return [dict create status ok key $key iv [dict get [encFromNode $encNode] iv] \
@@ -3888,12 +3885,14 @@ snit::type tacky_omemo {
         if {$r eq ""} {
             return [dict create status refused reason "<encrypted/> refused" device ""]
         }
-        lassign $r kind body fp p dev why
+        set kind [dict get $r kind]
+        set body [dict get $r body]
+        set dev [dict get $r dev]
         if {$kind ne "plaintext"} {
             set reason [expr {$body ne "" ? $body : $kind}]
-            return [dict create status $kind reason $reason device $dev fingerprint $fp]
+            return [dict create status $kind reason $reason device $dev fingerprint [dict get $r fp]]
         }
-        return [dict create status ok plaintext $body device $dev fingerprint $fp \
+        return [dict create status ok plaintext $body device $dev fingerprint [dict get $r fp] \
             trust [$self trustOf $peer $dev]]
     }
 
@@ -3950,12 +3949,13 @@ snit::type tacky_omemo {
         if {$r eq ""} {
             return -code error -errorcode {TACKY_PTE refused} "<encrypted/> refused"
         }
-        lassign $r kind body fp p dev reason content
-        if {$kind ne "plaintext"} {
-            set why [expr {$reason ne "" ? $reason : $kind}]
+        set content [dict get $r content]
+        if {[dict get $r kind] ne "plaintext"} {
+            set why [dict get $r reason]
+            if {$why eq ""} { set why [dict get $r kind] }
             return -code error -errorcode [list TACKY_PTE $why] "the item does not open here: $why"
         }
-        if {$body ne "" || [llength $content] != 1} {
+        if {[dict get $r body] ne "" || [llength $content] != 1} {
             return -code error -errorcode {TACKY_PTE MALFORMED} "the envelope holds no single payload"
         }
         return [lindex $content 0]
@@ -4174,12 +4174,7 @@ snit::type tacky_omemo {
         # message is told under the occupant's room JID, as unknown_sender.
         if {![string is integer -strict $sid] || $sid <= 0} {
             jlog warn "OMEMO: invalid sid '$sid'; a placeholder in its place" -stanza $stanza
-            lassign [Malformed $encNode] kind body fp p dev reason
-            set extra [expr {$room ne "" ? [list -room $room] : {}}]
-            $client emit omemo <DecryptFailed> \
-                -jid [expr {$room ne "" ? $from : $peerJid}] -device $dev \
-                -reason $reason -text $body {*}$extra
-            $client message OnMessage [$self SynthesisePlain $stanza $body "" $p {} $reason]
+            $self Failure $stanza [Malformed $encNode] [expr {$room ne "" ? $from : $peerJid}] $room
             return 1
         }
         if {$Keys eq ""} {
@@ -4188,21 +4183,13 @@ snit::type tacky_omemo {
             # has published no keys. The chat gets the placeholder, not
             # silence.
             jlog warn "OMEMO: no identity yet; message not for this device" -stanza $stanza
-            lassign [Failed not_for_us "" [profileOf $encNode] $sid] \
-                kind body fp p dev reason
-            $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
-                -reason $reason -text $body
-            $client message OnMessage [$self SynthesisePlain $stanza $body "" $p {} $reason]
+            $self Failure $stanza [Failed not_for_us "" [profileOf $encNode] $sid] $peerJid
             return 1
         }
         if {$room ne ""} {
             set peerJid [$self RoomSender $room $stanza 0]
             if {$peerJid eq ""} {
-                lassign [Failed unknown_sender "" [profileOf $encNode] $sid] \
-                    kind body fp p dev reason
-                $client emit omemo <DecryptFailed> -jid $from -device $dev \
-                    -reason $reason -text $body -room $room
-                $client message OnMessage [$self SynthesisePlain $stanza $body "" $p {} $reason]
+                $self Failure $stanza [Failed unknown_sender "" [profileOf $encNode] $sid] $from $room
                 return 1
             }
         }
@@ -4250,39 +4237,66 @@ snit::type tacky_omemo {
         return [expr {$blocked eq "1"}]
     }
 
-    # Result shapes of DoDecrypt, as {kind body fingerprint profile device reason}:
-    #   {}                       malformed wire (or two elements of one
-    #                            namespace): the chat gets the `malformed`
-    #                            placeholder (Malformed), not silence
-    #   plaintext                a body to render
-    #   decrypt_error            a user-facing placeholder body; `reason` is
-    #                            its DECRYPT_FAILED word
-    #   keytransport | duplicate | dropped   nothing to show
+    # A live 1:1 message's <encrypted/> opened (DoDecrypt), and what it said
+    # handed to tacky_message; a failure is told as <DecryptFailed> too.
     method DispatchDecrypt {stanza encNode peerJid} {
-        set result [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
+        set r [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
             [$self ExpectedTo $stanza $peerJid]]
-        if {$result eq ""} {
+        if {$r eq ""} {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
-            set result [Malformed $encNode]
+            set r [Malformed $encNode]
         }
-        lassign $result kind body fp p dev reason content
+        set kind [dict get $r kind]
         if {$kind in {keytransport duplicate dropped}} {
-            jlog debug "OMEMO $kind from $peerJid/$dev"
+            jlog debug "OMEMO $kind from $peerJid/[dict get $r dev]"
             return
         }
-        if {$kind eq "decrypt_error"} {
-            $client emit omemo <DecryptFailed> -jid $peerJid -device $dev \
-                -reason $reason -text $body
-        } else {
-            set reason ""
-        }
-        $client message OnMessage [$self SynthesisePlain $stanza $body $fp $p $content $reason]
+        if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
+        $client message OnMessage [$self PlainOf $stanza $r]
     }
 
-    # A decrypt_error result for a DECRYPT_FAILED word.
+    # A live message that does not open: told, and its placeholder to the
+    # chat.
+    method Failure {stanza r jid {room ""}} {
+        $self TellFailed $r $jid $room
+        $client message OnMessage [$self PlainOf $stanza $r]
+    }
+
+    # <DecryptFailed> for a decrypt_error, under $jid, with the room for a
+    # room's message.
+    method TellFailed {r jid {room ""}} {
+        $client emit omemo <DecryptFailed> -jid $jid -device [dict get $r dev] \
+            -reason [dict get $r reason] -text [dict get $r body] \
+            {*}[expr {$room ne "" ? [list -room $room] : {}}]
+    }
+
+    # The plaintext message (SynthesisePlain) a decrypt result stands for:
+    # empty for one with nothing to show.
+    method PlainOf {stanza r} {
+        set kind [dict get $r kind]
+        if {$kind in {keytransport duplicate dropped own}} {
+            return [$self SynthesisePlain $stanza "" "" [dict get $r p]]
+        }
+        $self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
+            [dict get $r content] [expr {$kind eq "decrypt_error" ? [dict get $r reason] : ""}]
+    }
+
+    # What an <encrypted/> came to (DoDecrypt), a dict:
+    #   kind     plaintext: `body` is the text; decrypt_error: `body` is the
+    #            placeholder, `reason` its DECRYPT_FAILED word; keytransport:
+    #            `body` is the key it carried, "" for none; duplicate,
+    #            dropped (and `own`, RoomDecrypt's): nothing to show
+    #   fp p dev the sender device's fingerprint, the profile, the device
+    #   content  the rest of a :2 envelope's <content/>, for SynthesisePlain
+    #   status   Unwrap's status, where it got that far
+    proc Result {kind body fp p dev {reason ""} {content {}}} {
+        dict create kind $kind body $body fp $fp p $p dev $dev reason $reason \
+            content $content status ""
+    }
+    # A decrypt_error for a DECRYPT_FAILED word.
     proc Failed {reason fp p dev} {
-        return [list decrypt_error [dict get $::xmpp::client::omemo::DECRYPT_FAILED $reason] \
-            $fp $p $dev $reason {}]
+        Result decrypt_error [dict get $::xmpp::client::omemo::DECRYPT_FAILED $reason] \
+            $fp $p $dev $reason
     }
 
     # The decrypt_error a live message gets for an <encrypted/> DoDecrypt
@@ -4294,20 +4308,13 @@ snit::type tacky_omemo {
         return [Failed malformed "" [profileOf $encNode] $sid]
     }
 
-    # One <encrypted/> through Unwrap, with every side effect: trust events
-    # raised, republish, heartbeat and heal sent (or postponed during MAM).
-    # See DispatchDecrypt for the result shapes. $when is the message's time
-    # in unix seconds as we can vouch for it (SentAt), 0 for now: the sender
-    # device's last activity.
-    #
-    # A :2 payload is a XEP-0420 envelope (Contract B, ::tacky::xmpp::sce):
-    # its <from/> must be $peerJid and its <to/> $sceTo ("" is our own bare
-    # JID: ExpectedTo, or the room for a room message, $sceGroup 1, where
-    # the <to/> may not be left out), else the message is
-    # refused as malformed -- a message written for someone else, or by
-    # someone else, replayed into this chat. Its <body/> is the plaintext
-    # and the rest of its <content/> comes back as the result's seventh
-    # element, `content`, for SynthesisePlain.
+    # One <encrypted/> from $peerJid through Unwrap, with every side effect:
+    # trust events, the heartbeat or answer, a republish, a heal (each held
+    # until mam:<QueryEnd> during an archive query, $isMam 1; $isMam 2, a new
+    # account's first walk, heals nothing). The result is Outcome's, "" for
+    # an element refused unread (malformed). $when is when it was sent as we
+    # can vouch for it (SentAt), 0 for now: the device's last activity.
+    # $sceTo and $sceGroup are OpenEnvelope's.
     method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0}} {
         set p [profileOf $encNode]
         if {[dict exists $encNode refused]} {
@@ -4315,16 +4322,13 @@ snit::type tacky_omemo {
             return {}
         }
         set hasPayload [expr {[xsearch $encNode payload -get body] ne ""}]
-        # A profile we do not speak is not read: we publish no keys under it,
-        # so whatever it carries is not for this device, and it is answered
-        # as one with no key for us -- a placeholder for a message, nothing
-        # for a key transport -- with no heal, heartbeat or trust change.
+        # We publish no keys under a profile we do not speak: nothing under
+        # it is for this device, and nothing is healed or answered.
         if {$p ni $::xmpp::client::omemo::PROFILES} {
             set dev [xsearch $encNode header -get @sid]
             jlog debug "OMEMO $p from $peerJid/$dev: not read, OMEMO $p is not spoken"
-            set KtStatus not_for_us
-            if {!$hasPayload} { return [list keytransport "" "" $p $dev ""] }
-            return [Failed not_for_us "" $p $dev]
+            set r [expr {$hasPayload ? [Failed not_for_us "" $p $dev] : [Result keytransport "" "" $p $dev]}]
+            return [dict replace $r status not_for_us]
         }
         if {[catch {$self Unwrap $peerJid [encFromNode $encNode] $when} d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
@@ -4335,11 +4339,7 @@ snit::type tacky_omemo {
             return {}
         }
         set dev [dict get $d sender_device]
-        set fp  [dict get $d sender_fingerprint]
         set status [dict get $d status]
-        # For openKeyTransport, which needs Unwrap's word on a payload-less
-        # element the outcome table below folds into one kind.
-        set KtStatus $status
         if {[dict get $d key_changed]} {
             $self OnIdentityChanged $peerJid $dev
         } elseif {[dict get $d trust_changed]} {
@@ -4350,13 +4350,10 @@ snit::type tacky_omemo {
         if {$p eq "legacy" && [dict get $d session_new] && $status in {ok payload}} {
             $self LegacyStarted $peerJid $dev in [expr {$sceGroup ? "$sceTo?join" : $peerJid}]
         }
-
-        # XEP-0384's heartbeat: after 53 messages read from a device with
-        # none sent back, an empty one. Whatever becomes of this message --
-        # even refused, the ratchet has moved -- the sender's chain wants
-        # answering. A key exchange wants the same answer: until the sender
-        # reads something of ours, everything it sends repeats the exchange.
-        # One empty message answers both.
+        # One empty message answers both XEP-0384's heartbeat (53 read with
+        # none sent back) and a key exchange, which the sender repeats until
+        # it reads something of ours; due whatever becomes of this message,
+        # since the ratchet has moved.
         if {[dict get $d heartbeat_due] || [dict get $d ack_due]} {
             if {$isMam} {
                 dict set PostponedBeats [list $peerJid $dev $p] 1
@@ -4364,85 +4361,70 @@ snit::type tacky_omemo {
                 $self Heartbeat $peerJid $dev $p
             }
         }
+        # A payload that failed its tag opened its key all the same: what the
+        # ratchet did counts, and the session is as good as it was.
+        if {$status in {ok payload}} {
+            if {[dict get $d bundle_changed]} {
+                if {$isMam} { set PostponedRepublish 1 } else { $self SchedulePublishBundle }
+            }
+            if {[dict get $d session_established]} { $self ResolvedBundleFetch $peerJid }
+        }
+        # Asked for again: a device that has only just listed itself is read
+        # from its next message on (it repeats the key exchange until it is
+        # answered).
+        if {$status eq "unlisted"} { $self FetchDevicelist $peerJid $p }
+        # A broken session heals, but not for a key transport: the heal's
+        # answer is another, which our other devices cannot read either, and
+        # the heal would ping-pong across the device list.
+        if {$status in {no_session crypto} && $hasPayload} {
+            if {$isMam == 2} {
+                jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
+            } elseif {$isMam} {
+                dict set PostponedHeals [list $peerJid $dev $p] 1
+            } else {
+                $self Heal $peerJid $dev $p
+            }
+        }
+        set r [$self Outcome $d $p $hasPayload $peerJid $sceTo $sceGroup]
+        if {$r eq ""} { return {} }
+        return [dict replace $r status $status]
+    }
+
+    # What Unwrap's answer $d means (DoDecrypt), with no side effect but the
+    # envelope's log line.
+    method Outcome {d p hasPayload peerJid sceTo sceGroup} {
+        set dev [dict get $d sender_device]
+        set fp [dict get $d sender_fingerprint]
+        set status [dict get $d status]
+        # A payload-less element that does not open has nothing to show: a
+        # key transport for our other devices carries no key for us by
+        # design.
+        if {!$hasPayload && $status in {not_for_us unlisted no_session crypto}} {
+            return [Result keytransport "" $fp $p $dev]
+        }
         switch -- $status {
             ok {
-                if {[dict get $d bundle_changed]} {
-                    if {$isMam} { set PostponedRepublish 1 } else { $self SchedulePublishBundle }
-                }
-                if {[dict get $d session_established]} { $self ResolvedBundleFetch $peerJid }
                 if {[dict get $d is_key_transport]} {
-                    # The body slot carries the transported key: nothing to
-                    # show a user, but a JET transfer (openKeyTransport) is
-                    # sealed under it. DispatchDecrypt never renders this kind.
-                    return [list keytransport [dict get $d key] $fp $p $dev ""]
+                    return [Result keytransport [dict get $d key] $fp $p $dev]
                 }
                 if {[prof $p envelope]} { return [$self OpenEnvelope $d $peerJid $sceTo $sceGroup] }
-                # UTF-8 on the wire; Conversations-style privacy padding is
-                # trailing whitespace.
+                # 0.3's privacy padding is trailing whitespace.
                 if {[catch {encoding convertfrom -profile strict utf-8 [dict get $d plaintext]} body]} {
                     return [Failed malformed $fp $p $dev]
                 }
-                return [list plaintext [string trimright $body " \t"] $fp $p $dev ""]
+                return [Result plaintext [string trimright $body " \t"] $fp $p $dev]
             }
-            not_for_us {
-                # A key transport for our other devices carries no key for us
-                # by design and has nothing to show either way. A payload
-                # message without our key means the sender's copy of our list
-                # is stale; that is worth a placeholder.
-                if {!$hasPayload} { return [list keytransport "" $fp $p $dev ""] }
-                return [Failed not_for_us $fp $p $dev]
-            }
-            duplicate {
-                return [list duplicate "" $fp $p $dev ""]
-            }
-            unlisted {
-                # Asked for again, so a device that has only just listed
-                # itself is read from its next message on (it repeats the
-                # key exchange until it is answered).
-                $self FetchDevicelist $peerJid $p
-                if {!$hasPayload} { return [list keytransport "" $fp $p $dev ""] }
-                return [Failed unlisted $fp $p $dev]
-            }
-            payload {
-                # The key opened and the ratchet moved on; only the payload
-                # failed its tag, so someone altered the message on the way.
-                # The session is as good as it was: a heal here would throw
-                # it away and spend one of the peer's pre-keys at the say-so
-                # of whoever flipped the byte. What the ratchet did still
-                # counts, as for `ok`.
-                if {[dict get $d bundle_changed]} {
-                    if {$isMam} { set PostponedRepublish 1 } else { $self SchedulePublishBundle }
-                }
-                if {[dict get $d session_established]} { $self ResolvedBundleFetch $peerJid }
-                return [Failed payload $fp $p $dev]
-            }
+            duplicate { return [Result duplicate "" $fp $p $dev] }
             untrusted {
-                # Under another key than the pin. Just detected: say so, the
-                # user can act on it. Already recorded (the same new key
-                # again): silent -- nothing new to tell.
+                # Told once, when the change is detected; the same new key
+                # again has nothing new to say.
                 if {[dict get $d trust_changed] && $hasPayload} {
                     return [Failed untrusted $fp $p $dev]
                 }
-                return [list dropped "" $fp $p $dev ""]
+                return [Result dropped "" $fp $p $dev]
             }
-            no_session -
-            crypto {
-                # An undecryptable key transport is neither a message nor proof
-                # of a session worth healing: healing answers it with another
-                # key transport, which our other devices cannot read either, so
-                # the heal ping-pongs across the device list. Drop it.
-                if {!$hasPayload} { return [list keytransport "" $fp $p $dev ""] }
-                # isMam 2, a first walk's archive: the session broke before
-                # this device could have had it; nothing to repair.
-                if {$isMam == 2} {
-                    jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
-                } elseif {$isMam} {
-                    dict set PostponedHeals [list $peerJid $dev $p] 1
-                } else {
-                    $self Heal $peerJid $dev $p
-                }
-                return [Failed crypto $fp $p $dev]
-            }
+            no_session { return [Failed crypto $fp $p $dev] }
+            not_for_us - unlisted - payload - crypto { return [Failed $status $fp $p $dev] }
         }
         return {}
     }
@@ -4490,7 +4472,7 @@ snit::type tacky_omemo {
             }
             lappend content $c
         }
-        return [list plaintext $body $fp v2 $dev "" $content]
+        return [Result plaintext $body $fp v2 $dev "" $content]
     }
 
     # The bare JID a 1:1 message's envelope must be addressed to: ours for
@@ -4623,22 +4605,14 @@ snit::type tacky_omemo {
             if {$room eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
-            lassign $r kind body fp p dev reason content sender
-            if {$kind in {keytransport duplicate dropped own}} {
-                return [$self SynthesisePlain $msgNode "" "" $p]
-            }
-            if {$kind ne "decrypt_error"} { set reason "" }
-            return [$self SynthesisePlain $msgNode $body $fp $p $content $reason]
+            return [$self PlainOf $msgNode $r]
         }
         set sid [xsearch $encNode header -get @sid]
         if {![string is integer -strict $sid] || $sid <= 0} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
         # No identity: the placeholder, as live (OnMessage).
-        if {$Keys eq ""} {
-            return [$self SynthesisePlain $msgNode \
-                [dict get $::xmpp::client::omemo::DECRYPT_FAILED not_for_us] "" $p {} not_for_us]
-        }
+        if {$Keys eq ""} { return [$self PlainOf $msgNode [Failed not_for_us "" $p $sid]] }
         set from [xsearch $msgNode -get @from]
         set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
         # A room's private message in our archive: its occupant's, by the
@@ -4646,24 +4620,16 @@ snit::type tacky_omemo {
         set room [$self PmRoom $msgNode]
         if {$room ne ""} {
             set peerJid [$self RoomSender $room $msgNode 1]
-            if {$peerJid eq ""} {
-                return [$self SynthesisePlain $msgNode \
-                    [dict get $::xmpp::client::omemo::DECRYPT_FAILED unknown_sender] "" $p {} unknown_sender]
-            }
+            if {$peerJid eq ""} { return [$self PlainOf $msgNode [Failed unknown_sender "" $p $sid]] }
         }
         # Our own outgoing stanza echoed by the archive: we never encrypt to
         # ourselves, and the pending row already holds the plaintext.
         if {$peerJid eq $accountJid && $sid == $Device} {
             return [$self SynthesisePlain $msgNode "" "" $p]
         }
-        set result [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid]]
-        if {$result eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
-        lassign $result kind body fp p dev reason content
-        if {$kind in {keytransport duplicate dropped}} {
-            return [$self SynthesisePlain $msgNode "" "" $p]
-        }
-        if {$kind ne "decrypt_error"} { set reason "" }
-        return [$self SynthesisePlain $msgNode $body $fp $p $content $reason]
+        set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid]]
+        if {$r eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
+        return [$self PlainOf $msgNode $r]
     }
 
     # =====================================================================
@@ -5051,19 +5017,19 @@ snit::type tacky_omemo {
         # No identity (a new account still reading its lists, a build without
         # the ratchet): nothing is keyed for this device, and the room gets
         # the placeholder rather than losing the message as malformed.
-        if {$Keys eq ""} { return [list {*}[Failed not_for_us "" $p $sid] ""] }
+        if {$Keys eq ""} { return [dict replace [Failed not_for_us "" $p $sid] sender ""] }
         set sender [$self RoomSender $room $stanza $isMam]
         if {$sender eq ""} {
             jlog debug "OMEMO $room: [xsearch $stanza -get @from] is no occupant whose\
                 real JID the room gave; not decrypted"
-            return [list {*}[Failed unknown_sender "" $p $sid] ""]
+            return [dict replace [Failed unknown_sender "" $p $sid] sender ""]
         }
         if {$sender eq $accountJid && $sid == $Device} {
-            return [list own "" "" $p $sid "" {} $sender]
+            return [dict replace [Result own "" "" $p $sid] sender $sender]
         }
         set r [$self DoDecrypt $encNode $sender $isMam $when $room 1]
         if {$r eq ""} { return "" }
-        return [list {*}[lrange [list {*}$r {} {} {} {} {} {} {}] 0 6] $sender]
+        return [dict replace $r sender $sender]
     }
 
     # A live groupchat message, from tacky_muc: the stanza to take in -- the
@@ -5079,23 +5045,18 @@ snit::type tacky_omemo {
         set r [$self RoomDecrypt $room $stanza $encNode 0 [$self SentAt ${room}?join $stanza]]
         if {$r eq ""} {
             jlog warn "OMEMO: malformed <encrypted/> in $room; a placeholder in its place" -stanza $stanza
-            set r [list {*}[Malformed $encNode] ""]
+            set r [dict replace [Malformed $encNode] sender ""]
         }
-        lassign $r kind body fp p dev reason content sender
-        switch -- $kind {
-            keytransport - duplicate - dropped {
-                jlog debug "OMEMO $kind from $room ($sender/$dev)"
-                return ""
-            }
-            own { return [$self SynthesisePlain $stanza "" "" $p] }
-            decrypt_error {
-                set who [expr {$sender ne "" ? $sender : [xsearch $stanza -get @from]}]
-                $client emit omemo <DecryptFailed> -jid $who -device $dev \
-                    -reason $reason -text $body -room $room
-            }
-            default { set reason "" }
+        set kind [dict get $r kind]
+        set sender [dict get $r sender]
+        if {$kind in {keytransport duplicate dropped}} {
+            jlog debug "OMEMO $kind from $room ($sender/[dict get $r dev])"
+            return ""
         }
-        return [$self SynthesisePlain $stanza $body $fp $p $content $reason]
+        if {$kind eq "decrypt_error"} {
+            $self TellFailed $r [expr {$sender ne "" ? $sender : [xsearch $stanza -get @from]}] $room
+        }
+        return [$self PlainOf $stanza $r]
     }
 
     # Nothing in flight that the room's next send waits on.
