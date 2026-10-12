@@ -84,6 +84,13 @@
 #   -ssdp 0|1                send XEP-0474's h= in the SCRAM server-first;
 #                            -ssdp-offer L hashes that list instead of the one
 #                            offered (a server that saw another offer)
+#   -tdp V                   send XEP-0515's t=V in the SCRAM server-first:
+#                            "" (the default) sends none, "auto" the version
+#                            of the relay's line (0304 or 0303), or 0304 when
+#                            not behind the relay; anything else as it is;
+#                            -tdp-stripped 1 sends the server-first without
+#                            it while signing the one with it (somebody on
+#                            the path took t= out)
 #   -offer-sasl2 0|1         XEP-0388 beside the RFC 6120 list, with XEP-0386
 #                            Bind 2 (carbons and, with -offer-sm, XEP-0198
 #                            inside it) and inline resume, as ejabberd 26
@@ -188,6 +195,8 @@ snit::type fakepeer {
     option -channel-binding-types -default absent
     option -ssdp -default 0
     option -ssdp-offer -default ""
+    option -tdp -default ""
+    option -tdp-stripped -default 0
     option -offer-sasl2 -default 0
     option -offer-bind2 -default 1
     option -offer-csi-inline -default 0
@@ -233,6 +242,8 @@ snit::type fakepeer {
     variable ServerFirst ""
     variable Nonce ""
     variable Gs2 ""
+    # The TLS version the relay's line named, as XEP-0515 writes it.
+    variable RelayTls 0304
     variable ScramMech ""
     # The mechanism list each offer carried, for XEP-0474's hash.
     variable Offered {}
@@ -476,7 +487,10 @@ snit::type fakepeer {
         set tls 0
         foreach part [lrange [split [string trim $line]] 1 end] {
             lassign [split $part =] k v
-            if {$k eq "tls"} { set tls [expr {$v ne "-"}] }
+            if {$k eq "tls"} {
+                set tls [expr {$v ne "-"}]
+                set RelayTls [dict get {TLSv1.3 0304 TLSv1.2 0303 - ""} $v]
+            }
             if {$k in {exporter tls12-exporter end-point} && $v ne "-"} {
                 dict set b $k [binary decode hex $v]
             }
@@ -878,6 +892,15 @@ snit::type fakepeer {
         if {$options(-ssdp)} {
             set list [expr {$options(-ssdp-offer) ne "" ? $options(-ssdp-offer) : $Offered}]
             append ServerFirst ",h=[binary encode base64 [fpeer::SsdpHash $mech $list $options(-channel-binding-types)]]"
+        }
+        if {$options(-tdp) ne ""} {
+            # Not through expr, which would read 0304 as the number 304.
+            set t ",t=$options(-tdp)"
+            if {$options(-tdp) eq "auto"} { set t ",t=$RelayTls" }
+            append ServerFirst $t
+            if {$options(-tdp-stripped)} {
+                return [encoding convertto utf-8 [string map [list $t ""] $ServerFirst]]
+            }
         }
         return [encoding convertto utf-8 $ServerFirst]
     }

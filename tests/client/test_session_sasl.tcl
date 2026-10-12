@@ -500,6 +500,128 @@ test ssdp-hash-covers-the-channel-binding-types {the types named are part of wha
     set out
 } -result {SCRAM-SHA-1-PLUS {} 1 SCRAM-SHA-1-PLUS response 0}
 
+# -- XEP-0515: the TLS version in the server-first ----------------------------------
+
+test tdp-version-as-the-xep-writes-it {XEP-0515's encoding of the stream core's tls_version: four lowercase hex digits, nothing for a stream in the clear or a version not known} -body {
+    lmap link {{tls_version TLSv1.3} {tls_version TLSv1.2} {tls_version TLSv1_1} {tls_version TLSv1.0}
+               {tls_version ""} {tls_version Unknown(0x7f1c)} {}} {
+        ::tacky::xmpp::session::sasl::TlsVersionHex $link
+    }
+} -result {0304 0303 0302 0301 {} {} {}}
+
+test tdp-own-version-is-answered {a server-first whose t= is this stream's TLS version is answered and signed in, beside XEP-0474's h=, on RFC 6120 and SASL2, over TLS 1.3 and TLS 1.2, unbound and -PLUS bound to the exporter} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        foreach {version t} {TLSv1.3 0304 TLSv1.2 0303} {
+            arig::new
+            set p [peer -offer-sasl2 $sasl2 -ssdp 1 -tdp $t -password-mechanisms {SCRAM-SHA-256 SCRAM-SHA-1 PLAIN} -tls 1]
+            linked $p [list tls_version $version]
+            lappend out [until {[st ready]}]
+            cut
+        }
+    }
+    arig::new
+    set b [dict create exporter $::arig::EX end-point $::arig::EP]
+    set p [peer -offer-sasl2 1 -ssdp 1 -tdp 0304 -tls 1 -bindings $b -channel-binding-types {tls-exporter tls-server-end-point}]
+    linked $p {} $b
+    lappend out [until {[st ready]}] [lindex [lsearch -inline -index 0 [$p events] scram] 1]
+} -cleanup {
+    cut
+} -result {1 1 1 1 1 tls-exporter}
+
+test tdp-other-version-ends-the-authentication {the spec's attack: TLS 1.3 to this client and TLS 1.2 to the server, which names tls-unique and the end point and says t=0303 -- XEP-0474's hash matches, the end point would be taken, but the version is not this stream's: the authentication ends naming XEP-0515 and both versions, no proof goes out, on RFC 6120 and SASL2; and the other way round, TLS 1.2 here and t=0304} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        foreach {version t types own} [list TLSv1.3 0303 {tls-unique tls-server-end-point} exporter \
+                                           TLSv1.2 0304 {tls-exporter tls-server-end-point} tls12-exporter] {
+            arig::new
+            set p [peer -offer-sasl2 $sasl2 -ssdp 1 -tdp $t -tls 1 -bindings [dict create end-point $::arig::EP] -channel-binding-types $types]
+            linked $p [list tls_version $version] [dict create $own $::arig::EX end-point $::arig::EP]
+            set e [wait auth_error]
+            set ours [::tacky::xmpp::session::sasl::TlsVersionHex [list tls_version $version]]
+            lappend out [string match "*XEP-0515*server's end of the connection runs TLS version $t, this one TLS version $ours*" [dict get $e reason]] \
+                [llength [lsearch -all -index 0 [$p events] scram]] [st ready]
+            cut
+        }
+    }
+    set out
+} -cleanup {
+    cut
+} -result {1 0 0 1 0 0 1 0 0 1 0 0}
+
+test tdp-malformed-version-ends-the-authentication {a t= that is not four lowercase hex digits (empty, upper case, a name, five digits) is not this stream's version: refused, and the server's text is not repeated in the reason} -body {
+    set out {}
+    foreach t {{} 03O4 TLSv1.3 03040} {
+        arig::new
+        arig::open
+        feats [mechs SCRAM-SHA-256 SCRAM-SHA-1 PLAIN]
+        el [challenge [lindex [out] 0] $NS_SASL 4096 ",t=$t"]
+        set reason [auth_reason [notable]]
+        lappend out [shape [out]] [string match "*XEP-0515*not four lowercase hex digits*" $reason] \
+            [expr {$t eq "" || [string first $t $reason] < 0}]
+    }
+    set out
+} -result {{} 1 1 {} 1 1 {} 1 1 {} 1 1}
+
+test tdp-version-on-a-stream-in-the-clear-ends-the-authentication {a server-first naming a TLS version on a stream this client sees in the clear: somebody took TLS off this side, refused} -body {
+    arig::new
+    arig::open {encrypted 0 tls_version ""}
+    feats [mechs SCRAM-SHA-256 SCRAM-SHA-1]
+    el [challenge [lindex [out] 0] $NS_SASL 4096 ",t=0304"]
+    list [shape [out]] [string match "*XEP-0515*TLS version 0304, this one no TLS*" [auth_reason [notable]]]
+} -result {{} 1}
+
+test tdp-no-version-is-answered-as-before {a server without XEP-0515 (ejabberd 26.09, Prosody 13 with mod_sasl_ssdp) sends no t=: the server-first is answered as before, with or without h=, on TLS 1.3 and TLS 1.2, on RFC 6120 and SASL2} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        foreach version {TLSv1.3 TLSv1.2} {
+            arig::new
+            set p [peer -offer-sasl2 $sasl2 -ssdp $sasl2 -password-mechanisms {SCRAM-SHA-256 SCRAM-SHA-1 PLAIN} -tls 1]
+            linked $p [list tls_version $version]
+            lappend out [until {[st ready]}]
+            cut
+        }
+    }
+    arig::new
+    arig::open {tls_version TLSv1.2}
+    feats [mechs SCRAM-SHA-256 SCRAM-SHA-1 PLAIN]
+    el [challenge [lindex [out] 0] $NS_SASL]
+    lappend out [shape [out]]
+} -cleanup {
+    cut
+} -result {1 1 1 1 response}
+
+test tdp-version-taken-out-on-the-path-fails-at-the-server {a t= taken out of the server-first on the path leaves this client nothing to check, but the proof signs the server-first it saw, which is not the server's: the server refuses it and the session does not come up} -body {
+    arig::new
+    set p [peer -ssdp 1 -tdp 0303 -tdp-stripped 1 -password-mechanisms {SCRAM-SHA-256 SCRAM-SHA-1 PLAIN} -tls 1]
+    linked $p
+    set e [wait auth_error]
+    list [string match *XEP-0515* [dict get $e reason]] [lsearch -index 0 [$p events] scram] [st ready]
+} -cleanup {
+    cut
+} -result {0 -1 0}
+
+test tdp-relay-version-of-the-real-link {over the relay, the real stream core's TLS version: a peer saying the version of its own channel signs in over TLS 1.3 and TLS 1.2, one saying 0304 behind a TLS 1.2 channel is refused naming XEP-0515} -constraints relay -body {
+    set out {}
+    foreach {args tdp} {{} auto --tls12 auto --tls12 0304} {
+        set p [fakepeer create ::arig::rpeer -username me -password secret -domain example.test \
+            -relay 1 -offer-sasl2 1 -ssdp 1 -tdp $tdp]
+        arig::relayed $p direct $args
+        if {$tdp eq "auto"} {
+            lappend out [until {[st ready]} 10000] [dict get [st link] tls_version]
+        } else {
+            set e [wait auth_error 10000]
+            lappend out [string match "*XEP-0515*TLS version 0304, this one TLS version 0303*" [dict get $e reason]] [st ready]
+        }
+        arig::unrelay
+        $p destroy
+    }
+    set out
+} -cleanup {
+    arig::unrelay
+    catch {::arig::rpeer destroy}
+} -result {1 TLSv1.3 1 TLSv1.2 1 0}
+
 # -- R5 at the SASL level: the iteration count on both paths ----------------------
 
 test iterations-refused-at-once-on-both-paths {a server-first asking for 2^32-1, 1000001 or 0 iterations ends the authentication at once, on RFC 6120 and SASL2, naming the count, with no proof (spec_stream.rs a_server_first_asking_for_too_many_or_no_iterations_ends_the_authentication_at_once)} -body {

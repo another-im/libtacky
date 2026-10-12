@@ -38,6 +38,15 @@
 # hash; a server sending none has nothing to check. The iteration count is
 # checked there too, before PBKDF2 runs on the event loop's thread.
 #
+# XEP-0515: the same server-first's t= is the TLS version the server's end of
+# the connection runs, four lowercase hex digits (0304 for TLS 1.3); one that
+# is not this stream's own ends the authentication before any proof goes out
+# -- somebody terminates TLS on each side with another version, so that the
+# server names the channel-binding types of a version this client is not on
+# and the binding falls back to the end point or to none. A server sending
+# no t= has nothing to check, as with h=; the proof signs the server-first,
+# so a t= rewritten to match is refused by the server.
+#
 # SASL2 is one round trip after TLS: the <authenticate/> carries the first
 # message, the <user-agent/>, Bind 2 with its inline requests (bind.tcl), the
 # XEP-0198 <resume/> when one is held and the offer has room for it, and the
@@ -753,8 +762,9 @@ proc ::tacky::xmpp::session::sasl::ForgetKeys {S} {
     Set $S scramkeys {}
 }
 
-# The first SCRAM challenge: an iteration count this client will spend, and
-# XEP-0474's hash of the offer, if the server sent one. 0 when it ended.
+# The first SCRAM challenge: an iteration count this client will spend,
+# XEP-0474's hash of the offer and XEP-0515's TLS version, each if the server
+# sent one. 0 when it ended.
 proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
     if {![Take $S ssdp 0]} { return 1 }
     Put $S ssdp 0
@@ -773,7 +783,34 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
             break
         }
     }
+    foreach part [split $text ,] {
+        if {[string match t=* $part]} {
+            set theirs [string range $part 2 end]
+            set ours [TlsVersionHex [Get $S link]]
+            if {$theirs ne $ours} {
+                set said [expr {[regexp {^[0-9a-f]{4}$} $theirs] ? "TLS version $theirs" : "a TLS version that is not four lowercase hex digits"}]
+                set own [expr {$ours eq "" ? "no TLS" : "TLS version $ours"}]
+                Fail $S "authentication failed: TLS channel-binding downgrade protection (XEP-0515): the server's end of the connection runs $said, this one $own; something between them terminates TLS"
+                return 0
+            }
+            break
+        }
+    }
     return 1
+}
+
+# XEP-0515's encoding of the TLS version LINK names (the stream core's
+# tls_version): the version number as four lowercase hex digits, "" when the
+# stream is not under TLS or names a version this table does not know.
+proc ::tacky::xmpp::session::sasl::TlsVersionHex {link} {
+    if {![dict exists $link tls_version]} { return "" }
+    switch -- [dict get $link tls_version] {
+        TLSv1.3 - TLSv1_3 { return 0304 }
+        TLSv1.2 - TLSv1_2 { return 0303 }
+        TLSv1.1 - TLSv1_1 { return 0302 }
+        TLSv1.0 - TLSv1_0 { return 0301 }
+        default { return "" }
+    }
 }
 
 # XEP-0474's hash of an offer under MECHANISM's own hash function.
