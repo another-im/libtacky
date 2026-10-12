@@ -1128,7 +1128,7 @@ test storage-encrypt-with-pin-only {encrypt takes a pin; the keyring is written;
         wrong-pin=1 {incorrect pin} \
         unlocked=unlocked lockedBy= accounts-usable=1]
 
-test storage-encrypt-takes-one-secret {encrypt wants exactly one of -passphrase or -pin, never -key} \
+test storage-encrypt-takes-one-secret {encrypt wants exactly one of -passphrase, -pin or -key (the device key, since 1.0.0-beta7)} \
     -setup {
         lassign [storagetest_newdirs] cfg data cache
         tacky_driver create ::tacky -media-backend remote -transient 0 \
@@ -1140,12 +1140,12 @@ test storage-encrypt-takes-one-secret {encrypt wants exactly one of -passphrase 
         set results {}
         lappend results [catch {tacky storage encrypt} err] $err
         lappend results [catch {tacky storage encrypt -passphrase a -pin 1} err] $err
-        lappend results [catch {tacky storage encrypt -key $storagetest_key32} err] $err
+        lappend results [catch {tacky storage encrypt -pin 1 -key $storagetest_key32} err] $err
         lappend results [tacky storage status]
         set results
-    } -result [list 1 {exactly one of -passphrase, -pin is required} \
-        1 {exactly one of -passphrase, -pin is required} \
-        1 {-key is not accepted here; use -passphrase or -pin} plaintext]
+    } -result [list 1 {exactly one of -passphrase, -pin, -key is required} \
+        1 {exactly one of -passphrase, -pin, -key is required} \
+        1 {exactly one of -passphrase, -pin, -key is required} plaintext]
 
 test storage-lock-and-unlock-at-run-time {lock drops the key and refuses reads; unlock brings the same modules back; both emit} \
     -setup {
@@ -1289,6 +1289,69 @@ test storage-device-key-slot {set_device_key wraps the DEK under 32 host-held by
     } -result [list short=1 {key must be exactly 32 bytes} {slots=pin device} \
         wrong=1 {incorrect key} opened=unlocked slots=pin \
         again=1 {storage has no device slot}]
+
+test storage-encrypt-with-a-device-key-alone {encrypt -key makes the device slot the first and only one: no passphrase, autolock never, a relaunch finds the store locked and unlock -key opens it, a wrong key or the pin path does not} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+    } -cleanup {
+        catch {tacky destroy}
+        file delete -force $cfg $data $cache
+    } -body {
+        set results {}
+        tacky storage encrypt -key $storagetest_key32
+        set i [tacky storage info]
+        lappend results [tacky storage status] [dict get $i slots] [dict get $i autolock]
+        tacky destroy
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        lappend results relaunch=[tacky storage status]
+        lappend results wrong=[catch {tacky storage unlock -key [string repeat J 32]} err] $err
+        lappend results pass=[catch {tacky storage unlock -passphrase x} err] $err
+        tacky storage unlock -key $storagetest_key32
+        lappend results [tacky storage status]
+        # The only slot cannot go.
+        lappend results last=[catch {tacky storage clear_device_key} err] [string match "*only way to unlock*" $err]
+        set results
+    } -result [list unlocked device 0 relaunch=locked wrong=1 {incorrect key} \
+        pass=1 {storage has no passphrase slot} unlocked last=1 1]
+
+test storage-encrypt-key-is-checked {encrypt -key wants exactly 32 bytes, takes no -deviceKey, and one secret only; the store stays plaintext} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+    } -cleanup {
+        tacky destroy
+        file delete -force $cfg $data $cache
+    } -body {
+        list [catch {tacky storage encrypt -key short} err] $err \
+            [catch {tacky storage encrypt -key $storagetest_key32 -deviceKey $storagetest_key32} err] \
+            [string match "*-deviceKey is not accepted by encrypt*" $err] \
+            [catch {tacky storage encrypt -key $storagetest_key32 -pin 1} err] $err \
+            [tacky storage status]
+    } -result {1 {key must be exactly 32 bytes} 1 1 1 {exactly one of -passphrase, -pin, -key is required} plaintext}
+
+test storage-device-key-first-then-a-pin {a store encrypted with a device key alone takes a pin beside it once open, and either opens it} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky storage encrypt -key $storagetest_key32
+    } -cleanup {
+        tacky destroy
+        file delete -force $cfg $data $cache
+    } -body {
+        tacky storage set_pin -pin 2468
+        set slots [lsort [dict get [tacky storage info] slots]]
+        tacky storage lock
+        tacky storage unlock -pin 2468
+        set a [tacky storage status]
+        tacky storage lock
+        tacky storage unlock -key $storagetest_key32
+        list $slots $a [tacky storage status]
+    } -result {{device pin} unlocked unlocked}
 
 test storage-unlock-takes-exactly-one-secret {unlock refuses no secret and two secrets alike} \
     -setup {

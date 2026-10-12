@@ -40,8 +40,20 @@ namespace eval ::tacky::redact {
 proc ::tacky::redact::url {text} {
     set text [regsub -all -nocase {(aesgcm:(?://|\\/\\/)(?:[^\s#"'<>{}\\]|\\/)*)#[^\s"'<>{}\\]+} \
         $text {\1#<redacted>}]
-    regsub -all -nocase {(aesgcm%3A%2F%2F(?:[^\s#%"'<>{}\\&]|%(?!23)[0-9a-f]{2})*)(%23|#)[^\s"'<>{}\\&]+} \
-        $text {\1\2<redacted>}
+    set text [regsub -all -nocase {(aesgcm%3A%2F%2F(?:[^\s#%"'<>{}\\&]|%(?!23)[0-9a-f]{2})*)(%23|#)[^\s"'<>{}\\&]+} \
+        $text {\1\2<redacted>}]
+    oauthParams $text
+}
+
+# The OAuth credentials a redirect URL carries (RFC 6749 §4.1.2, §4.2.2):
+# `access_token`, `code`, `refresh_token` and `id_token` as query or
+# fragment parameters -- ejabberd's page puts the token in the query of the
+# URL the host hands to `account oauth_finish -url`. Each value becomes
+# `<redacted>`, up to the next `&`, `#`, space, quote, brace, backslash or
+# angle bracket; the parameter names and the rest of the URL stay.
+proc ::tacky::redact::oauthParams {text} {
+    regsub -all -nocase {([?&#;](?:access_token|code|refresh_token|id_token)=)(?!<redacted>)[^&#\s"'<>{}\\]+} \
+        $text {\1<redacted>}
 }
 
 # A trace (errorInfo, or an error's message): the secret options and JSON

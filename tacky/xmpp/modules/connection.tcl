@@ -229,7 +229,10 @@
 #                          reaches neither -onautherror nor <AuthError>
 #                          (account.tcl oauth_begin).
 #   -onoauthdiscovery cmd  Called with the metadata URL and the scope the
-#                          server suggested ("" for none)
+#                          server suggested ("" for none); with "" and "" when
+#                          the server offers ejabberd's X-OAUTH2 and no
+#                          OAUTHBEARER (its own authorization page, no
+#                          discovery)
 #   -onoauthtokenrejected cmd  Called with the condition when the server
 #                          refused -oauth-token; the session falls back to
 #                          the password when it has one
@@ -1142,7 +1145,13 @@ snit::type conn {
                 # auth_error below keeps to itself.
                 set scope ""
                 if {[dict exists $ev scope]} { set scope [dict get $ev scope] }
-                jlog inform "OAuth authorization server: [dict get $ev url]"
+                # No URL: ejabberd, which offers its own X-OAUTH2 and no
+                # OAUTHBEARER to discover with (sasl.tcl PickFailed).
+                if {[dict get $ev url] eq ""} {
+                    jlog inform "OAuth: the server offers X-OAUTH2 and no OAUTHBEARER (ejabberd)"
+                } else {
+                    jlog inform "OAuth authorization server: [dict get $ev url]"
+                }
                 if {$options(-onoauthdiscovery) ne ""} {
                     {*}$options(-onoauthdiscovery) [dict get $ev url] $scope
                 }

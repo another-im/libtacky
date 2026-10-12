@@ -671,6 +671,181 @@ test reg-pow-native-solves-a-real-difficulty {a five-hex-digit label is solved n
             [expr {[clock milliseconds] - $t0 < 15000}]
     } -result {1 1 1 1}
 
+# -- Both challenges in one form: the proof of work preferred ----------------
+#
+# ejabberd 26.09 with captcha_pow and captcha_cmd: the ocr field with its
+# image and the SHA-256 field, both marked required; the server takes the
+# proof of work when its field has a value.
+
+set ::sample_both_query [::tacky::core::xml::parse {<query xmlns='jabber:iq:register'>
+ <x xmlns='jabber:x:data'
+    type='form'>
+  <instructions>Choose a username and password to register with this server
+  </instructions>
+  <field var='FORM_TYPE'
+         type='hidden'>
+   <value>jabber:iq:register</value>
+  </field>
+  <field var='username'
+         type='text-single'
+         label='User'>
+   <required/>
+  </field>
+  <field var='password'
+         type='text-private'
+         label='Password'>
+   <required/>
+  </field>
+  <field var='captcha-fallback-text'
+         type='fixed'>
+   <value>If you don't see the CAPTCHA image here, visit the web page.
+   </value>
+  </field>
+  <field var='captcha-fallback-url'
+         type='text-single'
+         label='CAPTCHA web page'>
+   <value>https://draugr.de:5281/captcha/11928599258038789393/image
+   </value>
+  </field>
+  <field var='from'
+         type='hidden'
+         label="Attribute 'to' of stanza that triggered challenge">
+   <value>draugr.de</value>
+  </field>
+  <field var='challenge'
+         type='hidden'
+         label='Challenge ID'>
+   <required/>
+   <value>11928599258038789393</value>
+  </field>
+  <field var='sid'
+         type='hidden'
+         label='Stanza ID'>
+   <value>reg-1</value>
+  </field>
+  <field var='SHA-256'
+         type='text-single'
+         label='a'>
+   <required/>
+  </field>
+  <field var='ocr'
+         type='text-single'
+         label='Enter the text you see'>
+   <media xmlns='urn:xmpp:media-element'>
+    <uri type='image/png'>cid:sha1+8c465d10547b1cf1d916ef4d937890b1a636e105@bob.xmpp.org
+    </uri>
+   </media>
+   <required/>
+  </field>
+ </x>
+ <data xmlns='urn:xmpp:bob'
+       type='image/png'
+       max-age='0'
+       cid='sha1+8c465d10547b1cf1d916ef4d937890b1a636e105@bob.xmpp.org'>iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC
+ </data>
+ <instructions>You need a client that supports x:data and CAPTCHA to register
+ </instructions>
+</query>}]
+
+proc drive_to_both_form {} {
+    $::_mock_conn inject [make_reg_features]
+    $::_mock_conn inject [j iq -type result -id reg-1 { j #as-is $::sample_both_query }]
+}
+
+proc form_vars {} {
+    lmap f [dict get [tacky register form] fields] { dict get $f var }
+}
+
+# Waits for the submit's iq and answers its fields as a dict.
+proc submitted {} {
+    set deadline [expr {[clock milliseconds] + 5000}]
+    while {[llength [$::_mock_conn get_written]] == 0 && [clock milliseconds] < $deadline} {
+        set ::_pow_tick 0; after 10 {set ::_pow_tick 1}; vwait ::_pow_tick
+    }
+    set vals {}
+    xsearch [lindex [$::_mock_conn get_written] end] query x field -script f {
+        dict set vals [xsearch $f -get @var] [xsearch $f value -get body]
+    }
+    return $vals
+}
+
+test reg-both-challenges-pow-by-default {a form offering a proof of work and a CAPTCHA answers the proof of work: <Form> names both and pow, the ocr field, its image and the fallback fields are left out, no <MediaReady>, and the submit carries the solution and no ocr} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_both_form
+        set form [lindex $::_events 0]
+        set vars [form_vars]
+        set media [llength [lsearch -all -index 0 $::_events <MediaReady>]]
+        $::_mock_conn clear
+        tacky register submit -values {username alice password secret}
+        set vals [submitted]
+        list [lrange $form 0 0] [dict get [lrange $form 1 end] -challenges] [dict get [lrange $form 1 end] -challenge] \
+            [expr {"ocr" in $vars}] [expr {"captcha-fallback-url" in $vars}] [expr {"SHA-256" in $vars}] $media \
+            [dict exists $vals ocr] [string match "*a" [::sha2::sha256 -hex [dict get $vals SHA-256]]] \
+            [dict get $vals challenge]
+    } -result {<Form> {pow captcha} pow 0 0 1 0 0 1 11928599258038789393}
+
+test reg-both-challenges-captcha-when-asked {connect -challenge captcha answers the CAPTCHA: the SHA-256 field is left out, the image arrives, and the submit is the typed answer with no proof of work} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com -challenge captcha
+        drive_to_both_form
+        set form [lrange [lindex $::_events 0] 1 end]
+        set vars [form_vars]
+        set media [lsearch -all -inline -index 0 $::_events <MediaReady>]
+        $::_mock_conn clear
+        tacky register submit -values {username alice password secret ocr 7k3x}
+        set vals [submitted]
+        list [dict get $form -challenges] [dict get $form -challenge] \
+            [expr {"SHA-256" in $vars}] [expr {"ocr" in $vars}] [llength $media] \
+            [string length [tacky register media -var ocr]] \
+            [dict get $vals ocr] [dict exists $vals SHA-256]
+    } -result {{pow captcha} captcha 0 1 1 75 7k3x 0}
+
+test reg-set-challenge-switches {set_challenge rebuilds the form for the other challenge and fires <Form> again (and <MediaReady> for the image); back to pow, the proof of work is solved again} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_both_form
+        set ::_events {}
+        tacky register set_challenge -challenge captcha
+        set ev1 [lmap e $::_events {lindex $e 0}]
+        set c1 [dict get [lrange [lindex $::_events 0] 1 end] -challenge]
+        set v1 [expr {"ocr" in [form_vars]}]
+        set ::_events {}
+        tacky register set_challenge -challenge pow
+        set c2 [dict get [lrange [lindex $::_events 0] 1 end] -challenge]
+        $::_mock_conn clear
+        tacky register submit -values {username alice password secret}
+        set vals [submitted]
+        list $ev1 $c1 $v1 $c2 [expr {"ocr" in [form_vars]}] [dict exists $vals ocr] \
+            [string match "*a" [::sha2::sha256 -hex [dict get $vals SHA-256]]]
+    } -result {{<Form> <MediaReady>} captcha 1 pow 0 0 1}
+
+test reg-set-challenge-refusals {set_challenge refuses a challenge the form does not offer, a word that is no challenge, and a session with no form; connect refuses an unknown -challenge} \
+    {*}$common \
+    -body {
+        set out {}
+        lappend out [catch {tacky register connect -host example.com -challenge audio} err] $err
+        tacky register connect -host example.com
+        lappend out [catch {tacky register set_challenge -challenge captcha} err] $err
+        $::_mock_conn inject [make_reg_features]
+        $::_mock_conn inject [make_reg_result_pow a]
+        lappend out [dict get [lrange [lindex $::_events 0] 1 end] -challenges]
+        lappend out [catch {tacky register set_challenge -challenge captcha} err] $err
+        lappend out [catch {tacky register set_challenge -challenge maybe} err] $err
+    } -result {1 {register connect: -challenge is pow or captcha, not "audio"} 1 {No registration form available} pow 1 {The server's form offers no CAPTCHA} 1 {set_challenge: the challenge is pow or captcha, not "maybe"}}
+
+test reg-captcha-only-form-answers-the-captcha {a form with a CAPTCHA alone answers it, whatever -challenge asked: <Form> names captcha only} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        set form [lrange [lindex $::_events 0] 1 end]
+        list [dict get $form -challenges] [dict get $form -challenge] [expr {"ocr" in [form_vars]}]
+    } -result {captcha captcha 1}
+
 # -- The challenge is the server's to pick; the caps are ours ---------------
 
 # A label no digest could end with, or one past the difficulty any client

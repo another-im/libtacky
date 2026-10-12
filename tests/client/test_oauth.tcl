@@ -312,7 +312,7 @@ tacky_test oauth-begin-without-oauthbearer-fails {a server that refuses the disc
         set h [begin o@example.com]
         mocksession::event $h {type auth_error reason {no mechanism offered} condition not-authorized}
         list $::_begin_error $::_begin [expr {"close" in [mocksession::calls $h]}]
-    } -result {{the server offers no OAuth sign-in (XEP-0493 OAUTHBEARER): no mechanism offered} {} 1}
+    } -result {{the server offers no OAuth sign-in (XEP-0493 OAUTHBEARER, or ejabberd's X-OAUTH2): no mechanism offered} {} 1}
 
 tacky_test oauth-begin-refuses-a-server-that-signs-the-empty-token-in {a server that accepts the discovery dial's empty token as a credential fails oauth_begin and the dial is closed, not kept as a session} \
     {*}$flow \
@@ -477,3 +477,136 @@ tacky_test oauth-remove-drops-the-sign-in-under-way {an account removed while a 
         list [wait_call_error tacky account oauth_finish -acc o@example.com -code C -state $state] \
             [llength [seen /token]] [wait_call tacky account exists -acc o@example.com]
     } -result {{No OAuth sign-in is under way for o@example.com: oauth_begin first} 0 0}
+
+# --- ejabberd: X-OAUTH2, its own page, the implicit grant -------------------------
+#
+# The discovery dial finds X-OAUTH2 and no OAUTHBEARER (sasl.tcl
+# PickFailed: oauth_discovery with no URL); the page is ejabberd's
+# /oauth/authorization_token, served here as the form it is.
+
+set ::ejabberd_page {<html><body><form action='authorization_token' method='post'><input type='email' name='username' value='' id='username'/><input type='password' name='password' value='' id='password'/></form></body></html>}
+
+# The dial that finds ejabberd, and oauth_begin's answer.
+proc discover_ejabberd {h} {
+    mocksession::event $h {type oauth_discovery url "" scope "" mechanism X-OAUTH2}
+    mocksession::event $h {type auth_error reason {authentication failed: OAuth discovery complete: the server offers X-OAUTH2 (ejabberd's own OAuth) and no OAUTHBEARER} condition ""}
+    until {$::_begin ne "" || $::_begin_error ne ""}
+}
+
+proc ejabberd_begin {jid args} {
+    dict set ::_routes /oauth/authorization_token [list "200 OK" $::ejabberd_page]
+    discover_ejabberd [begin $jid -redirect_uri http://127.0.0.1:9/callback {*}$args]
+}
+
+tacky_test oauth-ejabberd-begin-answers-its-page {on a server with X-OAUTH2 and no OAUTHBEARER, oauth_begin finds ejabberd's page at the endpoint given and answers the implicit grant: response_type token, the client id, the redirect, scope sasl_auth, the account's JID and a random state; no metadata, no registration} \
+    {*}$flow \
+    -body {
+        ejabberd_begin o@example.com -client_id anotherim \
+            -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token
+        set url [dict get $::_begin url]
+        set q [qparse [lindex [split $url ?] 1]]
+        list [string match "http://127.0.0.1:*/oauth/authorization_token?*" $url] \
+            [dict get $::_begin flow] [dict get $::_begin redirect_uri] \
+            [dict get $q response_type] [dict get $q client_id] [dict get $q redirect_uri] \
+            [dict get $q scope] [dict get $q jid] \
+            [expr {[dict get $q state] eq [dict get $::_begin state]}] \
+            [regexp {^[A-Za-z0-9_-]{22}$} [dict get $::_begin state]] \
+            [lmap r [seen /oauth/authorization_token] {lindex $r 0}] \
+            [llength [seen /meta]] [llength [seen /register]] $::_begin_error
+    } -result {1 implicit http://127.0.0.1:9/callback token anotherim http://127.0.0.1:9/callback sasl_auth o@example.com 1 1 GET 0 0 {}}
+
+tacky_test oauth-ejabberd-client-id-defaults-to-the-client-name {without -client_id the page is sent the client's name} \
+    {*}$flow -backend-args {-client-name AnotherIM} \
+    -body {
+        ejabberd_begin o@example.com -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token
+        dict get [qparse [lindex [split [dict get $::_begin url] ?] 1]] client_id
+    } -result AnotherIM
+
+tacky_test oauth-ejabberd-page-from-the-websocket-origin {with no endpoint given, the account's WebSocket origin is tried first for /oauth/authorization_token} \
+    {*}$flow \
+    -body {
+        tacky account add -acc o@example.com -password x -websocket_url ws://127.0.0.1:$::_port/websocket
+        ejabberd_begin o@example.com
+        list [string match "http://127.0.0.1:$::_port/oauth/authorization_token?*" [dict get $::_begin url]] \
+            [dict get $::_begin flow] $::_begin_error
+    } -result {1 implicit {}}
+
+tacky_test oauth-ejabberd-page-not-found {a page that is missing, or that asks for no password, fails oauth_begin naming what was tried} \
+    {*}$flow \
+    -body {
+        set out {}
+        dict set ::_routes /oauth/authorization_token {"404 Not Found" {}}
+        discover_ejabberd [begin o@example.com -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token]
+        lappend out [string map [list $::_port PORT] $::_begin_error] $::_begin
+        dict set ::_routes /oauth/authorization_token {"200 OK" {<html>hello</html>}}
+        discover_ejabberd [begin o@example.com -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token]
+        lappend out [string map [list $::_port PORT] $::_begin_error]
+    } -result [list {the server signs in by ejabberd's X-OAUTH2, but its authorization page was not found (http://127.0.0.1:PORT/oauth/authorization_token: HTTP 404); give oauth_begin -authorization_endpoint} {} \
+        {the server signs in by ejabberd's X-OAUTH2, but its authorization page was not found (http://127.0.0.1:PORT/oauth/authorization_token: HTTP 200, no password form); give oauth_begin -authorization_endpoint}]
+
+tacky_test oauth-ejabberd-refuses-a-plain-endpoint {an authorization_endpoint over plain http to another machine is refused at the call} \
+    {*}$flow \
+    -body {
+        list [catch {tacky account oauth_begin -acc o@example.com -authorization_endpoint http://a.example/oauth/authorization_token} err] $err
+    } -result {1 {oauth_begin: the authorization_endpoint is refused: plain http only to this machine: http://a.example/oauth/authorization_token}}
+
+tacky_test oauth-ejabberd-finish-takes-the-redirect-url {oauth_finish -url with the token ejabberd's redirect carries in its query stores it as the account's OAuth token (no refresh token, no endpoint), makes and enables the account and dials with it} \
+    {*}$flow \
+    -body {
+        ejabberd_begin o@example.com -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token
+        set back "http://127.0.0.1:9/callback?access_token=TOK1&token_type=bearer&expires_in=3600&scope=sasl_auth&state=[dict get $::_begin state]"
+        set jid [wait_call tacky account oauth_finish -acc o@example.com -url $back]
+        set d [wait_call tacky account get -acc o@example.com]
+        array set cfg [mocksession::config [mocksession::last]]
+        list $jid [dict get $d oauth_token] [dict get $d oauth_refresh_token] [dict get $d oauth_token_endpoint] \
+            [dict get $d password] [dict get $d enabled] $cfg(-oauth-token) [llength [seen /token]]
+    } -result {o@example.com TOK1 {} {} {} 1 TOK1 0}
+
+tacky_test oauth-ejabberd-finish-reads-a-fragment-too {a token in the redirect's fragment (RFC 6749 §4.2.2) is taken as well} \
+    {*}$flow \
+    -body {
+        ejabberd_begin o@example.com -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token
+        wait_call tacky account oauth_finish -acc o@example.com \
+            -url "im.another.desktop:/oauth#access_token=TOK%2B2&state=[dict get $::_begin state]"
+        wait_call tacky account get -acc o@example.com -field oauth_token
+    } -result {TOK+2}
+
+tacky_test oauth-ejabberd-finish-refusals {a redirect with the server's error ends the sign-in with its words; a wrong state, a token without sasl_auth or not bearer are refused and make no account} \
+    {*}$flow \
+    -body {
+        set out {}
+        ejabberd_begin o@example.com -authorization_endpoint http://127.0.0.1:$::_port/oauth/authorization_token
+        set st [dict get $::_begin state]
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com \
+            -url "http://127.0.0.1:9/callback?access_token=T&state=forged"]
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com \
+            -url "http://127.0.0.1:9/callback?access_token=T&scope=ejabberd%3Auser&state=$st"]
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com \
+            -url "http://127.0.0.1:9/callback?access_token=T&token_type=mac&state=$st"]
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com \
+            -url "http://127.0.0.1:9/callback?state=$st"]
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com \
+            -url "http://127.0.0.1:9/callback?error=badpass&state=$st"]
+        # The error ended the sign-in.
+        lappend out [wait_call_error tacky account oauth_finish -acc o@example.com \
+            -url "http://127.0.0.1:9/callback?access_token=T&state=$st"]
+        lappend out [wait_call tacky account exists -acc o@example.com]
+    } -result {{The state does not match the OAuth sign-in under way} {The token's scope (ejabberd:user) does not include sasl_auth, which signing in needs} {The authorization server issued a mac token, not a bearer one} {oauth_finish needs the access_token the redirect carried} {The authorization server refused the sign-in: badpass} {No OAuth sign-in is under way for o@example.com: oauth_begin first} 0}
+
+tacky_test oauth-finish-url-in-the-code-flow {in the code flow oauth_finish -url reads the code and state from the redirect and trades the code; begin answers flow code and the redirect} \
+    {*}$flow \
+    -body {
+        discover [begin o@example.com -redirect_uri http://127.0.0.1:9/cb]
+        set jid [wait_call tacky account oauth_finish -acc o@example.com \
+            -url "http://127.0.0.1:9/cb?code=CODE9&state=[dict get $::_begin state]"]
+        list [dict get $::_begin flow] [dict get $::_begin redirect_uri] $jid \
+            [dict get [qparse [lindex [seen /token] 0 1]] code] \
+            [wait_call tacky account get -acc o@example.com -field oauth_token]
+    } -result {code http://127.0.0.1:9/cb o@example.com CODE9 AT1}
+
+tacky_test oauth-redirect-url-credentials-are-redacted {an access token or code in a redirect URL is blanked in a log line or trace, the rest of the URL kept} \
+    -modes direct \
+    -body {
+        list [::tacky::redact::url {oauth_finish -url http://127.0.0.1:9/cb?access_token=SECRETTOK&state=S1}] \
+            [::tacky::redact::url {x:/cb#code=abcdef&state=S2 errorcode=1}]
+    } -result {{oauth_finish -url http://127.0.0.1:9/cb?access_token=<redacted>&state=S1} {x:/cb#code=<redacted>&state=S2 errorcode=1}}

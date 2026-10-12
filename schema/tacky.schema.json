@@ -392,6 +392,8 @@
       "fields": {
         "jid": {"type": "jid", "required": true},
         "mech": {"type": "string", "required": true},
+        "omemo_device": {"type": "int", "required": true, "doc": "Since 1.0.0-beta7: this device's OMEMO device id the URI carries for the verification, 0 when it carries none (no OMEMO identity here)."},
+        "omemo_fingerprint": {"type": "string", "required": true, "doc": "Since 1.0.0-beta7: the fingerprint of this device's identity key the URI carries (lowercase hex, as OmemoTrust's), \"\" when none."},
         "token": {"type": "string", "required": true},
         "ua": {"type": "string", "required": true},
         "uri": {"type": "string", "required": true},
@@ -953,10 +955,12 @@
       }
     },
     "OAuthBegin": {
-      "doc": "What `account oauth_begin` answers: the authorization URL to open in a browser and the state its redirect must bring back.",
+      "doc": "What `account oauth_begin` answers: the authorization URL to open in a browser, the state its redirect must bring back, the flow and the redirect the URL names.",
       "kind": "object",
       "open": false,
       "fields": {
+        "flow": {"type": "string", "required": true, "doc": "`code` (XEP-0493: a code and PKCE) or `implicit` (ejabberd: an access token in the redirect) (since 1.0.0-beta7)."},
+        "redirect_uri": {"type": "string", "required": true, "doc": "The redirect the URL names, which the host watches for (since 1.0.0-beta7)."},
         "state": {"type": "string", "required": true},
         "url": {"type": "string", "required": true}
       }
@@ -1712,7 +1716,7 @@
         },
         "add_from_uri": {
           "kind": "request",
-          "doc": "Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is.",
+          "doc": "Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is. Since 1.0.0-beta7 a login link may also carry the showing device's OMEMO device id, fingerprint and a one-time secret (`omemo`, `ofp`, `osec`, all three or none; a link with only some, or malformed ones, is refused): the account's client verifies that device once our server serves exactly that key for it, and proves its own key back to it (omemolink; omemo <LinkVerified>, or <LinkVerifyFailed> when the key differs).",
           "since": "0.18.0-alpha1",
           "args": {
             "uri": {"type": "string", "required": true, "doc": "The xmpp:...?login URI the other device showed, or an xmpp:...?register;preauth=... invitation."}
@@ -1820,7 +1824,7 @@
         },
         "link_device": {
           "kind": "request",
-          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri}. Signs in with the password or the OAuth token the account holds.",
+          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -1852,28 +1856,31 @@
         },
         "oauth_begin": {
           "kind": "request",
-          "doc": "Start an OAuth sign-in (XEP-0493): learn the account's authorization server from its XMPP server (OAUTHBEARER discovery, RFC 8414 metadata), register this client there when needed (RFC 7591), and answer the authorization URL for the host to open in a browser, with a PKCE S256 challenge (RFC 7636) and a random state. The host brings the code and state the redirect carries to oauth_finish; one sign-in per account at a time, a new one replacing it. The account need not exist yet.",
+          "doc": "Start an OAuth sign-in and answer the authorization URL for the host to open in a browser or a window of its own. On a server with XEP-0493 (Prosody's mod_http_oauth2): learn the authorization server from the XMPP server (OAUTHBEARER discovery, RFC 8414 metadata), register this client there when needed (RFC 7591), the code flow with a PKCE S256 challenge (RFC 7636) and a random state (`flow` code). On ejabberd, which offers its own X-OAUTH2 and no OAUTHBEARER (since 1.0.0-beta7): its page /oauth/authorization_token, the implicit grant with scope sasl_auth, a random state and the account's JID fixed on the page, so the user types only the password (`flow` implicit); the page is authorization_endpoint when given, else the first of the account's WebSocket origin, https://<domain> and https://<domain>:5443 that answers ejabberd's password form. The host brings the URL the browser came back to (or the code and state) to oauth_finish; one sign-in per account at a time, a new one replacing it. The account need not exist yet.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "authorization_endpoint": {"type": "string", "required": false, "doc": "ejabberd's flow: the authorization page's URL (https, or http to this machine), for a server whose page is not at one of the derived places (since 1.0.0-beta7)."},
+            "client_id": {"type": "string", "required": false, "doc": "ejabberd's flow: the client_id sent to the page (a server that allow-lists clients, as anotherim-server's mod_oauth_guard, names the ones it takes); the client name when left out (since 1.0.0-beta7)."},
             "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else libtacky."},
             "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (backend -client-uri), else libtacky's home page."},
-            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the code: a loopback http URL, a private scheme, or urn:ietf:wg:oauth:2.0:oob (the default), which shows the code for the user to copy."}
+            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the browser back: a loopback http URL (any port; the host listens on it), a private scheme the host catches, or urn:ietf:wg:oauth:2.0:oob (the default), which Prosody shows as a code to copy and which only a host intercepting the window's navigation can use with ejabberd."}
           },
           "reply": "OAuthBegin",
-          "notes": "Errors: the server offers no OAUTHBEARER, the metadata cannot be read or lacks an endpoint, client registration refused, timeout."
+          "notes": "Errors: the server offers neither OAUTHBEARER nor X-OAUTH2, the metadata cannot be read or lacks an endpoint, ejabberd's page was not found, client registration refused, timeout."
         },
         "oauth_finish": {
           "kind": "request",
-          "doc": "Finish the OAuth sign-in oauth_begin started: check the state, exchange the code (with the PKCE verifier) for the account's tokens, store them (creating the account, with no password, when there is none) and sign in when the account is new or enabled. Answers the bare JID.",
+          "doc": "Finish the OAuth sign-in oauth_begin started, from what the redirect brought back: `url`, the whole URL the browser came back to (since 1.0.0-beta7; its query and fragment are read, an `error` there fails the sign-in with the server's words), or the `code` and `state`. Checks the state; in the code flow exchanges the code (with the PKCE verifier) for the account's tokens, in ejabberd's implicit flow takes the bearer access token (its scope must hold sasl_auth); stores them (creating the account, with no password, when there is none) and signs in when the account is new or enabled. Answers the bare JID.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "code": {"type": "string", "required": true, "doc": "The authorization code the redirect carried."},
-            "state": {"type": "string", "required": true, "doc": "The state the redirect carried; must be the one oauth_begin answered."}
+            "code": {"type": "string", "required": false, "doc": "The authorization code the redirect carried (the code flow), when url is not given."},
+            "state": {"type": "string", "required": false, "doc": "The state the redirect carried, when url is not given; must be the one oauth_begin answered."},
+            "url": {"type": "string", "required": false, "doc": "The URL the browser was sent back to, whole (since 1.0.0-beta7): code or access_token, state, or error and error_description, in its query or fragment."}
           },
           "reply": "string",
-          "notes": "Errors: no sign-in under way, the state does not match, the token endpoint refused the code."
+          "notes": "Errors: no sign-in under way, the state does not match, the authorization server answered an error, a token that is not bearer or lacks sasl_auth, the token endpoint refused the code."
         },
         "outage_status": {
           "kind": "request",
@@ -7172,6 +7179,26 @@
             "fingerprint": {"type": "string", "doc": "Its identity key fingerprint, hex, what own_fingerprint now answers."}
           }
         },
+        "LinkVerified": {
+          "doc": "Another device of this account was verified automatically through a device link (a QR code from account link_device, signed in with by add_from_uri): the code carried the showing device's key and a one-time secret, and the scanning device proved its key with that secret, so the user need not compare fingerprints. Followed by <TrustChanged> and <TrustList> as any verification. A host may say \"Verified automatically through the QR link\".",
+          "since": "1.0.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The other device of ours that is now verified."},
+            "fingerprint": {"type": "string", "doc": "Its identity key's fingerprint (lowercase hex, as OmemoTrust's)."},
+            "role": {"type": "string", "doc": "`shown`: this device showed the link and `device` scanned it; `scanned`: this device was made from the link that `device` showed."}
+          }
+        },
+        "LinkVerifyFailed": {
+          "doc": "A device link's OMEMO verification failed: the key our server serves for the other device is not the one the link vouched for (`reason` key_mismatch). Nothing was verified; the device is left as it was, for the user to check by hand.",
+          "since": "1.0.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The other device of ours."},
+            "reason": {"type": "string", "doc": "Why, one word: `key_mismatch`."},
+            "role": {"type": "string", "doc": "`shown` or `scanned`, as in <LinkVerified>."}
+          }
+        },
         "MembersUnreachable": {
           "doc": "A message to a room was not sent: these members have no device it could be encrypted to (the send fails closed; the row is failed with reason `encrypt`, and can be resent once they are reachable, or in the clear with OMEMO switched off for the room).",
           "since": "1.0.0-beta2",
@@ -7238,6 +7265,13 @@
       "doc": "Since 1.0.0-beta4. The PEP sync behind the per-chat OMEMO choice for one account (omemochatsync.tcl): whether a chat is encrypted (omemo set_enabled) and its mode (omemo set_mode), for the chats with an explicit choice, as one list on the account's private node urn:tacky:omemo-chats:0 (`<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1) and stamped with the list's own time. Read when the session is ready and on every PEP event: a list that is not sealed, not signed by a device of ours, or no newer than the list here is refused, and one signed by a device of ours the user has not verified (one blind trust alone would encrypt to, which the server can add to our device list) is ignored, so the server can neither read it, switch encryption off, nor replay an old choice; a newer one replaces the choices here whole without being published back, told as omemo <Enabled>, <ChatState> and a room's <RoomStatus>. Published whenever set_enabled or set_mode changes a choice here; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/omemochatsync.tcl"],
+      "methods": {},
+      "events": {}
+    },
+    "omemolink": {
+      "doc": "Since 1.0.0-beta7. The OMEMO verification a device link carries, for one account (omemolink.tcl). account link_device puts this device's OMEMO device id, its identity key's fingerprint and a one-time secret of 32 random bytes in the link (`omemo`, `ofp`, `osec`); the secret is kept in the account's store for a day (at most eight at a time). The device made from the link (add_from_uri) verifies the showing device once our server serves that device id with exactly that key, then publishes on the account's private PEP node urn:tacky:omemo-link:0, as item id its own device id, `<claim xmlns='urn:tacky:omemo-link:0' device='B' fp='FB' for='A' mac='M'/>`, M the base64 of HMAC-SHA-256(secret, \"urn:tacky:omemo-link:0\" NUL account NUL A NUL B NUL FB). The showing device verifies B when the MAC is one of its secrets' (constant-time; the secret is then spent and the claim retracted) and the key it pinned for B is FB. A wrong MAC, a replayed or expired one and a claim for another device verify nothing; a key that differs from the one vouched for is <LinkVerifyFailed>. A verification here is the user's own (it ends blind trust for our other devices and goes to them through omemotrustsync). What it changes is told as omemo <LinkVerified>, <TrustChanged> and <TrustList>. No methods: `account` and `omemo` are the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/omemolink.tcl"],
       "methods": {},
       "events": {}
     },
@@ -7812,6 +7846,7 @@
           "doc": "Open a registration session with a server; events follow under -token. It dials as an account with the same host, port, tls and websocket_url does (`account add`): with none of host, port and direct TLS named, the domain's SRV records (_xmpps-client, then _xmpp-client), then the domain on 5222.",
           "since": "0.18.0-alpha1",
           "args": {
+            "challenge": {"type": "string", "required": false, "doc": "The XEP-0158 challenge to answer when the server's form offers both a proof of work and a CAPTCHA (ejabberd with captcha_pow and captcha_cmd): `pow` (the default; solved here on submit, its field never shown) or `captcha` (the image and its answer field). The other challenge's fields are left out of the form and the submit; `<Form>` carries `challenges` (what the server offers: pow, captcha) and `challenge` (the one answered) (since 1.0.0-beta7)."},
             "domain": {"type": "string", "required": false, "doc": "The server's domain, registered at (since 1.0.0-beta2; required, unless the deprecated host names it)."},
             "host": {"type": "string", "required": false, "doc": "With domain, a host to dial in place of the domain (the certificate is still the domain's), as account add's. Without domain, deprecated: the old spelling of domain, accepted for one release."},
             "port": {"type": "int", "required": false, "doc": "The TCP port to dial; 5222, or 5223 under direct TLS, when a host or direct TLS is named, and the SRV lookup when nothing is (until 1.0.0-beta2 it defaulted to 5222)."},
@@ -7823,7 +7858,7 @@
         },
         "form": {
           "kind": "request",
-          "doc": "The server's registration form for a session.",
+          "doc": "The server's registration form for a session, with the fields of the XEP-0158 challenge not answered left out (a proof of work's field is always hidden: libtacky solves it).",
           "since": "0.18.0-alpha1",
           "args": {
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."}
@@ -7859,6 +7894,15 @@
             "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."}
           },
           "notes": "A plain method that returns its value to Tcl callers; a frame gets no answer."
+        },
+        "set_challenge": {
+          "kind": "notify",
+          "doc": "Answer the other XEP-0158 challenge of a form that offers both (since 1.0.0-beta7): the form is rebuilt with that challenge's fields, and `<Form>` fires again (with `challenges` and `challenge`), followed by `<MediaReady>` for a CAPTCHA's image. Errors: no form, a challenge the form does not offer, a proof of work being solved.",
+          "since": "1.0.0-beta7",
+          "args": {
+            "challenge": {"type": "string", "required": true, "doc": "`pow` or `captcha`."},
+            "token": {"type": "string", "required": false, "doc": "The session's token; the only session when left out."}
+          }
         },
         "submit": {
           "kind": "notify",
@@ -8450,10 +8494,11 @@
         },
         "encrypt": {
           "kind": "request",
-          "doc": "Turn encryption on with a passphrase or a PIN as the first slot.",
+          "doc": "Turn encryption on with a passphrase, a PIN or a device key as the first slot. With `key` (since 1.0.0-beta7) the device slot is the first and only one: the store opens with 32 bytes the host keeps in the platform's key store (Android Keystore, Apple Keychain, an OS keyring), no passphrase at all, and losing them loses the data; a PIN may be added beside it once open (set_pin).",
           "since": "0.18.0-alpha1",
           "args": {
-            "deviceKey": {"type": "base64", "required": false, "doc": "A device key slot to add beside the PIN."},
+            "deviceKey": {"type": "base64", "required": false, "doc": "Not taken: refused with an error. A PIN bound to the device is set_pin -deviceKey once the store is open."},
+            "key": {"type": "base64", "required": false, "doc": "The 32-byte device key of the first slot instead of a passphrase or PIN (since 1.0.0-beta7)."},
             "passphrase": {"type": "string", "required": false, "doc": "The passphrase of the first slot."},
             "pin": {"type": "string", "required": false, "doc": "A PIN as the first slot instead of a passphrase."}
           },

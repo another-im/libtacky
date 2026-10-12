@@ -1057,18 +1057,26 @@ snit::type tacky_storage {
         $self Resume
     }
 
-    # Turn encryption on, with exactly one of -passphrase or -pin as the
-    # first slot. A store encrypted with a PIN only can be unlocked with
-    # nothing else.
+    # Turn encryption on, with exactly one of -passphrase, -pin or -key as
+    # the first slot. A store encrypted with a PIN only can be unlocked with
+    # nothing else. -key (32 bytes, base64 on the wire) makes the `device`
+    # slot the first and only one: a store the host opens with a key it
+    # keeps in the platform's key store (Android Keystore, Keychain, an OS
+    # keyring), with no passphrase at all. Losing that key loses the data,
+    # as forgetting a lone passphrase does; a second way in is a slot the
+    # host adds once the store is open (set_pin).
     tackymethod encrypt {args} {
         if {$State ne "plaintext"} {
             error "storage is not plaintext"
         }
         # No -deviceKey here: turning encryption on writes the first slot
-        # through the migration, and binding it to the device is a second
+        # through the migration, and binding a pin to the device is a second
         # step (`set_pin -deviceKey`) rather than a fourth argument threaded
         # through the staged copy.
-        lassign [$self SecretArg $args {passphrase pin}] kind secret
+        if {[dict exists $args -deviceKey]} {
+            error "-deviceKey is not accepted by encrypt; encrypt with -key for a device slot, or add a bound pin with set_pin -deviceKey"
+        }
+        lassign [$self SecretArg $args {passphrase pin key}] kind secret
         $self FinishMigration encrypt $kind $secret unlocked
         $options(-owner) emit storage <Unlocked>
         return

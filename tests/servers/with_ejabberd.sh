@@ -15,8 +15,17 @@
 # issues sign in by the X-OAUTH2 SASL mechanism. ejabberd implements
 # neither OAUTHBEARER (RFC 7628, XEP-0493) nor RFC 8414 metadata, RFC 7591
 # registration nor XEP-0494 Client Access Management: the suites for those
-# are Prosody's (`notEjabberd`), and the one OAuth test here signs in with
-# a token minted at start-up (XMPP_OAUTH_TOKEN, below).
+# are Prosody's (`notEjabberd`). Here an OAuth test signs in with a token
+# minted at start-up (XMPP_OAUTH_TOKEN, below), and another drives
+# ejabberd's own page (/oauth/authorization_token, the implicit grant) as
+# a browser would.
+#
+# Registration (test_register.tcl): mod_register behind both XEP-0158
+# challenges, as anotherim-server runs it: captcha_pow (one hex digit) and
+# captcha_cmd. The image has no ImageMagick, so captcha_cmd is a script of
+# ours that writes the key it is given into XMPP_CAPTCHA_DIR (mounted into
+# the server and, by in_image.sh, into the suites' image) and prints a
+# fixed PNG: the suite reads the key back to answer the CAPTCHA right.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -78,6 +87,22 @@ trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM H
 
 lib_generate_certs "$TEST_DIR"
 
+# The CAPTCHA stand-in (see the header): the key into the shared dir, a
+# fixed 8x8 PNG out.
+CAPTCHA_DIR="${TEST_DIR}/captcha"
+mkdir -p "$CAPTCHA_DIR"
+chmod 777 "$CAPTCHA_DIR"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC' \
+  | base64 -d > "${CAPTCHA_DIR}/captcha.png"
+cat > "${CAPTCHA_DIR}/captcha.sh" <<'SH'
+#!/bin/sh
+printf '%s' "$1" > /opt/ejabberd/captcha/key
+cat /opt/ejabberd/captcha/captcha.png
+SH
+chmod 755 "${CAPTCHA_DIR}/captcha.sh"
+chmod 644 "${CAPTCHA_DIR}/captcha.png"
+export XMPP_CAPTCHA_DIR="$CAPTCHA_DIR"
+
 # ejabberd expects a single PEM file with cert + key combined
 cat "${TEST_DIR}/certs/${DOMAIN}.crt" "${TEST_DIR}/certs/${DOMAIN}.key" \
   > "${TEST_DIR}/certs/${DOMAIN}.pem"
@@ -117,6 +142,7 @@ listen:
       /api: mod_http_api
       /bosh: mod_bosh
       /oauth: ejabberd_oauth
+      /captcha: ejabberd_captcha
   -
     # XEP-0114 external components (tacky/xmpp/component's integration suite),
     # on the loopback only: the one component the rig accepts, with the
@@ -130,6 +156,12 @@ listen:
         password: "${XMPP_COMPONENT_SECRET}"
 
 s2s_use_starttls: optional
+
+# XEP-0158 on registration (see the header): the proof of work, one hex
+# digit, and the CAPTCHA stand-in; both in every form.
+captcha_pow: 1
+captcha_cmd: /opt/ejabberd/captcha/captcha.sh
+registration_timeout: infinity
 
 # ejabberd_oauth (see the header): anyone may be issued a token, and a
 # client id is not checked against a registered client.
@@ -242,6 +274,7 @@ modules:
         access_model: open
   mod_register:
     ip_access: all
+    captcha_protected: true
   mod_roster:
     versioning: true
     store_current_id: true
@@ -282,6 +315,7 @@ lib_pull_image "$IMAGE"
   -e ERL_DIST_PORT="${ERL_DIST_PORT}" \
   -v "${TEST_DIR}/conf/ejabberd.yml":/opt/ejabberd/conf/ejabberd.yml:ro \
   -v "${TEST_DIR}/certs":/opt/ejabberd/certs:ro \
+  -v "${CAPTCHA_DIR}":/opt/ejabberd/captcha \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
@@ -289,9 +323,8 @@ lib_create_users "$CONTAINER_NAME" _register_user
 
 # An OAuth token for test@, minted here because the suites cannot: they run
 # inside the build image (in_image.sh), which has no podman and so no
-# ejabberdctl, and ejabberd has no RFC 7591 registration or authorization
-# page a test could drive instead. sasl_auth is the scope X-OAUTH2 sign-in
-# needs. in_image.sh passes XMPP_OAUTH_TOKEN through; EJABBERD_CONTAINER is
+# ejabberdctl (the page flow is test_oauth.tcl's other ejabberd test).
+# sasl_auth is the scope X-OAUTH2 sign-in needs. in_image.sh passes XMPP_OAUTH_TOKEN through; EJABBERD_CONTAINER is
 # for a command run on the host.
 export EJABBERD_CONTAINER="$CONTAINER_NAME"
 XMPP_OAUTH_TOKEN=$("$CTR" exec "$CONTAINER_NAME" \
