@@ -772,7 +772,16 @@ snit::type tacky_store {
             $db eval {PRAGMA journal_mode = WAL}
             $db eval {PRAGMA synchronous = FULL}
             $db eval {PRAGMA busy_timeout = 5000}
+            # What is deleted or overwritten is zeroed in place, not left in
+            # the file's free space: a removed setting (the app's old PIN
+            # hash), a retracted message or a forgotten key cannot be read
+            # back from a copy of the file.
+            $db eval {PRAGMA secure_delete = ON}
             ::tacky::core::storage::Migrate $db $path
+            # And the write-ahead log starts empty: its frames can hold the
+            # earlier contents of pages since rewritten. Another connection
+            # still reading keeps it from truncating, which is no error.
+            catch {$db eval {PRAGMA wal_checkpoint(TRUNCATE)}}
         } on error {msg opts} {
             $self Close
             return -options $opts $msg

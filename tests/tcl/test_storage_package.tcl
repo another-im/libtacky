@@ -605,6 +605,28 @@ if {$hasCodec} {
     E destroy
 }
 
+# ---- what is deleted is gone from the file -----------------------------------
+
+set scrub [file join $dir scrub.db]
+tacky_store create Z -path $scrub
+check "secure_delete is on" {[[Z db] onecolumn {PRAGMA secure_delete}] == 1}
+# Large enough to spill onto overflow pages, which a delete hands to the
+# free list as they are unless secure_delete zeroes them.
+set marker [string repeat MARKERMARKERMARKER 600]
+Z commit [list [::tacky::core::storage::op_app_put setting app_lock_pin $marker]]
+Z commit [list [::tacky::core::storage::op_app_put setting app_lock_pin ""]]
+Z destroy
+proc filehas {path needle} {
+    if {![file exists $path]} { return 0 }
+    set f [open $path rb]; set data [read $f]; close $f
+    expr {[string first $needle $data] >= 0}
+}
+check "an overwritten value is not left in the file" {![filehas $scrub MARKERMARKERMARKER]}
+check "  nor in its write-ahead log" {![filehas $scrub-wal MARKERMARKERMARKER]}
+tacky_store create Z -path $scrub
+check "the log is truncated when the store opens" {![file exists $scrub-wal] || [file size $scrub-wal] == 0}
+Z destroy
+
 puts "\n[expr {$fails ? "FAILED $fails" : "all ok"}]"
 file delete -force $dir
 exit [expr {$fails > 0}]
