@@ -196,6 +196,7 @@ pub struct Reader {
     scopes: Vec<Vec<String>>,
     /// Prefix lookups made by the resolved-attribute check (tests: its cost
     /// is one lookup per prefixed attribute, whatever is open around it).
+    #[cfg(test)]
     lookups: usize,
     /// Bytes fed since the stream ended (see [`Reader::feed`]), and whether
     /// their excess has been reported.
@@ -229,6 +230,7 @@ impl Reader {
             head_decls: Vec::new(),
             bindings: HashMap::new(),
             scopes: Vec::new(),
+            #[cfg(test)]
             lookups: 0,
             after_close: 0,
             overrun_said: false,
@@ -546,7 +548,10 @@ impl Reader {
         if self.head_prefixed.len() < 2 {
             return Ok(());
         }
-        self.lookups += self.head_prefixed.len();
+        #[cfg(test)]
+        {
+            self.lookups += self.head_prefixed.len();
+        }
         let resolve = |prefix: &str| -> Option<&str> {
             if prefix == "xml" {
                 return Some(NS_XML);
