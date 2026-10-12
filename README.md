@@ -174,12 +174,12 @@ integration suites (`tests/integration`) run the client against a real
 server in a container, with independent OMEMO echo bots beside it (python-omemo:
 one OMEMO 0.3 only, one OMEMO 2 only, one speaking both).
 The two rigs run side by side on their own ports; on the tree tagged
-v1.0.0-beta4:
+v1.0.0-beta5:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 160 | 0 | 12 (`notProsody`: MUC/Sub; `separateBind`: neither rig server binds separately; the CSI case Prosody does not offer) |
-| ejabberd 26.09 | 157 | 0 | 15 (`notEjabberd`: OAuth, XEP-0494, a shared-nick case; `separateBind`; the no-CSI case) |
+| Prosody 13 | 160 | 0 | 13 (`notProsody`: MUC/Sub; `separateBind`: neither rig server binds separately; the CSI case Prosody does not offer) |
+| ejabberd 26.09 | 158 | 0 | 15 (`notEjabberd`: OAuth, XEP-0494, a shared-nick case; `separateBind`; the no-CSI case) |
 
 Nothing has yet been verified by hand against public servers or other
 clients, which is why no feature row is DONE.
