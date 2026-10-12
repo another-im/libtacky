@@ -45,6 +45,13 @@ namespace eval ::tacky::xmpp::session {
         -oauth-token "" -oauth-discover 0 -sm 1
     }
     variable BACKLOG_BYTES [expr {2 * 1024 * 1024}]
+    # Flush sends while the stream holds less than this not yet on the wire
+    # (its stats' queued_out), and looks again FLUSH_RECHECK_MS later: a
+    # backlog of thousands of stanzas replayed at Ready on a slow link
+    # would otherwise reach the core's 8 MiB outbox cap, which ends the
+    # stream as one the server is not reading.
+    variable FLUSH_LOW_WATER [expr {1024 * 1024}]
+    variable FLUSH_RECHECK_MS 50
 }
 
 namespace eval ::tacky::xmpp::session::session {
@@ -117,7 +124,7 @@ proc ::tacky::xmpp::session::open {args} {
         inline {} auth {} mode client encrypted 0 \
         state disconnected events {} evhead 0 deliver "" \
         pending {} opseq 0 attempt 0 last_error "" \
-        conn 0 opened 0 ready 0 resumed 0 framed 0 \
+        conn 0 opened 0 ready 0 resumed 0 framed 0 flush_at "" \
         dialled "" redirect "" redirects 0 relink 0 bound_jid "" dying {} bury {} \
         max_bytes ""]
     sm::Init $S
@@ -494,6 +501,7 @@ proc ::tacky::xmpp::session::session::Dial {S} {
     Set $S conn 1
     Set $S opened 0
     Set $S ready 0
+    Set $S flush_at ""
     Set $S resumed 0
     Set $S relink 0
     Set $S phase ""
@@ -533,6 +541,7 @@ proc ::tacky::xmpp::session::session::Abandon {S} {
     stream::Drop $S 0
     Set $S conn 0
     Set $S ready 0
+    Set $S flush_at ""
     Set $S opened 0
     # The connection's own books go with it, as the Rust session's Conn and
     # Stream did: an abandoned stream's <r/> schedule or resume flags must
@@ -556,6 +565,7 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     Set $S polite_end 0
     Set $S conn 0
     Set $S ready 0
+    Set $S flush_at ""
     Set $S opened 0
     Set $S last_error $reason
     set what [expr {$kind eq "auth" ? "authentication" : "transport"}]
@@ -600,6 +610,7 @@ proc ::tacky::xmpp::session::session::Close {S} {
         stream::Drop $S [Get $S opened]
         Set $S conn 0
         Set $S ready 0
+        Set $S flush_at ""
         Set $S opened 0
     }
     sm::Drop $S
@@ -675,7 +686,14 @@ proc ::tacky::xmpp::session::session::Write {S node op} {
 
 # Send what the pending queue holds, oldest first, as far as stream
 # management's window lets; the rest follows as the server's acks free room.
+# Paced: while the stream holds FLUSH_LOW_WATER bytes not yet on the wire
+# the rest stays pending, and liveness's Settle calls Flush again at
+# `flush_at` (FLUSH_RECHECK_MS on), or sooner on any event; the host's
+# sends meanwhile queue behind it, as they do behind a full window.
 proc ::tacky::xmpp::session::session::Flush {S} {
+    variable ::tacky::xmpp::session::FLUSH_LOW_WATER
+    variable ::tacky::xmpp::session::FLUSH_RECHECK_MS
+    Set $S flush_at ""
     if {![Get $S ready]} return
     set pending [Get $S pending]
     if {![llength $pending]} return
@@ -689,12 +707,24 @@ proc ::tacky::xmpp::session::session::Flush {S} {
             Set $S pending [concat [lrange $pending $i [expr {$n - 1}]] [Get $S pending]]
             return
         }
+        if {[Queued $S] >= $FLUSH_LOW_WATER} {
+            Set $S pending [concat [lrange $pending $i [expr {$n - 1}]] [Get $S pending]]
+            Set $S flush_at [expr {[liveness::Now] + $FLUSH_RECHECK_MS}]
+            return
+        }
         if {[catch {Write $S {*}[lindex $pending $i]} err]} {
             # Checked when it was queued; one the stream refuses anyway is
             # dropped with a word rather than stopping the queue.
             Log $S warning "a stanza the stream refused was dropped: $err"
         }
     }
+}
+
+# Bytes the stream holds not yet on the wire; 0 when it cannot say.
+proc ::tacky::xmpp::session::session::Queued {S} {
+    set h [Get $S stream]
+    if {$h eq "" || [catch {tacky::core::stream stats $h} st] || ![dict exists $st queued_out]} { return 0 }
+    return [dict get $st queued_out]
 }
 
 # -- ready ---------------------------------------------------------------------------

@@ -270,7 +270,9 @@ typedef struct {
  * touching the handle.
  *
  * Back-pressure is the connection's own: input the host does not poll is
- * buffered to a cap, and past it the core stops reading the socket.
+ * buffered to a cap, and past it the core stops reading the socket. Output
+ * not yet on the wire (`queued_out`) is held to 8 MiB: a send that would
+ * pass it, a server that has stopped reading, ends the connection.
  */
 
 typedef struct tacky_stream tacky_stream_t;
@@ -488,7 +490,10 @@ int tacky_stream_open(tacky_stream_t *s, const tacky_xml_node_t *header);
 /* Write one element (one WebSocket frame). `*wire_len` (when not NULL)
  * receives the bytes it took on the wire, before TLS. Before the first
  * tacky_stream_open is TACKY_STREAM_E_STATE; a view the writer refuses is
- * TACKY_STREAM_E_ARG with nothing written. */
+ * TACKY_STREAM_E_ARG with nothing written. An element that would take the
+ * bytes not yet on the wire past 8 MiB is TACKY_STREAM_E_CLOSED, nothing
+ * queued, and ends the connection: CLOSED io, its text saying the server
+ * is not reading. */
 int tacky_stream_send(tacky_stream_t *s, const tacky_xml_node_t *el, size_t *wire_len);
 
 /* The most bytes one element may take on the wire from now on: the

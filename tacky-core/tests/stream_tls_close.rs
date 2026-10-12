@@ -13,6 +13,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use stream_support::*;
+use tacky_core::stream::OUTPUT_CAP;
+use tacky_core::view::OwnedNode;
 
 type ServerTls = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
 
@@ -248,4 +250,51 @@ fn a_preamble_answered_late_and_then_not_at_all_ends_at_the_step_timeout() {
     assert_eq!(code, CLOSED_TIMEOUT, "{reason}");
     // A whole step after the byte would be 1.8 s.
     assert!(took < Duration::from_millis(1500), "{took:?}");
+}
+
+/// The output cap over TLS, where a write parks inside rustls (its
+/// complete_io writing records the server does not read) rather than in a
+/// plain write: the outbox fills to OUTPUT_CAP and no further, the send
+/// past it is refused E_CLOSED and ends the stream, CLOSED io naming the
+/// bound, and the server sees the socket go.
+#[test]
+fn a_tls_server_that_stops_reading_ends_the_stream_at_the_output_cap() {
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let (port, pem, server) = tls_server(move |tls, _seen| {
+        // Never reads again until the test is done with the client.
+        let _ = done_rx.recv();
+        let t0 = Instant::now();
+        let mut buf = vec![0u8; 256 * 1024];
+        while matches!(tls.read(&mut buf), Ok(n) if n > 0) {}
+        t0.elapsed()
+    });
+    let c = tls_client(port, &pem);
+    let big = |i: usize| {
+        OwnedNode::new("message", "jabber:client")
+            .attr("id", &format!("big{i}"))
+            .child(OwnedNode::new("body", "").text(&"x".repeat(1_000_000)))
+    };
+    let mut refused = None;
+    let mut len = 0u64;
+    for i in 0..256 {
+        // Only the I/O thread's writes lower it, so it is no less when the
+        // send looks.
+        let queued = c.stats().queued_out;
+        let (rc, n) = c.send(&big(i));
+        if rc != OK {
+            refused = Some((rc, queued));
+            break;
+        }
+        len = n as u64;
+        assert!(c.stats().queued_out <= OUTPUT_CAP as u64, "the outbox stays under the cap");
+    }
+    let (rc, queued) = refused.expect("a send was refused before 256 MB went to a server that reads nothing");
+    assert_eq!(rc, E_CLOSED, "{}", last_error());
+    assert!(queued + len + 2 > OUTPUT_CAP as u64, "refused only at the cap: {queued} queued, {len} more");
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_IO, "{reason}");
+    assert!(reason.contains("not reading") && reason.contains(&OUTPUT_CAP.to_string()), "{reason}");
+    done_tx.send(()).unwrap();
+    let gone_after = server.join().unwrap();
+    assert!(gone_after < Duration::from_secs(5), "the socket was cut: {gone_after:?}");
 }
