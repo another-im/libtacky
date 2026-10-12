@@ -125,7 +125,7 @@ snit::type tacky_messagestore {
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
                 invite invite_room invite_id invite_state omemo_profiles
-                unreadable unreadable_run notice}
+                unreadable unreadable_run notice location}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -338,14 +338,14 @@ snit::type tacky_messagestore {
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
-                            unreadable, notice)
+                            unreadable, notice, location)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
-                            $omemo_profiles, $unreadable, $notice)}
+                            $omemo_profiles, $unreadable, $notice, $location)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -371,7 +371,7 @@ snit::type tacky_messagestore {
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
-                   invite invite_state omemo_profiles unreadable notice} {
+                   invite invite_state omemo_profiles unreadable notice location} {
             dict set row $k [dict getdef $m $k ""]
         }
         # An invite's room and id are the dict's, kept beside it as columns.
@@ -1642,7 +1642,7 @@ snit::type tacky_messagestore {
             : "$n encrypted messages cannot be read on this device"}]
         set d $row
         foreach k {body attachments mentions_me kind call forward invite invite_room
-                   invite_id invite_state unreadable_run mentions notice} { dict unset d $k }
+                   invite_id invite_state unreadable_run mentions notice location} { dict unset d $k }
         dict set d is_outgoing 0
         dict set d edited 0
         dict set d retracted 0
@@ -2171,6 +2171,16 @@ snit::type tacky_messagestore {
                     caption [attachment_caption [dict get $d body] $atts]]
             } elseif {[dict get $d invite] ne "" && $options(-invitecmd) ne ""} {
                 set content [{*}$options(-invitecmd) $d]
+            } elseif {[dict getdef $d location ""] ne ""} {
+                # XEP-0080 in a message (or a geo: URI body): the place,
+                # beside the body a client without it shows.
+                set loc [dict get $d location]
+                set content [dict create type location body [dict get $d body] \
+                    lat [dict getdef $loc lat ""] lon [dict getdef $loc lon ""] \
+                    text [dict getdef $loc text ""]]
+                if {[dict getdef $loc accuracy ""] ne ""} {
+                    dict set content accuracy [dict get $loc accuracy]
+                }
             } else {
                 set content [dict create type text body [dict get $d body]]
             }
@@ -2200,7 +2210,7 @@ snit::type tacky_messagestore {
             dict unset d mentions
         }
         foreach k {body caption attachments mentions_me kind call forward unstyled
-                   invite invite_room invite_id invite_state unreadable_run notice} { dict unset d $k }
+                   invite invite_room invite_id invite_state unreadable_run notice location} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"
                 && [dict get $d sender_fp] ne ""

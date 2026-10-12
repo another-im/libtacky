@@ -287,6 +287,10 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- chat (NOTICE_COLUMNS): a Tcl dict with its `type` (since
         -- 1.0.0-beta4 `omemo_session`), or '' on every other row.
         notice         TEXT   NOT NULL DEFAULT '',
+        -- A location the row shares (XEP-0080 in a message, or a geo: URI
+        -- body; LOCATION_COLUMNS): a Tcl dict {lat lon accuracy text}, or
+        -- '' on every other row (since 1.0.0-beta8).
+        location       TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -488,6 +492,12 @@ set ::tacky::core::storage::OMEMO_COLUMNS {
 set ::tacky::core::storage::NOTICE_COLUMNS {
     notice {TEXT NOT NULL DEFAULT ''}
 }
+# chat_message's location (HISTORY_SQL), added in place the same way
+# (1.0.0-beta8): the place a `location` row shares (message.tcl
+# send_location, ParseLocation).
+set ::tacky::core::storage::LOCATION_COLUMNS {
+    location {TEXT NOT NULL DEFAULT ''}
+}
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
@@ -660,13 +670,13 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
         }
         # The invite columns (INVITE_COLUMNS), omemo_profiles
-        # (OMEMO_COLUMNS) and notice (NOTICE_COLUMNS), NOT NULL with a
-        # default.
+        # (OMEMO_COLUMNS), notice (NOTICE_COLUMNS) and location
+        # (LOCATION_COLUMNS), NOT NULL with a default.
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
-        variable NOTICE_COLUMNS; variable PENDING_INDEX
+        variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
         $db transaction {
-            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS] {
+            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }

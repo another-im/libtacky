@@ -1,6 +1,6 @@
 # The messaging features reserved in the wire API at 0.9.9-alpha6 and not
 # implemented yet (tacky/xmpp/modules/reserved.tcl): ephemeral messages
-# (XEP-0466), spam reporting (XEP-0377), location (XEP-0080), contact cards,
+# (XEP-0466), spam reporting (XEP-0377), contact cards,
 # polls, WebXDC (XEP-0491), OTR v3 secret chats (module otr; the
 # implementation is on branch otr-v3-secret-chats), the SOCKS5 path of direct
 # file transfer (XEP-0065 proxies and the XEP-0260 transport order, in
@@ -24,7 +24,6 @@ set ::sm_calls [list \
     {ephemeral set_timer} {-jid alice@example.com -seconds 86400} [sm_reserved "ephemeral set_timer" XEP-0466] \
     {ephemeral get_timer} {-jid alice@example.com} [sm_reserved "ephemeral get_timer" XEP-0466] \
     {blocking report} {-jid spam@example.com -reason spam -text hi -ids {a b}} [sm_reserved "blocking report" XEP-0377] \
-    {message send_location} {-jid alice@example.com -lat 52.52 -lon 13.40 -accuracy 20 -text Berlin} [sm_reserved "message send_location" XEP-0080] \
     {message send_contact} {-jid alice@example.com -contact_jid bob@example.com -name Bob} [sm_reserved "message send_contact" urn:tacky:contact:0] \
     {polls send} {-jid alice@example.com -question Lunch? -options {pizza sushi} -multiple 0} [sm_reserved "polls send" urn:tacky:poll:0] \
     {polls vote} {-jid alice@example.com -id p1 -choices {1}} [sm_reserved "polls vote" urn:tacky:poll:0] \
@@ -66,7 +65,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {31 {}}
+    } -result {30 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
@@ -78,7 +77,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {31 1}
+    } -result {30 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
@@ -97,11 +96,11 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, location, reporting, WebXDC, Tacky's own poll and contact namespaces (pins are implemented, chatsync's urn:tacky:pins:0+notify), OTR, SOCKS5 bytestreams and their Jingle transport, payment} \
+    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, reporting, WebXDC, Tacky's own poll and contact namespaces (pins are implemented, chatsync's urn:tacky:pins:0+notify), OTR, SOCKS5 bytestreams and their Jingle transport, payment} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
-            foreach pat {*ephemeral* *mention* *mmn* *link-metadata* *geoloc*
+            foreach pat {*ephemeral* *mention* *mmn* *link-metadata*
                          *reporting* *webxdc* urn:tacky:poll*
                          urn:tacky:contact* *otr* *bytestreams* *s5b*
                          *payment*} {

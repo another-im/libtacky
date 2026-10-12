@@ -446,6 +446,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         message/raw_xml          string
         message/send            int
         message/send_file       int
+        message/send_location   int
         message/own_read        {dict {timestamp int unread int}}
         message/pending_uploads {list {dict {chat string timestamp int path string server_status string}}}
         message/upload_slot     {dict {put_url string get_url string headers list max_file_size int encrypt bool}}
