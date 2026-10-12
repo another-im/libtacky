@@ -647,22 +647,27 @@ proc ::tacky::xmpp::session::session::Send {S node} {
     return $bytes
 }
 
-# Whether a stanza queued now goes out at once.
+# Whether a stanza queued now goes out at once: paced as Flush is, so a
+# burst of the host's own on a slow link cannot reach the core's cap either.
 proc ::tacky::xmpp::session::session::Now {S} {
-    return [expr {[Get $S ready] && ![llength [Get $S pending]]}]
+    return [expr {[Get $S ready] && ![llength [Get $S pending]]
+        && [Queued $S] < $::tacky::xmpp::session::FLUSH_LOW_WATER}]
 }
 
 # A stanza of the host's: out at once on a ready stream with nothing
-# queued before it, counted and kept for its ack; else held in order until
-# the next Ready.
+# queued before it and room in the outbox, counted and kept for its ack;
+# else held in order, for Flush's next look or the next Ready.
 proc ::tacky::xmpp::session::session::Queue {S node {op ""}} {
     if {$op eq ""} {
         set op [dict get [dict incr ::tacky::xmpp::session::State($S) opseq] opseq]
     }
-    if {[Get $S ready] && ![llength [Get $S pending]]} {
+    if {[Now $S]} {
         Write $S $node $op
-    } else {
-        dict lappend ::tacky::xmpp::session::State($S) pending [list $node $op]
+        return
+    }
+    dict lappend ::tacky::xmpp::session::State($S) pending [list $node $op]
+    if {[Get $S ready] && [Get $S flush_at] eq "" && [sm::Room $S] > 0} {
+        Set $S flush_at [expr {[liveness::Now] + $::tacky::xmpp::session::FLUSH_RECHECK_MS}]
     }
 }
 

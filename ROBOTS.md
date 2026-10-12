@@ -849,7 +849,10 @@ stalled stream, and a close or destroy cuts the socket under a parked
 write. The session's Flush (the replay at Ready and the held queue) is
 paced so a backlog on a slow link cannot reach the cap: it sends while
 `queued_out` is under 1 MiB (FLUSH_LOW_WATER) and looks again 50 ms on,
-through liveness's deadlines, the host's sends queuing behind it.
+through liveness's deadlines; a host's send goes out at once only
+under the same mark, else it queues and the same recheck sends it. A
+polite close does not send what is held: it waits, in order, for the
+next session's Ready.
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
 `tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and

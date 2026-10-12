@@ -313,6 +313,24 @@ test sm-paced-a-drop-mid-backlog-keeps-it-for-the-resume {the stream drops with 
     lappend out [dict get $e resumed] [expr {[ids_in [rig::wire]] eq [m_upto 40]}] [rig::st unacked] [rig::st pending]
 } -result {11 11 29 {} 1 1 40 0}
 
+test sm-paced-a-burst-of-the-hosts-own-is-paced-too {no backlog: the host sends 40 large stanzas at once on a ready stream whose link does not drain by itself; about a mebibyte goes out, the rest as the outbox drains, in order, each once, far from the core's 8 MiB cap} -body {
+    set S [ready]
+    set h [rig::h]
+    rig::wire
+    mockstream::outbox $h 0
+    for {set i 1} {$i <= 40} {incr i} { tacky::xmpp::session::send $S [bigmsg m$i] }
+    set chunks [list [expr {40 - [rig::st pending]}]]
+    set most [mockstream::outbox $h]
+    for {set round 0} {$round < 20 && [rig::st pending] > 0} {incr round} {
+        mockstream::outbox $h 0
+        rig::advance 50
+        set most [expr {max($most, [mockstream::outbox $h])}]
+        lappend chunks [expr {40 - [rig::st pending]}]
+    }
+    list $chunks [expr {$most < 2 * 1024 * 1024}] [ids_in [rig::wire]] [rig::st pending] \
+        [lsearch -all -inline [rig::types] *error*]
+} -result [list {11 22 33 40} 1 [m_upto 40] 0 {}]
+
 # -- R14: resume and replay -----------------------------------------------------------
 
 test sm-r14-resume-replays-what-the-server-did-not-count {the socket dies with a stanza in flight: retried after the backoff, resumed with the durable count, and what the server's h does not cover goes out again} -body {
