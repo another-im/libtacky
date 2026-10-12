@@ -67,7 +67,7 @@ namespace eval ::tacky::core::storage {
     # below), and a file at any other version -- a store from an earlier
     # alpha at 12 or below, or something newer -- is refused, to be deleted
     # by hand rather than migrated.
-    variable SCHEMA_VERSION 4
+    variable SCHEMA_VERSION 5
 
     # The error names and their codes, as tackystorage.c numbered them.
     variable Codes {
@@ -363,6 +363,9 @@ set ::tacky::core::storage::HISTORY_SQL {
     -- And v4's (UNREADABLE_SQL).
     @UNREADABLE_SQL@
 
+    -- And v5's (REVISION_SQL).
+    @REVISION_SQL@
+
     -- How far we have read each chat ourselves.
     CREATE TABLE IF NOT EXISTS chat_own_read (
         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -534,9 +537,30 @@ set ::tacky::core::storage::UNREADABLE_SQL {
     CREATE INDEX IF NOT EXISTS chat_unreadable_msg_ts
         ON chat_unreadable_msg (account_id, chat_jid, timestamp);
 }
+# Schema v5: the earlier forms of a message, kept only while the
+# installation setting `preserve_history` is 1 (messagestore.tcl,
+# "Revisions"). One row per form, keyed by the message's row stamp: the
+# form it had before the first patch kept (`original`, or `edit` when an
+# edit made before the setting was on had already replaced it), each
+# correction (`edit`) and the retraction (`retract`, no body). `ts` is the
+# patch's own stamp, the form's order.
+set ::tacky::core::storage::REVISION_SQL {
+    CREATE TABLE IF NOT EXISTS message_revision (
+        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        chat_jid    TEXT    NOT NULL,
+        target_ts   INTEGER NOT NULL,
+        ts          INTEGER NOT NULL,
+        kind        TEXT    NOT NULL CHECK (kind IN ('original','edit','retract')),
+        body        TEXT    NOT NULL DEFAULT '',
+        attachments TEXT    NOT NULL DEFAULT '',
+        encryption  TEXT    NOT NULL DEFAULT '',
+        PRIMARY KEY (account_id, chat_jid, target_ts, ts, kind)
+    ) STRICT;
+}
 set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
     @UNREADABLE_SQL@ $::tacky::core::storage::UNREADABLE_SQL \
+    @REVISION_SQL@ $::tacky::core::storage::REVISION_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX] $::tacky::core::storage::HISTORY_SQL]
@@ -556,7 +580,8 @@ set ::tacky::core::storage::MIGRATIONS [dict create \
     3 [string cat {
         ALTER TABLE chat_message ADD COLUMN unreadable TEXT NOT NULL DEFAULT '';
         ALTER TABLE chat_message ADD COLUMN unreadable_run TEXT NOT NULL DEFAULT '';
-    } $::tacky::core::storage::UNREADABLE_SQL]]
+    } $::tacky::core::storage::UNREADABLE_SQL] \
+    4 $::tacky::core::storage::REVISION_SQL]
 
 # ---- opening --------------------------------------------------------------
 

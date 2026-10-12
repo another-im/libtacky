@@ -4272,6 +4272,14 @@ snit::type tacky_message {
             -timestamp $ts -server_status failed -fail_reason $reason
     }
 
+    # revisions -chat $chatJid -timestamp $ts
+    # The earlier forms of a message kept while `preserve_history` is on
+    # (messagestore "Revisions"), oldest first; empty when none was kept.
+    tackymethod revisions {args} {
+        array set opts $args
+        $messagestore revisions $opts(-chat) $opts(-timestamp)
+    }
+
     # raw_xml -chat $chatJid -timestamp $ts -command $cb
     tackymethod raw_xml {args} {
         array set opts $args
@@ -5029,9 +5037,9 @@ snit::type tacky_message {
     # not still on disk and readable with its key. Only hash-derived paths
     # under our own roots go; a file of ours we sent from stays where it is.
     # Answers the row's timestamp, or "" when nothing was stored under it.
-    method Retract {chatJid targetTs} {
+    method Retract {chatJid targetTs {ts ""}} {
         set row [$messagestore rowAt $chatJid $targetTs]
-        set targetTs [$messagestore applyRetractAt $chatJid $targetTs]
+        set targetTs [$messagestore applyRetractAt $chatJid $targetTs $ts]
         if {$targetTs eq "" || $row eq ""} { return $targetTs }
         set urls {}
         foreach att [dict getdef $row attachments {}] {
@@ -6648,7 +6656,7 @@ snit::type tacky_message {
         set rowTs [dict getdef $verdict target_ts \
             [$messagestore resolveTargetTs $chatJid [dict get $verdict target_id]]]
         if {$rowTs eq ""} return
-        set targetTs [$self Retract $chatJid $rowTs]
+        set targetTs [$self Retract $chatJid $rowTs [dict get $verdict timestamp]]
         if {$targetTs eq ""} return
         $self EmitRetracted $chatJid $targetTs \
             [dict getdef $verdict moderated_by ""] [dict getdef $verdict reason ""]

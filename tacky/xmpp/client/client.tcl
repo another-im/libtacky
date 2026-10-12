@@ -816,7 +816,8 @@ snit::type tacky_type {
     # An installation-wide setting was written (tacky_setting -onchange): the
     # one that names a file this process holds open state for is re-read,
     # the file modules react to `keep_attachments_decrypted` by sweeping
-    # their files (modules/file.tcl), and the sessions take a new
+    # their files (modules/file.tcl), `preserve_history` turned off deletes
+    # the messages' kept forms, and the sessions take a new
     # `xml_console_backlog` -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
@@ -830,6 +831,14 @@ snit::type tacky_type {
         if {$key eq "xml_console_backlog"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client serverinfo backlog $value}
+            }
+        }
+        # `preserve_history` off: what it kept goes, from every account's
+        # store (messagestore "Revisions"); a client built later sweeps its
+        # own as it starts. On, the next patch starts keeping.
+        if {$key eq "preserve_history" && $value ne "1"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client message messagestore purgeRevisions}
             }
         }
         if {$key eq "tls_ca_file"} {

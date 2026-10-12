@@ -176,6 +176,7 @@ proc isArgs {module method} {
         message/media_counts        { return [list acc $A chat $P] }
         message/react               { return [list acc $A chat $P timestamp 1 emoji \U0001F44D] }
         message/raw_xml              { return [list acc $A chat $P timestamp 1] }
+        message/revisions            { return [list acc $A chat $P timestamp 1] }
         message/search              { return [list acc $A chat $P query hello limit 30 \
                                                    tag search source local] }
         message/send_contact        { return [list acc $A jid $P contact_jid carol@example.com name Carol] }
@@ -469,7 +470,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 385 answered}
+    } -result {all 386 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

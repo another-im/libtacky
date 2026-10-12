@@ -113,6 +113,9 @@ snit::type tacky_messagestore {
         }
         set account [Int $options(-account)]
         set db [$store db]
+        # What an account kept before `preserve_history` was turned off
+        # while it was not loaded (client.tcl SettingChanged).
+        if {![$self Preserving]} { $self purgeRevisions }
     }
 
     # --- SQL helpers ------------------------------------------------------
@@ -464,6 +467,10 @@ snit::type tacky_messagestore {
                 server_id = CASE WHEN $serverId != '' THEN $serverId ELSE server_id END,
                 occupant_id = CASE WHEN $occupantId != '' THEN $occupantId ELSE occupant_id END
             WHERE account_id=$account AND chat_jid=$jid AND timestamp=$dupTs}
+        if {$newTs != $dupTs} {
+            $db eval {UPDATE message_revision SET target_ts=$newTs
+                WHERE account_id=$account AND chat_jid=$jid AND target_ts=$dupTs}
+        }
         return $newTs
     }
 
@@ -1365,12 +1372,19 @@ snit::type tacky_messagestore {
         set senderFp [dict get $stamp sender_fp]
         set profiles [dict getdef $stamp omemo_profiles ""]
         set out ""
+        set preserve [$self Preserving]
         $db transaction {
             lassign [$db eval {SELECT edited_ts, edited_clock, edited_after, retracted FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
                   AND kind='message'}] \
                 heldTs heldClock heldAfter retracted
             if {$retracted eq ""} { return "" }
+            # Kept even when it loses to a newer one already applied: an
+            # archive walked backwards brings the newest correction first,
+            # and the older ones are still part of what was said.
+            if {$preserve && ($retracted == 0 || [$self HasRevisions $chatJid $targetTs])} {
+                $self KeepRevision $chatJid $targetTs edit $ts $newBody "" $encryption
+            }
             if {$retracted != 0 || ![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
             set after [$self PatchAfter $chatJid $clock]
             $db eval {UPDATE chat_message SET body=$newBody, raw_xml=$rawXml, edited_ts=$ts,
@@ -1391,17 +1405,93 @@ snit::type tacky_messagestore {
         $self applyRetractAt $chatJid $targetTs
     }
 
-    method applyRetractAt {chatJid targetTs} {
+    method applyRetractAt {chatJid targetTs {ts ""}} {
         set targetTs [Int $targetTs]
-        # A tombstone keeps nothing of what was said: not the text, not
-        # the stanza it came in, not its files or mentions. `retracted`
-        # is what is left, with the header a view redraws it by.
-        $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
-                attachments='', media='', forward='', mentions=''
-            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
-              AND kind='message'}
-        if {[$db changes] == 0} { return "" }
-        return $targetTs
+        set ts [expr {$ts eq "" ? [clock microseconds] : [Int $ts]}]
+        set preserve [$self Preserving]
+        set out ""
+        $db transaction {
+            # With `preserve_history` on, what the row said goes to its
+            # revisions first (KeepRevision), the retraction after it.
+            if {$preserve && [$db exists {SELECT 1 FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                      AND kind='message' AND retracted=0}]} {
+                $self KeepRevision $chatJid $targetTs retract $ts "" "" ""
+            }
+            # A tombstone keeps nothing of what was said: not the text, not
+            # the stanza it came in, not its files or mentions. `retracted`
+            # is what is left, with the header a view redraws it by.
+            $db eval {UPDATE chat_message SET retracted=1, body='', raw_xml='',
+                    attachments='', media='', forward='', mentions=''
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                  AND kind='message'}
+            if {[$db changes]} { set out $targetTs }
+        }
+        return $out
+    }
+
+    # --- Revisions --------------------------------------------------------
+    # With the installation setting `preserve_history` at 1, a correction
+    # or retraction does not lose what the message said before it: each form
+    # is a row of message_revision (storage.tcl REVISION_SQL), the first one
+    # the form the row had when the first patch came while the setting was
+    # on. Off (the default), nothing is kept, and turning it off deletes
+    # what was (purgeRevisions, from client.tcl SettingChanged).
+
+    method Preserving {} {
+        if {$options(-client) eq ""} { return 0 }
+        expr {[tacky_setting_get $options(-client) preserve_history 0] eq "1"}
+    }
+
+    # Record the form $kind at $ts of the row at $targetTs, after the form
+    # the row holds now when it has no revision yet. Inside the caller's
+    # transaction; a form already kept (same stamp and kind) is not twice.
+    method KeepRevision {chatJid targetTs kind ts body attachments encryption} {
+        if {![$db exists {SELECT 1 FROM message_revision WHERE account_id=$account
+                AND chat_jid=$chatJid AND target_ts=$targetTs}]} {
+            $db eval {SELECT timestamp AS rts, edited_ts AS ets, body AS rbody,
+                    attachments AS ratts, encryption AS renc
+                FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid
+                  AND timestamp=$targetTs} {
+                set baseKind [expr {$ets != 0 ? "edit" : "original"}]
+                set baseTs [expr {$ets != 0 ? $ets : $rts}]
+                $db eval {INSERT OR IGNORE INTO message_revision
+                    (account_id, chat_jid, target_ts, ts, kind, body, attachments, encryption)
+                    VALUES ($account, $chatJid, $targetTs, $baseTs, $baseKind,
+                            $rbody, $ratts, $renc)}
+            }
+        }
+        $db eval {INSERT OR IGNORE INTO message_revision
+            (account_id, chat_jid, target_ts, ts, kind, body, attachments, encryption)
+            VALUES ($account, $chatJid, $targetTs, $ts, $kind, $body, $attachments, $encryption)}
+    }
+
+    # The kept forms of the message at $ts, oldest first, as dicts
+    # {timestamp kind body attachments encryption}; empty when none was kept.
+    method revisions {chatJid ts} {
+        set ts [Int $ts]
+        set out {}
+        $db eval {SELECT ts, kind, body, attachments, encryption FROM message_revision
+            WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
+            ORDER BY ts, CASE kind WHEN 'original' THEN 0 WHEN 'edit' THEN 1 ELSE 2 END} {
+            set atts [lmap a $attachments {
+                dict merge {url "" name "" mime "" size ""} [dict filter $a key url name mime size]
+            }]
+            lappend out [dict create timestamp $ts kind $kind body $body \
+                attachments $atts encryption $encryption]
+        }
+        return $out
+    }
+
+    # Delete every kept form of the account's messages.
+    method purgeRevisions {} {
+        $db eval {DELETE FROM message_revision WHERE account_id=$account}
+    }
+
+    # Whether the message at $ts has kept forms (Message.has_history).
+    method HasRevisions {chatJid ts} {
+        $db exists {SELECT 1 FROM message_revision WHERE account_id=$account
+            AND chat_jid=$chatJid AND target_ts=$ts}
     }
 
     # Per-emoji aggregation of reactions on a displayed message:
@@ -1747,6 +1837,8 @@ snit::type tacky_messagestore {
             $db eval {DELETE FROM chat_archive_mark WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             $db eval {DELETE FROM chat_unreadable_msg WHERE account_id=$account
+                AND ($chatJid = '' OR chat_jid=$chatJid)}
+            $db eval {DELETE FROM message_revision WHERE account_id=$account
                 AND ($chatJid = '' OR chat_jid=$chatJid)}
             set Marks [expr {$chatJid eq "" ? {} : [dict remove $Marks $chatJid]}]
             $db eval {DELETE FROM chat_own_read WHERE account_id=$account
@@ -2106,6 +2198,10 @@ snit::type tacky_messagestore {
         dict set d is_outgoing [expr {[dict get $d own_id] ne ""}]
         dict set d edited [expr {[dict get $d edited_ts] != 0}]
         dict set d retracted [expr {[dict get $d retracted] != 0}]
+        if {([dict get $d edited] || [dict get $d retracted])
+                && [$self HasRevisions [dict get $d chat_jid] [dict get $d timestamp]]} {
+            dict set d has_history 1
+        }
         if {[dict exists $d reply_id] && [dict get $d reply_id] ne ""} {
             set chatJid [dict get $d chat_jid]
             set targetTs [$self resolveReply $chatJid \

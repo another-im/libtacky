@@ -6096,6 +6096,103 @@ test message-retract-own-carries-the-store-hint \
             [expr {[xsearch $st body -get body] ne ""}]
     } -result {1 urn:xmpp:message-retract:1 1}
 
+# --- Preserved history (`preserve_history`, message revisions) -------------
+
+# A peer message m1 "helo", corrected to "hello", then retracted.
+proc msg_edit_then_retract {} {
+    $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+        j origin-id -ns urn:xmpp:sid:0 -id m1
+        j body -body "helo"
+    }]
+    $::_client conn feed [j message -type chat -from alice@example.com/phone -id m2 {
+        j replace -ns urn:xmpp:message-correct:0 -id m1
+        j body -body "hello"
+    }]
+    $::_client conn feed [j message -type chat -from alice@example.com/phone -id m3 {
+        j retract -ns urn:xmpp:message-retract:1 -id m1
+    }]
+    dict get [lindex [msg_store_latest alice@example.com] 0] timestamp
+}
+
+test message-revisions-not-kept-by-default \
+    {without preserve_history a correction and a retraction keep nothing of what was said} \
+    {*}$msg_common -body {
+        set ts [msg_edit_then_retract]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m retracted] [dict exists $m has_history] \
+            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+    } -result {1 0 {}}
+
+test message-revisions-kept-with-preserve-history \
+    {with preserve_history on the original, each correction and the retraction are kept, oldest first} \
+    {*}$msg_common -body {
+        tacky setting set -key preserve_history -value 1
+        set ts [msg_edit_then_retract]
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m retracted] [dict getdef $m content ""] [dict get $m has_history] \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {1 {} 1 {{original helo} {edit hello} {retract {}}}}
+
+test message-revisions-own-edit \
+    {our own correction keeps the text it replaced, and the row says it has a history} \
+    {*}$msg_common -body {
+        tacky setting set -key preserve_history -value 1
+        $::_client omemo set_enabled -jid alice@example.com -value 0
+        tacky message send -acc $acc -chat alice@example.com -body "helo"
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        tacky message edit -acc $acc -chat alice@example.com -timestamp $ts -body "hello"
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $m content body] [dict get $m has_history] \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+                list [dict get $r kind] [dict get $r body]
+            }]
+    } -result {hello 1 {{original helo} {edit hello}}}
+
+test message-revisions-every-correction-in-order \
+    {each correction is kept in the order it was applied, the row holding the last} \
+    {*}$msg_common -body {
+        tacky setting set -key preserve_history -value 1
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id m1 {
+            j origin-id -ns urn:xmpp:sid:0 -id m1
+            j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago 300]
+            j body -body "a"
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        foreach {id body ago} {m3 c 60 m2 b 120} {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id $id {
+                j replace -ns urn:xmpp:message-correct:0 -id m1
+                j delay -ns urn:xmpp:delay -stamp [msg_stamp_ago $ago]
+                j body -body $body
+            }]
+        }
+        list [dict get [lindex [msg_store_latest alice@example.com] 0] content body] \
+            [lmap r [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts] {
+                dict get $r body
+            }]
+    } -result {b {a c b}}
+
+test message-revisions-purged-when-turned-off \
+    {turning preserve_history off deletes every kept form, and the row no longer has a history} \
+    {*}$msg_common -body {
+        tacky setting set -key preserve_history -value 1
+        set ts [msg_edit_then_retract]
+        tacky setting set -key preserve_history -value 0
+        set m [lindex [msg_store_latest alice@example.com] 0]
+        list [dict exists $m has_history] \
+            [tacky message revisions -acc $acc -chat alice@example.com -timestamp $ts]
+    } -result {0 {}}
+
+test message-revisions-go-with-clear-history \
+    {clearing a chat's history clears its kept forms too} \
+    {*}$msg_common -body {
+        tacky setting set -key preserve_history -value 1
+        set ts [msg_edit_then_retract]
+        tacky message clear_history -acc $acc -chat alice@example.com
+        $::_client message messagestore revisions alice@example.com $ts
+    } -result {}
+
 test message-incoming-no-store-hints-are-the-servers \
     {a message the sender marked no-store or no-permanent-store is kept in local history: the hints are for the servers on its path} \
     {*}$msg_common -body {

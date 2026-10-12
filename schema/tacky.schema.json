@@ -729,6 +729,7 @@
         "forward_from": {"type": "jid", "doc": "The original author's bare JID on its own."},
         "forward_timestamp": {"type": "timestamp_us", "doc": "On a forward of ours, the original's stamp in `forward_chat`."},
         "from_jid": {"type": "jid", "doc": "The sender as stored: bare in a 1:1, `room/nick` in a group chat."},
+        "has_history": {"type": "bool", "doc": "Since 1.0.0-rc1. True on an edited or retracted row whose earlier forms were kept while the installation setting `preserve_history` was 1: `message revisions` lists them. Absent otherwise, and on every row once the setting is turned off, which deletes what was kept."},
         "is_outgoing": {"type": "bool", "required": true},
         "jid": {"type": "jid"},
         "link_metadata": {"type": "list<LinkMetadata>", "doc": "Reserved (XEP-0511 link metadata): previews of the links in the body, as the sender attached them, shown or not by the setting `link_previews`; unset today. Not to be confused with `links`."},
@@ -808,6 +809,17 @@
       "fields": {
         "timestamp": {"type": "timestamp_us"},
         "unread": {"type": "int"}
+      }
+    },
+    "MessageRevision": {
+      "doc": "Since 1.0.0-rc1. One kept form of a message (`message revisions`): what it said before a correction, each correction, and its retraction.",
+      "kind": "object",
+      "fields": {
+        "attachments": {"type": "list<dict>", "required": true, "doc": "The form's files as the row named them ({url name mime size}); empty for text, a correction and a retraction. The files themselves are not kept: a retracted message's downloaded copy is deleted as always."},
+        "body": {"type": "string", "required": true, "doc": "The text, as `Message.body` holds it; empty for a retraction."},
+        "encryption": {"type": "string", "required": true, "doc": "How the form came, as `Message.encryption`."},
+        "kind": {"type": "string", "required": true, "doc": "`original` (the message as first stored), `edit` (a XEP-0308 correction; also the first form kept when a correction made before the setting was on had replaced the original) or `retract` (XEP-0424/0425)."},
+        "timestamp": {"type": "timestamp_us", "required": true, "doc": "When the form was made: the message's stamp for `original`, the patch's otherwise; the list's order."}
       }
     },
     "MessageThreadAnchor": {
@@ -5580,6 +5592,17 @@
           },
           "reply": "string"
         },
+        "revisions": {
+          "kind": "request",
+          "doc": "The earlier forms of a message, oldest first: what it said before each correction and before its retraction, kept only while the installation setting `preserve_history` is 1 (`Message.has_history`). Empty when none was kept.",
+          "since": "1.0.0-rc1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's, or a room occupant's for a private message."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "The message's stamp in microseconds, its key within the chat."}
+          },
+          "reply": "list<MessageRevision>"
+        },
         "search": {
           "kind": "request",
           "doc": "Search messages, locally or in the archive, a page at a time. A remote search the archive refuses, or cannot run (no full-text field), is an error reply saying so (it used to be a page with error, and unsupported, set); `both` answers from the store instead.",
@@ -8391,7 +8414,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`1` or unset, since 1.0.0-rc1): every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`); setting it to anything else deletes all that was kept. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/setting.tcl", "tacky/xmpp/modules/certtrust.tcl"],
       "methods": {

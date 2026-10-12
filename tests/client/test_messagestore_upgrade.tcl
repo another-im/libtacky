@@ -13,7 +13,8 @@ file mkdir $up_dir
 
 # The schema reverted to what each starting point had, applied to a fresh
 # file (as tests/tcl/test_storage_package.tcl builds them).
-set up_V3 {DROP TABLE chat_unreadable_msg;
+set up_V3 {DROP TABLE message_revision;
+           DROP TABLE chat_unreadable_msg;
            ALTER TABLE chat_message DROP COLUMN unreadable;
            ALTER TABLE chat_message DROP COLUMN unreadable_run;
            ALTER TABLE chat_message DROP COLUMN omemo_profiles;
@@ -37,7 +38,8 @@ set up_starts [dict create \
     v3-with-omemo-profiles [list $up_V3 {ALTER TABLE chat_message ADD COLUMN omemo_profiles TEXT NOT NULL DEFAULT ''}] \
     v4-without-omemo-profiles [list {ALTER TABLE chat_message DROP COLUMN omemo_profiles}] \
     v4-without-notice [list {ALTER TABLE chat_message DROP COLUMN notice}] \
-    v4-without-location [list {ALTER TABLE chat_message DROP COLUMN location}]]
+    v4-without-location [list {ALTER TABLE chat_message DROP COLUMN location}] \
+    v4 [list {DROP TABLE message_revision; PRAGMA user_version = 4}]]
 
 # A store file at $start, opened by this build, with a message store on it.
 proc up_open {start} {
@@ -63,7 +65,7 @@ proc up_close {} {
 
 foreach start [dict keys $up_starts] {
     test messagestore-upgrade-$start-stores-versions-and-runs \
-        "a store brought up from $start is at v4 and keeps a row's OMEMO versions beside a location row, a notice and a run row that have none" \
+        "a store brought up from $start is at v5 and keeps a row's OMEMO versions beside a location row, a notice and a run row that have none" \
         -setup [list up_open $start] -cleanup up_close -body {
             set db [up_store db]
             up_ms store [list [dict create timestamp 999000 chat_jid alice@example.com \
@@ -84,7 +86,7 @@ foreach start [dict keys $up_starts] {
                     [dict getdef $m unreadable ""] }] \
                 [up_ms unreadCount alice@example.com] \
                 [dict get [up_ms lastMessage alice@example.com] content type]
-        } -result {4 {{location {} {}} {text v2 {}} {omemo_session {} {}} {unreadable {} run}} 2 text}
+        } -result {5 {{location {} {}} {text v2 {}} {omemo_session {} {}} {unreadable {} run}} 2 text}
 }
 
 test messagestore-upgrade-keeps-a-test-builds-versions {a v3 store whose rows got omemo_profiles in place keeps them through the v3 -> v4 step} \
