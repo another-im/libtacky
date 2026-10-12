@@ -72,10 +72,9 @@ impl std::fmt::Debug for KeyPair {
     }
 }
 
-/// What can go wrong. Seven kinds, because a host acts differently on each:
+/// What can go wrong. Five kinds, because a host acts differently on each:
 /// retry randomness, drop a malformed message, treat a failed check as the
-/// peer's fault or ours, take a message as one read before, start a session
-/// over that has fallen behind the peer's, or ask whom to trust.
+/// peer's fault or ours, start the session over, or ask whom to trust.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The operating system gave no random bytes.
@@ -87,24 +86,11 @@ pub enum Error {
     /// A check failed: a MAC, a tag, a signature, or a Diffie-Hellman that
     /// came out all zero.
     Crypto,
-    /// The ratchet has moved past this message: its key was used (a message
-    /// unwrapped before, in the current chain or from a skipped key), or a
-    /// pre-key message's key exchange was accepted before and is no longer
-    /// the session's (a replay). Also a counter at its end, which no
-    /// session reaches. Nothing failed a check; the session is fine.
+    /// The ratchet cannot take this step: a pre-key message for a pre-key
+    /// the store no longer has, a counter too far ahead, a session asked to
+    /// encrypt before it was started, a pre-key message whose key exchange
+    /// was accepted before and is no longer the session's.
     State,
-    /// A message too far ahead of its chain: more than
-    /// [`session::MAX_SKIP`] keys would have to be derived and kept to reach
-    /// it. Refused before its MAC, so it may be forged; when it is not, the
-    /// peer's chain has run away from ours and only a new key exchange
-    /// brings the two together again.
-    Gap,
-    /// A pre-key message naming a one-time or signed pre-key the store no
-    /// longer has (spent, rotated out, or never ours). Refused before any
-    /// Diffie-Hellman or MAC, so it may be forged; when it is not, the peer
-    /// holds a session we cannot have, and only a new key exchange brings
-    /// the two together again.
-    Prekey,
     /// A pre-key message that would restart a session under another
     /// identity key than the session's: it verified, and was refused with
     /// nothing changed, so that a new identity reaches the host's trust
@@ -118,9 +104,7 @@ impl std::fmt::Display for Error {
             Error::Random => "the operating system gave no random bytes",
             Error::Encoding => "malformed bytes",
             Error::Crypto => "a MAC, tag, signature or key agreement did not verify",
-            Error::State => "the ratchet has moved past this step",
-            Error::Gap => "a message too far ahead of its chain",
-            Error::Prekey => "a pre-key message naming a pre-key the store no longer has",
+            Error::State => "the ratchet cannot take this step",
             Error::Identity => "a key exchange under another identity than the session's",
         })
     }
@@ -374,7 +358,7 @@ mod tests {
 
     #[test]
     fn errors_say_what_went_wrong() {
-        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "past"), (Error::Gap, "ahead"), (Error::Prekey, "pre-key"), (Error::Identity, "identity")] {
+        for (error, word) in [(Error::Random, "random"), (Error::Encoding, "malformed"), (Error::Crypto, "verify"), (Error::State, "step"), (Error::Identity, "identity")] {
             assert!(error.to_string().contains(word), "{error:?}: {error}");
         }
     }

@@ -30,13 +30,6 @@
 //! The queue holds at most [`INPUT_CAP`] unparsed bytes; past it the
 //! thread stops reading the socket until a poll takes some, and TCP's own
 //! window does the rest.
-//!
-//! Output has its own bound, [`OUTPUT_CAP`] bytes sent and not yet on the
-//! wire: a server that stops reading parks the thread in its write, and a
-//! send that would take the outbox past the cap ends the connection, CLOSED
-//! io, the call answering [`StreamError::Closed`]. Writes have no timeout:
-//! the host's liveness ends a stalled stream, and a close or a drop cuts
-//! the socket under the write.
 
 use std::collections::VecDeque;
 use std::net::TcpStream;
@@ -53,9 +46,9 @@ use super::wakeup::{self, Wakeup};
 use super::xml::{Framing, Incoming, NS_CLIENT, NS_FRAMING, NS_STREAM, Reader};
 
 pub use super::common::{
-    CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, OUTPUT_CAP, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
+    CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
 };
-use super::common::{escape, header_event, header_text, nc, output_cap_reason};
+use super::common::{escape, header_event, header_text, nc};
 
 /// Unparsed input the queue holds before the thread stops reading.
 pub const INPUT_CAP: usize = 1 << 20;
@@ -542,9 +535,7 @@ impl Stream {
     /// # Errors
     ///
     /// [`StreamError::State`] before OPEN, [`StreamError::Closed`] after the
-    /// end or when the header would take the outbox past [`OUTPUT_CAP`]
-    /// (which ends the connection), [`StreamError::Arg`] for an attribute
-    /// the header cannot carry.
+    /// end, [`StreamError::Arg`] for an attribute the header cannot carry.
     pub fn open(&mut self, header: &Header) -> Result<usize, StreamError> {
         self.writable("open")?;
         let (text, component) = header_text(header, self.framing)?;
@@ -555,7 +546,7 @@ impl Stream {
         }
         self.opened = true;
         let len = text.len();
-        self.queue_frame(text.into_bytes())?;
+        self.queue(Op::Frame(text.into_bytes()));
         Ok(len)
     }
 
@@ -566,19 +557,19 @@ impl Stream {
     /// # Errors
     ///
     /// [`StreamError::State`] before the first open, [`StreamError::Closed`]
-    /// after the end or when the element would take the outbox past
-    /// [`OUTPUT_CAP`] (which ends the connection, CLOSED io), and
-    /// [`StreamError::Arg`] for an element the writer refuses or one longer
-    /// written than the reader's stanza bound (nothing is written then).
+    /// after the end, [`StreamError::Arg`] for an element the writer
+    /// refuses or one longer written than the reader's stanza bound
+    /// (nothing is written then).
     pub fn send(&mut self, el: &Element) -> Result<usize, StreamError> {
         self.writable("send")?;
         if !self.opened {
             return Err(StreamError::State("send: the stream is not open".into()));
         }
-        let out = super::xml::write_element(el).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
+        let mut out = Vec::new();
+        el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
         super::xml::check_sent(out.len(), self.max_bytes).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
-        self.queue_frame(out)?;
+        self.queue(Op::Frame(out));
         Ok(len)
     }
 
@@ -600,43 +591,6 @@ impl Stream {
         g.ops.push_back(op);
         if let Some(w) = &g.io_wake {
             w.signal();
-        }
-    }
-
-    /// One frame onto the outbox, unless it would take the bytes not yet
-    /// on the wire past [`OUTPUT_CAP`]: the server has stopped reading,
-    /// and the connection ends here, CLOSED io, rather than the outbox
-    /// growing behind it. Only the host adds to `queued_out`, so the look
-    /// and the push need not share the lock.
-    fn queue_frame(&mut self, bytes: Vec<u8>) -> Result<(), StreamError> {
-        let queued = lock(&self.inner.shared).queued_out;
-        if queued + bytes.len() as u64 > OUTPUT_CAP as u64 {
-            self.end_here(ClosedCode::Io, output_cap_reason(queued, bytes.len()));
-            return Err(StreamError::Closed);
-        }
-        self.queue(Op::Frame(bytes));
-        Ok(())
-    }
-
-    /// The connection ends on the host's side: the thread is cut (a write
-    /// it is parked in returns), what was queued either way goes, and
-    /// CLOSED `code` with `reason` is the one event left to poll.
-    fn end_here(&mut self, code: ClosedCode, reason: String) {
-        self.state = State::Closing;
-        self.inner.cut();
-        self.reader = None;
-        self.dirty = false;
-        let fire = {
-            let mut g = lock(&self.inner.shared);
-            g.items.clear();
-            g.buffered = 0;
-            g.ops.clear();
-            g.queued_out = 0;
-            g.items.push_back(Item::Event(Event::Closed(code, reason)));
-            std::mem::take(&mut g.armed)
-        };
-        if fire {
-            self.inner.fire();
         }
     }
 
@@ -678,7 +632,20 @@ impl Stream {
             });
             return Ok(());
         }
-        self.end_here(ClosedCode::Eof, "closed by the host".into());
+        self.state = State::Closing;
+        self.inner.cut();
+        self.reader = None;
+        self.dirty = false;
+        let fire = {
+            let mut g = lock(&self.inner.shared);
+            g.items.clear();
+            g.buffered = 0;
+            g.items.push_back(Item::Event(Event::Closed(ClosedCode::Eof, "closed by the host".into())));
+            std::mem::take(&mut g.armed)
+        };
+        if fire {
+            self.inner.fire();
+        }
         Ok(())
     }
 

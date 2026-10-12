@@ -5267,8 +5267,8 @@ test message-autoreceipt-not-to-who-cannot-see-our-presence \
              [msg_written_marker_count received urn:xmpp:chat-markers:0]
     } -result {0 0}
 
-test message-autoreceipt-goes-to-the-full-jid-with-a-store-hint \
-    {the receipt is addressed to the device that asked, and asks the archive to keep it} \
+test message-autoreceipt-goes-to-the-full-jid-without-a-store-hint \
+    {the receipt is addressed to the device that asked, and does not ask the archive to keep it} \
     {*}$msg_common \
     -body {
         msg_contact alice@example.com from
@@ -5281,7 +5281,28 @@ test message-autoreceipt-goes-to-the-full-jid-with-a-store-hint \
             if {[llength [xsearch $st received -ns urn:xmpp:receipts]]} { set r $st }
         }
         list [xsearch $r -get @to] [llength [xsearch $r store -ns urn:xmpp:hints]]
-    } -result {alice@example.com/phone 1}
+    } -result {alice@example.com/phone 0}
+
+test message-autoreceipt-and-received-marker-go-out-as-one-stanza \
+    {a message asking both a receipt and markers is answered by one stanza carrying the XEP-0184 and the XEP-0333 <received/>, with no store hint} \
+    {*}$msg_common \
+    -body {
+        msg_contact alice@example.com from
+        $::_client conn feed [j message -type chat -id m7 -from alice@example.com/phone {
+            j body -body hi
+            j request -ns urn:xmpp:receipts
+            j markable -ns urn:xmpp:chat-markers:0
+        }]
+        set out {}
+        foreach st [$::_client conn get_written] {
+            if {[dict get $st tag] ne "message"} continue
+            if {![llength [xsearch $st received]]} continue
+            lappend out [list [xsearch $st received -ns urn:xmpp:receipts -get @id] \
+                [xsearch $st received -ns urn:xmpp:chat-markers:0 -get @id] \
+                [llength [xsearch $st store -ns urn:xmpp:hints]]]
+        }
+        set out
+    } -result {{m7 m7 0}}
 
 # The raw_xml of an incoming message that asked for markers.
 set msg_markable_xml {<message xmlns='jabber:client' from='alice@example.com/phone' type='chat'><body>hi</body><markable xmlns='urn:xmpp:chat-markers:0'/></message>}

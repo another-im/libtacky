@@ -64,9 +64,7 @@ use browser as imp;
 use conn as imp;
 
 #[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]
-pub use common::{
-    CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, OUTPUT_CAP, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
-};
+pub use common::{CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, Stats, StreamError, TlsPolicy, TraceDir, now_ms};
 #[cfg(all(feature = "net", not(target_os = "emscripten")))]
 pub use conn::{Bindings, INPUT_CAP};
 #[cfg(any(feature = "net", all(feature = "browser", target_os = "emscripten")))]

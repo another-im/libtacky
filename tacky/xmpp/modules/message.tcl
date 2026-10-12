@@ -42,7 +42,9 @@
 # A bodyless stanza -- a chat state (sent with <no-store/>), a receipt, a
 # marker -- is never history either way. On what we send the hints are set
 # where they belong: <no-store/> on chat states, <store/> on reactions,
-# retractions, receipts and markers so the archive keeps them.
+# retractions and <displayed/> markers so the archive keeps them; a
+# receipt and a <received/> marker go out together, without one
+# (SendMarker).
 #
 # === GUI events ===
 #
@@ -1461,14 +1463,26 @@ snit::type tacky_message {
         return [expr {$v ne "0"}]
     }
 
-    # Send a bodyless receipt/marker stanza referencing $refId. Not stored
-    # here; the <store/> hint asks the archive to keep it (XEP-0333 §4,
-    # XEP-0334), which is how our other devices and a later catch-up learn
-    # what was delivered and read (Classify's marker verdict).
-    method SendMarker {toJid element ns refId} {
+    # Send a bodyless receipt/marker stanza referencing $refId, one element
+    # per namespace in $nss (an XEP-0184 receipt and an XEP-0333 marker for
+    # the same message go out as one stanza, as Conversations sends them).
+    # Not stored here. A `displayed` carries the <store/> hint, asking the
+    # archive to keep it (XEP-0333 §4, XEP-0334): it is how our other
+    # devices and a later catch-up learn how far we read (Classify's marker
+    # verdict, ApplyMarkerVerdict's own branch). A `received` does not: our
+    # own receipt moves nothing on our other devices, the peer's online
+    # devices have it live (carbons included), and a receipt kept in the
+    # archive per message was two thirds of a catch-up's stanzas (the
+    # user's report of 2026-10-12: 14.7 MB in 4,242 stanzas). A server that
+    # archives receipts by its own policy (Prosody) still does.
+    method SendMarker {toJid element nss refId} {
         $client write [j message -to $toJid -type chat -id [clock microseconds] {
-            j $element -ns $ns -id $refId
-            j store -ns urn:xmpp:hints
+            foreach ns $nss {
+                j $element -ns $ns -id $refId
+            }
+            if {$element eq "displayed"} {
+                j store -ns urn:xmpp:hints
+            }
         }]
     }
 
@@ -1501,11 +1515,15 @@ snit::type tacky_message {
         if {![$self SeesOurPresence $chatJid]} return
         set to [xsearch $stanza -get @from]
         if {$to eq "" || ![jid valid $to]} { set to $chatJid }
+        set nss {}
         if {[llength [xsearch $stanza request -ns urn:xmpp:receipts]] > 0} {
-            $self SendMarker $to received urn:xmpp:receipts $refId
+            lappend nss urn:xmpp:receipts
         }
         if {[llength [xsearch $stanza markable -ns urn:xmpp:chat-markers:0]] > 0} {
-            $self SendMarker $to received urn:xmpp:chat-markers:0 $refId
+            lappend nss urn:xmpp:chat-markers:0
+        }
+        if {[llength $nss]} {
+            $self SendMarker $to received $nss $refId
         }
     }
 

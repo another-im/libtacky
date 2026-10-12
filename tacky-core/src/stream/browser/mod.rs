@@ -94,9 +94,9 @@ use super::hostmeta;
 use super::xml::{Framing, Incoming, NS_FRAMING, Reader};
 
 pub use super::common::{
-    CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, OUTPUT_CAP, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
+    CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
 };
-use super::common::{header_event, header_text, nc, output_cap_reason};
+use super::common::{header_event, header_text, nc};
 
 #[cfg(target_os = "emscripten")]
 mod sys;
@@ -810,13 +810,10 @@ impl Stream {
     /// # Errors
     ///
     /// [`StreamError::State`] before OPEN, [`StreamError::Closed`] after the
-    /// end or when the header would take the socket's `bufferedAmount` past
-    /// [`OUTPUT_CAP`] (which ends the connection), [`StreamError::Arg`] for
-    /// an attribute the header cannot carry.
+    /// end, [`StreamError::Arg`] for an attribute the header cannot carry.
     pub fn open(&mut self, header: &Header) -> Result<usize, StreamError> {
         self.writable("open")?;
         let (text, component) = header_text(header, Framing::Framed)?;
-        self.capped(text.len())?;
         self.component = component;
         if let Some(r) = self.reader.as_mut() {
             r.restart();
@@ -828,26 +825,12 @@ impl Stream {
         Ok(len)
     }
 
-    /// Whether `len` more bytes keep the socket's `bufferedAmount` within
-    /// [`OUTPUT_CAP`]; past it the server is not reading, and the
-    /// connection ends here, CLOSED io.
-    fn capped(&mut self, len: usize) -> Result<(), StreamError> {
-        let queued = self.socket.as_ref().map_or(0, sys::Socket::buffered_amount);
-        if queued + len as u64 > OUTPUT_CAP as u64 {
-            self.end_here(ClosedCode::Io, output_cap_reason(queued, len));
-            return Err(StreamError::Closed);
-        }
-        Ok(())
-    }
-
     /// Write one element as one frame. Answers the bytes it took.
     ///
     /// # Errors
     ///
     /// [`StreamError::State`] before the first open, [`StreamError::Closed`]
-    /// after the end or when the element would take the socket's
-    /// `bufferedAmount` past [`OUTPUT_CAP`] (which ends the connection,
-    /// CLOSED io), and [`StreamError::Arg`] for an element the writer
+    /// after the end, [`StreamError::Arg`] for an element the writer
     /// refuses or one longer written than the reader's stanza bound
     /// (nothing is written then).
     pub fn send(&mut self, el: &Element) -> Result<usize, StreamError> {
@@ -855,10 +838,10 @@ impl Stream {
         if !self.opened {
             return Err(StreamError::State("send: the stream is not open".into()));
         }
-        let out = crate::stream::xml::write_element(el).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
+        let mut out = Vec::new();
+        el.write_to(&mut out).map_err(|e| StreamError::Arg(format!("send: {e}")))?;
         crate::stream::xml::check_sent(out.len(), self.max_bytes).map_err(|m| StreamError::Arg(format!("send: {m}")))?;
         let len = out.len();
-        self.capped(len)?;
         self.frame(&out);
         Ok(len)
     }
@@ -908,14 +891,8 @@ impl Stream {
             self.arm(CLOSE_GRACE, Deadline::Footer);
             return Ok(());
         }
-        self.end_here(ClosedCode::Eof, "closed by the host".into());
-        Ok(())
-    }
-
-    /// The connection ends on the host's side, at once: the socket goes,
-    /// and with it whatever the browser had posted for it; CLOSED `code`
-    /// with `reason` is the one event left to poll.
-    fn end_here(&mut self, code: ClosedCode, reason: String) {
+        // At once: the socket goes, and with it whatever the browser had
+        // posted for it.
         self.state = State::Closing;
         self.socket = None;
         self.fetch = None;
@@ -926,7 +903,8 @@ impl Stream {
         self.ready.clear();
         self.mail.items.borrow_mut().clear();
         self.ended = true;
-        self.post(Event::Closed(code, reason));
+        self.post(Event::Closed(ClosedCode::Eof, "closed by the host".into()));
+        Ok(())
     }
 
     /// No channel binding: a browser does not expose one.

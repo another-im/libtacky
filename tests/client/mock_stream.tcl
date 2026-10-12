@@ -40,12 +40,6 @@
 #                                    scripted server answering as it goes
 #   mockstream::bytes H              the core read bytes now and has not
 #                                    delivered them (stats' last_read_ms)
-#   mockstream::outbox H ?BYTES?    stats' queued_out: BYTES sets it (a link
-#                                    that drained, or not) and from then on
-#                                    every element sent adds its length, as
-#                                    the core's outbox does on a link that
-#                                    does not drain by itself; alone, what
-#                                    it is now (0 until set)
 #   mockstream::closing H auto|manual  auto (the default): `close` is
 #                                    answered with `closed` from the event
 #                                    loop, as the core does after its grace
@@ -177,7 +171,7 @@ proc mockstream::Cmd {sub args} {
             set h tackystream[incr N]
             set H($h) [dict create command [lindex $args 1] config {} calls new \
                 out {} queue {} flush "" opened 0 closed 0 binding {} onsend {} closing auto \
-                headers {} link {} limit {} outq 0 counting 0]
+                headers {} link {} limit {}]
             set Last $h
             return $h
         }
@@ -219,7 +213,6 @@ proc mockstream::Cmd {sub args} {
                 Fail ARG "send: the element is $len bytes written, over the $max this stream's server accepts in one element"
             }
             Queue $h [list send $node]
-            if {[dict get $H($h) counting]} { dict incr H($h) outq $len }
             set cmd [dict get $H($h) onsend]
             if {$cmd ne ""} { {*}$cmd $h $node }
             return [string length [encoding convertto utf-8 $xml]]
@@ -267,7 +260,7 @@ proc mockstream::Cmd {sub args} {
         }
         stats {
             set lr [expr {[dict exists $H($h) last_read] ? [dict get $H($h) last_read] : 0}]
-            return [dict create bytes_in 0 bytes_out 0 last_read_ms $lr queued_out [dict get $H($h) outq]]
+            return [dict create bytes_in 0 bytes_out 0 last_read_ms $lr queued_out 0]
         }
         destroy {
             # What reached the wire and nobody read yet stays readable;
@@ -331,14 +324,6 @@ proc mockstream::binding {h type bytes} { variable H; dict set H($h) binding $ty
 proc mockstream::bytes {h} { variable H; dict set H($h) last_read [Now] }
 proc mockstream::onsend {h cmd} { variable H; dict set H($h) onsend $cmd }
 proc mockstream::closing {h how} { variable H; dict set H($h) closing $how }
-proc mockstream::outbox {h args} {
-    variable H
-    if {[llength $args]} {
-        dict set H($h) outq [lindex $args 0]
-        dict set H($h) counting 1
-    }
-    return [dict get $H($h) outq]
-}
 
 proc mockstream::sent {h} {
     variable H

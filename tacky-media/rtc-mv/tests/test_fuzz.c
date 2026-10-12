@@ -11,7 +11,6 @@
 #include "rtcmv_internal.h"
 
 #include <assert.h>
-#include <stdatomic.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -117,8 +116,7 @@ static void fuzz_convert(void)
 /*    that only ever sees whole, self-consistent frames.              */
 /* ================================================================== */
 
-/* Set by the reader, polled by the writer thread: atomic, not volatile. */
-static _Atomic int g_stop;
+static volatile int g_stop;
 
 /* Every byte of frame n derives from n, so a torn or mixed frame shows. */
 static void *writer(void *arg)

@@ -1,9 +1,0 @@
-HTTP/1.1 200 OK
-Transfer-Encoding: chunked
-
-28
-<?xml version='1.0' encoding='utf-8'?><X
-e6;ext=1
-RD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'><Link rel='urn:xmpp:alt-connections:xbosh' href='https://example.test/http-bind'/><Link rel='urn:xmpp:alt-connections:websocket' href='wss://example.test/xmpp-websocket'/></XRD>
-0
-

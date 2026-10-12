@@ -36,7 +36,7 @@
  *     session after every encrypt and decrypt, from _to_bytes. After an
  *     accept, or a decrypt of a pre-key message, the store and the session
  *     are written in one transaction: the store alone leaves the peer's
- *     repeated pre-key messages refused (TACKY_OMEMO_E_PREKEY, the pre-key
+ *     repeated pre-key messages refused (TACKY_OMEMO_E_STATE, the pre-key
  *     gone and no session), the session alone leaves the one-time pre-key
  *     usable again.
  */
@@ -60,10 +60,10 @@ extern "C" {
  * came out all zero. Forged, corrupted, or from a session the peer no
  * longer has. */
 #define TACKY_OMEMO_E_CRYPTO   (-3)
-/* The ratchet has moved past this message: one unwrapped before (its key
- * used), a pre-key message whose key exchange was accepted before and is no
- * longer the session's (a replay), or a counter at its end. A duplicate:
- * nothing failed a check and the session is fine. */
+/* The ratchet cannot take this step: a pre-key message naming a pre-key the
+ * store no longer has, a message unwrapped before, a counter too far ahead.
+ * Also an internal failure (a Rust panic, caught before it reaches the
+ * caller). The session may need starting over. */
 #define TACKY_OMEMO_E_STATE    (-4)
 /* A NULL pointer where a handle, a key or a place for a result was
  * expected. */
@@ -76,22 +76,6 @@ extern "C" {
  * identity under that device, for the caller's trust decision, and a
  * session with it is started only through tacky_omemo_session_accept. */
 #define TACKY_OMEMO_E_IDENTITY (-7)
-/* A message too far ahead of its chain: more than 2000 message keys would
- * have to be derived to reach it. Refused before its MAC, so anyone can
- * forge one; a real one means the peer's chain ran away from ours, which
- * only a new key exchange (tacky_omemo_session_restart) mends. The session
- * is unchanged. */
-#define TACKY_OMEMO_E_GAP      (-8)
-/* A pre-key message naming a one-time or signed pre-key the store no longer
- * has (spent, rotated out and forgotten, or never ours), the same under
- * both profiles. Refused before any key agreement or MAC, so anyone can
- * forge one; a real one means the peer holds a session we cannot have,
- * which only a new key exchange mends. Nothing is changed. */
-#define TACKY_OMEMO_E_PREKEY   (-9)
-/* An internal failure of the ratchet (a Rust panic, caught before it
- * reaches the caller), not caused by the arguments as such. Nothing is
- * changed. */
-#define TACKY_OMEMO_E_INTERNAL (-10)
 
 /* The two profiles, for the _profile functions' `profile` argument; any
  * other number is TACKY_OMEMO_E_ENCODING. The functions without the suffix
@@ -188,7 +172,7 @@ int tacky_omemo_store_rotate_signed_prekey(tacky_omemo_store_t *store);
  * once pre-key messages made against the bundle before the last rotation
  * have had time to arrive: its secret then lives for that window rather
  * than until the next rotation. `*forgotten` is 1 when there was one, else
- * 0. Pre-key messages naming it are TACKY_OMEMO_E_PREKEY from then on. */
+ * 0. Pre-key messages naming it are TACKY_OMEMO_E_STATE from then on. */
 int tacky_omemo_store_forget_previous_signed_prekey(tacky_omemo_store_t *store,
                                                     int *forgotten);
 
@@ -268,23 +252,6 @@ int tacky_omemo_session_initiate_profile(int profile,
                                            uint32_t prekey_id, const uint8_t prekey[32],
                                            tacky_omemo_session_t **out);
 
-/* Start `session` over from the peer's bundle, as _initiate_profile would
- * under the session's profile, keeping the state it replaces as the
- * previous one (and letting the one before that go): a message the peer
- * still sends under the old state opens on it until the peer has taken the
- * new key exchange, which the session's next messages carry. For re-keying
- * a session on a refusal anyone can forge (TACKY_OMEMO_E_GAP,
- * TACKY_OMEMO_E_PREKEY) without losing one that works. Arguments and
- * statuses as for _initiate; TACKY_OMEMO_E_IDENTITY, with nothing changed,
- * when the bundle's identity is not the session's. Persist the session. */
-int tacky_omemo_session_restart(tacky_omemo_session_t *session,
-                                const tacky_omemo_store_t *store,
-                                const uint8_t identity[32],
-                                uint32_t signed_prekey_id,
-                                const uint8_t signed_prekey[32],
-                                const uint8_t signature[64],
-                                uint32_t prekey_id, const uint8_t prekey[32]);
-
 /* Start a session as the responder from a pre-key message (prekey='true')
  * from a device we have no session with, into `*out`; the key material it
  * carries goes to `key` by the out_cap convention, and the id of the
@@ -327,11 +294,9 @@ int tacky_omemo_session_encrypt_key(tacky_omemo_session_t *session,
  * previous one: a message the current state refuses is tried on it, which
  * is how two devices that initiated at once converge. A pre-key message
  * whose key exchange was accepted before and is no longer either state's
- * is a replay, TACKY_OMEMO_E_STATE, as is a message unwrapped before; one
- * that would restart the session under another identity key is
- * TACKY_OMEMO_E_IDENTITY, with nothing changed; a message too far ahead is
- * TACKY_OMEMO_E_GAP, and a pre-key message naming a pre-key the store no
- * longer has TACKY_OMEMO_E_PREKEY. `*used_prekey` is as for _accept. */
+ * is a replay, TACKY_OMEMO_E_STATE; one that would restart the session
+ * under another identity key is TACKY_OMEMO_E_IDENTITY, with nothing
+ * changed. `*used_prekey` is as for _accept. */
 int tacky_omemo_session_decrypt_key(tacky_omemo_session_t *session,
                                       tacky_omemo_store_t *store,
                                       const uint8_t *message, size_t len,
@@ -359,13 +324,6 @@ int tacky_omemo_session_profile(const tacky_omemo_session_t *session, int *out);
  * send the peer a heartbeat, an empty encrypt_key in a message without
  * <payload>. 0 otherwise, and for NULL. */
 int tacky_omemo_session_wants_heartbeat(const tacky_omemo_session_t *session);
-
-/* 1 when the session was started over (_restart) and the peer has not yet
- * answered the new key exchange, so the state before is still the previous
- * one; 0 otherwise, and for NULL. A second restart now would let that state
- * go while the peer may still send under it: send the session's next
- * message instead, which carries the key exchange again. */
-int tacky_omemo_session_restart_pending(const tacky_omemo_session_t *session);
 
 /* The peer's identity key, raw, for trust and the fingerprint, in the
  * session's profile's encoding (OMEMO 2: the Ed25519 key as the peer

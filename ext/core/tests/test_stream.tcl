@@ -399,21 +399,6 @@ check "close 0 cuts at once: CLOSED without the server's footer" {[wait_kind $h 
 check "and wrote no footer" {[string first </stream:stream> $::srv_in($n)] < 0}
 tacky::core::stream destroy $h
 
-puts "-- a server that stops reading"
-lassign [plain_stream o] h n
-fileevent $::srv_chan($n) readable {}
-set big [list tag message ns jabber:client attrs {} children [list [list tag body body [string repeat x 1000000]]]]
-set refusal OK
-for {set i 0} {$i < 256} {incr i} {
-    set refusal [errname {tacky::core::stream send $h $big}]
-    if {$refusal ne "OK"} break
-}
-check "sends past the 8 MiB outbox are refused CLOSED, within a bounded count" {$refusal eq "CLOSED" && $i < 256}
-set cl [wait_kind $h closed]
-check "and the stream ends: closed io, the server not reading" {$cl ne "" && [dict get $cl reason] eq "io" && [string match "*not reading*" [dict get $cl text]]}
-tacky::core::stream destroy $h
-close $::srv_chan($n)
-
 puts "-- refusals of the network"
 set dead [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
 set deadport [lindex [fconfigure $dead -sockname] 2]
