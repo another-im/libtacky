@@ -233,8 +233,8 @@ snit::type tacky_omemotrustsync {
             set state [xsearch $d -get @state]
             set ts [xsearch $d -get @ts]
             if {[catch {jid norm $jid} bare] || $bare ne $jid || [jid bare $jid] ne $jid} continue
-            if {![string is entier -strict $dev] || $dev <= 0 || $dev > 0x7fffffff} continue
-            if {![regexp {^[0-9a-f]{64,}$} $fp] || $state ni $STATES} continue
+            if {![::xmpp::client::omemo::isDeviceId $dev]} continue
+            if {![::xmpp::client::omemo::isFingerprint $fp] || $state ni $STATES} continue
             if {![string is entier -strict $ts] || $ts <= 0} continue
             set k [list $jid $dev]
             if {[dict exists $out $k] && [dict get $out $k ts] >= $ts} continue

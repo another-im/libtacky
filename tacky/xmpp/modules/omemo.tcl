@@ -566,6 +566,13 @@ namespace eval ::xmpp::client::omemo {
         lsort -unique -integer $out
     }
 
+    # Whether $id is a device id (XEP-0384: 1 to 2^31-1), and $fp a key's
+    # fingerprint as trust_list shows it (lowercase hex).
+    proc isDeviceId {id} {
+        expr {[string is entier -strict $id] && $id > 0 && $id <= 0x7fffffff}
+    }
+    proc isFingerprint {fp} { regexp {^[0-9a-f]{64,}$} $fp }
+
     # Long values are wrapped by some publishers, so whitespace goes before a
     # strict decode: anything else in there is malformed, not a line break.
     proc b64out {bytes} { binary encode base64 $bytes }
@@ -605,7 +612,7 @@ namespace eval ::xmpp::client::omemo {
         set seen [dict create]
         foreach d [xsearch $node device] {
             set id [xsearch $d -get @id]
-            if {[string is entier -strict $id] && $id > 0 && $id <= 0x7fffffff} {
+            if {[isDeviceId $id]} {
                 set id [expr {$id + 0}]
                 if {[dict exists $seen $id]} continue
                 dict set seen $id 1
@@ -1366,6 +1373,14 @@ snit::type tacky_omemo {
         $store commit $ops
     }
 
+    # An account setting, "" when it is not set (or there is no setting
+    # module: a test's client).
+    method Setting {key} {
+        set v ""
+        catch {set v [$client setting get -key $key]}
+        return $v
+    }
+
     # One text row of $module, read or written on its own, and rows deleted.
     method Text {module key} { $store module_get_text $accountId $module $key }
     method PutText {module key value} {
@@ -1690,6 +1705,10 @@ snit::type tacky_omemo {
             [mymethod OnFetchedDevicelist $Generation $jid $p]
     }
 
+    # The bare JID a stanza from $from is from: our account's when it has
+    # no `from` (our own server speaking for us).
+    method SenderOf {from} { expr {$from eq "" ? $accountJid : [jid bare $from]} }
+
     # A query to $jid's PEP service, ours when $jid is our account.
     method PepGet {jid payload command} {
         set to [expr {$jid eq $accountJid ? {} : [list -to $jid]}]
@@ -1766,7 +1785,7 @@ snit::type tacky_omemo {
     # node is read again instead, and what the server holds is applied.
     method OnDevicelistEvent {p stanza} {
         set from [xsearch $stanza -get @from]
-        set jid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
+        set jid [$self SenderOf $from]
         # A device list is an account's. An event from a JID with no
         # localpart is a service's -- the domain's pubsub component, a server
         # -- and taken for a contact's it had us fetch a bundle per listed
@@ -1819,7 +1838,7 @@ snit::type tacky_omemo {
         }
         if {[prof $p labels]} {
             set from [xsearch $stanza -get @from]
-            set jid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
+            set jid [$self SenderOf $from]
             dict set Labels $jid $labels
         }
         return $devices
@@ -1992,8 +2011,7 @@ snit::type tacky_omemo {
     # (-client-name, "Example (Qt)"); at most 53 code points (XEP-0384's
     # recommendation), "" when there is nothing to say.
     method OwnLabel {} {
-        set label ""
-        catch {set label [$client setting get -key omemo.device_label]}
+        set label [$self Setting omemo.device_label]
         if {$label eq ""} { catch {set label [$client cget -client-name]} }
         return [string range $label 0 52]
     }
@@ -2348,104 +2366,96 @@ snit::type tacky_omemo {
         if {[$self Stale $gen "bundle fetch $jid/$dev ($p)"]} return
         set waiters [$self TakeBundleWaiters [list $jid $dev $p]]
         if {$Keys eq ""} return
-        set ok 0
-        # Whether the server says there is no such bundle, as against failing
-        # to say (a timeout, forbidden, a hiccup) or serving a bad one; and
-        # whether we got no bundle at all, as against one that was refused.
-        set gone 0
-        set unavailable 0
+        # ok: taken; refused: a bundle, not taken; gone: the server says
+        # there is none; failed: no answer to go by (a timeout, forbidden).
         if {[xsearch $stanza -get @type] eq "error"} {
             jlog debug "OMEMO bundle fetch $jid/$dev ($p): error\
                 ([xsearch $stanza error * -gather tag])"
-            set gone [expr {[llength [xsearch $stanza error item-not-found]] > 0}]
-            set unavailable 1
+            set outcome [expr {[llength [xsearch $stanza error item-not-found]] ? "gone" : "failed"}]
         } else {
             set bnode [$self FindBundle $stanza $p $dev]
             if {$bnode eq ""} {
                 jlog debug "OMEMO bundle fetch $jid/$dev ($p): no bundle in reply"
-                set gone 1
-                set unavailable 1
+                set outcome gone
             } else {
-                set before [$self Fingerprint $jid $dev]
-                set rowBefore [$self Row $jid $dev]
-                set skipped [list]
-                if {[catch {
-                    set parsed [bundleFromNode $bnode $p skipped]
-                    if {[llength $skipped]} {
-                        # Once per device a run, as a refusal is: a client
-                        # numbering its pre-keys from 0 publishes the same
-                        # id 0 at every fetch.
-                        set note "ignoring [llength $skipped] pre-key(s) with an unusable id\
-                            ([join $skipped {, }]); [llength [dict get $parsed prekeys]] left"
-                        set k [list $jid $dev $p]
-                        if {[dict getdef $SkippedPrekeys $k ""] ne $skipped} {
-                            jlog warn "OMEMO bundle fetch $jid/$dev ($p): $note"
-                            dict set SkippedPrekeys $k $skipped
-                        } else {
-                            jlog debug "OMEMO bundle fetch $jid/$dev ($p): $note (again)"
-                        }
-                    }
-                    $self SetBundle $jid $dev $parsed
-                } err opts]} {
-                    set ec [dict get $opts -errorcode]
-                    if {$ec eq {TACKY_OMEMO UNTRUSTED}} {
-                        jlog warn "OMEMO $jid/$dev: its bundle carries another identity key\
-                            than the one pinned; refused"
-                        if {[$self Row $jid $dev] ne $rowBefore} { $self OnIdentityChanged $jid $dev }
-                    } elseif {[lrange $ec 0 1] eq {TACKY_OMEMO EMPTY_BUNDLE}} {
-                        # Nothing on our side to fix: that device published a
-                        # bundle it never filled in. Skipping it is the whole
-                        # story, so it does not need a warning.
-                        jlog inform "OMEMO bundle fetch $jid/$dev ($p): $err;\
-                            skipping the device"
-                    } else {
-                        set k [list $jid $dev $p]
-                        if {[dict getdef $RefusedBundles $k ""] ne $err} {
-                            jlog warn "OMEMO bundle fetch $jid/$dev ($p): $err"
-                            dict set RefusedBundles $k $err
-                        } else {
-                            jlog debug "OMEMO bundle fetch $jid/$dev ($p): $err (again)"
-                        }
-                        # The bundle is public key material, so it can go in
-                        # the log; without it a refusal cannot be diagnosed.
-                        # It goes in as the node it is -- the XML stayed in
-                        # the stream core, which is where it belongs.
-                        jlog debug "OMEMO bundle fetch $jid/$dev ($p): refused $bnode"
-                    }
-                } else {
-                    set ok 1
-                    dict unset RefusedBundles [list $jid $dev $p]
-                    # A device seen for the first time got a trust row.
-                    if {[$self Fingerprint $jid $dev] ne $before} { $self EmitTrustList $jid }
-                    jlog debug "OMEMO bundle fetch $jid/$dev ($p): ok"
-                }
+                set outcome [expr {[$self TakeBundle $jid $dev $p $bnode] ? "ok" : "refused"}]
             }
         }
+        set ok [expr {$outcome eq "ok"}]
         if {!$ok} { dict set Bundles [list $jid $dev $p] failed 1 }
         if {$jid ne $accountJid} {
-            if {$ok} {
-                $self PeerBundleHad $jid $dev $p
-            } elseif {$unavailable} {
-                $self PeerBundleUnavailable $jid $dev $p $gone
-            } else {
-                # Refused, not missing: fetching it again changes nothing.
-                dict unset SendRefetch [list $jid $dev $p]
-            }
-        } else {
-            if {$gone} {
-                $self OwnBundleGone $dev $p
-            } else {
-                # Anything but the server's word that it is not there -- a
-                # bundle, a bad bundle, another error -- starts over.
-                if {$ok} { $self RetryDone OwnNew [list $dev $p] }
-                if {[dict exists $OwnGone [list $dev $p]]} {
-                    after cancel [dict get $OwnGone [list $dev $p]]
-                    dict unset OwnGone [list $dev $p]
+            switch -- $outcome {
+                ok      { $self PeerBundleHad $jid $dev $p }
+                refused {
+                    # Fetching it again changes nothing.
+                    dict unset SendRefetch [list $jid $dev $p]
                 }
+                default { $self PeerBundleUnavailable $jid $dev $p [expr {$outcome eq "gone"}] }
+            }
+        } elseif {$outcome eq "gone"} {
+            $self OwnBundleGone $dev $p
+        } else {
+            # Anything but the server's word that it is not there starts over.
+            if {$ok} { $self RetryDone OwnNew [list $dev $p] }
+            if {[dict exists $OwnGone [list $dev $p]]} {
+                after cancel [dict get $OwnGone [list $dev $p]]
+                dict unset OwnGone [list $dev $p]
             }
         }
         notify $waiters $jid $dev $p $ok
         $self ResolvedBundleFetch $jid
+    }
+
+    # A fetched <bundle/> read and taken (SetBundle): 1, or 0 when it was
+    # refused, which is warned about once per device and reason a run.
+    method TakeBundle {jid dev p bnode} {
+        set k [list $jid $dev $p]
+        set before [$self Fingerprint $jid $dev]
+        set rowBefore [$self Row $jid $dev]
+        if {[catch {
+            set parsed [bundleFromNode $bnode $p skipped]
+            if {[llength $skipped]} {
+                # A client numbering its pre-keys from 0 publishes id 0 at
+                # every fetch.
+                $self WarnOnce SkippedPrekeys $k $skipped "OMEMO bundle fetch $jid/$dev ($p):\
+                    ignoring [llength $skipped] pre-key(s) with an unusable id\
+                    ([join $skipped {, }]); [llength [dict get $parsed prekeys]] left"
+            }
+            $self SetBundle $jid $dev $parsed
+        } err opts]} {
+            set ec [dict get $opts -errorcode]
+            if {$ec eq {TACKY_OMEMO UNTRUSTED}} {
+                jlog warn "OMEMO $jid/$dev: its bundle carries another identity key\
+                    than the one pinned; refused"
+                if {[$self Row $jid $dev] ne $rowBefore} { $self OnIdentityChanged $jid $dev }
+            } elseif {[lrange $ec 0 1] eq {TACKY_OMEMO EMPTY_BUNDLE}} {
+                # A bundle its device never filled in: nothing to fix here.
+                jlog inform "OMEMO bundle fetch $jid/$dev ($p): $err;\
+                    skipping the device"
+            } else {
+                $self WarnOnce RefusedBundles $k $err "OMEMO bundle fetch $jid/$dev ($p): $err"
+                # Public key material, and what a refusal is diagnosed by.
+                jlog debug "OMEMO bundle fetch $jid/$dev ($p): refused $bnode"
+            }
+            return 0
+        }
+        dict unset RefusedBundles $k
+        # A device seen for the first time got a trust row.
+        if {[$self Fingerprint $jid $dev] ne $before} { $self EmitTrustList $jid }
+        jlog debug "OMEMO bundle fetch $jid/$dev ($p): ok"
+        return 1
+    }
+
+    # $message at warning level when $value is new for $key in the dict
+    # $var, which then keeps it; at debug level, marked again, when not.
+    method WarnOnce {var key value message} {
+        upvar 0 $var seen
+        if {[dict getdef $seen $key ""] ne $value} {
+            jlog warn $message
+            dict set seen $key $value
+        } else {
+            jlog debug "$message (again)"
+        }
     }
 
     # A peer's device whose bundle could not be had (PeerBundleUnavailable)
@@ -3293,7 +3303,7 @@ snit::type tacky_omemo {
         set dev [dict get $enc sender_device]
         set p [dict get $enc profile]
         set popt [popt $p]
-        if {![string is entier -strict $dev] || $dev <= 0 || $dev > 0x7fffffff} {
+        if {![isDeviceId $dev]} {
             error "sender device $dev is no device id"
         }
         set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
@@ -4143,7 +4153,7 @@ snit::type tacky_omemo {
         }
         set sid [xsearch $encNode header -get @sid]
         set from [xsearch $stanza -get @from]
-        set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
+        set peerJid [$self SenderOf $from]
         # A room's private message is its occupant's (RoomSender), never the
         # room's own JID's. Its client encrypts it with the sessions of its
         # 1:1 chat with us, so it is read as a 1:1 message; the plaintext
@@ -4304,7 +4314,7 @@ snit::type tacky_omemo {
     # with a log line. Its sid when it is a device id, else 0.
     proc Malformed {encNode} {
         set sid [xsearch $encNode header -get @sid]
-        if {![string is entier -strict $sid] || $sid <= 0 || $sid > 0x7fffffff} { set sid 0 }
+        if {![isDeviceId $sid]} { set sid 0 }
         return [Failed malformed "" [profileOf $encNode] $sid]
     }
 
@@ -4614,7 +4624,7 @@ snit::type tacky_omemo {
         # No identity: the placeholder, as live (OnMessage).
         if {$Keys eq ""} { return [$self PlainOf $msgNode [Failed not_for_us "" $p $sid]] }
         set from [xsearch $msgNode -get @from]
-        set peerJid [expr {$from eq "" ? $accountJid : [jid bare $from]}]
+        set peerJid [$self SenderOf $from]
         # A room's private message in our archive: its occupant's, by the
         # occupant-id the room vouches for, or nobody's (RoomSender).
         set room [$self PmRoom $msgNode]
@@ -4709,10 +4719,8 @@ snit::type tacky_omemo {
     method IsRoomEnabled {room} {
         if {!$HaveExtension} { return 0 }
         if {[llength [$self RoomReasons $room]]} { return 0 }
-        set v ""
-        catch {set v [$client setting get -key omemo.enabled.$room]}
-        if {$v eq ""} { return 1 }
-        return [expr {!![string is true -strict $v]}]
+        set v [$self ExplicitChoice $room]
+        expr {$v eq "" ? 1 : $v}
     }
 
     # The members a message to $room is encrypted to: every bare JID with an
@@ -5538,8 +5546,7 @@ snit::type tacky_omemo {
     method wipe_own_device {args} {
         array set opts {-command "" -onerror "" -profile both}
         array set opts $args
-        if {![info exists opts(-device)] || ![string is entier -strict $opts(-device)]
-                || $opts(-device) <= 0 || $opts(-device) > 0x7fffffff} {
+        if {![info exists opts(-device)] || ![isDeviceId $opts(-device)]} {
             return -code error -errorcode {OMEMO BAD_ARGS} \
                 "wipe_own_device: -device must be a device id"
         }
@@ -6117,8 +6124,7 @@ snit::type tacky_omemo {
     # Blind Trust Before Verification: the account setting omemo.blind_trust,
     # on unless switched off.
     tackymethod blind_trust {args} {
-        set v ""
-        catch {set v [$client setting get -key omemo.blind_trust]}
+        set v [$self Setting omemo.blind_trust]
         expr {$v eq "" || [string is true -strict $v]}
     }
 
@@ -6180,8 +6186,7 @@ snit::type tacky_omemo {
     # The user's own choice for a chat (or a room, by its bare JID): 1 or 0,
     # or "" when none was made.
     method ExplicitChoice {jid} {
-        set v ""
-        catch {set v [$client setting get -key omemo.enabled.$jid]}
+        set v [$self Setting omemo.enabled.$jid]
         if {$v eq ""} { return "" }
         return [expr {!![string is true -strict $v]}]
     }
@@ -6234,26 +6239,24 @@ snit::type tacky_omemo {
     # what a send would be written in now, and `legacy_jids`, who still has
     # a device that speaks 0.3 alone.
     method ChatState {jid} {
-        set v [$self ExplicitChoice [expr {[$self IsRoom $jid]
-            ? [roomOf $jid] : $jid}]]
-        set explicit [expr {$v ne ""}]
-        if {[$self IsRoom $jid]} {
-            set room [roomOf $jid]
-            set reasons [$self RoomReasons $room]
+        set isRoom [$self IsRoom $jid]
+        if {$isRoom} {
+            set chat [roomOf $jid]
+            set reasons [$self RoomReasons $chat]
             set supports [expr {$reasons eq "unknown" ? "unknown"
                 : [llength $reasons] ? "no" : "yes"}]
-            set enabled [$self IsEnabled $room]
-            set out [dict create jid $room]
         } else {
+            set chat $jid
             set supports [$self PeerSupport $jid]
-            set enabled [$self IsEnabled $jid]
-            set out [dict create jid $jid]
         }
+        set explicit [expr {[$self ExplicitChoice $chat] ne ""}]
+        set enabled [$self IsEnabled $chat]
+        set out [dict create jid $chat]
         if {!$HaveExtension} {
             set reason unavailable
         } elseif {$enabled} {
             set reason [expr {$explicit ? "explicit" : "default"}]
-        } elseif {[$self IsRoom $jid] && $supports ne "yes"} {
+        } elseif {$isRoom && $supports ne "yes"} {
             set reason room_not_eligible
         } elseif {$explicit} {
             set reason off_by_user
@@ -6653,8 +6656,7 @@ snit::type tacky_omemo {
     }
 
     method chatsTs {} {
-        set v ""
-        catch {set v [$client setting get -key omemo.chats_ts]}
+        set v [$self Setting omemo.chats_ts]
         expr {[string is entier -strict $v] ? $v : 0}
     }
 
@@ -6778,8 +6780,7 @@ snit::type tacky_omemo {
         # list applied or published (omemotrustsync LastTs), so the sync
         # tells a decision not yet up by its stamp.
         set ts [clock microseconds]
-        set last 0
-        catch {set last [$client setting get -key omemo.trust_sync_ts]}
+        set last [$self Setting omemo.trust_sync_ts]
         if {![string is entier -strict $last]} { set last 0 }
         foreach floor [list [dict getdef $kept ts 0] $last] {
             if {$ts <= $floor} { set ts [expr {$floor + 1}] }
@@ -6928,8 +6929,7 @@ snit::type tacky_omemo {
     }
 
     method ModeOf {jid} {
-        set v ""
-        catch {set v [$client setting get -key omemo.mode.[$self ModeKey $jid]]}
+        set v [$self Setting omemo.mode.[$self ModeKey $jid]]
         if {![dict exists $::xmpp::client::omemo::MODES $v]} { return auto }
         return $v
     }

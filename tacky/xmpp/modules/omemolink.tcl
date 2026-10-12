@@ -192,8 +192,8 @@ snit::type tacky_omemolink {
         lassign [xsearch $c -get {@device @fp @for @mac}] dev fp for mac
         if {![string is entier -strict $for] || $for != [$h device_id]} return
         set id [xsearch $itemNode -get @id]
-        if {![string is entier -strict $dev] || $dev <= 0 || $dev > 0x7fffffff
-                || $dev == [$h device_id] || ![regexp {^[0-9a-f]{64,}$} $fp]
+        if {![::xmpp::client::omemo::isDeviceId $dev] || $dev == [$h device_id]
+                || ![::xmpp::client::omemo::isFingerprint $fp]
                 || [catch {binary decode base64 -strict $mac} mac] || [string length $mac] != 32} {
             jlog inform "omemolink: a device link claim on the server was refused: malformed"
             return
@@ -292,8 +292,8 @@ snit::type tacky_omemolink {
 
     # The link this device was made from, kept until its claim is up.
     method expect {dev fp secret} {
-        if {![string is entier -strict $dev] || $dev <= 0 || $dev > 0x7fffffff
-                || ![regexp {^[0-9a-f]{64,}$} $fp] || [string length $secret] != 32} {
+        if {![::xmpp::client::omemo::isDeviceId $dev] || ![::xmpp::client::omemo::isFingerprint $fp]
+                || [string length $secret] != 32} {
             error "omemolink: a malformed device link"
         }
         $self Put expect [dict create device $dev fingerprint $fp \
