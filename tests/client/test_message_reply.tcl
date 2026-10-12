@@ -96,6 +96,30 @@ test reply-fallback-ranges-and-offsets \
             [reply::map_offset $r 10]
     } -result {{{1 8}} 0 -1 1 3}
 
+test reply-fallback-end-in-another-unit-is-read-in-the-one-that-closes-a-line \
+    {a reply's end counted in UTF-16 units (Kaidan, QXmpp) or UTF-8 bytes is read so when code points would not close the quote's line} \
+    -body {
+        list [strip "> 👋👋\nok" {urn:xmpp:reply:0 {{0 7}}}] \
+            [strip "> 👋 мир\n\nОтвет 🎉" {urn:xmpp:reply:0 {{0 10}}}] \
+            [strip "> мир\nok" {urn:xmpp:reply:0 {{0 9}}}] \
+            [strip "> 👋\nb\nc" {urn:xmpp:reply:0 {{0 4}}}] \
+            [strip "> a\nbc" {urn:xmpp:reply:0 {{0 5}}}] \
+            [strip "> 👋👋\nok" {urn:other:0 {{0 7}}} ]
+    } -result [list ok "Ответ 🎉" ok "b\nc" c "> 👋👋\nok"]
+
+test reply-fallback-live-reply-counted-in-utf16-keeps-its-words \
+    {a live reply whose quote holds emoji and whose end counts UTF-16 units is stored with its own words, not dropped as all quote} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -id k1 -from alice@example.com/phone {
+            j body -body "> 👋👋\nok"
+            j reply -ns urn:xmpp:reply:0 -to alice@example.com -id x1
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j body -start 0 -end 7 }
+        }]
+        lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
+            dict get $m content body
+        }
+    } -result {ok}
+
 test reply-fallback-live-reply-that-is-all-fallback \
     {a live reply whose fallback names no span has nothing of its own to show and is not stored} \
     {*}$common -body {
