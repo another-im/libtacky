@@ -793,7 +793,16 @@ that host for seven days. Registration is XEP-0077, one session per
 A server behind a proof of work puts an XEP-0158 `SHA-256` field in the
 form whose label is the hex suffix `sha256(from + counter)` must end with;
 the native solver answers it. `account link_device` is XEP-0484 and answers
-with the JID, mechanism and WebSocket URL as well as the URI; `account add`
+with the JID, mechanism and WebSocket URL as well as the URI; with an
+OMEMO identity the URI also carries this device's id, fingerprint and a
+one-time secret (`;omemo=;ofp=;osec=`, 32 bytes base64url, kept in the
+account's store for a day, at most eight), and the two devices verify each
+other (omemolink.tcl: the new device checks the key our server serves for
+that id, then publishes its own id and key under HMAC-SHA-256 of the
+secret on `urn:tacky:omemo-link:0`; the old one checks the MAC in constant
+time, spends the secret, retracts the claim and checks the key; `omemo
+<LinkVerified>` or `<LinkVerifyFailed>`, a verification counting as the
+user's own, so it ends blind trust for our devices); `account add`
 with `token` and `token-mechanism` does the same as `add_from_uri`. After
 the first session each device has its own FAST token. A refused token is
 kept when `relink` is 1 (a server refusing by mistake must not lock the

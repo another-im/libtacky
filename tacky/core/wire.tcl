@@ -350,7 +350,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         account/list            list
         account/exists          bool
         account/get             {dict {enabled bool port int fast_token_count int}}
-        account/link_device     {dict {}}
+        account/link_device     {dict {omemo_device int}}
         account/add_from_uri    string
         account/parse_uri       xmpp_link
         account/oauth_begin     {dict {}}
@@ -525,6 +525,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         omemo/<Enabled>            {dict {value bool}}
         omemo/<ChatState>          {dict {state omemo_chat_state}}
         omemo/<TrustChanged>       {dict {device int}}
+        omemo/<LinkVerified>       {dict {device int}}
+        omemo/<LinkVerifyFailed>   {dict {device int}}
         omemo/<FingerprintChanged> {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}
         omemo/<IdentityReady>      {dict {device int}}
