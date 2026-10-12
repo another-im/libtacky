@@ -5403,6 +5403,20 @@ snit::type tacky_omemo {
             return
         }
         dict set HealAt $key [expr {$now + $window}]
+        # A session our last heal restarted and the peer has not answered
+        # yet: another restart would let go of the state before it, which
+        # the peer may still be sending under (Rekey). The key exchange
+        # goes again on the current state instead, nothing fetched; the
+        # user's reset still starts over.
+        if {!$force && $Keys ne ""} {
+            set sess [$self Session $jid $dev $p]
+            if {$sess ne "" && [tacky::omemo::ratchet session restart_pending $sess]} {
+                if {[$self trustOf $jid $dev] in {untrusted compromised}} return
+                $self SendEmpty $jid $p [$self EmptyMessage $jid $dev $p]
+                jlog debug "OMEMO heal $jid/$dev ($p): the last re-key is unanswered, its key exchange sent again"
+                return
+            }
+        }
         jlog debug "OMEMO heal $jid/$dev ($p): fetching bundle[expr {$force ? " (reset)" : ""}]"
         $self FetchBundle $jid $dev $p [mymethod AfterHealBundle]
     }

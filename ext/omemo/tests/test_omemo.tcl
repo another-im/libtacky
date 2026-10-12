@@ -40,7 +40,7 @@ puts "-- package and command surface"
 check "package version" {[package present tacky::omemo] eq "0.2"}
 check "tacky::omemo::ratchet is an ensemble of six" {[namespace ensemble exists ::tacky::omemo::ratchet] && [lsort [namespace eval ::tacky::omemo::ratchet {namespace export}]] eq {fingerprint identity_convert payload session store verify}}
 check "store has ten subcommands" {[lsort [info commands ::tacky::omemo::ratchet::store::*]] eq [lsort [lmap c {bundle forget_previous_signed_prekey free from_bytes identity new refill_prekeys rotate_signed_prekey sign to_bytes} {string cat ::tacky::omemo::ratchet::store:: $c}]]}
-check "session has twelve" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate prekey_identity profile remote_identity restart to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
+check "session has thirteen" {[lsort [info commands ::tacky::omemo::ratchet::session::*]] eq [lsort [lmap c {accept decrypt_key encrypt_key free from_bytes initiate prekey_identity profile remote_identity restart restart_pending to_bytes wants_heartbeat} {string cat ::tacky::omemo::ratchet::session:: $c}]]}
 check "payload has two" {[lsort [info commands ::tacky::omemo::ratchet::payload::*]] eq {::tacky::omemo::ratchet::payload::open ::tacky::omemo::ratchet::payload::seal}}
 check "the long names work" {[string length [::tacky::omemo::ratchet::fingerprint [string repeat \x09 32]]] == 64}
 
@@ -273,12 +273,15 @@ check "restart wants -identity and -signed_prekey" {[errname {session restart $b
 check "and takes no -profile: the session's own" {[errname {session restart $b_ $bob -identity $ika -signed_prekey [dict get $ba signed_prekey] -profile v2}] eq "TCL"}
 check "a bundle of another identity than the session's is IDENTITY" {[errname {session restart $b_ $bob -identity $ikb -signed_prekey [dict get [store bundle $bob] signed_prekey]}] eq "IDENTITY"}
 check "and changes nothing" {[session to_bytes $b_] eq [lindex $kept 0]}
+check "no restart pending on a session never restarted" {![session restart_pending $b_]}
 check "restart returns nothing" {[session restart $b_ $bob -identity $ika -signed_prekey [dict get $ba signed_prekey]] eq ""}
 set heal [session encrypt_key $b_ $bob {}]
 check "the session's next message carries the new key exchange" {[dict get $heal prekey] == 1}
+check "and the restart is pending" {[session restart_pending $b_]}
 check "Alice's message under the old state still opens" {[dict get [session decrypt_key $b_ $bob [dict get [session encrypt_key $a2 $alice [utf8 old]] bytes] 0] key_material] eq [utf8 old]}
 check "Alice takes the key exchange" {[dict get [session decrypt_key $a2 $alice [dict get $heal bytes] 1] used_prekey] == 0}
 check "and her next message opens under the new state" {[dict get [session decrypt_key $b_ $bob [dict get [session encrypt_key $a2 $alice [utf8 new]] bytes] 0] key_material] eq [utf8 new]}
+check "answered, the restart is no longer pending" {![session restart_pending $b_]}
 
 # A message more than 2000 ahead of Bob's chain: GAP, nothing moved.
 for {set i 0} {$i < 2002} {incr i} { set ahead [session encrypt_key $a2 $alice [utf8 k]] }

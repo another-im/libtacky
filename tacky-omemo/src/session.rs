@@ -326,6 +326,16 @@ impl<P: Profile> Session<P> {
         self.state.since_sent >= HEARTBEAT_AFTER
     }
 
+    /// Whether the session was started over ([`Session::restart`]) and the
+    /// peer has not answered the new key exchange yet: the current state
+    /// still sends it, the previous one is the state before. Another restart
+    /// now would let that previous state go, which the peer may still be
+    /// sending under; a host that wants the exchange through sends the
+    /// current state's next message, which carries it again.
+    pub fn restart_pending(&self) -> bool {
+        self.state.pending.is_some() && self.previous.is_some()
+    }
+
     /// The peer's identity public key, in the profile's encoding (X25519
     /// for OMEMO 0.3, Ed25519 as the peer published it for OMEMO 2), for
     /// trust.
@@ -478,6 +488,11 @@ impl AnySession {
     /// [`Session::wants_heartbeat`].
     pub fn wants_heartbeat(&self) -> bool {
         each!(self, s => s.wants_heartbeat())
+    }
+
+    /// [`Session::restart_pending`].
+    pub fn restart_pending(&self) -> bool {
+        each!(self, s => s.restart_pending())
     }
 
     /// [`Session::remote_identity`], in the session's profile's encoding.
@@ -2020,5 +2035,19 @@ mod tests {
         a.decrypt_key(&mut alice, &heal, true).unwrap();
         deliver(&alice, &mut a, &mut bob, &mut b, b"under the new state");
         assert_eq!(b.decrypt_key(&mut bob, &read, false).unwrap_err(), Error::State);
+    }
+
+    #[test]
+    fn a_restart_is_pending_until_the_peer_answers_it() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        assert!(!b.restart_pending(), "an established session");
+        assert!(!Omemo::initiate(&bob, &bundle_of(&alice, true)).unwrap().restart_pending(), "a fresh one has no previous state");
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        assert!(b.restart_pending());
+        let (heal, _) = b.encrypt_key(&bob, b"").unwrap();
+        assert!(Omemo::from_bytes(&b.to_bytes()).unwrap().restart_pending(), "kept in the record");
+        a.decrypt_key(&mut alice, &heal, true).unwrap();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"answered");
+        assert!(!b.restart_pending());
     }
 }

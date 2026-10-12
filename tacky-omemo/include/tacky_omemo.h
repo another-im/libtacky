@@ -360,6 +360,13 @@ int tacky_omemo_session_profile(const tacky_omemo_session_t *session, int *out);
  * <payload>. 0 otherwise, and for NULL. */
 int tacky_omemo_session_wants_heartbeat(const tacky_omemo_session_t *session);
 
+/* 1 when the session was started over (_restart) and the peer has not yet
+ * answered the new key exchange, so the state before is still the previous
+ * one; 0 otherwise, and for NULL. A second restart now would let that state
+ * go while the peer may still send under it: send the session's next
+ * message instead, which carries the key exchange again. */
+int tacky_omemo_session_restart_pending(const tacky_omemo_session_t *session);
+
 /* The peer's identity key, raw, for trust and the fingerprint, in the
  * session's profile's encoding (OMEMO 2: the Ed25519 key as the peer
  * published it). */

@@ -599,6 +599,16 @@ pub unsafe extern "C" fn tacky_omemo_session_wants_heartbeat(session: *const Ome
     unsafe { session.as_ref() }.is_some_and(AnySession::wants_heartbeat).into()
 }
 
+/// 1 when a restart is waiting for the peer's answer, else 0.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_restart_pending`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_restart_pending(session: *const Omemo) -> c_int {
+    // SAFETY: the header asks for a live session or NULL.
+    unsafe { session.as_ref() }.is_some_and(AnySession::restart_pending).into()
+}
+
 /// The peer's identity public key.
 ///
 /// # Safety

@@ -1870,6 +1870,33 @@ test omemo-inbound-plain-duplicate-is-silent {a plain message read before, deliv
             [llength [::test::omemo::keyExchangesToRomeo]]
     } -result {once 0 0 0}
 
+# A second heal before romeo has answered the first must not restart again:
+# that would let go of the state romeo is still sending under. It sends the
+# pending key exchange again, fetching nothing, and romeo's message on the
+# old session still reads; the window is opened up so the second heal runs.
+test omemo-second-heal-before-an-answer-resends-the-key-exchange {a second heal while the first re-key is unanswered fetches no bundle, sends the same key exchange again, and keeps the state romeo is still sending under} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        c feed [::test::omemo::breakKey [::test::omemo::romeoSends one]]
+        ::test::omemo::settle
+        set ::xmpp::client::omemo::HEAL_WINDOW_MS 0
+        c feed [::test::omemo::breakKey [::test::omemo::romeoSends two]]
+        ::test::omemo::settle
+        set heals [::test::omemo::keyExchangesToRomeo]
+        set bases [lmap h $heals {
+            set k [lindex [xsearch [lindex [xsearch $h encrypted] 0] header key -get body] 0]
+            binary encode hex [string range [binary decode base64 $k] 0 60]
+        }]
+        set fetched [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4242]]
+        c feed [::test::omemo::romeoSends "on the old session"]
+        set d [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode [lindex [xsearch [lindex $heals end] encrypted] 0]]]
+        c feed [::test::omemo::romeoSends "after the heal"]
+        list [lrange [::test::omemo::bodies] 2 end] fetched $fetched heals [llength $heals] \
+            [expr {[lindex $bases 0] eq [lindex $bases 1]}] romeo [dict get $d status]
+    } -result {{{on the old session} {after the heal}} fetched 1 heals 2 1 romeo ok}
+
 test omemo-key-change-under-blind-trust-is-taken {under blind trust, with no device of romeo verified, a device that comes back under a new identity (a reinstall) keeps going: still undecided, pinned to the new key with no pending one, <FingerprintChanged> told, and the next message reaches the new identity, as Conversations does} \
     {*}$common -body {
         ::test::omemo::up

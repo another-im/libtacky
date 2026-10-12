@@ -30,7 +30,8 @@
  *                        -> {bytes BYTES prekey 0|1}
  *   tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY
  *                        -> {key_material BYTES used_prekey N}
- *   tacky::omemo::ratchet session wants_heartbeat | remote_identity | to_bytes |
+ *   tacky::omemo::ratchet session wants_heartbeat | restart_pending |
+ *                        remote_identity | to_bytes |
  *                        free  SESSION;  from_bytes BYTES      -> SESSION
  *   tacky::omemo::ratchet session prekey_identity BYTES ?-profile PROFILE? -> KEY
  *   tacky::omemo::ratchet payload seal PLAINTEXT -> {iv IV ciphertext BYTES key_material BYTES}
@@ -735,6 +736,18 @@ SessionHeartbeatCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const 
     return TCL_OK;
 }
 
+/* tacky::omemo::ratchet session restart_pending SESSION -> 1|0 */
+static int
+SessionRestartPendingCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_omemo_session_t *session;
+    (void) cd;
+    if (objc != 2) return atcl_wrong_args(interp, 1, objv, "session");
+    if ((session = session_arg(interp, objv[1])) == NULL) return TCL_ERROR;
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(tacky_omemo_session_restart_pending(session)));
+    return TCL_OK;
+}
+
 /* tacky::omemo::ratchet session remote_identity SESSION -> KEY */
 static int
 SessionRemoteIdentityCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -945,6 +958,7 @@ Tackyomemo_Init(Tcl_Interp *interp)
         {"::tacky::omemo::ratchet::session::encrypt_key",        SessionEncryptCmd},
         {"::tacky::omemo::ratchet::session::decrypt_key",        SessionDecryptCmd},
         {"::tacky::omemo::ratchet::session::wants_heartbeat",    SessionHeartbeatCmd},
+        {"::tacky::omemo::ratchet::session::restart_pending",    SessionRestartPendingCmd},
         {"::tacky::omemo::ratchet::session::remote_identity",    SessionRemoteIdentityCmd},
         {"::tacky::omemo::ratchet::session::prekey_identity",    SessionPrekeyIdentityCmd},
         {"::tacky::omemo::ratchet::session::profile",            SessionProfileCmd},

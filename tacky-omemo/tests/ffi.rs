@@ -304,7 +304,9 @@ fn gap_and_prekey_refuse_and_a_restart_keeps_the_session() {
     let (id, key, signature, prekeys) = bundle(alice);
     assert_eq!(unsafe { tacky_omemo_session_restart(b, bob, &identity(alice), id, &key, &signature, 0, &prekeys[0].key) }, TACKY_OMEMO_E_ENCODING);
     assert_eq!(unsafe { tacky_omemo_session_restart(null_mut(), bob, &identity(alice), id, &key, &signature, 0, null()) }, TACKY_OMEMO_E_NULL);
+    assert_eq!(unsafe { tacky_omemo_session_restart_pending(b) }, 0);
     assert_eq!(unsafe { tacky_omemo_session_restart(b, bob, &identity(alice), id, &key, &signature, prekeys[0].id, &prekeys[0].key) }, 0);
+    assert_eq!(unsafe { (tacky_omemo_session_restart_pending(b), tacky_omemo_session_restart_pending(null())) }, (1, 0));
     let (heal, prekey) = encrypt(b, bob, b"");
     assert_eq!(prekey, 1);
     let (old, _) = encrypt(a, alice, b"under the old state");
@@ -437,7 +439,7 @@ fn header_and_source_name_the_same_functions() {
     let header = include_str!("../include/tacky_omemo.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_omemo_")).collect();
-    assert_eq!(defined.len(), 36);
+    assert_eq!(defined.len(), 37);
     assert_eq!(defined, declared);
 }
 
