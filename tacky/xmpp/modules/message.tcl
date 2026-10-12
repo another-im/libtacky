@@ -4249,12 +4249,17 @@ snit::type tacky_message {
     # `-thread` names the scope of that newest message (THREADS.md §3): a host
     # showing one scope apart from the others takes a tail in its own scope
     # and lets one in another pass, since its own newest did not move then.
+    # A row in a thread with no root here is the timeline's (messagestore
+    # ScopeSql), and its tail is named so.
     method EmitTail {chatJid} {
         set ts [$self max_timestamp -chat $chatJid]
         set thread ""
         if {$ts ne ""} {
             set row [$messagestore rowAt $chatJid $ts]
             set thread [dict getdef $row thread ""]
+            if {$thread ne "" && [$messagestore threadRoot $chatJid $thread] eq ""} {
+                set thread ""
+            }
         }
         $client emit message <Tail> -jid $chatJid -timestamp $ts -thread $thread
     }

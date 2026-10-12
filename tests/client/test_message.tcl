@@ -7548,10 +7548,41 @@ test message-thread-history-scopes {history -thread "" pages the timeline, -thre
              [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread "" -before 3000000]]
     } -result {{root t1 main t2} {root main} {t1 t2} root}
 
+test message-thread-rootless-rows-are-on-the-timeline \
+    {a row in a thread whose id names no message of the chat is paged on the timeline as well as in its thread, and says it has no root} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body root server_id s1 origin_id o1] \
+                        [msg_msg timestamp 2000000 body t1 server_id s2 origin_id o2 thread o1] \
+                        [msg_msg timestamp 3000000 body cheogram server_id s3 origin_id o3 thread 8c1f-uuid] \
+                        [msg_msg timestamp 4000000 body main server_id s4 origin_id o4]]
+        set bodies {{msgs} { lmap m $msgs { dict get $m content body } }}
+        set rows [msg_history -chat alice@example.com -limit 10]
+        list [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread ""]] \
+             [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread "" -before 4000000]] \
+             [apply $bodies [msg_history -chat alice@example.com -limit 10 -thread 8c1f-uuid]] \
+             [lmap m $rows { dict getdef $m thread_root_ts - }]
+    } -result {{root cheogram main} {root cheogram} cheogram {- 1000000 - -}}
+
+test message-tail-names-a-rootless-thread-the-timeline \
+    {<Tail> for a newest message in a thread with no root here names the timeline} \
+    {*}$msg_common -body {
+        set ::_tails {}
+        tacky listen message <Tail> -jid alice@example.com \
+            {apply {{ev} { lappend ::_tails [dict get $ev -thread] }}}
+        $::_client conn feed [j message -type chat -id tr1 -from alice@example.com/phone {
+            j body -body "in a thread of its own"
+            j stanza-id -ns urn:xmpp:sid:0 -id srvTR1 -by user@test.example.com
+            j thread -body 8c1f-uuid
+        }]
+        set ::_tails
+    } -result {{}}
+
 test message-thread-first-open-pages-from-the-threads-oldest-id {a thread or a timeline with nothing stored asks the archive from its own oldest id, the newest page when it has none, not from the chat's oldest row in another scope} \
     {*}$msg_common -body {
-        msg_store [list [msg_msg timestamp 1000000 body t1 server_id s1 origin_id o1 thread T] \
-                        [msg_msg timestamp 2000000 body t2 server_id s2 origin_id o2 thread T]]
+        # A thread rooted here (its id is t1's stanza-id), so neither row is
+        # the timeline's, as a rootless thread's would be.
+        msg_store [list [msg_msg timestamp 1000000 body t1 server_id s1 origin_id o1 thread s1] \
+                        [msg_msg timestamp 2000000 body t2 server_id s2 origin_id o2 thread s1]]
         set out {}
         foreach scope {U ""} {
             $::_client conn clear
