@@ -97,8 +97,61 @@ tacky_test link-uri-round-trip {parse returns what build was given, ws included 
         set without [dict remove $with ws]
         set a [::tacky_account::LoginUri parse [::tacky_account::LoginUri build $with]]
         set b [::tacky_account::LoginUri parse [::tacky_account::LoginUri build $without]]
-        list [expr {$a eq $with}] [dict get $b ws] [dict get $b token]
+        list [expr {$a eq [dict merge $with {omemo "" ofp "" osec ""}]}] [dict get $b ws] [dict get $b token]
     } -result {1 {} ab+c/d=}
+
+# The OMEMO verification a link carries (omemolink.tcl): the showing
+# device's id, its key's fingerprint and a one-time secret of 32 bytes.
+set FP [string repeat 05ab 16]05
+set SEC [string repeat \x07 32]
+
+tacky_test link-uri-omemo-round-trip {omemo, ofp and osec go out as the id, the fingerprint and the secret in unpadded base64url, and come back as the id, the fingerprint in lower case and the secret's text, so a parsed link builds again} \
+    -modes direct \
+    -body {
+        set uri [::tacky_account::LoginUri build [dict create jid user@example.com token tok \
+            ua $::UA mech HT-SHA-256-NONE omemo 4242 ofp [string toupper $::FP] \
+            osec [::tacky_account::Base64Url $::SEC]]]
+        set p [::tacky_account::LoginUri parse $uri]
+        list [string match "*;omemo=4242;ofp=*;osec=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc" $uri] \
+            [dict get $p omemo] [expr {[dict get $p ofp] eq $::FP}] \
+            [expr {[dict get $p osec] eq [::tacky_account::Base64Url $::SEC]}] \
+            [expr {[::tacky_account::LoginUri parse [::tacky_account::LoginUri build $p]] eq $p}]
+    } -result {1 4242 1 1 1}
+
+tacky_test link-uri-omemo-incomplete-or-malformed-is-refused {the three go together, the id is a device id, the fingerprint hex of a key, the secret 32 bytes of base64url: anything else is not a link} \
+    -modes direct \
+    -body {
+        set base "xmpp:user@example.com?login;token=t;ua=$::UA;mech=HT-SHA-256-NONE"
+        set sec [::tacky_account::Base64Url $::SEC]
+        lmap tail [list ";omemo=1;ofp=$::FP" ";omemo=0;ofp=$::FP;osec=$sec" \
+                ";omemo=1;ofp=xyz;osec=$sec" ";omemo=1;ofp=$::FP;osec=[::tacky_account::Base64Url abc]" \
+                ";omemo=1;ofp=$::FP;osec=$sec%2B"] {
+            catch {::tacky_account::LoginUri parse $base$tail} m
+            set m
+        }
+    } -result [list {the link's OMEMO verification is incomplete (omemo, ofp and osec go together)} \
+        {the link's OMEMO verification is malformed} {the link's OMEMO verification is malformed} \
+        {the link's OMEMO verification is malformed} {the link's OMEMO verification is malformed}]
+
+tacky_test link-add-from-uri-hands-the-omemo-verification-on {add_from_uri gives the account's client the device id, fingerprint and secret the link carries, kept in its store until the claim is up} \
+    -modes direct \
+    -body {
+        set uri [::tacky_account::LoginUri build [dict create jid new@example.com token tok \
+            ua $::UA mech HT-SHA-256-NONE omemo 4242 ofp $::FP osec [::tacky_account::Base64Url $::SEC]]]
+        set jid [wait_call tacky account add_from_uri -uri $uri]
+        set e [[tacky client $jid] omemolink Expected]
+        list $jid [dict get $e device] [expr {[dict get $e fingerprint] eq $::FP}] \
+            [expr {[dict get $e secret] eq $::SEC}]
+    } -result {new@example.com 4242 1 1}
+
+tacky_test link-add-from-uri-without-omemo-expects-nothing {a link without the OMEMO verification links as before, and nothing is expected} \
+    -modes direct \
+    -body {
+        set uri [::tacky_account::LoginUri build [dict create jid new@example.com token tok \
+            ua $::UA mech HT-SHA-256-NONE]]
+        set jid [wait_call tacky account add_from_uri -uri $uri]
+        list $jid [[tacky client $jid] omemolink Expected]
+    } -result {new@example.com {}}
 
 tacky_test link-uri-parse-refuses-other-links {an invitation, junk, and a link missing its token are each refused by name} \
     -modes direct \
@@ -452,11 +505,12 @@ tacky_test link-device-yields-the-uri {the token event ends the session and answ
         set parsed [::tacky_account::LoginUri parse [dict get $r uri]]
         list [dict get $r jid] [dict get $r token] [expr {[dict get $r ua] eq $ua}] \
             [dict get $r mech] [dict get $r ws] \
-            [expr {[dict remove $r uri] eq $parsed}] \
+            [expr {[dict remove $r uri omemo_device omemo_fingerprint] eq [dict remove $parsed omemo ofp osec]}] \
+            [dict get $r omemo_device] [dict get $r omemo_fingerprint] [dict get $parsed omemo] \
             [string match "xmpp:user%40example.com?login;token=T0k%2Ben%3D;ua=*;mech=HT-SHA-256-NONE;ws=*" [dict get $r uri]] \
             [expr {"close" in [mocksession::calls $h]}] \
             [dict get [mocksession::config $h] -device-name] $::_link_error
-    } -result {user@example.com T0k+en= 1 HT-SHA-256-NONE wss://example.com/ws 1 1 1 {Ann's phone} {}}
+    } -result {user@example.com T0k+en= 1 HT-SHA-256-NONE wss://example.com/ws 1 0 {} {} 1 1 {Ann's phone} {}}
 
 tacky_test link-device-leaves-the-account-alone {the linked token is the other device's: the row keeps no token and its own user-agent id} \
     {*}$link_common \

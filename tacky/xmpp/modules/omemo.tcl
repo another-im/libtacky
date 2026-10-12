@@ -104,6 +104,10 @@
 #   omemo <IdentityReady>       -device D -fingerprint H
 #   omemo <NewDevice>           -jid J -device D -fingerprint H -profiles L -own 0|1
 #                                                                  [pullable]
+#   omemo <LinkVerified>        -device D -fingerprint H -role shown|scanned
+#   omemo <LinkVerifyFailed>    -device D -reason key_mismatch -role shown|scanned
+#                     (omemolink.tcl: our own device D verified, or not,
+#                     through a QR device link)
 #
 # Internal bus only ($client bus):
 #   omemo:<SessionReady>        -jid $peerJid    a peer became sendable-to

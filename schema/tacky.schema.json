@@ -392,6 +392,8 @@
       "fields": {
         "jid": {"type": "jid", "required": true},
         "mech": {"type": "string", "required": true},
+        "omemo_device": {"type": "int", "required": true, "doc": "Since 1.0.0-beta7: this device's OMEMO device id the URI carries for the verification, 0 when it carries none (no OMEMO identity here)."},
+        "omemo_fingerprint": {"type": "string", "required": true, "doc": "Since 1.0.0-beta7: the fingerprint of this device's identity key the URI carries (lowercase hex, as OmemoTrust's), \"\" when none."},
         "token": {"type": "string", "required": true},
         "ua": {"type": "string", "required": true},
         "uri": {"type": "string", "required": true},
@@ -1714,7 +1716,7 @@
         },
         "add_from_uri": {
           "kind": "request",
-          "doc": "Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is.",
+          "doc": "Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is. Since 1.0.0-beta7 a login link may also carry the showing device's OMEMO device id, fingerprint and a one-time secret (`omemo`, `ofp`, `osec`, all three or none; a link with only some, or malformed ones, is refused): the account's client verifies that device once our server serves exactly that key for it, and proves its own key back to it (omemolink; omemo <LinkVerified>, or <LinkVerifyFailed> when the key differs).",
           "since": "0.18.0-alpha1",
           "args": {
             "uri": {"type": "string", "required": true, "doc": "The xmpp:...?login URI the other device showed, or an xmpp:...?register;preauth=... invitation."}
@@ -1822,7 +1824,7 @@
         },
         "link_device": {
           "kind": "request",
-          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri}. Signs in with the password or the OAuth token the account holds.",
+          "doc": "Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo <LinkVerified> on both).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7177,6 +7179,26 @@
             "fingerprint": {"type": "string", "doc": "Its identity key fingerprint, hex, what own_fingerprint now answers."}
           }
         },
+        "LinkVerified": {
+          "doc": "Another device of this account was verified automatically through a device link (a QR code from account link_device, signed in with by add_from_uri): the code carried the showing device's key and a one-time secret, and the scanning device proved its key with that secret, so the user need not compare fingerprints. Followed by <TrustChanged> and <TrustList> as any verification. A host may say \"Verified automatically through the QR link\".",
+          "since": "1.0.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The other device of ours that is now verified."},
+            "fingerprint": {"type": "string", "doc": "Its identity key's fingerprint (lowercase hex, as OmemoTrust's)."},
+            "role": {"type": "string", "doc": "`shown`: this device showed the link and `device` scanned it; `scanned`: this device was made from the link that `device` showed."}
+          }
+        },
+        "LinkVerifyFailed": {
+          "doc": "A device link's OMEMO verification failed: the key our server serves for the other device is not the one the link vouched for (`reason` key_mismatch). Nothing was verified; the device is left as it was, for the user to check by hand.",
+          "since": "1.0.0-beta7",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "doc": "The other device of ours."},
+            "reason": {"type": "string", "doc": "Why, one word: `key_mismatch`."},
+            "role": {"type": "string", "doc": "`shown` or `scanned`, as in <LinkVerified>."}
+          }
+        },
         "MembersUnreachable": {
           "doc": "A message to a room was not sent: these members have no device it could be encrypted to (the send fails closed; the row is failed with reason `encrypt`, and can be resent once they are reachable, or in the clear with OMEMO switched off for the room).",
           "since": "1.0.0-beta2",
@@ -7243,6 +7265,13 @@
       "doc": "Since 1.0.0-beta4. The PEP sync behind the per-chat OMEMO choice for one account (omemochatsync.tcl): whether a chat is encrypted (omemo set_enabled) and its mode (omemo set_mode), for the chats with an explicit choice, as one list on the account's private node urn:tacky:omemo-chats:0 (`<chats xmlns='urn:tacky:omemo-chats:0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat), sealed and signed through chatsync's envelope (a XEP-0477 item under urn:tacky:sealed:1) and stamped with the list's own time. Read when the session is ready and on every PEP event: a list that is not sealed, not signed by a device of ours, or no newer than the list here is refused, and one signed by a device of ours the user has not verified (one blind trust alone would encrypt to, which the server can add to our device list) is ignored, so the server can neither read it, switch encryption off, nor replay an old choice; a newer one replaces the choices here whole without being published back, told as omemo <Enabled>, <ChatState> and a room's <RoomStatus>. Published whenever set_enabled or set_mode changes a choice here; a device without an OMEMO identity publishes nothing. No methods: `omemo` is the face hosts call.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/omemochatsync.tcl"],
+      "methods": {},
+      "events": {}
+    },
+    "omemolink": {
+      "doc": "Since 1.0.0-beta7. The OMEMO verification a device link carries, for one account (omemolink.tcl). account link_device puts this device's OMEMO device id, its identity key's fingerprint and a one-time secret of 32 random bytes in the link (`omemo`, `ofp`, `osec`); the secret is kept in the account's store for a day (at most eight at a time). The device made from the link (add_from_uri) verifies the showing device once our server serves that device id with exactly that key, then publishes on the account's private PEP node urn:tacky:omemo-link:0, as item id its own device id, `<claim xmlns='urn:tacky:omemo-link:0' device='B' fp='FB' for='A' mac='M'/>`, M the base64 of HMAC-SHA-256(secret, \"urn:tacky:omemo-link:0\" NUL account NUL A NUL B NUL FB). The showing device verifies B when the MAC is one of its secrets' (constant-time; the secret is then spent and the claim retracted) and the key it pinned for B is FB. A wrong MAC, a replayed or expired one and a claim for another device verify nothing; a key that differs from the one vouched for is <LinkVerifyFailed>. A verification here is the user's own (it ends blind trust for our other devices and goes to them through omemotrustsync). What it changes is told as omemo <LinkVerified>, <TrustChanged> and <TrustList>. No methods: `account` and `omemo` are the face hosts call.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/omemolink.tcl"],
       "methods": {},
       "events": {}
     },

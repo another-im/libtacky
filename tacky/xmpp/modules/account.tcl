@@ -15,7 +15,7 @@
 #                            ?-oauth_client_secret $s?
 #   the OAuth form (XEP-0493): no password, an access token the host
 #   obtained itself instead (see OAuth below)
-# tacky::backend account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..
+# tacky::backend account add_from_uri -uri xmpp:...?login;token=..;ua=..;mech=..;ws=..;omemo=..;ofp=..;osec=..
 #   the same, from the URI a QR code carries; returns the JID. For an
 #   account already here it links the device again: the token, its
 #   mechanism and the user-agent id replace the row's (see add)
@@ -30,8 +30,12 @@
 # tacky::backend account link_device -acc $jid ?-device-name N? ?-timeout MS?
 #                            -command $cb ?-onerror $ecb?
 #   asks the server for a token a second device can sign in with; the
-#   result is {jid token ua mech ws uri}, `uri` being what to show as a QR
-#   code. Errors: no password or OAuth token held, sign-in refused, the
+#   result is {jid token ua mech ws uri omemo_device omemo_fingerprint},
+#   `uri` being what to show as a QR code; with an OMEMO identity here the
+#   link also carries this device's id and key and a one-time secret, and
+#   the two devices end up verified for each other (omemolink.tcl), the
+#   id and key answered as omemo_device and omemo_fingerprint (0 and "" when
+#   not). Errors: no password or OAuth token held, sign-in refused, the
 #   server offers no FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
 # tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
 #                            ?-redirect_uri R? ?-client_id C? ?-authorization_endpoint URL?
@@ -391,6 +395,13 @@ snit::type tacky_account {
             lappend fields -websocket-url [dict get $parsed ws]
         }
         $self add {*}$fields
+        # The OMEMO verification the link carries (omemolink.tcl), held by
+        # the account's client until its identity and the other device's
+        # key are in.
+        if {[dict get $parsed omemo] ne ""} {
+            [$options(-owner) client $jid] omemolink expect [dict get $parsed omemo] \
+                [dict get $parsed ofp] [Base64UrlDecode [dict get $parsed osec]]
+        }
         if {$row ne ""} {
             jlog inform "the device is linked again: a new FAST token replaces the one held" -acc $jid
             if {[dict get $row enabled]} { $self enable -acc $jid }
@@ -762,8 +773,28 @@ snit::type tacky_account {
         if {![info exists Links($link)]} return
         set st $Links($link)
         set result [dict create jid [dict get $st jid] token $token \
-            ua [dict get $st ua] mech $mechanism ws [dict get $st ws]]
-        dict set result uri [LoginUri build $result]
+            ua [dict get $st ua] mech $mechanism ws [dict get $st ws] \
+            omemo_device 0 omemo_fingerprint ""]
+        # The OMEMO verification the link carries (omemolink.tcl): this
+        # device's id and key, and a one-time secret, when it has an
+        # identity; a link without them verifies nothing.
+        set client [$self live_client -acc [dict get $st jid]]
+        set offer ""
+        if {$client ne "" && [catch {$client omemolink offer} offer]} {
+            jlog warn "link_device: no OMEMO verification in the link: $offer"
+            set offer ""
+        }
+        if {$offer ne ""} {
+            dict set result omemo_device [dict get $offer device]
+            dict set result omemo_fingerprint [dict get $offer fingerprint]
+        }
+        set fields $result
+        if {$offer ne ""} {
+            dict set fields omemo [dict get $offer device]
+            dict set fields ofp [dict get $offer fingerprint]
+            dict set fields osec [Base64Url [dict get $offer secret]]
+        }
+        dict set result uri [LoginUri build $fields]
         $self LinkFinish $link
         if {[dict get $st command] ne ""} {
             {*}[dict get $st command] $result
@@ -1435,6 +1466,16 @@ snit::type tacky_account {
         string map {+ - / _ = ""} [binary encode base64 $bytes]
     }
 
+    # Base64Url's inverse; an error for what is not unpadded base64url.
+    proc Base64UrlDecode {text} {
+        if {![regexp {^[A-Za-z0-9_-]*$} $text] || [string length $text] % 4 == 1} {
+            error "not base64url"
+        }
+        set b64 [string map {- + _ /} $text]
+        append b64 [string repeat = [expr {(4 - [string length $b64] % 4) % 4}]]
+        binary decode base64 -strict $b64
+    }
+
     # Why a sign-in's client_uri or redirect_uri cannot be registered, ""
     # when they can: the client's home page is an https URL (Prosody's
     # mod_http_oauth2 wants one, RFC 7591 §2 a URL), and a native client's
@@ -1474,18 +1515,23 @@ snit::type tacky_account {
     # The device-link URI, one shape both ways:
     #
     #   xmpp:<jid>?login;token=<t>;ua=<ua>;mech=<mech>[;ws=<url>]
+    #       [;omemo=<device id>;ofp=<fingerprint>;osec=<secret>]
     #
     # An XEP-0147 URI with this application's own `login` query type
     # (mirrored by the browser client's protocol/xmpp-uri.ts, which parses
     # it too). Values are percent-encoded on the way out -- a token is
     # base64 and carries + / = -- and decoded on the way in. `build` takes
-    # a dict {jid token ua mech ?ws?}; `parse` returns one, with ws "" when
-    # absent, and errors on anything that is not such a link.
+    # a dict {jid token ua mech ?ws? ?omemo ofp osec?}; `parse` returns one,
+    # with ws "" when absent, and errors on anything that is not such a link.
+    # omemo, ofp and osec are the OMEMO verification the link carries
+    # (omemolink.tcl): the showing device's id, its identity key's
+    # fingerprint (lowercase hex) and a one-time secret of 32 bytes
+    # (base64url, unpadded); all three or none, "" for a link without them.
     proc LoginUri {op value} {
         switch -- $op {
             build {
                 set uri "xmpp:[::tacky::UriEncode [dict get $value jid]]?login"
-                foreach {key field} {token token ua ua mech mech ws ws} {
+                foreach {key field} {token token ua ua mech mech ws ws omemo omemo ofp ofp osec osec} {
                     if {![dict exists $value $field] || [dict get $value $field] eq ""} continue
                     append uri ";$key=[::tacky::UriEncode [dict get $value $field]]"
                 }
@@ -1506,9 +1552,26 @@ snit::type tacky_account {
                 if {![jid valid-account $address]} {
                     error "the link names no account"
                 }
-                set out [dict create jid $address token "" ua "" mech "" ws ""]
+                set out [dict create jid $address token "" ua "" mech "" ws "" \
+                    omemo "" ofp "" osec ""]
                 dict for {k v} [dict get $u params] {
-                    if {$k in {token ua mech ws}} { dict set out $k $v }
+                    if {$k in {token ua mech ws omemo ofp osec}} { dict set out $k $v }
+                }
+                set given [lmap k {omemo ofp osec} { expr {[dict get $out $k] ne ""} }]
+                if {"1" in $given} {
+                    if {"0" in $given} {
+                        error "the link's OMEMO verification is incomplete (omemo, ofp and osec go together)"
+                    }
+                    set dev [dict get $out omemo]
+                    set fp [string tolower [dict get $out ofp]]
+                    if {![string is entier -strict $dev] || $dev <= 0 || $dev > 0x7fffffff
+                            || ![regexp {^[0-9a-f]{64,}$} $fp]
+                            || [catch {Base64UrlDecode [dict get $out osec]} secret]
+                            || [string length $secret] != 32} {
+                        error "the link's OMEMO verification is malformed"
+                    }
+                    dict set out omemo [expr {$dev + 0}]
+                    dict set out ofp $fp
                 }
                 foreach k {token ua mech} {
                     if {[dict get $out $k] eq ""} {
