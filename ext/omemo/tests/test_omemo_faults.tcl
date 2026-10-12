@@ -39,7 +39,7 @@ check "unfaulted, the identity" {[tacky::omemo::ratchet session remote_identity 
 puts "-- tacky_omemo_payload_seal"
 set r [faulted tacky_omemo_payload_seal=-6 {tacky::omemo::ratchet payload seal text}]
 check "a result that does not fit the room asked for is LENGTH" {[lindex $r 0] eq {TACKY tacky::omemo -6 LENGTH}}
-check "a panic caught below is INTERNAL" {[lindex [faulted tacky_omemo_payload_seal=-10 {tacky::omemo::ratchet payload seal text}] 0] eq {TACKY tacky::omemo -10 INTERNAL}}
+check "a panic caught below is STATE" {[lindex [faulted tacky_omemo_payload_seal=-4 {tacky::omemo::ratchet payload seal text}] 0] eq {TACKY tacky::omemo -4 STATE}}
 check "unfaulted, a payload" {[string length [dict get [tacky::omemo::ratchet payload seal text] ciphertext]] == 4}
 
 puts "-- tacky_omemo_payload_seal_v2"

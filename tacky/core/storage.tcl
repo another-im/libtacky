@@ -306,6 +306,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     CREATE INDEX IF NOT EXISTS chat_message_media
         ON chat_message (account_id, chat_jid, timestamp) WHERE media != '';
     @INVITE_INDEX@
+    @PENDING_INDEX@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -491,6 +492,15 @@ set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
 }
+# The sends still waiting for the server (messagestore pendingSends), asked
+# for whenever an OMEMO session or device list comes ready, which a
+# catch-up's every decrypted message can be: without it each ask walked the
+# account's every row (2026-10-12). Made in place in an older store, as the
+# invite index is (Migrate); an older build reads a store carrying it.
+set ::tacky::core::storage::PENDING_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_server_pending
+        ON chat_message (account_id, timestamp) WHERE server_status = 'pending';
+}
 # Schema v4's table, in HISTORY_SQL for a fresh file and in the v3 -> v4
 # step for an old one, where the step also adds chat_message's unreadable
 # columns. The OMEMO messages a chat's run row counts (messagestore.tcl
@@ -518,7 +528,8 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
     @UNREADABLE_SQL@ $::tacky::core::storage::UNREADABLE_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
-    @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX] $::tacky::core::storage::HISTORY_SQL]
+    @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
+    @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
 # transaction that writes the version it reaches.
@@ -653,7 +664,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         # default.
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
-        variable NOTICE_COLUMNS
+        variable NOTICE_COLUMNS; variable PENDING_INDEX
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS] {
                 if {$col ni $have} {
@@ -661,6 +672,7 @@ proc ::tacky::core::storage::Migrate {db path} {
                 }
             }
             $db eval $INVITE_INDEX
+            $db eval $PENDING_INDEX
         }
         return
     }

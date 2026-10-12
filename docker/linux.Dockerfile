@@ -81,12 +81,4 @@ RUN sed 's/^FROZEN_CACHE *=.*/FROZEN_CACHE = False/' /usr/share/emscripten/.emsc
     && grep -q 'FROZEN_CACHE = False' /opt/emscripten.config
 ENV EM_CONFIG=/opt/emscripten.config
 
-# clang-19's compiler-rt (libclang_rt.fuzzer, .asan, .ubsan_standalone,
-# .tsan) for fuzz.mk's `make fuzz` and `make test-tsan`, which are not part
-# of the gate: clang-19 itself comes in with emscripten, its runtime
-# libraries do not. A layer of its own, so the ones above stay cached.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libclang-rt-19-dev \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /src

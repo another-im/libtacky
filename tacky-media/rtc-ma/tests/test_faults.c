@@ -44,22 +44,6 @@
 #include <time.h>
 #include <unistd.h>
 
-/* ThreadSanitizer runs everything several times slower, the null
- * backend's data callbacks and the watchdog's polls included, so the
- * device-loss test's stall bound and waits (STALL in device_loss) are
- * scaled under TSan alone (`make test-tsan`); the plain build keeps its
- * 500 ms. */
-#if defined(__SANITIZE_THREAD__)
-#define TSAN_SLOWDOWN 3
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-#define TSAN_SLOWDOWN 3
-#endif
-#endif
-#ifndef TSAN_SLOWDOWN
-#define TSAN_SLOWDOWN 1
-#endif
-
 #define SKIP 77
 
 /* What the adapter logged since the last arm(); lines come from the
@@ -314,21 +298,9 @@ static int lost_was(void *user, const char *why)
     return ok;
 }
 
-/* Let miniaudio's own `started` notification of a start land. Its worker
- * thread signals ma_device_start's caller and only then posts `started`
- * (miniaudio.h, ma_worker_thread), so the notification can arrive after
- * the handle is armed, and one arriving after a loss the test has just
- * caused reads as a resume (rtcma_audio.c, watch_notify) and makes the
- * handle run again. Under ThreadSanitizer that happened in about one run
- * in twenty; the test waits it out before causing a loss on a fresh start. */
-static void settle_start(void)
-{
-    usleep(50000 * TSAN_SLOWDOWN);
-}
-
 static void device_loss(void)
 {
-    enum { STALL = 500 * TSAN_SLOWDOWN };
+    enum { STALL = 500 };
     arm(0);
     atomic_store(&rtcma_test_stall_ms, STALL);
     RtcmaPlayerConfig   pcfg = {0};
@@ -349,7 +321,6 @@ static void device_loss(void)
     assert(atomic_load(&g_lost) == 0);
     assert(rtcma_player_start(p) == 0 && rtcma_capturer_start(c) == 0);
     assert(rtcma_player_running(p) && rtcma_capturer_running(c));
-    settle_start();
 
     /* a. miniaudio's notification: said once, and a start brings it back. */
     rtcma_test_capturer_notify(c, RTCMA_TEST_NOTIFY_STOPPED);
@@ -365,7 +336,6 @@ static void device_loss(void)
     assert(lost_by(2, 2000) && lost_was(&p, "stopped"));
     assert(!rtcma_player_running(p));
     assert(rtcma_player_reopen(p, NULL) == 0 && rtcma_player_running(p));
-    settle_start();
 
     /* c. A suspend that resumes (pulse): running again by itself. */
     arm(0);
@@ -426,7 +396,6 @@ static void device_loss(void)
     assert(heard("capturer watchdog did not start") == RTCMA_LOG_WARNING);
     arm(0);
     assert(rtcma_capturer_start(q) == 0);
-    settle_start();
     rtcma_test_capturer_notify(q, RTCMA_TEST_NOTIFY_STOPPED);
     assert(atomic_load(&g_lost) == 7 && lost_was(&q, "stopped"));
     rtcma_capturer_destroy(q);   /* lost, still started: destroyed all the same */

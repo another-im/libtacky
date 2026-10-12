@@ -374,6 +374,21 @@ check "  and the room index" {[$fdb onecolumn {SELECT count(*) FROM sqlite_maste
 check "  and its rows as they were" {[$fdb eval {SELECT body, invite, invite_state FROM chat_message WHERE chat_jid = 'b@x'}] eq {kept {} {}}}
 F destroy
 
+# ---- a store from before the pending-sends index gains it in place ----------------
+
+set vp [file join $dir v4-pending-index.db]
+file delete -force $vp
+tacky_store create F -path $vp
+F destroy
+sqlite3 mk $vp
+mk eval {DROP INDEX IF EXISTS chat_message_server_pending}
+mk close
+tacky_store create F -path $vp
+check "a store without the pending-sends index gains it on opening" \
+    {[[F db] onecolumn {SELECT count(*) FROM sqlite_master
+        WHERE type = 'index' AND name = 'chat_message_server_pending'}] == 1}
+F destroy
+
 # ---- omemo_profiles: added after the version steps, whatever the file came from ----
 
 # A v3 file from before omemo_profiles: the v3 -> v4 step, then the column.

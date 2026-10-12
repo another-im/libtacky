@@ -60,9 +60,8 @@ CSI, the liveness rules and reconnects, the XML console (the Rust session,
 tacky-xmpp, did this until 2026-10-07). The bound on what goes out is the
 writer's, where the bytes are counted: its own 1 MiB always, and the
 server's XEP-0478 limit, which the session sets on each dial's stream
-(see "Stanza bounds" below); and the outbox's, 8 MiB not yet on the
-wire. Everything above the session (messages, archive, rooms,
-encryption, calls, files) is backend's Tcl too.
+(see "Stanza bounds" below). Everything above the session
+(messages, archive, rooms, encryption, calls, files) is backend's Tcl too.
 
 **The store.** Each account has its own SQLCipher database (`<jid>.aps`); a
 data key sealed in the keyring (`<store>.keys`, Argon2id) unlocks them.
@@ -123,10 +122,7 @@ and the Rust core, statically linked); the browser build is
 **Trust.** Peers' `from`, delay stamps, hashes and ids are checked before
 use; secrets are redacted from logs; a certificate that fails verification
 is reported to the host, which may pin that exact certificate or accept
-failures for the host for 7 days. The crypto, keyring and OMEMO crates
-wipe what they hold, but that ends at the ABI: key material and plaintext
-handed to Tcl live in Tcl values, which cannot be wiped; the control
-there is the stores' encryption at rest (SQLCipher, the sealed keyring).
+failures for the host for 7 days.
 
 ## Where things are
 
@@ -676,24 +672,6 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   XEP-0198 turns it off for its own session (`conn configure -sm 0`, before
   the account is enabled); `tests/servers/with_prosody.sh --no-sm` sweeps a
   whole suite without it.
-- Fuzzing and ThreadSanitizer are two lanes beside the gate, never in it
-  (`fuzz.mk`). `docker/run.sh docker/in-image.sh fuzz FUZZ_SECONDS=600`
-  runs every libFuzzer target at once (`fuzz-list` names them,
-  `fuzz-<target>` runs one): the Rust ones are each crate's `fuzz/`
-  staticlib, instrumented by SanitizerCoverage on the image's stable rustc
-  and linked by clang under `tools/fuzz/shim.c` (no cargo-fuzz, nothing
-  fetched; Rust code gets no ASan, its heap does), the C ones
-  `tacky-media/fuzz/` with ASan and UBSan. Corpora, crashes and logs land
-  in `_build/fuzz/`; the checked-in seeds are each target's
-  `fuzz/corpus/<target>/` (`make fuzz-seeds` writes them again), and a
-  minimised crash goes to `fuzz/regressions/<target>/`, which
-  `make fuzz-regress` replays with `TACKY_FUZZ_STRICT=1` (a harness steps
-  around an open finding only without it). `make test-tsan` builds
-  libdatachannel, rtc-ma, rtc-mv and libtackymedia with
-  `-fsanitize=thread` in `_build/tsan` and runs tacky-media's ctest suites;
-  `tacky-media/tsan.supp` holds third-party suppressions only, each
-  explained. Rust under TSan needs `-Zsanitizer` and a std built with it
-  (nightly and rust-src), which the image does not have: not covered.
 - Timing in suites: assert bounds, not the clock. `make test` runs every
   suite at once, so wall-clock assertions fail under load.
 - Commits are signed. If a repository's `user.signingkey` names a key you
@@ -783,6 +761,15 @@ account's store is `<jid>.aps`; the data key is sealed in `<store>.keys`
 module). `storage status` may also say `pending-encrypt` or
 `pending-decrypt`: a requested migration runs first, reported by
 `storage <MigrateProgress>`, dropped by `storage cancel_pending`.
+`chat_message`'s indexes on `server_id`, `own_id`, `origin_id` (and
+`chat_unreadable_msg`'s) are partial (`WHERE col != ''`), and SQLite takes a
+partial index only for a statement that states its condition: a lookup by
+one of those ids spells `col != '' AND col = $x`, one per id rather than an
+`OR` of them, ordered by `+timestamp` if at all (ordered by `timestamp` the
+planner walks the primary key instead). Each miss walked the whole chat
+before 2026-10-12; `test_messagestore.tcl`'s
+`messagestore-id-lookups-take-the-indexes-not-the-chat` counts the VM's
+instructions.
 
 **Sign-in, in detail.** `account add` stores the account before anything is
 verified, hence `account remove` on `<AuthError>`. `<ConnError>` retries
@@ -839,20 +826,7 @@ the vCard mirror and a room's vCard avatar alike; an OMEMO message to more
 than about 1,630 devices with sessions (160 bytes a key) or 940 needing a
 pre-key (278 bytes); a text body past some 256 KB, or 192 KB under OMEMO.
 A XEP-0231 thumbnail (64 KiB raw at most, some 88 KB in base64), IBB
-blocks, Jingle offers and bookmarks lists all fit. The outbox holds 8 MiB
-not yet on the wire (`OUTPUT_CAP` in common.rs, `queued_out` in stats; the
-browser's `bufferedAmount`): a send that would pass it is CLOSED at the
-call and ends the stream, CLOSED io "the server is not reading", which the
-session redials like any transport end, the stanza kept for the replay
-(session.tcl Write). Writes have no timeout: the liveness rules end a
-stalled stream, and a close or destroy cuts the socket under a parked
-write. The session's Flush (the replay at Ready and the held queue) is
-paced so a backlog on a slow link cannot reach the cap: it sends while
-`queued_out` is under 1 MiB (FLUSH_LOW_WATER) and looks again 50 ms on,
-through liveness's deadlines; a host's send goes out at once only
-under the same mark, else it queues and the same recheck sends it. A
-polite close does not send what is held: it waits, in order, for the
-next session's Ready.
+blocks, Jingle offers and bookmarks lists all fit.
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
 `tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and
@@ -899,7 +873,10 @@ against the reference databases in `ext/core/tests/fixtures/`, and
 `test_sqlite3_provider.c`, SQLCipher's crypto provider called through its
 table. `tests/run.tcl -skips` names every skipped test. The peers are
 `mock_conn.tcl` (the server's side of the stream), `fakepeer.tcl`,
-`xmlpeer.tcl` and `mock_rtc.tcl`. Integration suites
+`xmlpeer.tcl` and `mock_rtc.tcl`. `tests/integration/bench_catchup.tcl` is
+a benchmark, not a suite (run by name on the ejabberd rig; its header has
+the command and the BENCH_* knobs): a catch-up of some 5,000 archived
+stanzas with a phone's mix, timed stage by stage. Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
 against a server already up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT`);
 two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`

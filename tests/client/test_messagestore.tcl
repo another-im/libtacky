@@ -1968,3 +1968,70 @@ test messagestore-maxtimestamp-asks-for-one-chat \
         }}}
         lappend out $::_ms_scans
     } -result {300 500 {} 0}
+
+# The id lookups a catch-up makes for every archived stanza (reconcile, the
+# duplicate check of store, resolveTargetTs and rowsByTarget, a receipt's
+# markRemoteStatus) go through the partial indexes on server_id, own_id and
+# origin_id rather than the chat's rows: counted in the virtual machine's
+# instructions (the progress handler, every 100), the five over a chat of
+# 3,000 rows ran some 180,000 when they walked it (1,786 calls of the
+# handler, 24 over 30 rows); by the indexes a few hundred, whatever the
+# chat's length.
+proc ms_vm_ops {script} {
+    set db [set [store info vars db]]
+    set ::ms_ops 0
+    $db progress 100 {incr ::ms_ops; expr 0}
+    try {
+        uplevel 1 $script
+    } finally {
+        $db progress 0 {}
+    }
+    return $::ms_ops
+}
+
+test messagestore-id-lookups-take-the-indexes-not-the-chat \
+    {reconcile, the duplicate check, resolveTargetTs, rowsByTarget and markRemoteStatus cost the same over a chat of 3,000 rows as over one of 30} \
+    {*}$ms_common -body {
+        set out {}
+        foreach n {30 3000} {
+            set chat c$n@example.com
+            set batch {}
+            for {set i 0} {$i < $n} {incr i} {
+                lappend batch [ms_msg chat_jid $chat timestamp [expr {1000000 + $i * 1000}] \
+                    server_id s$i origin_id o$i own_id [expr {$i % 2 ? "w$i" : ""}] \
+                    from_jid me@example.com/x]
+            }
+            store store $batch
+            set ops [ms_vm_ops {
+                store reconcile $chat nosuch nosuchown nosuchorigin 9000000000
+                store store [list [ms_msg chat_jid $chat timestamp 9000000000 \
+                    server_id fresh origin_id freshorigin]]
+                store resolveTargetTs $chat nosuch
+                store rowsByTarget $chat nosuch
+                store markRemoteStatus $chat nosuch delivered
+            }]
+            lappend out [expr {$ops < 20 ? "few" : $ops}]
+        }
+        set out
+    } -result {few few}
+
+test messagestore-pending-sends-read-the-pending-rows-not-the-account \
+    {pendingSends, asked whenever an OMEMO session comes ready, costs the same beside 3,000 stored rows as beside 30} \
+    {*}$ms_common -body {
+        set out {}
+        foreach n {30 3000} {
+            set chat p$n@example.com
+            set batch {}
+            for {set i 0} {$i < $n} {incr i} {
+                lappend batch [ms_msg chat_jid $chat timestamp [expr {1000000 + $i * 1000}] \
+                    server_id s$i own_id w$i from_jid me@example.com/x]
+            }
+            store store $batch
+            store store [list [ms_msg chat_jid $chat timestamp 9000000000 \
+                own_id waiting from_jid me@example.com/x server_status pending]]
+            set rows {}
+            set ops [ms_vm_ops { set rows [store pendingSends] }]
+            lappend out [lmap r $rows {dict get $r own_id}] [expr {$ops < 5 ? "few" : $ops}]
+        }
+        set out
+    } -result {waiting few {waiting waiting} few}

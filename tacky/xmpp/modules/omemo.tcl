@@ -346,13 +346,6 @@ namespace eval ::xmpp::client::omemo {
     variable HEAL_WINDOW_MS 60000
     # How many devices may be inside their heal window at once (Heal).
     variable HEAL_MAX 512
-    # How many heals in a row may only send an unanswered re-key's key
-    # exchange again (Heal) before the next one fetches a bundle and starts
-    # over: a peer that can never take that exchange (its pre-key spent on
-    # both sides, the peer's answers lost past MAX_SKIP) is not left
-    # unreadable for good, and a forger keeps a working session's state
-    # waiting at most this many heal windows.
-    variable HEAL_RESENDS 3
     # How many devices of one JID a key exchange may make known while that
     # JID's device list is not (Unwrap's provisional devices): the list, once
     # read, forgets those it does not name.
@@ -1005,10 +998,6 @@ snit::type tacky_omemo {
     # across reconnects on purpose (see HEAL_WINDOW_MS). Per profile, as a
     # session is; so are the two postponements below.
     variable HealAt
-    # {jid device profile} -> heals in a row that only sent an unanswered
-    # re-key's key exchange again (HEAL_RESENDS); forgotten once a message
-    # from the device reads (Unwrap). Kept across reconnects with HealAt.
-    variable HealResends
     # MAM postponement: side effects of decrypts during an archive query are
     # held until mam:<QueryEnd>, so a page of old pre-key messages produces one
     # republish and one heal per device and profile rather than one per
@@ -1153,7 +1142,7 @@ snit::type tacky_omemo {
         set client $options(-client)
         set store [$client store]
         set accountId [$client account_id]
-        foreach v {Lists ListWaiters BundleWaiters BundleTimers HealAt HealResends PostponedHeals PostponedBeats} {
+        foreach v {Lists ListWaiters BundleWaiters BundleTimers HealAt PostponedHeals PostponedBeats} {
             set $v [dict create]
         }
         # Known before the stream binds, so an offline account still answers
@@ -2880,39 +2869,12 @@ snit::type tacky_omemo {
     }
 
     # A session started from a device's bundle, under the bundle's profile,
-    # in place of the one there is (how a heal re-keys where there is none,
-    # or one under another identity) once it is built: a bundle the ratchet
-    # refuses raises and leaves the old session as it was.
+    # in place of the one there is (how a heal re-keys) once it is built: a
+    # bundle the ratchet refuses raises and leaves the old session as it
+    # was. The one-time pre-key is taken at random, not the first: every
+    # client taking the first would drain one key and share the rest.
     method StartSession {jid dev bundle} {
         set p [dict get $bundle profile]
-        set sess [tacky::omemo::ratchet session initiate $Keys {*}[BundleOpts $bundle] \
-            {*}[::xmpp::client::omemo::popt $p]]
-        $self SetSession $jid $dev $sess $p
-        $self Save [list session $jid $dev $p]
-        return $sess
-    }
-
-    # The session $sess with a device started over from its bundle in place,
-    # the state it had kept as the ratchet's previous one (Rekey says why),
-    # and saved: 1. 0, with nothing changed, when the bundle's identity is
-    # not the session's; a bundle the ratchet refuses otherwise raises, as
-    # for StartSession.
-    method RestartSession {jid dev sess bundle} {
-        set p [dict get $bundle profile]
-        try {
-            tacky::omemo::ratchet session restart $sess $Keys {*}[BundleOpts $bundle]
-        } trap {TACKY tacky::omemo -7 IDENTITY} {} {
-            return 0
-        }
-        $self Save [list session $jid $dev $p]
-        return 1
-    }
-
-    # A bundle as the ratchet's initiate and restart take it: -identity,
-    # -signed_prekey, and -prekey one of its one-time pre-keys taken at
-    # random, not the first: every client taking the first would drain one
-    # key and share the rest.
-    proc BundleOpts {bundle} {
         set spk [dict create id [dict get $bundle signed_pre_key_id] \
             key [::xmpp::client::omemo::raw [dict get $bundle signed_pre_key]] \
             signature [dict get $bundle signature]]
@@ -2923,7 +2885,11 @@ snit::type tacky_omemo {
             set pk [lindex $pks [expr {$r % [llength $pks]}]]
             lappend opts -prekey [dict create id [dict get $pk id] key [::xmpp::client::omemo::raw [dict get $pk key]]]
         }
-        return $opts
+        set sess [tacky::omemo::ratchet session initiate $Keys {*}$opts \
+            {*}[::xmpp::client::omemo::popt $p]]
+        $self SetSession $jid $dev $sess $p
+        $self Save [list session $jid $dev $p]
+        return $sess
     }
 
     # The session with oneself under $p: this device is a recipient of every
@@ -3204,16 +3170,6 @@ snit::type tacky_omemo {
     # it. {status ok enc E}, or a status saying why not (untrusted, not_ready:
     # no fresh bundle). A bundle the ratchet refuses raises, the old session
     # left in place.
-    #
-    # Where there is a session it is started over in place (RestartSession),
-    # its state kept as the ratchet's previous one: what sets a heal off
-    # (crypto, and the GAP and PREKEY Unwrap reads as crypto) is refused
-    # before anything of it is checked, so anyone can send one, and a heal
-    # that threw the session away would lose every message the peer sends
-    # under it until our key exchange reaches them. Kept, such a message
-    # still opens, and the session it opens on is current again. A session
-    # under another identity than the bundle's is replaced (StartSession):
-    # the bundle is the device's word now, and trust has had its say on it.
     method Rekey {jid dev p} {
         if {$jid eq $accountJid && $dev == $Device} { return {status self} }
         if {[$self trustOf $jid $dev] in {untrusted compromised}} { return {status untrusted} }
@@ -3222,11 +3178,7 @@ snit::type tacky_omemo {
             return {status not_ready}
         }
         dict set Bundles $slot used 1
-        set bundle [dict get $Bundles $slot bundle]
-        set sess [$self Session $jid $dev $p]
-        if {$sess eq "" || ![$self RestartSession $jid $dev $sess $bundle]} {
-            $self StartSession $jid $dev $bundle
-        }
+        $self StartSession $jid $dev [dict get $Bundles $slot bundle]
         dict create status ok enc [$self EmptyMessage $jid $dev $p]
     }
 
@@ -3238,18 +3190,11 @@ snit::type tacky_omemo {
     #                       which nothing here reads back), untrusted (it
     #                       came under another key than the one pinned:
     #                       key_changed), duplicate (read before),
-    #                       no_session, crypto (both: heal; crypto also for
-    #                       a message too far ahead of its chain or a key
-    #                       exchange on a pre-key we do not hold, the
-    #                       ratchet's GAP and PREKEY), payload (the key
+    #                       no_session, crypto (both: heal), payload (the key
     #                       opened, the payload did not: altered on the way,
     #                       the session is fine), unlisted (a key exchange from
     #                       a device the sender does not list, not read)
     #   sender_device sender_fingerprint sender_trust
-    #   refused             with crypto, the ratchet's word when it refused
-    #                       before checking anything (gap, prekey), or
-    #                       internal for a fault of the ratchet's own, which
-    #                       is not healed; else empty
     #   trust_changed       its row was made or changed what trust_list shows
     #   key_changed         it came under another key than the one pinned
     #   is_key_transport    no payload; `key` the material it carried
@@ -3270,7 +3215,7 @@ snit::type tacky_omemo {
             error "sender device $dev is no device id"
         }
         set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
-            refused "" trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
+            trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
             session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
         set mine ""
         foreach k [dict get $enc keys] {
@@ -3361,34 +3306,13 @@ snit::type tacky_omemo {
             switch -- [lindex [dict get $opts -errorcode] 3] {
                 CRYPTO { return [dict set d status crypto] }
                 STATE  {
-                    # Read before: a key the ratchet has used, or a key
-                    # exchange it accepted before and has left. Nothing is
-                    # wrong with the session, and nothing is shown.
+                    # A key exchange on a pre-key we do not hold (spent, or
+                    # never ours) is a repeat, whatever identity it claims:
+                    # the ratchet refuses it before any DH, MAC or signature,
+                    # so that identity is no one's word and changes no trust.
+                    # A real key change comes through an exchange the ratchet
+                    # authenticated (above) or the device's next bundle.
                     return [dict set d status duplicate]
-                }
-                GAP - PREKEY {
-                    # A message more than 2000 ahead of its chain, or a key
-                    # exchange on a pre-key we do not hold (spent, rotated
-                    # out, or never ours): refused before any DH, MAC or
-                    # signature, so it may be anyone's, and the identity a
-                    # key exchange claims is no one's word and changes no
-                    # trust. A real one is a session the sender has and we
-                    # cannot follow: unreadable, and healed like a broken one
-                    # (crypto), within the heal window, by a re-key that
-                    # keeps the session there is (Rekey), so a forged one
-                    # loses nothing that works. A real key change comes
-                    # through an exchange the ratchet authenticated (above)
-                    # or the device's next bundle.
-                    set why [string tolower [lindex [dict get $opts -errorcode] 3]]
-                    jlog inform "OMEMO $p from $jid/$dev: refused unchecked ($why), unreadable"
-                    return [dict replace $d status crypto refused $why]
-                }
-                INTERNAL {
-                    # The ratchet's own fault (a panic it caught), not the
-                    # message's or the session's: unreadable, and nothing
-                    # to heal.
-                    jlog error "OMEMO $p from $jid/$dev: the ratchet failed: $err"
-                    return [dict replace $d status crypto refused internal]
                 }
             }
             return -options $opts $err
@@ -3484,8 +3408,6 @@ snit::type tacky_omemo {
                 "what the message moved could not be stored, and is undone: $err"
         }
         if {$rowBefore eq ""} { $self NewRowMade $jid $dev }
-        # The device has been heard: a heal's run of resends starts over.
-        dict unset HealResends [list $jid $dev $p]
         if {$provisional} {
             dict set Provisional $jid $dev $p
             $self FetchDevicelist $jid $p [list apply {args {}}]
@@ -3513,7 +3435,6 @@ snit::type tacky_omemo {
         foreach q [expr {$p eq "" ? {legacy v2} : [list $p]}] {
             dict unset Bundles [list $jid $dev $q]
             dict unset HealAt [list $jid $dev $q]
-            dict unset HealResends [list $jid $dev $q]
             dict unset Answered [list $jid $dev $q]
             $self SetSession $jid $dev "" $q
             $self Save [list session $jid $dev $q]
@@ -4447,12 +4368,8 @@ snit::type tacky_omemo {
                 # the heal ping-pongs across the device list. Drop it.
                 if {!$hasPayload} { return [list keytransport "" $fp $p $dev ""] }
                 # isMam 2, a first walk's archive: the session broke before
-                # this device could have had it; nothing to repair. A fault
-                # of the ratchet's own (Unwrap logged it) is no broken
-                # session either.
-                if {[dict get $d refused] eq "internal"} {
-                    jlog debug "OMEMO $p from $peerJid/$dev: the ratchet's fault, no heal"
-                } elseif {$isMam == 2} {
+                # this device could have had it; nothing to repair.
+                if {$isMam == 2} {
                     jlog debug "OMEMO $p from $peerJid/$dev: first walk, no heal"
                 } elseif {$isMam} {
                     dict set PostponedHeals [list $peerJid $dev $p] 1
@@ -5417,29 +5334,6 @@ snit::type tacky_omemo {
             return
         }
         dict set HealAt $key [expr {$now + $window}]
-        # A session our last heal restarted and the peer has not answered
-        # yet: another restart would let go of the state before it, which
-        # the peer may still be sending under (Rekey). The key exchange
-        # goes again on the current state instead, nothing fetched -- for
-        # HEAL_RESENDS heals in a row with nothing read from the device;
-        # the next one starts over from a fresh bundle, as does the user's
-        # reset.
-        if {!$force && $Keys ne ""} {
-            set sess [$self Session $jid $dev $p]
-            set resends [dict getdef $HealResends $key 0]
-            if {$sess ne "" && [tacky::omemo::ratchet session restart_pending $sess]
-                    && $resends < $::xmpp::client::omemo::HEAL_RESENDS} {
-                if {[$self trustOf $jid $dev] in {untrusted compromised}} {
-                    jlog debug "OMEMO heal $jid/$dev ($p): untrusted, not healed"
-                    return
-                }
-                dict set HealResends $key [incr resends]
-                $self SendEmpty $jid $p [$self EmptyMessage $jid $dev $p]
-                jlog debug "OMEMO heal $jid/$dev ($p): the last re-key is unanswered, its key exchange sent again ($resends)"
-                return
-            }
-        }
-        dict unset HealResends $key
         jlog debug "OMEMO heal $jid/$dev ($p): fetching bundle[expr {$force ? " (reset)" : ""}]"
         $self FetchBundle $jid $dev $p [mymethod AfterHealBundle]
     }

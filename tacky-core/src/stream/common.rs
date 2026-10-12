@@ -17,21 +17,6 @@ const NS_XML: &str = "http://www.w3.org/XML/1998/namespace";
 /// `CLOSE_GRACE`).
 pub const CLOSE_GRACE: Duration = Duration::from_secs(2);
 
-/// Bytes the host may have sent that are not on the wire yet (`queued_out`):
-/// eight of the writer's largest elements. A send that would pass it ends
-/// the connection, CLOSED io, instead of growing the outbox behind a server
-/// that has stopped reading.
-pub const OUTPUT_CAP: usize = 8 << 20;
-
-const _: () = assert!(OUTPUT_CAP >= 8 * super::xml::MAX_STANZA_BYTES);
-
-/// The CLOSED reason of a send past [`OUTPUT_CAP`].
-pub(crate) fn output_cap_reason(queued: u64, len: usize) -> String {
-    format!(
-        "the server is not reading: {queued} bytes wait to go out, and {len} more would pass the bound of {OUTPUT_CAP}"
-    )
-}
-
 /// Where to connect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
