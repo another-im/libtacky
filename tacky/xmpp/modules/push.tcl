@@ -44,7 +44,7 @@ if 0 {
             One-shot, imperative: fires now, once. For anything that must
             stay correlated with a sibling target, use set_target instead.
         tacky push set_target -acc $acc -serviceJid $jid -node $n
-            ?-options {var1 val1 ...}?
+            ?-options {var1 val1 ...}? ?-muteLists 0|1?
             Declares a target this device wants registered, persistently.
             Sends its enable immediately if the session is ready; otherwise
             (and on every future fresh session) it goes out together with
@@ -67,7 +67,11 @@ if 0 {
         per room that alerts on mentions only (our nick there, or the
         bookmark's), each at most 1000 entries, latest mutes first, and
         either one left out when it is empty. A caller may not set them
-        itself. When the lists change (a mute, an unmute, a bookmark
+        itself, but may decline them: set_target -muteLists 0 (default 1)
+        keeps the target's enables free of both fields, now, after every
+        reconnect (it is stored with the target) and when the lists change
+        (that target is not enabled again then), and is never sent to the
+        server itself; the host then filters mutes on the device. When the lists change (a mute, an unmute, a bookmark
         added or changed, a room joined or left, a mute's end passing),
         every declared apush target is enabled again with the new lists,
         once, after push_mute_debounce_ms (2000) of quiet. Other XEP-0357
@@ -399,10 +403,13 @@ snit::type tacky_push {
     # host that sends it with a token (the browser client awaits it) is
     # answered once the target is persisted, with "".
     tackymethod set_target {args} {
-        array set opts [list -serviceJid "" -node $UNSET -options {}]
+        array set opts [list -serviceJid "" -node $UNSET -options {} -muteLists 1]
         array set opts $args
         if {$opts(-node) eq $UNSET || $opts(-node) eq ""} {
             error "push set_target: -node is required"
+        }
+        if {![string is boolean -strict $opts(-muteLists)]} {
+            error "push set_target: -muteLists must be a boolean"
         }
         set err [$self ValidateJidNode $opts(-serviceJid) $opts(-node)]
         if {$err eq ""} {
@@ -412,7 +419,8 @@ snit::type tacky_push {
 
         set key [$self TargetKey $opts(-serviceJid) $opts(-node)]
         dict set Targets $key [dict create \
-            serviceJid $opts(-serviceJid) node $opts(-node) options $opts(-options)]
+            serviceJid $opts(-serviceJid) node $opts(-node) options $opts(-options) \
+            muteLists [expr {$opts(-muteLists) ? 1 : 0}]]
         dict unset Removed $key
         $self PersistTargets
         if {$Ready && $Support ne "unsupported"} {
@@ -457,7 +465,7 @@ snit::type tacky_push {
         }
         set lists ""
         dict for {key target} $Targets {
-            if {$lists eq "" && [IsApush [dict get $target options]]} {
+            if {$lists eq "" && [WantsLists $target]} {
                 set lists [$self MuteLists]
             }
             $self SendTarget $key $target $lists
@@ -468,9 +476,12 @@ snit::type tacky_push {
     # with until the server answers (OnTargetFlushResult).
     method SendTarget {key target {lists ""}} {
         set optList [dict get $target options]
-        if {[IsApush $optList]} {
+        if {[WantsLists $target]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
             dict set Pending $key $lists
+        } elseif {[IsApush $optList]} {
+            # Declined (-muteLists 0): empty lists, so neither field goes out.
+            set lists [dict create muted {} mentions {}]
         }
         $self SendEnable [dict get $target serviceJid] [dict get $target node] \
             $optList [mymethod OnTargetFlushResult $key $lists] $lists
@@ -483,6 +494,14 @@ snit::type tacky_push {
     proc IsApush {optList} {
         expr {[dict exists $optList pushModule]
             || [dict exists $optList apushEncryptionPublicKey]}
+    }
+
+    # An apush target that takes the mute lists: all of them unless the host
+    # declined (set_target -muteLists 0; a target stored before the option
+    # existed has no key and takes them).
+    proc WantsLists {target} {
+        expr {[IsApush [dict get $target options]]
+            && [dict getdef $target muteLists 1]}
     }
 
     # notify <Settings>: remember when a chat became muted, for the cap's
@@ -527,7 +546,7 @@ snit::type tacky_push {
         if {!$Ready || $Support eq "unsupported"} return
         set sent 0
         dict for {key target} $Targets {
-            if {![IsApush [dict get $target options]]} continue
+            if {![WantsLists $target]} continue
             if {[dict getdef $Sent $key ""] eq $lists
                 || [dict getdef $Pending $key ""] eq $lists} continue
             $self SendTarget $key $target $lists

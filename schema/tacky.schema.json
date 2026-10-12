@@ -7799,6 +7799,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "muteLists": {"type": "bool", "required": false, "doc": "Whether an apush target's enables carry the account's mute lists (apushMuted, apushMentionsOnly); default true. False keeps both fields off this target's enables, also after a reconnect and when the lists change, for a host that filters mutes on the device. Kept with the target, never sent to the server. Since 1.0.0-beta7."},
             "node": {"type": "string", "required": true, "doc": "The node the service handed out."},
             "options": {"type": "dict", "required": false, "doc": "The publish-options fields, as a key/value object."},
             "serviceJid": {"type": "jid", "required": false, "doc": "The push service's JID."}

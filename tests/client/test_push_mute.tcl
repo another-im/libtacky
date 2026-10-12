@@ -230,6 +230,56 @@ test push-mute-no-mutes-means-no-fields \
         lmap e [mute_enables] { list [lindex $e 0] [dict keys [lindex $e 1]] }
     } -result {{fp {FORM_TYPE pushModule apushEncryptionPublicKey}}}
 
+test push-mute-a-declined-target-carries-neither-list \
+    {set_target -muteLists 0 sends an apush target's enable with neither apushMuted nor apushMentionsOnly although chats are muted, never sends muteLists itself, and keeps the choice with the target} \
+    {*}$mute_common -body {
+        $::_client chats mute -jid alice@example.com
+        $::_client bookmarks item -jid quiet@conf.example.com -nick bob
+        $::_client conn clear
+        $::_client push set_target -serviceJid push.example.org -node own \
+            -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=} -muteLists 0
+        lassign [lindex [mute_enables] 0] node fields
+        list $node [dict keys $fields] \
+            [lmap t [$::_client push targets] { dict getdef $t muteLists - }]
+    } -result {own {FORM_TYPE pushModule apushEncryptionPublicKey} 0}
+
+test push-mute-a-declined-target-is-not-enabled-again-when-the-lists-change \
+    {a mute enables the apush target that takes the lists again, and not the one that declined them} \
+    {*}$mute_common -body {
+        apush_target takes
+        $::_client push set_target -serviceJid push.example.org -node declines \
+            -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=} -muteLists 0
+        $::_client conn clear
+        $::_client chats mute -jid alice@example.com
+        mute_await 1 "the re-send after the mute"
+        mute_quiet
+        lmap e [mute_enables] { list [lindex $e 0] [mute_field [lindex $e 1] apushMuted] }
+    } -result {{takes alice@example.com}}
+
+test push-mute-a-declined-target-stays-declined-on-the-next-session \
+    {the flush on a fresh session sends a declined target without the lists and the others with them, and set_target with -muteLists 1 takes them again} \
+    {*}$mute_common -body {
+        $::_client chats mute -jid alice@example.com
+        apush_target takes
+        $::_client push set_target -serviceJid push.example.org -node declines \
+            -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=} -muteLists 0
+        $::_client conn clear
+        $::_client push FlushAllTargets
+        set flushed [lsort -index 0 [lmap e [mute_enables] {
+            list [lindex $e 0] [mute_field [lindex $e 1] apushMuted]
+        }]]
+        $::_client conn clear
+        $::_client push set_target -serviceJid push.example.org -node declines \
+            -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=} -muteLists 1
+        list $flushed [mute_field [lindex [mute_enables] 0 1] apushMuted]
+    } -result {{{declines -} {takes alice@example.com}} alice@example.com}
+
+test push-mute-lists-flag-must-be-a-boolean \
+    {a -muteLists that is not a boolean is refused} \
+    {*}$mute_common -body {
+        list [catch {$::_client push set_target -serviceJid p.example.org -node n -muteLists maybe} err] $err
+    } -result {1 {push set_target: -muteLists must be a boolean}}
+
 test push-mute-caller-may-not-set-the-lists \
     {apushMuted and apushMentionsOnly are the module's to fill: a caller's -options naming either is refused} \
     {*}$mute_common -body {
