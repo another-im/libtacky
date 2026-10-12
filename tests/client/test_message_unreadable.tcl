@@ -46,6 +46,18 @@ set unr_common [tacky_env -mock conn -account $acc -extra-setup {
 
 # An archived OMEMO message from $from: $reason is not_for_us, crypto, or
 # plain (one the stand-in reads).
+# Two "seconds ago" offsets, the first older, that fall on one local day
+# whatever the hour: an unreadable run is a chat's day (messagestore
+# absorbUnreadable, the process's own time zone), and two hours ago and one
+# hour ago are yesterday and today in the first two hours after midnight.
+proc unr_same_day_ago {} {
+    set now [clock seconds]
+    set into [expr {$now - [clock scan [clock format $now -format %Y-%m-%d] -format %Y-%m-%d]}]
+    if {$into >= 7200 + 60} { return {7200 3600} }
+    # Early in the day: late yesterday, both of them.
+    return [list [expr {$into + 3600}] [expr {$into + 1800}]]
+}
+
 proc unr_archived {id stamp reason {from alice@example.com/phone}} {
     mam_result_with $id $stamp [j message -type chat -from $from -to $::acc -id o-$id {
         j encrypted -ns eu.siacs.conversations.axolotl {
@@ -213,9 +225,10 @@ test message-unreadable-first-walk-records-the-run \
     {*}$unr_common -body {
         $::_client conn configure -bound-jid $::acc/res
         $::_client conn fire_ready 0
+        lassign [unr_same_day_ago] older newer
         unr_mam_finish [unr_last_mam_iq] [list \
-            [unr_archived f1 [msg_iso 7200] not_for_us] \
-            [unr_archived f2 [msg_iso 3600] crypto]]
+            [unr_archived f1 [msg_iso $older] not_for_us] \
+            [unr_archived f2 [msg_iso $newer] crypto]]
         list [lsort -unique $::_skips] [unr_runs alice@example.com]
     } -result {1 {{2 1 1}}}
 
