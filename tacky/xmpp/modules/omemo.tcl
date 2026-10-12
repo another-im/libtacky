@@ -142,13 +142,14 @@ namespace eval ::xmpp::client::omemo {
     variable NS_PUBSUB_OWNER http://jabber.org/protocol/pubsub#owner
     variable NS_EME          urn:xmpp:eme:0
     variable NS_HINTS        urn:xmpp:hints
+    variable NS_DISCO_ITEMS  http://jabber.org/protocol/disco#items
+    variable NS_CLIENT       jabber:client
     # The cleartext <body/> a client that cannot read OMEMO shows (XEP-0384
     # §7, message.tcl BuildMessageStanza); SynthesisePlain replaces it.
     variable FALLBACK_BODY "I sent you an OMEMO encrypted message but your client doesn't support OMEMO."
-    variable NS_DISCO_ITEMS  http://jabber.org/protocol/disco#items
+
     # The profiles spoken, best first.
     variable PROFILES {v2 legacy}
-    variable NS_CLIENT jabber:client
     # The per-chat modes and the profiles each lets a message go out under,
     # best first.
     variable MODES {
@@ -156,9 +157,18 @@ namespace eval ::xmpp::client::omemo {
         legacy {legacy}
         modern {v2}
     }
+
     # The modules of our rows in the account's store (see the header and where
     # each is used).
     variable MODULE omemo
+    variable MUC_MODULE omemo_muc
+    variable OWN_MODULE omemo_own
+    # "jid device" -> the fingerprint the user trusted themselves (Verified):
+    # blind trust writes none, so it is told apart from a person's word.
+    variable VERIFIED_MODULE omemo_verified
+    # "jid device" -> {fp F state S ts T done D}: decisions synced with our
+    # other devices (omemotrustsync.tcl).
+    variable DECISION_MODULE omemo_decision
     # <DecryptFailed>'s `reason` per way a message fails to open, and the
     # placeholder shown in its place (the event's `text`, the row's body); the
     # schema lists the same words.
@@ -172,36 +182,9 @@ namespace eval ::xmpp::client::omemo {
         unknown_sender {[OMEMO] Could not decrypt message: the room did not say who sent it}
         sce        {[OMEMO] Message refused: written for another conversation}
     }
-    variable MUC_MODULE omemo_muc
-    variable OWN_MODULE omemo_own
-    # "jid device" -> the fingerprint the user trusted themselves (Verified):
-    # blind trust writes none, so it is told apart from a person's word.
-    variable VERIFIED_MODULE omemo_verified
-    # "jid device" -> {fp F state S ts T done D}: decisions synced with our
-    # other devices (omemotrustsync.tcl).
-    variable DECISION_MODULE omemo_decision
-    # A device of ours just listed is asked for its bundle again this soon,
-    # this many times, doubling: a new device publishes its list before its
-    # bundle.
-    variable NEW_OWN_RECHECK_MS 2000
-    variable NEW_OWN_RECHECKS 3
-    variable MEMBER_AFFILIATIONS {owner admin member}
 
-    # Why a MucRoomInfo is no room for OMEMO.
-    proc roomReasons {info} {
-        set out {}
-        if {![dict getdef $info members_only 0]} { lappend out not_members_only }
-        if {![dict getdef $info non_anonymous 0]} { lappend out anonymous }
-        return $out
-    }
+    # ---- times and limits ----
 
-    # A room chat's room JID (room@service?join or the bare JID), normalised;
-    # "" for no JID.
-    proc roomOf {jid} {
-        regsub {\?join$} $jid {} jid
-        if {$jid eq "" || ![jid valid $jid]} { return "" }
-        return [jid norm [jid bare $jid]]
-    }
     # The signed pre-key's age at which a connect rotates it. The store keeps
     # the one before, so a peer whose copy of our bundle is one rotation old
     # can still start a session; rotating faster than peers refetch would
@@ -247,24 +230,11 @@ namespace eval ::xmpp::client::omemo {
     # How many devices of one JID a key exchange may make known before that
     # JID's list is (Unwrap's provisional devices).
     variable PROVISIONAL_MAX 8
-
-    # Whether there is a real ratchet behind `tacky::omemo`. Advertising the
-    # OMEMO feature and trying to encrypt both turn on it, and must agree. A
-    # proc so a test can build a client without one.
-    proc extension_present {} {
-        return [expr {[package provide tacky::omemo] ni {"" 0.0}}]
-    }
-
-    # A device id for a fresh identity (XEP-0384: 1 to 2^31-1). A proc so a
-    # test can choose the draws.
-    proc drawDeviceId {} {
-        while 1 {
-            binary scan [tacky::crypto::random 4] Iu n
-            set n [expr {$n & 0x7fffffff}]
-            if {$n} { return $n }
-        }
-    }
-
+    # A device of ours just listed is asked for its bundle again this soon,
+    # this many times, doubling: a new device publishes its list before its
+    # bundle.
+    variable NEW_OWN_RECHECK_MS 2000
+    variable NEW_OWN_RECHECKS 3
     # Draws before a fresh identity gives up on an id our lists do not hold: a
     # bound only, so a list naming every id cannot spin the loop.
     variable NEW_DEVICE_DRAWS 32
@@ -296,10 +266,47 @@ namespace eval ::xmpp::client::omemo {
         not-allowed not-authorized registration-required subscription-required
         not-acceptable bad-request
     }
+    # The affiliations that read a members-only room.
+    variable MEMBER_AFFILIATIONS {owner admin member}
+
+    # Whether there is a real ratchet behind `tacky::omemo`. Advertising the
+    # OMEMO feature and trying to encrypt both turn on it, and must agree. A
+    # proc so a test can build a client without one.
+    proc extension_present {} {
+        return [expr {[package provide tacky::omemo] ni {"" 0.0}}]
+    }
+
+    # A device id for a fresh identity (XEP-0384: 1 to 2^31-1). A proc so a
+    # test can choose the draws.
+    proc drawDeviceId {} {
+        while 1 {
+            binary scan [tacky::crypto::random 4] Iu n
+            set n [expr {$n & 0x7fffffff}]
+            if {$n} { return $n }
+        }
+    }
+
+    # Whether a failed device list fetch is the server's settled answer.
     proc listErrorIsFinal {stanza} {
         variable LIST_FINAL_ERRORS
         if {[xsearch $stanza error -get @type] eq "wait"} { return 0 }
         return [expr {[errorCondition $stanza] in $LIST_FINAL_ERRORS}]
+    }
+
+    # Why a MucRoomInfo is no room for OMEMO.
+    proc roomReasons {info} {
+        set out {}
+        if {![dict getdef $info members_only 0]} { lappend out not_members_only }
+        if {![dict getdef $info non_anonymous 0]} { lappend out anonymous }
+        return $out
+    }
+
+    # A room chat's room JID (room@service?join or the bare JID), normalised;
+    # "" for no JID.
+    proc roomOf {jid} {
+        regsub {\?join$} $jid {} jid
+        if {$jid eq "" || ![jid valid $jid]} { return "" }
+        return [jid norm [jid bare $jid]]
     }
 
     # What the two profiles do differently in form (choosing between them is
@@ -767,7 +774,7 @@ namespace eval ::xmpp::client::omemo {
         {}                                    thread
         urn:xmpp:sfs:0                        file-sharing
         urn:xmpp:reference:0                  reference
-        urn:tacky:p2p:0                  p2p
+        urn:tacky:p2p:0                       p2p
         urn:xmpp:fallback:0                   fallback
     }
 
@@ -825,8 +832,9 @@ namespace eval ::xmpp::client::omemo {
     }
 }
 
-# Its methods call the procs above by their bare names (the path is set
-# after the type: snit::type resets its namespace's).
+# The type's methods call the procs above by their bare names: the namespace
+# path is set after the type (at the end of the file), since snit::type
+# resets its namespace's.
 snit::type tacky_omemo {
     option -client -readonly yes
 
@@ -1341,12 +1349,7 @@ snit::type tacky_omemo {
         }
         set lists $NewDeviceLists
         set unread $NewDeviceUnread
-        set AwaitingNewDevice 0
-        set NewDeviceLists {}
-        set NewDeviceUnread {}
-        set NewDeviceTries 0
-        after cancel $NewDeviceRetry
-        set NewDeviceRetry ""
+        $self StopAwaitingNewDevice
         set taken [list]
         dict for {q devs} $lists { lappend taken {*}$devs }
         $self EnsureAccount [lsort -unique -integer $taken]
@@ -1362,6 +1365,15 @@ snit::type tacky_omemo {
                 $self ApplyDevicelist $accountJid $q [dict get $lists $q]
             }
         }
+    }
+
+    method StopAwaitingNewDevice {} {
+        set AwaitingNewDevice 0
+        set NewDeviceLists {}
+        set NewDeviceUnread {}
+        set NewDeviceTries 0
+        after cancel $NewDeviceRetry
+        set NewDeviceRetry ""
     }
 
     method RetryOwnListsForNewDevice {} {
@@ -1387,21 +1399,17 @@ snit::type tacky_omemo {
         set RepublishToken ""
         after cancel $SpkForgetToken
         set SpkForgetToken ""
-        after cancel $NewDeviceRetry
-        set NewDeviceRetry ""
-        set AwaitingNewDevice 0
-        set NewDeviceLists {}
-        set NewDeviceUnread {}
-        set NewDeviceTries 0
+        $self StopAwaitingNewDevice
         $self DropRetries ListRetries
-        foreach v {ListHeld BundleUnavailable SendRefetch} { set $v [dict create] }
         $self CancelOwnGone
-        foreach v {Lists Labels ListWaiters BundleWaiters PostponedHeals PostponedBeats Rooms} { set $v [dict create] }
-        set LabelFixed 0
+        foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
+                PostponedHeals PostponedBeats Rooms Bundles} {
+            set $v [dict create]
+        }
         set BundleQueue {}
+        set LabelFixed 0
         set mamHadOmemo 0
         set PostponedRepublish 0
-        set Bundles {}
     }
 
     # Whether a reply stamped $gen is from a connection before this one, which
@@ -1563,9 +1571,7 @@ snit::type tacky_omemo {
                 ignoring unusable device id(s) ([join $skipped {, }])"
         }
         if {[prof $p labels]} {
-            set from [xsearch $stanza -get @from]
-            set jid [$self SenderOf $from]
-            dict set Labels $jid $labels
+            dict set Labels [$self SenderOf [xsearch $stanza -get @from]] $labels
         }
         return $devices
     }
@@ -2087,10 +2093,7 @@ snit::type tacky_omemo {
         } else {
             # Anything but the server's word that it is not there starts over.
             if {$ok} { $self RetryDone OwnNew [list $dev $p] }
-            if {[dict exists $OwnGone [list $dev $p]]} {
-                after cancel [dict get $OwnGone [list $dev $p]]
-                dict unset OwnGone [list $dev $p]
-            }
+            $self OwnGoneDone [list $dev $p]
         }
         notify $waiters $jid $dev $p $ok
         $self ResolvedBundleFetch $jid
@@ -2357,6 +2360,13 @@ snit::type tacky_omemo {
         return [dict filter $v script {dev at} {
             expr {[string is integer -strict $dev] && [string is wide -strict $at]}
         }]
+    }
+
+    # An own device's gone-bundle recheck no longer wanted ({device profile}).
+    method OwnGoneDone {key} {
+        if {![dict exists $OwnGone $key]} return
+        after cancel [dict get $OwnGone $key]
+        dict unset OwnGone $key
     }
 
     method CancelOwnGone {} {
@@ -5209,12 +5219,7 @@ snit::type tacky_omemo {
                 } else {
                     $self ForgetDevice $accountJid $d
                 }
-                foreach p $ps {
-                    if {[dict exists $OwnGone [list $d $p]]} {
-                        after cancel [dict get $OwnGone [list $d $p]]
-                        dict unset OwnGone [list $d $p]
-                    }
-                }
+                foreach p $ps { $self OwnGoneDone [list $d $p] }
             }
         }
         if {$renew} {
