@@ -247,9 +247,9 @@ snit::type tacky_messagestore {
     method demote {jid serverId} {
         if {$serverId eq ""} return
         $db eval {UPDATE chat_message SET server_id='' WHERE account_id=$account
-            AND chat_jid=$jid AND server_id=$serverId}
+            AND chat_jid=$jid AND server_id != '' AND server_id=$serverId}
         $db eval {UPDATE chat_unreadable_msg SET server_id='' WHERE account_id=$account
-            AND chat_jid=$jid AND server_id=$serverId}
+            AND chat_jid=$jid AND server_id != '' AND server_id=$serverId}
         return
     }
 
@@ -375,13 +375,25 @@ snit::type tacky_messagestore {
         set from_jid [dict get $m from_jid]
         set from_resource [dict get $m from_resource]
         if {$server_id ne "" || $own_id ne "" || $origin_id ne ""} {
-            set hit [$db eval {SELECT timestamp, server_status FROM chat_message
-                WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                  AND ( ($origin_id != '' AND origin_id=$origin_id
-                         AND from_jid=$from_jid AND from_resource=$from_resource)
-                     OR ($server_id != '' AND server_id=$server_id)
-                     OR ($own_id != '' AND own_id=$own_id) )
-                LIMIT 1}]
+            # The earliest row matching any of the ids, one indexed lookup
+            # per id (DirectTargetTs says why).
+            set hit {}
+            foreach {ts status} [concat \
+                    [$db eval {SELECT timestamp, server_status FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                          AND server_id != '' AND server_id=$server_id
+                        ORDER BY +timestamp LIMIT 1}] \
+                    [$db eval {SELECT timestamp, server_status FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                          AND own_id != '' AND own_id=$own_id
+                        ORDER BY +timestamp LIMIT 1}] \
+                    [$db eval {SELECT timestamp, server_status FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                          AND origin_id != '' AND origin_id=$origin_id
+                          AND from_jid=$from_jid AND from_resource=$from_resource
+                        ORDER BY +timestamp LIMIT 1}]] {
+                if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
+            }
             # An origin-id alone that matched nothing still gets the content
             # check below, as an id-less stanza always did.
             if {$hit ne "" || $server_id ne "" || $own_id ne ""} { return $hit }
@@ -646,9 +658,22 @@ snit::type tacky_messagestore {
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='message' AND server_id != '' AND server_id=$replyId LIMIT 1}]
         if {$ts ne "" || $strict} { return $ts }
-        set candidates [$db eval {SELECT timestamp, from_jid FROM chat_message
-            WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-              AND ( (origin_id != '' AND origin_id=$replyId) OR (own_id != '' AND own_id=$replyId) )}]
+        # The rows naming it by origin-id or own id, oldest first, each
+        # looked up by its own index (DirectTargetTs).
+        set byTs [dict create]
+        foreach {ts from} [concat \
+                [$db eval {SELECT timestamp, from_jid FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                      AND origin_id != '' AND origin_id=$replyId}] \
+                [$db eval {SELECT timestamp, from_jid FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                      AND own_id != '' AND own_id=$replyId}]] {
+            dict set byTs $ts $from
+        }
+        set candidates {}
+        foreach ts [lsort -integer [dict keys $byTs]] {
+            lappend candidates $ts [dict get $byTs $ts]
+        }
         if {[llength $candidates] == 2 && !$isMuc} { return [lindex $candidates 0] }
         foreach {ts from} $candidates {
             if {$replyTo eq "" || ($isMuc && $from eq $replyTo)
@@ -669,7 +694,7 @@ snit::type tacky_messagestore {
         if {$media eq "__derive__"} { set media [MediaKinds $attachments $url] }
         $db eval {UPDATE chat_message SET body=$url, raw_xml=$rawXml, attachments=$attachments,
                 server_status='pending', encryption=$encryption, media=$media
-            WHERE account_id=$account AND chat_jid=$jid AND own_id=$ownId AND server_status='uploading'}
+            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
         return
     }
 
@@ -682,7 +707,7 @@ snit::type tacky_messagestore {
 
     method markUploadFailed {jid ownId} {
         $db eval {UPDATE chat_message SET server_status='failed'
-            WHERE account_id=$account AND chat_jid=$jid AND own_id=$ownId AND server_status='uploading'}
+            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
         return
     }
 
@@ -740,7 +765,7 @@ snit::type tacky_messagestore {
 
     method markUploading {jid ownId} {
         $db eval {UPDATE chat_message SET server_status='uploading'
-            WHERE account_id=$account AND chat_jid=$jid AND own_id=$ownId AND server_status='failed'}
+            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='failed'}
         return
     }
 
@@ -767,11 +792,11 @@ snit::type tacky_messagestore {
             foreach oid $ownIds {
                 if {$oid eq ""} continue
                 foreach {chatJid ts} [$db eval {SELECT chat_jid, timestamp FROM chat_message
-                        WHERE account_id=$account AND own_id=$oid AND server_status='pending'}] {
+                        WHERE account_id=$account AND own_id != '' AND own_id=$oid AND server_status='pending'}] {
                     lappend rows [dict create chat_jid $chatJid timestamp $ts]
                 }
                 $db eval {UPDATE chat_message SET server_status=''
-                    WHERE account_id=$account AND own_id=$oid AND server_status='pending'}
+                    WHERE account_id=$account AND own_id != '' AND own_id=$oid AND server_status='pending'}
             }
         }
         return $rows
@@ -785,9 +810,16 @@ snit::type tacky_messagestore {
         if {$targetId eq ""} { return {} }
         set rows {}
         $db transaction {
+            # Ours by its own id, else by its origin-id (DirectTargetTs).
             set targetTs [One $db {SELECT timestamp FROM chat_message
-                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
-                  AND (own_id=$targetId OR origin_id=$targetId) LIMIT 1}]
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
+            if {$targetTs eq ""} {
+                set targetTs [One $db {SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND origin_id != '' AND origin_id=$targetId AND own_id != ''
+                    ORDER BY +timestamp LIMIT 1}]
+            }
             if {$targetTs eq ""} { return {} }
             set from [expr {$status eq "read" ? 0 : $targetTs}]
             set rank [RemoteRank $status]
@@ -1142,7 +1174,7 @@ snit::type tacky_messagestore {
         }
         if {$targetId eq ""} { return "" }
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
-            AND chat_jid=$chatJid AND kind='message' AND server_id=$targetId LIMIT 1}]
+            AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND server_id=$targetId LIMIT 1}]
         if {$ts ne ""} { return $ts }
         set orig [One $db {SELECT target_id FROM message_alias
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]
@@ -1150,14 +1182,28 @@ snit::type tacky_messagestore {
         DirectTargetTs $db $account $chatJid $orig
     }
 
+    # The row $targetId names: by its stanza-id first, then its own id,
+    # then its origin-id, the oldest of each. One lookup per id, each
+    # spelling its partial index's condition (`server_id != ''` and so on):
+    # SQLite takes a partial index only for a query that states it, and a
+    # statement OR-ing the three ids, or one asking `server_id=$x` alone,
+    # walked every row of the chat (2026-10-12: a catch-up against a chat
+    # of 40,000 rows spent three quarters of its time in such scans). The
+    # order is `+timestamp`, not `timestamp`: ordered by the column, the
+    # planner walks the primary key for the order and the chat again.
     proc DirectTargetTs {db account chatJid targetId} {
+        if {$targetId eq ""} { return "" }
+        set ts [One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND server_id != '' AND server_id=$targetId ORDER BY +timestamp LIMIT 1}]
+        if {$ts ne ""} { return $ts }
+        set ts [One $db {SELECT timestamp FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
+        if {$ts ne ""} { return $ts }
         One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND ( (server_id != '' AND server_id=$targetId)
-                 OR (origin_id != '' AND origin_id=$targetId)
-                 OR (own_id    != '' AND own_id=$targetId) )
-            ORDER BY (server_id = $targetId) DESC, (own_id = $targetId) DESC, timestamp ASC
-            LIMIT 1}
+              AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp LIMIT 1}
     }
 
     # The original a wire id stands for: itself, or what the alias it is
@@ -1374,10 +1420,22 @@ snit::type tacky_messagestore {
         set timestamp [Int $timestamp]
         set out [dict create verdict new]
         $db transaction {
-            lassign [$db eval {SELECT timestamp, server_status, server_id FROM chat_message
-                WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                  AND ( ($serverId != '' AND server_id=$serverId) OR ($ownId != '' AND own_id=$ownId) )
-                LIMIT 1}] dupTs status rowSid
+            # The earliest row with either id, each by its own index
+            # (DirectTargetTs).
+            set dupTs ""
+            set status ""
+            set rowSid ""
+            foreach {ts st sid} [concat \
+                    [$db eval {SELECT timestamp, server_status, server_id FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                          AND server_id != '' AND server_id=$serverId
+                        ORDER BY +timestamp LIMIT 1}] \
+                    [$db eval {SELECT timestamp, server_status, server_id FROM chat_message
+                        WHERE account_id=$account AND chat_jid=$jid AND kind='message'
+                          AND own_id != '' AND own_id=$ownId
+                        ORDER BY +timestamp LIMIT 1}]] {
+                if {$dupTs eq "" || $ts < $dupTs} { lassign [list $ts $st $sid] dupTs status rowSid }
+            }
             if {$dupTs eq ""} { return [dict create verdict new] }
             if {$status ne "pending"} {
                 if {$archivedOwn && $status eq "" && $rowSid eq ""
@@ -1447,7 +1505,7 @@ snit::type tacky_messagestore {
     method isAbsorbed {chatJid serverId} {
         if {$serverId eq ""} { return 0 }
         Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
-            AND chat_jid=$chatJid AND server_id=$serverId LIMIT 1}
+            AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId LIMIT 1}
     }
 
     # Count the message $m (a message dict: timestamp, server_id, origin_id,
@@ -1469,10 +1527,10 @@ snit::type tacky_messagestore {
         $db transaction {
             if {$serverId ne ""} {
                 if {[Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
-                        AND chat_jid=$chatJid AND server_id=$serverId LIMIT 1}]} { return "" }
+                        AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId LIMIT 1}]} { return "" }
             } elseif {$originId ne ""} {
                 if {[Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
-                        AND chat_jid=$chatJid AND origin_id=$originId AND from_jid=$from
+                        AND chat_jid=$chatJid AND origin_id != '' AND origin_id=$originId AND from_jid=$from
                         LIMIT 1}]} { return "" }
             }
             $db eval {INSERT INTO chat_unreadable_msg(account_id, chat_jid, timestamp,
@@ -1587,13 +1645,28 @@ snit::type tacky_messagestore {
         DirectRows $db $account $chatJid $orig
     }
 
+    # Every row $targetId names: those by stanza-id, then by own id, then
+    # by origin-id, each oldest first and each row once (DirectTargetTs).
     proc DirectRows {db account chatJid targetId} {
-        Rows $db {SELECT COLS FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND ( (server_id != '' AND server_id=$targetId)
-                 OR (origin_id != '' AND origin_id=$targetId)
-                 OR (own_id    != '' AND own_id=$targetId) )
-            ORDER BY (server_id = $targetId) DESC, (own_id = $targetId) DESC, timestamp ASC}
+        if {$targetId eq ""} { return {} }
+        set out {}
+        set seen [dict create]
+        foreach row [concat \
+                [Rows $db {SELECT COLS FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND server_id != '' AND server_id=$targetId ORDER BY +timestamp}] \
+                [Rows $db {SELECT COLS FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND own_id != '' AND own_id=$targetId ORDER BY +timestamp}] \
+                [Rows $db {SELECT COLS FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp}]] {
+            set ts [dict get $row timestamp]
+            if {[dict exists $seen $ts]} continue
+            dict set seen $ts 1
+            lappend out $row
+        }
+        return $out
     }
 
     # The id of the message a correction's id $id stands for
@@ -1606,7 +1679,7 @@ snit::type tacky_messagestore {
     method rowByOwnId {chatJid ownId} {
         if {$ownId eq ""} { return "" }
         lindex [Rows $db {SELECT COLS FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id=$ownId
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != '' AND own_id=$ownId
             LIMIT 1}] 0
     }
 
@@ -1673,7 +1746,7 @@ snit::type tacky_messagestore {
     method invitesToRoom {room {kind ""}} {
         set out {}
         $db eval {SELECT chat_jid, timestamp, invite FROM chat_message
-            WHERE account_id=$account AND invite_room=$room AND kind='message'
+            WHERE account_id=$account AND invite_room != '' AND invite_room=$room AND kind='message'
             ORDER BY timestamp} r {
             if {$kind ne "" && [dict getdef $r(invite) kind ""] ne $kind} continue
             lappend out [list $r(chat_jid) $r(timestamp)]
@@ -1911,7 +1984,7 @@ snit::type tacky_messagestore {
 
     method setRawXml {chatJid ownId rawXml} {
         $db eval {UPDATE chat_message SET raw_xml=$rawXml
-            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId}
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId}
         return
     }
 
@@ -1946,12 +2019,12 @@ snit::type tacky_messagestore {
     # peer's side comes after our server's ack.
     method markFailed {chatJid ownId reason {acked 0}} {
         $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason
-            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId
               AND kind='message'
               AND (server_status='pending' OR ($acked AND server_status=''))}
         if {[$db changes] == 0} { return "" }
         One $db {SELECT timestamp FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND own_id=$ownId}
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId}
     }
 
     # Every stored row (holes included) of one chat or of the account, as plain

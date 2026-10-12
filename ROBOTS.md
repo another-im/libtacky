@@ -761,6 +761,15 @@ account's store is `<jid>.aps`; the data key is sealed in `<store>.keys`
 module). `storage status` may also say `pending-encrypt` or
 `pending-decrypt`: a requested migration runs first, reported by
 `storage <MigrateProgress>`, dropped by `storage cancel_pending`.
+`chat_message`'s indexes on `server_id`, `own_id`, `origin_id` (and
+`chat_unreadable_msg`'s) are partial (`WHERE col != ''`), and SQLite takes a
+partial index only for a statement that states its condition: a lookup by
+one of those ids spells `col != '' AND col = $x`, one per id rather than an
+`OR` of them, ordered by `+timestamp` if at all (ordered by `timestamp` the
+planner walks the primary key instead). Each miss walked the whole chat
+before 2026-10-12; `test_messagestore.tcl`'s
+`messagestore-id-lookups-take-the-indexes-not-the-chat` counts the VM's
+instructions.
 
 **Sign-in, in detail.** `account add` stores the account before anything is
 verified, hence `account remove` on `<AuthError>`. `<ConnError>` retries
@@ -864,7 +873,10 @@ against the reference databases in `ext/core/tests/fixtures/`, and
 `test_sqlite3_provider.c`, SQLCipher's crypto provider called through its
 table. `tests/run.tcl -skips` names every skipped test. The peers are
 `mock_conn.tcl` (the server's side of the stream), `fakepeer.tcl`,
-`xmlpeer.tcl` and `mock_rtc.tcl`. Integration suites
+`xmlpeer.tcl` and `mock_rtc.tcl`. `tests/integration/bench_catchup.tcl` is
+a benchmark, not a suite (run by name on the ejabberd rig; its header has
+the command and the BENCH_* knobs): a catch-up of some 5,000 archived
+stanzas with a phone's mix, timed stage by stage. Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
 against a server already up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT`);
 two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`
