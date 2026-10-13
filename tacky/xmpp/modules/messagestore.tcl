@@ -474,6 +474,29 @@ snit::type tacky_messagestore {
         return $newTs
     }
 
+    # Move the row at $ts to $newTs -- the server's stamp for a row stored
+    # at its arrival time (message.tcl Relocate) -- with its revisions; the
+    # reactions on it name it by id and follow. The stamp is bumped past
+    # any row already at it. Answers the stamp the row is at now: $ts when
+    # there is no such row or nothing moved.
+    method relocate {jid ts newTs} {
+        set ts [Int $ts]
+        set newTs [Int $newTs]
+        if {$newTs == $ts} { return $ts }
+        $db transaction {
+            if {![Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$jid AND kind='message' AND timestamp=$ts}]} {
+                return $ts
+            }
+            set newTs [BumpTs $db $account $jid $newTs 1]
+            $db eval {UPDATE chat_message SET timestamp=$newTs
+                WHERE account_id=$account AND chat_jid=$jid AND timestamp=$ts}
+            $db eval {UPDATE message_revision SET target_ts=$newTs
+                WHERE account_id=$account AND chat_jid=$jid AND target_ts=$ts}
+        }
+        return $newTs
+    }
+
     # --- Get ------------------------------------------------------------
 
     # Every page call takes `?-thread $scope?`, the XEP-0201 scope: absent

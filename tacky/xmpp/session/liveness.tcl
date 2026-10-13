@@ -22,7 +22,20 @@
 #
 # The dict, Get $S liveness: started, dial_deadline, resuming, next_attempt,
 # redial_now, srtt, probe, probe_failed, ack_due, resume_asked, last_read,
-# last_wall, last_mono, ping_id, pings, online, timer, timer_at.
+# last_wall, last_mono, heard_wall, slept, ping_id, pings, online, timer,
+# timer_at.
+#
+# heard_wall is the wall clock (milliseconds) of the last read that proved
+# the server alive at that moment, and slept whether the process has slept
+# since (the wall clock ahead of the monotonic one, as Tick finds it, seen
+# on a read before Tick's turn). What the kernel buffered while the process
+# slept is read at the wake, hours after the server wrote it, so a read
+# after a jump advances nothing until the link proves itself: an <a/> for
+# a probe, the keepalive's ping answer, or a new stream. Both are in
+# `status` (last_heard_ms, slept) for the message module, whose floor for
+# the stamps a server writes on what it held while we were away is the
+# last moment this device was known to be on the account -- the wake time
+# would refuse all of them (message.tcl OnDisconnect).
 
 namespace eval ::tacky::xmpp::session::liveness {
     namespace path ::tacky::xmpp::session
@@ -63,7 +76,8 @@ proc ::tacky::xmpp::session::liveness::P {S k v} { dict set ::tacky::xmpp::sessi
 proc ::tacky::xmpp::session::liveness::Init {S} {
     Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" resume_asked "" \
-        last_read 0 last_wall 0 last_mono 0 ping_id "" pings 0 online 1 timer "" timer_at ""]
+        last_read 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
+        timer "" timer_at ""]
 }
 
 # The deadlines of one connection, gone with it.
@@ -94,6 +108,24 @@ proc ::tacky::xmpp::session::liveness::Connected {S} {
     P $S last_read $now
     P $S last_mono $now
     P $S last_wall [Wall]
+    Alive $S
+}
+
+# The link proved itself just now: a new stream, an <a/>, the keepalive's
+# answer. What is read from here on was written by a server that was there
+# to write it.
+proc ::tacky::xmpp::session::liveness::Alive {S} {
+    P $S slept 0
+    P $S heard_wall [Wall]
+}
+
+# Whether the process has slept since the last tick: Tick's rule, asked on
+# a read that may come before Tick's turn. Tick keeps last_wall and
+# last_mono, so that it still sees the jump and probes the socket.
+proc ::tacky::xmpp::session::liveness::JumpedSinceTick {S now} {
+    variable CLOCK_JUMP
+    return [expr {[Get $S opened]
+        && ([Wall] - [G $S last_wall]) > ($now - [G $S last_mono]) + $CLOCK_JUMP}]
 }
 
 proc ::tacky::xmpp::session::liveness::Ready {S} {
@@ -106,6 +138,13 @@ proc ::tacky::xmpp::session::liveness::Ready {S} {
 proc ::tacky::xmpp::session::liveness::Inbound {S} {
     set now [Now]
     P $S last_read $now
+    # A read after the process slept may be the kernel's buffer, written
+    # before the sleep; only the link proving itself (Alive) ends the doubt.
+    if {[G $S slept] || [JumpedSinceTick $S $now]} {
+        P $S slept 1
+    } else {
+        P $S heard_wall [Wall]
+    }
     set t0 [G $S probe]
     if {$t0 ne ""} {
         NoteRtt $S [expr {$now - $t0}]
@@ -126,6 +165,7 @@ proc ::tacky::xmpp::session::liveness::Acked {S} {
     if {$t0 ne ""} { NoteRtt $S [expr {[Now] - $t0}] }
     P $S probe ""
     P $S ack_due ""
+    Alive $S
 }
 
 # One round-trip sample into the smoothed value (RFC 6298's 1/8), which
@@ -188,6 +228,7 @@ proc ::tacky::xmpp::session::liveness::PingAnswer {S node} {
         return 0
     }
     P $S ping_id ""
+    Alive $S
     return 1
 }
 
@@ -541,6 +582,9 @@ proc ::tacky::xmpp::session::liveness::Tick {S} {
         P $S last_mono $now
         if {$jumped} {
             P $S last_read $now
+            # What is read until the probe is answered may be the kernel's
+            # buffer from before the sleep (Inbound, heard_wall).
+            P $S slept 1
             session::Log $S debug "the clock jumped: the process slept; treating it as a network change"
             NetworkChanged $S
         }

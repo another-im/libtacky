@@ -28,7 +28,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::console_backlog H -> list of {dir xml bytes ts}
     tacky::xmpp::session::status H -> dict state connected ready sm_enabled encrypted
                                      resumable csi unacked pending durable_h attempt
-                                     retry_in_ms last_error link {..}
+                                     retry_in_ms last_error last_heard_ms slept link {..}
     tacky::xmpp::session::fast_token_stored H TOKEN
 
     CB is called as {*}CB H EVENT, EVENT one of
@@ -75,7 +75,7 @@ no `<resume/>`, on either path.
 | bind.tcl | RFC 6120 bind and the Bind 2 request (tag, inline `<enable/>`, carbons, `<inactive/>`), the bound-JID check and `<conflict/>` (R10), the inline features and their provisional status (R16) |
 | sm.tcl | XEP-0198: counters, the unacked queue with op ids, `handled`, `durable` and `base_h` (R11), `<r/>` coalescing (R12), the window (R13), resume and replay (R14), h sanity (R15); without it, a client stream's sends confirmed by the answer to an XEP-0199 ping on the same schedule (RFC 6120 §10.1), the same `acked` event, nothing kept past the connection |
 | csi.tcl | XEP-0352: the active word, said inline, after Ready, again on resume, held while features are provisional (R16) unless the server's own said earlier in the session |
-| liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the clock-jump detector over `tacky::core::stream now`, redial at once, `network_changed`, `online` (R17, R18) |
+| liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the clock-jump detector over `tacky::core::stream now`, when the link was last heard and whether the process slept since (`status`: last_heard_ms, slept), redial at once, `network_changed`, `online` (R17, R18) |
 | console.tcl | redaction on nodes, the 64 KiB cut, the ring by count and bytes (R23); nothing is kept or emitted while off; no credential ever in a log (R24) |
 
 The directory is the package `tacky::xmpp::session` (session_pkg.tcl sources

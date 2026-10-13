@@ -194,10 +194,27 @@ snit::type tacky_message {
     # traffic, so a run that dies without a drop still leaves a floor
     # close to its end); on the first session, with none stored, it is
     # the session's start less OfflineFloorBoundUs, as far back as the
-    # first walk reads the archive anyway.
+    # first walk reads the archive anyway. The moment written is the
+    # last the link was known alive (LinkHeardUs): a phone that slept
+    # notices the drop at its wake, hours after the link died, and a
+    # floor written then refused every stamp of the flush that followed
+    # (the user, 2026-10-13: "while catch-up - the dates of messages,
+    # they all current").
     variable OfflineFloorUs ""
     variable ActivityStoredUs 0
     typevariable OfflineFloorBoundUs [expr {30 * 86400 * 1000000}]
+    # Rows stored at their arrival time while the process slept -- the
+    # kernel's buffer, read at the wake -- carry a stamp hours late; the
+    # archive has the right one. From the drop that followed a sleep, the
+    # moment the link was last heard and the moment of the drop, the span
+    # the wake's rows are stamped in (Relocate; the walks start before it:
+    # DoCatchup, the rooms' MucCatchupForward), "" after a drop with no
+    # sleep; and which walks have started from it since (the account's
+    # once, each room once), as a resumed stream walks again.
+    variable SuspectFromUs ""
+    variable SuspectUntilUs ""
+    variable SuspectWalked 0
+    variable SuspectRoomsDone {}
     typevariable ActivityNoteUs [expr {60 * 1000000}]
 
     # Whether a bookmarks result has landed this session (bookmarks:<Changed>).
@@ -548,7 +565,14 @@ snit::type tacky_message {
         if {$pendingTs ne "" && $pendingTs - $PendingMarginUs < $anchorTs} {
             dict set acc pendingTs $pendingTs
         }
-        if {$anchorSid ne "" && ![dict exists $acc pendingTs]} {
+        # Rows read at a wake and stamped there (SuspectFromUs) may be the
+        # newest, the anchor among them: the walk starts from before the
+        # sleep instead, and their archive copies move them (Relocate).
+        if {$SuspectFromUs ne "" && !$SuspectWalked && $SuspectFromUs < $anchorTs} {
+            dict set acc suspectTs $SuspectFromUs
+        }
+        set SuspectWalked 1
+        if {$anchorSid ne "" && ![dict exists $acc pendingTs] && ![dict exists $acc suspectTs]} {
             dict set acc after $anchorSid
         } else {
             set acc [$self CatchupFromStart $acc]
@@ -587,6 +611,9 @@ snit::type tacky_message {
         set from [expr {[dict get $acc anchorTs] - $AnchorMarginUs}]
         if {[dict exists $acc pendingTs]} {
             set from [expr {min($from, [dict get $acc pendingTs] - $PendingMarginUs)}]
+        }
+        if {[dict exists $acc suspectTs]} {
+            set from [expr {min($from, [dict get $acc suspectTs] - $AnchorMarginUs)}]
         }
         set from [expr {max($from, 0)}]
         dict set acc start [FormatTimestampISO $from]
@@ -876,11 +903,26 @@ snit::type tacky_message {
         # room's copy confirms it before the retry, which waits for this
         # walk to settle (FlushRoomRetry), would send it again.
         set pendingTs [$self OldestPendingTs $roomChatJid]
+        # The room's rows read at a wake (SuspectFromUs, DoCatchup): the
+        # walk starts from before the sleep, once per room and drop.
+        set suspectTs ""
+        if {$SuspectFromUs ne "" && ![dict exists $SuspectRoomsDone $roomChatJid]
+                && $newestTs ne "" && $SuspectFromUs < $newestTs} {
+            set suspectTs $SuspectFromUs
+        }
+        dict set SuspectRoomsDone $roomChatJid 1
+        set from ""
         if {$pendingTs ne "" && ($newestTs eq ""
                 || $pendingTs - $PendingMarginUs < $newestTs)} {
             set from $pendingTs
             if {$newestTs ne "" && $newestTs < $from} { set from $newestTs }
-            set from [expr {max($from - $PendingMarginUs, 0)}]
+            set from [expr {$from - $PendingMarginUs}]
+        }
+        if {$suspectTs ne "" && ($from eq "" || $suspectTs - $AnchorMarginUs < $from)} {
+            set from [expr {$suspectTs - $AnchorMarginUs}]
+        }
+        if {$from ne ""} {
+            set from [expr {max($from, 0)}]
             $client mam queryChat $roomChatJid -start [FormatTimestampISO $from] \
                 -max $ForwardPageMax \
                 -command [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]
@@ -1162,6 +1204,11 @@ snit::type tacky_message {
                         # catch-up count: nothing to alert about.
                         if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
                     }
+                    duplicate {
+                        if {[dict getdef $r clock server] eq "server"} {
+                            $self Relocate $chatJid $r
+                        }
+                    }
                 }
             }
 
@@ -1202,7 +1249,16 @@ snit::type tacky_message {
     }
 
     method OnDisconnect {args} {
-        if {$DropUs eq ""} { set DropUs [clock microseconds] }
+        # The link's last moment, not this one: a drop noticed at a wake
+        # ends a link that died hours before (LinkHeardUs). What was read
+        # since the sleep began is stamped at the wake, and the walks look
+        # under it (SuspectFromUs).
+        lassign [$self LinkHeardUs] heard slept
+        if {$DropUs eq ""} { set DropUs $heard }
+        set SuspectFromUs [expr {$slept ? $heard : ""}]
+        set SuspectUntilUs [expr {$slept ? [clock microseconds] : ""}]
+        set SuspectWalked 0
+        set SuspectRoomsDone {}
         # A send from here on waits in the session's queue for the next
         # stream, which holds it whatever that stream offers.
         set Live 0
@@ -1919,8 +1975,25 @@ snit::type tacky_message {
         set now [clock microseconds]
         if {!$force && $now - $ActivityStoredUs < $ActivityNoteUs} return
         set ActivityStoredUs $now
+        set at [lindex [$self LinkHeardUs] 0]
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] message activity $now]]}
+            [$client account_id] message activity $at]]}
+    }
+
+    # {heard slept}: when the link was last known alive, in microseconds,
+    # and whether the process has slept since (the session's word, conn
+    # status: last_heard_ms, slept). While it has, what is read is the
+    # kernel's buffer from before the sleep as likely as the server's word
+    # now, so the moment stands where the link last proved itself; else it
+    # is now. Now too for a connection that says nothing of it.
+    method LinkHeardUs {} {
+        set now [clock microseconds]
+        set st {}
+        catch {set st [$client conn status]}
+        if {![dict exists $st slept] || ![dict get $st slept]} { return [list $now 0] }
+        set heard [dict getdef $st last_heard_ms 0]
+        if {![string is wide -strict $heard] || $heard <= 0} { return [list $now 1] }
+        return [list [expr {min($heard * 1000, $now)}] 1]
     }
 
     # A room's join history runs from our self-presence to its subject.
@@ -1961,6 +2034,11 @@ snit::type tacky_message {
             confirmed {
                 $self HandleConfirmation $chatJid \
                     [list [dict get $verdict reconciled]]
+            }
+            duplicate {
+                # The server's copy of a row stored at a wake (its
+                # <delay/> trusted: the flush, the resumed queue).
+                if {[dict getdef $verdict delayed 0]} { $self Relocate $chatJid $verdict }
             }
             new {
                 set msg [dict get $verdict msg]
@@ -2393,6 +2471,30 @@ snit::type tacky_message {
         array set opts {-limit 50 -before ""}
         array set opts $args
         return [$messagestore callRows $opts(-limit) $opts(-before)]
+    }
+
+    # A row stored at its arrival time when the server had written it long
+    # before -- the kernel's buffer read at a wake, hours after it came --
+    # moves to the server's stamp once the archive, or the server's own
+    # <delay/> on a copy it held for us, says it: a row stamped in the
+    # wake's span (SuspectFromUs to SuspectUntilUs) later than the server's
+    # stamp by more than the clocks' disagreement (ResumeSkewUs) is stamped
+    # at the wake, not when it came. A row stamped outside that span keeps
+    # its stamp whatever the archive's copy says: a send of ours is stamped
+    # when we sent it, and the archive's copy of it only names it. The host
+    # hears <Removed> for the old key and <New> for the row where it belongs.
+    method Relocate {chatJid verdict} {
+        if {$SuspectFromUs eq ""} return
+        set storedTs [dict get $verdict stored_ts]
+        set ts [dict get $verdict timestamp]
+        if {$ts eq "" || $storedTs eq "" || $storedTs - $ts <= $ResumeSkewUs} return
+        if {$storedTs < $SuspectFromUs || $storedTs > $SuspectUntilUs} return
+        set newTs [$messagestore relocate $chatJid $storedTs $ts]
+        if {$newTs eq "" || $newTs == $storedTs} return
+        $client emit message <Removed> -jid $chatJid -timestamp $storedTs
+        set row [lindex [$messagestore get ids $chatJid [list $newTs]] 0]
+        if {$row ne ""} { $client emit message <New> -jid $chatJid -message $row }
+        $self EmitTail $chatJid
     }
 
     method HandleInsertion {chatJid inserted} {
@@ -6130,7 +6232,8 @@ snit::type tacky_message {
     # Returns one verdict; `timestamp` (server stamp) rides every verdict
     # so the MAM loops can reason over the true archive span:
     #   {verdict confirmed timestamp T reconciled V}  pending send echoed
-    #   {verdict duplicate timestamp T stored_ts S}   already a citizen at S
+    #   {verdict duplicate timestamp T stored_ts S clock C}
+    #                      already a citizen at S; T on clock C
     #   {verdict drop      timestamp T}               new but displayless
     #   {verdict new       timestamp T msg M}         new, store M
     #   {verdict unreadable timestamp T seen S reason R msg M}
@@ -6205,7 +6308,7 @@ snit::type tacky_message {
             }
             duplicate {
                 return [dict create verdict duplicate timestamp $ts \
-                    stored_ts [dict get $v stored_ts]]
+                    stored_ts [dict get $v stored_ts] clock $clock]
             }
         }
 

@@ -277,6 +277,59 @@ test live-r18-the-clock-jump-rule {no jump when both clocks move together, or wh
     lappend out [string match *<r* [rig::wire]]
 } -result {0 0 0 1 0}
 
+test live-r18-last-heard-stands-across-a-sleep {status says when the link was last heard; a read after the wall clock jumped (the process slept: the kernel's buffer, written before) moves it not, and says slept, until the probe's <a/> proves the link} -body {
+    set S [ready]
+    set out [list [expr {[rig::st last_heard_ms] > 0}] [rig::st slept]]
+    rig::advance 1000
+    rig::el "<message from='alice@example.com'><body>before</body></message>"
+    set h1 [rig::st last_heard_ms]
+    lappend out [expr {$h1 > 1700000000000}]
+    # An hour passes for the wall clock alone, and the first thing after it
+    # is a read, before any tick: not the server's word now.
+    mockstream::wall 3600000
+    rig::el "<message from='alice@example.com'><body>buffered</body></message>"
+    lappend out [rig::st slept] [expr {[rig::st last_heard_ms] == $h1}]
+    # The tick still sees the jump and probes; a read meanwhile moves nothing.
+    rig::advance 1000
+    lappend out [string match *<r* [rig::wire]]
+    rig::el "<message from='alice@example.com'><body>more</body></message>"
+    lappend out [rig::st slept] [expr {[rig::st last_heard_ms] == $h1}]
+    # The <a/>: the link is there, and what comes now is its word.
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+    lappend out [rig::st slept] [expr {[rig::st last_heard_ms] > $h1}]
+} -result {1 0 1 1 1 1 1 1 0 1}
+
+test live-r18-last-heard-stands-when-the-tick-comes-first {the tick that finds the jump says slept too, so reads after it, before the probe is answered, move last heard no more than reads before it} -body {
+    set S [ready]
+    rig::advance 1000
+    rig::el "<message from='alice@example.com'><body>before</body></message>"
+    set h1 [rig::st last_heard_ms]
+    mockstream::wall 3600000
+    rig::advance 1000
+    set out [list [string match *<r* [rig::wire]] [rig::st slept]]
+    rig::el "<message from='alice@example.com'><body>buffered</body></message>"
+    lappend out [rig::st slept] [expr {[rig::st last_heard_ms] == $h1}]
+    rig::el "<a xmlns='urn:xmpp:sm:3' h='0'/>"
+    lappend out [rig::st slept] [expr {[rig::st last_heard_ms] > $h1}]
+} -result {1 1 1 1 0 1}
+
+test live-r18-last-heard-after-a-sleep-the-link-did-not-survive {a link that dies after a sleep leaves last heard where it was before the sleep, and a new stream starts it afresh} -body {
+    set S [rig::new -autoreconnect 1 -backoff {1000}]
+    rig::connect
+    rig::events; rig::wire
+    rig::advance 1000
+    rig::el "<message from='alice@example.com'><body>before</body></message>"
+    set h1 [rig::st last_heard_ms]
+    mockstream::wall 7200000
+    rig::el "<message from='alice@example.com'><body>buffered</body></message>"
+    drop
+    set out [list [rig::st slept] [expr {[rig::st last_heard_ms] == $h1}]]
+    rig::advance 1000
+    rig::connect
+    rig::events; rig::wire
+    lappend out [rig::st slept] [expr {[rig::st last_heard_ms] > $h1}]
+} -result {1 1 0 1}
+
 test live-r18-keepalive-without-sm-pings {without stream management the keepalive is an XEP-0199 ping to the server under the same grace; another sender's answer is the host's; the server's is swallowed; silence ends the link} -body {
     set S [rig::new -autoreconnect 1 -backoff {20000} -ping-interval 300 -probe-grace 200]
     rig::connect "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"

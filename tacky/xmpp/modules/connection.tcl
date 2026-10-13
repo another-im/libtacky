@@ -910,7 +910,8 @@ snit::type conn {
 
     # The session's own account of itself, as tacky::xmpp::session::status gives it:
     # state, connected, ready, sm_enabled, encrypted, resumable, csi, unacked,
-    # pending, durable_h, attempt, retry_in_ms, last_error and link. Empty
+    # pending, durable_h, attempt, retry_in_ms, last_error, last_heard_ms,
+    # slept and link. Empty
     # before the first connect.
     # What the integration suites read where they once had `[c sm] getInfo`.
     method status {args} {

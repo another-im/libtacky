@@ -791,6 +791,8 @@ proc ::tacky::xmpp::session::session::Status {S} {
         attempt [Get $S attempt] \
         retry_in_ms $retry \
         last_error [Get $S last_error] \
+        last_heard_ms [Dget $S liveness heard_wall 0] \
+        slept [Dget $S liveness slept 0] \
         link [Link $S]]
 }
 

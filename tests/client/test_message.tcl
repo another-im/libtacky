@@ -696,6 +696,159 @@ test message-live-offline-floor-is-stored-across-sessions \
         list $forged $genuine [expr {$stored >= $before}]
     } -result {1 1 1}
 
+# The `start` a MAM query's form asks from, "" for none.
+proc msg_mam_start {iq} {
+    foreach f [xsearch $iq query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+        if {[xsearch $f -get @var] eq "start"} { return [xsearch $f value -get body] }
+    }
+    return ""
+}
+
+# The RSM `after` a MAM query continues from, "" for none.
+proc msg_mam_after {iq} {
+    xsearch $iq query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm after -get body
+}
+
+test message-live-drop-after-a-sleep-floors-at-the-link-last-heard \
+    {a drop the link noticed at a wake writes the floor where the link was last heard, not the wake; the flush the next session brings keeps its stamps} \
+    {*}$msg_common \
+    -body {
+        # The user, 2026-10-13: "while catch-up - the dates of messages,
+        # they all current". The phone slept for two hours; the link died
+        # under it and the drop was noticed at the wake.
+        msg_ready
+        set heardMs [expr {[clock milliseconds] - 2 * 3600 * 1000}]
+        $::_client conn set_heard $heardMs 1
+        $::_client conn fire_disconnect gone
+        set stored [msg_stored_activity]
+        # The new stream proved itself; the server's flush follows, stamped
+        # an hour ago -- before the wake, after the link was last heard.
+        $::_client conn set_heard [clock milliseconds] 0
+        msg_ready
+        set stamp [msg_recent_stamp 3600]
+        $::_client conn feed [j message -type chat -id f3 -from alice@example.com/phone {
+            j body -body "stored while the phone slept"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        set row [lindex [msg_store_latest alice@example.com] 0]
+        list [expr {$stored == $heardMs * 1000}] \
+            [expr {[dict get $row timestamp] == [ParseTimestamp $stamp]}]
+    } -result {1 1}
+
+test message-live-drop-with-no-sleep-floors-now \
+    {a drop on a link that did not sleep writes the floor now, as before} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set before [clock microseconds]
+        $::_client conn set_heard [expr {[clock milliseconds] - 2 * 3600 * 1000}] 0
+        $::_client conn fire_disconnect gone
+        expr {[msg_stored_activity] >= $before}
+    } -result 1
+
+test message-live-resumed-after-a-sleep-keeps-the-queue-stamps \
+    {the queue a stream resumed after a sleep resends is floored at the link's last moment, not the wake} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set [$::_client message info vars SessionStartUs] \
+            [expr {[clock microseconds] - 3 * 86400 * 1000000}]
+        set heardMs [expr {[clock milliseconds] - 2 * 3600 * 1000}]
+        $::_client conn set_heard $heardMs 1
+        $::_client conn fire_disconnect gone
+        $::_client conn set_heard [clock milliseconds] 0
+        msg_ready_resumed
+        set stamp [msg_recent_stamp 3600]
+        $::_client conn feed [j message -type chat -id q11 -from bob@example.com/phone {
+            j body -body "queued while the phone slept"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        # Older than the link's last moment less the skew: not the queue's.
+        $::_client conn feed [j message -type chat -id q12 -from alice@example.com/phone {
+            j body -body "three hours old, said to be queued"
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp [expr {3 * 3600}]]
+        }]
+        set before [clock microseconds]
+        list [expr {[dict get [lindex [msg_store_latest bob@example.com] 0] timestamp] == [ParseTimestamp $stamp]}] \
+            [expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before - 1000000}]
+    } -result {1 1}
+
+test message-live-rows-read-at-a-wake-move-to-the-archive-stamp \
+    {a message read from the kernel's buffer at a wake is stored at the wake; the next walk starts before the sleep and the archive's copy moves the row to its stamp, Removed and New told} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        # An archived row from yesterday: the anchor the next walk would
+        # otherwise continue after (a server stamp inside the flush window).
+        $::_client conn feed [j message -type chat -id a1 -from alice@example.com/phone {
+            j body -body "yesterday"
+            j stanza-id -ns urn:xmpp:sid:0 -id arch1 -by $acc
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_recent_stamp 86400]
+        }]
+        # The buffer, read at the wake: no stamp, so the wake's time.
+        set wake [clock microseconds]
+        $::_client conn feed [j message -type chat -id w1 -from alice@example.com/phone {
+            j body -body "written while the phone slept"
+            j stanza-id -ns urn:xmpp:sid:0 -id arch2 -by $acc
+        }]
+        set stored [dict get [msg_row {server_id arch2}] timestamp]
+        set heardMs [expr {[clock milliseconds] - 2 * 3600 * 1000}]
+        $::_client conn set_heard $heardMs 1
+        $::_client conn fire_disconnect gone
+        $::_client conn set_heard [clock milliseconds] 0
+        $::_client conn clear
+        set ::_moves {}
+        tacky listen -tag moves message <Removed> {apply {{ev} { lappend ::_moves removed [dict get $ev -timestamp] }}}
+        tacky listen -tag news message <New> {apply {{ev} {
+            lappend ::_moves new [dict get [dict get $ev -message] timestamp]
+        }}}
+        msg_ready
+        # The walk starts from before the link's last moment, by time, not
+        # after the newest row's id (which is the row read at the wake).
+        set iq [mam_catchup_iq]
+        set start [msg_mam_start $iq]
+        set startsBefore [expr {$start ne "" && [ParseTimestamp $start] < $heardMs * 1000}]
+        set noAfter [expr {[msg_mam_after $iq] eq ""}]
+        set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        set stamp [msg_recent_stamp 5400]
+        msg_catchup_finish [list \
+            [mam_result id arch2 queryid $qid from alice@example.com to $acc \
+                body "written while the phone slept" stamp $stamp]] true
+        tacky unlisten moves
+        tacky unlisten news
+        set row [msg_row {server_id arch2}]
+        list $startsBefore $noAfter [expr {$stored >= $wake}] \
+            [expr {[dict get $row timestamp] == [ParseTimestamp $stamp]}] \
+            [expr {$::_moves eq [list removed $stored new [ParseTimestamp $stamp]]}] \
+            [llength [$::_client message messagestore rows]]
+    } -result {1 1 1 1 1 2}
+
+test message-live-the-flush-copy-moves-a-row-read-at-a-wake \
+    {the server's own copy of a message read at a wake, held for us and stamped by it, moves the row to that stamp on the live path too} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        set wake [clock microseconds]
+        $::_client conn feed [j message -type chat -id w2 -from alice@example.com/phone {
+            j body -body "written while the phone slept"
+            j stanza-id -ns urn:xmpp:sid:0 -id arch3 -by $acc
+        }]
+        set stored [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        $::_client conn set_heard [expr {[clock milliseconds] - 2 * 3600 * 1000}] 1
+        $::_client conn fire_disconnect gone
+        $::_client conn set_heard [clock milliseconds] 0
+        msg_ready
+        set stamp [msg_recent_stamp 3600]
+        $::_client conn feed [j message -type chat -id w2 -from alice@example.com/phone {
+            j body -body "written while the phone slept"
+            j stanza-id -ns urn:xmpp:sid:0 -id arch3 -by $acc
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+        }]
+        set row [lindex [msg_store_latest alice@example.com] 0]
+        list [expr {$stored >= $wake}] [expr {[dict get $row timestamp] == [ParseTimestamp $stamp]}] \
+            [llength [$::_client message messagestore rows]]
+    } -result {1 1 1}
+
 test message-live-resumed-queue-keeps-our-account-stamp \
     {a peer's message the server queued while the link was down and resent on resume keeps the stamp Prosody writes with our bare JID} \
     {*}$msg_common \

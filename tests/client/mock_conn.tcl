@@ -106,13 +106,19 @@ snit::type mock_conn {
     # The current connection's `link` (the session's link dict), the test's
     # to set (set_link); {} as the real one has before a connect.
     variable mockLink {}
+    # When the link was last heard (wall ms) and whether the process slept
+    # since (liveness.tcl heard_wall, slept), the test's to set (set_heard);
+    # absent, as a conn from before they were said, until it does.
+    variable mockHeard {}
     method status {args} {
         set st [dict create state $mockState sm_enabled $smEnabled unacked 0 pending 0]
         if {[dict size $mockLink]} { dict set st link $mockLink }
+        if {[dict size $mockHeard]} { set st [dict merge $st $mockHeard] }
         return $st
     }
     method set_sm {on} { set smEnabled $on }
     method set_link {link} { set mockLink $link }
+    method set_heard {ms slept} { set mockHeard [dict create last_heard_ms $ms slept $slept] }
 
     # As the real conn: when the stream became ready, 0 when it is not.
     variable readyAt 0
