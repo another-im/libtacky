@@ -244,8 +244,10 @@ proc ::tacky::xmpp::session::fast::Request {S mechs} {
                 break
             }
         }
+        # -ENDP offered with no end point to compute is a downgrade only on
+        # a TLS this client runs (sasl::OwnTls); the browser's never binds.
         if {$m eq "" && $noneOk && $NONE in $mechs
-                && !($ENDP in $mechs && ![lindex [Binding $S $ENDP 1] 0])} {
+                && !($ENDP in $mechs && ![lindex [Binding $S $ENDP 1] 0] && [sasl::OwnTls $S])} {
             set m $NONE
         }
     }

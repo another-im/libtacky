@@ -245,19 +245,20 @@ test policy-order-plus-then-plain-scram-then-plain {-PLUS (SHA-256, then SHA-1) 
          [pick [mechs PLAIN] {} {}]
 } -result {SCRAM-SHA-256-PLUS SCRAM-SHA-1-PLUS SCRAM-SHA-256 SCRAM-SHA-1 PLAIN}
 
-test policy-gs2-flags {the gs2 flag: p=tls-exporter for -PLUS, y for a bindable stream not offered -PLUS, n with nothing to bind (a stream in the clear), y on a stream under TLS whose binding cannot be computed, since it can bind in principle (auth.rs, the same case's headers)} -body {
+test policy-gs2-flags {the gs2 flag: p=tls-exporter for -PLUS, y for a bindable stream not offered -PLUS, n with nothing to bind (a stream in the clear), y on a stream under TLS whose binding cannot be computed, since it can bind in principle, n on the browser's wss:// whose TLS is the browser's (auth.rs, the same case's headers)} -body {
     set out {}
     foreach {offer link bindings} [list [mechs SCRAM-SHA-1-PLUS SCRAM-SHA-1] {} [dict create exporter $::arig::EX] \
                                    [mechs SCRAM-SHA-1 PLAIN] {} [dict create exporter $::arig::EX] \
                                    [mechs SCRAM-SHA-1 PLAIN] {encrypted 0 tls_version ""} {} \
-                                   [mechs SCRAM-SHA-1 PLAIN] {} {}] {
+                                   [mechs SCRAM-SHA-1 PLAIN] {} {} \
+                                   [mechs SCRAM-SHA-1 PLAIN] {tls_version ""} {}] {
         arig::new
         arig::open $link $bindings
         feats $offer
         lappend out [lindex [split [encoding convertfrom utf-8 [initial [lindex [out] 0]]] ,] 0]
     }
     set out
-} -result {p=tls-exporter y n y}
+} -result {p=tls-exporter y n y n}
 
 test policy-plus-only-for-a-named-type {XEP-0440: -PLUS for the exporter when named; tls-server-end-point alone (ejabberd) binds -PLUS to the certificate's hash, signed into c=; that list without the hash, or naming only tls-unique, is refused before anything is sent; no types named takes the list at its word (spec_stream.rs plus_is_taken_only_for_a_channel_binding_type_the_server_named)} -body {
     set plus [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256]
