@@ -101,6 +101,20 @@ test push-mute-enable-carries-both-lists-from-the-mute-state \
             [dict keys [lindex [mute_enables] 1 1]]
     } -result {tok {alice@example.com {loud@conf.example.com UNTIL}} {{quiet@conf.example.com bob}} list-multi 1 {FORM_TYPE secret}}
 
+test push-mute-a-lapsed-room-mute-is-sent-as-mentions-only \
+    {a room whose timed mute has passed goes to the server as mentions-only with its nick, not off both lists (every message pushed), while a 1:1 chat's lapsed mute is off apushMuted} \
+    {*}$mute_common -body {
+        set gone [expr {[clock seconds] - 5}]
+        $::_client bookmarks item -jid loud@conf.example.com -nick bob
+        $::_client notify set -chat loud@conf.example.com?join -muted 1 -mentions 0 -until $gone
+        $::_client notify set -chat alice@example.com -muted 1 -until $gone
+        $::_client chats mute -jid carol@example.com
+        $::_client conn clear
+        apush_target tok
+        lassign [lindex [mute_enables] end] node fields
+        list $node [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
+    } -result {tok carol@example.com {{loud@conf.example.com bob}}}
+
 test push-mute-a-room-xep0492-always-stays-off-the-lists \
     {a bookmarked room nobody set a policy for here, whose XEP-0492 setting says always, is not sent as mentions-only (this device alerts on all of it), while one set to never or left unspecified still is; a local policy wins over the bookmark} \
     {*}$mute_common -body {

@@ -133,6 +133,30 @@ test mute-expired-reads-unmuted {a mute whose until has passed reads as unmuted 
         list $first $second [$::_client setting get -key notify_until]
     } -result {{0 1 {}} {0 1 {}} {}}
 
+test mute-expired-room-reads-mentions-only \
+    {a room's mute whose until has passed is back at the room's default -- muted with mentions through, not every message -- and stays so, whatever the mute's mentions said} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client notify set -chat $room -muted 1 -mentions 0 -until [expr {[clock seconds] - 5}]
+        set first [mute_policy $room]
+        set second [mute_policy $room]
+        list $first $second [$::_client setting get -key notify_until] [$::_client notify ownLevel $room]
+    } -result {{1 1 {}} {1 1 {}} {} {level mentions until {}}}
+
+test mute-expired-is-published-as-the-default \
+    {the next publish after a mute lapsed says what the lapse made of the chat (a room muted with mentions, a 1:1 chat unmuted), not the mute with its end cut off, which another device would read as a mute for good; the mirror follows} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        set gone [expr {[clock seconds] - 5}]
+        $::_client notify set -chat $room -muted 1 -mentions 0 -until $gone
+        $::_client notify set -chat bob@example.com -muted 1 -until $gone
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid alice@example.com
+        list [mute_published_list] \
+            [dict get [$::_client setting get -key chatsync_mutes] $room] \
+            [dict get [$::_client setting get -key chatsync_mutes] bob@example.com]
+    } -result {{{alice@example.com 1 1 never} {bob@example.com 0 1 {}} {room@conf.example.com?join 1 1 {}}} {muted 1 mentions 1 until {}} {muted 0 mentions 1 until {}}}
+
 test mute-unmute {chats unmute clears the mute and republishes the list with it off} \
     {*}$mute_env -body {
         tacky chats mute -acc $acc -jid alice@example.com
@@ -140,6 +164,19 @@ test mute-unmute {chats unmute clears the mute and republishes the list with it 
         tacky chats unmute -acc $acc -jid alice@example.com
         list [mute_policy alice@example.com] [mute_published_list]
     } -result {{0 1 {}} {{alice@example.com 0 1 {}}}}
+
+test mute-unmute-room-is-mentions-only \
+    {chats unmute on a room lands on the room's default, muted with mentions through, and publishes it so; a room on every message is set with notify set -muted 0 and keeps it} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        tacky chats mute -acc $acc -jid $room
+        $::_client conn clear
+        tacky chats unmute -acc $acc -jid $room
+        set after [mute_policy $room]
+        set list [mute_published_list]
+        $::_client notify set -chat $room -muted 0
+        list $after $list [mute_policy $room]
+    } -result {{1 1 {}} {{room@conf.example.com?join 1 1 {}}} {0 1 {}}}
 
 test mute-settings-event-carries-until {notify <Settings> reports the mute with its until} \
     {*}$mute_env -body {

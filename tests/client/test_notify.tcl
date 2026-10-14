@@ -398,6 +398,30 @@ test notify-room-xep0492-never-silences-a-fetched-message \
         list [notify_policy room@conf.example.com] [notify_jids]
     } -result {{1 0} {}}
 
+test notify-room-timed-mute-lapses-to-mentions-only \
+    {a room muted for a time (even with mentions off) is back on mentions only once the time has passed: ordinary traffic stays silent, a mention alerts; a 1:1 chat's lapsed mute lets everything through} \
+    {*}$notify_common -body {
+        notify_join room@conf.example.com me
+        set gone [expr {[clock seconds] - 5}]
+        tacky notify set -acc $acc -chat room@conf.example.com?join -muted 1 -mentions 0 -until $gone
+        tacky notify set -acc $acc -chat alice@example.com -muted 1 -until $gone
+        notify_room_message room@conf.example.com bob "good morning all"
+        notify_room_message room@conf.example.com bob "me: there?" r2
+        notify_incoming "hello"
+        list [notify_policy room@conf.example.com] [notify_jids] [lmap a $::alerts { lindex $a 1 }]
+    } -result {{1 1} {room@conf.example.com?join alice@example.com} {1 0}}
+
+test notify-room-unmute-is-mentions-only \
+    {chats unmute on a muted room returns it to mentions only, not to every message} \
+    {*}$notify_common -body {
+        notify_join room@conf.example.com me
+        tacky chats mute -acc $acc -jid room@conf.example.com?join
+        tacky chats unmute -acc $acc -jid room@conf.example.com?join
+        notify_room_message room@conf.example.com bob "good morning all"
+        notify_room_message room@conf.example.com bob "me: there?" r2
+        list [notify_policy room@conf.example.com] [lmap a $::alerts { lindex $a 1 }]
+    } -result {{1 1} 1}
+
 test notify-room-xep0492-always-is-shown-unmuted \
     {with no policy of our own a bookmark's XEP-0492 always governs: notify get says unmuted, and every message alerts, live or fetched} \
     {*}$notify_common -body {

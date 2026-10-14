@@ -3441,7 +3441,7 @@
         },
         "unmute": {
           "kind": "request",
-          "doc": "Unmute a chat.",
+          "doc": "Unmute a chat: a 1:1 chat alerts on every message again, a room goes back to its default, muted with mentions through (a room that should alert on all of its traffic is set with `notify set -muted 0`).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

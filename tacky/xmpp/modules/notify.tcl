@@ -20,9 +20,11 @@
 # setting (ShouldNotify says the order). Rooms default to muted, which leaves a public room pinging on your
 # nick alone. A mute may carry `until` (NOTIFY.md 2): "" for no limit on an
 # unmuted chat, `never` for a permanent mute, or epoch seconds after which
-# the chat counts as unmuted again -- applied on every read, so nothing has
-# to fire at the moment it expires. The policy is device-local here; the
-# chatsync module mirrors it to the account's other devices over PEP.
+# the chat returns to its kind's default (DefaultPolicy: a room to muted
+# with mentions through, a 1:1 chat to unmuted) -- applied on every read,
+# so nothing has to fire at the moment it lapses. The policy is device-local
+# here; the chatsync module mirrors it to the account's other devices over
+# PEP.
 #
 #   notify get -chat J                 -> {muted B mentions B until U}
 #                                         (U "" | never | RFC 3339 on the wire;
@@ -94,11 +96,18 @@ snit::type tacky_notify {
         set policy [$self Store notifyPolicy $chat]
         set until [$self Until $chat]
         if {[string is entier -strict $until] && $until <= [clock seconds]} {
-            # Expired: the chat is unmuted from here on, and stays so.
+            # Lapsed: the chat is back at its kind's default from here on,
+            # and stays so. A 1:1 chat is unmuted; a room is muted with
+            # mentions through again, not "every message", which is a
+            # policy nobody chose and which the push lists (ownLevel) would
+            # say too, so every room message would reach the phone.
             set until ""
-            if {[dict get $policy muted]} {
-                dict set policy muted 0
-                $self Store setNotifyPolicy $chat 0 [dict get $policy mentions]
+            set default [DefaultPolicy $chat]
+            if {[dict get $policy muted] != [dict get $default muted]
+                    || [dict get $policy mentions] != [dict get $default mentions]} {
+                set policy $default
+                $self Store setNotifyPolicy $chat \
+                    [dict get $policy muted] [dict get $policy mentions]
             }
             $self SetUntil $chat ""
         }
@@ -145,6 +154,14 @@ snit::type tacky_notify {
             dict set all $chat $until
         }
         $client setting set -key notify_until -value $all
+    }
+
+    # The policy of a chat nobody set one for (messagestore notifyPolicy
+    # says the same): a room muted with mentions through, a 1:1 chat
+    # unmuted. Where a mute lapses and where `chats unmute` lands.
+    proc DefaultPolicy {chat} {
+        set room [string match {*\?join} $chat]
+        return [dict create muted [expr {$room ? 1 : 0}] mentions 1]
     }
 
     proc UntilWire {until} {

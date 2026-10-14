@@ -388,11 +388,17 @@ snit::type tacky_chatsync {
         return [$client notify get -chat $jid]
     }
 
+    # Unmute lands on the kind's default (tacky_notify::DefaultPolicy): a
+    # 1:1 chat unmuted, a room muted with mentions through -- the room was
+    # never on "every message" before the mute, and a mute's lapse ends the
+    # same way (notify.tcl OwnPolicy). A room that should alert on all of
+    # its traffic is set so with `notify set -muted 0`.
     tackymethod unmute {args} {
         array set opts $args
         set jid $opts(-jid)
-        set pol [$client notify get -chat $jid]
-        $client notify set -chat $jid -muted 0 -mentions [dict get $pol mentions] -until ""
+        set default [::tacky_notify::DefaultPolicy $jid]
+        $client notify set -chat $jid -muted [dict get $default muted] \
+            -mentions [dict get $default mentions] -until ""
         return [$client notify get -chat $jid]
     }
 
@@ -432,13 +438,26 @@ snit::type tacky_chatsync {
         $self PublishMutes
     }
 
+    # A mute whose end has passed goes out as what the lapse made of it
+    # (notify get, the expiry applied: the kind's default), never as the
+    # mute it was with the end cut off, which another device would read as
+    # a mute for good; the mirror follows.
     method PublishMutes {} {
         set now [clock seconds]
+        set lapsed 0
         set node [j chats -ns $NS_MUTE {
             dict for {jid pol} $Mutes {
                 set until [dict get $pol until]
                 if {[string is entier -strict $until]} {
-                    if {$until <= $now} { set until "" } else { set until [EpochToRfc3339 $until] }
+                    if {$until <= $now} {
+                        set pol [$client notify get -chat $jid]
+                        dict set pol until ""
+                        dict set Mutes $jid $pol
+                        set lapsed 1
+                        set until ""
+                    } else {
+                        set until [EpochToRfc3339 $until]
+                    }
                 }
                 if {$until eq ""} {
                     j chat -jid $jid -muted [dict get $pol muted] -mentions [dict get $pol mentions]
@@ -447,6 +466,7 @@ snit::type tacky_chatsync {
                 }
             }
         }]
+        if {$lapsed} { $self SaveMutes }
         set payload [$self StatePayloadOut $NS_MUTE $node]
         $client pubsub publishPrivate $NS_MUTE [j item -id $MUTE_ITEM { j #as-is $payload }] \
             [::xmpp::client::pte_seal::privateOptions 1] [mymethod OnPublishResult mutes]
