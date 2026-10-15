@@ -84,10 +84,12 @@ devices': `fingerprint [tacky::omemo::ratchet store identity $store]` is our own
 | command | result |
 |---|---|
 | `tacky::omemo::ratchet session initiate STORE -identity KEY -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}? ?-profile PROFILE?` | SESSION of that profile, started from a peer's bundle as the initiator; the identity and signature in the profile's forms (`v2`: the bundle's `<ik>` and its Ed25519 signature). `-signed_prekey` is the dict `store bundle` gives under `signed_prekey`, `-prekey` one element of its `prekeys` (the caller picks one at random; without it a bundle with no pre-keys still starts a session). CRYPTO when the signature does not verify under the identity |
+| `tacky::omemo::ratchet session restart SESSION STORE -identity KEY -signed_prekey {id N key KEY signature SIG} ?-prekey {id N key KEY}?` | empty: SESSION started over in place from the peer's bundle, as `initiate` would under the session's profile, the state it replaces kept as the previous one, so a message the peer still sends under it opens until the peer has taken the new key exchange (which the session's next `encrypt_key` carries). For re-keying on a refusal anyone can forge (GAP, PREKEY) without losing a session that works. IDENTITY, nothing changed, when the bundle's identity is not the session's; CRYPTO as for `initiate`. Persist the session |
 | `tacky::omemo::ratchet session accept STORE BYTES ?-profile PROFILE?` | `{session SESSION key_material BYTES used_prekey N}`: a session started as the responder from a pre-key message (`prekey='true'`; `v2`: an OMEMOKeyExchange, `kex='true'`) of a device we have no session with. N is the one-time pre-key it consumed, 0 for none. Persist the store, `refill_prekeys` and republish |
 | `tacky::omemo::ratchet session encrypt_key SESSION STORE MATERIAL` | `{bytes BYTES prekey 0\|1}`: the `<key>` element's bytes, and whether it carries `prekey='true'` (`v2`: `kex='true'`). MATERIAL is `payload seal`'s `key_material`, or for a heartbeat empty (`legacy`) or 32 zero bytes (`v2`, XEP-0384 0.8's empty message) |
-| `tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY` | `{key_material BYTES used_prekey N}`: a `<key>` unwrapped; PREKEY is the element's `prekey` attribute as a boolean. Our heartbeats unwrap to empty material (other clients' carry some: a heartbeat is a message without `<payload>`). A pre-key message with a new base key restarts the session in place, and may consume a pre-key like `accept` (N then not 0); the state it replaces is kept and tried on a message the new one refuses. A pre-key message accepted before and no longer the session's is STATE; one that would restart it under another identity key is IDENTITY, nothing changed |
+| `tacky::omemo::ratchet session decrypt_key SESSION STORE BYTES PREKEY` | `{key_material BYTES used_prekey N}`: a `<key>` unwrapped; PREKEY is the element's `prekey` attribute as a boolean. Our heartbeats unwrap to empty material (other clients' carry some: a heartbeat is a message without `<payload>`). A pre-key message with a new base key restarts the session in place, and may consume a pre-key like `accept` (N then not 0); the state it replaces is kept and tried on a message the new one refuses. A message unwrapped before, or a pre-key message accepted before and no longer the session's, is STATE; one that would restart it under another identity key is IDENTITY, nothing changed; a message too far ahead is GAP, a pre-key message naming a pre-key the store no longer has PREKEY |
 | `tacky::omemo::ratchet session wants_heartbeat SESSION` | 1 when 53 messages have been unwrapped since we last wrapped one for this session: send a heartbeat. Else 0 |
+| `tacky::omemo::ratchet session restart_pending SESSION` | 1 when the session was started over (`restart`) and the peer has not answered the new key exchange yet, the state before still kept as the previous one; else 0. Another `restart` now would let that state go while the peer may still send under it: send the session's next message (`encrypt_key`, which carries the exchange again) instead |
 | `tacky::omemo::ratchet session remote_identity SESSION` | KEY, the peer's identity, in the session's profile's encoding (`v2`: the Ed25519 key as the peer published it) |
 | `tacky::omemo::ratchet session prekey_identity BYTES ?-profile PROFILE?` | KEY, the identity a pre-key message of that profile claims, unverified, in its encoding: what to record when `decrypt_key` raised IDENTITY. ENCODING when BYTES is not such a pre-key message |
 | `tacky::omemo::ratchet session profile SESSION` | `legacy` or `v2` |
@@ -100,7 +102,7 @@ What to persist when (the ABI's rule): the store after `accept`,
 and a `decrypt_key` of a pre-key message; the session after every
 `encrypt_key` and `decrypt_key`. After `accept` or a `decrypt_key` of a
 pre-key message, write the store and the session in one transaction: the
-store alone leaves the peer's repeated pre-key messages refused (STATE),
+store alone leaves the peer's repeated pre-key messages refused (PREKEY),
 the session alone leaves the one-time pre-key usable again. A command
 that raises has changed nothing: a refused message leaves session and store
 as they were.
@@ -124,10 +126,13 @@ the prefix; scripts match on NAME (`lindex $::errorCode 3`):
 | `RANDOM` | -1 | the operating system gave no random bytes |
 | `ENCODING` | -2 | bytes that are not the message, record or key they claim to be. The glue raises it too for a KEY that is not 32 bytes, a SIG not 64, an id out of range, and an `-signed_prekey` or `-prekey` dict missing a field |
 | `CRYPTO` | -3 | a MAC, tag or signature that does not verify: forged, corrupted, or a session the peer no longer has |
-| `STATE` | -4 | the ratchet cannot take this step: a pre-key the store no longer has, a message unwrapped before, a counter too far ahead; also a panic caught in the crate. The session may need starting over |
+| `STATE` | -4 | the ratchet has moved past this message: one unwrapped before, a pre-key message whose exchange was accepted before and is no longer the session's, a counter at its end. A duplicate; the session is fine |
 | `NULL` | -5 | a NULL where the ABI wanted a pointer; the glue never passes one, so only a fault reaches it |
 | `LENGTH` | -6 | a result that did not fit; the glue sizes every buffer, so likewise |
 | `IDENTITY` | -7 | a pre-key message that verified but would restart a session under another identity key: nothing changed; `session prekey_identity` gives the key it claims, and only `session accept` starts a session with it, once the caller trusts it |
+| `GAP` | -8 | a message more than 2000 keys ahead of its chain, refused before its MAC (anyone can forge one). Real, the peer's chain ran away from ours: `session restart` mends it. Nothing changed |
+| `PREKEY` | -9 | a pre-key message naming a one-time or signed pre-key the store no longer has, refused before any check (anyone can forge one), under both profiles. Real, the peer holds a session we cannot have: `session restart` (or a fresh `initiate` where there is no session) mends it. Nothing changed |
+| `INTERNAL` | -10 | a panic caught in the crate: the ratchet's own fault, not the input's. Nothing changed |
 | `OTHER` | the code | a status the glue does not know |
 | `BAD_HANDLE` | -1 | a STORE or SESSION this interpreter does not have (freed, or the other kind) |
 

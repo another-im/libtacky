@@ -26,7 +26,7 @@ pub const TACKY_OMEMO_E_RANDOM: c_int = -1;
 pub const TACKY_OMEMO_E_ENCODING: c_int = -2;
 /// [`Error::Crypto`].
 pub const TACKY_OMEMO_E_CRYPTO: c_int = -3;
-/// [`Error::State`], or a panic was caught.
+/// [`Error::State`].
 pub const TACKY_OMEMO_E_STATE: c_int = -4;
 /// A null pointer where something was expected.
 pub const TACKY_OMEMO_E_NULL: c_int = -5;
@@ -34,6 +34,13 @@ pub const TACKY_OMEMO_E_NULL: c_int = -5;
 pub const TACKY_OMEMO_E_LENGTH: c_int = -6;
 /// [`Error::Identity`].
 pub const TACKY_OMEMO_E_IDENTITY: c_int = -7;
+/// [`Error::Gap`].
+pub const TACKY_OMEMO_E_GAP: c_int = -8;
+/// [`Error::Prekey`].
+pub const TACKY_OMEMO_E_PREKEY: c_int = -9;
+/// A panic was caught at the boundary: a fault of the ratchet's own, not
+/// of anything the caller passed.
+pub const TACKY_OMEMO_E_INTERNAL: c_int = -10;
 
 /// OMEMO 0.3, `eu.siacs.conversations.axolotl` ([`Legacy::ID`]).
 pub const TACKY_OMEMO_PROFILE_LEGACY: c_int = 1;
@@ -85,6 +92,8 @@ fn code(error: Error) -> c_int {
         Error::Encoding => TACKY_OMEMO_E_ENCODING,
         Error::Crypto => TACKY_OMEMO_E_CRYPTO,
         Error::State => TACKY_OMEMO_E_STATE,
+        Error::Gap => TACKY_OMEMO_E_GAP,
+        Error::Prekey => TACKY_OMEMO_E_PREKEY,
         Error::Identity => TACKY_OMEMO_E_IDENTITY,
     }
 }
@@ -93,7 +102,7 @@ fn code(error: Error) -> c_int {
 /// asserted because what a panic interrupts is a copy or a value not yet
 /// handed to the caller: handles are written last.
 fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
-    catch_unwind(AssertUnwindSafe(f)).map_or(TACKY_OMEMO_E_STATE, |status| status.map_or_else(|code| code, |()| 0))
+    catch_unwind(AssertUnwindSafe(f)).map_or(TACKY_OMEMO_E_INTERNAL, |status| status.map_or_else(|code| code, |()| 0))
 }
 
 /// The value at `ptr`: a handle, or a fixed-size argument.
@@ -448,6 +457,35 @@ pub unsafe extern "C" fn tacky_omemo_session_initiate_profile(profile_number: c_
     })
 }
 
+/// The session started over from the peer's bundle, its old state kept as
+/// the previous one.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_restart`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_restart(session: *mut Omemo, store: *const Store, identity: *const Key, signed_prekey_id: u32, signed_prekey: *const Key, signature: *const Signature, prekey_id: u32, prekey: *const Key) -> c_int {
+    run(|| {
+        // Ids are never 0 (a bundle without a pre-key passes NULL).
+        if prekey_id == 0 && !prekey.is_null() {
+            return Err(TACKY_OMEMO_E_ENCODING);
+        }
+        // SAFETY: the header asks for a live session, not in use elsewhere, a live store, the bundle's keys and signature readable and `prekey` NULL or readable.
+        let (session, store, bundle) = unsafe {
+            let bundle = PeerBundle {
+                identity: *get(identity)?,
+                signed_prekey: (signed_prekey_id, *get(signed_prekey)?),
+                signature: *get(signature)?,
+                prekey: prekey.as_ref().map(|key| (prekey_id, *key)),
+            };
+            (get_mut(session)?, get(store)?, bundle)
+        };
+        let mut next = session.clone();
+        next.restart(store, &bundle).map_err(code)?;
+        *session = next;
+        Ok(())
+    })
+}
+
 /// A session accepted from the peer's first pre-key message, OMEMO 0.3.
 ///
 /// # Safety
@@ -559,6 +597,16 @@ pub unsafe extern "C" fn tacky_omemo_session_profile(session: *const Omemo, out:
 pub unsafe extern "C" fn tacky_omemo_session_wants_heartbeat(session: *const Omemo) -> c_int {
     // SAFETY: the header asks for a live session or NULL.
     unsafe { session.as_ref() }.is_some_and(AnySession::wants_heartbeat).into()
+}
+
+/// 1 when a restart is waiting for the peer's answer, else 0.
+///
+/// # Safety
+/// As the header states for `tacky_omemo_session_restart_pending`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_omemo_session_restart_pending(session: *const Omemo) -> c_int {
+    // SAFETY: the header asks for a live session or NULL.
+    unsafe { session.as_ref() }.is_some_and(AnySession::restart_pending).into()
 }
 
 /// The peer's identity public key.
@@ -681,12 +729,12 @@ mod tests {
 
     #[test]
     fn a_panic_is_reported_not_unwound() {
-        assert_eq!(run(|| panic!("below the boundary")), TACKY_OMEMO_E_STATE);
+        assert_eq!(run(|| panic!("below the boundary")), TACKY_OMEMO_E_INTERNAL);
     }
 
     #[test]
     fn errors_map_to_their_codes() {
-        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State, Error::Identity].map(code);
-        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE, TACKY_OMEMO_E_IDENTITY]);
+        let codes = [Error::Random, Error::Encoding, Error::Crypto, Error::State, Error::Gap, Error::Prekey, Error::Identity].map(code);
+        assert_eq!(codes, [TACKY_OMEMO_E_RANDOM, TACKY_OMEMO_E_ENCODING, TACKY_OMEMO_E_CRYPTO, TACKY_OMEMO_E_STATE, TACKY_OMEMO_E_GAP, TACKY_OMEMO_E_PREKEY, TACKY_OMEMO_E_IDENTITY]);
     }
 }

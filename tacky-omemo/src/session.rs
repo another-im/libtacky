@@ -195,9 +195,28 @@ impl<P: Profile> Session<P> {
         Ok(Self::typed(State::initiate::<P>(store, bundle)?, None, Vec::new()))
     }
 
+    /// Start the session over from the peer's bundle, as
+    /// [`Session::initiate`] does, keeping the state it replaces as the
+    /// previous one (the one before that is let go): a message the peer
+    /// still sends under the old state opens on it, as after a restart
+    /// from the peer's side, until the peer has taken the new key exchange.
+    /// A host re-keying a session that may still be good -- on a message
+    /// refused before any check, which anyone can forge -- loses nothing
+    /// that worked. [`Error::Identity`] when the bundle's identity is not
+    /// the session's, with nothing changed: that is a new session, not
+    /// this one started over.
+    pub fn restart(&mut self, store: &Store, bundle: &PeerBundle) -> Result<(), Error> {
+        let state = State::initiate::<P>(store, bundle)?;
+        if state.remote_identity != self.state.remote_identity {
+            return Err(Error::Identity);
+        }
+        self.previous = Some(std::mem::replace(&mut self.state, state));
+        Ok(())
+    }
+
     /// Accept a session as the responder (Bob) from the first message a
     /// peer sent us: a pre-key message. The one-time pre-key it names is
-    /// taken from the store (consumed; [`Error::State`] when the store no
+    /// taken from the store (consumed; [`Error::Prekey`] when the store no
     /// longer has it or the signed pre-key), X3DH runs with our keys, and
     /// the message inside is unwrapped at once.
     pub fn accept(store: &mut Store, prekey_message: &[u8]) -> Result<(Self, Unwrapped), Error> {
@@ -224,9 +243,13 @@ impl<P: Profile> Session<P> {
     /// restarts the session from our side with the store's keys, as the
     /// peer evidently did from theirs, and the state it replaces is kept as
     /// the previous. A ratchet message the current state refuses is tried
-    /// on the previous one, which becomes current if it opens it. The MAC
+    /// on the previous one, which becomes current if it opens it; one the
+    /// previous state has read before is [`Error::State`] whatever the
+    /// current one said. The MAC
     /// is checked before anything is believed ([`Error::Crypto`]); a
-    /// message too far ahead is [`Error::State`]. A restart under another
+    /// message too far ahead is [`Error::Gap`], a restart naming a pre-key
+    /// the store no longer has [`Error::Prekey`], both refused before any
+    /// check and so possibly forged. A restart under another
     /// identity key than the session's is [`Error::Identity`], once the
     /// message has verified, and changes nothing: anyone can make a valid
     /// key exchange from our public bundle, so a new identity under a
@@ -270,9 +293,17 @@ impl<P: Profile> Session<P> {
         };
         if let Some(previous) = self.previous.as_ref().filter(|_| refused != Error::Encoding) {
             let mut state = previous.clone();
-            if let Ok(key_material) = state.receive::<P>(&our_identity, bytes) {
-                self.keep(state, false);
-                return Ok(Unwrapped { key_material, used_prekey: None });
+            match state.receive::<P>(&our_identity, bytes) {
+                Ok(key_material) => {
+                    self.keep(state, false);
+                    return Ok(Unwrapped { key_material, used_prekey: None });
+                }
+                // Read before, under the previous state: a duplicate, as
+                // libsignal answers whichever of its states knows the
+                // message, not the current state's failure to take it as
+                // a ratchet step (Crypto), which a host heals.
+                Err(Error::State) => return Err(Error::State),
+                Err(_) => {}
             }
         }
         Err(refused)
@@ -293,6 +324,16 @@ impl<P: Profile> Session<P> {
     /// since we last sent one.
     pub fn wants_heartbeat(&self) -> bool {
         self.state.since_sent >= HEARTBEAT_AFTER
+    }
+
+    /// Whether the session was started over ([`Session::restart`]) and the
+    /// peer has not answered the new key exchange yet: the current state
+    /// still sends it, the previous one is the state before. Another restart
+    /// now would let that previous state go, which the peer may still be
+    /// sending under; a host that wants the exchange through sends the
+    /// current state's next message, which carries it again.
+    pub fn restart_pending(&self) -> bool {
+        self.state.pending.is_some() && self.previous.is_some()
     }
 
     /// The peer's identity public key, in the profile's encoding (X25519
@@ -429,6 +470,11 @@ impl AnySession {
         }
     }
 
+    /// [`Session::restart`].
+    pub fn restart(&mut self, store: &Store, bundle: &PeerBundle) -> Result<(), Error> {
+        each!(self, s => s.restart(store, bundle))
+    }
+
     /// [`Session::encrypt_key`].
     pub fn encrypt_key(&mut self, store: &Store, key_material: &[u8]) -> Result<(Vec<u8>, bool), Error> {
         each!(self, s => s.encrypt_key(store, key_material))
@@ -442,6 +488,11 @@ impl AnySession {
     /// [`Session::wants_heartbeat`].
     pub fn wants_heartbeat(&self) -> bool {
         each!(self, s => s.wants_heartbeat())
+    }
+
+    /// [`Session::restart_pending`].
+    pub fn restart_pending(&self) -> bool {
+        each!(self, s => s.restart_pending())
     }
 
     /// [`Session::remote_identity`], in the session's profile's encoding.
@@ -588,9 +639,9 @@ impl State {
     /// names, the latter taken out of `store`, against the peer's identity
     /// and base key.
     fn respond<P: Profile>(store: &mut Store, message: &PreKeyMessage) -> Result<Self, Error> {
-        let signed = store.signed_prekey(message.signed_prekey_id).ok_or(Error::State)?.clone();
+        let signed = store.signed_prekey(message.signed_prekey_id).ok_or(Error::Prekey)?.clone();
         let prekey = match message.prekey_id {
-            Some(id) => Some(store.take_prekey(id).ok_or(Error::State)?),
+            Some(id) => Some(store.take_prekey(id).ok_or(Error::Prekey)?),
             // Nothing is consumed, so the store remembers the base key
             // instead, for as long as the signed pre-key lives.
             None => {
@@ -762,12 +813,12 @@ impl State {
 
     /// SkipMessageKeys: the receiving chain's keys up to message `until`,
     /// kept for messages still on their way. Nothing without a receiving
-    /// chain; [`Error::State`] past [`MAX_SKIP`], so a forged counter
+    /// chain; [`Error::Gap`] past [`MAX_SKIP`], so a forged counter
     /// cannot make us derive without end.
     fn skip(&mut self, until: u32) -> Result<(), Error> {
         let Some(dh) = self.their_ratchet else { return Ok(()) };
         if until.saturating_sub(self.received) > MAX_SKIP {
-            return Err(Error::State);
+            return Err(Error::Gap);
         }
         // Room first: the state is a clone whose vector is full, and a
         // push past it would free every seed in it unwiped.
@@ -949,7 +1000,7 @@ mod tests {
             assert_eq!(b.remote_identity(), &alice.identity().public);
             if let Some((id, _)) = bundle.prekey {
                 assert!(bob.bundle().prekeys.iter().all(|(other, _)| *other != id), "the pre-key is consumed");
-                assert_eq!(Omemo::accept(&mut bob.clone(), &first).unwrap_err(), Error::State, "and cannot be used again");
+                assert_eq!(Omemo::accept(&mut bob.clone(), &first).unwrap_err(), Error::Prekey, "and cannot be used again");
             }
 
             // The repeat is taken by the session it started, consuming nothing.
@@ -1091,7 +1142,7 @@ mod tests {
         let (next, _) = a.encrypt_key(&alice, b"new chain").unwrap();
         assert_eq!(wire::parse_message::<Legacy>(&next).unwrap().header.pn, MAX_SKIP + 3);
         let before = b.to_bytes();
-        assert_eq!(b.decrypt_key(&mut bob, &next, false).unwrap_err(), Error::State);
+        assert_eq!(b.decrypt_key(&mut bob, &next, false).unwrap_err(), Error::Gap);
         assert_eq!(b.to_bytes(), before);
     }
 
@@ -1123,7 +1174,7 @@ mod tests {
         assert_eq!(*unwrapped.key_material, b"first", "one rotation old");
         bob.rotate_signed_prekey().unwrap();
         let store = bob.clone();
-        assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::State, "two rotations old");
+        assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::Prekey, "two rotations old");
         assert_eq!(bob, store);
     }
 
@@ -1137,7 +1188,7 @@ mod tests {
         assert!(Omemo::accept(&mut bob.clone(), &late).is_ok(), "within the window");
         bob.forget_previous_signed_prekey();
         let store = bob.clone();
-        assert_eq!(Omemo::accept(&mut bob, &late).unwrap_err(), Error::State);
+        assert_eq!(Omemo::accept(&mut bob, &late).unwrap_err(), Error::Prekey);
         assert_eq!(bob, store);
     }
 
@@ -1172,7 +1223,7 @@ mod tests {
         let last = sent.len() - 1;
 
         let before = b.to_bytes();
-        assert_eq!(b.decrypt_key(&mut bob, &sent[last], false).unwrap_err(), Error::State);
+        assert_eq!(b.decrypt_key(&mut bob, &sent[last], false).unwrap_err(), Error::Gap);
         assert_eq!(b.to_bytes(), before);
 
         // 1500 keys skipped, the oldest 500 of them dropped at once.
@@ -1255,8 +1306,8 @@ mod tests {
         let (first, _) = a.encrypt_key(&alice, b"first").unwrap();
         let parsed = wire::parse_prekey_message::<Legacy>(&first).unwrap();
         let cases = [
-            (PreKeyMessage { prekey_id: Some(u32::MAX), ..parsed.clone() }, Error::State),
-            (PreKeyMessage { signed_prekey_id: u32::MAX, ..parsed.clone() }, Error::State),
+            (PreKeyMessage { prekey_id: Some(u32::MAX), ..parsed.clone() }, Error::Prekey),
+            (PreKeyMessage { signed_prekey_id: u32::MAX, ..parsed.clone() }, Error::Prekey),
             // A low-order base key makes an all-zero agreement.
             (PreKeyMessage { base: [0; 32], ..parsed }, Error::Crypto),
         ];
@@ -1512,7 +1563,7 @@ mod tests {
         bob.rotate_signed_prekey().unwrap();
         assert_eq!(Omemo::accept(&mut bob.clone(), &first).unwrap_err(), Error::State);
         bob.rotate_signed_prekey().unwrap();
-        assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::State);
+        assert_eq!(Omemo::accept(&mut bob, &first).unwrap_err(), Error::Prekey);
     }
 
     #[test]
@@ -1921,5 +1972,102 @@ mod tests {
         let (bytes, _) = a.encrypt_key(&alice, b"second").unwrap();
         let _: Zeroizing<Vec<u8>> = b.decrypt_key(&mut bob, &bytes, true).unwrap().key_material;
         let _: Zeroizing<Vec<u8>> = b.to_bytes();
+    }
+
+    #[test]
+    fn a_prekey_message_naming_a_prekey_we_lack_on_a_session_is_prekey_and_changes_nothing() {
+        let (alice, _, mut bob, mut b) = established();
+        // A key exchange against a one-time pre-key id Bob never had, as
+        // anyone can make one from his bundle: refused before any check.
+        let mut lacking = bundle_of(&bob, true);
+        lacking.prekey = lacking.prekey.map(|(_, key)| (u32::MAX, key));
+        let mut forged = Omemo::initiate(&alice, &lacking).unwrap();
+        let (bytes, prekey) = forged.encrypt_key(&alice, b"never read").unwrap();
+        assert!(prekey);
+        let (session, store) = (b.to_bytes(), bob.clone());
+        assert_eq!(b.decrypt_key(&mut bob, &bytes, true).unwrap_err(), Error::Prekey);
+        assert_eq!((b.to_bytes(), &bob), (session.clone(), &store));
+        // The same against a signed pre-key Bob does not have.
+        let mut unsigned = bundle_of(&bob, true);
+        unsigned.signed_prekey.0 = u32::MAX;
+        let (bytes, _) = Omemo::initiate(&alice, &unsigned).unwrap().encrypt_key(&alice, b"never read").unwrap();
+        assert_eq!(b.decrypt_key(&mut bob, &bytes, true).unwrap_err(), Error::Prekey);
+        assert_eq!((b.to_bytes(), &bob), (session, &store));
+    }
+
+    #[test]
+    fn a_restart_keeps_the_old_state_and_both_sides_converge() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        // Bob re-keys a session that still works (a forged refusal made
+        // him); Alice has not seen his key exchange yet and goes on.
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        let (heal, prekey) = b.encrypt_key(&bob, b"").unwrap();
+        assert!(prekey, "the new state's first message carries its key exchange");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"under the old state");
+        deliver(&bob, &mut b, &mut alice, &mut a, b"answered under it too");
+        // The key exchange reaches her: she starts over from it, and the
+        // two talk under the new state.
+        assert_eq!(*a.decrypt_key(&mut alice, &heal, true).unwrap().key_material, b"");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"under the new state");
+        deliver(&bob, &mut b, &mut alice, &mut a, b"and back");
+        deliver(&alice, &mut a, &mut bob, &mut b, b"onwards");
+        let restored = Omemo::from_bytes(&b.to_bytes()).unwrap();
+        assert_eq!(restored, b);
+    }
+
+    #[test]
+    fn a_gap_past_max_skip_is_gap_and_a_restart_brings_the_peer_back() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        let sent: Vec<_> = (0..MAX_SKIP + 2).map(|_| a.encrypt_key(&alice, b"k").unwrap().0).collect();
+        let (session, store) = (b.to_bytes(), bob.clone());
+        assert_eq!(b.decrypt_key(&mut bob, &sent[sent.len() - 1], false).unwrap_err(), Error::Gap);
+        assert_eq!((b.to_bytes(), &bob), (session, &store));
+        // Bob starts over; Alice takes his key exchange, and her next
+        // message reads, while the old chain stays out of reach.
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        let (heal, _) = b.encrypt_key(&bob, b"").unwrap();
+        a.decrypt_key(&mut alice, &heal, true).unwrap();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"read again");
+        deliver(&bob, &mut b, &mut alice, &mut a, b"and answered");
+    }
+
+    #[test]
+    fn a_restart_from_another_identitys_bundle_is_identity_and_changes_nothing() {
+        let (alice, _, bob, mut b) = established();
+        let stranger = Store::generate().unwrap();
+        let before = b.to_bytes();
+        assert_eq!(b.restart(&bob, &bundle_of(&stranger, true)).unwrap_err(), Error::Identity);
+        assert_eq!(b.to_bytes(), before);
+        assert!(b.restart(&bob, &bundle_of(&alice, false)).is_ok());
+    }
+
+    #[test]
+    fn a_message_read_before_a_restart_and_delivered_again_is_state() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        let (read, _) = a.encrypt_key(&alice, b"read once").unwrap();
+        assert_eq!(*b.decrypt_key(&mut bob, &read, false).unwrap().key_material, b"read once");
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        let (session, store) = (b.to_bytes(), bob.clone());
+        assert_eq!(b.decrypt_key(&mut bob, &read, false).unwrap_err(), Error::State, "not the new state's Crypto");
+        assert_eq!((b.to_bytes(), &bob), (session, &store));
+        // And once the peer has taken the restart, the same.
+        let (heal, _) = b.encrypt_key(&bob, b"").unwrap();
+        a.decrypt_key(&mut alice, &heal, true).unwrap();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"under the new state");
+        assert_eq!(b.decrypt_key(&mut bob, &read, false).unwrap_err(), Error::State);
+    }
+
+    #[test]
+    fn a_restart_is_pending_until_the_peer_answers_it() {
+        let (mut alice, mut a, mut bob, mut b) = established();
+        assert!(!b.restart_pending(), "an established session");
+        assert!(!Omemo::initiate(&bob, &bundle_of(&alice, true)).unwrap().restart_pending(), "a fresh one has no previous state");
+        b.restart(&bob, &bundle_of(&alice, true)).unwrap();
+        assert!(b.restart_pending());
+        let (heal, _) = b.encrypt_key(&bob, b"").unwrap();
+        assert!(Omemo::from_bytes(&b.to_bytes()).unwrap().restart_pending(), "kept in the record");
+        a.decrypt_key(&mut alice, &heal, true).unwrap();
+        deliver(&alice, &mut a, &mut bob, &mut b, b"answered");
+        assert!(!b.restart_pending());
     }
 }

@@ -473,7 +473,7 @@ snit::type omemo_test_peer {
                 return [dict set d status no_session]
             }
         } trap {TACKY tacky::omemo} {err opts} {
-            return [dict set d status [dict get {CRYPTO crypto STATE duplicate ENCODING crypto} \
+            return [dict set d status [dict get {CRYPTO crypto STATE duplicate ENCODING crypto GAP crypto PREKEY crypto} \
                 [lindex [dict get $opts -errorcode] 3]]]
         }
         if {[dict get $r used_prekey]} { tacky::omemo::ratchet store refill_prekeys $Store }

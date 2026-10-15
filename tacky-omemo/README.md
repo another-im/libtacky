@@ -19,12 +19,12 @@ here stores, fetches or trusts anything.
 
 | file | what |
 |---|---|
-| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`, `Identity`), the `Profile` trait, `Legacy` (OMEMO 0.3) and `V2` (OMEMO 2) |
+| `src/lib.rs` | `Key`, `KeyPair`, `Error` (`Random`, `Encoding`, `Crypto`, `State`, `Gap`, `Prekey`, `Identity`), the `Profile` trait, `Legacy` (OMEMO 0.3) and `V2` (OMEMO 2) |
 | `src/protobuf.rs` | the varints and length-delimited fields OMEMO uses, written and read without a schema compiler |
 | `src/wire.rs` | the ratchet message and the pre-key message, with the profile's version byte, key prefix and MAC (appended for OMEMO 0.3, an `OMEMOAuthenticatedMessage` for OMEMO 2) |
 | `src/xeddsa.rs` | `sign` and `verify` as libsignal makes them; `sign_ed25519`, `verify_ed25519` and `ed25519_identity` as the specification makes them, for OMEMO 2; the two identity forms converted; over curve25519-dalek |
 | `src/store.rs` | `Store`: identity, signed pre-key (signed for both profiles) and the one before it, 100 one-time pre-keys, `Bundle` per profile, `to_bytes` |
-| `src/session.rs` | `Session<P>`: `initiate`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions; `AnySession`, either profile behind one type, and `record_profile` |
+| `src/session.rs` | `Session<P>`: `initiate`, `restart`, `accept`, `encrypt_key`, `decrypt_key`, `wants_heartbeat`, `to_bytes` and its versions; `AnySession`, either profile behind one type, and `record_profile` |
 | `src/payload.rs` | `seal` and `open`: AES-128-GCM with the key and tag wrapped together; `seal_v2` and `open_v2`: OMEMO 2's HKDF, AES-256-CBC and truncated HMAC |
 | `src/ffi.rs`, `include/tacky_omemo.h` | the C ABI: opaque store and session handles, status codes, every result into a caller's buffer |
 | `tests/ffi.rs` | the C ABI called as C would, a whole exchange through it alone, every code provoked, the header compiled with `-Werror` |
@@ -137,12 +137,25 @@ In short:
   cannot be recreated from one either.
 - The session's bytes carry a format version (2) and the profile; a record
   of version 1, from before 2026-10-07, is read and written back as 2.
-- A message replayed in the current chain is `State`. One from a chain the
+- A message replayed in the current chain is `State`, and so is one the
+  previous state has read, whatever the current state says of it. One from a chain the
   ratchet has left is `Crypto`, but for a repeated key exchange, which an
   initiator sends only on its first chain: `State`. libsignal remembers
   five old chains to tell the rest apart; this crate and picomemo do not.
 - Skipped message keys live in the session: up to 1000 of them, and at most
-  2000 skipped in one go (libsignal's limit). picomemo hands them to callbacks.
+  2000 skipped in one go (libsignal's limit): a message further ahead is
+  `Gap` (`TACKY_OMEMO_E_GAP`). picomemo hands them to callbacks.
+- A pre-key message naming a one-time or signed pre-key the store no longer
+  has is `Prekey` (`TACKY_OMEMO_E_PREKEY`), under both profiles. It and `Gap`
+  are refused before any check, so either may be forged; a real one means
+  the two sides have parted and only a new key exchange joins them again.
+  `restart` (`tacky_omemo_session_restart`) makes one from the peer's bundle
+  and keeps the state it replaces as the previous one, so a host re-keying
+  on such a refusal does not lose a session that still works
+  (`restart_pending` says when another restart would). libsignal tells the
+  two apart as well (an invalid pre-key id, a message too far into the
+  future); picomemo reports both as one error. A panic caught at the C boundary is
+  `TACKY_OMEMO_E_INTERNAL`, never mistaken for any of these.
 - A bundle without one-time pre-keys can still start a session. picomemo
   requires one.
 - One id counter serves both kinds of pre-key, where libsignal and picomemo
