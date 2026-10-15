@@ -24,7 +24,11 @@
 # naming no types is taken at its mechanism list, the exporter being RFC
 # 5802's meaning there; the end point alone (TLS 1.2) is not guessed at. A
 # stream under TLS counts as one that can bind even when its end point cannot
-# be computed (a certificate signed with a hash RFC 5929 gives no binding).
+# be computed (a certificate signed with a hash RFC 5929 gives no binding),
+# but only when this client runs that TLS itself: the browser build's wss://
+# is the browser's TLS, which gives the page no binding and names no version,
+# so there the stream binds to nothing and says `n` (ejabberd behind a TLS
+# proxy refuses `y` with "Invalid channel binding").
 #
 # The exception rule (R3). A certificate accepted only by the user's
 # time-limited exception (`exception` in the link, a pin not counting) may be
@@ -194,10 +198,19 @@ proc ::tacky::xmpp::session::sasl::Condition {node} {
 
 # -- the policy ----------------------------------------------------------------
 
-# What this stream can bind: {exporter BYTES end-point BYTES}, either "".
-# The TLS 1.2 exporter is not among them: SCRAM never binds to it.
+# What this stream can bind: {exporter BYTES end-point BYTES own-tls 0|1},
+# the bytes either "". The TLS 1.2 exporter is not among them: SCRAM never
+# binds to it.
 proc ::tacky::xmpp::session::sasl::Bindable {S} {
-    return [dict create exporter [Binding $S exporter] end-point [Binding $S end-point]]
+    return [dict create exporter [Binding $S exporter] end-point [Binding $S end-point] own-tls [OwnTls $S]]
+}
+
+# Whether this client runs the stream's TLS itself, and so could bind to it
+# in principle. Every TLS link of its own names its version; the browser
+# build's wss:// is encrypted by the browser, which names none.
+proc ::tacky::xmpp::session::sasl::OwnTls {S} {
+    set link [Get $S link]
+    return [expr {[Encrypted $S] && [dict exists $link tls_version] && [dict get $link tls_version] ne ""}]
 }
 
 # Whether a token or username would move a SASL message's field boundaries
@@ -249,7 +262,8 @@ proc ::tacky::xmpp::session::sasl::SelectWith {offered creds encrypted bindable 
     # its end point (a certificate signed with a hash RFC 5929 names no
     # binding for): -PLUS under a list naming no type it has is refused
     # there too, not answered with `n`.
-    set bindable [expr {$ours ne "" || $endPoint ne "" || $encrypted}]
+    set ownTls [expr {[dict exists $bindable own-tls] ? [dict get $bindable own-tls] : $encrypted}]
+    set bindable [expr {$ours ne "" || $endPoint ne "" || ($encrypted && $ownTls)}]
     set plusOffered [expr {"SCRAM-SHA-256-PLUS" in $offered || "SCRAM-SHA-1-PLUS" in $offered}]
     set named [expr {$cbtypes ne "absent"}]
 

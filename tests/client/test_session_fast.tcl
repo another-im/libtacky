@@ -100,7 +100,7 @@ test ht-token-for-a-binding-the-stream-lacks-is-an-explicit-error {an -EXPR toke
     list [llength [out]] [string match *HT-SHA-256-EXPR* $reason] [string match *no\ password* $reason]
 } -result {0 1 1}
 
-test ht-token-requests-prefer-the-strongest-binding {the mechanism asked for: nothing in the clear, -NONE under TLS with no binding, -EXPR with the exporter (and with the end point beside it), -ENDP over TLS 1.2 and never the 1.2 exporter, -NONE with only a 1.2 exporter; with -ENDP offered and no end point to compute (a certificate signed with a hash RFC 5929 names no binding for) nothing, under TLS 1.2 or not, rather than an unbound token (auth.rs token_requests_prefer_the_strongest_binding_this_stream_has)} -body {
+test ht-token-requests-prefer-the-strongest-binding {the mechanism asked for: nothing in the clear, -NONE under TLS with no binding, -EXPR with the exporter (and with the end point beside it), -ENDP over TLS 1.2 and never the 1.2 exporter, -NONE with only a 1.2 exporter; with -ENDP offered and no end point to compute (a certificate signed with a hash RFC 5929 names no binding for) nothing, under TLS 1.2 or not, rather than an unbound token, except on the browser's wss://, whose TLS this client never binds to (auth.rs token_requests_prefer_the_strongest_binding_this_stream_has)} -body {
     set all "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism><inline><fast xmlns='$NS_FAST'>\
         <mechanism>HT-SHA-256-NONE</mechanism><mechanism>HT-SHA-256-EXPR</mechanism><mechanism>HT-SHA-256-ENDP</mechanism></fast></inline></authentication>"
     set noEndp "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism><inline><fast xmlns='$NS_FAST'>\
@@ -111,14 +111,15 @@ test ht-token-requests-prefer-the-strongest-binding {the mechanism asked for: no
             $all {tls_version TLSv1.2} [dict create end-point $::arig::EP tls12-exporter $::arig::EX] \
             $noEndp {tls_version TLSv1.2} [dict create tls12-exporter $::arig::EX] \
             $all {tls_version TLSv1.2} [dict create tls12-exporter $::arig::EX] \
-            $all {tls_version TLSv1.2} {} $all {} {}] {
+            $all {tls_version TLSv1.2} {} $all {} {} \
+            $all {tls_version ""} {}] {
         arig::new -allow-plain 1
         arig::open $link $b
         feats $offer
         lappend out [attr [child [lindex [out] 0] request-token $NS_FAST] mechanism]
     }
     set out
-} -result {{} HT-SHA-256-NONE HT-SHA-256-EXPR HT-SHA-256-EXPR HT-SHA-256-ENDP HT-SHA-256-NONE {} {} {}}
+} -result {{} HT-SHA-256-NONE HT-SHA-256-EXPR HT-SHA-256-EXPR HT-SHA-256-ENDP HT-SHA-256-NONE {} {} {} HT-SHA-256-NONE}
 
 test ht-binding-data {an -EXPR token is unusable without an exporter, bound to the exporter with one, and presented with the TLS 1.2 exporter when that is all there is (auth.rs, the same case's data_for)} -body {
     set out {}
