@@ -168,6 +168,9 @@ snit::type tacky_client {
         if {$iq ne ""} {
             $iq configure -refuse [expr {$options($opt) ? "" : "account disabled"}]
         }
+        # An account enabled again is a client with a life ahead: the next
+        # disable's shutdown must run in full (the flag it set is cleared).
+        if {$options($opt)} { set Closed 0 }
     }
 
     # A disabled account does not dial.
@@ -181,8 +184,9 @@ snit::type tacky_client {
     # -client (tacky/xmpp/component/entity.tcl's header has the list): this
     # object is the client's entity, the component's entity the other kind.
     # write, iq, bus, emit and cget -jid are above and below; these four are
-    # the rest. The bus carries <Ready>, <Disconnect>, <Message> STANZA and
-    # <Presence> STANZA (OnStanza) and MODULE:EVENT for every emit.
+    # the rest. The bus carries <Ready>, <Disconnect>, <Closing> -reason R
+    # (shutdown), <Message> STANZA and <Presence> STANZA (OnStanza) and
+    # MODULE:EVENT for every emit.
 
     method kind {} { return client }
 
@@ -222,9 +226,10 @@ snit::type tacky_client {
     }
 
     # A bus event of the client's own whose subscribers' errors are logged:
-    # what a shared module does with a stanza never stops the chain.
-    method PublishStanza {event stanza} {
-        if {[catch {$bus publish $event $stanza} err]} {
+    # what a shared module does with a stanza never stops the chain, nor
+    # what one does on <Closing> the shutdown.
+    method PublishStanza {event args} {
+        if {[catch {$bus publish $event {*}$args} err]} {
             jlog error "a subscriber of $event failed: $err" -obj $self
         }
     }
@@ -296,6 +301,33 @@ snit::type tacky_client {
 
     method disconnect {} {
         $conn close
+    }
+
+    # Set once shutdown has run: the client is on its way out, or off until
+    # the account is enabled again (SetEnabled clears it).
+    variable Closed 0
+
+    # End everything the account has going, for good: the client is about
+    # to be destroyed (account disable, remove; the destructor runs it too).
+    # In order:
+    #  - <Closing> -reason R on the bus while every module and the link are
+    #    still up: calls hang up and tell their peers (calls.tcl), group
+    #    calls leave their rooms (groupcall.tcl), transfers abort failed
+    #    (file.tcl), each cancelling its timers;
+    #  - the stream closes, with no resumption to come (<Disconnect>);
+    #  - every request still pending is answered with R, those its handlers
+    #    issue meanwhile included (iq failAll).
+    # Idempotent. A host learns of it from what called it (account
+    # <Disabled>, <Removed>), not from each module.
+    method shutdown {reason} {
+        if {$Closed} return
+        set Closed 1
+        $self PublishStanza <Closing> -reason $reason
+        $self disconnect
+        # Off the network from here (-enabled, `write`): what the handlers
+        # answered below would write is not held for a next session.
+        $self configure -enabled 0
+        $iq failAll $reason
     }
 
     # The phone's lifecycle, forwarded to the connection (see connection.tcl's
@@ -713,8 +745,12 @@ snit::type tacky_client {
     destructor {
         if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
         if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
-        # Any request still out is answered before its modules go (a client
-        # closed with the backend; account remove has said why already).
+        # What the account had going ends while its modules and link are
+        # still here to end it, and any request still out is answered
+        # before its modules go (a client closed with the backend; account
+        # disable and remove have said why already, and this finds nothing
+        # left).
+        catch {$self shutdown "account closed"}
         catch {$iq failAll "account closed"}
         foreach mod $_modules {
             catch {$self.$mod destroy}

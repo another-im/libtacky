@@ -180,6 +180,7 @@ snit::type tacky_file {
         array set ReadCache {}
         array set ThumbMeta {}
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
+        $client bus subscribe $self <Closing> [mymethod OnClosing]
         # XEP-0447, whose shares message.tcl sends and reads (with XEP-0446
         # metadata, sources attached later, XEP-0448 encryption).
         $client caps addFeature urn:xmpp:sfs:0
@@ -245,6 +246,20 @@ snit::type tacky_file {
         set Discovered 0
         set ServiceWaiters {}
         incr ProbeGen
+    }
+
+    # The client is going (tacky_client shutdown): every transfer ends
+    # failed with the reason, its request cancelled, its timer and temp
+    # file gone, while the modules waiting on it (message, for an upload's
+    # row) are still there to hear it; a probe's waiters go the same way.
+    method OnClosing {args} {
+        set reason [dict get $args -reason]
+        set ServiceWaiters {}
+        foreach id [array names Transfers] {
+            if {[info exists Transfers($id)]} {
+                $self Abort $id failed $reason
+            }
+        }
     }
 
     # --- Transfer registry ----------------------------------------------

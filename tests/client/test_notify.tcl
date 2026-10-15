@@ -541,3 +541,86 @@ test notify-grace-not-from-own-send {a send from this device starts no grace per
         notify_incoming_bob "hello"
         notify_jids
     } -result {bob@example.com}
+
+# -- Missed calls --
+
+# A JMI action from alice's phone; a propose offers audio.
+proc notify_jmi {action sid} {
+    $::_client conn feed [j message -type chat -from alice@example.com/phone {
+        j $action -ns urn:xmpp:jingle-message:0 -id $sid {
+            if {$action eq "propose"} {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+            }
+        }
+    }]
+}
+
+set notify_calls [tacky_env -mock conn -account $acc -extra-setup {
+    set ::missed {}
+    tacky listen notify <MissedCall> {apply {{ev} {
+        lappend ::missed [list [dict get $ev -jid] [dict get $ev -nick] \
+            [dict get $ev -sid] [dict get $ev -reason] [dict get $ev -video] \
+            [string is entier -strict [dict get $ev -timestamp]]]
+    }}}
+}]
+
+test notify-missed-call-alerts {a call the caller gave up on alerts as missed, at once} \
+    {*}$notify_calls -body {
+        notify_jmi propose tk-m1
+        notify_jmi retract tk-m1
+        set ::missed
+    } -result {{alice@example.com alice@example.com tk-m1 retracted 0 1}}
+
+test notify-missed-call-names-the-contact {the alert carries the contact's name, as a message's does} \
+    {*}$notify_calls -body {
+        $::_client roster StoreItem [j item -jid alice@example.com -name Alice -subscription both]
+        notify_jmi propose tk-m1b
+        notify_jmi retract tk-m1b
+        lindex $::missed 0 1
+    } -result Alice
+
+test notify-declined-call-silent {a call we turned down ourselves is not missed} \
+    {*}$notify_calls -body {
+        notify_jmi propose tk-m2
+        tacky calls reject -acc $acc -sid tk-m2
+        set ::missed
+    } -result {}
+
+test notify-missed-call-muted-silent {a muted chat stays quiet about missed calls too} \
+    {*}$notify_calls -body {
+        tacky notify set -acc $acc -chat alice@example.com -muted 1
+        notify_jmi propose tk-m3
+        notify_jmi retract tk-m3
+        set ::missed
+    } -result {}
+
+test notify-rang-out-call-alerts {a ring that ran out alerts, saying so} \
+    {*}$notify_calls -body {
+        set ::tacky_calls::RING_TIMEOUT_MS 40
+        try {
+            notify_jmi propose tk-m4
+            after 120 {set ::rang 1}; vwait ::rang
+            set ::missed
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
+    } -result {{alice@example.com alice@example.com tk-m4 timeout 0 1}}
+
+test notify-busy-call-alerts {a call turned away because another was up alerts, saying so} \
+    {*}$notify_calls -body {
+        notify_jmi propose tk-m5
+        $::_client conn feed [j message -type chat -from bob@example.com/desk {
+            j propose -ns urn:xmpp:jingle-message:0 -id tk-m6 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media video
+            }
+        }]
+        set ::missed
+    } -result {{bob@example.com bob@example.com tk-m6 busy 1 1}}
+
+test notify-logged-call-row-is-no-alert {the call's row in the chat alerts as no message} \
+    {*}$notify_calls -body {
+        set ::alerts {}
+        tacky listen notify <Notify> {apply {{ev} { lappend ::alerts [dict get $ev -jid] }}}
+        notify_jmi propose tk-m7
+        notify_jmi retract tk-m7
+        list $::alerts [llength $::missed]
+    } -result {{} 1}

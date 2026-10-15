@@ -2201,3 +2201,36 @@ test groupcall-own-nick-change-counts-once {renaming ourselves in a call keeps o
         list [dict get [c.groupcall status -jid $ROOM] count] \
             [lmap p [c.groupcall participants -jid $ROOM] { dict get $p nick }]
     } -result {1 me2}
+
+# -- The client going (tacky_client shutdown) ---------------------------------
+
+test groupcall-shutdown-leaves {the client going leaves the call while the link is up: the presence clear and the legs' terminates go out before the close} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        c.conn clear
+        c shutdown "account disabled"
+        set tags {}
+        foreach w [c.conn get_written_before_close] {
+            if {[dict get $w tag] eq "presence"} {
+                lappend tags [expr {[xsearch $w muji -get node] eq "" ? "presence-clear" : "presence-muji"}]
+            } elseif {[xsearch $w jingle -get node] ne ""} {
+                lappend tags [xsearch $w jingle -get @action]
+            }
+        }
+        list [lsort -unique $tags] [lsearch -inline [gc_events] {<Left>*}] \
+            [c.groupcall list] [llength [c.calls list]]
+    } -result [list {presence-clear session-terminate} [list <Left> -jid $ROOM -reason "account disabled" -chat $ROOM] {} 0]
+
+test groupcall-shutdown-while-entering-hosted-room {a hosted call still being entered is reported left, and its room left} \
+    {*}$groupcall_env -body {
+        c.groupcall join -jid call@muc.example.com -chat bob@example.com
+        c.conn clear
+        c shutdown "account disabled"
+        set left [lsearch -inline [gc_events] {<Left>*}]
+        set presence [lmap w [c.conn get_written_before_close] {
+            expr {[dict get $w tag] eq "presence" ? [xsearch $w -get @type] : [continue]}
+        }]
+        list $left $presence [c.groupcall list]
+    } -result [list [list <Left> -jid call@muc.example.com -reason "account disabled" -chat bob@example.com] unavailable {}]

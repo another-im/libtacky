@@ -510,6 +510,97 @@ test client-close-publishes-disconnect {closing the account's connection is a <D
         set got
     } -result {1}
 
+# -- shutdown ---------------------------------------------------------------
+
+test client-shutdown-order {<Closing> comes while the link is up, then the stream closes (<Disconnect>), then what is pending fails; once} \
+    {*}$common \
+    -body {
+        set ::got {}
+        c bus subscribe _ <Closing> {apply {{args} {
+            lappend ::got [list closing [dict get $args -reason] closed=[c.conn get_closed]]
+        }}}
+        c bus subscribe _ <Disconnect> {apply {{args} { lappend ::got disconnect }}}
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        c iq request -type get -to test.example.com -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{st} { lappend ::got [list failed [xsearch $st error text -get body]] }}}
+        c shutdown "account disabled"
+        c shutdown "account disabled"
+        list $::got closed=[c.conn get_closed] live=[c iq IsLive]
+    } -result {{{closing {account disabled} closed=0} disconnect {failed {account disabled}}} closed=1 live=0}
+
+test client-shutdown-runs-again-after-enable {an account disabled, enabled and disabled again ends what it has going each time: shutdown's once-only flag is cleared by -enabled 1, and the client is off the network between (write dropped) and on again after} \
+    {*}$common \
+    -body {
+        set ::got {}
+        c bus subscribe _ <Closing> {apply {{args} { lappend ::got [dict get $args -reason] }}}
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        c shutdown "account disabled"
+        set before [llength [c.conn get_written]]
+        c write [j presence]
+        set off [expr {[llength [c.conn get_written]] - $before}]
+        c configure -enabled 1
+        c.conn fire_ready 0
+        set before [llength [c.conn get_written]]
+        c write [j presence]
+        set on [expr {[llength [c.conn get_written]] - $before}]
+        c shutdown "account disabled"
+        list $::got $off $on
+    } -result {{{account disabled} {account disabled}} 0 1}
+
+test client-shutdown-fails-requests-asked-meanwhile {a request a failed handler makes is failed too} \
+    {*}$common \
+    -body {
+        set ::got {}
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        c iq request -type get -to test.example.com -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{st} {
+                lappend ::got [xsearch $st error text -get body]
+                c iq request -type get -to test.example.com \
+                    -payload [j ping -ns urn:xmpp:ping] \
+                    -command {apply {{st} {
+                        lappend ::got [xsearch $st error text -get body]
+                    }}}
+            }}}
+        c shutdown "account removed"
+        set ::got
+    } -result {{account removed} {account removed}}
+
+test client-shutdown-gives-up-on-a-handler-that-always-asks-again {failAll is bounded: a handler that asks again every time is not an endless loop} \
+    {*}$common \
+    -body {
+        set ::asked 0
+        c.conn configure -bound-jid "user@test.example.com/res1"
+        c.conn fire_ready 0
+        proc ::ask_again {st} {
+            incr ::asked
+            c iq request -type get -to test.example.com \
+                -payload [j ping -ns urn:xmpp:ping] -command ::ask_again
+        }
+        ::ask_again ""
+        c shutdown "account removed"
+        # The last round's request is still out, for the teardown to fail.
+        proc ::ask_again {st} {}
+        list [expr {$::asked > 1 && $::asked <= 40}] [c iq IsLive]
+    } -cleanup [concat [dict get $common -cleanup] {; rename ::ask_again {}}] \
+    -result {1 0}
+
+test client-destroy-ends-what-is-live {a destroyed client says <Closing> before its link closes} \
+    -setup [dict get $common -setup] \
+    -body {
+        tacky_client ::gone -host test.example.com -port 5222 \
+            -username user -password pass -resource res
+        set ::got {}
+        ::gone bus subscribe _ <Closing> {apply {{args} {
+            lappend ::got [list [dict get $args -reason] closed=[::gone.conn get_closed]]
+        }}}
+        ::gone destroy
+        set ::got
+    } -cleanup [concat [dict get $common -cleanup] {; catch {::gone destroy}}] \
+    -result {{{account closed} closed=0}}
+
 test client-suspend-holds-the-iq-clock {a request made before a suspend does not time out while the session is held} \
     {*}$common \
     -body {

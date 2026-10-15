@@ -2157,6 +2157,37 @@ test file-download-path-gone-falls-back-to-url {a send whose local file is gone 
         set res
     } -result {done {} onDisk=1}
 
+# --- the client going (tacky_client shutdown) -------------------------------
+
+test file-shutdown-fails-upload-row {a share still uploading when the client goes is marked failed, while the message module is still there to hear it} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set tmp [file join $::_upcache row.bin]
+        set f [open $tmp w]; puts -nonewline $f "data"; close $f
+        # Upload stalls at discovery (the mock server never answers the probe).
+        tacky message send_file -acc $acc -chat bob@example.com -path $tmp
+        set m [lindex [dict get \
+            [$::_client message messagestore get latest bob@example.com] messages] 0]
+        $::_client shutdown "account disabled"
+        set status ""
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {message <Status>}} {
+                set status [dict get [lrange $e 2 end] -server_status]
+            }
+        }
+        list [af_last] $status [up_status bob@example.com [dict get $m timestamp]]
+    } -result {{failed {account disabled}} failed failed}
+
+test file-shutdown-fails-download {a download waiting when the client goes fails with the reason, and nothing of it is left in flight} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set ::_dl_err NONE
+        set id [$::_client file NewTransfer download http://127.0.0.1:9/going.png]
+        $::_client file AddWaiter $id {} [list apply {{e} {set ::_dl_err $e}}]
+        $::_client shutdown "account disabled"
+        # Its id is free again: a live transfer's would be refused.
+        list [af_last] $::_dl_err \
+            [expr {[$::_client file NewTransfer download http://127.0.0.1:9/again.png $id] eq $id}]
+    } -result {{failed {account disabled}} {account disabled} 1}
+
 file delete -force -- $::_upcache
 
 # --- slots for a host that uploads its own bytes ---------------------------

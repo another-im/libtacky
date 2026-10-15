@@ -660,3 +660,33 @@ test account-disable-answers-a-pending-request-once {a request pending when the 
         update
         set ::iq_answers
     } -result {{error undefined-condition {account disabled}}}
+
+# -- what the account has going ends before its link drops ------------------
+#
+# disable and remove run tacky_client shutdown: <Closing> on the client's
+# bus, with the reason, while the connection is still open (the modules
+# hang up calls and fail transfers on it), then the close, then the
+# pending requests' errors (above).
+
+test account-disable-closes-in-order {disable says <Closing> with its reason while the link is up, then closes it} \
+    {*}[tacky_env -mock conn -account user@example.com -capture-emit 1] -body {
+        tacky account enable -acc user@example.com
+        set ::_closing {}
+        $::_client bus subscribe _ <Closing> {apply {{args} {
+            lappend ::_closing [list [dict get $args -reason] closed=[$::_client conn get_closed]]
+        }}}
+        set ::_emitted {}
+        tacky account disable -acc user@example.com
+        list $::_closing closed=[$::_client conn get_closed] \
+            [lmap e $::_emitted { expr {[lindex $e 0] eq "account" ? [lindex $e 1] : [continue]} }]
+    } -result {{{{account disabled} closed=0}} closed=1 <Disabled>}
+
+test account-remove-closes-in-order {remove says <Closing> with its reason while the link is up, before the client goes} \
+    {*}[tacky_env -mock conn -account user@example.com -capture-emit 1] -body {
+        set ::_closing {}
+        $::_client bus subscribe _ <Closing> {apply {{args} {
+            lappend ::_closing [list [dict get $args -reason] closed=[$::_client conn get_closed]]
+        }}}
+        tacky account remove -acc user@example.com
+        list $::_closing [info commands $::_client]
+    } -result {{{{account removed} closed=0}} {}}

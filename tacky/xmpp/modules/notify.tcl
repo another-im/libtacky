@@ -31,8 +31,14 @@
 #                                         ShouldNotify's precedence applied)
 #   notify set -chat J ?-muted B? ?-mentions B? ?-until ""|never|<epoch>?
 #
-#   notify <Notify>   -jid J -timestamp T -nick N -body S -unread C -mention B
-#   notify <Settings> -jid J -muted B -mentions B -until U
+#   notify <Notify>     -jid J -timestamp T -nick N -body S -unread C -mention B
+#   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
+#   notify <Settings>   -jid J -muted B -mentions B -until U
+#
+# A missed call (calls.tcl's calls:<Missed>: the caller gave up, the ring
+# ran out, or it was turned away busy) alerts by the chat's mute like a
+# message, with no delay and no watermark: a call has no read state. A call
+# we declined ourselves, or another device of ours took, is not missed.
 
 snit::type tacky_notify {
     option -client -readonly yes
@@ -62,6 +68,7 @@ snit::type tacky_notify {
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
         $client bus subscribe $self message:<Elsewhere> [mymethod OnElsewhere]
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
+        $client bus subscribe $self calls:<Missed> [mymethod OnMissedCall]
         $client bus subscribe $self <Ready> [mymethod OnReady]
     }
 
@@ -284,6 +291,22 @@ snit::type tacky_notify {
             -body $body \
             -unread [$self Store unreadCount $chatJid] \
             -mention [dict get $alert mention]
+    }
+
+    # A call nobody here answered (the file header): by the chat's mute,
+    # at once. The logged row is history and alerts as none (OnNew); this
+    # is the alert.
+    method OnMissedCall {args} {
+        array set opts {-sid "" -from "" -video 0 -reason "" -timestamp ""}
+        array set opts $args
+        set jid $opts(-from)
+        if {$jid eq ""} return
+        if {![$self ShouldNotify $jid 0]} return
+        set ts $opts(-timestamp)
+        if {$ts eq ""} { set ts [clock microseconds] }
+        $client emit notify <MissedCall> -jid $jid -timestamp $ts \
+            -nick [$self SenderName $jid $jid] \
+            -sid $opts(-sid) -reason $opts(-reason) -video $opts(-video)
     }
 
     # Who to put on the notification: the room nick, or the contact's name

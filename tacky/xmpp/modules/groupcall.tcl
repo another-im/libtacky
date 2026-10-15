@@ -179,6 +179,7 @@ snit::type tacky_groupcall {
         $client bus subscribe $self muc:<Presence>    [mymethod OnChatPresence]
         $client bus subscribe $self <Disconnect>      [mymethod OnDisconnect]
         $client bus subscribe $self <Ready>           [mymethod OnDisconnect]
+        $client bus subscribe $self <Closing>         [mymethod OnClosing]
         $client caps addFeature $NS
         $client caps addFeature $NS_INVITES
     }
@@ -891,6 +892,26 @@ snit::type tacky_groupcall {
             unset Calls($room)
         }
         array unset Muji *
+    }
+
+    # The client is going (tacky_client shutdown): out of every call while
+    # the link can still carry it -- the muji-less presence, the chat's
+    # <left/> or <retract/>, each leg's hang-up (calls.tcl ends them on the
+    # same event, whichever hears it first) and a hosted room's leave -- as
+    # `leave` does, with the shutdown's reason on <Left>.
+    method OnClosing {args} {
+        set reason [dict get $args -reason]
+        foreach room [array names Rooms] {
+            $client muc SetPresenceExtension $room $NS {}
+            $self Farewell $room
+            $self Leave $room $reason
+        }
+        foreach room [array names Calls] {
+            $client emit groupcall <Left> -jid $room -reason $reason \
+                {*}[$self ChatArgs $room]
+            unset Calls($room)
+            if {[$client muc IsKnown $room]} { $client muc leave -jid $room }
+        }
     }
 
     # =========================================================================

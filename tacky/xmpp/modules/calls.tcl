@@ -22,10 +22,11 @@
 # process-global `audio` module (see tacky/xmpp/modules/audio.tcl). Volume
 # has no per-call override — `tacky audio set_volume` is the only knob.
 #
-# tacky listen calls <Outgoing>        $cmd  ;# -sid $sid -to $jid
-# tacky listen calls <Incoming>        $cmd  ;# -sid $sid -from $jid
+# tacky listen calls <Outgoing>        $cmd  ;# -sid $sid -to $jid -video 0|1
+# tacky listen calls <Incoming>        $cmd  ;# -sid $sid -from $jid -video 0|1
 # tacky listen calls <Ringing>         $cmd  ;# -sid $sid          (caller side: peer device alerting)
-# tacky listen calls <Active>          $cmd  ;# -sid $sid          (RTP flowing)
+# tacky listen calls <Active>          $cmd  ;# -sid $sid -since $us  (RTP flowing; -since is when it
+#                                            ;#   first did, in microseconds, kept across an ICE restart)
 # tacky listen calls <Ended>           $cmd  ;# -sid $sid -outcome $o -direction in|out -duration_ms $n -video $b  (terminal — normal teardown)
 # tacky listen calls <Failed>          $cmd  ;# same fields, -outcome failed, -reason $text  (terminal — unrecoverable)
 #
@@ -38,8 +39,14 @@
 # video sid reason}: what a front end draws as "Outgoing call, 3 min" or
 # "Missed call" in the conversation, Dino-style. Local only: MAM never
 # returns a call, so each device logs the calls it saw. An unanswered call
-# rings for RING_TIMEOUT_MS and is then missed (incoming) or retracted and
-# unanswered (outgoing).
+# rings for RING_TIMEOUT_MS and is then missed (incoming: rejected with
+# <timeout/>, so the caller hears it at once) or retracted and unanswered
+# (outgoing). One call at a time: a propose while any call is up (a group
+# call's legs included) is rejected with <busy/> and missed without
+# ringing. A ring nobody here answered -- retracted, timed out or turned
+# away busy -- also goes on the bus as calls:<Missed> (-sid -from -video
+# -reason -timestamp), which notify.tcl turns into notify <MissedCall> by
+# the chat's mute.
 # tacky listen calls <Warning>         $cmd  ;# -sid $sid -reason $text  (non-fatal; call continues)
 # tacky listen calls <PeerState>       $cmd  ;# -sid $sid -held B -audio_muted B -video_muted B
 #                                            ;#   (the peer's XEP-0167 hold and mute, whole state)
@@ -269,6 +276,7 @@ snit::type tacky_calls {
         set SdpErrors [dict create]
         $client iq handler set urn:xmpp:jingle:1 [mymethod OnJingleIq]
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
+        $client bus subscribe $self <Closing> [mymethod OnClosing]
 
         foreach feature [calls_features [::tacky::media capabilities]] {
             $client caps addFeature $feature
@@ -280,6 +288,7 @@ snit::type tacky_calls {
     }
 
     destructor {
+        catch {$client bus unsubscribe $self}
         catch {$client iq unhandler set urn:xmpp:jingle:1}
         foreach sid [dict keys $Calls] {
             $self TeardownMedia $sid
@@ -305,7 +314,7 @@ snit::type tacky_calls {
         set wantVideo [expr {$opts(-video) ? 1 : 0}]
         dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
         $self ArmRingTimer $sid
-        $client emit calls <Outgoing> -sid $sid -to $bare
+        $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
         $client write [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
         return $sid
     }
@@ -448,6 +457,16 @@ snit::type tacky_calls {
         unsupported-applications unsupported-transports
     }
 
+    # A ring nobody here answered: the caller gave up (retracted), it rang
+    # out (timeout) or it was turned away because a call was up (busy, and
+    # it never rang). On the bus for the notify module, which alerts the
+    # user by the chat's mute policy as it would for a message; <Ended>
+    # and the chat's row say the rest.
+    method NoteMissed {sid from video reason} {
+        $client bus publish calls:<Missed> -sid $sid -from [jid bare $from] \
+            -video $video -reason $reason -timestamp [clock microseconds]
+    }
+
     # Nobody answers forever. Incoming, the caller usually retracts; if it
     # never does, the ring stops here and the call is missed. Outgoing, we
     # retract ourselves, which is what the peer's devices need to stop
@@ -479,7 +498,13 @@ snit::type tacky_calls {
         set call [dict get $Calls $sid]
         dict set Calls $sid ring_timer ""
         switch -- [dict get $call state] {
-            ringing  { $self Finish $sid missed "rang out" }
+            ringing  {
+                # XEP-0353 §4: a <reject/> with <timeout/>, so the caller
+                # learns at once rather than when its own ring runs out.
+                $client write [$self BuildJmiMessage [dict get $call peer] reject $sid 0 0 timeout]
+                $self NoteMissed $sid [dict get $call peer] [dict get $call video_remote] timeout
+                $self Finish $sid missed "rang out"
+            }
             proposed {
                 $client write [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
                 $self Finish $sid unanswered "rang out"
@@ -1399,10 +1424,13 @@ snit::type tacky_calls {
             new        -
             connecting { return }
             active     {
+                # The first time only: a reconnect after an ICE restart
+                # keeps the stamp, so the host's timer runs from the start.
                 if {[dict get $Calls $sid answered_ts] eq ""} {
                     dict set Calls $sid answered_ts [clock microseconds]
                 }
-                $client emit calls <Active> -sid $sid
+                $client emit calls <Active> -sid $sid \
+                    -since [dict get $Calls $sid answered_ts]
             }
             ended      {
                 $self TeardownMedia $sid
@@ -1714,6 +1742,19 @@ snit::type tacky_calls {
             $self Finish $ours unanswered tie-break
         }
 
+        # One call at a time: with any other up -- ringing, proposed or
+        # connected, a group call's legs included -- this one is turned
+        # away with <busy/> (XEP-0353 §4) and never rings; it is missed,
+        # and the caller knows why at once.
+        if {[dict size $Calls] > 0} {
+            $client write [$self BuildJmiMessage $from reject $sid 0 0 busy]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+            dict set Calls $sid video_remote $hasVideo
+            $self NoteMissed $sid $from $hasVideo busy
+            $self Finish $sid missed busy
+            return
+        }
+
         dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
         dict set Calls $sid video_remote $hasVideo
         $self NoteAnnouncedDevice $sid $child
@@ -1833,6 +1874,9 @@ snit::type tacky_calls {
         }
         # Caller side: callee declined our propose, or lost it to the
         # tie-break of proposes that crossed (their own rings instead).
+        # Its <reason/> may say more: <busy/> is a decline by a callee in
+        # another call, <timeout/> a ring that ran out there, which nobody
+        # declined.
         if {$state eq "proposed" && [dict get $call initiator]} {
             if {![$self PeerMatches $sid $from]} return
             set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
@@ -1840,7 +1884,11 @@ snit::type tacky_calls {
                 $self Finish $sid unanswered tie-break
                 return
             }
-            $self Finish $sid declined
+            switch -- [lindex [xsearch $child reason * -get tag] 0] {
+                busy    { $self Finish $sid declined busy }
+                timeout { $self Finish $sid unanswered timeout }
+                default { $self Finish $sid declined }
+            }
         }
     }
 
@@ -1904,7 +1952,10 @@ snit::type tacky_calls {
         # watch runs out.
         if {[dict get $call initiator]} return
         switch -- [dict get $call state] {
-            ringing   { $self Finish $sid missed }
+            ringing   {
+                $self NoteMissed $sid $from [dict get $call video_remote] retracted
+                $self Finish $sid missed
+            }
             proceeded {
                 if {![dict get $call jingle]} { $self Finish $sid missed retracted }
             }
@@ -2912,6 +2963,21 @@ snit::type tacky_calls {
     method RetractProposed {sid peer} {
         $client write [$self BuildJmiMessage $peer retract $sid 0]
         $self Finish $sid unanswered
+    }
+
+    # The client is going (tacky_client shutdown): every call ends while
+    # the link is still up to say so -- a ringing one is declined, a
+    # proposed one retracted, the rest (a group call's legs among them)
+    # terminated with <gone/> -- and is logged as any hang-up of ours. One
+    # that cannot be ended properly is dropped, and the rest still end.
+    method OnClosing {args} {
+        foreach sid [dict keys $Calls] {
+            if {[catch {$self reject -sid $sid -reason gone} err]} {
+                jlog warn "call $sid: ending it on close: $err"
+                catch {$self TeardownMedia $sid}
+                catch {$self Cleanup $sid}
+            }
+        }
     }
 
     # A fresh (non-resumed) stream invalidates every sid we hold: nothing can
