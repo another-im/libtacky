@@ -7959,15 +7959,44 @@ proc media_kinds {attachments body} {
     return [join $out " "]
 }
 
-# The http(s) URLs a body names, in order, trailing punctuation dropped.
-# The rule the `link` kind and a browser's Links tab share.
+# The http(s), mailto: and geo: URLs a body names, in order, trailing
+# punctuation dropped. The rule the `link` kind and a browser's Links tab
+# share.
 proc body_links {body} {
     set out {}
-    foreach url [regexp -all -inline {https?://[^\s<>"']+} $body] {
-        set url [string trimright $url {.,;:!?)]}]
+    foreach url [regexp -all -inline {(?:https?://|mailto:|geo:)[^\s<>"']+} $body] {
+        regexp {^(?:https?://|mailto:|geo:)} $url scheme
+        set url [TrimLinkTail $url]
+        # A scheme with nothing after it (the trim may have taken its colon).
+        if {[string length $url] <= [string length $scheme]} continue
         if {$url ni $out} { lappend out $url }
     }
     return $out
+}
+
+# Punctuation that ends the sentence rather than the link, and a closing
+# bracket the link never opened: "(see https://example.com/a)" leaves the
+# paren out, "https://example.com/a_(b)" keeps it.
+proc TrimLinkTail {url} {
+    set pairs [dict create ) ( \] \[ \} \{]
+    while {$url ne ""} {
+        set ch [string index $url end]
+        if {$ch in {. , ; : ! ?}} {
+            set url [string range $url 0 end-1]
+            continue
+        }
+        if {[dict exists $pairs $ch]} {
+            # split yields one more piece than there are separators.
+            set opens [llength [split $url [dict get $pairs $ch]]]
+            set closes [llength [split $url $ch]]
+            if {$closes > $opens} {
+                set url [string range $url 0 end-1]
+                continue
+            }
+        }
+        break
+    }
+    return $url
 }
 
 # Character ranges where $query matched $text, as a flat {offset length ...}

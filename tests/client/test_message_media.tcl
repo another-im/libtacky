@@ -68,6 +68,21 @@ test body-links-extracts-and-trims \
     body_links "see https://one.example/p?q=1, then (http://two.example). again https://one.example/p?q=1"
 } -result {https://one.example/p?q=1 http://two.example}
 
+test body-links-keep-a-bracket-the-link-opened \
+    {a closing bracket the url opened stays; one it did not goes, with the punctuation after it} -body {
+    body_links "https://x/a_(b) (see https://x/c). https://x/d\[1\]: or {https://x/e}"
+} -result {https://x/a_(b) https://x/c {https://x/d[1]} https://x/e}
+
+test body-links-mailto-and-geo \
+    {mailto: and geo: urls are links; other schemes stay text} -body {
+    body_links "write mailto:a@example.com, or go geo:37.8,-122.4. not xmpp:a@example.com or ftp://x"
+} -result {mailto:a@example.com geo:37.8,-122.4}
+
+test body-links-scheme-only-is-no-link \
+    {a scheme with nothing after it is not a link} -body {
+    body_links "https:// and mailto:. and geo:)"
+} -result {}
+
 # --- the stored column ------------------------------------------------------
 
 test media-store-derives-the-column \
