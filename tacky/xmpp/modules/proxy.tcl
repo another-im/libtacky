@@ -94,6 +94,7 @@ proc ::tacky::xmpp::proxy::route {url tor key} {
         return $p
     }
     if {![info exists Isolation($key)]} {
+        package require tacky::crypto
         set Isolation($key) [binary encode hex [tacky::crypto::random 16]]
     }
     dict set p username $Isolation($key)

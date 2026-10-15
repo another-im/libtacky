@@ -155,6 +155,24 @@ tacky_test account-proxy-route-is-the-transfers {the transfer object asks the ac
             [tacky transfer ProxyRoute nobody@example.com]
     } -result {{host 127.0.0.1 port 1080 username {} password {}} {} {}}
 
+tacky_test account-proxy-a-route-that-cannot-be-made-refuses-the-transfer {an account whose route fails refuses its transfers instead of sending them directly} \
+    -modes direct \
+    -body {
+        tacky account add -acc user@example.com
+        tacky account set -acc user@example.com -proxy socks5://127.0.0.1:1080
+        rename ::tacky::xmpp::proxy::route ::tacky::xmpp::proxy::route_saved
+        proc ::tacky::xmpp::proxy::route {args} { error "no randomness" }
+        set a [catch {tacky transfer ProxyRoute user@example.com} err]
+        set b [catch {[tacky_backend] transfer request -acc user@example.com -method GET \
+            -url https://up.example/a.png -command list} err2]
+        list $a $err $b $err2 [tacky transfer ProxyRoute nobody@example.com]
+    } -cleanup {
+        if {[llength [info commands ::tacky::xmpp::proxy::route_saved]]} {
+            rename ::tacky::xmpp::proxy::route {}
+            rename ::tacky::xmpp::proxy::route_saved ::tacky::xmpp::proxy::route
+        }
+    } -result {1 {no randomness} 1 {no randomness} {}}
+
 # -- the session's dial --------------------------------------------------------
 
 test proxy-session-dial-dict-carries-it {the session hands the core its -proxy beside the endpoint} -setup {

@@ -297,17 +297,23 @@ snit::type tacky_transfer {
         }
     }
 
+    # The account's route (account.tcl ProxyRoute): "" for the
+    # installation's requests, for an account that is not there (or no
+    # account component: a backend before unlock) and for one that dials
+    # directly. An account whose route cannot be made raises, and the
+    # transfer is refused with it: answering "" would send it around the
+    # proxy the user asked for.
+    method ProxyRoute {acc} {
+        if {$acc eq ""} { return "" }
+        if {[catch {$options(-owner) account exists -acc $acc} exists] || !$exists} {
+            return ""
+        }
+        return [$options(-owner) account ProxyRoute $acc]
+    }
+
     # The account's pins and exceptions, {} when there is no such account
     # (or no account component: a backend before unlock); with no account the
     # installation's (setting.tcl), {} when there is no store yet.
-    # The account's route (account.tcl ProxyRoute): "" for the
-    # installation's requests and for an account that dials directly.
-    method ProxyRoute {acc} {
-        if {$acc eq ""} { return "" }
-        if {[catch {$options(-owner) account ProxyRoute $acc} out]} { return "" }
-        return $out
-    }
-
     method TlsOverrides {acc} {
         if {$acc eq ""} {
             set rc [catch {$options(-owner) setting TlsOverrides} out]
