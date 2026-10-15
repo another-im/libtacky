@@ -6545,12 +6545,14 @@ snit::type tacky_message {
         if {$rep eq ""} { return "" }
         set targetId [xsearch $rep -get @id]
         if {$targetId eq ""} { return "" }
+        # No <body> is no correction (a key transport, say); an empty one
+        # corrects the message to empty.
+        if {![HasBody $plainNode]} { return "" }
         set body [xsearch $plainNode body -get body]
         lassign [reply::parse $plainNode] replyId replyTo
         if {$replyId ne ""} {
-            set body [reply::strip_fallback $plainNode $body]
+            set body [ReplyBody $plainNode $body]
         }
-        if {$body eq ""} { return "" }
         set sender [$self resolveSender $chatJid $msgNode]
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
                 && [dict get $sender sender_id] eq ""} {
@@ -6951,9 +6953,25 @@ snit::type tacky_message {
         set fallbackFors {}
         if {$replyId ne ""} { lappend fallbackFors urn:xmpp:reply:0 }
         set fbRanges {}
+        set quoteOnly 0
         if {[llength $fallbackFors] > 0} {
             set fbRanges [reply::fallback_ranges $msgNode $body $fallbackFors]
-            set body [reply::strip_ranges $body $fbRanges]
+            set stripped [reply::strip_ranges $body $fbRanges]
+            if {[string trim $stripped] eq "" && $body ne ""} {
+                # A named span that would leave nothing is the sender's
+                # count gone wrong, not a reply with no words (ReplyBody):
+                # the body is kept whole, and the mentions index it whole.
+                # A fallback naming no span says there is nothing but the
+                # quote, and that is so: no message, whatever the <body/>.
+                if {[reply::fallback_explicit $msgNode]} {
+                    set fbRanges {}
+                } else {
+                    set body $stripped
+                    set quoteOnly 1
+                }
+            } else {
+                set body $stripped
+            }
         }
         # XEP-0372 mentions, moved from the body as sent onto the body kept.
         set mentions [ParseMentions $msgNode $wireBody $fbRanges]
@@ -6994,7 +7012,7 @@ snit::type tacky_message {
         # came bodyless shows its geo: URI.
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
-        if {[ClassifyMessage $msgNode $body] ne "message"
+        if {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
                 && [llength $attachments] == 0} {
             return ""
         }
@@ -7461,10 +7479,14 @@ proc reaction_is_one_emoji {e} {
     return [expr {$clusters == 1}]
 }
 
-# A <body> is a "message"; a bodyless stanza is a control type
-# (receipt/marker/chatstate) or "" for any other bodyless payload (e.g. a
-# decrypted keytransport). Only "message" is stored; the rest are not rows
-# (a receipt or marker from the archive was applied by Classify already).
+# A <body> is a "message", an empty one too: the sender sent a message,
+# and the recipient learns it came. A stanza with no text is a control type
+# (receipt/marker/chatstate/reaction) when it carries one, even beside an
+# empty <body/>; with neither it is "" (e.g. a decrypted keytransport, which
+# omemo.tcl synthesises with no <body> at all). Only "message" is stored;
+# the rest are not rows (a receipt or marker from the archive was applied
+# by Classify already). $body is the text to show, which may stand in for a
+# missing <body> (an invite's, a call's).
 proc ClassifyMessage {msgNode body} {
     if {$body ne ""} { return message }
     foreach {kind ns} {
@@ -7475,7 +7497,25 @@ proc ClassifyMessage {msgNode body} {
     } {
         if {[llength [xsearch $msgNode * -ns $ns]] > 0} { return $kind }
     }
+    if {[HasBody $msgNode]} { return message }
     return ""
+}
+
+# Whether a <message> carries a <body> element, empty or not.
+proc HasBody {msgNode} {
+    expr {[llength [xsearch $msgNode body]] > 0}
+}
+
+# A reply's body with its quoted fallback dropped. A named span that would
+# leave nothing is the sender's count gone wrong, not a reply with no words:
+# the body is kept whole rather than lose the message. A fallback naming no
+# span (the whole body declared the quote) leaves "", as it says.
+proc ReplyBody {msgNode body} {
+    set stripped [reply::strip_fallback $msgNode $body]
+    if {[string trim $stripped] eq "" && $body ne "" && [reply::fallback_explicit $msgNode]} {
+        return $body
+    }
+    return $stripped
 }
 
 # A group chat invitation carried by a <message> (message.tcl, "Invites"),

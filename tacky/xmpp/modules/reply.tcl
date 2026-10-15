@@ -4,6 +4,7 @@
 #   reply::parse msgNode          -> {id to}  ('' '' when not a reply)
 #   reply::strip_fallback node b  -> body with the quoted-reply span(s) dropped
 #   reply::fallback_ranges node b -> those spans, merged, as {start end} pairs
+#   reply::fallback_explicit node -> whether a fallback names a span of its own
 #   reply::map_offset ranges n    -> an offset into the body after stripping
 #   reply::quote_end body end     -> where a reply's quote ends, `end` read
 #                                     in the unit that closes a line
@@ -15,7 +16,7 @@
 # strip_fallback removes it.
 
 namespace eval reply {
-    namespace export parse strip_fallback fallback_ranges strip_ranges map_offset quote pick_id quote_lines quote_end
+    namespace export parse strip_fallback fallback_ranges fallback_explicit strip_ranges map_offset quote pick_id quote_lines quote_end
 }
 
 # Extract {reply_id reply_to} from a <message> node, or {"" ""}.
@@ -132,6 +133,21 @@ proc reply::quote_lines {text} {
 # Drop the fallback span(s) from a body (fallback_ranges). The spans are
 # disjoint and removed right-to-left, so each removal leaves the offsets of
 # those before it valid.
+# Whether a fallback for one of `fors` names a span of its own (a <body/>
+# with a start or an end), as against declaring the whole body the fallback
+# by naming none. A named span that covers everything is the sender's
+# count gone wrong; a span-less fallback is the sender's word that there
+# is nothing but the quote.
+proc reply::fallback_explicit {msgNode {fors urn:xmpp:reply:0}} {
+    foreach fb [xsearch $msgNode fallback -ns urn:xmpp:fallback:0] {
+        if {[xsearch $fb -get @for] ni $fors} continue
+        foreach b [xsearch $fb body] {
+            if {[xsearch $b -get @start] ne "" || [xsearch $b -get @end] ne ""} { return 1 }
+        }
+    }
+    return 0
+}
+
 proc reply::strip_fallback {msgNode body {fors urn:xmpp:reply:0}} {
     reply::strip_ranges $body [reply::fallback_ranges $msgNode $body $fors]
 }

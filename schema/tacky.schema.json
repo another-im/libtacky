@@ -772,7 +772,7 @@
         "accuracy": {"type": "double", "doc": "`location` only (XEP-0080, since 1.0.0-beta8): horizontal accuracy in metres, absent when not known."},
         "active": {"type": "bool", "doc": "`call_invite`: whether we are in that call right now."},
         "attachments": {"type": "list<Attachment>", "doc": "`media` only."},
-        "body": {"type": "string", "doc": "`text`; since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
+        "body": {"type": "string", "doc": "`text`, which since 1.0.0-rc5 may be '' (a message sent with an empty <body/>, or edited to one, is kept: hosts render it as an empty message); since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (the sender's body, or one tacky wrote for a bodyless invite)."},
         "caption": {"type": "string", "doc": "`media` only."},
         "count": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto` plus `unknown_sender`."},
         "crypto": {"type": "int", "doc": "Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt."},

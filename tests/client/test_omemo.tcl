@@ -906,6 +906,74 @@ test omemo-inbound-keytransport-is-silent {a key-transport message builds the se
             [dict get [$::R decrypt $::test::omemo::JBARE [::xmpp::client::omemo::encFromNode $node]] status]
     } -result {ok 0 0 ok}
 
+# A payload that opens to "" is a message the sender sent: it is kept, with
+# an empty body. A key transport has no payload and leaves no row.
+test omemo-inbound-empty-payload-is-an-empty-message {a legacy <payload/> that opens to "" is delivered as a message with an empty body} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::romeoLearnsJuliet
+        # encToNode writes no <payload/> for an empty ciphertext: the wire
+        # form of an empty message carries the element, empty.
+        set enc [lindex [xsearch [::test::omemo::romeoSends ""] encrypted] 0]
+        dict lappend enc children [dict create tag payload ns {} attrs {} body {} tail {} children {}]
+        c clear
+        c feed [j message -from $::test::omemo::ROMEO/garden -to $::test::omemo::JULIET -type chat -id em1 {
+            j #as-is $enc
+        }]
+        ::test::omemo::settle
+        set d [c delivered]
+        list [llength $d] [llength [xsearch [lindex $d 0] body]] [xsearch [lindex $d 0] body -get body] \
+            [dict get [lindex $d 0] decrypted] [llength [c events <DecryptFailed>]]
+    } -result {1 1 {} 1 0}
+
+test omemo-inbound-v2-empty-text-is-an-empty-message {a :2 envelope whose <body/> is empty is delivered as a message with an empty body} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        c clear
+        c feed [::test::omemo::romeoSends "" v2]
+        ::test::omemo::settle
+        set d [c delivered]
+        list [llength $d] [llength [xsearch [lindex $d 0] body]] [xsearch [lindex $d 0] body -get body]
+    } -result {1 1 {}}
+
+test omemo-mam-keytransport-has-no-body {an archived key transport (no <payload/>) comes out of decryptForwarded with no <body> at all, not an empty one} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        set plain [c omemo decryptForwarded [::test::omemo::romeoSends ""]]
+        list [dict get $plain decrypted] [llength [xsearch $plain body]]
+    } -result {1 0}
+
+test omemo-synthesise-plain-without-body {SynthesiseBodyless carries no <body>, SynthesisePlain with "" an empty one, and neither the cleartext fallback} \
+    {*}$common -body {
+        set msg [j message -from $::test::omemo::ROMEO -to $::test::omemo::JBARE -type chat -id wire-nb {
+            j body -body "OMEMO encrypted message fallback"
+            j encrypted -ns eu.siacs.conversations.axolotl {
+                j header -sid 42 { j key -rid 99 -body Zm9v; j iv -body AAAA }
+            }
+        }]
+        set none [c omemo SynthesiseBodyless $msg legacy]
+        set empty [c omemo SynthesisePlain $msg "" "" legacy]
+        list [llength [xsearch $none body]] [llength [xsearch $empty body]] \
+            [xsearch $empty body -get body]
+    } -result {0 1 {}}
+
+test omemo-mam-self-sent-has-no-body {our own archived OMEMO send comes out of decryptForwarded with no <body> at all} \
+    {*}$common -body {
+        ::test::omemo::up
+        set ourDev [c omemo device_id]
+        set msg [j message -from $::test::omemo::JBARE -to $::test::omemo::ROMEO -type chat -id wire-ob {
+            j body -body "fallback"
+            j encrypted -ns eu.siacs.conversations.axolotl {
+                j header -sid $ourDev { j key -rid 7 -body Zm9v; j iv -body AAAA }
+                j payload -body Zm9v
+            }
+        }]
+        llength [xsearch [c omemo decryptForwarded $msg] body]
+    } -result 0
+
 test omemo-inbound-broken-session-heals {a message the ratchet refuses on a working session shows a placeholder and re-keys the device} \
     {*}$common -body {
         ::test::omemo::up
