@@ -303,6 +303,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         muc/has_voice          bool
         muc/is_joined           bool
         muc/people              {dict {groups {map int} me {dict {request_voice bool destroy bool}} people {list muc_person}}}
+        muc/person              muc_person
         muc/occupant            occupant
         muc/occupants           {list occupant}
         muc/rooms               list

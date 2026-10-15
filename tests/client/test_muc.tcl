@@ -4394,3 +4394,87 @@ test muc-people-hidden-room-says-nothing {a hidden room has no people and no <Pe
         update idletasks
         list [muc_people_changed] [dict get [c muc people -jid call@muc.example.com] list]
     } -result {{} none}
+
+# -- person: who sent a message, as one of the room's people ----------------
+
+# An occupant of room@muc.example.com with an occupant id, come or gone.
+proc muc_person_occupant {nick real occ {type ""}} {
+    c.conn feed [muc_presence from room@muc.example.com/$nick self 0 \
+        role [expr {$type eq "unavailable" ? "none" : "participant"}] \
+        affiliation none jid $real occupant $occ type $type]
+}
+
+# {key nick jid present affiliation} of who wrote as $nick with $occId.
+proc muc_person {nick {occId ""}} {
+    set p [c muc person -jid room@muc.example.com \
+        -occupant room@muc.example.com/$nick -occupant_id $occId]
+    list [dict get $p key] [dict get $p nick] [dict get $p jid] \
+        [dict get $p present] [dict get $p affiliation]
+}
+
+test muc-person-present {a sender still in the room is their person there, occupant, caps and group included} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -role moderator -affiliation owner
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r
+        set p [c muc person -jid room@muc.example.com -occupant room@muc.example.com/romeo]
+        list [muc_person romeo occ-r] [muc_person romeo] [dict get $p occupant] \
+            [dict get $p group] [dict get $p caps kick] [dict get $p self] [dict get $p occupant_id]
+    } -result {{romeo@montague.lit romeo romeo@montague.lit 1 none} {romeo@montague.lit romeo romeo@montague.lit 1 none} room@muc.example.com/romeo participant 1 0 occ-r}
+
+test muc-person-left {a sender who left is known by the occupant id the room vouched for, their affiliation the member source's; without the id they are a nick} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r unavailable
+        set out [list [muc_person romeo occ-r] [muc_person romeo]]
+        c muc SetMemberSource [list apply {{room} {
+            dict create list complete members {romeo@montague.lit member}
+        }}]
+        lappend out [muc_person romeo occ-r]
+    } -result {{romeo@montague.lit romeo romeo@montague.lit 0 none} {nick:romeo romeo {} 0 none} {romeo@montague.lit romeo romeo@montague.lit 0 member}}
+
+test muc-person-renamed {a sender now under another nick is found by their occupant id, under the nick they have now} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r unavailable
+        muc_person_occupant romeo2 romeo@montague.lit/garden occ-r
+        muc_person romeo occ-r
+    } -result {romeo@montague.lit romeo2 romeo@montague.lit 1 none}
+
+test muc-person-nick-taken {a nick someone else has since taken is not the sender's: they come back absent, as themselves} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r unavailable
+        muc_person_occupant romeo mercutio@montague.lit/x occ-m
+        list [muc_person romeo occ-r] [muc_person romeo occ-m]
+    } -result {{romeo@montague.lit romeo romeo@montague.lit 0 none} {mercutio@montague.lit romeo mercutio@montague.lit 1 none}}
+
+test muc-person-anonymous {a sender the room never named is a nick; where the room does not vouch for occupant ids, the id on the message matches nobody and the nick decides} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me -features {http://jabber.org/protocol/muc}
+        muc_person_occupant romeo "" occ-r
+        list [muc_person romeo occ-r] [muc_person romeo other-id] [muc_person ghost]
+    } -result {{nick:romeo romeo {} 1 none} {nick:romeo romeo {} 1 none} {nick:ghost ghost {} 0 none}}
+
+test muc-person-not-joined {a room we are not in (left, or never joined) still names its senders from what is on file, all absent} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r
+        c.conn feed [muc_presence from room@muc.example.com/me self 1 type unavailable]
+        set out [list [c muc is_joined -jid room@muc.example.com] [muc_person romeo occ-r] [muc_person ghost]]
+        c muc OnDisconnect
+        lappend out [muc_person romeo occ-r] \
+            [[c store] module_get_text [c account_id] muc_occupant {room@muc.example.com occ-r}]
+    } -result {0 {romeo@montague.lit romeo romeo@montague.lit 0 none} {nick:ghost ghost {} 0 none} {romeo@montague.lit romeo romeo@montague.lit 0 none} romeo@montague.lit}
+
+test muc-person-first-word-stands {an occupant id the room later says is someone else keeps the JID it was first vouched for} \
+    {*}$muc_people_env -body {
+        muc_join room@muc.example.com me
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r
+        muc_person_occupant romeo romeo@montague.lit/garden occ-r unavailable
+        muc_person_occupant tybalt tybalt@capulet.lit/x occ-r
+        muc_person_occupant tybalt tybalt@capulet.lit/x occ-r unavailable
+        muc_person romeo occ-r
+    } -result {romeo@montague.lit romeo romeo@montague.lit 0 none}

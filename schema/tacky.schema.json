@@ -906,7 +906,7 @@
       }
     },
     "MucPerson": {
-      "doc": "Someone to show for a room (muc people): an occupant, as `occupants` gives one, or a member not in the room. Modules may add fields; OMEMO adds `keys`.",
+      "doc": "Someone to show for a room (muc people, muc person): an occupant, as `occupants` gives one, or someone not in the room -- a member, or (muc person) a sender who left. Modules may add fields; OMEMO adds `keys`.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -914,9 +914,9 @@
         "caps": {"type": "OccupantCaps", "required": true, "doc": "What we may do to them, as for an occupant; all false for ourselves and the absent."},
         "group": {"type": "string", "required": true, "doc": "`moderator`, `participant`, `visitor`, `other` (no role yet) or `absent` (a member not in the room)."},
         "jid": {"type": "jid", "required": true, "doc": "Their bare real JID, \"\" where the room shows none."},
-        "key": {"type": "string", "required": true, "doc": "The same for one person across reads: their bare real JID, or `nick:<nick>` where the room shows none (or another of their nicks has it already)."},
+        "key": {"type": "string", "required": true, "doc": "The same for one person across reads: their bare real JID, or `nick:<nick>` where the room shows none (or another of their nicks has it already; for an absent sender of muc person, the nick they wrote under)."},
         "keys": {"type": "OmemoMemberKeys", "doc": "Their OMEMO keys as room_status counts them, for a member of a room that can use OMEMO; {} for anyone else, ourselves included."},
-        "nick": {"type": "string", "required": true, "doc": "Their nick, \"\" for the absent."},
+        "nick": {"type": "string", "required": true, "doc": "Their nick; \"\" for the absent of `people`, the nick they wrote under for an absent sender of `person`."},
         "occupant": {"type": "jid", "required": true, "doc": "room/nick, \"\" for the absent."},
         "occupant_id": {"type": "string", "doc": "As Occupant.occupant_id; \"\" for the absent."},
         "present": {"type": "bool", "required": true, "doc": "Whether they are in the room."},
@@ -6448,6 +6448,18 @@
             "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."}
           },
           "reply": "MucPeople"
+        },
+        "person": {
+          "kind": "request",
+          "doc": "One of a room's people (as `people` lists them, caps, module fields and all): who sent a message, named by the row's from_jid as `occupant` and its occupant_id. They are the occupant under that nick while their occupant id (where both have one) still agrees; else whoever is in the room under that occupant id, or under the real JID the room once vouched it for, under whatever nick they have now; else someone absent (`present` false, group `absent`), with the real JID the room ever vouched that id for and the nick they wrote under -- unlike the absent of `people`, whose `nick` is \"\". So a sender who left, or whose nick someone else has since taken, still comes back as themselves where the room vouches for occupant ids, and as just a nick where it does not. A room we are not in (or not in yet), or a hidden one, has nobody present, so its senders all come back absent, known by what is on file.",
+          "since": "1.0.0-rc5",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The room's bare JID."},
+            "occupant": {"type": "jid", "required": true, "doc": "The sender as the message names it: room/nick (Message.from_jid)."},
+            "occupant_id": {"type": "string", "doc": "The message's occupant id (Message.occupant_id), \"\" or left out where it has none."}
+          },
+          "reply": "MucPerson"
         },
         "pm": {
           "kind": "notify",

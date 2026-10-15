@@ -133,7 +133,7 @@ namespace eval ::tacky::core::wire {
             destroy_room direct_invite discover_rooms get_config get_list
             get_registration get_subject has_voice invite is_joined join
             join_by_link kick leave members my_affiliation my_nick
-            my_occupant_id my_role nick occupant occupants people pm
+            my_occupant_id my_role nick occupant occupants people person pm
             request_voice reserved_nick revoke_invite_link role room_info
             rooms say set_avatar set_config set_registration status subject
         }
@@ -465,6 +465,7 @@ namespace eval ::tacky::core::wire {
         muc/occupant {acc jid nick}
         muc/occupants {acc jid}
         muc/people {acc jid}
+        muc/person {acc jid occupant}
         muc/pm {acc body jid}
         muc/request_voice {acc jid}
         muc/reserved_nick {acc jid}
