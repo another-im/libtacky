@@ -150,7 +150,8 @@ snit::type tacky_register {
     }
 
     method connect {args} {
-        array set opts {-domain "" -host "" -port "" -tls "" -url "" -token "" -preauth "" -challenge pow}
+        array set opts {-domain "" -host "" -port "" -tls "" -url "" -proxy "" -tor ""
+            -token "" -preauth "" -challenge pow}
         array set opts $args
         if {$opts(-challenge) ni {pow captcha}} {
             error "register connect: -challenge is pow or captcha, not \"$opts(-challenge)\""
@@ -162,7 +163,8 @@ snit::type tacky_register {
             set opts(-host) ""
         }
         if {$opts(-domain) eq ""} { error "register connect: -domain is required" }
-        set endpoint [$self Endpoint $opts(-host) $opts(-port) $opts(-tls) $opts(-url)]
+        set endpoint [$self Endpoint $opts(-domain) $opts(-host) $opts(-port) $opts(-tls) \
+            $opts(-url) $opts(-proxy) $opts(-tor)]
 
         if {[info exists Sessions($opts(-token))]} {
             catch {$Sessions($opts(-token)) destroy}
@@ -330,18 +332,25 @@ snit::type tacky_register {
         return $out
     }
 
-    # Where the registration dials, as an account with that host, port, tls
-    # and WebSocket URL would (account.tcl ValidateFields and
+    # Where the registration dials, as an account with that host, port, tls,
+    # WebSocket URL, proxy and tor would (account.tcl ValidateFields and
     # endpointOptions): the backend's -connect-host and -connect-port when
     # it names none, and with nothing named at all the domain's SRV records.
-    method Endpoint {host port tls url} {
+    # The route is keyed by the domain, so under Tor a registration rides a
+    # circuit of the domain's own.
+    method Endpoint {domain host port tls url proxy tor} {
+        set row [dict create jid [string tolower $domain] host $host port $port \
+            tls $tls websocket_url $url proxy $proxy tor $tor]
         if {$options(-owner) eq ""} {
+            ::tacky::xmpp::proxy::parse $proxy
+            set tor [expr {$tor ne "" && $tor}]
+            set route [expr {$proxy eq "" && !$tor ? ""
+                : [::tacky::xmpp::proxy::route $proxy $tor [dict get $row jid]]}]
             return [list -url $url -connect-host $host -port $port \
-                -tls [expr {$tls eq "" ? "starttls" : $tls}]]
+                -tls [expr {$tls eq "" ? "starttls" : $tls}] -proxy $route]
         }
-        $options(-owner) account ValidateFields [list -port $port -tls $tls]
-        $options(-owner) account endpointOptions \
-            [dict create host $host port $port tls $tls websocket_url $url]
+        $options(-owner) account ValidateFields [list -port $port -tls $tls -proxy $proxy -tor $tor]
+        $options(-owner) account endpointOptions $row
     }
 
     method RequireSession {token} {

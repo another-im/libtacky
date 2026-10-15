@@ -725,7 +725,7 @@ namespace eval ::tacky::core::wire {
         presence/set_idle {since int}
         push/enable {options dict}
         push/set_target {muteLists bool options dict}
-        register/connect {port int}
+        register/connect {port int tor bool}
         register/submit {values dict}
         roster/add {groups list}
         roster/invite {reusable bool ttl int}

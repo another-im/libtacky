@@ -345,6 +345,21 @@ test reg-connect-host-alone-is-the-domain {-host without -domain is the old spel
         list $one [dialled]
     } -result {{-domain example.com} {-domain example.com -host example.com -port 5222 -tls starttls}}
 
+test reg-connect-through-a-proxy {-proxy and -tor reach the registration's dial as an account's would, Tor on a login of the domain's own; a proxy that is none is refused} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        tacky register connect -domain example.com -proxy socks5://u:p@127.0.0.1:1080 -token a
+        set p [dict get [mocksession::config [mocksession::last]] -proxy]
+        tacky register connect -domain Example.com -tor 1 -token b
+        set t [dict get [mocksession::config [mocksession::last]] -proxy]
+        set bad [catch {[set [info object namespace ::tacky]::Backend] register connect -domain example.com \
+            -proxy http://127.0.0.1:8080 -token c} err]
+        list $p [dict get $t host] [dict get $t port] \
+            [expr {[dict get $t username] eq [dict get [::tacky::xmpp::proxy::route "" 1 example.com] username]}] \
+            $bad $err
+    } -result {{host 127.0.0.1 port 1080 username u password p} 127.0.0.1 9050 1 1 {Invalid proxy: it must start with socks5://}}
+
 test reg-connect-needs-a-domain {connect without -domain (or -host) is refused} \
     {*}$realconn \
     -body {
