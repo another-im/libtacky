@@ -334,14 +334,16 @@ snit::type tacky_mam {
             -command [mymethod OnFulltextDisco $cacheKey $then]
     }
 
+    # An error reply (offline, the account disabled, the server refusing)
+    # is not "no fulltext": nothing is cached, and a search then goes out
+    # with the usual field for the archive to answer for itself.
     method OnFulltextDisco {cacheKey then stanza} {
-        set feats {}
         if {[xsearch $stanza -get @type] eq "result"} {
             set feats [xsearch $stanza query -ns http://jabber.org/protocol/disco#info \
                 feature -gather @var]
+            set FieldCache($cacheKey) [expr {"urn:xmpp:fulltext:0" in $feats
+                ? "{urn:xmpp:fulltext:0}fulltext" : ""}]
         }
-        set FieldCache($cacheKey) [expr {"urn:xmpp:fulltext:0" in $feats
-            ? "{urn:xmpp:fulltext:0}fulltext" : ""}]
         {*}$then
     }
 

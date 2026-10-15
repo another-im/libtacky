@@ -1704,6 +1704,9 @@ snit::type tacky_account {
 
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
+            # Off the network first: what the teardown's handlers write
+            # would otherwise wait in the session's outbox.
+            catch {$client configure -enabled 0}
             catch {$client disconnect}
             # Before the teardown: every request still out (a host's token
             # among them) is answered once, by its error.
@@ -1736,7 +1739,7 @@ snit::type tacky_account {
         # to client/conn: a URL or host set after the client was built must
         # reach the next connect, not the one after a restart. The FAST token
         # counts as a credential; the user-agent id is made here on first use.
-        $client configure -password [dict get $row password] \
+        $client configure -enabled 1 -password [dict get $row password] \
             {*}[$self endpointOptions $row] \
             -user-agent-id [$self user_agent_id -acc $jid] \
             -fast-token [dict get $row fast_token] \
@@ -1812,6 +1815,10 @@ snit::type tacky_account {
         $options(-owner) emit account <Disabled> -acc $jid
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
+            # Off the network first (client.tcl -enabled): nothing the
+            # teardown writes is held for the next session, and a request
+            # made meanwhile is refused at once instead of waiting.
+            catch {$client configure -enabled 0}
             catch {$client disconnect}
             # No session comes to answer them until the account is enabled.
             catch {$client iq failAll "account disabled"}

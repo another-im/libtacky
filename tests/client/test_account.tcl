@@ -489,6 +489,48 @@ tacky_test account-set-other-columns-leave-the-client-alone {a column that is no
         $c.conn get_connects
     } -result 1
 
+# A disabled account is offline, not gone (upstream tacky 987b643): its
+# client is built from the row's `enabled`, and while disabled it dials
+# nothing, writes nothing -- a stanza handed to the session would wait in
+# its outbox for the next connect, stale by then -- and a request is
+# refused at once with "account disabled" instead of waiting the offline
+# deadline out for a session that is not coming. `enable` turns it on.
+
+tacky_test account-disabled-row-refuses-a-request-at-once {a client built for a disabled row refuses a request, sending nothing} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        set c [tacky client user@example.com]
+        set ::got {}
+        $c iq request -type get -to example.com -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{st} {
+                lappend ::got [xsearch $st -get @type] [xsearch $st error text -get body]
+            }}}
+        set before $::got
+        update
+        list [$c cget -enabled] $before $::got [llength [$c.conn get_written]]
+    } -result {0 {} {error {account disabled}} 0}
+
+tacky_test account-disable-takes-the-client-off-the-network {after disable the client neither dials nor writes, and a request is refused; enable turns both back on} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        tacky account enable -acc user@example.com
+        set c [tacky client user@example.com]
+        tacky account disable -acc user@example.com
+        $c write [j presence]
+        $c connect
+        set ::got {}
+        $c iq request -type get -to example.com -payload [j ping -ns urn:xmpp:ping] \
+            -command {apply {{st} { lappend ::got [xsearch $st error text -get body] }}}
+        update
+        set off [list [$c cget -enabled] [llength [$c.conn get_written]] [$c.conn get_connects] $::got]
+        tacky account enable -acc user@example.com
+        $c iq request -type get -to example.com -payload [j ping -ns urn:xmpp:ping]
+        update
+        list $off [$c cget -enabled] [llength [$c.conn get_written]] [$c.conn get_connects]
+    } -result {{0 0 1 {{account disabled}}} 1 1 2}
+
 tacky_test account-set-badfield {set rejects a field that is not a column} \
     {*}$common \
     -body {

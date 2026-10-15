@@ -866,6 +866,8 @@ set ::test::omemoclient::wire [tacky_env -capture-emit 1 -backend-args {-transfe
         mocksession::install
         tacky account add -acc $::test::omemoclient::JBARE -password pass
         interp alias {} c {} [tacky client $::test::omemoclient::JBARE]
+        # Driven as an enabled account's client, dialling nothing.
+        c configure -enabled 1
         omemo_fake_server create srv
         omemo_session_probe create probe
         set ::R [omemo_peer $::test::omemoclient::ROMEO $::test::omemoclient::RDEV]

@@ -111,6 +111,8 @@ set acc2 other@example.net
 proc tags_second {} {
     tacky account add -acc $::acc2
     set c2 [tacky client $::acc2]
+    # Driven as an enabled account's client, dialling nothing.
+    $c2 configure -enabled 1
     if {[info commands ::tags_srv2] eq ""} { omemo_fake_server create ::tags_srv2 }
     if {[info commands ::tags_probe2] eq ""} { drafts_probe create ::tags_probe2 -client $c2 }
     return $c2
