@@ -55,6 +55,7 @@ snit::type tacky_client {
     # The certificates the user accepted for this account (CERTPIN,
     # account.tcl's certificate methods).
     delegate option -tls-overrides to conn
+    delegate option -proxy to conn
     delegate option -allow-plain to conn
     # Accepted and ignored since 2026-10-07 (connection.tcl's -core).
     delegate option -core to conn

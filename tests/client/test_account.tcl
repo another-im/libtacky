@@ -397,7 +397,7 @@ test direct/account-endpoint-options-fold-in-the-process-override {endpointOptio
         set own [$_acct endpointOptions {websocket_url "" host xmpp.example.com port 5223 tls direct}]
         set url [$_acct endpointOptions {websocket_url wss://example.com/ws host "" port "" tls ""}]
         list $none $own $url
-    } -result {{-url {} -connect-host 127.0.0.1 -port {} -tls starttls} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct} {-url wss://example.com/ws -connect-host 127.0.0.1 -port {} -tls starttls}}
+    } -result {{-url {} -connect-host 127.0.0.1 -port {} -tls starttls -proxy {}} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct -proxy {}} {-url wss://example.com/ws -connect-host 127.0.0.1 -port {} -tls starttls -proxy {}}}
 
 # backend -connect-port (a test server on another port, XMPP_PORT) is the port
 # of a row that names none, as -connect-host is its host.
@@ -411,7 +411,7 @@ test direct/account-endpoint-options-fold-in-the-process-port {endpointOptions: 
     } -body {
         list [$_acct endpointOptions {websocket_url "" host "" port "" tls ""}] \
              [$_acct endpointOptions {websocket_url "" host xmpp.example.com port 5223 tls direct}]
-    } -result {{-url {} -connect-host 127.0.0.1 -port 5333 -tls starttls} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct}}
+    } -result {{-url {} -connect-host 127.0.0.1 -port 5333 -tls starttls -proxy {}} {-url {} -connect-host xmpp.example.com -port 5223 -tls direct -proxy {}}}
 
 tacky_test account-endpoint-enable-reconfigures {enable hands the row's endpoint to a client built before it was set} \
     -modes direct -mock conn \

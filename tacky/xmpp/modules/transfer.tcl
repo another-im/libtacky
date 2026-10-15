@@ -66,6 +66,13 @@
 # trust_certificate and ignore_certificate_errors), a refusal reported as
 # `setting <CertificateUntrusted>`.
 #
+# With -acc, the transfer also takes that account's route (account.tcl
+# ProxyRoute, proxy.tcl): an account with a proxy or Tor has every dial of
+# the transfer, its redirects' too, go through that SOCKS5 proxy (the spec's
+# `proxy`, tacky::http's), the host named to it. The host backend cannot be
+# made to, so there such a transfer is refused ("the account's proxy cannot
+# carry the host's transfer") rather than sent around the proxy.
+#
 # -ca-file is a PEM bundle trusted beside the platform's roots (never instead
 # of them: the HTTPS-trust rule of 2026-09-23): the builtin client adds it to
 # its pool and the host gets it as `ca_file` on the event, to add to its own
@@ -162,6 +169,10 @@ snit::type tacky_transfer {
             }
         }
         if {$options(-backend) eq "none"} { error "no transfer backend" }
+        set route [$self ProxyRoute $o(-acc)]
+        if {$route ne "" && $options(-backend) ne "builtin"} {
+            error "the account's proxy cannot carry the host's transfer"
+        }
         if {$o(-method) in {PUT POST} && $o(-file) ne "" && ![file readable $o(-file)]} {
             error "transfer request: -file is not readable: $o(-file)"
         }
@@ -187,6 +198,7 @@ snit::type tacky_transfer {
         switch -- $options(-backend) {
             builtin {
                 dict set spec tls_overrides [$self TlsOverrides $o(-acc)]
+                dict set spec proxy $route
                 # A refusal here (a bad URL, no thread) completes the request
                 # through its callback like any other failure, and from the
                 # event loop rather than from inside this call, so the
@@ -288,6 +300,14 @@ snit::type tacky_transfer {
     # The account's pins and exceptions, {} when there is no such account
     # (or no account component: a backend before unlock); with no account the
     # installation's (setting.tcl), {} when there is no store yet.
+    # The account's route (account.tcl ProxyRoute): "" for the
+    # installation's requests and for an account that dials directly.
+    method ProxyRoute {acc} {
+        if {$acc eq ""} { return "" }
+        if {[catch {$options(-owner) account ProxyRoute $acc} out]} { return "" }
+        return $out
+    }
+
     method TlsOverrides {acc} {
         if {$acc eq ""} {
             set rc [catch {$options(-owner) setting TlsOverrides} out]

@@ -614,8 +614,10 @@ namespace eval ::tacky::core::wire {
         webxdc/updates {acc app_id jid}
     }
     variable argtypes {
+        account/add {tor bool}
         account/link_device {device int timeout int}
         account/list {enabled int}
+        account/set {tor bool}
         account/xml_console {enabled bool}
         adhoc/execute {form dict values dict}
         audio/set_volume {volume double}

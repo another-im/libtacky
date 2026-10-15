@@ -436,6 +436,10 @@ snit::type tacky_register_session {
     option -tls -default starttls
     # A WebSocket endpoint instead; "" dials TCP (bareconn -url).
     option -url -default ""
+    # A SOCKS5 proxy in front of the dial (bareconn -proxy): the route
+    # tacky_account endpointOptions answers, "" for a registration, which
+    # has no account to take one from.
+    option -proxy -default ""
     # bareconn options from the backend (tacky_register ConnOptions).
     option -conn-options -default {}
     # The certificate answers held for the domain, and who hears of a
@@ -546,7 +550,8 @@ snit::type tacky_register_session {
         set Lost 0
         install conn using bareconn $self.conn \
             -url $options(-url) -connect-host $options(-connect-host) \
-            -port $options(-port) -tls $options(-tls) {*}$options(-conn-options) \
+            -port $options(-port) -tls $options(-tls) -proxy $options(-proxy) \
+            {*}$options(-conn-options) \
             -tls-overrides $options(-tls-overrides) \
             -oncertificate $options(-oncertificate) \
             -onready [mymethod OnReady] \

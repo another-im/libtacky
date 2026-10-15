@@ -75,6 +75,7 @@ snit::type mock_bareconn {
 
     # The session's WebSocket endpoint, as the real bareconn takes it.
     option -url -default ""
+    option -proxy -default ""
     option -onready -default ""
     option -ondisconnect -default ""
     option -onstanza -default ""
