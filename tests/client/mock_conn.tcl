@@ -91,9 +91,13 @@ snit::type mock_conn {
         return $mockState
     }
 
+    # Dials, counted for the suites that ask whether a change dialled again.
+    variable connects 0
     method connect {} {
         set connected 1
+        incr connects
     }
+    method get_connects {} { return $connects }
 
     method close {} {
         set closed 1

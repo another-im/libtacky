@@ -424,6 +424,71 @@ tacky_test account-endpoint-enable-reconfigures {enable hands the row's endpoint
         list [$c cget -url] [$c cget -connect-host] [$c cget -port] [$c cget -tls]
     } -result {wss://example.com/ws xmpp.example.com 5223 direct}
 
+# A connection column written while the account's client is built: `set`
+# itself hands the row's endpoint and password to the client, so a URL,
+# host or password changed from the account screen reaches the next dial
+# without an `enable` (upstream tacky 98b9043). An enabled account that is
+# offline -- disconnected, or waiting out a retry on the old endpoint --
+# dials again on the new one at once; an online one keeps its session and
+# uses them next time; a disabled one stays as it is, carrying them.
+
+tacky_test account-set-endpoint-reaches-a-live-client {set carries a changed URL, host, port and TLS mode to a client already made} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        set c [tacky client user@example.com]
+        set before [list [$c cget -url] [$c cget -connect-host]]
+        tacky account set -acc user@example.com -websocket_url wss://ws.example.com/x
+        set url [$c cget -url]
+        tacky account set -acc user@example.com -host xmpp.example.com -port 5223 -tls direct
+        list $before $url [$c cget -url] [$c cget -connect-host] [$c cget -port] [$c cget -tls]
+    } -result {{{} {}} wss://ws.example.com/x wss://ws.example.com/x xmpp.example.com 5223 direct}
+
+tacky_test account-set-password-reaches-a-live-client {set carries a new password to a client already made} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -password old
+        set c [tacky client user@example.com]
+        tacky account set -acc user@example.com -password fresh
+        $c cget -password
+    } -result fresh
+
+tacky_test account-set-endpoint-reconnects-an-offline-enabled-account {an enabled account that is disconnected or waiting dials again on the endpoint set; one that is connected keeps its session} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        tacky account enable -acc user@example.com
+        set c [tacky client user@example.com]
+        set out [list [$c.conn get_connects]]
+        tacky account set -acc user@example.com -host xmpp.example.com
+        lappend out [$c.conn get_connects]
+        $c.conn fire_state waiting
+        tacky account set -acc user@example.com -password fresh
+        lappend out [$c.conn get_connects]
+        $c.conn fire_state connected
+        tacky account set -acc user@example.com -port 5223
+        lappend out [$c.conn get_connects] [$c cget -port]
+    } -result {1 2 3 3 5223}
+
+tacky_test account-set-endpoint-leaves-a-disabled-account-offline {a disabled account takes the endpoint but does not dial} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        set c [tacky client user@example.com]
+        tacky account set -acc user@example.com -host xmpp.example.com -password fresh
+        list [$c.conn get_connects] [$c cget -connect-host]
+    } -result {0 xmpp.example.com}
+
+tacky_test account-set-other-columns-leave-the-client-alone {a column that is not a connection one neither reconfigures nor dials} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com
+        tacky account enable -acc user@example.com
+        set c [tacky client user@example.com]
+        tacky account set -acc user@example.com -resource phone
+        $c.conn get_connects
+    } -result 1
+
 tacky_test account-set-badfield {set rejects a field that is not a column} \
     {*}$common \
     -body {

@@ -225,6 +225,8 @@ snit::type tacky_account {
                             oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
                             oauth_client_secret}
     variable derived_columns {username domain}
+    # The columns a built client dials with: `set` hands them on (see set).
+    variable connection_columns {password websocket_url host port tls}
     # Added by the transport when a request carries a token, not fields.
     variable transport_opts {-command -onerror -tag}
     # The linked-device add form spells its fields as the URI does; these are
@@ -491,6 +493,33 @@ snit::type tacky_account {
         if {[llength $changes]} {
             $options(-store) commit \
                 [list [::tacky::core::storage::op_account_settings $id {*}$changes]]
+            $self PushConnectionColumns $jid $changes
+        }
+    }
+
+    # A connection column set while the account's client is built reaches
+    # the client now, not at the next `enable`: the client reads its -url,
+    # -connect-host, -port, -tls and -password at construction (backend's
+    # client) and at enable, so a URL or password changed from the account
+    # screen would otherwise dial the old one until a restart. An enabled
+    # account that is offline -- disconnected, or waiting out a retry on the
+    # endpoint that just failed -- dials again on the new one at once; an
+    # online one keeps its session and uses them next time; a disabled one
+    # carries them for its enable (upstream tacky 98b9043, the user's
+    # 2026-10-15 "maybe there are improvements to backport").
+    method PushConnectionColumns {jid changes} {
+        set touched 0
+        foreach {key _} $changes {
+            if {[string range $key 1 end] in $connection_columns} { set touched 1 }
+        }
+        if {!$touched} return
+        set client [$self live_client -acc $jid]
+        if {$client eq ""} return
+        set row [$self Require $jid]
+        $client configure -password [dict get $row password] \
+            {*}[$self endpointOptions $row]
+        if {[dict get $row enabled] && [$client conn state] in {disconnected waiting}} {
+            $client connect
         }
     }
 
