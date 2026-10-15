@@ -116,7 +116,13 @@ test calls-start-proposes {start rings the bare JID and emits <Outgoing>} \
             $desc \
             [calls_events]]
     } -result [list 1 {propose SID} peer@example.com audio \
-        {{<Outgoing> -sid SID -to peer@example.com}}]
+        {{<Outgoing> -sid SID -to peer@example.com -video 0}}]
+
+test calls-start-with-video-says-so {a call placed with video says so on <Outgoing>} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com -video 1]
+        string map [list $sid SID] [lindex [calls_events] end]
+    } -result {<Outgoing> -sid SID -to peer@example.com -video 1}
 
 test calls-hangup-while-proposed-retracts {a call cancelled before proceed retracts} \
     {*}$calls_env -body {
@@ -555,6 +561,21 @@ test calls-pc-disconnect-recovered-is-quiet {a media path that comes back inside
         calls_wait_grace
         lmap e [calls_events] { lindex $e 0 }
     } -result {<Incoming> <Active>}
+
+test calls-active-says-since-when {<Active> carries when the call first connected, and an ICE restart's reconnect keeps it} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-in14 $::PEER]
+        c.calls accept -sid tk-in14
+        set before [clock microseconds]
+        c.calls OnPcState tk-in14 connected
+        set first [dict get [lrange [lindex [calls_events] end] 1 end] -since]
+        c.calls OnPcState tk-in14 connecting
+        c.calls OnPcState tk-in14 connected
+        set again [dict get [lrange [lindex [calls_events] end] 1 end] -since]
+        list [lmap e [calls_events] { lindex $e 0 }] \
+            [expr {[string is entier -strict $first] && $first >= $before && $first <= [clock microseconds]}] \
+            [expr {$again == $first}] [expr {$first == [dict get [calls_state] tk-in14 answered_ts]}]
+    } -result {{<Incoming> <Active> <Active>} 1 1 1}
 
 # A peer hanging up closes its side before its session-terminate arrives.
 test calls-pc-disconnect-then-hangup-is-quiet {a call that ends inside the grace period warns of nothing} \

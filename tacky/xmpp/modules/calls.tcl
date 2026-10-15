@@ -22,10 +22,11 @@
 # process-global `audio` module (see tacky/xmpp/modules/audio.tcl). Volume
 # has no per-call override — `tacky audio set_volume` is the only knob.
 #
-# tacky listen calls <Outgoing>        $cmd  ;# -sid $sid -to $jid
-# tacky listen calls <Incoming>        $cmd  ;# -sid $sid -from $jid
+# tacky listen calls <Outgoing>        $cmd  ;# -sid $sid -to $jid -video 0|1
+# tacky listen calls <Incoming>        $cmd  ;# -sid $sid -from $jid -video 0|1
 # tacky listen calls <Ringing>         $cmd  ;# -sid $sid          (caller side: peer device alerting)
-# tacky listen calls <Active>          $cmd  ;# -sid $sid          (RTP flowing)
+# tacky listen calls <Active>          $cmd  ;# -sid $sid -since $us  (RTP flowing; -since is when it
+#                                            ;#   first did, in microseconds, kept across an ICE restart)
 # tacky listen calls <Ended>           $cmd  ;# -sid $sid -outcome $o -direction in|out -duration_ms $n -video $b  (terminal — normal teardown)
 # tacky listen calls <Failed>          $cmd  ;# same fields, -outcome failed, -reason $text  (terminal — unrecoverable)
 #
@@ -308,7 +309,7 @@ snit::type tacky_calls {
         set wantVideo [expr {$opts(-video) ? 1 : 0}]
         dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
         $self ArmRingTimer $sid
-        $client emit calls <Outgoing> -sid $sid -to $bare
+        $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
         $client write [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
         return $sid
     }
@@ -1407,10 +1408,13 @@ snit::type tacky_calls {
             new        -
             connecting { return }
             active     {
+                # The first time only: a reconnect after an ICE restart
+                # keeps the stamp, so the host's timer runs from the start.
                 if {[dict get $Calls $sid answered_ts] eq ""} {
                     dict set Calls $sid answered_ts [clock microseconds]
                 }
-                $client emit calls <Active> -sid $sid
+                $client emit calls <Active> -sid $sid \
+                    -since [dict get $Calls $sid answered_ts]
             }
             ended      {
                 $self TeardownMedia $sid

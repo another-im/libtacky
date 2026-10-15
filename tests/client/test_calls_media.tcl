@@ -299,10 +299,11 @@ test media-connected-emits-active {a connected pc surfaces as <Active>} \
     {*}$media_env -body {
         set sid [media_caller]
         mockrtc::fire [media_pc $sid] connectionState state connected
+        set ev [lindex [calls_events] end]
         string map [list $sid SID] [list \
-            [lindex [calls_events] end] \
+            [lrange $ev 0 2] [string is entier -strict [dict get [lrange $ev 1 end] -since]] \
             [dict get [dict get [calls_state] $sid] state]]
-    } -result {{<Active> -sid SID} active}
+    } -result {{<Active> -sid SID} 1 active}
 
 test media-list-active {a connected call is the one live state only media can reach} \
     {*}$media_env -body {

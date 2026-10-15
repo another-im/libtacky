@@ -2973,11 +2973,12 @@
       },
       "events": {
         "Active": {
-          "doc": "A call connected.",
+          "doc": "A call connected: its media path is up. Again after an ICE restart, with the same `since`.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "sid": {"type": "string"}
+            "sid": {"type": "string"},
+            "since": {"type": "timestamp_us", "doc": "When the call first connected, in microseconds since the epoch: the same across an ICE restart, so a call timer runs from the start. Since 1.0.0-rc5."}
           }
         },
         "Encryption": {
@@ -3071,7 +3072,8 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "sid": {"type": "string"},
-            "to": {"type": "jid"}
+            "to": {"type": "jid"},
+            "video": {"type": "bool", "doc": "Whether the call was placed with video. Since 1.0.0-rc5."}
           }
         },
         "PeerState": {

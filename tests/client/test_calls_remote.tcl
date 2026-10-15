@@ -316,8 +316,10 @@ test remote-connected-emits-active {connectionState connected surfaces as <Activ
     {*}$remote_env -body {
         set sid [remote_caller]
         c.calls media_state -sid $sid -state connected
-        list [remote_events $sid] [dict get [calls_state] $sid state]
-    } -result {{{<Active> -sid SID}} active}
+        set ev [lindex [remote_events $sid] 0]
+        list [lrange $ev 0 2] [string is entier -strict [dict get [lrange $ev 1 end] -since]] \
+            [dict get [calls_state] $sid state]
+    } -result {{<Active> -sid SID} 1 active}
 
 test remote-failed-closes-and-forgets {a failed pc fails the call and closes the far side} \
     {*}$remote_env -body {
