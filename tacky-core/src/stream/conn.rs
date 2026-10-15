@@ -76,6 +76,11 @@ pub struct Config {
     pub discover_websocket: bool,
     /// Each connect step's bound.
     pub step_timeout: Duration,
+    /// A SOCKS5 proxy every candidate is dialled through, named to it and
+    /// never resolved here. Through one, [`Endpoint::Srv`] looks nothing
+    /// up -- neither SRV nor XEP-0156's host-meta, both of which would ask
+    /// around the proxy -- and dials the domain on 5222 instead.
+    pub proxy: Option<super::socks5::Proxy>,
     /// Tests: SRV answers in place of DNS.
     #[doc(hidden)]
     pub srv_lookup: Option<SrvLookup>,
@@ -96,6 +101,7 @@ impl Config {
             trust: TlsTrust::native(),
             discover_websocket: false,
             step_timeout: STEP_TIMEOUT,
+            proxy: None,
             srv_lookup: None,
             host_meta_at: None,
         }
@@ -813,6 +819,12 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
     let domain = cfg.domain.as_str();
     let srv = cfg.endpoint == Endpoint::Srv;
     let candidates = match &cfg.endpoint {
+        Endpoint::Srv if cfg.proxy.is_some() => {
+            // A lookup here would leave the proxy: the domain itself, by
+            // name, through it (RFC 6120 §3.2.2's fallback).
+            ctx.log(LogLevel::Info, format!("{domain}: no SRV lookup through a proxy, dialling {domain}:5222"));
+            vec![Candidate::StartTls { host: domain.to_owned(), port: 5222 }]
+        }
         Endpoint::Srv => {
             let found = match &cfg.srv_lookup {
                 Some(lookup) => super::srv::resolve_with(domain, lookup),
@@ -838,6 +850,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
         }
         Endpoint::WebSocket { url } => vec![Candidate::WebSocket { url: url.clone() }],
     };
+    let srv = srv && cfg.proxy.is_none();
     let source = if srv { "srv" } else { "manual" };
     let mut walk = Walk::default();
     for c in &candidates {
@@ -949,7 +962,7 @@ fn attempt(ctx: &Ctx, c: &Candidate) -> Result<(Transport, Option<Vec<u8>>), Fai
         })
     };
     let stop = || ctx.cut();
-    let mut t = match Transport::connect_bounded(c, &cfg.domain, &cfg.trust, &trace, &dialled, cfg.step_timeout, &stop) {
+    let mut t = match Transport::connect_via(c, &cfg.domain, &cfg.trust, cfg.proxy.as_ref(), &trace, &dialled, cfg.step_timeout, &stop) {
         Ok(t) => t,
         Err(e) => {
             return Err(refused().unwrap_or_else(|| Fail::new(code_of(&e), e.to_string())));

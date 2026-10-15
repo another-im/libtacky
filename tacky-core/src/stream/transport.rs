@@ -394,19 +394,39 @@ fn dial_bounded(
     try_each(host, port, &addrs, left, stop, trace)
 }
 
-/// [`dial_bounded`] for the HTTP client (`crate::http`): the stream's own
-/// resolve-and-connect, RFC 8305's staggered attempts within `step`,
-/// given up on as soon as `stop` says so (a cancelled request, a handle
-/// destroyed). One connection per request, so the client trusts the same
-/// resolver and the same dial as the XMPP connection.
-pub(crate) fn dial(
+/// [`dial_bounded`], or through `proxy` when there is one: the proxy
+/// dialled as any host is and asked for `host`:`port`, which it resolves
+/// itself ([`super::socks5`]). Never both: a proxy that fails fails the
+/// dial.
+fn open(
     host: &str,
     port: u16,
+    proxy: Option<&super::socks5::Proxy>,
     step: Duration,
     stop: &dyn Fn() -> bool,
     trace: &dyn Fn(String),
 ) -> Result<TcpStream, Error> {
-    dial_bounded(host, port, step, stop, trace)
+    match proxy {
+        None => dial_bounded(host, port, step, stop, trace),
+        Some(p) => super::socks5::connect(p, host, port, step, stop, trace, &|h, pt, s| dial_bounded(h, pt, s, stop, trace)),
+    }
+}
+
+/// [`dial_bounded`] for `net::socket`'s connect, through `proxy` when
+/// there is one: the stream's own resolve-and-connect, RFC 8305's
+/// staggered attempts within `step`, given up on as soon as `stop` says so
+/// (a cancelled request, a handle destroyed). One connection per request,
+/// so a host's own protocol trusts the same resolver, the same dial and
+/// the same proxy as the XMPP connection.
+pub(crate) fn dial_via(
+    host: &str,
+    port: u16,
+    proxy: Option<&super::socks5::Proxy>,
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    open(host, port, proxy, step, stop, trace)
 }
 
 /// A name whose resolution takes five seconds in the tests (and then fails:
@@ -1021,18 +1041,36 @@ impl Transport {
         step: Duration,
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {
+        Self::connect_via(endpoint, domain, trust, None, trace, dialled, step, stop)
+    }
+
+    /// [`Transport::connect_bounded`] through `proxy` when there is one:
+    /// every candidate's host, a WebSocket URL's among them, is named to
+    /// the proxy and dialled through it, never directly. The TLS above is
+    /// the same, end to end with the server.
+    #[allow(clippy::too_many_arguments)]
+    pub fn connect_via(
+        endpoint: &Candidate,
+        domain: &str,
+        trust: &TlsTrust,
+        proxy: Option<&super::socks5::Proxy>,
+        trace: &dyn Fn(String),
+        dialled: &dyn Fn(&TcpStream),
+        step: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Self, Error> {
         let peer: (String, u16);
         let verdicts = Verdicts::default();
         let inner = match endpoint {
             Candidate::StartTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = dial_bounded(host, *port, step, stop, trace)?;
+                let tcp = open(host, *port, proxy, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Plain(tcp)
             }
             Candidate::DirectTls { host, port } => {
                 peer = (host.clone(), *port);
-                let tcp = dial_bounded(host, *port, step, stop, trace)?;
+                let tcp = open(host, *port, proxy, step, stop, trace)?;
                 dialled(&tcp);
                 Inner::Tls(wrap_tls(tcp, domain, trust, true, &verdicts)?)
             }
@@ -1085,7 +1123,7 @@ impl Transport {
                 };
                 let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
                 peer = (host.to_owned(), port);
-                let tcp = dial_bounded(host, port, step, stop, trace)?;
+                let tcp = open(host, port, proxy, step, stop, trace)?;
                 let _ = tcp.set_nodelay(true);
                 dialled(&tcp);
                 // The TLS and HTTP Upgrade exchange below are blocking

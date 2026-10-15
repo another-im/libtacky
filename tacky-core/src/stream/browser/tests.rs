@@ -269,6 +269,10 @@ fn trust_the_native_build_refuses_is_refused_in_the_browser_too() {
             n_overrides: ov.len(),
             discover_websocket: 0,
             step_timeout_ms: 0,
+            proxy_host: tacky_str_t::EMPTY,
+            proxy_port: 0,
+            proxy_username: tacky_str_t::EMPTY,
+            proxy_password: tacky_str_t::EMPTY,
         };
         // SAFETY: a config readable for the call.
         unsafe { trust_of(&c) }.map(|_| ())

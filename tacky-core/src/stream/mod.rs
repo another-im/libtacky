@@ -25,6 +25,7 @@
 //! | [`error`](crate::stream::error) | the errors of the reader and the dial, each failure of the dial with its [`Kind`](crate::stream::error::Kind) |
 //! | `transport` (`net`) | TCP, STARTTLS and direct TLS over rustls, WebSocket over tungstenite; the rustls configuration `ffi::net::tls` shares; the host-meta fetch |
 //! | `certtrust` (`net`) | the verifier behind the pins and exceptions, the certificate's report, the fingerprints and `tls-server-end-point` |
+//! | `socks5` (`net`) | RFC 1928 and RFC 1929: a SOCKS5 proxy in front of the dial, the target named to it, never resolved here |
 //! | `srv` (`net`) | RFC 6120 §3.2.1 and XEP-0368 SRV lookups, merged and weighted |
 //! | `wakeup` (`net`) | the I/O thread's wakeup and its wait, per platform |
 //!
@@ -41,6 +42,8 @@ pub mod certtrust;
 pub mod common;
 pub mod error;
 pub mod hostmeta;
+#[cfg(feature = "net")]
+pub mod socks5;
 #[cfg(feature = "net")]
 pub mod srv;
 #[cfg(feature = "net")]
