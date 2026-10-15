@@ -760,14 +760,25 @@ test groupcall-start-fails-without-service {no room anywhere: <StartFailed>, not
     } -result [list [list <StartFailed> -chat bob@example.com \
         -reason "no group chat service to hold the call"] {}]
 
-test groupcall-start-offline {starting a call with no session up fails at once, saying so} \
+test groupcall-start-offline {starting a call with no session up fails the request, saying so, and no <StartFailed> follows} \
     {*}$groupcall_env -body {
         c iq live 0
         c.conn clear
-        c.groupcall start -chat bob@example.com
+        set code [catch {c.groupcall start -chat bob@example.com} why]
         update
-        list [lsearch -inline [gc_events] {<StartFailed>*}] [llength [c.conn get_written]]
-    } -result [list [list <StartFailed> -chat bob@example.com -reason "not connected"] 0]
+        list $code $why [lsearch -inline [gc_events] {<StartFailed>*}] [llength [c.conn get_written]]
+    } -result [list 1 "not connected" {} 0]
+
+test groupcall-start-offline-answers-the-token {a host's request with a token hears the failure as its error reply} \
+    {*}$groupcall_env -body {
+        c iq live 0
+        set ::_reply {}
+        c.groupcall start -chat bob@example.com \
+            -command {apply {{r} { lappend ::_reply [list ok $r] }}} \
+            -onerror {apply {{e} { lappend ::_reply [list error $e] }}}
+        update
+        list $::_reply [lsearch -inline [gc_events] {<StartFailed>*}]
+    } -result {{{error {not connected}}} {}}
 
 test groupcall-hosted-join-offline {joining a hosted call with no session up ends the join, saying so} \
     {*}$groupcall_env -body {

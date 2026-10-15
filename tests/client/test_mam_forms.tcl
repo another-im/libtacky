@@ -287,3 +287,31 @@ test mam-search-discovery-error-still-means-no-fulltext {a fulltext query whose 
         }
         list [dict get $::got error] [dict get $::got error_condition]
     } -result {1 fulltext-unsupported}
+
+# A refusal is not an answer: a form request and a disco#info that both
+# come back as errors (offline, the account disabled) cache no "no fulltext
+# field". The search goes out with the usual field for the archive to
+# answer for itself, and the next one asks the form again (upstream tacky
+# 987b643).
+test mam-search-discovery-refused-twice-is-not-cached {a fulltext query whose form and disco requests are both refused is sent with the usual field, uncached} \
+    {*}$mam_common \
+    -body {
+        set ::got {}
+        c mam query -to room@muc.example.com -fulltext hello \
+            -command {apply {{r} { set ::got $r }}}
+        mamf_answer error {
+            j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        mamf_answer error {
+            j error -type cancel { j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set q [mamf_req]
+        set sent [list [xsearch $q -get @type] \
+            [xsearch $q query x field @var withtext value -get body]]
+        set n [mamf_count]
+        c mam query -to room@muc.example.com -fulltext again \
+            -command {apply {{r} { set ::got $r }}}
+        set ask [mamf_req]
+        list $sent [c mam fulltextVar room@muc.example.com] [expr {[mamf_count] - $n}] \
+            [llength [xsearch $ask query -ns urn:xmpp:mam:2 x]] [xsearch $ask -get @type]
+    } -result {{set hello} {} 1 0 get}

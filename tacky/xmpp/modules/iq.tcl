@@ -59,6 +59,13 @@ snit::type iq {
     # this only fires for a session that is not coming.
     option -offline-timeout -default 120000
 
+    # Non-empty: a request is not sent but answered with this as its error
+    # (cancel, undefined-condition), as soon as its caller is done -- the
+    # account is disabled, and no session is coming until it is enabled
+    # (client.tcl -enabled). The answers still due, cancelled with the module.
+    option -refuse -default ""
+    variable Refusals {}
+
     # Pending timers, and {timeout to id deadline} per outstanding request,
     # both keyed like ResponseHandlers. The deadline (clock milliseconds, ""
     # for a request that waits forever) is the latest a request may be
@@ -93,6 +100,7 @@ snit::type iq {
         foreach key [array names Timers] {
             after cancel $Timers($key)
         }
+        foreach id $Refusals { after cancel $id }
     }
 
     # Invoke when we receive an incoming stanza
@@ -291,12 +299,19 @@ snit::type iq {
     # service-unavailable, which callers read as a missing feature. A
     # handler that throws does not keep the others from their answer.
     method failAll {text} {
+        foreach id $Refusals { after cancel $id }
+        set Refusals {}
         foreach key [array names ResponseHandlers] {
             if {![info exists Pending($key)]} continue
             if {[catch {$self AnswerError $key cancel undefined-condition $text} err]} {
                 jlog error "iq: a failed request's handler threw: $err"
             }
         }
+    }
+
+    method Refuse {key text} {
+        set Refusals [lrange $Refusals 1 end]
+        $self AnswerError $key cancel undefined-condition $text
     }
 
     # Forget the request under $key and answer its handler with the error
@@ -349,6 +364,10 @@ snit::type iq {
             set deadline [expr {$made + $opts(-timeout) + $options(-offline-timeout)}]
         }
         set Pending($key) [list $opts(-timeout) $opts(-to) $opts(-id) $deadline]
+        if {$options(-refuse) ne ""} {
+            lappend Refusals [after idle [mymethod Refuse $key $options(-refuse)]]
+            return
+        }
         $self ArmTimer $key
         set _iq [j iq \
                                 {*}$optionalTo \

@@ -185,6 +185,21 @@ snit::type ::tacky::core::wire::jsonify_type {
         dict exists $schemas $schema_key
     }
 
+    # One field of a dict result, as a request's `field` asks for it: typed
+    # as that field is in the whole dict, a string when the schema does not
+    # say (a scalar must never meet the dict branch, which would read it as
+    # key-value pairs).
+    method convert_field {schema_key field value} {
+        set hint string
+        if {[dict exists $schemas $schema_key]} {
+            set whole [dict get $schemas $schema_key]
+            if {[lindex $whole 0] eq "dict" && [dict exists [lindex $whole 1] $field]} {
+                set hint [dict get [lindex $whole 1] $field]
+            }
+        }
+        return [$self to_json $value $hint]
+    }
+
     # `default` is the hint used when schema_key is unregistered. Events pass a
     # dict (the built-in default); the result path passes `string`, so a scalar
     # return serializes as a JSON string instead of being parsed as a dict.
@@ -817,6 +832,12 @@ proc install_emit {sink} {
                         [::tacky::core::json::string error] \
                         $token \
                         [::tacky::core::json::string $result]]
+                } elseif {[llength $schema] == 2} {
+                    # {schema field}: one value of the record, typed as it.
+                    {*}$sink [::tacky::core::json::array \
+                        [::tacky::core::json::string result] \
+                        $token \
+                        [::tacky::core::wire::jsonify convert_field {*}$schema $result]]
                 } else {
                     {*}$sink [::tacky::core::json::array \
                         [::tacky::core::json::string result] \
@@ -937,7 +958,13 @@ proc dispatch {msg} {
         # such as retry_upload) would pin its entry forever.
         if {[jsonify has_schema $module/$method]} {
             variable token_schemas
-            dict set token_schemas $token $module/$method
+            # A `field` request answers one value of the dict the schema
+            # describes: recorded with the field, to type just that.
+            if {[dict exists $args -field]} {
+                dict set token_schemas $token [list $module/$method [dict get $args -field]]
+            } else {
+                dict set token_schemas $token $module/$method
+            }
         }
         dict set args -command \
             [list tacky emit callback <Result> -token $token -result]

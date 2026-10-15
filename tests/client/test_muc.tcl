@@ -1005,6 +1005,52 @@ test muc-find-service-none {a server with no MUC service answers ""} \
         set ::svc
     } -result {}
 
+# An error reply to the probe (offline, the account disabled, the server
+# refusing disco) is not "no MUC service": the waiters hear "" now and the
+# next caller asks again (upstream tacky 987b643).
+test muc-find-service-items-error-is-not-cached {a refused items probe answers "" and is asked again by the next caller} \
+    {*}$muc_common \
+    -body {
+        set ::svc unset
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        set items [muc_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type error -from test.example.com -id [xsearch $items -get @id] {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set first $::svc
+        c.conn clear
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        list $first [expr {[muc_iq_to test.example.com http://jabber.org/protocol/disco#items] ne ""}]
+    } -result {{} 1}
+
+test muc-find-service-info-error-is-not-cached {an item whose identity could not be read leaves the answer open; a server that says it has none is remembered} \
+    {*}$muc_common \
+    -body {
+        set ::svc unset
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        set items [muc_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type result -from test.example.com -id [xsearch $items -get @id] {
+            j query -ns http://jabber.org/protocol/disco#items {
+                j item -jid conference.test.example.com
+            }
+        }]
+        set i1 [muc_iq_to conference.test.example.com http://jabber.org/protocol/disco#info]
+        c.conn feed [j iq -type error -from conference.test.example.com -id [xsearch $i1 -get @id] {
+            j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set first $::svc
+        c.conn clear
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        set asked [expr {[muc_iq_to test.example.com http://jabber.org/protocol/disco#items] ne ""}]
+        set items [muc_iq_to test.example.com http://jabber.org/protocol/disco#items]
+        c.conn feed [j iq -type result -from test.example.com -id [xsearch $items -get @id] {
+            j query -ns http://jabber.org/protocol/disco#items
+        }]
+        c.conn clear
+        c muc FindService -command {apply {{s} { set ::svc $s }}}
+        list $first $asked $::svc [llength [c.conn get_written]]
+    } -result {{} 1 {} 0}
+
 # -- Invites kept as messages -------------------------------------------------
 
 # A relayed invite, as a room sends it: from the room's bare JID, naming who

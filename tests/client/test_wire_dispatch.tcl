@@ -224,6 +224,53 @@ test dispatch-a-number-token-stays-a-number \
         set ::dwFrames
     } -result {{["result",42,"ok"]}}
 
+# `account get -field F` answers one value of the AccountInfo dict. The
+# token was recorded as account/get all the same, and the dict schema run
+# on the scalar threw (a value with a space, say) or mistyped it; the token
+# now carries the field, and the value is typed as that field is in the
+# record (upstream tacky 64a3276).
+proc dwAccountGetStub {} {
+    proc ::tacky::backend {args} {
+        lappend ::dwCalls $args
+        set d [lrange $args 2 end]
+        set row {jid a@b username a domain b port 5223 enabled 0 password {hunter two}}
+        if {[dict exists $d -field]} {
+            set r [dict get $row [dict get $d -field]]
+        } else {
+            set r $row
+        }
+        if {[dict exists $d -command]} { {*}[dict get $d -command] $r }
+    }
+}
+
+test dispatch-account-get-field-is-typed-as-in-the-record \
+    {a field request answers that one value, an int as a number and a bool as a boolean} \
+    {*}$dw -body {
+        dwAccountGetStub
+        ::tacky::core::wire::dispatch {["account","get",{"acc":"a@b","field":"port"},1]}
+        ::tacky::core::wire::dispatch {["account","get",{"acc":"a@b","field":"enabled"},2]}
+        set ::dwFrames
+    } -result {{["result",1,5223]} {["result",2,false]}}
+
+test dispatch-account-get-field-untyped-is-a-string \
+    {a field the record does not type, and one whose value has a space, come back as JSON strings} \
+    {*}$dw -body {
+        dwAccountGetStub
+        ::tacky::core::wire::dispatch {["account","get",{"acc":"a@b","field":"domain"},1]}
+        ::tacky::core::wire::dispatch {["account","get",{"acc":"a@b","field":"password"},2]}
+        set ::dwFrames
+    } -result {{["result",1,"b"]} {["result",2,"hunter two"]}}
+
+test dispatch-account-get-whole-row-is-still-the-record \
+    {without a field the reply is the typed dict, and the token's entry is used up} \
+    {*}$dw -body {
+        dwAccountGetStub
+        ::tacky::core::wire::dispatch {["account","get",{"acc":"a@b"},7]}
+        list [string match {*"port":5223*"enabled":false*} [lindex $::dwFrames 0]] \
+            [string match {*"password":"hunter two"*} [lindex $::dwFrames 0]] \
+            [dict size $::tacky::core::wire::token_schemas]
+    } -result {1 1 0}
+
 # -- text that is not characters ----------------------------------------------
 
 test dispatch-a-lone-surrogate-reaches-backend-as-the-replacement-character \

@@ -278,9 +278,12 @@ proc tacky_env {args} {
     if {$opts(-account) ne ""} {
         set acc $opts(-account)
         set clientRef {$::_client}
+        # The row is disabled as added; the suites drive the client as an
+        # enabled account's, dialling nothing (the mock), so it is told so.
         lappend layers [list [subst -nocommands {
             tacky account add -acc $acc
             set ::_client [tacky client $acc]
+            \$::_client configure -enabled 1
         }] {unset -nocomplain ::_client}]
     } elseif {$opts(-backend-client) ne ""} {
         set clientRef c

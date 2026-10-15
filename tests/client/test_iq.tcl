@@ -492,3 +492,40 @@ test iq-failall-with-nothing-pending-does-nothing "failAll with no request out a
     .iq failAll "account removed"
     llength $::iq_test_sent
 } -result {0}
+
+# --- refuse (the account disabled) ---
+
+test iq-refuse-answers-at-once-and-sends-nothing "with -refuse set a request is not sent and is answered with that text once its caller is done" \
+    {*}$common -body {
+    .iq configure -refuse "account disabled"
+    set ::got {}
+    .iq request -type get -to test.example.com -payload [j ping -ns urn:xmpp:ping] \
+        -command {apply {{st} {
+            lappend ::got [xsearch $st -get @type] [xsearch $st error * -get tag] \
+                [xsearch $st error text -get body]
+        }}}
+    set before $::got
+    update
+    list $before $::got [llength $::iq_test_sent]
+} -result {{} {error undefined-condition {account disabled}} 0}
+
+test iq-refuse-cleared-sends-again "with -refuse cleared the next request goes out as before" \
+    {*}$common -body {
+    .iq configure -refuse "account disabled"
+    .iq request -type get -to test.example.com -payload [j ping -ns urn:xmpp:ping]
+    update
+    .iq configure -refuse ""
+    .iq request -type get -to test.example.com -payload [j ping -ns urn:xmpp:ping]
+    llength $::iq_test_sent
+} -result {1}
+
+test iq-refuse-answers-once-across-failall "a refused request that failAll answers first is not answered again" \
+    {*}$common -body {
+    .iq configure -refuse "account disabled"
+    set ::got {}
+    .iq request -type get -to test.example.com -payload [j ping -ns urn:xmpp:ping] \
+        -command {apply {{st} { lappend ::got [xsearch $st error text -get body] }}}
+    .iq failAll "account removed"
+    update
+    set ::got
+} -result {{account removed}}

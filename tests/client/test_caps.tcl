@@ -801,6 +801,8 @@ test caps-time-through-the-wire {a caps/time frame reaches the account's caps, t
         tacky_type create ::tacky::backend -media-backend remote -transient 1 \
             -config-dir $::ctdir -data-dir $::ctdir -cache-dir $::ctdir
         ::tacky::backend account add -acc u@example.com
+        # Driven as an enabled account's client, dialling nothing.
+        [::tacky::backend client u@example.com] configure -enabled 1
         [::tacky::backend client u@example.com] iq configure \
             -send-command {apply {{st} { lappend ::ctSent $st }}}
     } -cleanup {

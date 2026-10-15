@@ -156,7 +156,25 @@ snit::type tacky_client {
     option -data-dir -default "" -readonly yes
     option -cache-dir -default "" -readonly yes
 
-    method connect {} { $conn connect }
+    # 0 while the account is disabled: the client stays, to read from, but
+    # touches no network -- it does not dial, writes nothing, and a request
+    # is refused at once (iq -refuse) instead of waiting the offline deadline
+    # out for a session that is not coming. Read from the row when backend
+    # builds the client; account enable and disable set it.
+    option -enabled -default 1 -configuremethod SetEnabled
+
+    method SetEnabled {opt value} {
+        set options($opt) [expr {[string is true -strict $value] ? 1 : 0}]
+        if {$iq ne ""} {
+            $iq configure -refuse [expr {$options($opt) ? "" : "account disabled"}]
+        }
+    }
+
+    # A disabled account does not dial.
+    method connect {} {
+        if {!$options(-enabled)} return
+        $conn connect
+    }
 
     # -- the entity interface ---------------------------------------------------
     # What a module shared with tacky::xmpp::component may call on its
@@ -247,6 +265,7 @@ snit::type tacky_client {
         # Create IQ handler
         install iq using iq $self.iq -send-command [mymethod write] \
             -own-jid-command [mymethod cget -jid]
+        $self SetEnabled -enabled $options(-enabled)
 
         # Create internal pub/sub bus
         # A subscriber's failure is logged and the rest still run (bus.tcl).
@@ -306,7 +325,12 @@ snit::type tacky_client {
         return [$conn set_online $on]
     }
 
+    # A stanza written while the account is disabled goes nowhere: the
+    # session's outbox would hold it for the next connect, stale by then
+    # (a presence from a disabled account's teardown, a request's handler
+    # answering failAll).
     method write {stanza} {
+        if {!$options(-enabled)} return
         $conn write $stanza
     }
 

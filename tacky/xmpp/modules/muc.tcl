@@ -171,6 +171,10 @@ snit::type tacky_muc {
     variable ServiceJid ""
     variable ServiceFound 0
     variable ServiceWaiters {}
+    # A probe that met an error reply (offline, the account disabled, the
+    # server refusing) finds nothing for its waiters but leaves no answer
+    # behind: the next caller asks again.
+    variable ServiceProbeError 0
 
     # People (`people`): name -> the command of a field added to every
     # person (AddPersonField); the command that says who the members are
@@ -1032,6 +1036,7 @@ snit::type tacky_muc {
         }
         lappend ServiceWaiters $opts(-command)
         if {[llength $ServiceWaiters] > 1} return
+        set ServiceProbeError 0
         $client iq request -type get -to [jid domain [$client cget -jid]] \
             -payload [j query -ns http://jabber.org/protocol/disco#items] \
             -command [mymethod OnServiceItems]
@@ -1039,7 +1044,9 @@ snit::type tacky_muc {
 
     method OnServiceItems {stanza} {
         set items {}
-        if {[xsearch $stanza -get @type] eq "result"} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set ServiceProbeError 1
+        } elseif {[xsearch $stanza -get @type] eq "result"} {
             xsearch $stanza query item -script it {
                 set ij [xsearch $it -get @jid]
                 if {$ij ne "" && [jid valid $ij]} { lappend items $ij }
@@ -1061,6 +1068,9 @@ snit::type tacky_muc {
 
     method OnServiceInfo {probed rest stanza} {
         set isMuc 0
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set ServiceProbeError 1
+        }
         if {[xsearch $stanza -get @type] eq "result"} {
             xsearch $stanza query identity -script id {
                 if {[xsearch $id -get @category] eq "conference"
@@ -1076,7 +1086,7 @@ snit::type tacky_muc {
 
     method ServiceResolved {jid} {
         set ServiceJid $jid
-        set ServiceFound 1
+        set ServiceFound [expr {$jid ne "" || !$ServiceProbeError}]
         set waiters $ServiceWaiters
         set ServiceWaiters {}
         foreach cmd $waiters { {*}$cmd $jid }

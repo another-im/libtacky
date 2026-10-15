@@ -1041,6 +1041,9 @@ snit::type tacky_storage {
     # file, updates State, clears the pending marker, and finishes the boot
     # or reconnects - no restart needed.
     method FinishMigration {direction secretKind secret newState} {
+        # Before anything is touched: the store is closed after a swap that
+        # failed part-way, and a leftover manifest is not ours to restage.
+        $self RefuseUnfinishedSwap
         $options(-owner) DisconnectAllAccounts
         $self Migrate $direction $secretKind $secret
         if {$direction eq "decrypt"} {
@@ -1260,6 +1263,7 @@ snit::type tacky_storage {
     # is held here only for the duration of the staging.
     method Migrate {direction secretKind secret} {
         set stageDir [file join $options(-config-dir) .storage-migrate]
+        $self RefuseUnfinishedSwap
         file delete -force -- $stageDir
         file mkdir $stageDir
         # A staging that fails takes its copies with it: decrypting, they are
@@ -1274,7 +1278,22 @@ snit::type tacky_storage {
         # the old inode. The clients are gone (DisconnectAllAccounts); this
         # is accounts.db's own handle, which ReopenDb opens again after.
         $self CloseStore
-        tacky_storage_resume $options(-config-dir)
+        # A swap that fails part-way (a rename Windows refused) is finished
+        # by tacky_storage_resume at the next start, which the manifest
+        # check above leaves it to.
+        if {[catch {tacky_storage_resume $options(-config-dir)} err]} {
+            error "storage migration could not finish ($err); restart to complete it"
+        }
+    }
+
+    # A manifest is a swap that started and did not finish: some live files
+    # are already the new ones and the rest wait in the stage. Staging
+    # afresh would delete them; only tacky_storage_resume, run at the next
+    # start, can complete it (upstream tacky de21519).
+    method RefuseUnfinishedSwap {} {
+        if {[file exists [file join $options(-config-dir) .storage-migrate manifest]]} {
+            error "a storage migration is unfinished; restart to complete it"
+        }
     }
 
     # Migrate's staging: every changed file into `stageDir`, then the

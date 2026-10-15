@@ -737,6 +737,7 @@ snit::type tacky_type {
                 -fast-token-expiry [dict get $row fast_token_expiry] \
                 -fast-token-invalidate [$account InvalidatePending $jid] \
                 -oauth-token [dict get $row oauth_token] \
+                -enabled [dict get $row enabled] \
                 -owner $self \
                 {*}$extra
             # A client built while the app is in the background inherits

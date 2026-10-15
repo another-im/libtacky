@@ -225,6 +225,8 @@ snit::type tacky_account {
                             oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
                             oauth_client_secret}
     variable derived_columns {username domain}
+    # The columns a built client dials with: `set` hands them on (see set).
+    variable connection_columns {password websocket_url host port tls}
     # Added by the transport when a request carries a token, not fields.
     variable transport_opts {-command -onerror -tag}
     # The linked-device add form spells its fields as the URI does; these are
@@ -491,6 +493,33 @@ snit::type tacky_account {
         if {[llength $changes]} {
             $options(-store) commit \
                 [list [::tacky::core::storage::op_account_settings $id {*}$changes]]
+            $self PushConnectionColumns $jid $changes
+        }
+    }
+
+    # A connection column set while the account's client is built reaches
+    # the client now, not at the next `enable`: the client reads its -url,
+    # -connect-host, -port, -tls and -password at construction (backend's
+    # client) and at enable, so a URL or password changed from the account
+    # screen would otherwise dial the old one until a restart. An enabled
+    # account that is offline -- disconnected, or waiting out a retry on the
+    # endpoint that just failed -- dials again on the new one at once; an
+    # online one keeps its session and uses them next time; a disabled one
+    # carries them for its enable (upstream tacky 98b9043, the user's
+    # 2026-10-15 "maybe there are improvements to backport").
+    method PushConnectionColumns {jid changes} {
+        set touched 0
+        foreach {key _} $changes {
+            if {[string range $key 1 end] in $connection_columns} { set touched 1 }
+        }
+        if {!$touched} return
+        set client [$self live_client -acc $jid]
+        if {$client eq ""} return
+        set row [$self Require $jid]
+        $client configure -password [dict get $row password] \
+            {*}[$self endpointOptions $row]
+        if {[dict get $row enabled] && [$client conn state] in {disconnected waiting}} {
+            $client connect
         }
     }
 
@@ -1675,6 +1704,9 @@ snit::type tacky_account {
 
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
+            # Off the network first: what the teardown's handlers write
+            # would otherwise wait in the session's outbox.
+            catch {$client configure -enabled 0}
             catch {$client disconnect}
             # Before the teardown: every request still out (a host's token
             # among them) is answered once, by its error.
@@ -1707,7 +1739,7 @@ snit::type tacky_account {
         # to client/conn: a URL or host set after the client was built must
         # reach the next connect, not the one after a restart. The FAST token
         # counts as a credential; the user-agent id is made here on first use.
-        $client configure -password [dict get $row password] \
+        $client configure -enabled 1 -password [dict get $row password] \
             {*}[$self endpointOptions $row] \
             -user-agent-id [$self user_agent_id -acc $jid] \
             -fast-token [dict get $row fast_token] \
@@ -1783,6 +1815,10 @@ snit::type tacky_account {
         $options(-owner) emit account <Disabled> -acc $jid
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
+            # Off the network first (client.tcl -enabled): nothing the
+            # teardown writes is held for the next session, and a request
+            # made meanwhile is refused at once instead of waiting.
+            catch {$client configure -enabled 0}
             catch {$client disconnect}
             # No session comes to answer them until the account is enabled.
             catch {$client iq failAll "account disabled"}

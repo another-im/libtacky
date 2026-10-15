@@ -920,6 +920,8 @@ snit::type conn {
     }
 
     # Re-emit current state for `tacky observe` (initial-state sync on attach).
+    # A notify in the schema: the answer is the event, and a host's binding
+    # sends it without a token.
     method pull {args} {
         if {$options(-emit) eq ""} return
         array set opts $args

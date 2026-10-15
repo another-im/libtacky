@@ -949,6 +949,70 @@ test storage-pending-decrypt-end-to-end \
         set results
     } -result {relaunch=locked after-unlock=pending-decrypt after-decrypt=plaintext marker=0}
 
+# -- the swap left half done ---------------------------------------------------
+# A swap that fails part-way (a rename Windows refused) leaves a manifest
+# whose first pairs are done: some live files are the new ones, the rest
+# wait in the stage. The next attempt used to begin by deleting the stage,
+# losing them; now it refuses, and the next launch's tacky_storage_resume
+# finishes the swap (upstream tacky de21519).
+
+test storage-unfinished-swap-is-left-to-the-next-launch \
+    {a swap that fails part-way says to restart, is never restaged over, and the next launch completes it} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        tacky account add -acc foo@example.com
+        rename ::tacky_storage_resume ::_real_storage_resume
+        set ::_failSwap 1
+        proc ::tacky_storage_resume {dir} {
+            if {$::_failSwap
+                    && [file exists [file join $dir .storage-migrate manifest]]} {
+                error "disk said no"
+            }
+            ::_real_storage_resume $dir
+        }
+    } -cleanup {
+        catch {tacky destroy}
+        rename ::tacky_storage_resume {}
+        rename ::_real_storage_resume ::tacky_storage_resume
+        file delete -force $cfg
+    } -body {
+        set results {}
+        catch {tacky storage encrypt -passphrase swappass} err
+        lappend results $err
+        catch {tacky storage encrypt -passphrase swappass} err
+        lappend results $err
+        lappend results [file exists [file join $cfg .storage-migrate manifest]]
+        catch {tacky destroy}
+        set ::_failSwap 0
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        lappend results [tacky storage status]
+        tacky storage unlock -passphrase swappass
+        lappend results [tacky account list]
+    } -result {{storage migration could not finish (disk said no); restart to complete it} {a storage migration is unfinished; restart to complete it} 1 locked foo@example.com}
+
+test storage-encrypt-refuses-to-restage-over-a-manifest \
+    {a leftover manifest and its staged file survive a new attempt, which is refused} \
+    -setup {
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_driver create ::tacky -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        set stageDir [file join $cfg .storage-migrate]
+        file mkdir $stageDir
+        set staged [file join $stageDir b.db]
+        set fh [open $staged w]; puts -nonewline $fh "new-b"; close $fh
+        set manifestFile [file join $stageDir manifest]
+        set fh [open $manifestFile w]; puts $fh [list $staged [file join $cfg b.db]]; close $fh
+    } -cleanup {
+        catch {tacky destroy}
+        file delete -force $cfg
+    } -body {
+        set r [catch {tacky storage encrypt -passphrase swappass} err]
+        list $r $err [file exists $manifestFile] [file exists $staged] [tacky storage status]
+    } -result {1 {a storage migration is unfinished; restart to complete it} 1 1 plaintext}
+
 # -- tacky_storage_resume (crash-recovery swap) ------------------------------
 
 test storage-resume-no-manifest {no staged migration is a clean no-op} \
