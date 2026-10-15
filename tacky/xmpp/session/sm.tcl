@@ -265,10 +265,11 @@ proc ::tacky::xmpp::session::sm::FromServer {S from} {
         || ($bare ne "" && [string equal -nocase $from $bare])}]
 }
 
-# A probe: <r/> on a ready stream under stream management, covering every
-# send before it. 0 when there is nothing to probe with.
+# A probe on a ready stream: <r/> under stream management, else the ping
+# AskNow confirms by, covering every send before it either way. 0 when
+# there is nothing to probe with (a component stream).
 proc ::tacky::xmpp::session::sm::Probe {S} {
-    if {![Get $S ready] || ![G $S enabled]} { return 0 }
+    if {![Get $S ready]} { return 0 }
     return [AskNow $S]
 }
 

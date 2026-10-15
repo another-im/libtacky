@@ -37,6 +37,8 @@
 # tacky muc room_info -acc $jid -jid $room      ;# MucRoomInfo: the room's disco#info
 # tacky muc members -acc $jid -jid $room ?-command $cb? ?-onerror $ecb?  ;# owners, admins, members
 # tacky muc people -acc $jid -jid $room      ;# {list groups me people}: who to show (see "People")
+# tacky muc person -acc $jid -jid $room -occupant $room/$nick ?-occupant_id $id?
+#   ;# one person, as `people` has them: who sent a message, joined or not (see "People")
 #
 # tacky listen muc <Joined> $cmd             ;# -jid $room -nick $myNick
 # tacky listen muc <Left> $cmd               ;# -jid $room -nick $myNick -involuntary $bool -codes $codes
@@ -177,6 +179,11 @@ snit::type tacky_muc {
     variable PersonFields {}
     variable MemberSource ""
     variable PeopleDue -array {}
+    # roomJid -> {occupantId realBareJid ...}: the real JID the room vouched
+    # an occupant-id for (LearnOccupant), what the store's muc_occupant
+    # state holds of it read so far; "" for an id the store knows nothing
+    # of. Not the room's state, so OnDisconnect leaves it.
+    variable KnownOccupants -array {}
 
     option -client -readonly yes
 
@@ -396,6 +403,7 @@ snit::type tacky_muc {
         # The occupants' ids were withheld until the room vouched for them.
         if {!$trusted && [$self TrustsOccupantId $roomJid]} {
             dict for {onick occ} [dict get $Rooms($roomJid) occupants] {
+                $self LearnOccupant $roomJid $occ
                 $self emit muc <Presence> -jid $roomJid -nick $onick \
                     -occupant [$self WithCaps $roomJid $occ]
             }
@@ -1714,38 +1722,140 @@ snit::type tacky_muc {
             return [dict create list none groups {} \
                 me [dict create request_voice 0 destroy 0] people {}]
         }
-        set myNick [expr {[info exists Rooms($roomJid)]
-            ? [dict get $Rooms($roomJid) nick] : [$self SubscribedNick $roomJid]}]
         set seen [dict create]
         set present {}
         dict for {nick occ} [$self OccupantsOf $roomJid] {
-            set real [dict get $occ jid]
-            set real [expr {$real ne "" && [jid valid $real] ? [jid norm [jid bare $real]] : ""}]
-            set p [$self WithCaps $roomJid $occ]
-            dict set p key [expr {$real ne "" && ![dict exists $seen $real] ? $real : "nick:$nick"}]
+            set real [$self OccupantRealJid $occ]
+            set key [expr {$real ne "" && ![dict exists $seen $real] ? $real : "nick:$nick"}]
             if {$real ne ""} { dict set seen $real 1 }
-            dict set p jid $real
-            dict set p occupant $roomJid/$nick
-            dict set p present 1
-            dict set p self [expr {$nick eq $myNick}]
-            set role [dict get $occ role]
-            dict set p group [expr {$role in {moderator participant visitor} ? $role : "other"}]
-            lappend present [$self WithPersonFields $roomJid $real $p]
+            lappend present [$self PresentPerson $roomJid $nick $occ $key]
         }
         set people [lsort -command [mymethod ComparePeople] $present]
         set m [$self MembersOf $roomJid]
         set members [dict get $m members]
         foreach real [lsort [dict keys $members]] {
             if {[dict exists $seen $real] || $real eq $roomJid} continue
-            lappend people [$self WithPersonFields $roomJid $real [dict create \
-                nick "" jid $real role none affiliation [dict get $members $real] \
-                show "" status "" occupant_id "" caps [$self EmptyCaps] \
-                key $real occupant "" present 0 self 0 group absent]]
+            lappend people [$self AbsentPerson $roomJid $real ""]
         }
         set groups [dict create]
         foreach p $people { dict incr groups [dict get $p group] }
         dict create list [dict get $m list] groups $groups \
             me [$self RoomCaps $roomJid] people $people
+    }
+
+    # One occupant of $roomJid as `people` lists them, under $key.
+    method PresentPerson {roomJid nick occ key} {
+        set real [$self OccupantRealJid $occ]
+        set myNick [expr {[info exists Rooms($roomJid)]
+            ? [dict get $Rooms($roomJid) nick] : [$self SubscribedNick $roomJid]}]
+        set p [$self WithCaps $roomJid $occ]
+        dict set p key $key
+        dict set p jid $real
+        dict set p occupant $roomJid/$nick
+        dict set p present 1
+        dict set p self [expr {$nick eq $myNick}]
+        set role [dict get $occ role]
+        dict set p group [expr {$role in {moderator participant visitor} ? $role : "other"}]
+        return [$self WithPersonFields $roomJid $real $p]
+    }
+
+    # Someone not in $roomJid: a member by real JID $real ("" if unknown),
+    # or whoever last wrote as $nick ("" for a member `people` lists). The
+    # affiliation is the member source's where it lists them, none else.
+    method AbsentPerson {roomJid real nick} {
+        set members [dict get [$self MembersOf $roomJid] members]
+        set affil [expr {$real ne "" && [dict exists $members $real]
+            ? [dict get $members $real] : "none"}]
+        return [$self WithPersonFields $roomJid $real [dict create \
+            nick $nick jid $real role none affiliation $affil \
+            show "" status "" occupant_id "" caps [$self EmptyCaps] \
+            key [expr {$real ne "" ? $real : "nick:$nick"}] \
+            occupant "" present 0 self 0 group absent]]
+    }
+
+    # person -jid $room -occupant $room/$nick ?-occupant_id $id?
+    #   -> a person as `people` has them.
+    # Who sent a message, from its from_jid and occupant_id: the occupant
+    # under that nick while the id (where both have one) still agrees,
+    # else whoever is here under that id or the real JID it was vouched
+    # for, else an absent person -- with the real JID the room once vouched
+    # the id for, if any, and the nick they wrote under. A room we are not
+    # in (yet), or a hidden one, has no one here, so its senders are all
+    # absent, known by what is on file.
+    tackymethod person {args} {
+        set roomJid [jid norm [dict get $args -jid]]
+        set occupant [dict get $args -occupant]
+        set slash [string first / $occupant]
+        set nick [expr {$slash < 0 ? "" : [string range $occupant $slash+1 end]}]
+        set occId [expr {[dict exists $args -occupant_id]
+            ? [dict get $args -occupant_id] : ""}]
+        set occs [expr {[info exists Hidden($roomJid)] ? {} : [$self OccupantsOf $roomJid]}]
+        # An id only the sender vouched for matches nobody here (Shown).
+        set liveId [expr {[$self TrustsOccupantId $roomJid] ? $occId : ""}]
+        if {$nick ne "" && [dict exists $occs $nick]} {
+            set occ [dict get $occs $nick]
+            set theirs [dict get $occ occupant_id]
+            if {$liveId eq "" || $theirs eq "" || $theirs eq $liveId} {
+                return [$self PersonOf $roomJid $nick $occ]
+            }
+        }
+        set real [$self OccupantJid $roomJid $occId]
+        dict for {n occ} $occs {
+            if {($liveId ne "" && [dict get $occ occupant_id] eq $liveId)
+                    || ($real ne "" && [$self OccupantRealJid $occ] eq $real)} {
+                return [$self PersonOf $roomJid $n $occ]
+            }
+        }
+        return [$self AbsentPerson $roomJid $real $nick]
+    }
+
+    method PersonOf {roomJid nick occ} {
+        set real [$self OccupantRealJid $occ]
+        return [$self PresentPerson $roomJid $nick $occ \
+            [expr {$real ne "" ? $real : "nick:$nick"}]]
+    }
+
+    # An occupant's real bare JID, "" where the room shows none.
+    method OccupantRealJid {occ} {
+        set real [dict get $occ jid]
+        return [expr {$real ne "" && [jid valid $real] ? [jid norm [jid bare $real]] : ""}]
+    }
+
+    # The room vouched for an occupant's id and showed their real JID:
+    # kept, in memory and in the account's store (module state
+    # muc_occupant), so a sender who left or changed nick is still known
+    # by the id on their message. First word stands: an id said to be
+    # someone else later is a room's mistake, logged and ignored.
+    method LearnOccupant {roomJid occ} {
+        if {![$self TrustsOccupantId $roomJid]} return
+        set occId [dict get $occ occupant_id]
+        set real [$self OccupantRealJid $occ]
+        if {$occId eq "" || $real eq ""} return
+        set known [$self OccupantJid $roomJid $occId]
+        if {$known eq $real} return
+        if {$known ne ""} {
+            jlog warn "$roomJid: occupant-id $occId was $known and is now\
+                said to be $real; keeping $known"
+            return
+        }
+        dict set KnownOccupants($roomJid) $occId $real
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] muc_occupant [list $roomJid $occId] $real]]}
+    }
+
+    # The real bare JID the room vouched occupant-id $occId for, "" when
+    # unknown.
+    method OccupantJid {roomJid occId} {
+        if {$occId eq ""} { return "" }
+        if {[info exists KnownOccupants($roomJid)]
+                && [dict exists $KnownOccupants($roomJid) $occId]} {
+            return [dict get $KnownOccupants($roomJid) $occId]
+        }
+        set real ""
+        catch {set real [[$client store] module_get_text [$client account_id] \
+            muc_occupant [list $roomJid $occId]]}
+        dict set KnownOccupants($roomJid) $occId $real
+        return $real
     }
 
     method ComparePeople {a b} {
@@ -1856,6 +1966,7 @@ snit::type tacky_muc {
         # Nick may have been rewritten by service (status 210)
         dict set Rooms($roomJid) nick $nick
         dict set Rooms($roomJid) occupants $nick $occupant
+        $self LearnOccupant $roomJid $occupant
 
         # Our own occupant-id is stable across nick changes, so capture it
         # once; a stray self-presence without one must not clobber it.
@@ -1931,6 +2042,7 @@ snit::type tacky_muc {
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
         dict set Rooms($roomJid) occupants $nick $occupant
+        $self LearnOccupant $roomJid $occupant
         if {![info exists Hidden($roomJid)]} {
             $client avatar OnVCardPresence [xsearch $stanza -get @from] $stanza
         }

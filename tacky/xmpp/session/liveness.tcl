@@ -195,10 +195,11 @@ proc ::tacky::xmpp::session::liveness::Grace {S} {
 # Ask the server for <a/>, and give the link up if no byte comes back
 # within the grace: the network may have changed under it. One at a time.
 proc ::tacky::xmpp::session::liveness::Probe {S} {
-    if {[G $S probe] ne ""} return
-    if {![sm::Probe $S]} return
-    session::Log $S verbose "probe: <r/> sent, [Grace $S]ms to answer"
+    if {[G $S probe] ne ""} { return 1 }
+    if {![sm::Probe $S]} { return 0 }
+    session::Log $S verbose "probe: [expr {[sm::Enabled $S] ? "<r/>" : "a ping"}] sent, [Grace $S]ms to answer"
     P $S probe [Now]
+    return 1
 }
 
 # When the core last read from the socket (tacky::core::stream stats, on the
@@ -318,12 +319,10 @@ proc ::tacky::xmpp::session::liveness::RetryIn {S} {
 
 # The host's network changed.
 proc ::tacky::xmpp::session::liveness::NetworkChanged {S} {
-    set liveSm [expr {[Get $S ready] && [sm::Enabled $S]}]
     set state [Get $S state]
     if {$state in {disconnected suspended}} { return 0 }
-    if {$state eq "connected" && $liveSm} {
-        session::Log $S debug "network changed: probing the connection with <r/>"
-        Probe $S
+    if {$state eq "connected" && [Probe $S]} {
+        session::Log $S debug "network changed: probing the connection"
         return 1
     }
     if {$state in {connecting authenticating binding} && [Young $S]} {
@@ -334,7 +333,7 @@ proc ::tacky::xmpp::session::liveness::NetworkChanged {S} {
         return 0
     }
     # The wait is over, whatever it waited for (offline included); a
-    # connected stream without stream management cannot be probed.
+    # connected component stream has nothing to probe with.
     Set $S attempt 0
     P $S next_attempt ""
     session::Log $S debug "network changed: redialling now"
@@ -346,14 +345,12 @@ proc ::tacky::xmpp::session::liveness::NetworkChanged {S} {
 proc ::tacky::xmpp::session::liveness::Online {S on} {
     set was [G $S online]
     P $S online $on
-    set liveSm [expr {[Get $S ready] && [sm::Enabled $S]}]
     set state [Get $S state]
     if {$state in {disconnected suspended}} { return 0 }
     if {$on} {
         if {$state eq "connected"} {
-            if {!$was && $liveSm} {
-                session::Log $S debug "network back: probing the connection with <r/>"
-                Probe $S
+            if {!$was && [Probe $S]} {
+                session::Log $S debug "network back: probing the connection"
                 return 1
             }
             return 0
@@ -368,12 +365,11 @@ proc ::tacky::xmpp::session::liveness::Online {S on} {
         session::Dial $S
         return 1
     }
-    if {$state eq "connected" && $liveSm} {
+    if {$state eq "connected" && [Probe $S]} {
         # Probed rather than dropped: "no network" can be a route that
         # changed under a socket that is fine. A silent probe ends the
         # connection into `offline`, online being 0 by then.
-        session::Log $S debug "no network, says the host: probing the connection with <r/>"
-        Probe $S
+        session::Log $S debug "no network, says the host: probing the connection"
         return 1
     }
     if {$state eq "offline"} { return 0 }

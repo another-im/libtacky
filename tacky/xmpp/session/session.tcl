@@ -559,8 +559,9 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     if {![Exists $S] || ![Get $S conn]} return
     if {$relink eq ""} { set relink [Get $S relink] }
     sm::Ended $S [Get $S ready]
-    # Polite only after a stream error of ours (a count too high), which
-    # must reach the server, the footer behind it, before the socket goes.
+    # Polite after a stream error of ours (a count too high), which must
+    # reach the server, the footer behind it, before the socket goes; and
+    # after the server's own footer, which ours answers (RFC 6120 4.4).
     stream::Drop $S [expr {[Get $S polite_end 0] && [Get $S opened]}]
     Set $S polite_end 0
     Set $S conn 0

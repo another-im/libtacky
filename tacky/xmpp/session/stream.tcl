@@ -518,6 +518,9 @@ proc ::tacky::xmpp::session::stream::OnFooter {S node} {
         return
     }
     console::Footer $S in
+    # RFC 6120 4.4: the server's footer is answered with ours (End's
+    # polite drop writes it, then waits a moment for the server's EOF).
+    Set $S polite_end 1
     session::End $S transport "stream closed by the server"
 }
 

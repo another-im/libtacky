@@ -325,6 +325,7 @@ proc isArgs {module method} {
         muc/my_nick                 { return [list acc $A jid $R] }
         muc/occupants               { return [list acc $A jid $R] }
         muc/people                  { return [list acc $A jid $R] }
+        muc/person                  { return [list acc $A jid $R occupant $R/bob occupant_id o1] }
         omemo/chat_state            { return [list acc $A jid $P] }
         omemo/forget_inactive       { return [list acc $A jid $P] }
         omemo/own_devices           { return [list acc $A] }
@@ -470,7 +471,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 386 answered}
+    } -result {all 387 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

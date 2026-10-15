@@ -192,14 +192,24 @@ test live-r18-network-changed-probes-and-spares-a-young-dial {a dial just made i
     lappend out [rig::st state]
 } -result {0 1 1 1 {<r xmlns='urn:xmpp:sm:3'/>} connected}
 
-test live-r18-network-changed-redials-a-stream-without-sm {a connected stream without stream management cannot be probed and is dialled again} -body {
-    set S [rig::new]
+test live-r18-network-changed-pings-a-stream-without-sm {a connected stream without stream management is probed with a ping to the server rather than dialled again: the server's answer keeps the link (and confirms what was sent before the ping); a second probe meanwhile sends nothing; the next, unanswered, ends the link as a silent <r/> would} -body {
+    set S [rig::new -autoreconnect 1 -backoff {20000} -probe-grace 200]
     rig::connect "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>"
     set out [list [rig::st state] [rig::st sm_enabled]]
     rig::events; rig::wire
     set h1 [rig::h]
-    lappend out [tacky::xmpp::session::network_changed $S] [rig::wire] [rig::states] [expr {[rig::h] ne $h1}]
-} -result {connected 0 1 {} connecting 1}
+    tacky::xmpp::session::send $S {tag message ns jabber:client attrs {to you@example.test id m1} body {} tail {} children {}}
+    lappend out [tacky::xmpp::session::network_changed $S] [rig::wire] [rig::states] [expr {[rig::h] eq $h1}] \
+        [tacky::xmpp::session::network_changed $S] [rig::wire]
+    rig::el "<iq type='result' id='tacky-confirm-1'/>"
+    rig::advance 200
+    set acked [lsearch -inline -index 1 [rig::notable] acked]
+    lappend out [rig::st state] [expr {$acked ne "" && [lmap n [dict get $acked stanzas] {dict get $n attrs id}] eq "m1"}]
+    rig::events
+    lappend out [tacky::xmpp::session::online $S 0] [rig::wire]
+    rig::advance 200
+    lappend out [rig::states] [rig::st state]
+} -result {connected 0 1 {<message xmlns='jabber:client' id='m1' to='you@example.test'/><iq xmlns='jabber:client' id='tacky-confirm-1' type='get'><ping xmlns='urn:xmpp:ping'/></iq>} {} 1 1 {} connected 1 1 {<iq xmlns='jabber:client' id='tacky-confirm-2' type='get'><ping xmlns='urn:xmpp:ping'/></iq>} offline offline}
 
 test live-r18-one-probe-at-a-time {nothing to do while disconnected; online already; one probe out at a time; nothing while suspended or twice suspended} -body {
     set S [rig::new]
