@@ -3012,7 +3012,7 @@
           }
         },
         "Incoming": {
-          "doc": "A call is ringing here.",
+          "doc": "A call is ringing here. One call at a time: a propose while any call is up (a group call's legs included) never rings; it is rejected with `busy` and reaches the host as `<Ended>` with outcome `missed`.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -38,8 +38,11 @@
 # video sid reason}: what a front end draws as "Outgoing call, 3 min" or
 # "Missed call" in the conversation, Dino-style. Local only: MAM never
 # returns a call, so each device logs the calls it saw. An unanswered call
-# rings for RING_TIMEOUT_MS and is then missed (incoming) or retracted and
-# unanswered (outgoing).
+# rings for RING_TIMEOUT_MS and is then missed (incoming: rejected with
+# <timeout/>, so the caller hears it at once) or retracted and unanswered
+# (outgoing). One call at a time: a propose while any call is up (a group
+# call's legs included) is rejected with <busy/> and missed without
+# ringing.
 # tacky listen calls <Warning>         $cmd  ;# -sid $sid -reason $text  (non-fatal; call continues)
 # tacky listen calls <PeerState>       $cmd  ;# -sid $sid -held B -audio_muted B -video_muted B
 #                                            ;#   (the peer's XEP-0167 hold and mute, whole state)
@@ -479,7 +482,12 @@ snit::type tacky_calls {
         set call [dict get $Calls $sid]
         dict set Calls $sid ring_timer ""
         switch -- [dict get $call state] {
-            ringing  { $self Finish $sid missed "rang out" }
+            ringing  {
+                # XEP-0353 §4: a <reject/> with <timeout/>, so the caller
+                # learns at once rather than when its own ring runs out.
+                $client write [$self BuildJmiMessage [dict get $call peer] reject $sid 0 0 timeout]
+                $self Finish $sid missed "rang out"
+            }
             proposed {
                 $client write [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
                 $self Finish $sid unanswered "rang out"
@@ -1714,6 +1722,18 @@ snit::type tacky_calls {
             $self Finish $ours unanswered tie-break
         }
 
+        # One call at a time: with any other up -- ringing, proposed or
+        # connected, a group call's legs included -- this one is turned
+        # away with <busy/> (XEP-0353 §4) and never rings; it is missed,
+        # and the caller knows why at once.
+        if {[dict size $Calls] > 0} {
+            $client write [$self BuildJmiMessage $from reject $sid 0 0 busy]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+            dict set Calls $sid video_remote $hasVideo
+            $self Finish $sid missed busy
+            return
+        }
+
         dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
         dict set Calls $sid video_remote $hasVideo
         $self NoteAnnouncedDevice $sid $child
@@ -1833,6 +1853,9 @@ snit::type tacky_calls {
         }
         # Caller side: callee declined our propose, or lost it to the
         # tie-break of proposes that crossed (their own rings instead).
+        # Its <reason/> may say more: <busy/> is a decline by a callee in
+        # another call, <timeout/> a ring that ran out there, which nobody
+        # declined.
         if {$state eq "proposed" && [dict get $call initiator]} {
             if {![$self PeerMatches $sid $from]} return
             set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
@@ -1840,7 +1863,11 @@ snit::type tacky_calls {
                 $self Finish $sid unanswered tie-break
                 return
             }
-            $self Finish $sid declined
+            switch -- [lindex [xsearch $child reason * -get tag] 0] {
+                busy    { $self Finish $sid declined busy }
+                timeout { $self Finish $sid unanswered timeout }
+                default { $self Finish $sid declined }
+            }
         }
     }
 

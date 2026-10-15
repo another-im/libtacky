@@ -319,8 +319,11 @@ test calls-stale-propose-does-not-ring {a propose our server held longer than a 
 test calls-sender-delay-is-not-trusted {a propose whose delay the sender stamped itself rings as a live one} \
     {*}$calls_env -body {
         c.conn feed [calls_delayed_propose tk-old2 $::PEER peer@example.com 600]
+        set first [dict get [calls_state] tk-old2 state]
+        # One call at a time: the first is over before the second may ring.
+        c.calls reject -sid tk-old2
         c.conn feed [calls_delayed_propose tk-old3 $::PEER test.example.com 5]
-        list [dict get [calls_state] tk-old2 state] [dict get [calls_state] tk-old3 state]
+        list $first [dict get [calls_state] tk-old3 state]
     } -result {ringing ringing}
 
 test calls-server-stamp-outside-the-offline-window-is-not-trusted {a propose stamped with our own domain after a live message closed the offline window rings: the stamp is the caller's claim, not the server's} \
@@ -395,14 +398,17 @@ test calls-forged-carbon-is-not-a-sibling {a carbon wrapper from another account
 test calls-stranger-proceed-reject-retract-change-nothing {a proceed, reject or retract from another account is ignored on either side of a call} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]
-        c.conn feed [calls_jmi_in propose tk-sx1 other@example.com/pad]
-        set out {}
         foreach action {proceed reject retract} {
             c.conn feed [calls_jmi_in $action $sid stranger@example.com/x]
+        }
+        set ours [list [dict get [calls_state] $sid state] [dict get [calls_state] $sid peer]]
+        # One call at a time: ours is over before another may ring.
+        c.calls hangup -sid $sid
+        c.conn feed [calls_jmi_in propose tk-sx1 other@example.com/pad]
+        foreach action {proceed reject retract} {
             c.conn feed [calls_jmi_in $action tk-sx1 stranger@example.com/x]
         }
-        list [dict get [calls_state] $sid state] [dict get [calls_state] $sid peer] \
-            [dict get [calls_state] tk-sx1 state]
+        list {*}$ours [dict get [calls_state] tk-sx1 state]
     } -result {proposed peer@example.com ringing}
 
 # -- Sender binding --
@@ -620,10 +626,10 @@ test calls-list-drops-on-fresh-stream {a new session leaves nothing to re-seed f
         c.calls list
     } -result {}
 
-test calls-list-two-calls {nothing caps this at one, and each call keeps its own direction} \
+test calls-list-two-calls {calling out while rung at is allowed, and each call keeps its own direction} \
     {*}$calls_env -body {
-        c.calls start -to peer@example.com
         c.conn feed [calls_jmi_in propose tk-in22 other@example.com/tablet]
+        c.calls start -to peer@example.com
         set out {}
         foreach entry [c.calls list] {
             lappend out [dict get $entry peer] [dict get $entry direction]
@@ -743,17 +749,97 @@ test calls-sibling-answer-is-other-device {a sibling device answering is logged 
         calls_logged peer@example.com
     } -result {{other_device in 0 0 tk-log4}}
 
-test calls-ring-times-out-as-missed {an incoming call nobody answers rings out as missed, with no reject sent} \
+test calls-ring-times-out-as-missed {an incoming call nobody answers rings out as missed, and the caller is told with a <timeout/> reject} \
     {*}$calls_env -body {
         set ::tacky_calls::RING_TIMEOUT_MS 40
         try {
             c.conn feed [calls_jmi_in propose tk-log5 $PEER]
             c.conn clear
             after 120 {set ::rang 1}; vwait ::rang
+            set m [calls_last_written]
             list [calls_logged peer@example.com] [llength [c.conn get_written]] \
+                [calls_jmi_sent $m] [xsearch $m -get @to] [xsearch $m reject reason * -get tag] \
                 [dict exists [calls_state] tk-log5]
         } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
-    } -result {{{missed in 0 0 tk-log5}} 0 0}
+    } -result {{{missed in 0 0 tk-log5}} 1 {reject tk-log5} peer@example.com/phone timeout 0}
+
+# The reason a call's row keeps beside its state (calls_logged leaves it out).
+proc calls_logged_reason {peerBare sid} {
+    foreach m [dict get [c message messagestore get latest $peerBare] messages] {
+        set c [dict get $m content]
+        if {[dict get $c type] eq "call" && [dict get $c sid] eq $sid} {
+            return [dict get $c reason]
+        }
+    }
+    return ""
+}
+
+# -- One call at a time: a propose while any call is up is turned away busy --
+
+test calls-busy-while-in-a-call {a propose while a call is up rings nothing, is rejected with <busy/> and logged missed} \
+    {*}$calls_env -body {
+        calls_accepted tk-bz1 $PEER
+        c.conn feed [calls_jmi_in propose tk-bz2 other@example.com/x]
+        set m [calls_last_written]
+        list [dict keys [calls_state]] [calls_jmi_sent $m] [xsearch $m -get @to] \
+            [xsearch $m reject reason * -get tag] \
+            [lmap e [calls_events] { lindex $e 0 }] \
+            [calls_logged other@example.com] [calls_logged_reason other@example.com tk-bz2]
+    } -result {tk-bz1 {reject tk-bz2} other@example.com/x busy {<Incoming> <Ended>} {{missed in 0 0 tk-bz2}} busy}
+
+test calls-propose-while-calling-is-busy {calling one contact, another's propose is turned away busy, and ours goes on} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.conn feed [calls_jmi_in propose tk-bz3 other@example.com/x]
+        set m [calls_last_written]
+        list [dict get [calls_state] $sid state] [dict exists [calls_state] tk-bz3] \
+            [calls_jmi_sent $m] [xsearch $m reject reason * -get tag] \
+            [lindex [calls_events] end]
+    } -result {proposed 0 {reject tk-bz3} busy {<Ended> -sid tk-bz3 -outcome missed -direction in -duration_ms 0 -video 0}}
+
+test calls-busy-during-a-group-call-leg {a group call's leg counts as a call: a propose meanwhile is turned away busy} \
+    {*}$calls_env -body {
+        set leg [c.calls StartGroupSession -room room@muc.example.com -peer bob@example.com/desk]
+        c.conn clear
+        c.conn feed [calls_jmi_in propose tk-bz4 other@example.com/x]
+        list [dict keys [calls_state]] [calls_jmi_sent [calls_last_written]] \
+            [xsearch [calls_last_written] reject reason * -get tag]
+    } -match glob -result {tk-* {reject tk-bz4} busy}
+
+test calls-busy-propose-is-still-video-aware {a video propose turned away busy is logged as a missed video call} \
+    {*}$calls_env -body {
+        calls_accepted tk-bz5 $PEER
+        c.conn feed [j message -from other@example.com/x -to user@test.example.com -type chat {
+            j propose -ns urn:xmpp:jingle-message:0 -id tk-bz6 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media video
+            }
+        }]
+        calls_logged other@example.com
+    } -result {{missed in 0 1 tk-bz6}}
+
+test calls-crossing-propose-is-not-busy {a crossing propose from the account we are calling is still the tie-break, not busy} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.conn feed [calls_jmi_in propose aa-cross $::PEER]
+        # Theirs wins (aa- sorts before tk-): ours is given up and theirs rings.
+        list [dict exists [calls_state] $sid] [dict get [calls_state] aa-cross state] \
+            [calls_jmi_sent [calls_last_written]]
+    } -result {0 ringing {ringing aa-cross}}
+
+test calls-peer-reject-reasons {the peer turning our propose down says why: busy is a decline, timeout nobody's answer} \
+    {*}$calls_env -body {
+        set out {}
+        foreach reason {"" busy timeout decline} {
+            set sid [c.calls start -to peer@example.com]
+            c.conn feed [calls_jmi_in reject $sid $::PEER $reason]
+            lappend out [dict get [lrange [lindex [calls_events] end] 1 end] -outcome] \
+                [calls_logged_reason peer@example.com $sid]
+        }
+        set out
+    } -result {declined {} declined busy unanswered timeout declined {}}
 
 test calls-answered-call-with-no-session-fails {a call we answered whose session-initiate never comes fails after the setup timeout, instead of staying proceeded} \
     {*}$calls_env -body {
