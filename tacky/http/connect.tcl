@@ -6,7 +6,7 @@
 # receive.tcl).
 #
 # The dial. `tacky::core::net::socket::connect HOST PORT -timeout MS
-# -command CB` is the stream core's (resolve, the RFC 8305 staggered
+# ?-proxy P? -command CB` is the stream core's (resolve, the RFC 8305 staggered
 # attempts, the connect deadline): it answers a token at once and calls CB
 # once, from the event loop, with {ok 1 channel CHAN ...} or {ok 0 kind
 # resolve|refused|timeout|io|cancelled error TEXT}. The C extension that
@@ -14,7 +14,10 @@
 # package load; a build without it (no sockets: the browser worker) ends
 # the transfer with "cannot connect to HOST:PORT: no tacky::core::net in
 # this build". Its kinds become the transfer's words: `timeout`,
-# `cancelled`, and "cannot connect to HOST:PORT: TEXT" for the rest.
+# `cancelled`, and "cannot connect to HOST:PORT: TEXT" for the rest. The
+# spec's proxy goes to it as -proxy: every dial of the transfer, each
+# redirect's too, then goes through that SOCKS5 proxy, the host named to
+# it, and a proxy that cannot get there fails the dial.
 #
 # The wrap. The handle's -tls command prefix (http.tcl documents the
 # contract) is called with the dialled channel and -servername, -cafile,
@@ -60,7 +63,7 @@ proc ::tacky::http::Dial {t} {
     set ms [expr {$ms > 0 ? min($ms, 0x7fffffff) : 0x7fffffff}]
     if {[catch {
         ::tacky::core::net::socket::connect [dict get $u host] [dict get $u port] \
-            -timeout $ms -command [list [namespace current]::Step $t Dialed]
+            -timeout $ms -proxy [Get $t proxy] -command [list [namespace current]::Step $t Dialed]
     } token]} {
         Abort "cannot connect to [HostHeader $u]: $token"
     }

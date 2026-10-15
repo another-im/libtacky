@@ -7,7 +7,7 @@
  * the Tcl library tacky::http (tacky/http/), which dials with
  * socket::connect and wraps the socket with tls::import for https.
  *
- *   tacky::core::net::socket::connect HOST PORT ?-timeout MS? -command CB  -> TOKEN
+ *   tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? -command CB  -> TOKEN
  *   tacky::core::net::socket::cancel TOKEN                       (no-op when done)
  *
  * `connect` starts resolving HOST (a name or a literal IPv4 or IPv6
@@ -15,6 +15,11 @@
  * by the stream core's own resolve and RFC 8305 staggered attempts, and
  * answers a token at once. -timeout bounds the resolve and the connect
  * together, in milliseconds (30000 when not given; 0 is the same default).
+ * -proxy P, a dict {host H port N ?username U? ?password W?} ("" none),
+ * puts a SOCKS5 proxy in front: H is dialled and asked for HOST, which it
+ * resolves itself and which is never looked up here, the login RFC
+ * 1929's; nothing falls back to a direct connect, and the peer reported
+ * is the proxy's.
  * CB is a command prefix, called exactly once, from the event loop and
  * never inside `connect`:
  *
@@ -37,7 +42,7 @@
  *
  * Errors (argument errors only; a connect's own failure is its CB's):
  * {TACKY tacky::core::net::socket <code> <NAME>}, ARG for a bad host,
- * port, -timeout or -command, IO when the library cannot start the connect
+ * port, -timeout, -proxy or -command, IO when the library cannot start the connect
  * (no thread), and STATE, PANIC or OTHER (a code this file does not know)
  * from a cancel the library refuses.
  *
@@ -325,12 +330,36 @@ net_arg(Tcl_Interp *interp, const char *msg)
     return atcl_error(interp, PKG, TACKY_NET_E_ARG, "ARG", msg);
 }
 
-/* tacky::core::net::socket::connect HOST PORT ?-timeout MS? -command CB */
+/* OBJ as UTF-8 proper into DS (initialised here, freed by the caller): no
+ * Tcl-internal C0 80, no lone surrogate, no NUL. 0 when it is not. */
+static int
+strict_utf8(Tcl_Obj *obj, Tcl_DString *ds)
+{
+    Tcl_Size len;
+    const char *s = Tcl_GetStringFromObj(obj, &len);
+    Tcl_Encoding utf8 = Tcl_GetEncoding(NULL, "utf-8");
+    int ok = Tcl_UtfToExternalDStringEx(NULL, utf8, s, len, TCL_ENCODING_PROFILE_STRICT, ds, NULL) == TCL_OK
+        && memchr(Tcl_DStringValue(ds), 0, (size_t) Tcl_DStringLength(ds)) == NULL;
+    Tcl_FreeEncoding(utf8);
+    return ok;
+}
+
+static tacky_str_t
+ds_str(Tcl_DString *ds)
+{
+    tacky_str_t r;
+    r.p = Tcl_DStringValue(ds);
+    r.len = (size_t) Tcl_DStringLength(ds);
+    return r;
+}
+
+/* tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? -command CB */
 static int
 ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    Tcl_Obj *command = NULL;
-    Tcl_WideInt port, timeout = 30000;
+    Tcl_Obj *command = NULL, *proxy = NULL;
+    Tcl_WideInt port, timeout = 30000, pport = 0;
+    Tcl_DString phost, puser, ppass;
     Tcl_Encoding utf8;
     Tcl_DString host;
     const char *s;
@@ -341,7 +370,7 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     (void) cd;
 
     if (objc < 5 || (objc - 3) % 2 != 0) {
-        return atcl_wrong_args(interp, 1, objv, "host port ?-timeout ms? -command cb");
+        return atcl_wrong_args(interp, 1, objv, "host port ?-timeout ms? ?-proxy proxy? -command cb");
     }
     for (i = 3; i < objc; i += 2) {
         const char *opt = Tcl_GetString(objv[i]);
@@ -352,9 +381,11 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
                 || timeout < 0 || timeout > 4294967295LL) {
                 return net_arg(interp, "-timeout takes milliseconds, 0 to 4294967295");
             }
+        } else if (strcmp(opt, "-proxy") == 0) {
+            proxy = objv[i + 1];
         } else {
             char msg[160];
-            snprintf(msg, sizeof msg, "unknown option \"%.80s\": must be -timeout or -command", opt);
+            snprintf(msg, sizeof msg, "unknown option \"%.80s\": must be -timeout, -proxy or -command", opt);
             return net_arg(interp, msg);
         }
     }
@@ -379,6 +410,39 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         return net_arg(interp, "host must be a name or an address");
     }
 
+    Tcl_DStringInit(&phost);
+    Tcl_DStringInit(&puser);
+    Tcl_DStringInit(&ppass);
+    if (proxy != NULL && Tcl_GetCharLength(proxy) > 0) {
+        Tcl_Obj *v;
+        const char *why = NULL;
+        Tcl_DStringFree(&phost);
+        if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("host", -1), &v) != TCL_OK || v == NULL
+            || !strict_utf8(v, &phost) || Tcl_DStringLength(&phost) == 0) {
+            why = "-proxy takes a dict with a host and a port";
+        } else if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("port", -1), &v) != TCL_OK || v == NULL
+            || Tcl_GetWideIntFromObj(NULL, v, &pport) != TCL_OK || pport < 1 || pport > 65535) {
+            why = "-proxy's port must be 1 to 65535";
+        } else {
+            Tcl_DStringFree(&puser);
+            Tcl_DStringFree(&ppass);
+            if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("username", -1), &v) == TCL_OK && v != NULL
+                && !strict_utf8(v, &puser)) {
+                why = "-proxy's username must be text";
+            } else if (Tcl_DictObjGet(NULL, proxy, Tcl_NewStringObj("password", -1), &v) == TCL_OK && v != NULL
+                && !strict_utf8(v, &ppass)) {
+                why = "-proxy's password must be text";
+            }
+        }
+        if (why != NULL) {
+            Tcl_DStringFree(&host);
+            Tcl_DStringFree(&phost);
+            Tcl_DStringFree(&puser);
+            Tcl_DStringFree(&ppass);
+            return net_arg(interp, why);
+        }
+    }
+
     c = (tn_conn *) Tcl_Alloc(sizeof *c);
     memset(c, 0, sizeof *c);
     c->interp = interp;
@@ -390,8 +454,15 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 
     h.p = Tcl_DStringValue(&host);
     h.len = (size_t) Tcl_DStringLength(&host);
-    c->s = tacky_net_socket_new(h, (uint16_t) port, (uint32_t) timeout, tn_wake, (void *) c->id);
+    c->s = tacky_net_socket_new_via(h, (uint16_t) port, ds_str(&phost), (uint16_t) pport, ds_str(&puser),
+                                    ds_str(&ppass), (uint32_t) timeout, tn_wake, (void *) c->id);
     Tcl_DStringFree(&host);
+    Tcl_DStringFree(&phost);
+    /* The login is a secret: gone from memory with the call. */
+    memset(Tcl_DStringValue(&puser), 0, (size_t) Tcl_DStringLength(&puser));
+    memset(Tcl_DStringValue(&ppass), 0, (size_t) Tcl_DStringLength(&ppass));
+    Tcl_DStringFree(&puser);
+    Tcl_DStringFree(&ppass);
     if (c->s == NULL) {
         /* The host and the port were checked here: what is left is a
          * thread that would not start. */
