@@ -297,3 +297,36 @@ test wire-a-debugtap-stanza-is-a-json-object \
             [dict get $ev tap] [dict get $st tag] [dict get $st attrs id] [dict get [lindex [dict get $st children] 0] ns]
     } -result {{event debugtap Stanza} 1 1 3 iq c1 urn:xmpp:ping}
 
+
+# -- base64 arguments ---------------------------------------------------------
+
+test dispatch-set-thumbnail-data-arrives-as-bytes \
+    {a base64 argument the schema declares is decoded before the method sees it: file set_thumbnail's data arrives as the image's bytes, not the base64 text (rc4 stored the text and get_thumbnail encoded it again, so a kept thumbnail came back as text and the host drew nothing after a restart)} \
+    {*}$dw -body {
+        set png [binary decode hex 89504e470d0a1a0a]
+        ::tacky::core::wire::dispatch [format {["file","set_thumbnail",{"acc":"a@b","url":"http://x/p.png","data":"%s","mime":"image/png"}]} [binary encode base64 $png]]
+        update
+        set call [lindex $::dwCalls 0]
+        list [lrange $call 0 1] [expr {[dict get [lrange $call 2 end] -data] eq $png}]
+    } -result {{file set_thumbnail} 1}
+
+test dispatch-every-base64-argument-of-the-schema-is-decoded \
+    {the wire's -argschemas table names every argument the schema types base64, so none arrives as text (rc4 missed file set_thumbnail's data and storage encrypt's key); the one exception takes the base64 text on purpose and is named here} \
+    -body {
+        set f [open [file join [file dirname [file normalize [info script]]] .. .. schema tacky.schema.json]]
+        fconfigure $f -encoding utf-8
+        set schema [::tacky::core::json::parse [read $f]]
+        close $f
+        set textOnPurpose {calls/data_message}  ;# the media layer takes the base64 text itself
+        set missing {}
+        dict for {mod m} [dict get $schema modules] {
+            dict for {name meth} [dict getdef $m methods {}] {
+                dict for {arg spec} [dict getdef $meth args {}] {
+                    if {[dict getdef $spec type ""] ne "base64" || "$mod/$name" in $textOnPurpose} continue
+                    set out [::tacky::core::wire::jsonify decode_args $mod/$name [dict create $arg QUJD]]
+                    if {[dict get $out $arg] ne "ABC"} { lappend missing $mod/$name/$arg }
+                }
+            }
+        }
+        lsort $missing
+    } -result {}

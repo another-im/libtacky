@@ -595,6 +595,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         http/upload             {data base64}
         push/decrypt_envelope   {envelope base64}
         muc/set_avatar          {data base64}
+        file/set_thumbnail      {data base64}
+        storage/encrypt         {key base64 deviceKey base64}
     }
 
 # -- helpers shared with entry-point dispatch ---------------------------
