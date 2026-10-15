@@ -276,6 +276,7 @@ snit::type tacky_calls {
         set SdpErrors [dict create]
         $client iq handler set urn:xmpp:jingle:1 [mymethod OnJingleIq]
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
+        $client bus subscribe $self <Closing> [mymethod OnClosing]
 
         foreach feature [calls_features [::tacky::media capabilities]] {
             $client caps addFeature $feature
@@ -287,6 +288,7 @@ snit::type tacky_calls {
     }
 
     destructor {
+        catch {$client bus unsubscribe $self}
         catch {$client iq unhandler set urn:xmpp:jingle:1}
         foreach sid [dict keys $Calls] {
             $self TeardownMedia $sid
@@ -2961,6 +2963,21 @@ snit::type tacky_calls {
     method RetractProposed {sid peer} {
         $client write [$self BuildJmiMessage $peer retract $sid 0]
         $self Finish $sid unanswered
+    }
+
+    # The client is going (tacky_client shutdown): every call ends while
+    # the link is still up to say so -- a ringing one is declined, a
+    # proposed one retracted, the rest (a group call's legs among them)
+    # terminated with <gone/> -- and is logged as any hang-up of ours. One
+    # that cannot be ended properly is dropped, and the rest still end.
+    method OnClosing {args} {
+        foreach sid [dict keys $Calls] {
+            if {[catch {$self reject -sid $sid -reason gone} err]} {
+                jlog warn "call $sid: ending it on close: $err"
+                catch {$self TeardownMedia $sid}
+                catch {$self Cleanup $sid}
+            }
+        }
     }
 
     # A fresh (non-resumed) stream invalidates every sid we hold: nothing can

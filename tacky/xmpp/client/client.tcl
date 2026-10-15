@@ -561,7 +561,9 @@ snit::type tacky_type {
                     if {$options(-transient)} {
                         catch {$client omemo retireDevice}
                     }
-                    catch {$client disconnect}
+                    # Its calls hang up and its transfers end before the
+                    # link drops (tacky_client shutdown).
+                    catch {$client shutdown "shutting down"}
                     catch {$client destroy}
                 }
             }

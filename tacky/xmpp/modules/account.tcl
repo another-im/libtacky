@@ -1675,10 +1675,12 @@ snit::type tacky_account {
 
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
-            catch {$client disconnect}
-            # Before the teardown: every request still out (a host's token
-            # among them) is answered once, by its error.
-            catch {$client iq failAll "account removed"}
+            # Before the teardown, in order (tacky_client shutdown): what
+            # the account has going ends while the link is up -- its calls
+            # hang up, its transfers fail -- then the stream closes, then
+            # every request still out (a host's token among them) is
+            # answered once, by its error.
+            catch {$client shutdown "account removed"}
             catch {$client destroy}
         }
 
@@ -1783,9 +1785,10 @@ snit::type tacky_account {
         $options(-owner) emit account <Disabled> -acc $jid
         set client [$self live_client -acc $jid]
         if {$client ne ""} {
-            catch {$client disconnect}
-            # No session comes to answer them until the account is enabled.
-            catch {$client iq failAll "account disabled"}
+            # Calls, group calls and transfers end while the link is up,
+            # then it closes, then every request still out is answered: no
+            # session comes to answer them until the account is enabled.
+            catch {$client shutdown "account disabled"}
         }
         $options(-store) commit [list \
             [::tacky::core::storage::op_account_settings [$self Id $jid] -enabled 0]]

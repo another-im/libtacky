@@ -1003,3 +1003,47 @@ test calls-features-follow-the-backend {calls claim RTP, audio, JMI, DTLS and IC
 # 0, test_media_backend.tcl), so there is no backend claiming no call to
 # test here; calls-features-follow-the-backend above is what calls does with
 # capabilities that carry none.
+
+# -- The client going (tacky_client shutdown) ---------------------------------
+
+test calls-shutdown-retracts-proposed {a call still ringing the peer is retracted before the link closes, and logged unanswered} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c shutdown "account disabled"
+        set sent [lmap w [c.conn get_written_before_close] {calls_jmi_sent $w}]
+        string map [list $sid SID] [list $sent [lindex [calls_events] end] [calls_state] \
+            [calls_logged peer@example.com]]
+    } -result {{{retract SID}} {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0} {} {{unanswered out 0 0 SID}}}
+
+test calls-shutdown-declines-ringing {a call ringing at us is declined before the link closes} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-sh1 $::PEER]
+        c.conn clear
+        c shutdown "account disabled"
+        set sent [lmap w [c.conn get_written_before_close] {calls_jmi_sent $w}]
+        list $sent [lindex [calls_events] end] [calls_state]
+    } -result {{{reject tk-sh1}} {<Ended> -sid tk-sh1 -outcome declined -direction in -duration_ms 0 -video 0} {}}
+
+test calls-shutdown-terminates-answered {a call we answered is terminated with <gone/> before the link closes} \
+    {*}$calls_env -body {
+        calls_accepted tk-sh2 $::PEER
+        c shutdown "account disabled"
+        set term ""
+        foreach w [c.conn get_written_before_close] {
+            if {[dict get $w tag] eq "iq" && [xsearch $w jingle -get @action] eq "session-terminate"} {
+                set term [list [xsearch $w jingle -get @sid] [lindex [xsearch $w jingle reason * -get tag] 0]]
+            }
+        }
+        list $term [llength [c.conn get_written]] [calls_state] [lindex [calls_events] end] \
+            [calls_logged peer@example.com]
+    } -result {{tk-sh2 gone} 1 {} {<Ended> -sid tk-sh2 -outcome declined -direction in -duration_ms 0 -video 0} {{declined in 0 0 tk-sh2}}}
+
+test calls-shutdown-once {shutdown is idempotent, and the destructor's own run finds nothing left to end} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-sh3 $::PEER]
+        c.conn clear
+        c shutdown "account disabled"
+        c shutdown "account disabled"
+        llength [c.conn get_written]
+    } -result 1

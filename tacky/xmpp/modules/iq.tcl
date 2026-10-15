@@ -290,13 +290,22 @@ snit::type iq {
     # disabled and no answer is coming on this client. Not
     # service-unavailable, which callers read as a missing feature. A
     # handler that throws does not keep the others from their answer.
+    # A handler answered here may ask again (the next disco#info of a
+    # probe), so it goes round until nothing is left -- or, against a
+    # handler that always asks again, gives up after a bound.
     method failAll {text} {
-        foreach key [array names ResponseHandlers] {
-            if {![info exists Pending($key)]} continue
-            if {[catch {$self AnswerError $key cancel undefined-condition $text} err]} {
-                jlog error "iq: a failed request's handler threw: $err"
+        for {set round 0} {$round < 32} {incr round} {
+            set keys [lmap key [array names ResponseHandlers] {
+                expr {[info exists Pending($key)] ? $key : [continue]}
+            }]
+            if {![llength $keys]} return
+            foreach key $keys {
+                if {[catch {$self AnswerError $key cancel undefined-condition $text} err]} {
+                    jlog error "iq: a failed request's handler threw: $err"
+                }
             }
         }
+        jlog warn "iq failAll: requests still being made after $round rounds"
     }
 
     # Forget the request under $key and answer its handler with the error

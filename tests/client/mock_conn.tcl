@@ -95,8 +95,12 @@ snit::type mock_conn {
         set connected 1
     }
 
+    # How much had been written when close came, "" before it did
+    variable closedAt ""
+
     method close {} {
         set closed 1
+        set closedAt [llength $written]
         if {$options(-onclosed) ne ""} { {*}$options(-onclosed) }
     }
 
@@ -395,6 +399,12 @@ snit::type mock_conn {
 
     method get_closed {} {
         return $closed
+    }
+
+    # The stanzas written before close, the rest after
+    method get_written_before_close {} {
+        if {$closedAt eq ""} { return $written }
+        return [lrange $written 0 $closedAt-1]
     }
 
     method get_suspended {} { return $suspended }
