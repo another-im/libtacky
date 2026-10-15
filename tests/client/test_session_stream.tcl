@@ -282,14 +282,15 @@ test stream-errors-end-with-their-condition {a stream error is a transport failu
     lappend out [dict get $e reason] [dict get $e condition] [rig::st state]
 } -result {{stream error: policy-violation: slow down} policy-violation {stream error: conflict} conflict disconnected}
 
-test stream-the-server-closes {the server's footer ends the connection: stream closed by the server} -body {
+test stream-the-server-closes {the server's footer ends the connection: stream closed by the server, and is answered with ours (RFC 6120 4.4) before the socket goes} -body {
     set S [rig::new]
     rig::connect
     rig::events
+    rig::wire
     mockstream::footer [rig::h]
     rig::drain
-    dict get [first disconnected] reason
-} -result {stream closed by the server}
+    list [dict get [first disconnected] reason] [rig::wire]
+} -result {{stream closed by the server} </stream:stream>}
 
 test stream-a-refused-certificate {a refused certificate is reported, then the failure it caused} -body {
     set S [rig::new]
