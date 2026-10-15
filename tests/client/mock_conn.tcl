@@ -183,13 +183,33 @@ snit::type mock_conn {
     method get_durable_marks {} { return $durableMarks }
 
     method write {stanza} {
+        $self CheckSize $stanza
         $self Console out $stanza
         lappend written $stanza
     }
 
     method writeImmediate {stanza} {
+        $self CheckSize $stanza
         $self Console out $stanza
         lappend written $stanza
+    }
+
+    # The real conn's XEP-0478 refusal (session.tcl send): past set_max_bytes
+    # (none by default) a write raises {TACKY tacky::core 1 ARG TOO_LARGE}
+    # and records nothing.
+    variable maxBytes ""
+
+    method set_max_bytes {n} {
+        set maxBytes $n
+    }
+
+    method CheckSize {stanza} {
+        if {$maxBytes eq ""} return
+        set n [string length [encoding convertto utf-8 [::tacky::core::xml::write $stanza]]]
+        if {$n > $maxBytes} {
+            return -code error -errorcode {TACKY tacky::core 1 ARG TOO_LARGE} \
+                "send: the element is $n bytes written, over the $maxBytes this stream's server accepts in one element"
+        }
     }
 
     # The phone's lifecycle, as the real conn answers it: 1 when there was a

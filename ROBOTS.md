@@ -838,8 +838,13 @@ configuration (the user's ruling of 2026-10-08; 64 KiB, ejabberd's
 documented recommendation, was the first choice and refused ordinary
 avatars). A longer element is ARG at `send`
 with nothing written and the message naming both lengths; the session's
-`send` raises it to its caller, and checks a stanza it holds while no
-stream is ready against the last limit (the fallback before any). A
+`send` raises it to its caller with the errorcode `{TACKY tacky::core 1
+ARG TOO_LARGE}` (the fifth word tells it from a node the writer could not
+write; `trap {TACKY tacky::core 1 ARG}` still matches), and checks a
+stanza it holds while no stream is ready against the last limit (the
+fallback before any). The message module's WriteOrFail fails the row of a
+message so refused with fail_reason `too-large` (since rc5; upstream
+4c773f1) rather than leave it pending to be refused on every reconnect. A
 request through `iq request` that is refused so is answered at once with
 a `policy-violation` error stanza carrying the reason (and its timer
 dropped), so every caller's error branch reports it; other send failures

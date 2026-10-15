@@ -3232,7 +3232,7 @@ snit::type tacky_message {
 
         if {$stanza ne ""} {
             $self MarkWired $oid
-            $client write $stanza
+            $self WriteOrFail $opts(-chat) $oid $stanza
         }
         return [dict get $dbMsg timestamp]
     }
@@ -3503,7 +3503,7 @@ snit::type tacky_message {
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # What an album puts on the wire beside what BuildMessageStanza adds for
@@ -3677,7 +3677,7 @@ snit::type tacky_message {
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # insert_p2p_offer -chat CHAT -from FULL -att DICT -encryption omemo|"":
@@ -3892,7 +3892,7 @@ snit::type tacky_message {
             -timestamp $ts -server_status pending
         # In flight from here, so RetryPending doesn't send it twice.
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # pending_uploads: every row of ours whose file is still only on this
@@ -4275,7 +4275,7 @@ snit::type tacky_message {
         }
         # Marks it in flight, so a later warm tick won't re-send it.
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # resend -chat X -timestamp T ?-plaintext 0|1?
@@ -4352,9 +4352,23 @@ snit::type tacky_message {
         $self resend -chat $chatJid -timestamp $ts
     }
 
+    # Write an outgoing message's stanza. One over the server's stanza limit
+    # (XEP-0478; the session refuses it with TOO_LARGE, nothing written)
+    # would be refused again on every retry and every reconnect, so the row
+    # fails with fail_reason too-large instead of staying pending.
+    method WriteOrFail {chatJid oid stanza} {
+        try {
+            $client write $stanza
+        } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
+            jlog warn "message to $chatJid not sent: too large for the server ($emsg)"
+            $self MarkOutgoingFailed $chatJid $oid too-large
+        }
+    }
+
     # Flip a pending row to failed with a fail_reason category and notify
     # the GUI. `reason` is a category ('encrypt' = OMEMO couldn't produce
-    # ciphertext, 'delivery' = the archive says it never landed); persisted
+    # ciphertext, 'delivery' = the archive says it never landed, 'too-large'
+    # = over the stanza size the server takes, WriteOrFail); persisted
     # on the row and carried in the <Status> so the GUI picks the right
     # affordance (e.g. resend-as-plaintext). With `acked` a row our server
     # already acked fails too (a bounce, OnMessage).
@@ -4933,7 +4947,7 @@ snit::type tacky_message {
         $self HandleInsertion $target $inserted
         if {$stanza ne ""} {
             $self MarkWired $oid
-            $client write $stanza
+            $self WriteOrFail $target $oid $stanza
         }
     }
 
@@ -4982,7 +4996,7 @@ snit::type tacky_message {
         $client emit message <Status> -jid $target \
             -timestamp $ts -server_status pending
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $target $oid $stanza
     }
 
     # What a forward puts on the wire beyond what BuildMessageStanza adds for
