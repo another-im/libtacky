@@ -134,11 +134,10 @@ pub unsafe extern "C" fn tacky_xml_write(el: *const tacky_xml_node_t, out: *mut 
             Ok(e) => e,
             Err(m) => return fail(TACKY_STREAM_E_ARG, m),
         };
-        let mut buf: Vec<u8> = Vec::new();
-        if let Err(e) = element.write_to(&mut buf) {
-            crate::view::wipe(&mut buf);
-            return fail(TACKY_STREAM_E_ARG, format!("xml: {e}"));
-        }
+        let mut buf = match crate::stream::xml::write_element(&element) {
+            Ok(b) => b,
+            Err(e) => return fail(TACKY_STREAM_E_ARG, format!("xml: {e}")),
+        };
         if let Err(m) = crate::stream::xml::check_written(buf.len()) {
             crate::view::wipe(&mut buf);
             return fail(TACKY_STREAM_E_ARG, m);

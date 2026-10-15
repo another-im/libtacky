@@ -12,14 +12,16 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use stream_support::*;
-use tacky_core::stream::{CLOSE_GRACE, ClosedCode, Config, Endpoint, Event, Stream, TlsPolicy};
+use tacky_core::stream::{CLOSE_GRACE, ClosedCode, Config, Endpoint, Event, OUTPUT_CAP, Stream, TlsPolicy};
 use tacky_core::view::OwnedNode;
 
-/// More than loopback's socket buffers hold, so a write of it blocks until
-/// the server reads: sixteen elements of nearly a mebibyte each. It was one
+/// More than loopback's socket buffers take from a server that does not
+/// read, so a write of it blocks until the server reads: eight elements of
+/// nearly a mebibyte each, as many as fit under the output cap. It was one
 /// element of 16 MiB until the writer was held to the reader's stanza
-/// bound (2026-10-07), which refuses an element written longer than 1 MiB.
-const BIG: usize = 16;
+/// bound (2026-10-07), which refuses an element written longer than 1 MiB,
+/// and sixteen of them until the outbox was held to OUTPUT_CAP.
+const BIG: usize = 8;
 
 fn big_message(i: usize) -> OwnedNode {
     OwnedNode::new("message", "jabber:client")
@@ -338,4 +340,60 @@ fn an_impolite_close_cuts_a_polite_one_short() {
     assert_eq!(c.close(false), E_CLOSED);
     done_tx.send(()).unwrap();
     server.join().unwrap();
+}
+
+/// A server that stops reading: the outbox fills to OUTPUT_CAP and no
+/// further. The send that would pass it is refused (E_CLOSED, nothing
+/// queued) and ends the connection, CLOSED io, naming the bound; the
+/// thread parked in its write is cut and the server sees the socket go.
+fn a_server_that_stops_reading_ends_the_stream_at_the_output_cap(framed: bool) {
+    let (l, port) = listener();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let mut w = Wire::accept(&l, framed);
+        w.answer_open();
+        // Never reads again until the test is done with the client.
+        let _ = done_rx.recv();
+        let t0 = Instant::now();
+        w.until_gone();
+        t0.elapsed()
+    });
+    let c = scripted(port, framed);
+    let one = big_message(0);
+    let mut refused = None;
+    let mut len = 0u64;
+    // However much the socket buffers take, the server reads none of it:
+    // the outbox reaches the cap after a bounded number of elements.
+    for i in 0..256 {
+        // Only the I/O thread's writes lower it, so it is no less when the
+        // send looks.
+        let queued = c.stats().queued_out;
+        let (rc, n) = c.send(&big_message(i));
+        if rc != OK {
+            refused = Some((rc, queued));
+            break;
+        }
+        len = n as u64;
+        assert!(c.stats().queued_out <= OUTPUT_CAP as u64, "the outbox stays under the cap");
+    }
+    let (rc, queued) = refused.expect("a send was refused before 256 MB went to a server that reads nothing");
+    assert_eq!(rc, E_CLOSED, "{}", last_error());
+    assert!(queued + len + 2 > OUTPUT_CAP as u64, "refused only at the cap: {queued} queued, {len} more");
+    let (code, reason) = c.expect_closed();
+    assert_eq!(code, CLOSED_IO, "{reason}");
+    assert!(reason.contains("not reading") && reason.contains(&OUTPUT_CAP.to_string()), "{reason}");
+    assert_eq!(c.send(&one).0, E_CLOSED);
+    done_tx.send(()).unwrap();
+    let gone_after = server.join().unwrap();
+    assert!(gone_after < Duration::from_secs(5), "the socket was cut: {gone_after:?}");
+}
+
+#[test]
+fn a_server_that_stops_reading_ends_the_stream_at_the_output_cap_over_tcp() {
+    a_server_that_stops_reading_ends_the_stream_at_the_output_cap(false);
+}
+
+#[test]
+fn a_server_that_stops_reading_ends_the_stream_at_the_output_cap_over_a_websocket() {
+    a_server_that_stops_reading_ends_the_stream_at_the_output_cap(true);
 }

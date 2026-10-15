@@ -423,6 +423,9 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
     if {[Get $S conn]} {
         sm::Due $S $now
         csi::Due $S $now
+        # A paced Flush looks again once its recheck is due.
+        set fa [Get $S flush_at]
+        if {$fa ne "" && [Get $S ready] && $now >= $fa} { session::Flush $S }
         set interval [dict get $cfg -ping-interval]
         if {[KeepaliveDue $S] && $now - [G $S last_read] >= $interval} {
             # Bytes read but not yet delivered count as heard from.
@@ -523,6 +526,7 @@ proc ::tacky::xmpp::session::liveness::Soonest {S} {
         set a [G $S ack_due]
         if {$a ne ""} { lappend due [expr {$a + [dict get $cfg -ack-timeout]}] }
         lappend due [csi::Deadline $S] [sm::Deadline $S]
+        if {$ready} { lappend due [Get $S flush_at] }
         if {[KeepaliveDue $S]} {
             lappend due [expr {[G $S last_read] + [dict get $cfg -ping-interval]}]
         }
