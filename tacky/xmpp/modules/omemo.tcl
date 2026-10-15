@@ -707,6 +707,8 @@ namespace eval ::xmpp::client::omemo {
         set iv ""
         set ivNode [lindex [xsearch $header iv] 0]
         if {$ivNode ne ""} { set iv [b64in [dict get $ivNode body]] }
+        # has_payload tells an empty <payload/> (a message whose text is "")
+        # from none (a key transport); both read as payload "".
         set payload ""
         set pNode [lindex [xsearch $node payload] 0]
         if {$pNode ne ""} { set payload [b64in [dict get $pNode body]] }
@@ -715,7 +717,8 @@ namespace eval ::xmpp::client::omemo {
             sender_device [deviceId [xsearch $header -get @sid]] \
             keys          $keys \
             iv            $iv \
-            payload       $payload]
+            payload       $payload \
+            has_payload   [expr {$pNode ne ""}]]
     }
 
     proc encToNode {enc} {
@@ -3151,7 +3154,7 @@ snit::type tacky_omemo {
             }
         }
         set material [dict get $r key_material]
-        if {[dict get $enc payload] eq ""} {
+        if {![dict getdef $enc has_payload [expr {[dict get $enc payload] ne ""}]]} {
             dict set d is_key_transport 1
             dict set d key $material
         } elseif {[catch {tacky::omemo::ratchet payload open $material [dict get $enc iv] \
@@ -3906,11 +3909,11 @@ snit::type tacky_omemo {
     }
 
     # The plaintext message (SynthesisePlain) a decrypt result stands for:
-    # empty for one with nothing to show.
+    # bodyless for one with nothing to show.
     method PlainOf {stanza r} {
         set kind [dict get $r kind]
         if {$kind in {keytransport duplicate dropped own}} {
-            return [$self SynthesisePlain $stanza "" "" [dict get $r p]]
+            return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
         $self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
             [dict get $r content] [expr {$kind eq "decrypt_error" ? [dict get $r reason] : ""}]
@@ -3955,7 +3958,9 @@ snit::type tacky_omemo {
             jlog warn "OMEMO $p from $peerJid: [dict get $encNode refused], refused"
             return {}
         }
-        set hasPayload [expr {[xsearch $encNode payload -get body] ne ""}]
+        # A key transport has no <payload>. An empty one is a message whose
+        # text is "" (its ciphertext is as long as its plaintext).
+        set hasPayload [expr {[llength [xsearch $encNode payload]] > 0}]
         # We publish no keys under a profile we do not speak: nothing under
         # it is for this device, and nothing is healed or answered.
         if {$p ni $::xmpp::client::omemo::PROFILES} {
@@ -4154,6 +4159,8 @@ snit::type tacky_omemo {
         if {[dict exists $origStanza archived]} {
             dict set out archived [dict get $origStanza archived]
         }
+        # An empty plaintext is a message: an empty one (message.tcl
+        # HasBody). What has no message at all is SynthesiseBodyless.
         set bodyChild [dict create tag body body $plaintext tail {} children {} ns {} attrs {}]
         set emeNs [expr {$p eq "" ? [ns legacy] : [ns $p]}]
         set emeChild [dict create tag encryption body {} tail {} children {} \
@@ -4191,9 +4198,22 @@ snit::type tacky_omemo {
         return $out
     }
 
+    # SynthesisePlain for a result with nothing to show (a key transport, a
+    # duplicate, our own send coming back, one we drop): the same stanza
+    # with no <body> at all, which message.tcl's ClassifyMessage does not
+    # store. (An empty <body/> would be an empty message.)
+    method SynthesiseBodyless {origStanza p} {
+        set out [$self SynthesisePlain $origStanza "" "" $p]
+        dict set out children [lmap c [dict get $out children] {
+            if {[dict get $c tag] eq "body"} continue
+            set c
+        }]
+        return $out
+    }
+
     # An archived message (MAM): returned unchanged when it is not OMEMO, else
     # the plaintext message made of it. Every result with nothing to show is a
-    # plaintext message with an empty body, never the original, whose fallback
+    # plaintext message with no <body>, never the original, whose fallback
     # text would land in the chat as a phantom message. not_for_us and crypto
     # come back marked `omemo_unreadable`, for message.tcl to count in the
     # day's run. $skipUnreadable is a new account's first walk (message.tcl
@@ -4215,14 +4235,14 @@ snit::type tacky_omemo {
         # the room's own JID.
         if {[xsearch $msgNode -get @type] eq "groupchat"} {
             set room [roomOf [xsearch $msgNode -get @from]]
-            if {$room eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
+            if {$room eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
-            if {$r eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
+            if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
             return [$self PlainOf $msgNode $r]
         }
         set sid [xsearch $encNode header -get @sid]
         if {![string is integer -strict $sid] || $sid <= 0} {
-            return [$self SynthesisePlain $msgNode "" "" $p]
+            return [$self SynthesiseBodyless $msgNode $p]
         }
         if {$Keys eq ""} { return [$self PlainOf $msgNode [Failed not_for_us "" $p $sid]] }
         set from [xsearch $msgNode -get @from]
@@ -4236,10 +4256,10 @@ snit::type tacky_omemo {
         }
         # Our own message echoed by the archive: its row holds the text.
         if {$peerJid eq $accountJid && $sid == $Device} {
-            return [$self SynthesisePlain $msgNode "" "" $p]
+            return [$self SynthesiseBodyless $msgNode $p]
         }
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid]]
-        if {$r eq ""} { return [$self SynthesisePlain $msgNode "" "" $p] }
+        if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         return [$self PlainOf $msgNode $r]
     }
 

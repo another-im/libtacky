@@ -37,10 +37,12 @@ proc sized {id n} {
     if {[string length [tacky::core::xml::write $m]] != $n} { error "sized: not $n bytes" }
     return $m
 }
-# The session's send: {code errorcode-name message}.
+# The session's send: {code errorcode-name message}; a refusal over the
+# server's limit is named ARG TOO_LARGE (the errorcode's fourth and fifth
+# words), one the stream could not write ARG alone.
 proc try_send {S node} {
     set c [catch {tacky::xmpp::session::send $S $node} msg opts]
-    set name [expr {$c ? [lindex [dict get $opts -errorcode] end] : ""}]
+    set name [expr {$c ? [lrange [dict get $opts -errorcode] 3 end] : ""}]
     return [list $c $name $msg]
 }
 proc drop {} { mockstream::closed [rig::h] eof "gone"; rig::drain }
@@ -53,7 +55,7 @@ test limits-advertised-max-bytes-refuses-over-and-sends-under {max-bytes 4096 af
         [string match *id='big'* [rig::wire]]
     lassign [try_send $S [sized fits 4000]] c
     lappend out $c [string match *id='fits'* [rig::wire]] [rig::st state]
-} -result {4096 1 ARG 1 0 0 1 connected}
+} -result {4096 1 {ARG TOO_LARGE} 1 0 0 1 connected}
 
 test limits-the-post-auth-limit-replaces-the-pre-auth-one {the limit in force once signed in is the post-authentication features', higher or lower than the pre-authentication one} -body {
     ready [limits 2048] [limits 8192]
@@ -78,7 +80,7 @@ test limits-no-advertisement-is-the-256-KiB-fallback {features with no <limits/>
     lappend out $c $name [string match "*262145 bytes written, over the 262144*" $msg]
     lassign [try_send $S [sized edge 262144]] c
     lappend out $c [string match *id='edge'* [rig::wire]]
-} -result {262144 1 ARG 1 0 1}
+} -result {262144 1 {ARG TOO_LARGE} 1 0 1}
 
 test limits-a-max-bytes-that-is-no-count-is-the-fallback {an empty, zero, negative or non-numeric max-bytes is no limit advertised; one past the core's own 1 MiB is clamped to it} -body {
     set out {}
@@ -105,12 +107,21 @@ test limits-a-stanza-held-while-not-ready-is-checked-against-the-last-limit {sen
     signin "" [limits 4096]
     lappend out [string match *id='held-ok'* [rig::wire]]
     lset out 2 [string match "*5000 bytes written, over the 4096*" [lindex $out 2]]
-} -result {1 ARG 1 0 1 1}
+} -result {1 {ARG TOO_LARGE} 1 0 1 1}
+
+test limits-a-node-the-writer-refuses-is-ARG-alone {a node the stream cannot write at all is ARG without the TOO_LARGE word, held or sent at once} -body {
+    set bad [rig::msg bad]
+    dict set bad children [list [dict create tag "no space" ns {} attrs {} body {} tail {} children {}]]
+    set S [rig::new]
+    set out [lrange [try_send $S $bad] 0 1]
+    set S [ready "" [limits 4096]]
+    lappend out {*}[lrange [try_send $S $bad] 0 1]
+} -result {1 ARG 1 ARG}
 
 test limits-before-any-features-a-held-stanza-meets-the-fallback {a stanza sent before the first connection is checked against 256 KiB} -body {
     set S [rig::new]
     lrange [try_send $S [sized early 300000]] 0 1
-} -result {1 ARG}
+} -result {1 {ARG TOO_LARGE}}
 
 test limits-a-resumed-stream-keeps-the-limit {after a resume the new stream carries the limit its features advertise, and a stanza over it is refused there too} -body {
     set S [ready "" [limits 4096] -autoreconnect 1 -backoff {100}]
@@ -123,7 +134,7 @@ test limits-a-resumed-stream-keeps-the-limit {after a resume the new stream carr
     set r [lsearch -inline -index 1 $evs ready]
     list [expr {[rig::h] ne $first}] [dict get $r resumed] [mockstream::limit [rig::h]] \
         [lrange [try_send $S [sized after 5000]] 0 1] [lindex [try_send $S [sized ok 4000]] 0]
-} -result {1 1 4096 {1 ARG} 0}
+} -result {1 1 4096 {1 {ARG TOO_LARGE}} 0}
 
 test limits-a-resumed-stream-without-limits-takes-the-fallback {a resumed stream whose features advertise nothing is held to 256 KiB, not to the last stream's higher limit} -body {
     set S [ready "" [limits 500000] -autoreconnect 1 -backoff {100}]
@@ -132,7 +143,7 @@ test limits-a-resumed-stream-without-limits-takes-the-fallback {a resumed stream
     rig::open
     signin "" ""
     list [mockstream::limit [rig::h]] [lrange [try_send $S [sized after 300000]] 0 1]
-} -result {262144 {1 ARG}}
+} -result {262144 {1 {ARG TOO_LARGE}}}
 
 test limits-features-after-ready-set-the-limit-again {the server's own features after Ready (once Bind 2's stood in) replace the limit} -body {
     set S [ready "" [limits 4096]]

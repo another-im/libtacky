@@ -317,19 +317,38 @@ proc ::tacky::xmpp::session::send {S node} {
         # stream.tcl's Limits; the fallback before any), which the stream
         # would refuse it by once this call had returned; the probe is the
         # stream's own text. A component's stream has no such limit.
-        set max [Get $S max_bytes]
-        if {$max eq ""} { set max $stream::FALLBACK_MAX_BYTES }
-        set len [string length [encoding convertto utf-8 $err]]
-        if {[Get $S mode] ne "component" && $len > $max} {
-            return -code error -errorcode {TACKY tacky::core 1 ARG} \
-                "send: the element is $len bytes written, over the $max this stream's server accepts in one element"
+        set over [session::OverLimit $S $err]
+        if {$over ne ""} {
+            return -code error -errorcode {TACKY tacky::core 1 ARG TOO_LARGE} \
+                "send: the element is [lindex $over 0] bytes written, over the [lindex $over 1] this stream's server accepts in one element"
         }
     }
     if {[catch {session::Queue $S $node} err opts]} {
-        return -code error -errorcode {TACKY tacky::core 1 ARG} $err
+        # The stream's own refusal of one over the server's limit is told
+        # apart (TOO_LARGE) from a node it could not write at all: a
+        # caller that keeps the stanza for a retry would be refused again
+        # on every stream.
+        set code {TACKY tacky::core 1 ARG}
+        if {![catch {tacky::core::xml::write $node} text] && [session::OverLimit $S $text] ne ""} {
+            lappend code TOO_LARGE
+        }
+        return -code error -errorcode $code $err
     }
     liveness::Settle $S
     return
+}
+
+# {length limit} when TEXT, an element written, is over the server's
+# XEP-0478 limit (the last features set's, stream.tcl's Limits; the
+# fallback before any), "" when it is not or the session is a component's,
+# whose stream is never limited.
+proc ::tacky::xmpp::session::session::OverLimit {S text} {
+    if {[Get $S mode] eq "component"} { return "" }
+    set max [Get $S max_bytes]
+    if {$max eq ""} { set max $::tacky::xmpp::session::stream::FALLBACK_MAX_BYTES }
+    set len [string length [encoding convertto utf-8 $text]]
+    if {$len > $max} { return [list $len $max] }
+    return ""
 }
 
 proc ::tacky::xmpp::session::handled {S n} {

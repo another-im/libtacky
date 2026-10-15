@@ -3232,7 +3232,7 @@ snit::type tacky_message {
 
         if {$stanza ne ""} {
             $self MarkWired $oid
-            $client write $stanza
+            $self WriteOrFail $opts(-chat) $oid $stanza
         }
         return [dict get $dbMsg timestamp]
     }
@@ -3503,7 +3503,7 @@ snit::type tacky_message {
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # What an album puts on the wire beside what BuildMessageStanza adds for
@@ -3677,7 +3677,7 @@ snit::type tacky_message {
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # insert_p2p_offer -chat CHAT -from FULL -att DICT -encryption omemo|"":
@@ -3892,7 +3892,7 @@ snit::type tacky_message {
             -timestamp $ts -server_status pending
         # In flight from here, so RetryPending doesn't send it twice.
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # pending_uploads: every row of ours whose file is still only on this
@@ -4275,7 +4275,7 @@ snit::type tacky_message {
         }
         # Marks it in flight, so a later warm tick won't re-send it.
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $chatJid $oid $stanza
     }
 
     # resend -chat X -timestamp T ?-plaintext 0|1?
@@ -4352,9 +4352,23 @@ snit::type tacky_message {
         $self resend -chat $chatJid -timestamp $ts
     }
 
+    # Write an outgoing message's stanza. One over the server's stanza limit
+    # (XEP-0478; the session refuses it with TOO_LARGE, nothing written)
+    # would be refused again on every retry and every reconnect, so the row
+    # fails with fail_reason too-large instead of staying pending.
+    method WriteOrFail {chatJid oid stanza} {
+        try {
+            $client write $stanza
+        } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
+            jlog warn "message to $chatJid not sent: too large for the server ($emsg)"
+            $self MarkOutgoingFailed $chatJid $oid too-large
+        }
+    }
+
     # Flip a pending row to failed with a fail_reason category and notify
     # the GUI. `reason` is a category ('encrypt' = OMEMO couldn't produce
-    # ciphertext, 'delivery' = the archive says it never landed); persisted
+    # ciphertext, 'delivery' = the archive says it never landed, 'too-large'
+    # = over the stanza size the server takes, WriteOrFail); persisted
     # on the row and carried in the <Status> so the GUI picks the right
     # affordance (e.g. resend-as-plaintext). With `acked` a row our server
     # already acked fails too (a bounce, OnMessage).
@@ -4933,7 +4947,7 @@ snit::type tacky_message {
         $self HandleInsertion $target $inserted
         if {$stanza ne ""} {
             $self MarkWired $oid
-            $client write $stanza
+            $self WriteOrFail $target $oid $stanza
         }
     }
 
@@ -4982,7 +4996,7 @@ snit::type tacky_message {
         $client emit message <Status> -jid $target \
             -timestamp $ts -server_status pending
         $self MarkWired $oid
-        $client write $stanza
+        $self WriteOrFail $target $oid $stanza
     }
 
     # What a forward puts on the wire beyond what BuildMessageStanza adds for
@@ -6531,12 +6545,14 @@ snit::type tacky_message {
         if {$rep eq ""} { return "" }
         set targetId [xsearch $rep -get @id]
         if {$targetId eq ""} { return "" }
+        # No <body> is no correction (a key transport, say); an empty one
+        # corrects the message to empty.
+        if {![HasBody $plainNode]} { return "" }
         set body [xsearch $plainNode body -get body]
         lassign [reply::parse $plainNode] replyId replyTo
         if {$replyId ne ""} {
-            set body [reply::strip_fallback $plainNode $body]
+            set body [ReplyBody $plainNode $body]
         }
-        if {$body eq ""} { return "" }
         set sender [$self resolveSender $chatJid $msgNode]
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
                 && [dict get $sender sender_id] eq ""} {
@@ -6937,9 +6953,25 @@ snit::type tacky_message {
         set fallbackFors {}
         if {$replyId ne ""} { lappend fallbackFors urn:xmpp:reply:0 }
         set fbRanges {}
+        set quoteOnly 0
         if {[llength $fallbackFors] > 0} {
             set fbRanges [reply::fallback_ranges $msgNode $body $fallbackFors]
-            set body [reply::strip_ranges $body $fbRanges]
+            set stripped [reply::strip_ranges $body $fbRanges]
+            if {[string trim $stripped] eq "" && $body ne ""} {
+                # A named span that would leave nothing is the sender's
+                # count gone wrong, not a reply with no words (ReplyBody):
+                # the body is kept whole, and the mentions index it whole.
+                # A fallback naming no span says there is nothing but the
+                # quote, and that is so: no message, whatever the <body/>.
+                if {[reply::fallback_explicit $msgNode]} {
+                    set fbRanges {}
+                } else {
+                    set body $stripped
+                    set quoteOnly 1
+                }
+            } else {
+                set body $stripped
+            }
         }
         # XEP-0372 mentions, moved from the body as sent onto the body kept.
         set mentions [ParseMentions $msgNode $wireBody $fbRanges]
@@ -6980,7 +7012,7 @@ snit::type tacky_message {
         # came bodyless shows its geo: URI.
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
-        if {[ClassifyMessage $msgNode $body] ne "message"
+        if {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
                 && [llength $attachments] == 0} {
             return ""
         }
@@ -7447,10 +7479,14 @@ proc reaction_is_one_emoji {e} {
     return [expr {$clusters == 1}]
 }
 
-# A <body> is a "message"; a bodyless stanza is a control type
-# (receipt/marker/chatstate) or "" for any other bodyless payload (e.g. a
-# decrypted keytransport). Only "message" is stored; the rest are not rows
-# (a receipt or marker from the archive was applied by Classify already).
+# A <body> is a "message", an empty one too: the sender sent a message,
+# and the recipient learns it came. A stanza with no text is a control type
+# (receipt/marker/chatstate/reaction) when it carries one, even beside an
+# empty <body/>; with neither it is "" (e.g. a decrypted keytransport, which
+# omemo.tcl synthesises with no <body> at all). Only "message" is stored;
+# the rest are not rows (a receipt or marker from the archive was applied
+# by Classify already). $body is the text to show, which may stand in for a
+# missing <body> (an invite's, a call's).
 proc ClassifyMessage {msgNode body} {
     if {$body ne ""} { return message }
     foreach {kind ns} {
@@ -7461,7 +7497,25 @@ proc ClassifyMessage {msgNode body} {
     } {
         if {[llength [xsearch $msgNode * -ns $ns]] > 0} { return $kind }
     }
+    if {[HasBody $msgNode]} { return message }
     return ""
+}
+
+# Whether a <message> carries a <body> element, empty or not.
+proc HasBody {msgNode} {
+    expr {[llength [xsearch $msgNode body]] > 0}
+}
+
+# A reply's body with its quoted fallback dropped. A named span that would
+# leave nothing is the sender's count gone wrong, not a reply with no words:
+# the body is kept whole rather than lose the message. A fallback naming no
+# span (the whole body declared the quote) leaves "", as it says.
+proc ReplyBody {msgNode body} {
+    set stripped [reply::strip_fallback $msgNode $body]
+    if {[string trim $stripped] eq "" && $body ne "" && [reply::fallback_explicit $msgNode]} {
+        return $body
+    }
+    return $stripped
 }
 
 # A group chat invitation carried by a <message> (message.tcl, "Invites"),

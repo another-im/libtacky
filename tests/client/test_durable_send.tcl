@@ -441,3 +441,76 @@ test ds-own-id-equals-timestamp {own_id is same as timestamp} \
         set msg [lindex $msgs 0]
         expr {[dict get $msg own_id] == [dict get $msg timestamp]}
     } -result {1}
+
+# -- a message past the server's stanza limit (XEP-0478) ------------------------
+#
+# The session refuses the write (TOO_LARGE); the send must end failed, not
+# stay pending to be retried into the same refusal on every reconnect.
+# Plaintext, so the stanza is built and written at once.
+
+proc ds_status_events {{jid bob@example.com}} {
+    set ::ds_statuses {}
+    tacky listen message <Status> -jid $jid \
+        {apply {{ev} { lappend ::ds_statuses \
+            [list [dict get $ev -server_status] [dict get $ev -fail_reason]] }}}
+}
+
+test ds-send-too-large-fails {a message over the server's limit is marked failed with reason too-large} \
+    {*}$ds_msg_common \
+    -body {
+        c omemo set_enabled -jid bob@example.com -value 0
+        c.conn set_max_bytes 500
+        c.conn clear
+        ds_status_events
+        c message send -chat bob@example.com -body [string repeat x 1000]
+        set dsRow [lindex [c message messagestore rows bob@example.com] 0]
+        list [dict get $dsRow server_status] [dict get $dsRow fail_reason] \
+            $::ds_statuses [llength [c.conn get_written]]
+    } -result {failed too-large {{failed too-large}} 0}
+
+test ds-too-large-not-retried {a too-large failure is not retried on reconnect} \
+    {*}$ds_msg_common \
+    -body {
+        c omemo set_enabled -jid bob@example.com -value 0
+        c.conn set_max_bytes 500
+        c message send -chat bob@example.com -body [string repeat x 1000]
+        c.conn clear
+        c message RetryPending
+        llength [c.conn get_written]
+    } -result 0
+
+test ds-resend-too-large-fails-again {resending a too-large message fails it again rather than raising} \
+    {*}$ds_msg_common \
+    -body {
+        c omemo set_enabled -jid bob@example.com -value 0
+        c.conn set_max_bytes 500
+        set ts [c message send -chat bob@example.com -body [string repeat x 1000]]
+        ds_status_events
+        c message resend -chat bob@example.com -timestamp $ts
+        list $::ds_statuses [llength [c.conn get_written]]
+    } -result {{{pending {}} {failed too-large}} 0}
+
+test ds-send-under-limit-unaffected {a message under the limit is written and stays pending} \
+    {*}$ds_msg_common \
+    -body {
+        c omemo set_enabled -jid bob@example.com -value 0
+        c.conn set_max_bytes 500
+        c.conn clear
+        c message send -chat bob@example.com -body hello
+        list [ds_statuses bob@example.com {c message messagestore}] \
+            [llength [c.conn get_written]]
+    } -result {pending 1}
+
+test ds-room-send-too-large-fails {a room message over the server's limit fails with reason too-large and is not retried} \
+    {*}$ds_msg_common \
+    -body {
+        ds_muc_join room@muc.example.com me
+        c.conn set_max_bytes 500
+        c.conn clear
+        ds_status_events room@muc.example.com?join
+        c message send -chat room@muc.example.com?join -body [string repeat x 1000]
+        set dsRow [lindex [c message messagestore rows room@muc.example.com?join] 0]
+        c message RetryPending
+        list [dict get $dsRow server_status] [dict get $dsRow fail_reason] \
+            $::ds_statuses [llength [c.conn get_written]]
+    } -result {failed too-large {{failed too-large}} 0}

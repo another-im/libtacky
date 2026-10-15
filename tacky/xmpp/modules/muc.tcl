@@ -2282,7 +2282,11 @@ snit::type tacky_muc {
             # An XEP-0482 call invite or answer (groupcall), bodyless or not.
             set hasCall [expr {[llength \
                 [xsearch $stanza * -ns urn:xmpp:call-invites:0]] > 0}]
-            if {$bodyText ne "" || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall} {
+            # An occupant's empty <body/> is a message too (an empty one);
+            # the room's own, with nothing to say, is not.
+            set hasBody [expr {$bodyText ne ""
+                || ($nick ne "" && [HasBody $stanza])}]
+            if {$hasBody || $hasReactions || $hasRetract || $hasChatState || $hasOmemo || $hasCall} {
                 $self OnGroupchatMessage $roomJid $nick $stanza
                 return 1
             }
@@ -2314,8 +2318,7 @@ snit::type tacky_muc {
                 # the ciphertext for the archive path.
                 if {[$client omemo FindEncrypted $stanza] ne ""} { return 0 }
                 set nick [jid resource $from]
-                set bodyText [xsearch $stanza body -get body]
-                if {$bodyText ne ""} {
+                if {[HasBody $stanza]} {
                     $self OnPrivateMessage $roomJid $nick $stanza
                     return 1
                 }

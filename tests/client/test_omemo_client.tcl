@@ -768,6 +768,16 @@ test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on bot
             [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {1 {one for all} {one for all} {{urn:xmpp:omemo:2 OMEMO}} 1 1 {{one for all}}}
 
+test omemo-client-too-large-send-fails-the-row {an encrypted message over the server's stanza limit is refused by the session and its row fails with reason too-large, nothing written} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c conn set_max_bytes 2000
+        set s [::test::omemoclient::sendRomeo [string repeat x 3000]]
+        set row [lindex [::test::omemoclient::latest $::test::omemoclient::ROMEO] 0]
+        list $s [dict get $row server_status] [dict get $row fail_reason] [dict get $row encryption]
+    } -result {{} failed too-large omemo}
+
 test omemo-client-v2-message-is-read-and-stored {a peer's message under :2 alone is decrypted out of its envelope and stored as OMEMO, with no <DecryptFailed>} \
     {*}$::test::omemoclient::common -body {
         set s [::test::omemoclient::romeoUpAndSends v2 "under :2"]
