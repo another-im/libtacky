@@ -901,8 +901,11 @@ snit::type tacky_groupcall {
     # <left/> or <retract/>, each leg's hang-up (calls.tcl ends them on the
     # same event, whichever hears it first) and a hosted room's leave -- as
     # `leave` does, with the shutdown's reason on <Left>.
-    method OnClosing {args} {
-        set reason [dict get $args -reason]
+    method OnClosing {args} { $self LeaveAll [dict get $args -reason] }
+
+    # Out of every call as OnClosing says, REASON on <Left>; also what
+    # account.tcl asks when the account's connections move behind a proxy.
+    method LeaveAll {reason} {
         foreach room [array names Rooms] {
             $client muc SetPresenceExtension $room $NS {}
             $self Farewell $room

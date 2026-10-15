@@ -2995,7 +2995,12 @@ snit::type tacky_calls {
     # proposed one retracted, the rest (a group call's legs among them)
     # terminated with <gone/> -- and is logged as any hang-up of ours. One
     # that cannot be ended properly is dropped, and the rest still end.
-    method OnClosing {args} {
+    method OnClosing {args} { $self EndAll }
+
+    # Every call ends as OnClosing says; also what account.tcl asks when
+    # the account's connections move behind a proxy, which a call's media
+    # cannot follow.
+    method EndAll {} {
         foreach sid [dict keys $Calls] {
             if {[catch {$self reject -sid $sid -reason gone} err]} {
                 jlog warn "call $sid: ending it on close: $err"

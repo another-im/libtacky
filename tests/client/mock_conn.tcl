@@ -94,11 +94,15 @@ snit::type mock_conn {
 
     # Dials, counted for the suites that ask whether a change dialled again.
     variable connects 0
+    # The -proxy each dial went with, in order.
+    variable connectRoutes {}
     method connect {} {
         set connected 1
         incr connects
+        lappend connectRoutes $options(-proxy)
     }
     method get_connects {} { return $connects }
+    method get_connect_routes {} { return $connectRoutes }
 
     # How much had been written when close came, "" before it did
     variable closedAt ""

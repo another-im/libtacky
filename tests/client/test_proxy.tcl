@@ -112,6 +112,41 @@ tacky_test account-proxy-change-reaches-a-live-client {a route set or cleared on
         list $before $during [$c cget -proxy]
     } -result {{} {host 127.0.0.1 port 1080 username {} password {}} {}}
 
+tacky_test account-proxy-enable-in-the-same-write-dials-through-it {an add or a set that enables the account and names its route dials once, through the route} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -proxy socks5://127.0.0.1:1080 -enabled 1
+        set a [[tacky client user@example.com] conn get_connect_routes]
+        tacky account add -acc tor@example.com
+        tacky account set -acc tor@example.com -tor 1 -enabled 1
+        set t [[tacky client tor@example.com] conn get_connect_routes]
+        list $a [llength $t] [dict get [lindex $t 0] port]
+    } -result {{{host 127.0.0.1 port 1080 username {} password {}}} 1 9050}
+
+tacky_test account-proxy-enabled-again-with-a-route-dials-once {set -enabled 1 with a new route on an enabled account restarts it once, not twice} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -enabled 1
+        set c [tacky client user@example.com]
+        $c.conn fire_state connected
+        tacky account set -acc user@example.com -enabled 1 -proxy socks5://127.0.0.1:1080
+        $c.conn get_connect_routes
+    } -result {{} {host 127.0.0.1 port 1080 username {} password {}}}
+
+tacky_test account-proxy-set-ends-the-calls-under-way {a route set on an account in a call ends the call, whose media would go around the proxy, before the restart} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -enabled 1
+        set c [tacky client user@example.com]
+        set sid [$c calls start -to peer@example.com]
+        $c.conn clear
+        tacky account set -acc user@example.com -proxy socks5://127.0.0.1:1080
+        set sent [lmap w [$c.conn get_written] {
+            xsearch $w retract -ns urn:xmpp:jingle-message:0 -get @id
+        }]
+        list [expr {$sid in $sent}] [$c.conn get_connects]
+    } -result {1 2}
+
 tacky_test account-proxy-route-is-the-transfers {the transfer object asks the account for its route; none for the installation's requests} \
     -modes direct \
     -body {

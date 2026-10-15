@@ -496,6 +496,7 @@ snit::type tacky_account {
         $self ValidateFields $args
 
         set changes {}
+        set enable ""
         dict for {key value} $args {
             if {$key eq "-acc" || $key in $transport_opts} continue
             set field [string range $key 1 end]
@@ -505,17 +506,23 @@ snit::type tacky_account {
             if {$field eq "enabled"} {
                 # enable/disable do more than write a column -- they connect and
                 # disconnect -- so they stay the only way through.
-                if {$value} { $self enable -acc $jid } else { $self disable -acc $jid }
+                set enable [expr {$value ? 1 : 0}]
             } else {
                 lappend changes -$field $value
             }
         }
+        # A disable goes first, so nothing restarts on the way down; an
+        # enable last, so its connect dials with every column of the write
+        # in place -- an `add -tor 1 -enabled 1` that dialled before the
+        # route was stored went out directly, then again through Tor.
+        if {$enable eq 0} { $self disable -acc $jid }
         if {[llength $changes]} {
             set before [$self Route [$self Require $jid]]
             $options(-store) commit \
                 [list [::tacky::core::storage::op_account_settings $id {*}$changes]]
-            $self PushConnectionColumns $jid $changes $before
+            $self PushConnectionColumns $jid $changes $before [expr {$enable ne 1}]
         }
+        if {$enable eq 1} { $self enable -acc $jid }
     }
 
     # A connection column set while the account's client is built reaches
@@ -532,21 +539,24 @@ snit::type tacky_account {
     # enabled account's connection whatever its state, so nothing stays up
     # on the old route -- a link opened directly is not left up once Tor is
     # asked for -- and it is the one connect, however many columns the
-    # write touched.
-    method PushConnectionColumns {jid changes before} {
+    # write touched. With CONNECT 0 none is made here: an enable in the
+    # same write follows and makes it.
+    method PushConnectionColumns {jid changes before {connect 1}} {
         set touched 0
         foreach {key _} $changes {
             if {[string range $key 1 end] in $connection_columns} { set touched 1 }
         }
         if {!$touched} return
         set row [$self Require $jid]
-        set moved [expr {[$self Route $row] ne $before}]
-        if {$moved} { $self RouteChanged $jid $row }
+        set after [$self Route $row]
+        set moved [expr {$after ne $before}]
         set client [$self live_client -acc $jid]
-        if {$client eq ""} return
-        $client configure -password [dict get $row password] \
-            {*}[$self endpointOptions $row]
-        if {[dict get $row enabled] &&
+        if {$client ne ""} {
+            $client configure -password [dict get $row password] \
+                {*}[$self endpointOptions $row]
+        }
+        if {$moved} { $self RouteChanged $jid $row $client $before $after }
+        if {$client ne "" && $connect && [dict get $row enabled] &&
                 ($moved || [$client conn state] in {disconnected waiting})} {
             $client connect
         }
@@ -571,11 +581,23 @@ snit::type tacky_account {
         return [$self Route $row]
     }
 
-    # A route that moved (PushConnectionColumns, which reconfigures the
-    # client and restarts the connection): said in the log.
-    method RouteChanged {jid row} {
-        set after [$self Route $row]
+    # A route that moved (PushConnectionColumns, which has configured the
+    # client and restarts the connection): said in the log, and, on a
+    # client already built (CLIENT, "" for none), a route that a call
+    # cannot take ends the calls and group calls under way, whose media
+    # would otherwise go on around the proxy (calls.tcl Blocked).
+    method RouteChanged {jid row client before after} {
         jlog inform "the account's connections now go [expr {$after eq "" ? "directly" : "through [::tacky::xmpp::proxy::endpoint [expr {[dict get $row proxy] ne "" ? [dict get $row proxy] : $::tacky::xmpp::proxy::TOR_DEFAULT}]]"}]" -acc $jid
+        if {$client eq ""} return
+        if {$before eq "" && $after ne ""} {
+            set reason "the account's connections now go through a proxy"
+            if {[catch {$client groupcall LeaveAll $reason} err]} {
+                jlog warn "leaving the group calls for the proxy: $err" -acc $jid
+            }
+            if {[catch {$client calls EndAll} err]} {
+                jlog warn "ending the calls for the proxy: $err" -acc $jid
+            }
+        }
     }
 
     # The connection options that say where an account's row dials, for
