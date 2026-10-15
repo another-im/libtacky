@@ -850,6 +850,28 @@ test calls-crossing-propose-is-not-busy {a crossing propose from the account we 
             [calls_jmi_sent [calls_last_written]]
     } -result {0 ringing {ringing aa-cross}}
 
+test calls-missed-rings-go-on-the-bus {a ring the caller took back, one that ran out and one turned away busy are each a calls:<Missed> on the bus, with why} \
+    {*}$calls_env -body {
+        set ::tacky_calls::RING_TIMEOUT_MS 40
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} {
+            lappend ::missed [list {*}[dict remove $args -timestamp] \
+                ts=[string is entier -strict [dict get $args -timestamp]]]
+        }}}
+        try {
+            c.conn feed [calls_jmi_in propose tk-ms1 $PEER]
+            c.conn feed [calls_jmi_in retract tk-ms1 $PEER]
+            c.conn feed [calls_jmi_in propose tk-ms2 $PEER]
+            after 120 {set ::rang 1}; vwait ::rang
+            calls_accepted tk-ms3 $PEER
+            c.conn feed [calls_jmi_in propose tk-ms4 other@example.com/x]
+            c.calls reject -sid tk-ms3
+            c.conn feed [calls_jmi_in propose tk-ms5 $PEER]
+            c.calls reject -sid tk-ms5
+            set ::missed
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
+    } -result {{-sid tk-ms1 -from peer@example.com -video 0 -reason retracted ts=1} {-sid tk-ms2 -from peer@example.com -video 0 -reason timeout ts=1} {-sid tk-ms4 -from other@example.com -video 0 -reason busy ts=1}}
+
 test calls-peer-reject-reasons {the peer turning our propose down says why: busy is a decline, timeout nobody's answer} \
     {*}$calls_env -body {
         set out {}

@@ -7026,6 +7026,19 @@
         }
       },
       "events": {
+        "MissedCall": {
+          "doc": "A call nobody here answered: the caller gave up, it rang out, or it was turned away because another call was up. By the chat's mute like a message (`notify get`), at once, with no read state to cancel it; a call declined here or taken by another device of ours is not missed.",
+          "since": "1.0.0-rc5",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The caller's bare JID, the chat the call belongs to."},
+            "nick": {"type": "string", "doc": "The caller's display name as `<Notify>` gives it, or the JID."},
+            "reason": {"type": "string", "required": true, "doc": "`retracted` (the caller gave up), `timeout` (it rang out here) or `busy` (turned away, another call was up; it never rang)."},
+            "sid": {"type": "string", "required": true, "doc": "The call's session id, as `calls <Ended>` and the chat's call row carry it."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it was missed, in microseconds since the epoch."},
+            "video": {"type": "bool", "required": true, "doc": "Whether the caller offered video."}
+          }
+        },
         "Notify": {
           "doc": "Something the user should be notified of.",
           "since": "0.18.0-alpha1",
