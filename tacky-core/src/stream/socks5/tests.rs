@@ -26,6 +26,8 @@ struct Script {
     method: u8,
     /// RFC 1929's status, when it asks for a login.
     auth_status: u8,
+    /// The version byte of that reply.
+    auth_version: u8,
     /// The CONNECT reply's code.
     reply: u8,
     /// The bound address type of a successful reply.
@@ -36,7 +38,7 @@ struct Script {
 
 impl Default for Script {
     fn default() -> Self {
-        Self { method: METHOD_NONE, auth_status: 0, reply: 0, bound: ATYP_V4, hang: false }
+        Self { method: METHOD_NONE, auth_status: 0, auth_version: AUTH_VERSION, reply: 0, bound: ATYP_V4, hang: false }
     }
 }
 
@@ -74,8 +76,8 @@ fn proxy(script: Script) -> (Proxy, mpsc::Receiver<Seen>) {
             let mut pass = vec![0; usize::from(plen[0])];
             s.read_exact(&mut pass).unwrap();
             seen.login = Some((String::from_utf8(user).unwrap(), String::from_utf8(pass).unwrap()));
-            s.write_all(&[AUTH_VERSION, script.auth_status]).unwrap();
-            if script.auth_status != 0 {
+            s.write_all(&[script.auth_version, script.auth_status]).unwrap();
+            if script.auth_status != 0 || ![AUTH_VERSION, VERSION].contains(&script.auth_version) {
                 let _ = tx.send(seen);
                 return;
             }
@@ -181,6 +183,25 @@ fn a_refused_login_is_a_refusal() {
     let e = go(&p, "example.org", 5222).unwrap_err();
     assert_eq!(e.kind(), Kind::Refused);
     assert!(e.to_string().contains("refused the username and password"), "{e}");
+}
+
+#[test]
+fn a_login_reply_of_another_version_is_no_answer() {
+    let (mut p, _seen) = proxy(Script { method: METHOD_PASSWORD, auth_version: 9, ..Script::default() });
+    p.username = "u".into();
+    p.password = "pw".into();
+    let e = go(&p, "example.org", 5222).unwrap_err();
+    assert_eq!(e.kind(), Kind::Io);
+    assert!(e.to_string().contains("not a SOCKS5 login reply (version 9)"), "{e}");
+}
+
+#[test]
+fn a_login_reply_versioned_as_socks5_is_read_as_curl_reads_it() {
+    let (mut p, seen) = proxy(Script { method: METHOD_PASSWORD, auth_version: VERSION, ..Script::default() });
+    p.username = "u".into();
+    p.password = "pw".into();
+    go(&p, "example.org", 5222).unwrap();
+    assert_eq!(seen.recv().unwrap().login, Some(("u".into(), "pw".into())));
 }
 
 #[test]

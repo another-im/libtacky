@@ -224,6 +224,11 @@ impl Handshake<'_> {
         sent?;
         let mut status = [0u8; 2];
         self.recv(&mut status)?;
+        // RFC 1929 says 1; some proxies answer with SOCKS's own 5, which
+        // curl reads past too. Anything else is no answer to a login.
+        if status[0] != AUTH_VERSION && status[0] != VERSION {
+            return Err(self.fail(Kind::Io, format_args!("not a SOCKS5 login reply (version {})", status[0])));
+        }
         if status[1] != 0 {
             return Err(self.fail(Kind::Refused, "the proxy refused the username and password"));
         }
