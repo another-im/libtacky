@@ -526,8 +526,10 @@ ts_override(Tcl_Interp *interp, Tcl_Obj *entry, tacky_trust_override_t *o)
  *
  * DICT's keys are tacky_stream_config_t's: domain, endpoint srv|tcp|
  * websocket, host, port, url, direct_tls, tls required|prefer|none, ca_pem,
- * overrides, discover_websocket, step_timeout_ms; absent is the zeroed
- * config's (SRV, TLS required). */
+ * overrides, discover_websocket, step_timeout_ms, proxy; absent is the
+ * zeroed config's (SRV, TLS required). proxy is "" or a dict {host H port
+ * N ?username U? ?password W?}: a SOCKS5 proxy every candidate goes
+ * through (tacky_core.h, proxy_host). */
 static int
 StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -576,6 +578,24 @@ StreamConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
         } else if (strcmp(key, "discover_websocket") == 0) {
             if (Tcl_GetBooleanFromObj(interp, v, &b) != TCL_OK) rc = TCL_ERROR;
             else cfg.discover_websocket = b;
+        } else if (strcmp(key, "proxy") == 0) {
+            Tcl_Obj *pv;
+            if (Tcl_GetCharLength(v) == 0) continue;
+            if (Tcl_DictObjGet(interp, v, Tcl_NewStringObj("host", -1), &pv) != TCL_OK) {
+                rc = TCL_ERROR;
+            } else if (pv == NULL || Tcl_GetCharLength(pv) == 0) {
+                rc = ts_arg(interp, "proxy takes a dict with a host and a port");
+            } else {
+                cfg.proxy_host = ts_str(pv);
+                if (Tcl_DictObjGet(interp, v, Tcl_NewStringObj("port", -1), &pv) != TCL_OK) rc = TCL_ERROR;
+                else if (pv == NULL || Tcl_GetWideIntFromObj(NULL, pv, &w) != TCL_OK || w < 1 || w > 65535)
+                    rc = ts_arg(interp, "proxy's port must be 1 to 65535");
+                else cfg.proxy_port = (uint16_t) w;
+                if (rc == TCL_OK && Tcl_DictObjGet(interp, v, Tcl_NewStringObj("username", -1), &pv) == TCL_OK && pv)
+                    cfg.proxy_username = ts_str(pv);
+                if (rc == TCL_OK && Tcl_DictObjGet(interp, v, Tcl_NewStringObj("password", -1), &pv) == TCL_OK && pv)
+                    cfg.proxy_password = ts_str(pv);
+            }
         } else if (strcmp(key, "overrides") == 0) {
             Tcl_Size n, i;
             Tcl_Obj **elems;

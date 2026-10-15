@@ -307,6 +307,7 @@ snit::type tacky_calls {
         array set opts {-to "" -video 0}
         array set opts $args
         if {$opts(-to) eq ""} { error "start: -to required" }
+        if {[set why [$self Blocked]] ne ""} { error "start: $why" }
         calls_require_media start
 
         set bare [jid bare $opts(-to)]
@@ -317,6 +318,16 @@ snit::type tacky_calls {
         $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
         $client write [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
         return $sid
+    }
+
+    # Why calls are ruled out, as a sentence, or "" when they are not. An
+    # account whose connections go through a proxy or Tor (account.tcl,
+    # proxy.tcl) does: ICE sends UDP, which a SOCKS5 CONNECT tunnel cannot
+    # carry, so the media -- and with it the user's address -- would go
+    # around the proxy. Group calls ask the same (groupcall.tcl).
+    method Blocked {} {
+        if {[catch {$client cget -proxy} route] || $route eq ""} { return "" }
+        return "calls are unavailable while the account's connections go through a proxy"
     }
 
     # Per-call state dict. peer is bare until proceeded, then full JID.
@@ -361,6 +372,7 @@ snit::type tacky_calls {
                 || [jid resource $opts(-peer)] eq ""} {
             error "StartGroupSession: -room must be a room and -peer a full JID"
         }
+        if {[set why [$self Blocked]] ne ""} { error "StartGroupSession: $why" }
         set sid [$self NewSid]
         dict set Calls $sid [$self NewCallDict $opts(-peer) 1 proceeded \
             [expr {$opts(-video) ? 1 : 0}] [jid norm [jid bare $opts(-room)]]]
@@ -518,6 +530,7 @@ snit::type tacky_calls {
         if {![dict exists $Calls $opts(-sid)]} {
             error "accept: no such call $opts(-sid)"
         }
+        if {[set why [$self Blocked]] ne ""} { error "accept: $why" }
         calls_require_media accept
         set call [dict get $Calls $opts(-sid)]
         set state [dict get $call state]
@@ -1720,6 +1733,18 @@ snit::type tacky_calls {
             dict set Calls $sid video_remote $hasVideo
             dict set Calls $sid started_ts [expr {[clock microseconds] - $age}]
             $self Finish $sid missed stale
+            return
+        }
+
+        # Through a proxy a call cannot be had (Blocked): the caller is
+        # told at once rather than left ringing, and the call is logged
+        # as missed so the user learns someone tried.
+        if {[$self Blocked] ne ""} {
+            jlog inform "call propose $sid from [jid bare $from] refused: the account's connections go through a proxy"
+            $client write [$self BuildJmiMessage $from reject $sid 0 0 unsupported-transports]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+            dict set Calls $sid video_remote $hasVideo
+            $self Finish $sid missed proxy
             return
         }
 

@@ -11,6 +11,7 @@ The statuses come from a code-and-test audit on 2026-10-01, revised on 2026-10-0
 
 | Spec | Description | Status |
 |---|---|---|
+| RFC 1928 | **SOCKS5 proxy, and Tor.** An account's `proxy` (`socks5://[user:pass@]host:port`, RFC 1929's login) or `tor` (at the proxy or 127.0.0.1:9050, a random login per account so each gets circuits of its own) carries every connection it makes: the XMPP link (no SRV or host-meta lookup around it: the host named, or the domain on 5222; WebSocket too) and every HTTP transfer of the account, redirects included. Hosts are named to the proxy, never resolved here; nothing falls back to a direct connection. Calls and group calls are refused and a direct transfer rides IBB, since ICE would go around the proxy. Not in the browser build, whose WebSocket is the page's. | 🔵 MOSTLY |
 | RFC 4616 | **PLAIN SASL.** Offered only over TLS, and only when no SCRAM mechanism is available (via the `sasl` crate). | 🔵 MOSTLY |
 | RFC 5122 | **XMPP URIs.** One strict `xmpp:` parser (authority, path, query, fragment; RFC 3986 percent-decoding, `+` kept, non-UTF-8 refused) and builder, used for roster invitations and device-link logins. Only the `roster` and `login` query types are acted on. | 🔵 MOSTLY |
 | RFC 5929 | **tls-server-end-point binding.** Computed from the server certificate with its own signature hash (SHA-256 for MD5/SHA-1) on the native transports; used by HT-SHA-256-ENDP FAST tokens. Not used for SCRAM (the `sasl` crate cannot bind it). | 🔵 MOSTLY |

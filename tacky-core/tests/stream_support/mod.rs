@@ -216,6 +216,10 @@ impl Client {
             n_overrides: ov.len(),
             discover_websocket: c.discover_websocket.into(),
             step_timeout_ms: c.step_timeout_ms,
+            proxy_host: tacky_str_t::EMPTY,
+            proxy_port: 0,
+            proxy_username: tacky_str_t::EMPTY,
+            proxy_password: tacky_str_t::EMPTY,
         };
         // SAFETY: a live handle and a config readable for the call.
         unsafe { tacky_stream_connect(self.s, &cfg) }

@@ -301,3 +301,116 @@ fn the_generated_header_declares_the_net_surface() {
         assert!(header.contains(&format!("#define {name} {value}\n")), "{name} = {value}");
     }
 }
+
+/// A one-shot SOCKS5 proxy on loopback taking no login: answers `reply`
+/// to the request, and on 0 says "tunnel" down it; the name it was asked
+/// for comes back through the channel.
+fn socks5_once(reply: u8) -> (u16, std::sync::mpsc::Receiver<String>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut b = [0u8; 3];
+        s.read_exact(&mut b).unwrap();
+        s.write_all(&[5, 0]).unwrap();
+        let mut req = [0u8; 5];
+        s.read_exact(&mut req).unwrap();
+        let mut name = vec![0; usize::from(req[4]) + 2];
+        s.read_exact(&mut name).unwrap();
+        let port = u16::from_be_bytes([name[name.len() - 2], name[name.len() - 1]]);
+        name.truncate(name.len() - 2);
+        let _ = tx.send(format!("{}:{port}", String::from_utf8(name).unwrap()));
+        s.write_all(&[5, reply, 0, 1, 0, 0, 0, 0, 0, 0]).unwrap();
+        if reply == 0 {
+            s.write_all(b"tunnel").unwrap();
+        }
+    });
+    (port, rx)
+}
+
+fn start_via(f: &'static Flag, host: &str, port: u16, proxy_port: u16) -> *mut tacky_net_socket_t {
+    let h = unsafe {
+        tacky_net_socket_new_via(
+            tacky_str_t::of(host),
+            port,
+            tacky_str_t::of("127.0.0.1"),
+            proxy_port,
+            tacky_str_t::EMPTY,
+            tacky_str_t::EMPTY,
+            0,
+            Some(wake),
+            (f as *const Flag).cast_mut().cast(),
+        )
+    };
+    assert!(!h.is_null(), "{}", last_error());
+    h
+}
+
+#[test]
+fn through_a_proxy_the_name_goes_to_it_and_the_socket_is_the_tunnel() {
+    let (pport, asked) = socks5_once(0);
+    let f = flag();
+    let h = start_via(f, "upload.example.invalid", 443, pport);
+    let d = done(h, f);
+    assert_eq!((d.ok, d.peer.as_str(), d.port), (1, "127.0.0.1", pport), "{d:?}");
+    assert_eq!(asked.recv().unwrap(), "upload.example.invalid:443");
+    unsafe { tacky_net_socket_destroy(h) };
+    // SAFETY: the descriptor is ours to own from here.
+    let mut tcp = unsafe { TcpStream::from_raw_fd(d.fd as i32) };
+    tcp.set_nonblocking(false).unwrap();
+    let mut b = [0u8; 6];
+    tcp.read_exact(&mut b).unwrap();
+    assert_eq!(&b, b"tunnel");
+}
+
+#[test]
+fn a_proxy_that_cannot_reach_the_host_is_the_connects_failure() {
+    let (pport, _asked) = socks5_once(4);
+    let f = flag();
+    let h = start_via(f, "nowhere.invalid", 443, pport);
+    let d = done(h, f);
+    assert_eq!((d.ok, d.kind), (0, TACKY_NET_K_RESOLVE), "{d:?}");
+    assert!(d.error.contains("cannot reach that host"), "{d:?}");
+    unsafe { tacky_net_socket_destroy(h) };
+}
+
+#[test]
+fn a_proxy_without_a_port_is_refused_and_an_empty_one_is_no_proxy() {
+    let f = flag();
+    let h = unsafe {
+        tacky_net_socket_new_via(
+            tacky_str_t::of("example.org"),
+            443,
+            tacky_str_t::of("127.0.0.1"),
+            0,
+            tacky_str_t::EMPTY,
+            tacky_str_t::EMPTY,
+            0,
+            Some(wake),
+            (f as *const Flag).cast_mut().cast(),
+        )
+    };
+    assert!(h.is_null());
+    assert!(last_error().contains("proxy without a port"), "{}", last_error());
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let h = unsafe {
+        tacky_net_socket_new_via(
+            tacky_str_t::of("127.0.0.1"),
+            port,
+            tacky_str_t::EMPTY,
+            0,
+            tacky_str_t::EMPTY,
+            tacky_str_t::EMPTY,
+            0,
+            Some(wake),
+            (f as *const Flag).cast_mut().cast(),
+        )
+    };
+    let d = done(h, f);
+    assert_eq!((d.ok, d.port), (1, port), "{d:?}");
+    unsafe { tacky_net_socket_destroy(h) };
+    // SAFETY: the descriptor is ours to close.
+    drop(unsafe { TcpStream::from_raw_fd(d.fd as i32) });
+}

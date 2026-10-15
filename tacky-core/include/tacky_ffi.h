@@ -661,6 +661,31 @@ tacky_net_socket_t *tacky_net_socket_new(tacky_str_t host,
 
 #if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
 /*
+ [`tacky_net_socket_new`] through a SOCKS5 proxy at `proxy_host`
+ (`proxy_port` 1 to 65535, the login RFC 1929's, both "" for none): the
+ proxy is dialled and asked for `host`, which it resolves itself and
+ which is never looked up here; nothing falls back to a direct connect.
+ The DONE's peer is the proxy's address. An empty `proxy_host` is
+ [`tacky_net_socket_new`].
+
+ # Safety
+
+ As [`tacky_net_socket_new`]; the proxy's strings readable during the
+ call.
+ */
+tacky_net_socket_t *tacky_net_socket_new_via(tacky_str_t host,
+                                             uint16_t port,
+                                             tacky_str_t proxy_host,
+                                             uint16_t proxy_port,
+                                             tacky_str_t proxy_username,
+                                             tacky_str_t proxy_password,
+                                             uint32_t timeout_ms,
+                                             tacky_stream_wake_fn wake,
+                                             void *ud);
+#endif
+
+#if (defined(TACKY_FFI_NET) && !defined(__EMSCRIPTEN__))
+/*
  DONE into `*ev` when it is there (`done` 1), else `done` 0 (module docs).
 
  # Safety

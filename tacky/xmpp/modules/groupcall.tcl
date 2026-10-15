@@ -207,6 +207,7 @@ snit::type tacky_groupcall {
         array set opts {-chat "" -video 0}
         array set opts $args
         if {$opts(-chat) eq ""} { error "start: -chat required" }
+        if {[set why [$client calls Blocked]] ne ""} { error "start: $why" }
         calls_require_media start
         set chat [ChatBare $opts(-chat)]
         set video [expr {$opts(-video) ? 1 : 0}]
@@ -238,6 +239,7 @@ snit::type tacky_groupcall {
     tackymethod join {args} {
         array set opts {-jid "" -video 0 -chat "" -id "" -timestamp ""}
         array set opts $args
+        if {[set why [$client calls Blocked]] ne ""} { error "join: $why" }
         # A call invite stored as a message: its call, and the chat to tell.
         if {$opts(-timestamp) ne ""} {
             set at [$client message messagestore inviteAt $opts(-chat) $opts(-timestamp)]

@@ -107,6 +107,11 @@ set ::tacky::core::storage::SCHEMA_SQL {
         host TEXT,
         port INTEGER CHECK (port IS NULL OR (port BETWEEN 1 AND 65535)),
         tls  TEXT CHECK (tls IS NULL OR tls IN ('starttls', 'direct')),
+        -- A SOCKS5 proxy every connection of the account goes through,
+        -- socks5://[user:pass@]host:port; NULL dials directly. tor 1 goes
+        -- through Tor, at proxy or at 127.0.0.1:9050 when proxy is NULL.
+        proxy TEXT,
+        tor  INTEGER CHECK (tor IS NULL OR tor IN (0,1)),
         -- This device's XEP-0388 user-agent id and its XEP-0484 FAST token
         -- with the mechanism it was issued for, the server's expiry and the
         -- count of its last presentation (the next one sends one more).
@@ -688,11 +693,15 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval {ALTER TABLE accounts ADD COLUMN fast_token_count INTEGER
                       CHECK (fast_token_count IS NULL OR fast_token_count >= 0)}
         }
-        foreach col {oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret} {
+        foreach col {oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret
+                     proxy} {
             if {![$db onecolumn {SELECT count(*) FROM pragma_table_info('accounts')
                                  WHERE name = $col}]} {
                 $db eval "ALTER TABLE accounts ADD COLUMN $col TEXT"
             }
+        }
+        if {![$db onecolumn {SELECT count(*) FROM pragma_table_info('accounts') WHERE name = 'tor'}]} {
+            $db eval {ALTER TABLE accounts ADD COLUMN tor INTEGER CHECK (tor IS NULL OR tor IN (0,1))}
         }
         # The invite columns (INVITE_COLUMNS), omemo_profiles
         # (OMEMO_COLUMNS), notice (NOTICE_COLUMNS) and location
@@ -923,7 +932,7 @@ snit::type tacky_store {
                 # empty string clears a nullable column; `port` and
                 # `fast_token_count` are the numeric ones, "" for NULL.
                 set sets {}
-                foreach f {resource password websocket_url host tls
+                foreach f {resource password websocket_url host tls proxy
                            user_agent_id fast_token fast_token_mechanism fast_token_expiry
                            oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
                            oauth_client_secret} {
@@ -940,6 +949,14 @@ snit::type tacky_store {
                     } else {
                         set port [expr {int($port)}]
                         lappend sets {port = $port}
+                    }
+                }
+                if {[dict exists $fields tor]} {
+                    if {$tor eq ""} {
+                        lappend sets "tor = NULL"
+                    } else {
+                        set tor [expr {$tor ? 1 : 0}]
+                        lappend sets {tor = $tor}
                     }
                 }
                 if {[dict exists $fields fast_token_count]} {
@@ -1046,7 +1063,7 @@ snit::type tacky_store {
 
     # Every account with its settings, in creation order, as a list of dicts:
     # {account N jid J resource R enabled 0|1 password P websocket_url U
-    #  host H port P tls starttls|direct
+    #  host H port P tls starttls|direct proxy X tor 0|1
     #  user_agent_id I fast_token T fast_token_mechanism M fast_token_expiry E
     #  fast_token_count N oauth_token T oauth_refresh_token R
     #  oauth_token_endpoint U oauth_client_id C oauth_client_secret S}
@@ -1057,7 +1074,7 @@ snit::type tacky_store {
         set out {}
         $db eval {
             SELECT id, bare_jid, resource, enabled, password, websocket_url,
-                   host, port, tls,
+                   host, port, tls, proxy, tor,
                    user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
                    fast_token_count,
                    oauth_token, oauth_refresh_token, oauth_token_endpoint, oauth_client_id,
@@ -1073,7 +1090,7 @@ snit::type tacky_store {
         $self db
         $db eval {
             SELECT id, bare_jid, resource, enabled, password, websocket_url,
-                   host, port, tls,
+                   host, port, tls, proxy, tor,
                    user_agent_id, fast_token, fast_token_mechanism, fast_token_expiry,
                    fast_token_count,
                    oauth_token, oauth_refresh_token, oauth_token_endpoint, oauth_client_id,
@@ -1087,7 +1104,7 @@ snit::type tacky_store {
 
     method NormalizeAccount {row} {
         set out [dict create account [dict get $row id] jid [dict get $row bare_jid]]
-        foreach k {resource enabled password websocket_url host port tls
+        foreach k {resource enabled password websocket_url host port tls proxy tor
                    user_agent_id fast_token fast_token_mechanism fast_token_expiry
                    fast_token_count
                    oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
@@ -1095,6 +1112,7 @@ snit::type tacky_store {
             dict set out $k [dict get $row $k]
         }
         dict set out enabled [expr {[dict get $row enabled] != 0}]
+        dict set out tor [expr {[dict get $row tor] eq "" ? 0 : [dict get $row tor] != 0}]
         return $out
     }
 
@@ -1267,12 +1285,12 @@ proc ::tacky::core::storage::op_module_delete {account module key} {
 # Only the named fields are changed. Omitting one leaves it alone; passing an
 # empty string for resource/password clears it. That distinction is why the
 # op carries only the fields given: toggling `enabled` at startup must not
-# wipe a saved password. `-port` is the one numeric column: a number goes
-# through as one, "" as NULL.
+# wipe a saved password. `-port` is a numeric column: a number goes
+# through as one, "" as NULL; `-tor` a boolean one, "" NULL (off).
 proc ::tacky::core::storage::op_account_settings {account args} {
     set op [dict create op set_account_settings account $account]
     foreach {opt name} {-resource resource -password password -websocket_url websocket_url
-                        -host host -port port -tls tls
+                        -host host -port port -tls tls -proxy proxy -tor tor
                         -user_agent_id user_agent_id -fast_token fast_token
                         -fast_token_mechanism fast_token_mechanism
                         -fast_token_expiry fast_token_expiry

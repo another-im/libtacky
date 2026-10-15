@@ -382,6 +382,21 @@ typedef struct {
                                              * handshake; 0 the default
                                              * (10 s). The SRV lookup has
                                              * its own 0.5 s per name. */
+    tacky_str_t proxy_host;                 /* a SOCKS5 proxy every
+                                             * candidate is dialled
+                                             * through, named to it and
+                                             * never resolved here (RFC
+                                             * 1928); "" dials directly.
+                                             * Through one, SRV looks
+                                             * nothing up (neither SRV nor
+                                             * host-meta) and dials the
+                                             * domain on 5222. Refused by
+                                             * the browser build */
+    uint16_t proxy_port;                    /* with proxy_host: 1 to 65535 */
+    tacky_str_t proxy_username;             /* RFC 1929; with
+                                             * proxy_password "" offers no
+                                             * login */
+    tacky_str_t proxy_password;
 } tacky_stream_config_t;
 
 /* What the connection is, as the host reports it. Valid until destroy. */

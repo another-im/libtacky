@@ -61,14 +61,17 @@ proc ::tacky::xmpp::session::stream::Dial {S} {
     }
 }
 
-# What tacky::core::stream connect is told: where, and how much TLS. A component
-# speaks XEP-0114 in the clear; -allow-plain lets a server that offers no
-# <starttls/> be spoken to anyway; everything else requires TLS.
+# What tacky::core::stream connect is told: where, how much TLS, and the
+# SOCKS5 proxy in front (-proxy, "" or {host port ?username? ?password?}:
+# through one the core looks nothing up and names every host to it). A
+# component speaks XEP-0114 in the clear; -allow-plain lets a server that
+# offers no <starttls/> be spoken to anyway; everything else requires TLS.
 proc ::tacky::xmpp::session::stream::ConnectDict {S} {
     set cfg [Get $S config]
     set ep [Get $S dialled]
     set d [dict create domain [dict get $cfg -domain] ca_pem [dict get $cfg -tls-ca-pem] \
-        overrides [dict get $cfg -tls-overrides] step_timeout_ms 0 discover_websocket 0]
+        overrides [dict get $cfg -tls-overrides] step_timeout_ms 0 discover_websocket 0 \
+        proxy [dict get $cfg -proxy]]
     switch -- [dict get $ep kind] {
         websocket {
             dict set d endpoint websocket

@@ -67,6 +67,14 @@ pub struct tacky_stream_config_t {
     pub discover_websocket: c_int,
     /// Each connect step's bound; 0 the default (10 s).
     pub step_timeout_ms: u32,
+    /// A SOCKS5 proxy's host every candidate goes through; "" none.
+    pub proxy_host: tacky_str_t,
+    /// Its port; with a host, 1 to 65535.
+    pub proxy_port: u16,
+    /// RFC 1929's username for it; "" with an empty password offers none.
+    pub proxy_username: tacky_str_t,
+    /// RFC 1929's password.
+    pub proxy_password: tacky_str_t,
 }
 
 /// `tacky_stream_link_t`.
@@ -336,6 +344,27 @@ unsafe fn config_of(c: &tacky_stream_config_t) -> Result<Config, String> {
     cfg.discover_websocket = c.discover_websocket != 0;
     if c.step_timeout_ms != 0 {
         cfg.step_timeout = Duration::from_millis(c.step_timeout_ms.into());
+    }
+    // SAFETY: per contract.
+    let proxy_host = unsafe { c.proxy_host.as_str("proxy_host") }?;
+    if !proxy_host.is_empty() {
+        if c.proxy_port == 0 {
+            return Err("connect: a proxy without a port".into());
+        }
+        // The page's WebSocket goes where the browser sends it: nothing
+        // here could put a proxy in front of it, and a proxy asked for and
+        // not used is a leak, so the connect is refused.
+        #[cfg(target_os = "emscripten")]
+        return Err("connect: a proxy cannot carry the browser's WebSocket".into());
+        #[cfg(not(target_os = "emscripten"))]
+        {
+            let mut p = crate::stream::socks5::Proxy::new(crate::net::socket::bare_host(proxy_host), c.proxy_port);
+            // SAFETY: per contract.
+            p.username = unsafe { c.proxy_username.as_str("proxy_username") }?.to_owned();
+            // SAFETY: per contract.
+            p.password = unsafe { c.proxy_password.as_str("proxy_password") }?.to_owned();
+            cfg.proxy = Some(p);
+        }
     }
     Ok(cfg)
 }
@@ -762,13 +791,18 @@ mod tests {
         assert_eq!((offset_of!(tacky_net_tls_info_t, exception), offset_of!(tacky_net_tls_info_t, pinned)), (82, 83));
         // domain; endpoint (int, padded); host; url; port (uint16) and
         // direct_tls (int) in one eight; tls (int, padded); ca_pem;
-        // overrides; n_overrides; discover_websocket and step_timeout_ms.
+        // overrides; n_overrides; discover_websocket and step_timeout_ms;
+        // proxy_host; proxy_port (uint16, padded); the proxy's login.
         assert_eq!(offset_of!(tacky_stream_config_t, endpoint), 16);
         assert_eq!(offset_of!(tacky_stream_config_t, port), 56);
         assert_eq!(offset_of!(tacky_stream_config_t, direct_tls), 60);
         assert_eq!(offset_of!(tacky_stream_config_t, ca_pem), 72);
         assert_eq!(offset_of!(tacky_stream_config_t, discover_websocket), 104);
-        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, step_timeout_ms)), (112, 108));
+        assert_eq!(offset_of!(tacky_stream_config_t, step_timeout_ms), 108);
+        assert_eq!(offset_of!(tacky_stream_config_t, proxy_host), 112);
+        assert_eq!(offset_of!(tacky_stream_config_t, proxy_port), 128);
+        assert_eq!(offset_of!(tacky_stream_config_t, proxy_username), 136);
+        assert_eq!((size_of::<tacky_stream_config_t>(), offset_of!(tacky_stream_config_t, proxy_password)), (168, 152));
         // Five strings, then the port and five flags packed into the next
         // eight bytes, then the report.
         assert_eq!(offset_of!(tacky_stream_link_t, port), 5 * size_of::<tacky_str_t>());

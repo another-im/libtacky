@@ -81,6 +81,10 @@ fn connect_refuses_a_config_that_cannot_work() {
         n_overrides: 0,
         discover_websocket: 0,
         step_timeout_ms: 0,
+        proxy_host: tacky_core::view::tacky_str_t::EMPTY,
+        proxy_port: 0,
+        proxy_username: tacky_core::view::tacky_str_t::EMPTY,
+        proxy_password: tacky_core::view::tacky_str_t::EMPTY,
     };
     // SAFETY: a live handle and a readable config.
     assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
@@ -88,6 +92,15 @@ fn connect_refuses_a_config_that_cannot_work() {
     raw.n_overrides = 1;
     // SAFETY: as above; a NULL array with a count is refused, not read.
     assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
+    // A proxy with no port.
+    raw.domain = tacky_core::view::tacky_str_t::of("example.org");
+    raw.n_overrides = 0;
+    raw.proxy_host = tacky_core::view::tacky_str_t::of("127.0.0.1");
+    // SAFETY: as above.
+    assert_eq!(unsafe { tacky_core::ffi::stream::tacky_stream_connect(c.s, &raw) }, E_ARG);
+    assert!(last_error().contains("proxy without a port"), "{}", last_error());
+    raw.domain = tacky_core::view::tacky_str_t::EMPTY;
+    raw.proxy_host = tacky_core::view::tacky_str_t::EMPTY;
     // The Rust config is checked the same way.
     let mut s = Stream::default();
     let mut rc = Config::new("", Endpoint::Srv, TlsPolicy::Required);

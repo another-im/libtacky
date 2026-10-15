@@ -28,6 +28,11 @@
 #   redirect_allowed a command prefix asked `{*}CMD URL` before each
 #                    redirect is followed; false, or an error, refuses it
 #                    (redirect.tcl)
+#   proxy            "" or {host H port N ?username U? ?password W?}: a
+#                    SOCKS5 proxy every dial of the transfer goes through,
+#                    redirects' included, the host named to it and never
+#                    looked up here (tacky::core::net::socket::connect's
+#                    -proxy); nothing is dialled around it
 #
 # Other keys are ignored. The body: a GET has none; a PUT sends `path` or
 # `body`, exactly one of them; a POST sends `path` when it has no `body`,
@@ -38,6 +43,7 @@ namespace eval ::tacky::http {
     variable SPEC_DEFAULTS {
         id "" method "" url "" path "" type "" body "" headers {}
         timeout_ms 0 max_bytes 0 ca_file "" tls_overrides {} redirect_allowed ""
+        proxy ""
     }
 }
 

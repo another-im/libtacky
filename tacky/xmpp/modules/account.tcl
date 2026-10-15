@@ -2,7 +2,7 @@
 # tacky::backend account exists -acc $jid ?-command $cmd?
 # tacky::backend account add -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
-#                            ?-tls starttls|direct?
+#                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
 #   creates account if new; updates fields if it already exists
 # tacky::backend account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
 #                            ?-websocket-url ...?
@@ -70,8 +70,9 @@
 #   error: account doesn't exist, invalid field
 # tacky::backend account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
-#                            ?-tls starttls|direct?
-#   error: account doesn't exist, invalid field, invalid port, invalid tls
+#                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
+#   error: account doesn't exist, invalid field, invalid port, invalid tls,
+#   invalid proxy, invalid tor
 # tacky::backend account enable -acc $jid
 # tacky::backend account disable -acc $jid
 # tacky::backend account certificates -acc $jid
@@ -103,6 +104,19 @@
 # to the domain itself on 5222. Precedence, as `endpointOptions` applies it:
 # `websocket_url` when set, else host/port/tls, else the lookup. A host
 # named here also wins over backend's process-wide `-connect-host`.
+#
+# `proxy` and `tor` route every connection the account makes (proxy.tcl):
+# `proxy` is "socks5://[user:pass@]host:port" or "" to dial directly, and
+# `tor` 1 goes through Tor, at `proxy` or, when that is "", at
+# 127.0.0.1:9050, on circuits of the account's own. Through either, the
+# XMPP link names the server to the proxy and looks nothing up itself (no
+# SRV, no host-meta: the host named here or the domain on 5222), every HTTP
+# transfer of the account (uploads, downloads, avatars, previews) goes the
+# same way, and nothing falls back to a direct connection. Calls, a direct
+# file transfer and group calls are refused while either is set: their ICE
+# sends UDP, which a SOCKS5 CONNECT cannot carry, so the media would go
+# around the proxy (calls.tcl CallsBlocked). A change restarts an enabled
+# account's connection, so nothing keeps running on the old route.
 #
 # Device linking (XEP-0388 SASL2 + XEP-0484 FAST). A second device signs in
 # without ever seeing the password: the signed-in device opens a short-lived
@@ -219,14 +233,14 @@ snit::type tacky_account {
     # -username and -domain are accepted and ignored (derived from the JID);
     # the rest are stored.
     variable valid_columns {username domain password resource enabled websocket_url
-                            host port tls
+                            host port tls proxy tor
                             user_agent_id fast_token fast_token_mechanism fast_token_expiry
                             fast_token_count
                             oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
                             oauth_client_secret}
     variable derived_columns {username domain}
     # The columns a built client dials with: `set` hands them on (see set).
-    variable connection_columns {password websocket_url host port tls}
+    variable connection_columns {password websocket_url host port tls proxy tor}
     # Added by the transport when a request carries a token, not fields.
     variable transport_opts {-command -onerror -tag}
     # The linked-device add form spells its fields as the URI does; these are
@@ -466,6 +480,12 @@ snit::type tacky_account {
             if {$field eq "tls" && $value ni {"" starttls direct}} {
                 error "Invalid tls: $value (starttls or direct)"
             }
+            if {$field eq "proxy"} {
+                ::tacky::xmpp::proxy::parse $value
+            }
+            if {$field eq "tor" && $value ne "" && ![string is boolean -strict $value]} {
+                error "Invalid tor: $value (0 or 1)"
+            }
         }
     }
 
@@ -491,36 +511,71 @@ snit::type tacky_account {
             }
         }
         if {[llength $changes]} {
+            set before [$self Route [$self Require $jid]]
             $options(-store) commit \
                 [list [::tacky::core::storage::op_account_settings $id {*}$changes]]
-            $self PushConnectionColumns $jid $changes
+            $self PushConnectionColumns $jid $changes $before
         }
     }
 
     # A connection column set while the account's client is built reaches
     # the client now, not at the next `enable`: the client reads its -url,
-    # -connect-host, -port, -tls and -password at construction (backend's
-    # client) and at enable, so a URL or password changed from the account
-    # screen would otherwise dial the old one until a restart. An enabled
-    # account that is offline -- disconnected, or waiting out a retry on the
-    # endpoint that just failed -- dials again on the new one at once; an
-    # online one keeps its session and uses them next time; a disabled one
-    # carries them for its enable (upstream tacky 98b9043, the user's
-    # 2026-10-15 "maybe there are improvements to backport").
-    method PushConnectionColumns {jid changes} {
+    # -connect-host, -port, -tls, -password and -proxy at construction
+    # (backend's client) and at enable, so a URL or password changed from
+    # the account screen would otherwise dial the old one until a restart.
+    # An enabled account that is offline -- disconnected, or waiting out a
+    # retry on the endpoint that just failed -- dials again on the new one
+    # at once; an online one keeps its session and uses them next time; a
+    # disabled one carries them for its enable (upstream tacky 98b9043, the
+    # user's 2026-10-15 "maybe there are improvements to backport"). A
+    # route that moved ($before is the route before the write) restarts an
+    # enabled account's connection whatever its state, so nothing stays up
+    # on the old route -- a link opened directly is not left up once Tor is
+    # asked for -- and it is the one connect, however many columns the
+    # write touched.
+    method PushConnectionColumns {jid changes before} {
         set touched 0
         foreach {key _} $changes {
             if {[string range $key 1 end] in $connection_columns} { set touched 1 }
         }
         if {!$touched} return
+        set row [$self Require $jid]
+        set moved [expr {[$self Route $row] ne $before}]
+        if {$moved} { $self RouteChanged $jid $row }
         set client [$self live_client -acc $jid]
         if {$client eq ""} return
-        set row [$self Require $jid]
         $client configure -password [dict get $row password] \
             {*}[$self endpointOptions $row]
-        if {[dict get $row enabled] && [$client conn state] in {disconnected waiting}} {
+        if {[dict get $row enabled] &&
+                ($moved || [$client conn state] in {disconnected waiting})} {
             $client connect
         }
+    }
+
+    # The route an account's row says its connections take: "", or the
+    # proxy dict connection.tcl's -proxy and the transfers take. A row
+    # without the columns (register.tcl's would-be account) dials directly.
+    method Route {row} {
+        set url [expr {[dict exists $row proxy] ? [dict get $row proxy] : ""}]
+        set tor [expr {[dict exists $row tor] && [dict get $row tor] ne "" && [dict get $row tor]}]
+        set key [expr {[dict exists $row jid] ? [dict get $row jid] : ""}]
+        if {$url eq "" && !$tor} { return "" }
+        return [::tacky::xmpp::proxy::route $url $tor $key]
+    }
+
+    # The account's route, for transfer.tcl (TlsOverrides' neighbour): ""
+    # for an account not here.
+    method ProxyRoute {jid} {
+        set row [$self Row $jid]
+        if {$row eq ""} { return "" }
+        return [$self Route $row]
+    }
+
+    # A route that moved (PushConnectionColumns, which reconfigures the
+    # client and restarts the connection): said in the log.
+    method RouteChanged {jid row} {
+        set after [$self Route $row]
+        jlog inform "the account's connections now go [expr {$after eq "" ? "directly" : "through [::tacky::xmpp::proxy::endpoint [expr {[dict get $row proxy] ne "" ? [dict get $row proxy] : $::tacky::xmpp::proxy::TOR_DEFAULT}]]"}]" -acc $jid
     }
 
     # The connection options that say where an account's row dials, for
@@ -541,7 +596,7 @@ snit::type tacky_account {
         set tls [dict get $row tls]
         if {$tls eq ""} { set tls starttls }
         list -url [dict get $row websocket_url] \
-            -connect-host $host -port $port -tls $tls
+            -connect-host $host -port $port -tls $tls -proxy [$self Route $row]
     }
 
     # Stable per-account resource. With a -client-name it is that name

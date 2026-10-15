@@ -143,6 +143,14 @@
 #                          account). Consulted by the session only after the
 #                          normal verification refused; the handshake
 #                          signature is always checked. Read at each connect.
+#   -proxy dict            conn and bareconn: "" dials directly; else
+#                          {host H port N ?username U? ?password W?}, a
+#                          SOCKS5 proxy every dial goes through, the server
+#                          named to it and never looked up here (no SRV, no
+#                          host-meta: the domain on 5222, or the host named).
+#                          Nothing is dialled around it. account.tcl's
+#                          ProxyRoute makes it from the account's proxy and
+#                          tor. Read at each connect.
 #                          bareconn takes the registration's (register.tcl).
 #   -oncertificate cmd     conn and bareconn: called with the report dict when the
 #                          session refused the server's certificate, just
@@ -405,6 +413,8 @@ snit::type bareconn {
     # who hears of one refused; see the header (CERTPIN): an in-band
     # registration's answers (register.tcl).
     option -tls-overrides -default {}
+    # A SOCKS5 proxy in front of the dial; see the header.
+    option -proxy -default ""
     option -oncertificate -default ""
     # Permit SASL on a starttls connection whose server never offers
     # <starttls/>; see tacky/xmpp/client/client.tcl's -allow-plain. Off by default.
@@ -454,7 +464,8 @@ snit::type bareconn {
         tacky::xmpp::session::configure [$self Handle] -domain $host {*}$endpoint -mode bare \
             -allow-plain $options(-allow-plain) \
             -tls-ca-pem [tls_ca_pem $options(-tls-ca)] \
-            -tls-overrides $options(-tls-overrides)
+            -tls-overrides $options(-tls-overrides) \
+            -proxy $options(-proxy)
         tacky::xmpp::session::connect $Handle
     }
 
@@ -623,6 +634,9 @@ snit::type conn {
     # automatic reconnects dial with the stored settings, so a pin the user
     # took back would otherwise stay accepted until the next `connect`.
     option -tls-overrides -default {} -configuremethod SetTlsOverrides
+    # A SOCKS5 proxy in front of the dial; see the header. Read at each
+    # connect: account.tcl restarts a live connection whose route changed.
+    option -proxy -default ""
     option -oncertificate -default ""
     # Accepted and ignored since the session left the core (2026-10-07);
     # gone after one release.
@@ -779,6 +793,7 @@ snit::type conn {
             -allow-plain $options(-allow-plain) \
             -tls-ca-pem [tls_ca_pem $options(-tls-ca)] \
             -tls-overrides $options(-tls-overrides) \
+            -proxy $options(-proxy) \
             -user-agent-id $options(-user-agent-id) \
             -device-name [device_name $options(-device-name)] \
             -software $options(-software) \

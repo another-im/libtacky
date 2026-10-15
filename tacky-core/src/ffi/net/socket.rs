@@ -214,6 +214,77 @@ pub unsafe extern "C" fn tacky_net_socket_new(
     wake: tacky_stream_wake_fn,
     ud: *mut c_void,
 ) -> *mut tacky_net_socket_t {
+    // SAFETY: per contract.
+    unsafe { start(host, port, None, timeout_ms, wake, ud) }
+}
+
+/// [`tacky_net_socket_new`] through a SOCKS5 proxy at `proxy_host`
+/// (`proxy_port` 1 to 65535, the login RFC 1929's, both "" for none): the
+/// proxy is dialled and asked for `host`, which it resolves itself and
+/// which is never looked up here; nothing falls back to a direct connect.
+/// The DONE's peer is the proxy's address. An empty `proxy_host` is
+/// [`tacky_net_socket_new`].
+///
+/// # Safety
+///
+/// As [`tacky_net_socket_new`]; the proxy's strings readable during the
+/// call.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn tacky_net_socket_new_via(
+    host: tacky_str_t,
+    port: u16,
+    proxy_host: tacky_str_t,
+    proxy_port: u16,
+    proxy_username: tacky_str_t,
+    proxy_password: tacky_str_t,
+    timeout_ms: u32,
+    wake: tacky_stream_wake_fn,
+    ud: *mut c_void,
+) -> *mut tacky_net_socket_t {
+    let proxy = std::panic::catch_unwind(|| {
+        // SAFETY: per contract.
+        let h = unsafe { proxy_host.as_str("proxy_host") }.map_err(|e| format!("connect: {e}"))?;
+        if engine::bare_host(h).is_empty() {
+            return Ok(None);
+        }
+        if proxy_port == 0 {
+            return Err("connect: a proxy without a port".to_owned());
+        }
+        let mut p = engine::Proxy::new(engine::bare_host(h), proxy_port);
+        // SAFETY: per contract.
+        p.username = unsafe { proxy_username.as_str("proxy_username") }.map_err(|e| format!("connect: {e}"))?.to_owned();
+        // SAFETY: per contract.
+        p.password = unsafe { proxy_password.as_str("proxy_password") }.map_err(|e| format!("connect: {e}"))?.to_owned();
+        Ok(Some(p))
+    });
+    match proxy {
+        // SAFETY: per contract.
+        Ok(Ok(p)) => unsafe { start(host, port, p, timeout_ms, wake, ud) },
+        Ok(Err(m)) => {
+            set_error(m);
+            ptr::null_mut()
+        }
+        Err(payload) => {
+            set_error(crate::ffi::panic_message(&*payload));
+            ptr::null_mut()
+        }
+    }
+}
+
+/// The two constructors' one body.
+///
+/// # Safety
+///
+/// As [`tacky_net_socket_new`].
+unsafe fn start(
+    host: tacky_str_t,
+    port: u16,
+    proxy: Option<engine::Proxy>,
+    timeout_ms: u32,
+    wake: tacky_stream_wake_fn,
+    ud: *mut c_void,
+) -> *mut tacky_net_socket_t {
     let made = std::panic::catch_unwind(move || {
         // SAFETY: per contract.
         let host = match unsafe { host.as_str("host") } {
@@ -239,7 +310,9 @@ pub unsafe extern "C" fn tacky_net_socket_new(
         std::thread::Builder::new()
             .name("tacky-connect".into())
             .spawn(move || {
-                let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| engine::connect(&host, port, timeout, &c2)));
+                let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    engine::connect_via(&host, port, proxy.as_ref(), timeout, &c2)
+                }));
                 s2.finish(match o {
                     Ok(Ok((tcp, peer))) => Outcome::Connected(tcp, peer),
                     Ok(Err(f)) => Outcome::Failed(f.kind, f.error),

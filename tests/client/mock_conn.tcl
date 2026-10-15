@@ -46,6 +46,7 @@ snit::type mock_conn {
     option -onoauthtokenrejected -default ""
     # CERTPIN: the certificates the user accepted, and who hears of a refusal.
     option -tls-overrides -default {}
+    option -proxy -default ""
     option -oncertificate -default ""
     option -autoreconnect -default 0
     option -connect-timeout -default 20000

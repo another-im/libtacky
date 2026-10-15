@@ -36,6 +36,7 @@ any number of **transfers** at once, each started by `start` with a
 | `max_bytes` | the most a response body may be (0: none) |
 | `ca_file` | a PEM bundle trusted beside the platform's roots |
 | `tls_overrides` | `{{host H ?sha256 S? ?ignore_until EPOCH?} ...}`: certificates the user accepted for H although they do not verify |
+| `proxy` | `""` or `{host H port N ?username U? ?password W?}`: a SOCKS5 proxy every dial of the transfer goes through, redirects' included; the host is named to it and never looked up here, and nothing is dialled around it |
 | `redirect_allowed` | a command asked `{*}CMD URL` before each redirect is followed |
 
 A GET with `path` streams its body to that file and never holds it in
@@ -99,7 +100,7 @@ refuses the hop before anything is dialled.
 process-wide handle and call back once with the done dict; `cancel ID`
 cancels one. They take the spec's keys as options (`-path`, `-body`,
 `-type`, `-headers`, `-timeout-ms`, `-max-bytes`, `-ca-file`,
-`-tls-overrides`) plus `-progress` and `-command`.
+`-tls-overrides`, `-proxy`) plus `-progress` and `-command`.
 
 ## Concurrency
 

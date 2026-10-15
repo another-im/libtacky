@@ -140,3 +140,12 @@ fn the_kinds_have_their_words() {
     assert_eq!(plain("No such file or directory (os error 2)"), "no such file or directory");
     assert_eq!(plain(""), "");
 }
+
+#[test]
+fn a_dead_proxy_is_named_in_the_failure_not_taken_for_the_server() {
+    let port = dead_port();
+    let proxy = Proxy::new("127.0.0.1", port);
+    let f = connect_via("example.org", 443, Some(&proxy), T, &Control::new()).unwrap_err();
+    assert_eq!(f.kind, Kind::Refused);
+    assert_eq!(f.error, format!("socks5 127.0.0.1:{port}: connection refused"));
+}

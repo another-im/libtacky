@@ -19,7 +19,8 @@
 #   tacky::http::start HANDLE SPEC                       -> ""
 #       Starts one transfer. SPEC is a dict: id method url ?path type body
 #       headers timeout_ms max_bytes ca_file tls_overrides
-#       redirect_allowed? (spec.tcl documents each key and every refusal).
+#       redirect_allowed proxy? (spec.tcl documents each key and every
+#       refusal).
 #       Nothing is delivered from inside this call, not even the refusal of
 #       a URL: the work begins on the event loop. A spec that is wrong in
 #       shape is refused here, with ARG or a plain Tcl error; an id still
@@ -64,7 +65,7 @@
 #   tacky::http::cancel ID
 #
 #   OPTIONS: -headers {NAME VALUE ..} -timeout-ms MS -max-bytes N
-#            -ca-file PEM -tls-overrides LIST -progress CB
+#            -ca-file PEM -tls-overrides LIST -proxy P -progress CB
 #
 # CB is called once as `{*}CB DONE`, DONE the done dict above (a download to
 # a file with `path` added); -progress as `{*}CB {received N total N}`. IDs

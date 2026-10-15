@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+pub use crate::stream::socks5::Proxy;
 use crate::stream::error::{Error, Kind as DialKind};
 use crate::stream::transport;
 
@@ -124,6 +125,13 @@ fn failure(e: &Error, ctl: &Control) -> Failure {
         Error::Io(_, m) => m.as_str(),
         _ => "",
     };
+    // Through a proxy, "socks5 h:p: ...": the proxy named, so a refusal
+    // reads as the proxy's and not the server's, then the reason in its
+    // last words.
+    if let Some((label, rest)) = msg.split_once(": ").filter(|(l, _)| l.starts_with("socks5 ")) {
+        let reason = rest.rsplit_once(": ").map_or(rest, |(_, r)| r);
+        return Failure { kind, error: format!("{label}: {}", plain(if reason.is_empty() { kind.word() } else { reason })) };
+    }
     // "connecting to h:p: Connection refused (os error 111)": the reason.
     let reason = msg.split_once(": ").map_or(msg, |(_, r)| r);
     let reason = match kind {
@@ -138,11 +146,25 @@ fn failure(e: &Error, ctl: &Control) -> Failure {
 /// early. The socket comes back blocking, as std made it, with the peer's
 /// address.
 pub fn connect(host: &str, port: u16, timeout: Duration, ctl: &Control) -> Result<(TcpStream, SocketAddr), Failure> {
+    connect_via(host, port, None, timeout, ctl)
+}
+
+/// [`connect`] through a SOCKS5 `proxy` when there is one: the proxy
+/// dialled and asked for `host`, which it resolves itself, the whole
+/// within `timeout`. The peer address is then the proxy's.
+pub fn connect_via(
+    host: &str,
+    port: u16,
+    proxy: Option<&Proxy>,
+    timeout: Duration,
+    ctl: &Control,
+) -> Result<(TcpStream, SocketAddr), Failure> {
     if ctl.cancelled() {
         return Err(Failure { kind: Kind::Cancelled, error: "cancelled".into() });
     }
     let stop = || ctl.cancelled();
-    let tcp = transport::dial(bare_host(host), port, timeout, &stop, &|_| {}).map_err(|e| failure(&e, ctl))?;
+    let tcp =
+        transport::dial_via(bare_host(host), port, proxy, timeout, &stop, &|_| {}).map_err(|e| failure(&e, ctl))?;
     if ctl.cancelled() {
         return Err(Failure { kind: Kind::Cancelled, error: "cancelled".into() });
     }
