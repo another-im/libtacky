@@ -172,6 +172,26 @@ test bgerror-redacts-tokens-and-keys {-token, -fast_token, -key and -deviceKey a
             [string match {*"key":"<redacted>","deviceKey":"<redacted>","token":"<redacted>"*} $info]
     } -result {0 0 1 1}
 
+# An account's proxy carries its login (account.tcl, proxy.tcl): the URL
+# `account set` takes and the route dict conn takes, option and JSON key.
+test bgerror-redacts-the-proxy-login {-proxy and its JSON key are blanked, the login nowhere in the trace} \
+    {*}$bgenv -body {
+        set ::errorInfo "boom
+    invoked from within
+\"::tacky::backend account set -acc a@b -proxy socks5://alice:SECRET1@proxy.example:1080 -command x\"
+    invoked from within
+\"conn configure -proxy {host 127.0.0.1 port 9050 username u password SECRET2}\"
+    invoked from within
+\"::tacky::core::wire::dispatch {\[\"account\",\"set\",{\"acc\":\"a@b\",\"proxy\":\"socks5://bob:SECRET3@p:1080\"},3\]}\""
+        ::tacky_bg::report {set failed for socks5://alice:SECRET1@proxy.example:1080}
+        set rec [lrange [lindex $::_emitted 0] 2 end]
+        set info [dict get $rec -errorinfo]
+        list [regexp {SECRET} $info] [regexp {SECRET} [dict get $rec -message]] \
+            [regexp {SECRET} [join $::_bgLog \n]] \
+            [string match "*-proxy <redacted> -command x*" $info] \
+            [string match {*"proxy":"<redacted>"*} $info]
+    } -result {0 0 0 1 1}
+
 # An OAuth sign-in (XEP-0493) carries the access and refresh tokens as
 # options (`account add`, the connection's -oauth-token), and a token
 # endpoint's answer and request name them and the PKCE verifier as JSON

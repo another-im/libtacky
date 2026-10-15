@@ -21,8 +21,10 @@ namespace eval ::tacky::redact {
     # send` and `edit`'s -body, `send_file`'s -desc) goes the same way: it
     # is the user's, and under OMEMO plaintext the server never sees. A
     # value is read as the word of a Tcl list it is (`word`), whatever
-    # braces or backslashes it holds.
-    variable secretKeys {secret|password|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|body|desc}
+    # braces or backslashes it holds. An account's proxy
+    # (`socks5://user:pass@host:port`, account.tcl) and the route dict a
+    # connection is handed as -proxy carry its login: blanked whole.
+    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|body|desc}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), for
@@ -155,7 +157,7 @@ proc ::tacky::redact::options {text keys with} {
 # a frame's source text (`$var`, `[cmd]`) or already redacted. Longest
 # first, so a value inside another is not cut out of it first.
 namespace eval ::tacky::redact {
-    variable valueKeys {secret|password|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|deviceKey|body|desc}
+    variable valueKeys {secret|password|proxy|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|deviceKey|body|desc}
     variable MIN_VALUE 4
 }
 proc ::tacky::redact::values {text} {
