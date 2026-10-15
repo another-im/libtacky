@@ -7051,7 +7051,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The caller's bare JID, the chat the call belongs to."},
             "nick": {"type": "string", "doc": "The caller's display name as `<Notify>` gives it, or the JID."},
-            "reason": {"type": "string", "required": true, "doc": "`retracted` (the caller gave up), `timeout` (it rang out here) or `busy` (turned away, another call was up; it never rang)."},
+            "reason": {"type": "string", "required": true, "doc": "`retracted` (the caller gave up), `timeout` (it rang out here) `busy` (turned away, another call was up; it never rang) or `proxy` (refused: the account's connections go through a proxy or Tor, which a call's media cannot take; it never rang)."},
             "sid": {"type": "string", "required": true, "doc": "The call's session id, as `calls <Ended>` and the chat's call row carry it."},
             "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it was missed, in microseconds since the epoch."},
             "video": {"type": "bool", "required": true, "doc": "Whether the caller offered video."}

@@ -1744,6 +1744,7 @@ snit::type tacky_calls {
             $client write [$self BuildJmiMessage $from reject $sid 0 0 unsupported-transports]
             dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
             dict set Calls $sid video_remote $hasVideo
+            $self NoteMissed $sid $from $hasVideo proxy
             $self Finish $sid missed proxy
             return
         }

@@ -872,6 +872,17 @@ test calls-missed-rings-go-on-the-bus {a ring the caller took back, one that ran
         } finally { set ::tacky_calls::RING_TIMEOUT_MS 60000 }
     } -result {{-sid tk-ms1 -from peer@example.com -video 0 -reason retracted ts=1} {-sid tk-ms2 -from peer@example.com -video 0 -reason timeout ts=1} {-sid tk-ms4 -from other@example.com -video 0 -reason busy ts=1}}
 
+test calls-missed-through-a-proxy-goes-on-the-bus {a ring refused because the account goes through a proxy is a calls:<Missed> on the bus, reason proxy} \
+    {*}$calls_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} {
+            lappend ::missed [dict remove $args -timestamp]
+        }}}
+        c configure -proxy {host 127.0.0.1 port 9050 username {} password {}}
+        c.conn feed [calls_jmi_in propose tk-mp1 $PEER]
+        list $::missed [calls_state]
+    } -result {{{-sid tk-mp1 -from peer@example.com -video 0 -reason proxy}} {}}
+
 test calls-peer-reject-reasons {the peer turning our propose down says why: busy is a decline, timeout nobody's answer} \
     {*}$calls_env -body {
         set out {}
