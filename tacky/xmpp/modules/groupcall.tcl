@@ -211,11 +211,11 @@ snit::type tacky_groupcall {
         set video [expr {$opts(-video) ? 1 : 0}]
         set spec [dict create chat $chat video $video \
             id [RandomHex 16] nick [RandomHex 4]]
-        # Offline, the room would wait on a stream that may be a while coming.
-        if {![$client iq IsLive]} {
-            after idle [mymethod StartFailed $spec "not connected"]
-            return
-        }
+        # Offline, the room would wait on a stream that may be a while
+        # coming: the request itself fails (its reply the error), as a
+        # host's token expects; <StartFailed> is for what fails after the
+        # reply (upstream tacky c301fa2).
+        if {![$client iq IsLive]} { error "not connected" }
         # One call per chat at a time: if the room of the chat's newest call
         # is still there, someone is in it, and starting means joining it.
         # Only a hosted call's room counts, on a service the chat could have
