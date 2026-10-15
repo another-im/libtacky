@@ -147,6 +147,24 @@ tacky_test account-proxy-set-ends-the-calls-under-way {a route set on an account
         list [expr {$sid in $sent}] [$c.conn get_connects]
     } -result {1 2}
 
+tacky_test account-proxy-change-moves-the-data-channel-feature {the data channel's disco feature goes when a route is set on a built client and comes back when it is cleared} \
+    -modes direct -mock conn \
+    -setup {
+        set ::saved_caps $::tacky::media::Caps
+        dict set ::tacky::media::Caps dataChannel 1
+    } -body {
+        set dc urn:xmpp:jingle:transports:webrtc-datachannel:1
+        tacky account add -acc user@example.com
+        set c [tacky client user@example.com]
+        set out [list [expr {$dc in [xsearch [$c disco query] feature -gather @var]}]]
+        tacky account set -acc user@example.com -proxy socks5://127.0.0.1:1080
+        lappend out [expr {$dc in [xsearch [$c disco query] feature -gather @var]}]
+        tacky account set -acc user@example.com -proxy ""
+        lappend out [expr {$dc in [xsearch [$c disco query] feature -gather @var]}]
+    } -cleanup {
+        set ::tacky::media::Caps $::saved_caps
+    } -result {1 0 1}
+
 tacky_test account-proxy-route-is-the-transfers {the transfer object asks the account for its route; none for the installation's requests} \
     -modes direct \
     -body {

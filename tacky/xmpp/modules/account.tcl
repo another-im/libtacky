@@ -583,12 +583,16 @@ snit::type tacky_account {
 
     # A route that moved (PushConnectionColumns, which has configured the
     # client and restarts the connection): said in the log, and, on a
-    # client already built (CLIENT, "" for none), a route that a call
+    # client already built (CLIENT, "" for none), the data channel's disco
+    # feature follows it (jinglefile.tcl) and a route that a call
     # cannot take ends the calls and group calls under way, whose media
     # would otherwise go on around the proxy (calls.tcl Blocked).
     method RouteChanged {jid row client before after} {
         jlog inform "the account's connections now go [expr {$after eq "" ? "directly" : "through [::tacky::xmpp::proxy::endpoint [expr {[dict get $row proxy] ne "" ? [dict get $row proxy] : $::tacky::xmpp::proxy::TOR_DEFAULT}]]"}]" -acc $jid
         if {$client eq ""} return
+        if {[catch {$client jinglefile AdvertiseDataChannel} err]} {
+            jlog warn "the data channel's feature after the route change: $err" -acc $jid
+        }
         if {$before eq "" && $after ne ""} {
             set reason "the account's connections now go through a proxy"
             if {[catch {$client groupcall LeaveAll $reason} err]} {

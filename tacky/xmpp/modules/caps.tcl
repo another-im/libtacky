@@ -425,6 +425,15 @@ snit::type tacky_caps {
         if {$DiscoUp} { $client disco feature $feat }
     }
 
+    # Stop advertising a feature addFeature added (a data channel an
+    # account's proxy rules out, jinglefile.tcl): from the list held here
+    # and from the disco module's answer, which makes the ver anew.
+    method removeFeature {feat} {
+        if {$feat ni $features} return
+        set features [lsearch -all -inline -not -exact $features $feat]
+        if {$DiscoUp} { $client disco remove feature $feat }
+    }
+
     # Return <c/> element dict for inclusion in outgoing presence
     method cNode {} {
         $self BuildIfNeeded

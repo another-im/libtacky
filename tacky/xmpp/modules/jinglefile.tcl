@@ -139,9 +139,7 @@ snit::type tacky_jinglefile {
         array set Fd {}
         $client caps addFeature $NS_FT
         $client caps addFeature $NS_IBB
-        if {[$self HaveDataChannel]} {
-            $client caps addFeature $NS_DC
-        }
+        $self AdvertiseDataChannel
         # Claimed only with a ratchet and the key-transport primitive behind
         # it, as calls.tcl claims its draft.
         if {[$self HaveJet]} {
@@ -173,6 +171,18 @@ snit::type tacky_jinglefile {
     method HaveDataChannel {} {
         if {![catch {$client cget -proxy} route] && $route ne ""} { return 0 }
         return [expr {![catch {::tacky::media capability dataChannel} v] && $v}]
+    }
+
+    # The data-channel transport is advertised while there is one: at
+    # construction, and again when the account's route moves (account.tcl
+    # RouteChanged), so a peer is not offered a transport a proxy took away
+    # nor kept from one the proxy's removal gave back.
+    method AdvertiseDataChannel {} {
+        if {[$self HaveDataChannel]} {
+            $client caps addFeature $NS_DC
+        } else {
+            $client caps removeFeature $NS_DC
+        }
     }
 
     # JET needs the omemo module's key-transport pair and its keyed
