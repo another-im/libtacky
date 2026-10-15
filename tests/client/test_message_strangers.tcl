@@ -187,11 +187,12 @@ test strangers-call-propose-is-blocked \
     } -result {0 0 0 stranger@example.org}
 
 test strangers-call-propose-from-a-contact-rings \
-    {with "0" a roster contact's propose rings as before, and with "1" a stranger's does} \
+    {with "0" a roster contact's propose rings as before, and with "1" a stranger's does (the contact's call declined between, since a second call while one rings is turned away busy)} \
     {*}$st_common -body {
         st_closed
         $::_client roster StoreItem [j item -jid friend@example.org -subscription both]
         st_propose friend@example.org/pc st-c2
+        $::_client calls reject -sid st-c2
         st_open
         st_propose stranger@example.org/pc st-c3
         list [st_ringing_sent] [st_events <Incoming>] [st_blocked]
