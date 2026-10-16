@@ -1325,49 +1325,124 @@ test omemo-trust-transitions {free among undecided/trusted/untrusted, events on 
     } -result {{trusted untrusted} 2 untrusted {OMEMO TRUST_NO_DEVICE} {OMEMO TRUST_TRANSITION} {OMEMO TRUST_TRANSITION}}
 
 # A device listed before its bundle is there -- a device that has only just
-# logged in -- has no key yet, and trusting it was refused until a message
-# had gone both ways (the user: "after new device logged in, manual trust of
-# new OMEMO identity was not working"). Now the bundle is fetched there and
-# then, and the choice applied when it lands.
-test omemo-trust-before-the-key-arrives {trusting a listed device whose key is not in yet fetches it and applies the trust} \
+# logged in -- has no key yet. Trusting it then would pin, as the key the user
+# verified, whatever key came next, which the user was never shown (issue #5,
+# point 1): refused, blind or not, and the key that lands is undecided.
+test omemo-trust-before-the-key-is-refused {trusting a listed device whose key is not in yet is refused with TRUST_NO_KEY, blind or not, and the key that lands later is undecided and not verified} \
     {*}$common -body {
         ::test::omemo::up
         srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
             [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
-        catch {c omemo encrypt $::test::omemo::ROMEO x}
-        ::test::omemo::settle
-        set before [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        ::test::omemo::warm
         ::test::omemo::romeoOffers legacy
         c clear
-        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
-        ::test::omemo::settle
+        set refused [list \
+            [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted}] \
+            [::test::omemo::errcode {c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted -blind 1}]]
+        set before [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        c omemo reset_sessions -jid $::test::omemo::ROMEO
+        ::test::omemo::warm
         set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
-        list [dict get $before fingerprint] [dict get $row trust] [dict get $row verified] \
-            [expr {[dict get $row fingerprint] ne ""}] \
-            [lmap e [c events <TrustChanged>] { dict get $e -state }]
-    } -result {{} trusted 0 1 trusted}
+        list $refused [dict get $before pending] [dict get $row trust] [dict get $row verified] \
+            [expr {[dict get $row fingerprint] ne ""}] [llength [c events <TrustChanged>]]
+    } -result {{{OMEMO TRUST_NO_KEY} {OMEMO TRUST_NO_KEY}} {} undecided 0 1 0}
 
-# Audit S14: the choice waits for the key whichever fetch brings it -- the
-# one `trust` started failing (no bundle published yet) does not lose it --
-# and a key the user never saw is trusted as chosen but not `verified`.
-test omemo-trust-before-the-key-survives-a-failed-fetch {a trust chosen before the key is applied when a later fetch brings the bundle, unverified} \
+# A refusal ahead of the key is kept and shown (issue #5, points 3 and 4):
+# trust_list reports it as `pending` while the trust is still undecided, the
+# fetch `trust` started failing (no bundle published yet) does not lose it,
+# and the key a later fetch brings is untrusted from the start -- so with
+# blind trust on, the device someone added to romeo's list is never
+# encrypted to.
+test omemo-untrusted-before-the-key-is-pending {a refusal of a listed device whose key is not in yet is reported as pending, outlives a failed fetch, and is the device's trust when a later fetch brings its key, so nothing is encrypted to it} \
     {*}$common -body {
         ::test::omemo::up
         srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
             [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
-        catch {c omemo encrypt $::test::omemo::ROMEO x}
-        ::test::omemo::settle
+        ::test::omemo::warm
         c clear
-        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
         ::test::omemo::settle
-        set lost [c omemo trust_list -jid $::test::omemo::ROMEO]
+        set waiting [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        set told [dict get [lindex [c events <TrustList>] end] -trustList]
         ::test::omemo::romeoOffers legacy
         c omemo reset_sessions -jid $::test::omemo::ROMEO
+        ::test::omemo::warm
+        set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        list [dict get $waiting trust] [dict get $waiting pending] [dict get $waiting fingerprint] \
+            [dict get [lindex $told 0] pending] \
+            [dict get $row trust] [dict get $row pending] [expr {[dict get $row fingerprint] ne ""}] \
+            [lmap e [c events <TrustChanged>] { dict get $e -state }] \
+            [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO x}]
+    } -result {undecided untrusted {} untrusted untrusted {} 1 untrusted TACKY_OMEMO_TERMINAL}
+
+# Issue #5, point 2: the refusal is the store's, not memory's alone. A
+# restart still reports it before any list is fetched, and applies it when
+# the key comes.
+test omemo-untrusted-before-the-key-survives-a-restart {a refusal given before the key is reported after a restart and is the device's trust when its key comes} \
+    {*}$common -body {
+        ::test::omemo::up
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
+        ::test::omemo::warm
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
+        ::test::omemo::settle
+        set store [c store]
+        # A second client's IQ ids start over: a server of its own.
+        srv destroy
+        omemo_fake_server create srv
+        ::test::omemo::romeoOffers legacy
+        omemo_test_client create c2 -jid $::test::omemo::JULIET -store $store
+        set offline [lmap r [c2 omemo trust_list -jid $::test::omemo::ROMEO] {
+            list [dict get $r device] [dict get $r trust] [dict get $r pending]
+        }]
+        c2 ready
+        ::test::omemo::settle c2
+        catch {c2 omemo encrypt $::test::omemo::ROMEO x}
+        ::test::omemo::settle c2
+        set row [lindex [c2 omemo trust_list -jid $::test::omemo::ROMEO] 0]
+        list $offline [dict get $row trust] [dict get $row pending] \
+            [lmap {k v} [$store module_prefix [c2 account_id] omemo pending/] { set k }] \
+            [::test::omemo::errcode {c2 omemo encrypt $::test::omemo::ROMEO x}]
+    } -result {{{4242 undecided untrusted}} untrusted {} {} TACKY_OMEMO_TERMINAL}
+
+# Issue #5, point 4: whichever path first brings the key applies the choice,
+# a key exchange in a message as much as a bundle.
+test omemo-untrusted-before-the-key-applies-from-a-key-exchange {a refusal given before the key is the device's trust when a key exchange brings the key first, and its stored row goes} \
+    {*}$common -body {
+        ::test::omemo::up
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
+        ::test::omemo::warm
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
+        ::test::omemo::settle
+        set stored [lmap {k v} [[c store] module_prefix [c account_id] omemo pending/] { set k }]
+        ::test::omemo::romeoLearnsJuliet
+        c feed [::test::omemo::romeoSends hello]
         ::test::omemo::settle
         set row [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0]
-        list [lmap r $lost {dict get $r fingerprint}] [dict get $row trust] [dict get $row verified] \
-            [lmap e [c events <TrustChanged>] { dict get $e -state }]
-    } -result {{{}} trusted 0 trusted}
+        list $stored [dict get $row trust] [dict get $row pending] [expr {[dict get $row fingerprint] ne ""}] \
+            [lmap {k v} [[c store] module_prefix [c account_id] omemo pending/] { set k }]
+    } -result {pending/romeo@montague.lit/4242 untrusted {} 1 {}}
+
+test omemo-undecided-takes-a-pending-refusal-back {undecided before the key takes a pending refusal back, from the store too, and the key that lands is undecided} \
+    {*}$common -body {
+        ::test::omemo::up
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omemo::RDEV]]
+        ::test::omemo::warm
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state untrusted
+        ::test::omemo::settle
+        c clear
+        c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state undecided
+        set back [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] pending]
+        set stored [lmap {k v} [[c store] module_prefix [c account_id] omemo pending/] { set k }]
+        set told [llength [c events <TrustList>]]
+        ::test::omemo::romeoOffers legacy
+        c omemo reset_sessions -jid $::test::omemo::ROMEO
+        ::test::omemo::warm
+        list $back $stored $told \
+            [dict get [lindex [c omemo trust_list -jid $::test::omemo::ROMEO] 0] trust]
+    } -result {{} {} 1 undecided}
 
 # Blind trust is not the user's word: only a key they trusted themselves is
 # `verified`, and only while it is that key.
