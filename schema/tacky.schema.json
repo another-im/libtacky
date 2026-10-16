@@ -122,8 +122,8 @@
       "open": true,
       "fields": {
         "bytes": {"type": "int", "required": true},
+        "hash": {"type": "string", "required": true, "doc": "The avatar's SHA-1 (its XEP-0084 id), the key `data` takes. Before 1.0.0-rc6 the schema named it `id`; the reply has always said `hash`."},
         "height": {"type": "int", "required": true},
-        "id": {"type": "string"},
         "type": {"type": "string"},
         "width": {"type": "int", "required": true}
       }

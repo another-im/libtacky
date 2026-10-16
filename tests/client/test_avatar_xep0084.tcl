@@ -179,6 +179,31 @@ test avatar-reader-prefers-the-png-info \
             [expr {[c avatar data -hash $::av_hpng] eq $::av_png}]
     } -result {1 image/png 1}
 
+test avatar-metadata-reply-is-the-schemas {the metadata reply's keys are the ones AvatarMeta names, the hash among them} \
+    {*}$av_common -body {
+        c avatar visible -jid alice@example.com
+        c.conn clear
+        c.conn feed [av_metadata alice@example.com [list \
+            [list -id $::av_hpng -type image/png -bytes [string length $::av_png]]]]
+        set req [av_last]
+        c.conn feed [j iq -type result -from alice@example.com -id [xsearch $req -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:avatar:data {
+                    j item -id $::av_hpng {
+                        j data -ns urn:xmpp:avatar:data -body [binary encode base64 $::av_png]
+                    }
+                }
+            }
+        }]
+        set f [open [file join [file dirname [file normalize [info script]]] \
+                         .. .. schema tacky.schema.json]]
+        fconfigure $f -encoding utf-8
+        set schema [::tacky::core::json::parse [read $f]]
+        close $f
+        list [lsort [dict keys [c avatar metadata -jid alice@example.com]]] \
+            [lsort [dict keys [dict get $schema types AvatarMeta fields]]]
+    } -result {{bytes hash height type width} {bytes hash height type width}}
+
 test avatar-reader-asks-by-id-when-the-newest-item-is-another-rendition \
     {when the data node's newest item is not the announced image, the item under its id is asked for} \
     {*}$av_common -body {
