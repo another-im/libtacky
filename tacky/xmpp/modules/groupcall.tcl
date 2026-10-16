@@ -220,6 +220,7 @@ snit::type tacky_groupcall {
 
     destructor {
         catch {$client bus unsubscribe $self}
+        foreach room [array names Dirty] { catch {after cancel $Dirty($room)} }
         foreach room [array names Rooms] {
             catch {after cancel [dict get $Rooms($room) timer]}
             catch {dict for {n t} [dict get $Rooms($room) expect] { after cancel $t }}
