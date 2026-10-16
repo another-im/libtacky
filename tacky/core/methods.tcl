@@ -94,7 +94,7 @@ namespace eval ::tacky::core::wire {
             allowed fetch get list publish set_allowed stop
         }
         groupcall {
-            decline in_call invite join leave list participants set_video
+            decline get in_call invite join leave list participants set_video
             start status
         }
         http {
@@ -358,6 +358,7 @@ namespace eval ::tacky::core::wire {
         geoloc/set_allowed {acc jids}
         geoloc/stop {acc}
         groupcall/decline {acc chat timestamp}
+        groupcall/get {acc}
         groupcall/in_call {acc jid}
         groupcall/invite {acc jid to}
         groupcall/join {acc}

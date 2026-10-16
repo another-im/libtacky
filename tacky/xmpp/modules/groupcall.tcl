@@ -32,14 +32,26 @@
 # tacky groupcall participants -acc A -jid $room   ;# list<GroupcallParticipant>
 # tacky groupcall list         -acc A              ;# list<GroupcallCall>
 # tacky groupcall in_call      -acc A -jid $room   ;# bool
+# tacky groupcall get          -acc A ?-jid $room? ?-chat $chat?  ;# list<GroupcallState>
 #
 # Events (schema/tacky.schema.json, module groupcall): <Changed> <Started>
 # <StartFailed> <Joined> <PeerJoined> <PeerLeft> <Left> <Warning> <Invited>
-# <VideoPreview>. <Changed> is room-level and fires for every room we are
-# in, in the call or not: what a "call in progress - join" banner watches.
-# The per-leg media state is the calls module's (<Active>, <Ended>,
-# <Failed>, <Warning>, <VideoTrack>, <VideoPreview>, <VideoEnded>), keyed by
-# the sid <PeerJoined> handed out.
+# <VideoPreview> <State>. <Changed> is room-level and fires for every room
+# we are in, in the call or not: what a "call in progress - join" banner
+# watches. The per-leg media state is the calls module's (<Active>,
+# <Ended>, <Failed>, <Warning>, <VideoTrack>, <VideoPreview>, <VideoEnded>),
+# keyed by the sid <PeerJoined> handed out.
+#
+# <State> is all of that folded into one snapshot of the room's call, for a
+# host that draws from one (upstream tacky's <State>, which quackchat's Qt
+# and Android frontends read): phase idle (a call in a room of ours we are
+# not in), joining, live or ended, and a row per occupant in the call, us
+# left out, with their leg's state, reason, warning and video stream. It
+# goes out at most once per room per event-loop turn and only when it
+# changed; ended once, with the reason ("" for our own leave); a last idle
+# with count 0 and nobody in it says there is nothing left to show. It is
+# built from this module's own events and the calls events of our legs
+# (see "<State>" below) and changes nothing about them.
 #
 # Joining: <muji><preparing/></muji> goes out and we wait for our own echo
 # (ECHO_TIMEOUT_MS); occupants still preparing then get PREPARE_TIMEOUT_MS.
@@ -163,6 +175,14 @@ snit::type tacky_groupcall {
     variable Gen -array {}
     variable NotHosted -array {}
     variable NoVideoWarned -array {}
+    # <State> (see there): what the snapshot needs beyond the call's own
+    # state, the flush due per room and the last state sent.
+    variable StateX -array {}
+    variable LegX -array {}
+    variable LegEnd -array {}
+    variable SidRoom -array {}
+    variable Dirty -array {}
+    variable Sent -array {}
 
     constructor args {
         $self configurelist $args
@@ -180,12 +200,27 @@ snit::type tacky_groupcall {
         $client bus subscribe $self <Disconnect>      [mymethod OnDisconnect]
         $client bus subscribe $self <Ready>           [mymethod OnDisconnect]
         $client bus subscribe $self <Closing>         [mymethod OnClosing]
+        # After the subscriptions above, so each event is seen once this
+        # module has acted on it.
+        foreach ev {<Changed> <Started> <Joined> <PeerJoined> <PeerLeft>
+                    <Warning> <VideoPreview> <Left>} {
+            $client bus subscribe $self groupcall:$ev [mymethod StateOn $ev]
+        }
+        foreach ev {<Active> <Warning> <VideoTrack> <VideoEnded> <Ended> <Failed>} {
+            $client bus subscribe $self calls:$ev [mymethod StateOnLeg $ev]
+        }
+        foreach bus {muc mucHidden} {
+            $client bus subscribe $self $bus:<NickChanged> [mymethod StateOnRoom]
+        }
+        $client bus subscribe $self <Disconnect> [mymethod StateOnStream]
+        $client bus subscribe $self <Ready>      [mymethod StateOnStream]
         $client caps addFeature $NS
         $client caps addFeature $NS_INVITES
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
+        foreach room [array names Dirty] { catch {after cancel $Dirty($room)} }
         foreach room [array names Rooms] {
             catch {after cancel [dict get $Rooms($room) timer]}
             catch {dict for {n t} [dict get $Rooms($room) expect] { after cancel $t }}
@@ -274,7 +309,9 @@ snit::type tacky_groupcall {
             return
         }
         set Calls($room) [dict create chat $chat id $opts(-id) ours 0 \
-            met 0 admitted {}]
+            met 0 admitted {} video $video]
+        # Joining from here on, though nothing is emitted until we are in.
+        $self Touch $room
         $client muc JoinHidden -jid $room -nick [RandomHex 4] \
             -history {maxstanzas 0} -command [mymethod OnHostedJoined $room $video]
         return
@@ -342,6 +379,8 @@ snit::type tacky_groupcall {
             if {[dict get $peer sid] eq ""} continue
             $client calls set_video -sid [dict get $peer sid] -on $opts(-on)
         }
+        dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
+        $self Touch $room
         return
     }
 
@@ -439,6 +478,30 @@ snit::type tacky_groupcall {
                 video [dict get $Rooms($room) video] \
                 mode [dict get $Rooms($room) mode] \
                 preview [dict get $Rooms($room) view]]
+        }
+        return $out
+    }
+
+    # The <State> of every call with something to show, as it stands now:
+    # what a host re-seeds from. -jid one room's; -chat only those of that
+    # chat (bare or ?join).
+    tackymethod get {args} {
+        array set opts {-jid "" -chat ""}
+        array set opts $args
+        if {$opts(-jid) ne ""} {
+            if {![jid valid $opts(-jid)]} { return {} }
+            set rooms [list [jid norm [jid bare $opts(-jid)]]]
+        } else {
+            set rooms [lsort -unique [concat [array names Rooms] \
+                [array names Calls] [array names Muji] [array names Sent]]]
+        }
+        set chat [expr {$opts(-chat) eq "" ? "" : [ChatBare $opts(-chat)]}]
+        set out {}
+        foreach room $rooms {
+            set st [$self StateOf $room]
+            if {$st eq ""} continue
+            if {$chat ne "" && [dict get $st chat] ne $chat} continue
+            lappend out $st
         }
         return $out
     }
@@ -988,6 +1051,242 @@ snit::type tacky_groupcall {
     }
 
     # =========================================================================
+    # <State>
+    # =========================================================================
+
+    # The snapshot is made from what the module holds anyway (Rooms, Muji,
+    # Calls, muc's occupants) and from what only the events carry, kept
+    # here from them:
+    #
+    #   StateX($room)  : {since video camera warning}: when we announced
+    #                    and with what video (<Joined>), the camera's toggle
+    #                    (set_video; the join's video until then), the
+    #                    call's last <Warning>. Gone with <Left>.
+    #   LegX($sid)     : {active warning stream} of a leg of ours: active
+    #                    1 once its calls <Active> came (connecting until
+    #                    then), its last <Warning> (cleared by <Active>),
+    #                    and its incoming <VideoTrack> (a frame stream's
+    #                    name, or on the host backend the track's id) until
+    #                    <VideoEnded>.
+    #   SidRoom($sid)  : the room a leg is in, from <PeerJoined>.
+    #   LegEnd($room)  : nick -> {leg ended|failed reason R}, a participant
+    #                    whose leg ended while they stay in the call
+    #                    (<PeerLeft> with any reason but "left the call"),
+    #                    until a new leg (<PeerJoined>).
+    #   Dirty($room)   : the flush due (Touch), an after-idle id.
+    #   Sent($room)    : the last state sent, "ended" after an ended one.
+
+    method StateOn {ev args} {
+        if {![dict exists $args -jid]} return
+        set room [jid norm [dict get $args -jid]]
+        switch -- $ev {
+            <Joined> {
+                dict set StateX($room) since [clock microseconds]
+                if {[info exists Rooms($room)]} {
+                    dict set StateX($room) video [dict get $Rooms($room) video]
+                }
+            }
+            <Warning> { dict set StateX($room) warning [dict get $args -reason] }
+            <PeerJoined> {
+                set sid [dict get $args -sid]
+                set SidRoom($sid) $room
+                set LegX($sid) {active 0 warning "" stream ""}
+                if {[info exists LegEnd($room)]} {
+                    dict unset LegEnd($room) [dict get $args -nick]
+                }
+            }
+            <PeerLeft> {
+                set sid [dict get $args -sid]
+                unset -nocomplain LegX($sid) SidRoom($sid)
+                set nick [dict get $args -nick]
+                set reason [dict get $args -reason]
+                if {$reason eq "left the call"} {
+                    if {[info exists LegEnd($room)]} { dict unset LegEnd($room) $nick }
+                } elseif {$reason eq "session ended"} {
+                    dict set LegEnd($room) $nick {leg ended reason ""}
+                } else {
+                    dict set LegEnd($room) $nick [list leg failed reason $reason]
+                }
+            }
+            <Left> {
+                $self StateGone $room [dict get $args -reason] \
+                    [dict getdef $args -chat ""]
+                return
+            }
+        }
+        $self Touch $room
+    }
+
+    # Our leg's own events: only for a leg of a group call.
+    method StateOnLeg {ev args} {
+        set sid [dict getdef $args -sid ""]
+        if {![info exists SidRoom($sid)]} return
+        set room $SidRoom($sid)
+        switch -- $ev {
+            <Active> {
+                dict set LegX($sid) active 1
+                dict set LegX($sid) warning ""
+            }
+            <Warning> { dict set LegX($sid) warning [dict get $args -reason] }
+            <VideoTrack> {
+                if {[dict getdef $args -direction ""] ne "incoming"} return
+                dict set LegX($sid) stream \
+                    [dict getdef $args -name [dict getdef $args -id ""]]
+            }
+            <VideoEnded> { dict set LegX($sid) stream "" }
+            <Ended> - <Failed> { unset -nocomplain LegX($sid) SidRoom($sid) }
+        }
+        $self Touch $room
+    }
+
+    method StateOnRoom {args} { $self Touch [dict get $args -jid] }
+
+    # A stream gone or new: the rooms forgot their calls without a word
+    # (OnDisconnect), so every state sent is due again.
+    method StateOnStream {args} {
+        foreach room [array names Sent] { $self Touch $room }
+    }
+
+    # Out of the call, or never in: the ended state now, ahead of <Left>,
+    # then whatever the room still shows.
+    method StateGone {room reason chat} {
+        set x [expr {[info exists StateX($room)] ? $StateX($room) : {}}]
+        set st [$self EmptyState $room]
+        if {$chat ne ""} { dict set st chat $chat }
+        set video [dict getdef $x video [expr {[info exists Calls($room)]
+            ? [dict getdef $Calls($room) video 0] : 0}]]
+        dict set st phase ended
+        dict set st reason [expr {$reason eq "left" ? "" : $reason}]
+        dict set st since [dict getdef $x since 0]
+        dict set st warning [dict getdef $x warning ""]
+        dict set st video $video
+        dict set st camera [dict getdef $x camera $video]
+        unset -nocomplain StateX($room) LegEnd($room)
+        foreach sid [array names SidRoom] {
+            if {$SidRoom($sid) eq $room} { unset -nocomplain SidRoom($sid) LegX($sid) }
+        }
+        $self SendState $st
+        set Sent($room) ended
+        $self Touch $room
+    }
+
+    # $room's <State> goes out at the end of this turn, if it changed.
+    method Touch {room} {
+        set room [jid norm $room]
+        if {[info exists Dirty($room)]} return
+        set Dirty($room) [after idle [mymethod Flush $room]]
+    }
+
+    method Flush {room} {
+        unset -nocomplain Dirty($room)
+        set st [$self StateOf $room]
+        if {$st eq ""} {
+            if {![info exists Sent($room)]} return
+            unset Sent($room)
+            $self SendState [$self EmptyState $room]
+            return
+        }
+        if {[info exists Sent($room)] && $Sent($room) eq $st} return
+        set Sent($room) $st
+        $self SendState $st
+    }
+
+    method SendState {st} {
+        set flags {}
+        dict for {key value} $st { lappend flags -$key $value }
+        $client emit groupcall <State> {*}$flags
+    }
+
+    method EmptyState {room} {
+        return [dict create jid $room chat [$self ChatOf $room] \
+            hosted [info exists Calls($room)] phase idle reason "" warning "" \
+            since 0 video 0 camera 0 preview {} count 0 participants {}]
+    }
+
+    # The room's call as it stands, "" when there is nothing to show: we
+    # are neither in it nor entering it, and the room is no group chat of
+    # ours with anyone in its call.
+    method StateOf {room} {
+        set inCall [info exists Rooms($room)]
+        set entering [expr {!$inCall && [info exists Calls($room)]}]
+        set shown [expr {[$client muc is_joined -jid $room]
+                         && ![$client muc IsHidden $room]}]
+        if {!$inCall && !$entering && !$shown} { return "" }
+        if {$inCall} {
+            set phase [expr {[dict get $Rooms($room) state] eq "announced"
+                             ? "live" : "joining"}]
+        } else {
+            set phase [expr {$entering ? "joining" : "idle"}]
+        }
+        set people {}
+        if {[info exists Muji($room)]} {
+            set myNick ""
+            catch {set myNick [$client muc my_nick -jid $room]}
+            dict for {nick info} $Muji($room) {
+                if {$nick eq $myNick} continue
+                lappend people [$self ParticipantOf $room $nick $info $inCall]
+            }
+        }
+        set count [$self CallSize $room]
+        if {$phase eq "idle" && $count == 0 && ![llength $people]} { return "" }
+
+        set x [expr {[info exists StateX($room)] ? $StateX($room) : {}}]
+        set st [$self EmptyState $room]
+        dict set st phase $phase
+        dict set st count $count
+        dict set st participants $people
+        dict set st warning [dict getdef $x warning ""]
+        if {$inCall} {
+            set video [dict get $Rooms($room) video]
+            dict set st since [dict getdef $x since 0]
+            dict set st preview [dict get $Rooms($room) view]
+        } elseif {$entering} {
+            set video [dict getdef $Calls($room) video 0]
+        } else {
+            set video 0
+        }
+        dict set st video $video
+        dict set st camera [dict getdef $x camera $video]
+        return $st
+    }
+
+    # One occupant announcing the call (or preparing to). Out of the call,
+    # everyone is expected.
+    method ParticipantOf {room nick info inCall} {
+        set real [$client muc RealJid $room $nick]
+        set p [dict create nick $nick \
+            jid [expr {$real eq "" ? "" : [jid bare $real]}] \
+            joined [expr {![dict get $info preparing]}] \
+            video [dict exists [dict get $info contents] video] \
+            leg expected reason "" warning "" stream ""]
+        if {!$inCall} { return $p }
+        if {$real eq ""} {
+            if {[dict get $Rooms($room) state] eq "announced"} {
+                dict set p leg failed
+                dict set p reason "the room hides their address"
+            }
+            return $p
+        }
+        set sid ""
+        if {[dict exists $Rooms($room) peers $nick]} {
+            set sid [dict get $Rooms($room) peers $nick sid]
+        }
+        if {$sid eq ""} {
+            if {[info exists LegEnd($room)] && [dict exists $LegEnd($room) $nick]} {
+                set p [dict merge $p [dict get $LegEnd($room) $nick]]
+            }
+            return $p
+        }
+        dict set p leg connecting
+        if {[info exists LegX($sid)]} {
+            if {[dict get $LegX($sid) active]} { dict set p leg active }
+            dict set p warning [dict get $LegX($sid) warning]
+            dict set p stream [dict get $LegX($sid) stream]
+        }
+        return $p
+    }
+
+    # =========================================================================
     # XEP-0482 invites
     # =========================================================================
 
@@ -1253,7 +1552,8 @@ snit::type tacky_groupcall {
     method OnCreated {spec room} {
         set chat [dict get $spec chat]
         set id [dict get $spec id]
-        set Calls($room) [dict create chat $chat id $id ours 1 met 0 admitted {}]
+        set Calls($room) [dict create chat $chat id $id ours 1 met 0 admitted {} \
+            video [dict get $spec video]]
         $client emit groupcall <Started> -jid $room -chat $chat
         $self AdmitChat $room
         $self BeginJoin $room [dict get $spec video]

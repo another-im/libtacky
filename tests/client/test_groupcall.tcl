@@ -195,10 +195,11 @@ proc gc_payloads {muji} {
     return $out
 }
 
+# Without <State>, which gc_states reads.
 proc gc_events {} {
     set out {}
     foreach e $::_emitted {
-        if {[lindex $e 0] ne "groupcall"} continue
+        if {[lindex $e 0] ne "groupcall" || [lindex $e 1] eq "<State>"} continue
         lappend out [list [lindex $e 1] {*}[dict remove [lrange $e 2 end] -acc]]
     }
     return $out
@@ -2201,6 +2202,283 @@ test groupcall-own-nick-change-counts-once {renaming ourselves in a call keeps o
         list [dict get [c.groupcall status -jid $ROOM] count] \
             [lmap p [c.groupcall participants -jid $ROOM] { dict get $p nick }]
     } -result {1 me2}
+
+# -- <State> -------------------------------------------------------------------
+
+# Every <State> so far, as dicts without the dashes or -acc.
+proc gc_states {} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne "groupcall" || [lindex $e 1] ne "<State>"} continue
+        set st {}
+        dict for {k v} [dict remove [lrange $e 2 end] -acc] {
+            dict set st [string range $k 1 end] $v
+        }
+        lappend out $st
+    }
+    return $out
+}
+
+# The newest <State>, once this turn's have gone out.
+proc gc_state {} {
+    update idletasks
+    return [lindex [gc_states] end]
+}
+
+# The fields of one participant in a state, by nick.
+proc gc_who {state nick} {
+    foreach p [dict get $state participants] {
+        if {[dict get $p nick] eq $nick} { return $p }
+    }
+    return ""
+}
+
+proc gc_legs {state} {
+    set out {}
+    foreach p [dict get $state participants] {
+        lappend out [dict get $p nick] [dict get $p leg]
+    }
+    return [lsort -stride 2 $out]
+}
+
+test groupcall-state-banner {a call in a room of ours we are not in is idle, with who is in it} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
+            [gc_presence carol -jid $CAROL -preparing 1]
+        c.conn feed [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        set st [gc_state]
+        list [dict get $st jid] [dict get $st chat] [dict get $st hosted] \
+            [dict get $st phase] [dict get $st count] \
+            [gc_who $st bob] [dict get [gc_who $st carol] joined]
+    } -result [list $ROOM $ROOM 0 idle 1 \
+        {nick bob jid bob@example.com joined 1 video 1 leg expected reason {} warning {} stream {}} 0]
+
+test groupcall-state-nothing-to-show {a room with no call in it has no state} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB]
+        c.conn feed [gc_presence carol -jid $CAROL]
+        list [gc_state] [c.groupcall get]
+    } -result {{} {}}
+
+test groupcall-state-joining-then-live {join is joining until we announce, then live since then, with the self-view} \
+    {*}$groupcall_env -body {
+        gc_room
+        c.groupcall join -jid $ROOM -video 1
+        set joining [gc_state]
+        set before [clock microseconds]
+        gc_echo_preparing
+        set live [gc_state]
+        list [dict get $joining phase] [dict get $joining video] [dict get $joining camera] \
+            [dict get $live phase] [expr {[dict get $live since] >= $before}] \
+            [dict get $live count] [dict exists [dict get $live preview] name]
+    } -result {joining 1 1 live 1 0 1}
+
+test groupcall-state-legs {each participant's leg follows its calls events} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
+            [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set sid [gc_sid_of bob]
+        set out [list [gc_legs [gc_state]]]
+        c emit calls <Active> -sid $sid -since 1
+        lappend out [dict get [gc_who [gc_state] bob] leg]
+        c emit calls <Warning> -sid $sid -reason "media path interrupted"
+        lappend out [dict get [gc_who [gc_state] bob] warning]
+        c emit calls <VideoTrack> -sid $sid -mid video -direction incoming -name /tmp/tv-bob
+        lappend out [dict get [gc_who [gc_state] bob] stream]
+        c emit calls <Active> -sid $sid -since 1
+        lappend out [dict get [gc_who [gc_state] bob] warning]
+        c emit calls <Failed> -sid $sid -reason "media path failed (ICE/DTLS)"
+        set bob [gc_who [gc_state] bob]
+        lappend out [dict get $bob leg] [dict get $bob reason] [dict get $bob stream] \
+            [dict get [gc_who [gc_state] carol] leg]
+    } -result {{bob connecting carol connecting} active {media path interrupted} /tmp/tv-bob {} failed {media path failed (ICE/DTLS)} {} connecting}
+
+test groupcall-state-leg-ended-then-new {a leg the peer hung up is ended while they stay; their next leg starts over} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set sid [gc_sid_of bob]
+        c emit calls <Active> -sid $sid -since 1
+        c emit calls <Ended> -sid $sid
+        set ended [gc_who [gc_state] bob]
+        c.conn feed [gc_session_initiate sid-again $BOB $ROOM]
+        set again [gc_who [gc_state] bob]
+        list [dict get $ended leg] [dict get $ended reason] [dict get $again leg]
+    } -result {ended {} connecting}
+
+test groupcall-state-leg-stream-host {on the host backend a leg's stream is the track id} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set sid [gc_sid_of bob]
+        c emit calls <VideoTrack> -sid $sid -mid 1 -direction incoming -id t7
+        dict get [gc_who [gc_state] bob] stream
+    } -result {t7}
+
+test groupcall-state-a-leg-not-ours-is-no-news {calls events of a sid no group call holds leave the state alone} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        gc_state
+        set n [llength [gc_states]]
+        c emit calls <Active> -sid not-a-leg -since 1
+        c emit calls <VideoTrack> -sid not-a-leg -mid 1 -direction incoming -id t1
+        gc_state
+        expr {[llength [gc_states]] - $n}
+    } -result 0
+
+test groupcall-state-hidden-jid {a participant the room hides is in the call, unreachable} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        set st [gc_state]
+        set bob [gc_who $st bob]
+        list [dict get $bob jid] [dict get $bob leg] [dict get $bob reason] \
+            [string match "bob: JID hidden*" [dict get $st warning]]
+    } -result {{} failed {the room hides their address} 1}
+
+test groupcall-state-peer-leaves {a participant leaving the call leaves the state} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]] \
+            [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        gc_state
+        c.conn feed [gc_presence bob -jid $BOB]
+        set st [gc_state]
+        list [gc_legs $st] [dict get $st count]
+    } -result {{carol connecting} 1}
+
+test groupcall-state-leave-with-others {our leave is one ended state, then the banner again} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        gc_state
+        set n [llength [gc_states]]
+        c.groupcall leave -jid $ROOM
+        c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
+        gc_state
+        set after [lrange [gc_states] $n end]
+        list [lmap s $after { dict get $s phase }] [dict get [lindex $after 0] reason] \
+            [dict get [lindex $after end] count] [gc_legs [lindex $after end]]
+    } -result {{ended idle} {} 1 {bob expected}}
+
+test groupcall-state-ended-comes-before-left {the ended state reaches the host ahead of <Left>, with the call's video and time} \
+    {*}$groupcall_env -body {
+        gc_room
+        c.groupcall join -jid $ROOM -video 1
+        gc_echo_preparing
+        set since [dict get [gc_state] since]
+        set ::_emitted {}
+        c.groupcall leave -jid $ROOM
+        set names [lmap e $::_emitted {
+            expr {[lindex $e 0] eq "groupcall" ? [lindex $e 1] : [continue]}
+        }]
+        set ended [lindex [gc_states] 0]
+        list [lrange $names 0 1] [dict get $ended phase] [dict get $ended video] \
+            [dict get $ended camera] [expr {[dict get $ended since] == $since}] \
+            [dict get $ended participants]
+    } -result {{<State> <Left>} ended 1 1 1 {}}
+
+test groupcall-state-leave-alone {leaving a call nobody else is in: ended, then the empty one that says drop it} \
+    {*}$groupcall_env -body {
+        gc_room
+        c.groupcall join -jid $ROOM
+        gc_echo_preparing
+        gc_state
+        set n [llength [gc_states]]
+        c.groupcall leave -jid $ROOM
+        c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
+        gc_state
+        set after [lrange [gc_states] $n end]
+        list [lmap s $after { dict get $s phase }] \
+            [dict get [lindex $after end] count] [dict get [lindex $after end] participants] \
+            [c.groupcall get]
+    } -result {{ended idle} 0 {} {}}
+
+test groupcall-state-failed-join {a hosted call that is over: joining, then one ended state saying why} \
+    {*}$groupcall_env -body {
+        c.groupcall join -jid call1@muc.example.com -chat bob@example.com -video 1
+        set joining [gc_state]
+        set join [gc_last_join]
+        c.conn feed [j presence -from $join -type error {
+            j error -type cancel {
+                j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        gc_state
+        list [dict get $joining phase] [dict get $joining hosted] [dict get $joining chat] \
+            [dict get $joining video] \
+            [lmap s [gc_states] { dict get $s phase }] \
+            [lsearch -inline -all [lmap s [gc_states] { dict get $s reason }] ?*]
+    } -result {joining 1 bob@example.com 1 {joining ended idle} {{the call has ended}}}
+
+test groupcall-state-camera {set_video turns the camera field, not video} \
+    {*}$groupcall_env -body {
+        gc_room
+        c.groupcall join -jid $ROOM -video 1
+        gc_echo_preparing
+        c.groupcall set_video -jid $ROOM -on 0
+        set st [gc_state]
+        list [dict get $st video] [dict get $st camera]
+    } -result {1 0}
+
+test groupcall-state-once-per-turn {a burst of changes is one state, and no change is none} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        gc_state
+        set n [llength [gc_states]]
+        c.conn feed [gc_presence carol -jid $CAROL -preparing 1]
+        c.conn feed [gc_presence carol -jid $CAROL -contents [list audio [list $OPUS_111]]]
+        c.conn feed [gc_presence dave -jid dave@example.com/x -contents [list audio [list $OPUS_111]]]
+        gc_state
+        set burst [expr {[llength [gc_states]] - $n}]
+        # Not about the call: an occupant without <muji> arriving.
+        c.conn feed [gc_presence erin -jid erin@example.com/x]
+        gc_state
+        list $burst [expr {[llength [gc_states]] - $n}] [dict get [gc_state] count]
+    } -result {1 1 3}
+
+test groupcall-state-get {get is the state as it stands, and -chat narrows it} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        set st [gc_state]
+        list [expr {[c.groupcall get] eq [list $st]}] \
+            [expr {[c.groupcall get -jid $ROOM] eq [list $st]}] \
+            [expr {[c.groupcall get -chat $ROOM?join] eq [list $st]}] \
+            [c.groupcall get -chat nobody@example.com] \
+            [c.groupcall get -jid other@muc.example.com]
+    } -result {1 1 1 {} {}}
+
+test groupcall-state-disconnect-drops-the-banner {a stream gone takes the banner with it: the empty state that says drop it} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        gc_state
+        set n [llength [gc_states]]
+        c bus publish <Disconnect>
+        set st [gc_state]
+        list [expr {[llength [gc_states]] - $n}] [dict get $st phase] [dict get $st count] \
+            [dict get $st participants] [c.groupcall get]
+    } -result {1 idle 0 {} {}}
+
+test groupcall-state-json {<State> and get reach the host typed: bools, numbers, the preview an object, the participants objects} \
+    -setup {package require tacky::core::wire} -body {
+        set st {jid r@muc.example.com chat r@muc.example.com hosted 0 phase live reason {}
+            warning {} since 1700000000000000 video 1 camera 0 preview {name /tmp/tv-1}
+            count 2 participants {{nick bob jid bob@example.com joined 1 video 0
+                leg active reason {} warning {} stream {}}}}
+        set want {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"preview":{"name":"/tmp/tv-1"},"count":2,"participants":[{"nick":"bob","jid":"bob@example.com","joined":true,"video":false,"leg":"active","reason":"","warning":"","stream":""}]}}
+        list [expr {[::tacky::core::wire::jsonify convert groupcall/<State> $st] eq $want}] \
+            [expr {[::tacky::core::wire::jsonify convert groupcall/get [list $st]] eq "\[$want\]"}] \
+            [::tacky::core::wire::jsonify convert groupcall/<State> [dict replace $st preview {} participants {}]]
+    } -result {1 1 {{"jid":"r@muc.example.com","chat":"r@muc.example.com","hosted":false,"phase":"live","reason":"","warning":"","since":1700000000000000,"video":true,"camera":false,"preview":{},"count":2,"participants":[]}}}
 
 # -- The client going (tacky_client shutdown) ---------------------------------
 
