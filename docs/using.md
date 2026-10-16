@@ -24,10 +24,12 @@ native part in one archive. Link the host with a C++ linker (`g++`,
 - If startup fails, the backend emits `["event","backend","Dead",{"error":"..."}]`.
   Destroy the handle anyway.
 - `tacky_destroy` stops the backend. No callback fires after it returns.
-- `tacky_destroy_wait` is `tacky_destroy` with the host's own bound (0: until
-  the backend is done). `tacky_destroy` waits two seconds and leaves a slower
-  destroy to finish on its own; a host about to end its process uses this,
-  or the process's exit runs under a destroy still writing its store.
+- `tacky_destroy_wait` is `tacky_destroy` with the host's own bound, in
+  milliseconds. `tacky_destroy` waits two seconds and leaves a slower
+  destroy to finish on its own; a host about to end its process passes a
+  generous bound (15000, say), or the process's exit runs under a destroy
+  still writing its store. 0 is no bound: a destroy that never ends never
+  returns.
 
 ### JSON subprocess
 

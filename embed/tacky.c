@@ -329,13 +329,26 @@ static void FreeHandle(tacky *t) {
  * promptly, as tacky.h asks), so none is running when this returns. */
 static void Reap(tacky *t, unsigned int max_ms) {
     int done;
-    unsigned int waited = 0;
+    Tcl_Time start, now;
 
+    /* The bound is the clock's, not a count of wake-ups: every emit
+     * notifies cond, and a destroy that emits as it goes would otherwise
+     * use up the bound in a fraction of it. */
+    Tcl_GetTime(&start);
     Tcl_MutexLock(&t->lock);
-    while (!t->done && (max_ms == 0 || waited < max_ms)) {
+    while (!t->done) {
         Tcl_Time slice = { 0, 100000 };
+
+        if (max_ms) {
+            Tcl_WideInt left;
+
+            Tcl_GetTime(&now);
+            left = (Tcl_WideInt)max_ms * 1000
+                 - ((Tcl_WideInt)(now.sec - start.sec) * 1000000 + (now.usec - start.usec));
+            if (left <= 0) break;
+            if (left < slice.usec) slice.usec = (long)left;
+        }
         Tcl_ConditionWait(&t->cond, &t->lock, &slice);
-        waited += 100;
     }
     done = t->done;
     if (!done) {

@@ -245,7 +245,7 @@ An app links `embed/tacky.h` and speaks JSON:
 tacky *tacky_create(const char *const *backend_args, tacky_emit_fn emit, void *ud);
 void   tacky_send(tacky *t, const char *json, size_t len);   /* ["module","method",{args},token] */
 void   tacky_destroy(tacky *t);                              /* replies and events arrive at emit */
-void   tacky_destroy_wait(tacky *t, unsigned int max_ms);   /* a host about to exit: wait for the destroy */
+void   tacky_destroy_wait(tacky *t, unsigned int max_ms);    /* a host about to exit: wait for the destroy */
 ```
 
 A Tcl program loads the packages, from a built checkout (`tacky/` and the

@@ -43,6 +43,8 @@
 #define CHUNK (1u << 16)
 /* How long a write to stdout may wait once the daemon is stopping. */
 #define STOP_WRITE_MS 500
+/* How long the stop waits for the backend's destroy (main, at the end). */
+#define STOP_DESTROY_MS 15000
 
 /* A frame is written as two pieces; the lock keeps them together. */
 static pthread_mutex_t out_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -196,7 +198,11 @@ int main(int argc, char **argv) {
      * waiting already is woken to wait that long only. */
     atomic_store(&stopping, 1);
     if (write(wake[1], "x", 1) < 0) { /* the wait ends at its own pace */ }
-    tacky_destroy(t);
+    /* The process ends as this returns, so the destroy gets longer than
+     * tacky_destroy's two seconds: an exit under a backend still closing
+     * its stores tears the last commit down. Bounded all the same, so a
+     * destroy that never ends still lets SIGTERM end the daemon. */
+    tacky_destroy_wait(t, STOP_DESTROY_MS);
     free(buf);
     return status;
 }

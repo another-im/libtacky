@@ -328,7 +328,7 @@ ios-check:
 	  if [ -f "$$a" ]; then printf '%-70s %s\n' "$$a" "$$(lipo -archs "$$a" 2>/dev/null || echo '(not a Mach-O archive)')"; \
 	  else printf '%-70s missing\n' "$$a"; fi; done
 	@if [ -f $(IOS_LIB_OUT)/libtacky-iphoneos.a ]; then \
-	  echo "exports (should be the three of tacky.h):"; \
+	  echo "exports (should be the four of tacky.h):"; \
 	  nm -gU $(IOS_LIB_OUT)/libtacky-iphoneos.a 2>/dev/null | grep ' _tacky_' | sort -u; fi
 
 clean-ios:
