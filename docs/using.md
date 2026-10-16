@@ -11,6 +11,7 @@ native part in one archive. Link the host with a C++ linker (`g++`,
     tacky *tacky_create(const char *const *backend_args, tacky_emit_fn emit, void *ud);
     void   tacky_send(tacky *t, const char *json, size_t len);
     void   tacky_destroy(tacky *t);
+    void   tacky_destroy_wait(tacky *t, unsigned int max_ms);
 
 - `tacky_create` starts the backend on its own thread. `backend_args` is a
   NULL-terminated list of options, such as `"-transient", "0"` or
@@ -23,6 +24,12 @@ native part in one archive. Link the host with a C++ linker (`g++`,
 - If startup fails, the backend emits `["event","backend","Dead",{"error":"..."}]`.
   Destroy the handle anyway.
 - `tacky_destroy` stops the backend. No callback fires after it returns.
+- `tacky_destroy_wait` is `tacky_destroy` with the host's own bound, in
+  milliseconds. `tacky_destroy` waits two seconds and leaves a slower
+  destroy to finish on its own; a host about to end its process passes a
+  generous bound (15000, say), or the process's exit runs under a destroy
+  still writing its store. 0 is no bound: a destroy that never ends never
+  returns.
 
 ### JSON subprocess
 

@@ -435,6 +435,18 @@ static int bad_requests(void) {
 #ifdef TACKY_TEST_HOOKS
 /* ---- the cases that need the stop event's script ---- */
 
+/* stop with tacky_destroy_wait's own bound (0: until the backend is done). */
+static double stop_wait(struct ctx *c, tacky *t, unsigned int max_ms) {
+    double t0 = now_ms(), took;
+
+    tacky_destroy_wait(t, max_ms);
+    took = now_ms() - t0;
+    pthread_mutex_lock(&c->lock);
+    c->destroyed = 1;
+    pthread_mutex_unlock(&c->lock);
+    return took;
+}
+
 /* A destroy that outlasts the reap bound and emits on its way out, as a
  * `tacky::backend destroy` held up by a network would: tacky_destroy returns at the
  * bound, and the late emit reaches nothing. */
@@ -456,6 +468,94 @@ static int stall(void) {
     pthread_mutex_unlock(&c.lock);
     CHECK(!after && !late, "%d emit(s) reached the host after destroy", after);
     printf("stall: ok (destroy %.0f ms)\n", took);
+    return 1;
+}
+
+/* The same destroy with the host's own bound, as a host about to end its
+ * process asks for it (a desktop app's exit handlers tore the store's last
+ * commit down under the 2 s bound): tacky_destroy_wait returns once the
+ * backend has finished, the late emit having reached the host before it
+ * did, and nothing after. A bound past the stall, then none at all. */
+static int stall_waited_case(unsigned int max_ms, const char *name) {
+    static struct ctx c;
+    static const char *const hook[] = {
+        "-test-stop-script", "after 3000; tacky_native_emit {[\"event\",\"test\",\"Late\",{}]}", NULL };
+
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    double took = stop_wait(&c, t, max_ms);
+    CHECK(took >= 2900 && took <= 5500, "%s: expected the 3 s destroy waited for, got %.0f ms", name, took);
+    pthread_mutex_lock(&c.lock);
+    int late = c.late;
+    pthread_mutex_unlock(&c.lock);
+    CHECK(late, "%s: the destroy's own emit did not reach the host before it returned", name);
+    usleep(500000);
+    pthread_mutex_lock(&c.lock);
+    int after = c.after;
+    pthread_mutex_unlock(&c.lock);
+    CHECK(!after, "%s: %d emit(s) reached the host after destroy", name, after);
+    printf("%s: ok (destroy %.0f ms)\n", name, took);
+    return 1;
+}
+
+static int stall_waited(void) { return stall_waited_case(6000, "stall waited"); }
+static int stall_unbounded(void) { return stall_waited_case(0, "stall unbounded"); }
+
+/* The same stall under a bound of the host's that it reaches: the call
+ * returns at the bound, not at the backend's end, and the late emit
+ * reaches nothing. */
+static int stall_bounded(void) {
+    static struct ctx c;  /* outlives the leaked backend */
+    static const char *const hook[] = {
+        "-test-stop-script", "after 3000; tacky_native_emit {[\"event\",\"test\",\"Late\",{}]}", NULL };
+
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    double took = stop_wait(&c, t, 500);
+    CHECK(took >= 450 && took <= 1400, "expected the 500 ms bound, got %.0f ms", took);
+    usleep(3500000);  /* past the late emit, and the backend's own end */
+    pthread_mutex_lock(&c.lock);
+    int after = c.after, late = c.late;
+    pthread_mutex_unlock(&c.lock);
+    CHECK(!after && !late, "%d emit(s) reached the host after destroy", after);
+    printf("stall bounded: ok (destroy %.0f ms)\n", took);
+    return 1;
+}
+
+/* A destroy that emits as it goes and then takes 1.5 s, well inside the
+ * 2 s bound: tacky_destroy waits it out. Every emit wakes the reap's wait,
+ * and a bound counted in wake-ups (100 ms each) ran out after twenty of
+ * them and returned at once, the late emit lost. */
+static int chatty_destroy(void) {
+    static struct ctx c;  /* outlives the backend, were it leaked */
+    static const char *const hook[] = {
+        "-test-stop-script",
+        "for {set i 0} {$i < 30} {incr i} { tacky_native_emit {[\"event\",\"test\",\"Chat\",{}]}; after 5 }; "
+        "after 1500; tacky_native_emit {[\"event\",\"test\",\"Late\",{}]}", NULL };
+
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    double took = stop(&c, t);
+    pthread_mutex_lock(&c.lock);
+    int late = c.late;
+    pthread_mutex_unlock(&c.lock);
+    CHECK(took >= 1400 && late, "expected the 1.6 s destroy waited for, got %.0f ms (late emit %s)",
+          took, late ? "seen" : "lost");
+    usleep(500000);
+    pthread_mutex_lock(&c.lock);
+    int after = c.after;
+    pthread_mutex_unlock(&c.lock);
+    CHECK(!after, "%d emit(s) reached the host after destroy", after);
+    printf("chatty destroy: ok (destroy %.0f ms)\n", took);
     return 1;
 }
 
@@ -589,7 +689,7 @@ int main(void) {
     ok = init_failures() && cycles() && two_handles() && fifo() && churn() && bad_requests()
          && host_mount();
 #ifdef TACKY_TEST_HOOKS
-    ok = ok && stall() && failing_stop_script() && surrogate() && nested_stop();
+    ok = ok && stall() && stall_waited() && stall_unbounded() && stall_bounded() && chatty_destroy() && failing_stop_script() && surrogate() && nested_stop();
 #endif
     snprintf(cmd, sizeof cmd, "rm -rf %s", g_dir);
     if (system(cmd) != 0) fprintf(stderr, "  (could not remove %s)\n", g_dir);
