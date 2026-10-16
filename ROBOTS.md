@@ -397,6 +397,15 @@ or SCE package lacks those forms (a test-only stand-in over the 0.3
 ratchet; it installs nothing once the real ones are there). The reserved `autotrust` module
 (XEP-0450) was folded into `omemo auto_trust`, `omemo set_auto_trust` and
 `omemo <TrustSynced>`.
+A choice made for a listed device whose key is not in yet (issue #5,
+2026-10-16): `trust -state trusted`, blind or not, is refused
+(`{OMEMO TRUST_NO_KEY}`), since the key that lands is one the user never
+saw; `untrusted` is kept in the `pending/<jid>/<dev>` row of module `omemo`
+(PendingTrust, loaded with the device rows, carried by a backup like them),
+reported as OmemoTrust's `pending`, and made the trust of the device row
+whichever path first records its key (`NewRowTrust`, from SetBundle and
+Unwrap); `Save` drops the pending row in the commit that writes the device
+row, and `undecided` takes it back. A failed fetch leaves it pending.
 
 **What OMEMO cannot read here (2026-10-10).** A message not encrypted for
 this device (`not_for_us`) or keyed for it and not decrypting (`crypto`) is

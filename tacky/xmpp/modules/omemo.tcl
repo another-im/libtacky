@@ -76,8 +76,13 @@
 #                            it proved to speak; key_v2 its key as OMEMO 2
 #                            gave it (labels are checked under it); blind 1
 #                            when trusted blind
-# A backup carries the device/ rows alone (backup.tcl): a restored install is
-# a new device that keeps what the user decided about others. Blind trust, the
+#   pending/<jid>/<dev>      untrusted: the user's refusal of a device whose
+#                            key is not in yet, made the device row's trust
+#                            when its key first arrives, by whatever path
+#                            (NewRowTrust; trust says why a trust is refused)
+# A backup carries the device/ and pending/ rows alone (backup.tcl): a
+# restored install is a new device that keeps what the user decided about
+# others. Blind trust, the
 # per-chat switches and modes and the device label are settings
 # (omemo.blind_trust, omemo.enabled.<jid>, omemo.mode.<jid>,
 # omemo.device_label); the switches and modes sync to our other devices, as
@@ -965,10 +970,9 @@ snit::type tacky_omemo {
     # (Retry).
     variable OwnNew {}
     # {jid device} -> the trust the user chose for a device whose key was not
-    # in yet (trust), applied when it comes; and 1 when that trust was chosen
-    # blind.
+    # in yet (trust: untrusted alone), the pending/ rows as loaded
+    # (LoadDevices); the device row's trust once its key comes (NewRowTrust).
     variable PendingTrust {}
-    variable PendingBlind {}
     # {jid device} -> 1: a device whose key came before any list named it,
     # told as <NewDevice> once one does (PromptListed): SettleProvisional may
     # forget it first.
@@ -1163,10 +1167,14 @@ snit::type tacky_omemo {
     #   own                 our device id and the rotation time
     #   session JID DEV P   a session, or its row deleted when it is gone
     #   device JID DEV      a device's row, likewise
+    #   pending JID DEV     the choice made before the device's key was in
+    # A device row written takes the place of the choice made before its key,
+    # whose row goes in the same commit (NewRowTrust read it).
     # `commit`, not `submit`: no message ack gates these rows.
     method Save {args} {
         set m $::xmpp::client::omemo::MODULE
         set ops {}
+        set settled {}
         foreach what $args {
             lassign $what kind jid dev p
             # The row's key and its value, "" for a row deleted.
@@ -1187,17 +1195,27 @@ snit::type tacky_omemo {
                 device {
                     set key device/$jid/$dev
                     set value [dict getdef $Devs $jid $dev ""]
+                    if {$value ne "" && [dict exists $PendingTrust [list $jid $dev]]} {
+                        lappend settled [list $jid $dev]
+                        lappend ops [::tacky::core::storage::op_module_delete $accountId $m \
+                            pending/$jid/$dev]
+                    }
+                }
+                pending {
+                    set key pending/$jid/$dev
+                    set value [dict getdef $PendingTrust [list $jid $dev] ""]
                 }
             }
             if {$value eq ""} {
                 lappend ops [::tacky::core::storage::op_module_delete $accountId $m $key]
-            } elseif {$kind in {own device}} {
+            } elseif {$kind in {own device pending}} {
                 lappend ops [::tacky::core::storage::op_module_put_text $accountId $m $key $value]
             } else {
                 lappend ops [::tacky::core::storage::op_module_put $accountId $m $key $value]
             }
         }
         $store commit $ops
+        foreach k $settled { dict unset PendingTrust $k }
     }
 
     # An account setting, "" when unset (or for a test's client, which has no
@@ -1243,12 +1261,19 @@ snit::type tacky_omemo {
             if {[catch {dict get $row trust}]} continue
             dict set Devs $jid $dev $row
         }
+        set PendingTrust {}
+        foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE pending/] {
+            if {![regexp {^pending/(.+)/([0-9]+)$} $key -> jid dev]} continue
+            set state [encoding convertfrom utf-8 $value]
+            if {$state ne "untrusted" || [dict exists $Devs $jid $dev]} continue
+            dict set PendingTrust [list $jid $dev] $state
+        }
     }
 
-    # A new identity for an account that has none. The device/ rows (which a
-    # backup import carries) stay, so what the user decided about others binds
-    # the new identity too; every other row of the module belonged to an
-    # identity that is gone. The new id is none of $taken, the ids our lists
+    # A new identity for an account that has none. The device/ and pending/
+    # rows (which a backup import carries) stay, so what the user decided
+    # about others binds the new identity too; every other row of the module
+    # belonged to an identity that is gone. The new id is none of $taken, the ids our lists
     # hold: a device publishing under another's id overwrites its bundle.
     method EnsureAccount {{taken {}}} {
         if {[$self LoadAccount]} return
@@ -1262,7 +1287,7 @@ snit::type tacky_omemo {
         }
         set gone {}
         foreach {key value} [$store module_prefix $accountId $::xmpp::client::omemo::MODULE] {
-            if {![string match device/* $key]} { lappend gone $key }
+            if {![string match device/* $key] && ![string match pending/* $key]} { lappend gone $key }
         }
         $self DeleteRows $::xmpp::client::omemo::MODULE $gone
         set Keys [tacky::omemo::ratchet store new]
@@ -2474,21 +2499,27 @@ snit::type tacky_omemo {
         dict getdef [$self Row $jid $dev] key ""
     }
 
-    # Every device of $jid known here, a row's or a listed one's whose key is
-    # not in yet, as
-    #   {device trust active fingerprint new_fingerprint proven listed
+    # Every device of $jid known here, a row's, or a listed one's or one with
+    # a choice pending whose key is not in yet, as
+    #   {device trust pending active fingerprint new_fingerprint proven listed
     #    first_seen last_active}
     # active: on a list as last fetched; listed: the profiles it is on now;
-    # proven: those it showed it speaks.
+    # proven: those it showed it speaks; pending: the trust chosen for it
+    # before its key came (NewRowTrust), "" for none.
     method Devices {jid} {
         set rows [dict getdef $Devs $jid {}]
         set listed {}
         foreach p $::xmpp::client::omemo::PROFILES {
             foreach dev [dict getdef $Lists [list $jid $p] {}] { dict lappend listed $dev $p }
         }
-        lmap dev [dict keys [dict merge $rows $listed]] {
+        set pending {}
+        dict for {k state} $PendingTrust {
+            if {[lindex $k 0] eq $jid} { dict set pending [lindex $k 1] $state }
+        }
+        lmap dev [dict keys [dict merge $rows $listed $pending]] {
             set row [dict getdef $rows $dev {}]
             dict create device $dev trust [dict getdef $row trust undecided] \
+                pending [expr {$row eq "" ? [dict getdef $pending $dev ""] : ""}] \
                 active [dict exists $listed $dev] fingerprint [$self Fingerprint $jid $dev] \
                 new_fingerprint [dict getdef $row new_key ""] proven [dict getdef $row proven {}] \
                 listed [dict getdef $listed $dev {}] first_seen [dict getdef $row first_seen 0] \
@@ -2536,11 +2567,6 @@ snit::type tacky_omemo {
     method NewRowMade {jid dev} {
         set k [list $jid $dev]
         $self RetryDecisions $jid $dev
-        if {[dict exists $PendingBlind $k]} {
-            dict unset PendingBlind $k
-            set row [$self Row $jid $dev]
-            if {[dict get $row trust] eq "trusted"} { $self PutRow $jid $dev [dict replace $row blind 1] }
-        }
         if {![$self DeviceWaits $jid $dev]} return
         if {[llength [$self ListedProfiles $jid $dev]]} {
             $self EmitNewDevice $jid $dev
@@ -2726,9 +2752,7 @@ snit::type tacky_omemo {
         }
         set pending ""
         if {$row eq ""} {
-            # A trust the user chose before the key was in is the row's from
-            # the start.
-            set pending [$self TakePendingTrust $jid $dev]
+            set pending [$self NewRowTrust $jid $dev]
             set row [dict create key $key trust [expr {$pending eq "" ? "undecided" : $pending}] \
                 new_key "" proven {} first_seen 0 last_active 0]
         }
@@ -2747,15 +2771,14 @@ snit::type tacky_omemo {
         }
     }
 
-    # The trust the user chose for $jid/$dev before its key was in, taken (to
-    # apply once), "" for none. Never recorded as verified: the user had not
-    # seen the key that came.
-    method TakePendingTrust {jid dev} {
-        set k [list $jid $dev]
-        if {![dict exists $PendingTrust $k]} { return "" }
-        set state [dict get $PendingTrust $k]
-        dict unset PendingTrust $k
-        return $state
+    # The trust a device row made now for $jid/$dev starts with, chosen by
+    # the user before its key was in (trust), "" for none: every path that
+    # first records a device's key (SetBundle for a bundle, Unwrap for a key
+    # exchange) makes its row with it, and the row's write retires the
+    # pending/ row (Save). Only a refusal waits for a key: a key the user was
+    # never shown is not one they verified.
+    method NewRowTrust {jid dev} {
+        dict getdef $PendingTrust [list $jid $dev] ""
     }
 
     # Whom a message to $jids goes to, and under which profile: every usable
@@ -3124,7 +3147,7 @@ snit::type tacky_omemo {
                 trust_changed $changed key_changed $changed sender_fingerprint $key]
         }
         if {$row eq ""} {
-            set pending [$self TakePendingTrust $jid $dev]
+            set pending [$self NewRowTrust $jid $dev]
             set row [dict create key $key trust [expr {$pending eq "" ? "undecided" : $pending}] \
                 new_key "" proven [list $p] first_seen 0 last_active 0]
             dict set d trust_changed 1
@@ -3186,7 +3209,6 @@ snit::type tacky_omemo {
             } elseif {[dict exists $Devs $jid $dev]} {
                 dict unset Devs $jid $dev
             }
-            if {$pending ne ""} { dict set PendingTrust [list $jid $dev] $pending }
             return -code error -errorcode {TACKY_OMEMO STORAGE} \
                 "what the message moved could not be stored, and is undone: $err"
         }
@@ -5636,11 +5658,13 @@ snit::type tacky_omemo {
     }
 
     # trust_list -jid J: an OmemoTrust per device known for the peer
-    # (Devices): {jid device trust active fingerprint new_fingerprint label
-    # profiles downgrade last_active verified}. new_fingerprint is the key a
-    # device claims since its key changed (KeyChanged), profiles what it
-    # speaks that we do (listed now, or proven), label its :2 list's when it
-    # verifies, downgrade whether the downgrade rule holds it back. For a
+    # (Devices): {jid device trust pending active fingerprint new_fingerprint
+    # label profiles downgrade last_active verified}. pending is the trust
+    # chosen for a device whose key is not in yet (untrusted), "" for none;
+    # new_fingerprint is the key a device claims since its key changed
+    # (KeyChanged), profiles what it speaks that we do (listed now, or
+    # proven), label its :2 list's when it verifies, downgrade whether the
+    # downgrade rule holds it back. For a
     # room, the rows of every member's devices, each naming its member in
     # `jid`.
     tackymethod trust_list {args} {
@@ -5657,6 +5681,7 @@ snit::type tacky_omemo {
             dict create jid $jid \
                 device          [dict get $row device] \
                 trust           [dict get $row trust] \
+                pending         [dict get $row pending] \
                 active          [dict get $row active] \
                 fingerprint     [dict get $row fingerprint] \
                 new_fingerprint [dict get $row new_fingerprint] \
@@ -5929,7 +5954,8 @@ snit::type tacky_omemo {
     # untrusted move freely; compromised is the module's to set, and only
     # accept_identity leaves it. {OMEMO TRUST_TRANSITION} for a move not
     # allowed (this device's own trust included), {OMEMO TRUST_NO_DEVICE} for
-    # a device never seen.
+    # a device never seen, {OMEMO TRUST_NO_KEY} for trusting a device whose
+    # key is not in yet.
     # -blind 1, with trusted alone, is the new-device prompt's "trust blind":
     # trusted but not verified (the row's `blind`, nothing in omemo_verified),
     # so it does not end blind trust for the JID's other devices.
@@ -5960,22 +5986,35 @@ snit::type tacky_omemo {
         }
         set row [$self Row $peerJid $peerDev]
         if {$row eq ""} {
-            # Listed but its key not in yet (a device just logged in): its
-            # bundle is fetched and the choice applied when it lands, rather
-            # than refused until a message has gone both ways.
+            # Listed but its key not in yet (a device just logged in). A
+            # refusal is kept with the device (pending/, trust_list's
+            # `pending`) and becomes its trust when the key first comes, by
+            # whatever path (NewRowTrust); its bundle is fetched meanwhile.
+            # Trust is refused: the user would be trusting a key they were
+            # never shown. undecided takes a refusal back.
+            set k [list $peerJid $peerDev]
             set ps [$self ListedProfiles $peerJid $peerDev]
-            if {![llength $ps]} {
+            if {![llength $ps] && ![dict exists $PendingTrust $k]} {
                 return -code error -errorcode {OMEMO TRUST_NO_DEVICE} \
                     "no trust row for $peerJid/$peerDev"
             }
-            dict set PendingTrust [list $peerJid $peerDev] $newState
-            if {$blind} {
-                dict set PendingBlind [list $peerJid $peerDev] 1
-            } else {
-                dict unset PendingBlind [list $peerJid $peerDev]
+            if {$newState eq "trusted"} {
+                return -code error -errorcode {OMEMO TRUST_NO_KEY} \
+                    "$peerJid/$peerDev: its key is not in yet, and an unseen key cannot be trusted"
             }
-            foreach p $ps {
-                $self FetchBundle $peerJid $peerDev $p [mymethod ApplyPendingTrust] 1
+            set before [dict getdef $PendingTrust $k ""]
+            set after [expr {$newState eq "untrusted" ? "untrusted" : ""}]
+            if {$after ne $before} {
+                set saved $PendingTrust
+                if {$after eq ""} { dict unset PendingTrust $k } else { dict set PendingTrust $k $after }
+                if {[catch {$self Save [list pending $peerJid $peerDev]} err opts]} {
+                    set PendingTrust $saved
+                    return -options $opts $err
+                }
+                $self EmitTrustList $peerJid
+            }
+            if {$after ne ""} {
+                foreach p $ps { $self FetchBundle $peerJid $peerDev $p "" 1 }
             }
             return
         }
@@ -6009,7 +6048,10 @@ snit::type tacky_omemo {
             if {[dict get $row active]} continue
             if {$jid eq $accountJid && $dev == $Device} continue
             $self ForgetDevice $jid $dev
-            dict unset PendingTrust [list $jid $dev]
+            if {[dict exists $PendingTrust [list $jid $dev]]} {
+                dict unset PendingTrust [list $jid $dev]
+                $self Save [list pending $jid $dev]
+            }
             catch {$self PutText $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" ""}
             incr n
         }
@@ -6026,31 +6068,6 @@ snit::type tacky_omemo {
         return $out
     }
 
-    # A bundle fetched for a trust chosen before the key was in. The choice is
-    # applied where the row is made (SetBundle, or Unwrap when a message
-    # brings the key first), so a failed fetch or a dropped link does not lose
-    # it; this catches up a row something else made meanwhile.
-    method ApplyPendingTrust {jid dev p ok} {
-        if {!$ok || $Keys eq ""} return
-        set row [$self Row $jid $dev]
-        if {$row eq ""} return
-        set state [$self TakePendingTrust $jid $dev]
-        if {$state eq ""} return
-        if {[dict get $row trust] eq "compromised"} {
-            jlog debug "OMEMO $jid/$dev: the trust chosen before its key arrived not applied"
-            return
-        }
-        set row [dict replace $row trust $state]
-        set blind 0
-        if {[dict exists $PendingBlind [list $jid $dev]]} {
-            dict unset PendingBlind [list $jid $dev]
-            if {$state eq "trusted"} { dict set row blind 1; set blind 1 }
-        }
-        $self PutRow $jid $dev $row
-        if {!$blind} { $self RecordDecision $jid $dev $state }
-        $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
-        $self EmitTrustList $jid
-    }
 
     # Whether the user trusted this key themselves rather than blindly: the
     # fingerprint they trusted is kept, so a key changed since is not

@@ -405,34 +405,18 @@ test omemo-trust-blind-does-not-end-blind-trust {a device trusted blind is no ve
             [lsort -integer [lsearch -all -inline -not -integer [xsearch $node header key -gather @rid] [c omemo device_id]]]
     } -result {0 {4242 4243}}
 
-test omemo-trust-blind-before-the-key-arrives {-blind 1 chosen for a listed device whose key is not in yet is applied unverified when it lands, and is still blind after a restart} \
+test omemo-trust-blind-before-the-key-is-refused {-blind 1 for a listed device whose key is not in yet is refused with TRUST_NO_KEY, and the key that lands is told as a new device for the user to decide} \
     {*}$common -body {
         ::test::omprompt::up
+        c omemo set_blind_trust -value 0
         srv put $::test::omprompt::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
             [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omprompt::RDEV]]
         ::test::omprompt::warm
-        ::test::omprompt::offers $::test::omprompt::ROMEO [list $::test::omprompt::RDEV] [list $::R]
-        c omemo trust -jid $::test::omprompt::ROMEO -device 4242 -state trusted -blind 1
-        ::test::omprompt::settle
-        set r [::test::omprompt::row $::test::omprompt::ROMEO 4242]
-        omemo_test_client create c2 -jid $::test::omprompt::JULIET -store [c store]
-        list [dict get $r trust] [dict get $r verified] [dict getdef [c omemo Row $::test::omprompt::ROMEO 4242] blind 0] \
-            [c2 omemo AnyVerified $::test::omprompt::ROMEO]
-    } -result {trusted 0 1 0}
-
-test omemo-trust-blind-chosen-again-unblind-before-the-key {trusted without -blind, chosen after -blind 1 while the key is not in, wins: the device lands verified-trusted, not blind} \
-    {*}$common -body {
-        ::test::omprompt::up
-        srv put $::test::omprompt::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
-            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::omprompt::RDEV]]
-        ::test::omprompt::warm
-        c omemo trust -jid $::test::omprompt::ROMEO -device 4242 -state trusted -blind 1
-        c omemo trust -jid $::test::omprompt::ROMEO -device 4242 -state trusted
-        ::test::omprompt::settle
+        set refused [::test::omprompt::errcode {c omemo trust -jid $::test::omprompt::ROMEO -device 4242 -state trusted -blind 1}]
         ::test::omprompt::offers $::test::omprompt::ROMEO [list $::test::omprompt::RDEV] [list $::R]
         c omemo reset_sessions -jid $::test::omprompt::ROMEO
         ::test::omprompt::settle
-        list [dict get [::test::omprompt::row $::test::omprompt::ROMEO 4242] trust] \
+        list $refused [dict get [::test::omprompt::row $::test::omprompt::ROMEO 4242] trust] \
             [dict getdef [c omemo Row $::test::omprompt::ROMEO 4242] blind 0] \
-            [c omemo AnyVerified $::test::omprompt::ROMEO]
-    } -result {trusted 0 1}
+            [lmap p [::test::omprompt::prompts] { lindex $p 1 }]
+    } -result {{OMEMO TRUST_NO_KEY} undecided 0 4242}
