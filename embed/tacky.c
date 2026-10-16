@@ -29,7 +29,7 @@ extern const unsigned char _binary_scripts_zip_start[];
 extern const unsigned char _binary_scripts_zip_end[];
 
 /* How long tacky_destroy waits for the backend to finish `tacky::backend destroy`
- * before it returns without it (reap). */
+ * before it returns without it (reap); tacky_destroy_wait takes its own. */
 #ifndef TACKY_REAP_MS
 #define TACKY_REAP_MS 2000
 #endif
@@ -321,17 +321,18 @@ static void FreeHandle(tacky *t) {
 }
 
 /* Wait for the backend to report done and free the handle; or, after
- * TACKY_REAP_MS (a destroy held up by a network, a wedged interpreter),
- * disarm the callback and leak the handle rather than free it under a
- * thread that still runs. Whatever that thread emits later finds no
+ * `max_ms` (a destroy held up by a network, a wedged interpreter; 0 for no
+ * bound), disarm the callback and leak the handle rather than free it under
+ * a thread that still runs. Whatever that thread emits later finds no
  * callback: the host frees `ud` as soon as tacky_destroy returns. A call
  * into the host already in flight at the bound is waited for (it returns
  * promptly, as tacky.h asks), so none is running when this returns. */
-static void Reap(tacky *t) {
-    int done, waited = 0;
+static void Reap(tacky *t, unsigned int max_ms) {
+    int done;
+    unsigned int waited = 0;
 
     Tcl_MutexLock(&t->lock);
-    while (!t->done && waited < TACKY_REAP_MS) {
+    while (!t->done && (max_ms == 0 || waited < max_ms)) {
         Tcl_Time slice = { 0, 100000 };
         Tcl_ConditionWait(&t->cond, &t->lock, &slice);
         waited += 100;
@@ -411,7 +412,7 @@ void tacky_send(tacky *t, const char *json, size_t len) {
     Tcl_ThreadQueueEvent(t->tid, &ev->header, TCL_QUEUE_TAIL | TCL_QUEUE_ALERT_IF_EMPTY);
 }
 
-void tacky_destroy(tacky *t) {
+void tacky_destroy_wait(tacky *t, unsigned int max_ms) {
     StopEvent *ev;
 
     if (!t) return;
@@ -419,5 +420,9 @@ void tacky_destroy(tacky *t) {
     ev->header.proc = StopEventProc;
     ev->t = t;
     Tcl_ThreadQueueEvent(t->tid, &ev->header, TCL_QUEUE_TAIL | TCL_QUEUE_ALERT_IF_EMPTY);
-    Reap(t);
+    Reap(t, max_ms);
+}
+
+void tacky_destroy(tacky *t) {
+    tacky_destroy_wait(t, TACKY_REAP_MS);
 }

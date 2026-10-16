@@ -60,6 +60,18 @@ void tacky_send(tacky *t, const char *json, size_t len);
  * running at the bound is waited for, which is why it must not block. */
 void tacky_destroy(tacky *t);
 
+/* tacky_destroy with the host's own bound: waits up to `max_ms`
+ * milliseconds, or until the backend has finished when `max_ms` is 0, and
+ * then behaves as tacky_destroy does at its bound. For a host about to end
+ * its process: a backend left to finish on its own is still running when
+ * the process exits, and `exit` tears down state its destructor still uses
+ * (a store's last encrypted commit crashed under a desktop app's exit, its
+ * three accounts' destroy past the two seconds). A host quitting waits
+ * for the destroy to end; one destroying a backend and carrying on keeps
+ * tacky_destroy's bound. tacky_destroy(t) is tacky_destroy_wait(t,
+ * TACKY_REAP_MS). */
+void tacky_destroy_wait(tacky *t, unsigned int max_ms);
+
 #ifdef __cplusplus
 }
 #endif

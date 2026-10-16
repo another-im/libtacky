@@ -184,6 +184,18 @@ static double stop(struct ctx *c, tacky *t) {
     return took;
 }
 
+/* stop with tacky_destroy_wait's own bound (0: until the backend is done). */
+static double stop_wait(struct ctx *c, tacky *t, unsigned int max_ms) {
+    double t0 = now_ms(), took;
+
+    tacky_destroy_wait(t, max_ms);
+    took = now_ms() - t0;
+    pthread_mutex_lock(&c->lock);
+    c->destroyed = 1;
+    pthread_mutex_unlock(&c->lock);
+    return took;
+}
+
 #define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "FAIL: " __VA_ARGS__); fprintf(stderr, "\n"); return 0; } } while (0)
 
 /* ---- init failures, one per stage ---- */
@@ -459,6 +471,39 @@ static int stall(void) {
     return 1;
 }
 
+/* The same destroy with the host's own bound, as a host about to end its
+ * process asks for it (a desktop app's exit handlers tore the store's last
+ * commit down under the 2 s bound): tacky_destroy_wait returns once the
+ * backend has finished, the late emit having reached the host before it
+ * did, and nothing after. A bound past the stall, then none at all. */
+static int stall_waited_case(unsigned int max_ms, const char *name) {
+    static struct ctx c;
+    static const char *const hook[] = {
+        "-test-stop-script", "after 3000; tacky_native_emit {[\"event\",\"test\",\"Late\",{}]}", NULL };
+
+    ctx_init(&c);
+    tacky *t = start(&c, make_args(g_dir, hook));
+    CHECK(t, "tacky_create returned NULL");
+    send_str(t, "[\"account\",\"list\",{},1]");
+    CHECK(wait_for(&c, NULL, 1, 20000), "no reply");
+    double took = stop_wait(&c, t, max_ms);
+    CHECK(took >= 2900 && took <= 5500, "%s: expected the 3 s destroy waited for, got %.0f ms", name, took);
+    pthread_mutex_lock(&c.lock);
+    int late = c.late;
+    pthread_mutex_unlock(&c.lock);
+    CHECK(late, "%s: the destroy's own emit did not reach the host before it returned", name);
+    usleep(500000);
+    pthread_mutex_lock(&c.lock);
+    int after = c.after;
+    pthread_mutex_unlock(&c.lock);
+    CHECK(!after, "%s: %d emit(s) reached the host after destroy", name, after);
+    printf("%s: ok (destroy %.0f ms)\n", name, took);
+    return 1;
+}
+
+static int stall_waited(void) { return stall_waited_case(6000, "stall waited"); }
+static int stall_unbounded(void) { return stall_waited_case(0, "stall unbounded"); }
+
 /* The stop script calls tacky_native_emit wrong (the command's own usage
  * error) and then fails: reported, and `tacky::backend destroy` runs regardless. */
 static int failing_stop_script(void) {
@@ -589,7 +634,7 @@ int main(void) {
     ok = init_failures() && cycles() && two_handles() && fifo() && churn() && bad_requests()
          && host_mount();
 #ifdef TACKY_TEST_HOOKS
-    ok = ok && stall() && failing_stop_script() && surrogate() && nested_stop();
+    ok = ok && stall() && stall_waited() && stall_unbounded() && failing_stop_script() && surrogate() && nested_stop();
 #endif
     snprintf(cmd, sizeof cmd, "rm -rf %s", g_dir);
     if (system(cmd) != 0) fprintf(stderr, "  (could not remove %s)\n", g_dir);

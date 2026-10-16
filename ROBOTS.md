@@ -753,8 +753,11 @@ beyond it is here.
 backend is loaded at run time), hence the C++ linker. The backend defaults
 to `-transient 1`, a profile deleted on exit. The emit callback's bytes are
 invalid once it returns; it must not block. After `tacky_destroy` returns no
-callback fires, so `ud` may be freed. `make host-swift` wraps the same three
-functions for Swift.
+callback fires, so `ud` may be freed. It waits two seconds for the backend
+and leaves a slower destroy to finish on its own; a host about to end its
+process calls `tacky_destroy_wait` with a bound of its own (0: until done),
+or the exit runs under a destroy still writing its store. `make host-swift`
+wraps `tacky_create`, `tacky_send` and `tacky_destroy` for Swift.
 
 **tackyd-json.** The count is bytes, not characters. A count that is not a
 decimal number means the stream is out of step (a writer that counted
