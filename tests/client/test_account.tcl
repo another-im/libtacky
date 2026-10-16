@@ -690,3 +690,66 @@ test account-remove-closes-in-order {remove says <Closing> with its reason while
         tacky account remove -acc user@example.com
         list $::_closing [info commands $::_client]
     } -result {{{{account removed} closed=0}} {}}
+
+# -- i2p (proxy.tcl, the route through I2P's SOCKS proxy) ------------------
+
+tacky_test account-i2p-is-stored-and-read-back {add -i2p 1 is stored, and get and get -field answer it} \
+    -body {
+        tacky account add -acc user@example.com -i2p 1
+        list [wait_call tacky account get -acc user@example.com -field i2p] \
+            [dict get [wait_call tacky account get -acc user@example.com] i2p] \
+            [wait_call tacky account get -acc user@example.com -field tor]
+    } -result {1 1 0}
+
+tacky_test account-i2p-off-by-default-and-cleared {a new account is not on I2P, and set -i2p 0 takes one off it} \
+    {*}$common \
+    -body {
+        set before [dict get [wait_call tacky account get -acc user@example.com] i2p]
+        tacky account set -acc user@example.com -i2p 1
+        set on [wait_call tacky account get -acc user@example.com -field i2p]
+        tacky account set -acc user@example.com -i2p 0
+        list $before $on [wait_call tacky account get -acc user@example.com -field i2p]
+    } -result {0 1 0}
+
+tacky_test account-i2p-bad-values-are-refused {an i2p that is no boolean is refused, and nothing is written} \
+    {*}$common \
+    -body {
+        list [wait_call_error tacky account set -acc user@example.com -i2p 2] \
+            [wait_call_error tacky account add -acc other@example.com -i2p maybe] \
+            [wait_call tacky account exists -acc other@example.com] \
+            [wait_call tacky account get -acc user@example.com -field i2p]
+    } -result {{Invalid i2p: 2 (0 or 1)} {Invalid i2p: maybe (0 or 1)} 0 0}
+
+tacky_test account-i2p-and-tor-together-are-refused {tor and i2p are refused together: in one add, and in a set that would leave both on the row} \
+    {*}$common \
+    -body {
+        set a [wait_call_error tacky account add -acc both@example.com -tor 1 -i2p 1]
+        tacky account set -acc user@example.com -tor 1
+        set b [wait_call_error tacky account set -acc user@example.com -i2p 1]
+        set c [wait_call_error tacky account add -acc user@example.com -i2p 1]
+        # Off with one and on with the other in the same write is a move.
+        tacky account set -acc user@example.com -tor 0 -i2p 1
+        set d [wait_call tacky account get -acc user@example.com]
+        list $a [wait_call tacky account exists -acc both@example.com] $b $c \
+            [dict get $d tor] [dict get $d i2p]
+    } -result {{Invalid i2p: an account goes through Tor or through I2P, not both} 0 {Invalid i2p: an account goes through Tor or through I2P, not both} {Invalid i2p: an account goes through Tor or through I2P, not both} 0 1}
+
+tacky_test account-i2p-reaches-the-conn {an account on I2P has the conn's -proxy at 127.0.0.1:4447 with no login} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -i2p 1
+        [tacky client user@example.com] cget -proxy
+    } -result {host 127.0.0.1 port 4447 username {} password {}}
+
+tacky_test account-i2p-set-restarts-an-enabled-account {i2p set on an enabled, connected account dials again once, through I2P, and cleared dials directly} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -enabled 1
+        set c [tacky client user@example.com]
+        $c.conn fire_state connected
+        tacky account set -acc user@example.com -i2p 1
+        $c.conn fire_state connected
+        tacky account set -acc user@example.com -i2p 0
+        $c.conn get_connect_routes
+    } -result {{} {host 127.0.0.1 port 4447 username {} password {}} {}}
+

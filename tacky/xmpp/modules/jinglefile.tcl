@@ -165,8 +165,8 @@ snit::type tacky_jinglefile {
     # =========================================================================
 
     # A data channel is ICE over UDP, which a SOCKS5 proxy cannot carry:
-    # an account whose connections go through one (account.tcl's proxy and
-    # tor) has none, and its direct transfers ride IBB, inside the stream
+    # an account whose connections go through one (account.tcl's proxy,
+    # tor and i2p) has none, and its direct transfers ride IBB, inside the stream
     # and so inside the proxy.
     method HaveDataChannel {} {
         if {![catch {$client cget -proxy} route] && $route ne ""} { return 0 }

@@ -66,7 +66,7 @@ check "settings round-trip" {[dict get $acc resource] eq "laptop" && [dict get $
 check "enabled decodes as a boolean" {[dict get $acc enabled] == 1}
 check "jid comes back" {[dict get $acc jid] eq "alice@example.com"}
 check "the account dict has exactly the keys it had, in order" \
-    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls proxy tor user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret}}
+    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls proxy tor i2p user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret}}
 check "unset columns read as empty" {[dict get $acc websocket_url] eq "" && [dict get $acc port] eq "" && [dict get $acc fast_token] eq ""}
 
 # The trap this guards: toggling enabled must not wipe the password.
@@ -290,6 +290,20 @@ check "a store without the OAuth columns gains them, and they take a token and a
      && [dict get [F account_get $fa] fast_token_count] == 2}
 F commit [list [::tacky::core::storage::op_account_settings $fa -oauth_token ""]]
 check "  and an empty token clears it" {[dict get [F account_get $fa] oauth_token] eq ""}
+F destroy
+# And one made before the i2p column: it gains it, off for the rows it has.
+sqlite3 mk $path
+mk eval {UPDATE accounts SET tor = 1 WHERE id = $fa; ALTER TABLE accounts DROP COLUMN i2p}
+mk close
+tacky_store create F -path $path
+check "a store without the i2p column gains it, off for its rows, tor as it was" \
+    {[dict get [F account_get $fa] i2p] == 0 && [dict get [F account_get $fa] tor] == 1
+     && "i2p" in [[F db] eval {SELECT name FROM pragma_table_info('accounts')}]}
+F commit [list [::tacky::core::storage::op_account_settings $fa -tor 0 -i2p 1]]
+check "  and takes i2p" {[dict get [F account_get $fa] i2p] == 1 && [dict get [F account_get $fa] tor] == 0}
+F commit [list [::tacky::core::storage::op_account_settings $fa -i2p ""]]
+check "  and an empty i2p is NULL, read as off" {[dict get [F account_get $fa] i2p] == 0
+    && [[F db] onecolumn {SELECT i2p IS NULL FROM accounts WHERE id = $fa}] == 1}
 F destroy
 check "a keyed transient store is refused" {[catch {tacky_store create T -transient 1 -rawkey [string repeat k 32]}] == 1}
 check "-passphrase and -rawkey are exclusive" {[catch {tacky_store create T -path [file join $dir x.db] -passphrase p -rawkey [string repeat k 32]}] == 1}

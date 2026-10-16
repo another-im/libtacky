@@ -321,7 +321,7 @@ snit::type tacky_calls {
     }
 
     # Why calls are ruled out, as a sentence, or "" when they are not. An
-    # account whose connections go through a proxy or Tor (account.tcl,
+    # account whose connections go through a proxy, Tor or I2P (account.tcl,
     # proxy.tcl) does: ICE sends UDP, which a SOCKS5 CONNECT tunnel cannot
     # carry, so the media -- and with it the user's address -- would go
     # around the proxy. Group calls ask the same (groupcall.tcl).

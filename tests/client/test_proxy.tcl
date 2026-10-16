@@ -62,7 +62,25 @@ test proxy-without-tor-is-the-proxy-as-it-is {a proxy without Tor goes as given:
     ::tacky::xmpp::proxy::route socks5://proxy.example:1080 0 a@example.com
 } -result {host proxy.example port 1080 username {} password {}}
 
-# -- the account ---------------------------------------------------------------
+# -- I2P -----------------------------------------------------------------------
+
+test proxy-i2p-defaults-to-4447-with-no-login {I2P with no proxy is 127.0.0.1:4447, and no login is made up for it} -body {
+    ::tacky::xmpp::proxy::route "" 0 a@example.com 1
+} -result {host 127.0.0.1 port 4447 username {} password {}}
+
+test proxy-i2p-at-a-proxy-goes-as-given {I2P at a proxy goes there as given: a login it names is kept, none is made} -body {
+    list [::tacky::xmpp::proxy::route socks5://u:p@i2p.lan:4448 0 a@example.com 1] \
+        [::tacky::xmpp::proxy::route socks5://i2p.lan:4448 0 a@example.com 1]
+} -result {{host i2p.lan port 4448 username u password p} {host i2p.lan port 4448 username {} password {}}}
+
+test proxy-tor-makes-a-login-and-i2p-does-not {at the same proxy, Tor is given a login and I2P is not; without either the route is unchanged by the new argument} -body {
+    set t [::tacky::xmpp::proxy::route socks5://127.0.0.1:1080 1 a@example.com 0]
+    set i [::tacky::xmpp::proxy::route socks5://127.0.0.1:1080 0 a@example.com 1]
+    list [expr {[dict get $t username] ne ""}] [dict get $i username] [dict get $i password] \
+        [::tacky::xmpp::proxy::route "" 0 a@example.com 0] \
+        [::tacky::xmpp::proxy::route "" 0 a@example.com]
+} -result {1 {} {} {} {}}
+
 
 tacky_test account-proxy-is-stored-and-read-back {proxy and tor are stored, and get answers them} \
     {*}$common \

@@ -21,7 +21,8 @@ if 0 {
 
     tacky register connect -domain $d ?-host $h? ?-port $p? ?-tls $t?
                            ?-url $wss? ?-token $tok? ?-preauth $invitation?
-                           ?-challenge pow|captcha?
+                           ?-challenge pow|captcha? ?-proxy $socks5?
+                           ?-tor 0|1? ?-i2p 0|1?
         → Start registration handshake. Fires <Form> on success. Where it
           dials is an account's choice (account.tcl endpointOptions): -host
           and -port in place of $d and 5222, -tls starttls or direct, -url an
@@ -33,7 +34,9 @@ if 0 {
           invitation token (below); left out, the one `account add_from_uri`
           held for the domain, if any. -challenge is the XEP-0158
           challenge to answer when the server's form offers both (below):
-          pow, the default, or captcha.
+          pow, the default, or captcha. -proxy, -tor and -i2p route the
+          dial as an account's (proxy.tcl): through a SOCKS5 proxy, Tor or
+          I2P, never Tor and I2P both.
 
     tacky register set_challenge ?-token $tok? -challenge pow|captcha
         → Answer the other challenge of a form that offers both: the form
@@ -150,7 +153,7 @@ snit::type tacky_register {
     }
 
     method connect {args} {
-        array set opts {-domain "" -host "" -port "" -tls "" -url "" -proxy "" -tor ""
+        array set opts {-domain "" -host "" -port "" -tls "" -url "" -proxy "" -tor "" -i2p ""
             -token "" -preauth "" -challenge pow}
         array set opts $args
         if {$opts(-challenge) ni {pow captcha}} {
@@ -164,7 +167,7 @@ snit::type tacky_register {
         }
         if {$opts(-domain) eq ""} { error "register connect: -domain is required" }
         set endpoint [$self Endpoint $opts(-domain) $opts(-host) $opts(-port) $opts(-tls) \
-            $opts(-url) $opts(-proxy) $opts(-tor)]
+            $opts(-url) $opts(-proxy) $opts(-tor) $opts(-i2p)]
 
         if {[info exists Sessions($opts(-token))]} {
             catch {$Sessions($opts(-token)) destroy}
@@ -333,23 +336,28 @@ snit::type tacky_register {
     }
 
     # Where the registration dials, as an account with that host, port, tls,
-    # WebSocket URL, proxy and tor would (account.tcl ValidateFields and
+    # WebSocket URL, proxy, tor and i2p would (account.tcl ValidateFields and
     # endpointOptions): the backend's -connect-host and -connect-port when
     # it names none, and with nothing named at all the domain's SRV records.
     # The route is keyed by the domain, so under Tor a registration rides a
     # circuit of the domain's own.
-    method Endpoint {domain host port tls url proxy tor} {
+    method Endpoint {domain host port tls url proxy tor i2p} {
         set row [dict create jid [string tolower $domain] host $host port $port \
-            tls $tls websocket_url $url proxy $proxy tor $tor]
+            tls $tls websocket_url $url proxy $proxy tor $tor i2p $i2p]
         if {$options(-owner) eq ""} {
             ::tacky::xmpp::proxy::parse $proxy
             set tor [expr {$tor ne "" && $tor}]
-            set route [expr {$proxy eq "" && !$tor ? ""
-                : [::tacky::xmpp::proxy::route $proxy $tor [dict get $row jid]]}]
+            set i2p [expr {$i2p ne "" && $i2p}]
+            if {$tor && $i2p} {
+                error "Invalid i2p: an account goes through Tor or through I2P, not both"
+            }
+            set route [expr {$proxy eq "" && !$tor && !$i2p ? ""
+                : [::tacky::xmpp::proxy::route $proxy $tor [dict get $row jid] $i2p]}]
             return [list -url $url -connect-host $host -port $port \
                 -tls [expr {$tls eq "" ? "starttls" : $tls}] -proxy $route]
         }
-        $options(-owner) account ValidateFields [list -port $port -tls $tls -proxy $proxy -tor $tor]
+        $options(-owner) account ValidateFields [list -port $port -tls $tls -proxy $proxy \
+            -tor $tor -i2p $i2p]
         $options(-owner) account endpointOptions $row
     }
 

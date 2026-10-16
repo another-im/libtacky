@@ -67,7 +67,7 @@
 # `setting <CertificateUntrusted>`.
 #
 # With -acc, the transfer also takes that account's route (account.tcl
-# ProxyRoute, proxy.tcl): an account with a proxy or Tor has every dial of
+# ProxyRoute, proxy.tcl): an account with a proxy, Tor or I2P has every dial of
 # the transfer, its redirects' too, go through that SOCKS5 proxy (the spec's
 # `proxy`, tacky::http's), the host named to it. The host backend cannot be
 # made to, so there such a transfer is refused ("the account's proxy cannot

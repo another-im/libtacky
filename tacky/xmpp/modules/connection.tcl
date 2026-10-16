@@ -149,8 +149,8 @@
 #                          named to it and never looked up here (no SRV, no
 #                          host-meta: the domain on 5222, or the host named).
 #                          Nothing is dialled around it. account.tcl's
-#                          ProxyRoute makes it from the account's proxy and
-#                          tor. Read at each connect.
+#                          ProxyRoute makes it from the account's proxy,
+#                          tor and i2p. Read at each connect.
 #                          bareconn takes the registration's (register.tcl).
 #   -oncertificate cmd     conn and bareconn: called with the report dict when the
 #                          session refused the server's certificate, just

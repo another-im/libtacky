@@ -6,8 +6,8 @@
 #
 #   ::tacky::xmpp::proxy::parse URL      -> {host H port N username U password W}, "" for none
 #   ::tacky::xmpp::proxy::endpoint URL   -> "host:port", the login left out; "" for none
-#   ::tacky::xmpp::proxy::route URL TOR KEY  -> the proxy a connection is
-#                                           handed, as parse answers it
+#   ::tacky::xmpp::proxy::route URL TOR KEY ?I2P?  -> the proxy a connection
+#                                           is handed, as parse answers it
 #
 # URL is "socks5://[user:pass@]host:port" (an IPv6 host in brackets) or ""
 # for none; parse raises on anything else, which is how account.tcl refuses
@@ -21,10 +21,20 @@
 # account's JID) for the life of the process, and unrelated to it, so two
 # accounts never share a circuit and the exit sees no name. A login in URL
 # is used as given, which lets accounts share one on purpose.
+#
+# I2P is reached the same way, through its router's SOCKS proxy. With I2P
+# set (and TOR not: an account takes one or the other), route answers it at
+# URL or, when URL is "", at 127.0.0.1:4447, where i2pd's and Java I2P's
+# listen by default; the .i2p or .b32.i2p name of the server is resolved
+# there. No login is made up: I2P's SOCKS proxies offer only the
+# no-authentication method (i2pd closes a client that insists on a login)
+# and keep no streams apart by one. A login in URL is used as given.
 
 namespace eval ::tacky::xmpp::proxy {
     # Where Tor listens when the account names no address for it.
     variable TOR_DEFAULT socks5://127.0.0.1:9050
+    # Where I2P's SOCKS proxy listens when the account names no address.
+    variable I2P_DEFAULT socks5://127.0.0.1:4447
     # KEY -> the made-up login that keeps it on circuits of its own.
     variable Isolation
     array set Isolation {}
@@ -84,10 +94,14 @@ proc ::tacky::xmpp::proxy::endpoint {url} {
     return $host:[dict get $p port]
 }
 
-proc ::tacky::xmpp::proxy::route {url tor key} {
+proc ::tacky::xmpp::proxy::route {url tor key {i2p 0}} {
     variable TOR_DEFAULT
+    variable I2P_DEFAULT
     variable Isolation
-    if {!$tor} { return [parse $url] }
+    if {!$tor} {
+        if {$i2p && $url eq ""} { set url $I2P_DEFAULT }
+        return [parse $url]
+    }
     if {$url eq ""} { set url $TOR_DEFAULT }
     set p [parse $url]
     if {[dict get $p username] ne "" || [dict get $p password] ne ""} {

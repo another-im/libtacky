@@ -360,6 +360,19 @@ test reg-connect-through-a-proxy {-proxy and -tor reach the registration's dial 
             $bad $err
     } -result {{host 127.0.0.1 port 1080 username u password p} 127.0.0.1 9050 1 1 {Invalid proxy: it must start with socks5://}}
 
+test reg-connect-through-i2p {-i2p reaches the registration's dial as an account's would: 127.0.0.1:4447, or the proxy given, with no login made; not beside -tor} \
+    {*}$realconn \
+    -body {
+        reg_backend
+        tacky register connect -domain example.i2p -i2p 1 -token a
+        set i [dict get [mocksession::config [mocksession::last]] -proxy]
+        tacky register connect -domain example.i2p -i2p 1 -proxy socks5://i2p.lan:4448 -token b
+        set p [dict get [mocksession::config [mocksession::last]] -proxy]
+        set bad [catch {[set [info object namespace ::tacky]::Backend] register connect -domain example.i2p \
+            -i2p 1 -tor 1 -token c} err]
+        list $i $p $bad $err
+    } -result {{host 127.0.0.1 port 4447 username {} password {}} {host i2p.lan port 4448 username {} password {}} 1 {Invalid i2p: an account goes through Tor or through I2P, not both}}
+
 test reg-connect-needs-a-domain {connect without -domain (or -host) is refused} \
     {*}$realconn \
     -body {

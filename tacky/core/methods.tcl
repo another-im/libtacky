@@ -616,10 +616,10 @@ namespace eval ::tacky::core::wire {
         webxdc/updates {acc app_id jid}
     }
     variable argtypes {
-        account/add {tor bool}
+        account/add {i2p bool tor bool}
         account/link_device {device int timeout int}
         account/list {enabled int}
-        account/set {tor bool}
+        account/set {i2p bool tor bool}
         account/xml_console {enabled bool}
         adhoc/execute {form dict values dict}
         audio/set_volume {volume double}
@@ -726,7 +726,7 @@ namespace eval ::tacky::core::wire {
         presence/set_idle {since int}
         push/enable {options dict}
         push/set_target {muteLists bool options dict}
-        register/connect {port int tor bool}
+        register/connect {i2p bool port int tor bool}
         register/submit {values dict}
         roster/add {groups list}
         roster/invite {reusable bool ttl int}

@@ -3,6 +3,7 @@
 # tacky::backend account add -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
+#                            ?-i2p 0|1?
 #   creates account if new; updates fields if it already exists
 # tacky::backend account add -acc $jid -token $t -token-mechanism $m -user-agent-id $ua
 #                            ?-websocket-url ...?
@@ -71,8 +72,10 @@
 # tacky::backend account set -acc $jid ?-password ...? ?-domain ...? ?-username ...?
 #                            ?-websocket_url ...? ?-host ...? ?-port ...?
 #                            ?-tls starttls|direct? ?-proxy socks5://...? ?-tor 0|1?
+#                            ?-i2p 0|1?
 #   error: account doesn't exist, invalid field, invalid port, invalid tls,
-#   invalid proxy, invalid tor
+#   invalid proxy, invalid tor, invalid i2p (also a row left with tor and
+#   i2p both set)
 # tacky::backend account enable -acc $jid
 # tacky::backend account disable -acc $jid
 # tacky::backend account certificates -acc $jid
@@ -105,10 +108,14 @@
 # `websocket_url` when set, else host/port/tls, else the lookup. A host
 # named here also wins over backend's process-wide `-connect-host`.
 #
-# `proxy` and `tor` route every connection the account makes (proxy.tcl):
-# `proxy` is "socks5://[user:pass@]host:port" or "" to dial directly, and
-# `tor` 1 goes through Tor, at `proxy` or, when that is "", at
-# 127.0.0.1:9050, on circuits of the account's own. Through either, the
+# `proxy`, `tor` and `i2p` route every connection the account makes
+# (proxy.tcl): `proxy` is "socks5://[user:pass@]host:port" or "" to dial
+# directly, `tor` 1 goes through Tor, at `proxy` or, when that is "", at
+# 127.0.0.1:9050, on circuits of the account's own, and `i2p` 1 through
+# I2P's SOCKS proxy, at `proxy` or at 127.0.0.1:4447, with no login made
+# up (an .i2p or .b32.i2p server is resolved there). An account goes
+# through Tor or through I2P, never both: the row a write would leave with
+# both set is refused. Through any of them, the
 # XMPP link names the server to the proxy and looks nothing up itself (no
 # SRV, no host-meta: the host named here or the domain on 5222), every HTTP
 # transfer of the account (uploads, downloads, avatars, previews) goes the
@@ -233,14 +240,14 @@ snit::type tacky_account {
     # -username and -domain are accepted and ignored (derived from the JID);
     # the rest are stored.
     variable valid_columns {username domain password resource enabled websocket_url
-                            host port tls proxy tor
+                            host port tls proxy tor i2p
                             user_agent_id fast_token fast_token_mechanism fast_token_expiry
                             fast_token_count
                             oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id
                             oauth_client_secret}
     variable derived_columns {username domain}
     # The columns a built client dials with: `set` hands them on (see set).
-    variable connection_columns {password websocket_url host port tls proxy tor}
+    variable connection_columns {password websocket_url host port tls proxy tor i2p}
     # Added by the transport when a request carries a token, not fields.
     variable transport_opts {-command -onerror -tag}
     # The linked-device add form spells its fields as the URI does; these are
@@ -330,7 +337,7 @@ snit::type tacky_account {
                 }
             }
         }
-        $self ValidateFields $fields
+        $self ValidateFields $fields [$self Row $jid]
         set exists [$self exists -acc $jid]
 
         if {$exists && [dict exists $fields -fast_token]} {
@@ -465,8 +472,10 @@ snit::type tacky_account {
     # door they come in by -- the storage stores what it is given, and a
     # port of "abc" would otherwise surface as a failed connect with nothing
     # to say why. `add` asks before it makes the row, so a refusal leaves no
-    # half-made account (the audit of 2026-10-08, S20).
-    method ValidateFields {fields} {
+    # half-made account (the audit of 2026-10-08, S20). ROW is the account's
+    # row as it stands, "" for none: what the fields leave of it is checked
+    # too, so a `set -i2p 1` on a row with tor 1 is refused.
+    method ValidateFields {fields {row {}}} {
         dict for {key value} $fields {
             if {$key eq "-acc" || $key in $transport_opts} continue
             set field [string range $key 1 end]
@@ -483,17 +492,33 @@ snit::type tacky_account {
             if {$field eq "proxy"} {
                 ::tacky::xmpp::proxy::parse $value
             }
-            if {$field eq "tor" && $value ne "" && ![string is boolean -strict $value]} {
-                error "Invalid tor: $value (0 or 1)"
+            if {$field in {tor i2p} && $value ne "" && ![string is boolean -strict $value]} {
+                error "Invalid $field: $value (0 or 1)"
             }
+        }
+        # Tor and I2P are two routes, not one: the row the write leaves --
+        # ROW's columns under the fields' -- goes through one at most.
+        set on {}
+        foreach field {tor i2p} {
+            if {[dict exists $fields -$field]} {
+                set v [dict get $fields -$field]
+            } elseif {[dict exists $row $field]} {
+                set v [dict get $row $field]
+            } else {
+                set v ""
+            }
+            if {$v ne "" && $v} { lappend on $field }
+        }
+        if {[llength $on] == 2} {
+            error "Invalid i2p: an account goes through Tor or through I2P, not both"
         }
     }
 
     method set {args} {
         set jid [dict get $args -acc]
-        $self Require $jid
+        set row [$self Require $jid]
         set id [$self Id $jid]
-        $self ValidateFields $args
+        $self ValidateFields $args $row
 
         set changes {}
         set enable ""
@@ -568,9 +593,10 @@ snit::type tacky_account {
     method Route {row} {
         set url [expr {[dict exists $row proxy] ? [dict get $row proxy] : ""}]
         set tor [expr {[dict exists $row tor] && [dict get $row tor] ne "" && [dict get $row tor]}]
+        set i2p [expr {[dict exists $row i2p] && [dict get $row i2p] ne "" && [dict get $row i2p]}]
         set key [expr {[dict exists $row jid] ? [dict get $row jid] : ""}]
-        if {$url eq "" && !$tor} { return "" }
-        return [::tacky::xmpp::proxy::route $url $tor $key]
+        if {$url eq "" && !$tor && !$i2p} { return "" }
+        return [::tacky::xmpp::proxy::route $url $tor $key $i2p]
     }
 
     # The account's route, for transfer.tcl (TlsOverrides' neighbour): ""
@@ -588,7 +614,12 @@ snit::type tacky_account {
     # cannot take ends the calls and group calls under way, whose media
     # would otherwise go on around the proxy (calls.tcl Blocked).
     method RouteChanged {jid row client before after} {
-        jlog inform "the account's connections now go [expr {$after eq "" ? "directly" : "through [::tacky::xmpp::proxy::endpoint [expr {[dict get $row proxy] ne "" ? [dict get $row proxy] : $::tacky::xmpp::proxy::TOR_DEFAULT}]]"}]" -acc $jid
+        set url [dict get $row proxy]
+        if {$url eq ""} {
+            set url [expr {[dict exists $row i2p] && [dict get $row i2p] ne "" && [dict get $row i2p]
+                ? $::tacky::xmpp::proxy::I2P_DEFAULT : $::tacky::xmpp::proxy::TOR_DEFAULT}]
+        }
+        jlog inform "the account's connections now go [expr {$after eq "" ? "directly" : "through [::tacky::xmpp::proxy::endpoint $url]"}]" -acc $jid
         if {$client eq ""} return
         if {[catch {$client jinglefile AdvertiseDataChannel} err]} {
             jlog warn "the data channel's feature after the route change: $err" -acc $jid
