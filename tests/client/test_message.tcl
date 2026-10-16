@@ -895,6 +895,68 @@ test message-live-resumed-stamp-before-the-session-uses-arrival \
         expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
     } -result {1}
 
+test message-live-resumed-sent-carbon-keeps-the-wrapper-stamp \
+    {a send of ours from another device, queued while the link was down and resent on resume, is stamped by the delay ejabberd puts on the carbon wrapper, not by its arrival} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_ready_resumed
+        set stamp [msg_recent_stamp]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id c1 -from user@test.example.com/pc -to alice@example.com/phone {
+                        j body -body "sent from the desktop"
+                    }
+                }
+            }
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp -body Resent
+        }]
+        set row [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $row is_outgoing] [expr {[dict get $row timestamp] == [ParseTimestamp $stamp]}]
+    } -result {1 1}
+
+test message-live-resumed-received-carbon-keeps-the-wrapper-stamp \
+    {a peer's message another device of ours received while this link was down, resent on resume as a carbon, keeps the wrapper's stamp} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_ready_resumed
+        set stamp [msg_recent_stamp]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id c2 -from alice@example.com/phone -to user@test.example.com/pc {
+                        j body -body "read on the desktop first"
+                    }
+                }
+            }
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp -body Resent
+        }]
+        set row [lindex [msg_store_latest alice@example.com] 0]
+        list [dict get $row is_outgoing] [expr {[dict get $row timestamp] == [ParseTimestamp $stamp]}]
+    } -result {0 1}
+
+test message-live-carbon-inner-server-looking-stamp-is-still-the-peers \
+    {a server-looking delay inside the forwarded copy of a received carbon, with none on the wrapper and no window open, is the peer's own and the row gets the arrival time} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        $::_client conn feed [j message -type chat -id l0 -from bob@example.com/pc { j body -body live }]
+        set before [clock microseconds]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id c3 -from alice@example.com/phone -to user@test.example.com/pc {
+                        j body -body "backdated by the peer"
+                        j delay -ns urn:xmpp:delay -from test.example.com -stamp 1970-01-02T00:00:00Z
+                    }
+                }
+            }
+        }]
+        expr {[dict get [lindex [msg_store_latest alice@example.com] 0] timestamp] >= $before}
+    } -result {1}
+
 # Audit N11: the resumed queue's stamps are bounded by the drop the resume
 # ends, not only by when the session began, which after days of resumes is
 # days ago.

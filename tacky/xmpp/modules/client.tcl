@@ -632,6 +632,19 @@ snit::type tacky_client {
             if {$fwd eq ""} return
             set inner [xsearch $fwd message -get node]
             if {$inner eq ""} return
+            # The wrapper's own <delay/> is the server's word on when it
+            # queued the carbon: the replay of a resumed stream stamps the
+            # wrapper (XEP-0198 §6, ejabberd's "Resent"), never the copy
+            # inside. It goes with the copy, ahead of any delay the copy
+            # carries, and the message module's LiveStamp judges it as it
+            # does the delay on a plain stanza, by who wrote it and when it
+            # came. Without this a carbon replayed at a wake was stamped
+            # at the wake, minutes after the send it copies, and sorted
+            # under what the peer wrote in between (2026-10-16).
+            set delays [xsearch $stanza delay -ns urn:xmpp:delay]
+            if {[llength $delays]} {
+                dict set inner children [concat $delays [dict get $inner children]]
+            }
             # An inner message we cannot address is as unusable as a
             # forged envelope: same empty return.
             set kindOut $kind
