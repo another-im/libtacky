@@ -66,7 +66,7 @@ check "settings round-trip" {[dict get $acc resource] eq "laptop" && [dict get $
 check "enabled decodes as a boolean" {[dict get $acc enabled] == 1}
 check "jid comes back" {[dict get $acc jid] eq "alice@example.com"}
 check "the account dict has exactly the keys it had, in order" \
-    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret}}
+    {[dict keys $acc] eq {account jid resource enabled password websocket_url host port tls proxy tor user_agent_id fast_token fast_token_mechanism fast_token_expiry fast_token_count oauth_token oauth_refresh_token oauth_token_endpoint oauth_client_id oauth_client_secret}}
 check "unset columns read as empty" {[dict get $acc websocket_url] eq "" && [dict get $acc port] eq "" && [dict get $acc fast_token] eq ""}
 
 # The trap this guards: toggling enabled must not wipe the password.
