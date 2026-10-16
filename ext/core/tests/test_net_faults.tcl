@@ -42,8 +42,8 @@ set l [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
 set port [lindex [fconfigure $l -sockname] 2]
 
 puts "-- a connect that cannot start"
-set r [faulted tacky_net_socket_new=0 {tacky::core::net::socket::connect 127.0.0.1 $port -command cb}]
-check "tacky_net_socket_new's NULL is IO, {TACKY tacky::core::net::socket 3 IO}" {[lindex $r 0] eq {TACKY tacky::core::net::socket 3 IO} && [string match {cannot start the connect*} [lindex $r 1]]}
+set r [faulted tacky_net_socket_new_via=0 {tacky::core::net::socket::connect 127.0.0.1 $port -command cb}]
+check "tacky_net_socket_new_via's NULL is IO, {TACKY tacky::core::net::socket 3 IO}" {[lindex $r 0] eq {TACKY tacky::core::net::socket 3 IO} && [string match {cannot start the connect*} [lindex $r 1]]}
 after 200 {set ::tick 0}; vwait ::tick
 check "and no CB comes of it" {[array size got] == 0}
 check "the next connect is fine" {[set t [tacky::core::net::socket::connect 127.0.0.1 $port -command cb]] ne "" && [wait_for {[info exists ::got($t)]}] && [dict get [lindex $got($t) 0] ok] == 1}

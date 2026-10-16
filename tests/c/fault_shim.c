@@ -10,7 +10,7 @@
  * real function (dlsym RTLD_NEXT) unless the environment variable
  * TACKY_FAULT names it:
  *
- *     TACKY_FAULT="tacky_net_tls_eof=2 flock=5 tacky_net_socket_new=0"
+ *     TACKY_FAULT="tacky_net_tls_eof=2 flock=5 tacky_net_socket_new_via=0"
  *
  * a space-separated list of NAME=CODE; a named function returns CODE without
  * calling the real one -- or, for one that returns a pointer, NULL; for
@@ -126,6 +126,21 @@ tacky_net_socket_new(tacky_str_t host, uint16_t port, uint32_t timeout_ms,
     REAL(tacky_net_socket_new);
     if (fault(__func__, &code)) return NULL;
     return real(host, port, timeout_ms, wake, ud);
+}
+
+/* What the core extension dials with since the proxy came (ext/core/net.c):
+ * every connect, a proxy named or not. */
+tacky_net_socket_t *
+tacky_net_socket_new_via(tacky_str_t host, uint16_t port, tacky_str_t proxy_host,
+                          uint16_t proxy_port, tacky_str_t proxy_username,
+                          tacky_str_t proxy_password, uint32_t timeout_ms,
+                          tacky_stream_wake_fn wake, void *ud)
+{
+    int code;
+    REAL(tacky_net_socket_new_via);
+    if (fault(__func__, &code)) return NULL;
+    return real(host, port, proxy_host, proxy_port, proxy_username, proxy_password,
+                timeout_ms, wake, ud);
 }
 
 int
