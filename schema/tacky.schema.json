@@ -538,6 +538,40 @@
         "name": {"type": "string", "doc": "A frame stream's name (a backend writing rtc-mv streams)."}
       }
     },
+    "GroupcallState": {
+      "doc": "A room's group call in one snapshot, as <State> and `get` give it: the room-level numbers, ours and every participant's leg.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "camera": {"type": "bool", "required": true, "doc": "Our camera is on: `video` at the join, then as set_video turns it."},
+        "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
+        "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
+        "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
+        "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
+        "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
+        "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
+        "preview": {"type": "GroupcallPreview", "required": true, "doc": "Our self-view for the whole call (see GroupcallCall.preview); empty when none."},
+        "reason": {"type": "string", "required": true, "doc": "With `ended`, why, as <Left> says it; `\"\"` for our own leave."},
+        "since": {"type": "timestamp_us", "required": true, "doc": "When we announced ourselves, 0 before."},
+        "video": {"type": "bool", "required": true, "doc": "We joined with video."},
+        "warning": {"type": "string", "required": true, "doc": "The call's last <Warning>, `\"\"` when none."}
+      }
+    },
+    "GroupcallStateParticipant": {
+      "doc": "One occupant in a GroupcallState.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "jid": {"type": "jid", "required": true, "doc": "Their real bare JID; `\"\"` in a room that hides it."},
+        "joined": {"type": "bool", "required": true, "doc": "They have announced the call (past <preparing/>)."},
+        "leg": {"type": "string", "required": true, "doc": "Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address)."},
+        "nick": {"type": "string", "required": true, "doc": "Their nick in the call's room."},
+        "reason": {"type": "string", "required": true, "doc": "With `ended` or `failed`, why; `\"\"` otherwise."},
+        "stream": {"type": "string", "required": true, "doc": "Their incoming video: a frame stream's name, or on the host backend the track's id; `\"\"` without."},
+        "video": {"type": "bool", "required": true, "doc": "They announced a video content."},
+        "warning": {"type": "string", "required": true, "doc": "The leg's last calls <Warning>, cleared when its media comes up again."}
+      }
+    },
     "GroupcallStatus": {
       "doc": "A room's group call as we see it, in it or not.",
       "kind": "object",
@@ -4485,6 +4519,17 @@
           },
           "reply": "string"
         },
+        "get": {
+          "kind": "request",
+          "doc": "The <State> of every call with something to show, as it stands: what a host re-seeds from after a restart or a reattach. A room with nothing to show (no call, or one we never saw) is left out.",
+          "since": "1.0.0-rc6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "doc": "Only the calls of this chat (bare or `?join`)."},
+            "jid": {"type": "jid", "doc": "Only this room's call."}
+          },
+          "reply": "list<GroupcallState>"
+        },
         "in_call": {
           "kind": "request",
           "doc": "Whether we are in (or joining) the room's call.",
@@ -4666,6 +4711,25 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The chat it was started from."},
             "jid": {"type": "jid", "required": true, "doc": "The call's room."}
+          }
+        },
+        "State": {
+          "doc": "A room's call in one snapshot (GroupcallState), for a host that draws from one rather than from the events it is made of: at most once per room per event-loop turn, and only when it changed. `ended` goes out once, ahead of <Left>; a last `idle` with count 0 and no participants means nothing is left to show for the room.",
+          "since": "1.0.0-rc6",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "camera": {"type": "bool", "required": true, "doc": "Our camera is on: `video` at the join, then as set_video turns it."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat the call belongs to (see GroupcallCall.chat); `\"\"` when none."},
+            "count": {"type": "int", "required": true, "doc": "Occupants announcing the call (not merely preparing), us included."},
+            "hosted": {"type": "bool", "required": true, "doc": "The call has a room of its own (see GroupcallCall.hosted)."},
+            "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
+            "participants": {"type": "list<GroupcallStateParticipant>", "required": true, "doc": "Every occupant announcing the call or preparing to, us left out; empty when ended."},
+            "phase": {"type": "string", "required": true, "doc": "`idle`: a call in a group chat of ours that we are not in (the banner's); `joining`: we are entering its room or preparing; `live`: we have announced ourselves; `ended`: we are out, or never got in, sent once."},
+            "preview": {"type": "GroupcallPreview", "required": true, "doc": "Our self-view for the whole call (see GroupcallCall.preview); empty when none."},
+            "reason": {"type": "string", "required": true, "doc": "With `ended`, why, as <Left> says it; `\"\"` for our own leave."},
+            "since": {"type": "timestamp_us", "required": true, "doc": "When we announced ourselves, 0 before."},
+            "video": {"type": "bool", "required": true, "doc": "We joined with video."},
+            "warning": {"type": "string", "required": true, "doc": "The call's last <Warning>, `\"\"` when none."}
           }
         },
         "VideoPreview": {
