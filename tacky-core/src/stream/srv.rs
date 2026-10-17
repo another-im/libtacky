@@ -19,10 +19,18 @@
 //! §3.2.1 step 3 applies: the domain itself on 5222 with STARTTLS -- which is
 //! what every client did before there was a lookup. The lookup is made to
 //! fail *fast* rather than well: a stub-resolver timeout of a few hundred
-//! milliseconds and one attempt, because on Android the system resolver's
-//! configuration is not readable (there is no `/etc/resolv.conf`), and an
-//! account there must fall back to its domain at once rather than hang
-//! behind a resolver that will never answer. A host that knows its server
+//! milliseconds and one attempt, because where the system resolver's
+//! configuration is not readable (a chroot, a sandbox) an account must
+//! fall back to its domain at once rather than hang behind a resolver that
+//! will never answer.
+//!
+//! Android has no `/etc/resolv.conf` either, so until 2026-10-17 every
+//! lookup there fell back, and a domain whose server is elsewhere
+//! (`narayana.im`, served from `xmpp.narayana.im`) refused the connection.
+//! There the query goes to the system's own resolver instead, through the
+//! NDK's DNS API (`android_res_nquery`, `<android/multinetwork.h>`, API
+//! 29; the app's floor is 30), which is netd's: the network's servers, its
+//! Private DNS and its cache, as every other app's lookups are. A host that knows its server
 //! names it with a host and port and never gets here; that is also the way
 //! round a broken or lying SRV set.
 //!
@@ -204,7 +212,127 @@ pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Candidate> {
 /// see the module documentation for the fallbacks. Never blocks for longer
 /// than the two queries' [`LOOKUP_TIMEOUT`]s.
 pub fn resolve(domain: &str) -> Vec<Candidate> {
+    #[cfg(target_os = "android")]
+    if android::available() {
+        let mut rng = random_below;
+        return candidates(domain, &mut android::lookup, &mut rng);
+    }
     resolve_from(domain, hickory_resolver::system_conf::read_system_conf())
+}
+
+/// Android's resolver, reached through libandroid's DNS API, looked up at
+/// run time: libandroid is in every app process, and naming it at link
+/// time would be one more library for every embedder to add.
+#[cfg(target_os = "android")]
+mod android {
+    use std::ffi::{CString, c_char, c_int, c_void};
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    use hickory_resolver::proto::op::Message;
+    use hickory_resolver::proto::rr::RData;
+
+    use super::SrvRecord;
+
+    /// How long one query may take. Longer than [`super::LOOKUP_TIMEOUT`]:
+    /// this resolver is known to be there, and a mobile network's first
+    /// query of a name can take a second or more.
+    const TIMEOUT: Duration = Duration::from_secs(2);
+
+    /// `NETWORK_UNSPECIFIED`: the default network, as getaddrinfo uses.
+    const NETWORK_UNSPECIFIED: u64 = 0;
+    const NS_C_IN: c_int = 1;
+    const NS_T_SRV: c_int = 33;
+
+    type NQuery = unsafe extern "C" fn(u64, *const c_char, c_int, c_int, u32) -> c_int;
+    type NResult = unsafe extern "C" fn(c_int, *mut c_int, *mut u8, usize) -> c_int;
+    type Cancel = unsafe extern "C" fn(c_int);
+
+    struct Api {
+        query: NQuery,
+        result: NResult,
+        cancel: Cancel,
+    }
+
+    fn api() -> Option<&'static Api> {
+        static API: OnceLock<Option<Api>> = OnceLock::new();
+        API.get_or_init(|| {
+            // SAFETY: dlopen and dlsym with NUL-terminated names; a symbol
+            // found is the NDK function of the signature declared above.
+            unsafe {
+                let lib = libc::dlopen(c"libandroid.so".as_ptr(), libc::RTLD_NOW);
+                if lib.is_null() {
+                    return None;
+                }
+                let sym = |name: &std::ffi::CStr| -> *mut c_void { libc::dlsym(lib, name.as_ptr()) };
+                let (q, r, c) = (sym(c"android_res_nquery"), sym(c"android_res_nresult"), sym(c"android_res_cancel"));
+                if q.is_null() || r.is_null() || c.is_null() {
+                    return None;
+                }
+                Some(Api {
+                    query: std::mem::transmute::<*mut c_void, NQuery>(q),
+                    result: std::mem::transmute::<*mut c_void, NResult>(r),
+                    cancel: std::mem::transmute::<*mut c_void, Cancel>(c),
+                })
+            }
+        })
+        .as_ref()
+    }
+
+    /// Whether the API is there (API 29 and up).
+    pub fn available() -> bool {
+        api().is_some()
+    }
+
+    /// One SRV query. An answer with no SRV records (NXDOMAIN among them)
+    /// is an empty list, which [`super::candidates`] falls back from.
+    pub fn lookup(name: &str) -> Result<Vec<SrvRecord>, String> {
+        let api = api().ok_or("no android_res_nquery")?;
+        let cname = CString::new(name).map_err(|e| e.to_string())?;
+        // SAFETY: a NUL-terminated name; the fd it answers is ours until
+        // android_res_nresult or android_res_cancel closes it.
+        let fd = unsafe { (api.query)(NETWORK_UNSPECIFIED, cname.as_ptr(), NS_C_IN, NS_T_SRV, 0) };
+        if fd < 0 {
+            return Err(format!("android_res_nquery: {}", std::io::Error::from_raw_os_error(-fd)));
+        }
+        let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        let ready = loop {
+            // SAFETY: one pollfd, ours.
+            let n = unsafe { libc::poll(&mut pfd, 1, TIMEOUT.as_millis() as c_int) };
+            if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break n;
+        };
+        if ready <= 0 {
+            // SAFETY: the query's fd, not yet answered; this closes it.
+            unsafe { (api.cancel)(fd) };
+            return Err("android_res_nquery: no answer".to_owned());
+        }
+        let mut rcode: c_int = 0;
+        let mut buf = vec![0u8; 8192];
+        // SAFETY: the answered fd, which this closes, and a buffer of the length given.
+        let n = unsafe { (api.result)(fd, &mut rcode, buf.as_mut_ptr(), buf.len()) };
+        if n < 0 {
+            return Err(format!("android_res_nresult: {}", std::io::Error::from_raw_os_error(-n)));
+        }
+        buf.truncate(n as usize);
+        let message = Message::from_vec(&buf).map_err(|e| e.to_string())?;
+        Ok(message
+            .answers()
+            .iter()
+            .filter_map(|record| match record.data() {
+                Some(RData::SRV(srv)) => Some(SrvRecord {
+                    priority: srv.priority(),
+                    weight: srv.weight(),
+                    port: srv.port(),
+                    target: srv.target().to_ascii(),
+                    direct_tls: false,
+                }),
+                _ => None,
+            })
+            .collect())
+    }
 }
 
 /// The resolver's configuration and options, as the machine's is read.
