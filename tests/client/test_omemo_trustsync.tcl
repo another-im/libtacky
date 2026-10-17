@@ -291,3 +291,33 @@ test omemo-trustsync-merged-list-goes-up-when-the-node-is-behind {a decision tak
             list [lindex $e 1] [lindex $e 3]
         }]
     } -result {trusted {{4242 trusted} {5151 untrusted}}}
+
+test omemo-trustsync-decision-about-this-device-is-carried-not-applied {what another own device decided about this one is kept and goes up with this device's list, never applied here, so once the lists hold the same decisions neither device puts its list up again (two devices that verified each other used to republish at every event of the other's)} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        ::drafts_h::settle $acc
+        set me [dict get [::drafts_h::self $::_client] dev]
+        set myFp [$::_client omemo Fingerprint $acc $me]
+        set otherFp [$::_client omemo Fingerprint $acc 777]
+        set mine [lindex [lmap e [$::_client omemo decisionsSnapshot] {
+            if {[dict get $e device] != 777} continue
+            dict get $e ts
+        }] 0]
+        # The other device's list as it was before: its decision about this
+        # one alone. Ours goes up again with both.
+        set ts [expr {[clock microseconds] + 1000000}]
+        ot_event [ot_from_other $other $ts [list [list $acc $me $myFp trusted $ts]]]
+        ::drafts_h::settle $acc
+        set carried [lsort [lmap e [ot_opened $other] { list [lindex $e 1] [lindex $e 3] }]]
+        # Its next list holds both: nothing goes up.
+        set before [ot_stored]
+        set ts2 [expr {$ts + 1000000}]
+        ot_event [ot_from_other $other $ts2 [list [list $acc $me $myFp trusted $ts] \
+            [list $acc 777 $otherFp trusted $mine]]]
+        ::drafts_h::settle $acc
+        list $carried [expr {$carried eq [lsort [list [list $me trusted] {777 trusted}]]}] \
+            [expr {[ot_stored] eq $before}] $::ot_events
+    } -match glob -result {* 1 1 {}}
