@@ -328,6 +328,33 @@ test media-failed-emits-failed {a failed pc surfaces as <Failed> and forgets the
             [dict exists [calls_state] $sid]]
     } -result {{<Failed> -sid SID -outcome failed -direction out -duration_ms 0 -video 0 -reason {media path failed (ICE/DTLS)}} 0}
 
+# The JMI <finish/> is not enough for a peer that ends a session only on
+# session-terminate: another.im's Android app kept such a call up with
+# its video frozen (2026-10-17).
+test media-failed-terminates {a failed pc tells the peer with session-terminate connectivity-error} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        # The offer out: from here the peer holds a Jingle session.
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        mockrtc::fire [media_pc $sid] connectionState state failed
+        set jingle [media_jingle_sent]
+        list [xsearch $jingle -get @action] [expr {[xsearch $jingle -get @sid] eq $sid}] \
+            [xsearch $jingle reason connectivity-error -get tag]
+    } -result {session-terminate 1 connectivity-error}
+
+test media-closed-terminates {a pc that closes on a live call tells the peer with session-terminate success} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        # The offer out: from here the peer holds a Jingle session.
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        mockrtc::fire [media_pc $sid] connectionState state connected
+        mockrtc::fire [media_pc $sid] connectionState state closed
+        set jingle [media_jingle_sent]
+        list [xsearch $jingle -get @action] [expr {[xsearch $jingle -get @sid] eq $sid}] \
+            [xsearch $jingle reason success -get tag] \
+            [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
+    } -result {session-terminate 1 success ended}
+
 test media-closed-ends-call {a closed pc surfaces as <Ended> and forgets the call} \
     {*}$media_env -body {
         set sid [media_caller]

@@ -1446,13 +1446,25 @@ snit::type tacky_calls {
                     -since [dict get $Calls $sid answered_ts]
             }
             ended      {
+                # The peer is told in Jingle too, as on a fatal media error:
+                # Finish's JMI <finish/> alone leaves a peer that ends sessions
+                # only on session-terminate (another.im's Android app) in the
+                # call, its video frozen.
+                set call [dict get $Calls $sid]
                 $self TeardownMedia $sid
+                if {[dict get $call jingle]} {
+                    $self SendTerminate $sid [dict get $call peer] success
+                }
                 # The media path closed under us before it ever connected:
                 # that is a failure, whatever the backend calls it.
                 $self Finish $sid [$self Outcome $sid failed] "media path closed"
             }
             failed     {
+                set call [dict get $Calls $sid]
                 $self TeardownMedia $sid
+                if {[dict get $call jingle]} {
+                    $self SendTerminate $sid [dict get $call peer] connectivity-error
+                }
                 $self Finish $sid failed "media path failed (ICE/DTLS)" Failed
             }
         }
