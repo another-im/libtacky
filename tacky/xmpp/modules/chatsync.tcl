@@ -378,12 +378,19 @@ snit::type tacky_chatsync {
     # Every chat a policy was set for, rooms as room@service?join.
     method policyChats {} { dict keys $Mutes }
 
+    # A room's mute is a mute: its mentions stop alerting too (a room's
+    # default already has it muted with mentions through, so a mute that
+    # kept them changed nothing but the end), and the push lists hold it as
+    # muted rather than mentions-only (push.tcl MuteLists, notify ownLevel).
+    # Unmute puts the mentions back (below). A 1:1 chat's mentions flag
+    # plays no part in its alerts (ownLevel) and is kept as it was.
     tackymethod mute {args} {
         array set opts {-until never}
         array set opts $args
         set jid $opts(-jid)
         set pol [$client notify get -chat $jid]
-        $client notify set -chat $jid -muted 1 -mentions [dict get $pol mentions] \
+        set mentions [expr {[string match {*\?join} $jid] ? 0 : [dict get $pol mentions]}]
+        $client notify set -chat $jid -muted 1 -mentions $mentions \
             -until [UntilToEpoch $opts(-until)]
         return [$client notify get -chat $jid]
     }

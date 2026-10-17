@@ -178,6 +178,19 @@ test mute-unmute-room-is-mentions-only \
         list $after $list [mute_policy $room]
     } -result {{1 1 {}} {{room@conf.example.com?join 1 1 {}}} {0 1 {}}}
 
+test mute-room-is-quiet \
+    {chats mute on a room turns its mentions off too, so the room is muted outright (notify ownLevel none) and published so; chats unmute puts it back on mentions only} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid $room
+        set muted [mute_policy $room]
+        set level [dict get [$::_client notify ownLevel $room] level]
+        set list [mute_published_list]
+        tacky chats unmute -acc $acc -jid $room
+        list $muted $level $list [mute_policy $room]
+    } -result {{1 0 never} none {{room@conf.example.com?join 1 0 never}} {1 1 {}}}
+
 test mute-settings-event-carries-until {notify <Settings> reports the mute with its until} \
     {*}$mute_env -body {
         set ::settings {}

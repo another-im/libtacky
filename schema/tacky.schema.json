@@ -3444,7 +3444,7 @@
         },
         "mute": {
           "kind": "request",
-          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices.",
+          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (its default is muted with mentions through); `unmute` puts it back on mentions only.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
