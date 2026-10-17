@@ -6289,7 +6289,10 @@ snit::type tacky_omemo {
     # never pins anything (invariant 3); until then it waits (RetryDecisions).
     # A synced `trusted` ends blind trust for the JID, as a verification here
     # does. A compromised device moves only by an `accepted` for the key it
-    # claims. This device is never in it.
+    # claims. What another device of ours decided about this one is kept and
+    # carried on, never applied (no device decides its own trust): a list
+    # this device published without it would lack what that device holds,
+    # and each would put its list up again at every event of the other's.
     variable Decisions {}
     variable DecisionsLoaded 0
     # {jid dev} -> 1: waiting decisions to try again at idle.
@@ -6351,9 +6354,10 @@ snit::type tacky_omemo {
     }
 
     # Decisions from another device of ours (checked by pte_seal): each
-    # newer than the one kept for its device replaces it and is tried here. 1
-    # when what is kept here has something the list lacks or holds older, so
-    # the list should go up again.
+    # newer than the one kept for its device replaces it and is tried here,
+    # one about this device kept as done and never tried. 1 when what is kept
+    # here has something the list lacks or holds older, so the list should go
+    # up again.
     method applyRemoteDecisions {entries} {
         if {$Keys eq ""} { return 0 }
         $self LoadDecisions
@@ -6363,11 +6367,11 @@ snit::type tacky_omemo {
             set dev [dict get $e device]
             set k [list $jid $dev]
             dict set seen $k [dict get $e ts]
-            if {$jid eq $accountJid && $dev == $Device} continue
             if {[dict exists $Decisions $k] && [dict get $Decisions $k ts] >= [dict get $e ts]} continue
+            set own [expr {$jid eq $accountJid && $dev == $Device}]
             $self PutDecision $jid $dev [dict create fp [dict get $e fingerprint] \
-                state [dict get $e state] ts [dict get $e ts] done 0]
-            $self TryDecision $jid $dev
+                state [dict get $e state] ts [dict get $e ts] done $own]
+            if {!$own} { $self TryDecision $jid $dev }
         }
         dict for {k d} $Decisions {
             if {![dict exists $seen $k] || [dict get $seen $k] < [dict get $d ts]} { return 1 }
