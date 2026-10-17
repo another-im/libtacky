@@ -30,9 +30,11 @@
 //! There the query goes to the system's own resolver instead, through the
 //! NDK's DNS API (`android_res_nquery`, `<android/multinetwork.h>`, API
 //! 29; the app's floor is 30), which is netd's: the network's servers, its
-//! Private DNS and its cache, as every other app's lookups are. A host that knows its server
-//! names it with a host and port and never gets here; that is also the way
-//! round a broken or lying SRV set.
+//! Private DNS and its cache, as every other app's lookups are, each of the
+//! two queries given 2 s (`android::TIMEOUT`) rather than [`LOOKUP_TIMEOUT`].
+//!
+//! A host that knows its server names it with a host and port and never
+//! gets here; that is also the way round a broken or lying SRV set.
 //!
 //! One thing is not fallen back from: an `_xmpp-client` answer whose only
 //! target is `.`. RFC 2782 defines that as "the service is decidedly not
@@ -210,7 +212,8 @@ pub fn resolve_with(domain: &str, lookup: &SrvLookup) -> Vec<Candidate> {
 
 /// Look the domain up with the system's resolver and answer what to dial;
 /// see the module documentation for the fallbacks. Never blocks for longer
-/// than the two queries' [`LOOKUP_TIMEOUT`]s.
+/// than the two queries' [`LOOKUP_TIMEOUT`]s (on Android, their
+/// `android::TIMEOUT`s).
 pub fn resolve(domain: &str) -> Vec<Candidate> {
     #[cfg(target_os = "android")]
     if android::available() {
@@ -220,6 +223,34 @@ pub fn resolve(domain: &str) -> Vec<Candidate> {
     resolve_from(domain, hickory_resolver::system_conf::read_system_conf())
 }
 
+/// The SRV records of a DNS answer as it came off the wire (what Android's
+/// resolver hands back): records of other types (a CNAME on the way) are
+/// passed over, and an answer with none, NXDOMAIN among them, is an empty
+/// list, which [`candidates`] falls back from. Which name was asked, and so
+/// `direct_tls`, is [`candidates`]' to set.
+#[cfg(any(target_os = "android", test))]
+fn srv_answer(wire: &[u8]) -> Result<Vec<SrvRecord>, String> {
+    use hickory_resolver::proto::op::Message;
+    use hickory_resolver::proto::rr::RData;
+    let message = Message::from_vec(wire).map_err(|e| e.to_string())?;
+    Ok(message
+        .answers()
+        .iter()
+        .filter_map(|record| match record.data() {
+            Some(RData::SRV(srv)) => Some(SrvRecord {
+                priority: srv.priority(),
+                weight: srv.weight(),
+                port: srv.port(),
+                // As the system resolver will look it up: an IDN target
+                // stays punycode.
+                target: srv.target().to_ascii(),
+                direct_tls: false,
+            }),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Android's resolver, reached through libandroid's DNS API, looked up at
 /// run time: libandroid is in every app process, and naming it at link
 /// time would be one more library for every embedder to add.
@@ -227,17 +258,14 @@ pub fn resolve(domain: &str) -> Vec<Candidate> {
 mod android {
     use std::ffi::{CString, c_char, c_int, c_void};
     use std::sync::OnceLock;
-    use std::time::Duration;
-
-    use hickory_resolver::proto::op::Message;
-    use hickory_resolver::proto::rr::RData;
+    use std::time::{Duration, Instant};
 
     use super::SrvRecord;
 
     /// How long one query may take. Longer than [`super::LOOKUP_TIMEOUT`]:
     /// this resolver is known to be there, and a mobile network's first
     /// query of a name can take a second or more.
-    const TIMEOUT: Duration = Duration::from_secs(2);
+    pub const TIMEOUT: Duration = Duration::from_secs(2);
 
     /// `NETWORK_UNSPECIFIED`: the default network, as getaddrinfo uses.
     const NETWORK_UNSPECIFIED: u64 = 0;
@@ -296,9 +324,12 @@ mod android {
             return Err(format!("android_res_nquery: {}", std::io::Error::from_raw_os_error(-fd)));
         }
         let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // A signal restarts the wait for what is left of it, not for all of it.
+        let deadline = Instant::now() + TIMEOUT;
         let ready = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
             // SAFETY: one pollfd, ours.
-            let n = unsafe { libc::poll(&mut pfd, 1, TIMEOUT.as_millis() as c_int) };
+            let n = unsafe { libc::poll(&mut pfd, 1, left.as_millis() as c_int) };
             if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;
             }
@@ -317,21 +348,7 @@ mod android {
             return Err(format!("android_res_nresult: {}", std::io::Error::from_raw_os_error(-n)));
         }
         buf.truncate(n as usize);
-        let message = Message::from_vec(&buf).map_err(|e| e.to_string())?;
-        Ok(message
-            .answers()
-            .iter()
-            .filter_map(|record| match record.data() {
-                Some(RData::SRV(srv)) => Some(SrvRecord {
-                    priority: srv.priority(),
-                    weight: srv.weight(),
-                    port: srv.port(),
-                    target: srv.target().to_ascii(),
-                    direct_tls: false,
-                }),
-                _ => None,
-            })
-            .collect())
+        super::srv_answer(&buf)
     }
 }
 
@@ -558,6 +575,47 @@ mod tests {
             Ok(if name.starts_with("_xmpps-") { vec![rec(0, 0, 5223, "tls.example.com.")] } else { vec![rec(0, 0, 0, ".")] })
         };
         assert_eq!(targets(&candidates("example.com", &mut direct_only, &mut zero)), ["direct-tls tls.example.com:5223"]);
+    }
+
+    /// Android's path takes the resolver's answer as it came off the wire:
+    /// the SRV records in it, a CNAME on the way passed over, an IDN target
+    /// left in punycode, NXDOMAIN nothing, a truncated packet an error; and
+    /// what the `_xmpps-client` query answered still dials direct TLS,
+    /// since [`candidates`] marks the records by the name asked.
+    #[test]
+    fn a_wire_answer_gives_its_srv_records_and_the_name_asked_decides_the_kind() {
+        use hickory_resolver::proto::op::{Message, MessageType, ResponseCode};
+        use hickory_resolver::proto::rr::rdata::{CNAME, SRV};
+        use hickory_resolver::proto::rr::{Name, RData, Record};
+        let wire = |owner: &str, srv: &[(u16, u16, u16, &str)]| {
+            let mut m = Message::new();
+            m.set_message_type(MessageType::Response);
+            let owner = Name::from_ascii(owner).unwrap();
+            let alias = CNAME(Name::from_ascii("alias.example.test.").unwrap());
+            m.add_answer(Record::from_rdata(owner.clone(), 60, RData::CNAME(alias)));
+            for (p, w, port, target) in srv {
+                let srv = SRV::new(*p, *w, *port, Name::from_ascii(target).unwrap());
+                m.add_answer(Record::from_rdata(owner.clone(), 60, RData::SRV(srv)));
+            }
+            if srv.is_empty() {
+                m.set_response_code(ResponseCode::NXDomain);
+            }
+            m.to_vec().unwrap()
+        };
+        let tls = wire("_xmpps-client._tcp.example.test.", &[(0, 0, 5223, "xn--bcher-kva.example.test.")]);
+        let tcp = wire("_xmpp-client._tcp.example.test.", &[(5, 0, 5222, "xmpp.example.test.")]);
+        let none = wire("_xmpp-client._tcp.example.test.", &[]);
+        assert_eq!(srv_answer(&tls).unwrap(), vec![rec(0, 0, 5223, "xn--bcher-kva.example.test.")]);
+        assert_eq!(srv_answer(&none).unwrap(), Vec::new());
+        assert!(srv_answer(&tls[..tls.len() - 3]).is_err());
+        let mut lookup = |name: &str| srv_answer(if name.starts_with("_xmpps-") { &tls } else { &tcp });
+        let mut first = |_| 0;
+        assert_eq!(
+            targets(&candidates("example.test", &mut lookup, &mut first)),
+            ["direct-tls xn--bcher-kva.example.test:5223", "starttls xmpp.example.test:5222"]
+        );
+        let mut lookup = |_: &str| srv_answer(&none);
+        assert_eq!(targets(&candidates("example.test", &mut lookup, &mut first)), ["starttls example.test:5222"]);
     }
 
     /// A record with a real target and port 0 names no port to dial, and is
