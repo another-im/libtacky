@@ -502,7 +502,12 @@ snit::type tacky_chatlist {
         dict set entry muted_until [dict get $policy until]
         dict set entry notify [expr {![dict get $policy muted] ? "all"
             : [dict get $policy mentions] ? "mentions" : "none"}]
-        set draft [$client chatsync draftFor $chatJid]
+        # The draft is chatsync's, which is built after this module: its
+        # constructor applies the mute mirror, and each notify <Settings>
+        # that raises rebuilds the row here before the client has the
+        # component (an error logged per muted chat at every start). A row
+        # built that early has no draft yet; chats <Draft> brings it.
+        if {[catch {$client chatsync draftFor $chatJid} draft]} { set draft "" }
         dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
         dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
         if {![dict exists $entry name]} { dict set entry name "" }
