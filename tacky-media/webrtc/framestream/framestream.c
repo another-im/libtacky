@@ -363,7 +363,18 @@ TfsStream *tfs_stream_create(const char *dir)
      * connect in that window and receive the decoded far-end video. The
      * name is then a hard link to the bound inode, which connect resolves
      * like the bound path, and link() fails rather than replace a name
-     * already taken. */
+     * already taken.
+     *
+     * Android's SELinux policy denies apps link() on their own files
+     * (`neverallow all_untrusted_apps file_type:file link`, and the default
+     * create_file_perms carry no link since 2015), so there every stream
+     * failed and a call had no video (the user's Pixel 9, 2026-10-17:
+     * "avc: denied { link } ... tclass=sock_file"). There the bound socket
+     * is renamed to its name instead, which those perms do allow: the same
+     * inode, already 0600, moved out of the private directory. rename()
+     * would replace a name already taken, so a name that exists is passed
+     * over first; in a sticky /tmp another user's file cannot be replaced
+     * anyway. */
     struct sockaddr_un a;
     char priv[sizeof(s->name)], bound[sizeof(s->name) + 2];
     if (snprintf(priv, sizeof(priv), "%s/.tv-XXXXXX", dir) >= (int)sizeof(priv)
@@ -402,6 +413,15 @@ TfsStream *tfs_stream_create(const char *dir)
         }
         if (link(bound, s->name) == 0) {
             named = 1;
+        } else if (errno == EACCES || errno == EPERM) {
+            struct stat st;
+            if (lstat(s->name, &st) == 0) continue;
+            if (rename(bound, s->name) == 0) {
+                named = 1;
+            } else {
+                TFS_ERR("stream_create: rename %s: %s", s->name, strerror(errno));
+                break;
+            }
         } else if (errno != EEXIST) {
             TFS_ERR("stream_create: link %s: %s", s->name, strerror(errno));
             break;
