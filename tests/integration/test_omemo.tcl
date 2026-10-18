@@ -551,4 +551,30 @@ namespace eval ::test::omemo_int {
                 api_refuses_compromised $comprRefused \
                 changed_key_keeps_trust $states new_key_recorded $newKey
         } -result {send_failed_when_untrusted 1 roundtrip_after_retrust {after re-trust} api_refuses_compromised 1 changed_key_keeps_trust trusted new_key_recorded 1}
+
+    # 10. A new device of the account, whose archive holds only messages
+    # encrypted for the device before it, lists the chat all the same
+    # (anotherim-js #26): every message is in an unreadable run, so the row
+    # has no last_message, and the run's stamp is its last_activity.
+    test omemo-int-unreadable-only-chat-listed \
+        {a chat whose archive this new device cannot read is still in the chat list} \
+        {*}$common -body {
+            sendOmemo "for the device before"
+            catch {tacky destroy}
+            server_tacky
+            ::test::omemo_int::coldSetup
+            set client [tacky client $::test::omemo_int::TESTER]
+            set row ""
+            foreach e [$client chatlist get] {
+                if {[dict get $e jid] eq $::test::omemo_int::BOT} { set row $e }
+            }
+            set runs 0
+            foreach m [::test::omemo_int::chatRows $client $::test::omemo_int::BOT 500] {
+                if {[dict getdef $m unreadable ""] ne ""} { incr runs }
+            }
+            list listed [expr {$row ne ""}] \
+                dated [expr {$row ne "" && [dict get $row last_activity] > 0}] \
+                preview [expr {$row ne "" && [dict exists $row last_message]}] \
+                unreadable_rows [expr {$runs > 0}]
+        } -result {listed 1 dated 1 preview 0 unreadable_rows 1}
 }
