@@ -56,7 +56,11 @@
 #   verified: the rule an item is sealed under, OwnDeviceTrusted), and it
 #   then opens with this device's key. Anything else is refused with a fixed
 #   reason, never the content; one that is merely not sealed to this device
-#   (it joined later) is told apart (UNREADABLE). The nodes are whitelist,
+#   (it joined later), or signed by a device that may be ours whose key OMEMO
+#   has not seen yet (on our list, or no list of ours in yet: its bundle is
+#   still on the way at a connect), is told apart (UNREADABLE), and read
+#   again when our own devices change (omemo <TrustList> for our JID). The
+#   nodes are whitelist,
 #   so no contact writes them, but the server does, and it holds every
 #   device's public seal key (it serves the keys node), so it could seal an
 #   item of its own making to our devices; that is why a sealed item without
@@ -289,7 +293,13 @@ snit::type tacky_pte_seal {
         if {$h eq ""} {
             return -code error -errorcode {TACKY_PTE_SEAL UNREADABLE} "no OMEMO identity"
         }
-        if {[catch {$self Verify $h $context $ts $node} r]} {
+        if {[catch {$self Verify $h $context $ts $node} r opts]} {
+            # A device of ours whose key OMEMO has not seen yet (its bundle
+            # still on the way at a connect) is not read now, as one not
+            # sealed to us, rather than refused.
+            if {[lindex [dict get $opts -errorcode] 1] eq "UNKNOWN"} {
+                return -code error -errorcode {TACKY_PTE_SEAL UNREADABLE} $r
+            }
             return -code error -errorcode {TACKY_PTE_SEAL REFUSED} $r
         }
         if {$signer eq "verified" && $r != [$h device_id] && ![OwnDeviceVerified $h [$h account_jid] $r]} {
@@ -376,6 +386,11 @@ snit::type tacky_pte_seal {
     method Verify {h context ts node} {
         set acc [$h account_jid]
         lassign [::xmpp::client::pte_seal::signature $acc $context $ts $node] dev msg sig
+        if {![catch {$h verify $acc $dev $msg $sig} verdict] && $verdict eq "unknown"
+                && [$h mayBeOwn $dev]} {
+            return -code error -errorcode {TACKY_PTE_SEAL UNKNOWN} \
+                "signed by a device of ours whose key is not known here yet"
+        }
         if {[catch {$h verify $acc $dev $msg $sig} verdict]
                 || $verdict ne "ok"} {
             error "the signature does not verify under a device of ours"
@@ -533,7 +548,11 @@ snit::type tacky_pte_seal {
 # the read, the list here goes up when it is ahead of the node (-ahead; by
 # default its stamp newer than nodeTs): the node held nothing, something
 # older, or nothing readable. A PEP event is read the same way, and publishes
-# nothing unless the list merges (-merge).
+# nothing unless the list merges (-merge). A node whose item was not read for
+# want of something about our own devices (not sealed to this device, its
+# signer's key not in yet, its signer not verified for -signer verified) is
+# read again when those change (omemo <TrustList> for our JID). pte_seal seals
+# the item again for an own device that joins later.
 #
 # A change here is published by the owner (`publish`) once the session is
 # ready; one made while it is not waits for the next <Ready>, whose read then
@@ -581,6 +600,12 @@ snit::type tacky_pte_list {
     variable NodeTs 0
     # 1 once this connection logged that the server keeps nothing private.
     variable NoPepLogged 0
+    # 1 when an item of the node was not read this connection for want of
+    # something about our own devices (not sealed to this device, its signer's
+    # key not in yet, its signer not verified): read again when those change.
+    variable Unread 0
+    # The pending re-read (after idle); "" for none.
+    variable RereadToken ""
 
     constructor args {
         $self configurelist $args
@@ -593,9 +618,11 @@ snit::type tacky_pte_list {
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client bus subscribe $self <Interrupted> [mymethod OnDown]
         $client bus subscribe $self omemo:<IdentityReady> [mymethod OnIdentity]
+        $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
     }
 
     destructor {
+        after cancel $RereadToken
         catch {$client pubsub unhandler $node}
         catch {$client bus unsubscribe $self}
     }
@@ -608,9 +635,24 @@ snit::type tacky_pte_list {
         set NoPepLogged 0
         set Ready 0
         set NodeTs 0
+        $self Read
+    }
+
+    method Read {} {
+        set RereadToken ""
+        set Unread 0
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $node
         }] -command [mymethod OnResult]
+    }
+
+    # Our own devices changed (a key in, a device verified): an item not
+    # read for their sake is read again, once however many changes come in
+    # one turn, and applies if it is still the newer.
+    method OnTrustList {args} {
+        if {!$Ready || !$Unread || $RereadToken ne "" || ![dict exists $args -jid]} return
+        if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
+        set RereadToken [after idle [mymethod Read]]
     }
 
     # A resumed stream kept the node's events; the list here is what it was.
@@ -683,11 +725,13 @@ snit::type tacky_pte_list {
                 UNREADABLE {
                     jlog debug "pte_seal: $options(-list) on the server is not readable here: $xml"
                     $self SawStamp $ts
+                    set Unread 1
                 }
                 UNVERIFIED {
                     # What changes OMEMO itself comes only from a device the
-                    # user verified.
+                    # user verified; read again once one is (OnTrustList).
                     jlog debug "pte_seal: $options(-list) on the server was ignored: $xml"
+                    set Unread 1
                 }
                 default { $self Refused $xml }
             }

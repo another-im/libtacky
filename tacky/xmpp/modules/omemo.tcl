@@ -47,6 +47,7 @@
 #   usableAnnounced, trustOf, senderUntrusted, retireDevice, listed_device_id
 #   handle            this module once the identity exists, "" before: what
 #                     pte_seal signs and checks with
+#   mayBeOwn          whether a device id may be one of ours (pte_seal)
 #
 # Internal bus events:
 #   omemo:<SessionReady>        -jid J    a peer became sendable-to
@@ -6066,6 +6067,17 @@ snit::type tacky_omemo {
             if {$dev in [dict getdef $Lists [list $jid $p] {}]} { lappend out $p }
         }
         return $out
+    }
+
+    # Whether $dev may be a device of ours: one of our lists names it, or
+    # none of them is in yet this connection (pte_seal: an item signed by a
+    # device whose key has not come is not read yet rather than refused).
+    method mayBeOwn {dev} {
+        if {[llength [$self ListedProfiles $accountJid $dev]]} { return 1 }
+        foreach p $::xmpp::client::omemo::PROFILES {
+            if {[dict exists $Lists [list $accountJid $p]]} { return 0 }
+        }
+        return 1
     }
 
 

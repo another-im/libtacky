@@ -12,7 +12,11 @@
 # before PTE, so it does not lose their sync. Each is logged once a
 # connection, never with the content. A device that joins later reads a
 # draft once another device saves it again, the mute list and the pins once
-# they next change.
+# they next change; until then it publishes no mute list or pins over the
+# account's (they carry no stamp to order them, and the others would take
+# its few entries as the whole list): a chat muted or pinned there meanwhile
+# is held, and goes up over the account's list once that list is read here,
+# its other chats kept.
 #
 # Read for one release, never written (so a device of v0.9.9-alpha3 or alpha4
 # and this one interoperate as far as they can): the sealed <draft
@@ -134,6 +138,22 @@ snit::type tacky_chatsync {
     # 1 once this connection logged a plaintext (urn:tacky:drafts:0)
     # item ignored.
     variable LegacyLogged 0
+    # node (mute, pins) -> what this connection knows of the list on the
+    # server: pending (not read yet), unreadable (an item there is not
+    # sealed to this device), known (read, absent, or one we may replace).
+    # Nothing is published over a list not known: a device that joined
+    # later would replace the account's whole list with its own few
+    # entries, which the others take as the truth. A node not in the dict
+    # (no <Ready> yet) is published to as before.
+    variable NodeState {}
+    # The chats whose mute policy or pins changed here while their node's
+    # list was not known: put back over that list once it is, and published.
+    variable HeldMutes {}
+    variable HeldPins {}
+    # 1 when a draft on the server was not readable here this connection.
+    variable DraftsUnread 0
+    # The pending re-read of what was not readable (after idle); "" for none.
+    variable RereadToken ""
 
     constructor args {
         $self configurelist $args
@@ -146,10 +166,12 @@ snit::type tacky_chatsync {
         $client caps addFeature $NS_DRAFT+notify
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
+        $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
         $self Load
     }
 
     destructor {
+        after cancel $RereadToken
         catch {$client pubsub unhandler $NS_MUTE}
         catch {$client pubsub unhandler $NS_DRAFT}
         catch {$client pubsub unhandler $NS_PINS}
@@ -220,15 +242,36 @@ snit::type tacky_chatsync {
         set NoPepLogged 0
         set PlainLogged 0
         set LegacyLogged 0
+        dict set NodeState $NS_MUTE pending
+        dict set NodeState $NS_PINS pending
+        after cancel $RereadToken
+        set RereadToken ""
+        $self Read $NS_MUTE OnMuteResult
+        $self Read $NS_DRAFT OnDraftResult
+        $self Read $NS_PINS OnPinsResult
+    }
+
+    method Read {node handler} {
+        if {$node eq $NS_DRAFT} { set DraftsUnread 0 }
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-            j items -node $NS_MUTE
-        }] -command [mymethod OnMuteResult]
-        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-            j items -node $NS_DRAFT
-        }] -command [mymethod OnDraftResult]
-        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-            j items -node $NS_PINS
-        }] -command [mymethod OnPinsResult]
+            j items -node $node
+        }] -command [mymethod $handler]
+    }
+
+    # Our own devices changed (a key in, a device's trust): what was not
+    # readable here may be now (another device sealed it to this one, or
+    # its signer's key came in), so it is read again, once per turn.
+    method OnTrustList {args} {
+        if {$RereadToken ne "" || ![dict exists $args -jid]} return
+        if {[jid norm [dict get $args -jid]] ne [jid norm [jid bare [$client cget -jid]]]} return
+        set RereadToken [after idle [mymethod Reread]]
+    }
+
+    method Reread {} {
+        set RereadToken ""
+        if {[dict getdef $NodeState $NS_MUTE ""] eq "unreadable"} { $self Read $NS_MUTE OnMuteResult }
+        if {[dict getdef $NodeState $NS_PINS ""] eq "unreadable"} { $self Read $NS_PINS OnPinsResult }
+        if {$DraftsUnread} { $self Read $NS_DRAFT OnDraftResult }
     }
 
     # -- pinned messages -------------------------------------------------
@@ -293,10 +336,17 @@ snit::type tacky_chatsync {
         return $out
     }
 
-    # Kept, published when the change is ours, and told for each chat.
+    # Kept, published when the change is ours (held while the list on the
+    # server is not known), and told for each chat.
     method PinsChanged {jids publish} {
         $client setting set -key $PINS_KEY -value $Pins
-        if {$publish} { $self PublishPins }
+        if {$publish} {
+            if {[$self Known $NS_PINS]} {
+                $self PublishPins
+            } else {
+                set HeldPins [lsort -unique [concat $HeldPins $jids]]
+            }
+        }
         foreach jid $jids {
             $client emit chats <PinnedMessages> -jid $jid -pins [$self pinned_messages -jid $jid]
         }
@@ -318,10 +368,28 @@ snit::type tacky_chatsync {
     }
 
     method OnPinsResult {stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} return
-        xsearch $stanza pubsub items item -script itemNode {
-            $self ApplyPinsItem $itemNode
+        set state known
+        if {[xsearch $stanza -get @type] ne "error"} {
+            xsearch $stanza pubsub items item -script itemNode {
+                set state [$self ApplyPinsItem $itemNode]
+            }
         }
+        $self PinsState $state
+    }
+
+    # Whether a list of ours may go up over what $node holds.
+    method Known {node} {
+        expr {![dict exists $NodeState $node] || [dict get $NodeState $node] eq "known"}
+    }
+
+    # The pins node's list is now known, or not readable here: what changed
+    # here meanwhile goes up once it is known (ApplyPinsItem put it back
+    # over a list it applied).
+    method PinsState {state} {
+        dict set NodeState $NS_PINS $state
+        if {$state ne "known" || ![llength $HeldPins]} return
+        set HeldPins {}
+        $self PublishPins
     }
 
     method OnPinsEvent {stanza} {
@@ -329,21 +397,23 @@ snit::type tacky_chatsync {
         if {[llength $eventNodes] == 0} return
         set eventNode [lindex $eventNodes 0]
         if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
-            $self ApplyPinsItem {}
+            $self PinsState [$self ApplyPinsItem {}]
             return
         }
         xsearch $eventNode items item -script itemNode {
-            $self ApplyPinsItem $itemNode
+            $self PinsState [$self ApplyPinsItem $itemNode]
         }
     }
 
-    # The remote list is the truth, as the mute list's is; every chat
-    # whose pins moved is told.
+    # The remote list is the truth, as the mute list's is, but for the
+    # chats changed here while it was not known; every chat whose pins
+    # moved is told. The node's state after it (PinsState).
     method ApplyPinsItem {itemNode} {
         set pinsNode ""
         if {$itemNode ne ""} {
             lassign [$self StatePayloadIn $NS_PINS $itemNode pins "the pins list"] status pinsNode
-            if {$status ne "apply"} return
+            if {$status eq "unreadable"} { return unreadable }
+            if {$status ne "apply"} { return known }
         }
         set remote {}
         if {$pinsNode ne ""} {
@@ -361,12 +431,20 @@ snit::type tacky_chatsync {
                 if {[llength $list]} { dict set remote $jid $list }
             }
         }
+        foreach jid $HeldPins {
+            if {[dict exists $Pins $jid]} {
+                dict set remote $jid [dict get $Pins $jid]
+            } else {
+                dict unset remote $jid
+            }
+        }
         set moved {}
         foreach jid [lsort -unique [concat [dict keys $Pins] [dict keys $remote]]] {
             if {[dict getdef $Pins $jid {}] ne [dict getdef $remote $jid {}]} { lappend moved $jid }
         }
         set Pins $remote
         if {[llength $moved]} { $self PinsChanged $moved 0 }
+        return known
     }
 
     # -- mute ------------------------------------------------------------
@@ -442,6 +520,10 @@ snit::type tacky_chatsync {
             mentions [AsBool $opts(-mentions)] until $until]
         $self SaveMutes
         if {$Applying} return
+        if {![$self Known $NS_MUTE]} {
+            set HeldMutes [lsort -unique [concat $HeldMutes [list $opts(-jid)]]]
+            return
+        }
         $self PublishMutes
     }
 
@@ -500,7 +582,8 @@ snit::type tacky_chatsync {
     # client's, or a device's without OMEMO: read for one release); {apply
     # ""} for an item with neither (the list emptied); {skip ""} for an
     # envelope that was refused or does not open here, which changes
-    # nothing (logged with one fixed reason, never the content).
+    # nothing (logged with one fixed reason, never the content), {unreadable
+    # ""} for one that is merely not sealed to this device.
     method StatePayloadIn {node itemNode tag what} {
         set enc [::xmpp::client::pte::find $itemNode]
         if {$enc eq ""} {
@@ -509,6 +592,7 @@ snit::type tacky_chatsync {
         if {[catch {$client pte_seal openPte $node [xsearch $itemNode -get @id] $enc} r opts]} {
             if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
                 jlog debug "chatsync: $what on the server is not readable here: $r"
+                return {unreadable ""}
             } else {
                 jlog inform "chatsync: $what on the server was refused: $r"
             }
@@ -535,13 +619,21 @@ snit::type tacky_chatsync {
     }
 
     method OnMuteResult {stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} return
-        set found 0
-        xsearch $stanza pubsub items item -script itemNode {
-            set found 1
-            $self ApplyMuteItem $itemNode
+        set state known
+        if {[xsearch $stanza -get @type] ne "error"} {
+            xsearch $stanza pubsub items item -script itemNode {
+                set state [$self ApplyMuteItem $itemNode]
+            }
         }
-        if {!$found} { return }
+        $self MutesState $state
+    }
+
+    # As PinsState, for the mute list.
+    method MutesState {state} {
+        dict set NodeState $NS_MUTE $state
+        if {$state ne "known" || ![llength $HeldMutes]} return
+        set HeldMutes {}
+        $self PublishMutes
     }
 
     method OnMuteEvent {stanza} {
@@ -550,11 +642,11 @@ snit::type tacky_chatsync {
         set eventNode [lindex $eventNodes 0]
         # The list emptied or gone: every chat back to its kind's default.
         if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
-            $self ApplyMuteItem {}
+            $self MutesState [$self ApplyMuteItem {}]
             return
         }
         xsearch $eventNode items item -script itemNode {
-            $self ApplyMuteItem $itemNode
+            $self MutesState [$self ApplyMuteItem $itemNode]
         }
     }
 
@@ -563,11 +655,14 @@ snit::type tacky_chatsync {
     # default of its kind (a room muted with mentions, a 1:1 chat unmuted).
     # An entry whose jid is no chat JID is dropped: the list goes on to the
     # push server (push.tcl) and into the account's settings as it is.
+    # A chat changed here while the list was not known keeps its policy
+    # (HeldMutes). The node's state after it (MutesState).
     method ApplyMuteItem {itemNode} {
         set chatsNode ""
         if {$itemNode ne ""} {
             lassign [$self StatePayloadIn $NS_MUTE $itemNode chats "the mute list"] status chatsNode
-            if {$status ne "apply"} return
+            if {$status eq "unreadable"} { return unreadable }
+            if {$status ne "apply"} { return known }
         }
         set remote {}
         if {$chatsNode ne ""} {
@@ -584,6 +679,9 @@ snit::type tacky_chatsync {
                     until $until]
             }
         }
+        foreach jid $HeldMutes {
+            if {[dict exists $Mutes $jid]} { dict set remote $jid [dict get $Mutes $jid] }
+        }
         set Applying 1
         dict for {jid pol} $remote {
             $client notify set -chat $jid -muted [dict get $pol muted] \
@@ -598,6 +696,7 @@ snit::type tacky_chatsync {
         set Applying 0
         set Mutes $remote
         $self SaveMutes
+        return known
     }
 
     # -- drafts ----------------------------------------------------------
@@ -751,9 +850,10 @@ snit::type tacky_chatsync {
                 jlog inform "chatsync: draft for $jid refused: $text"
             } else {
                 # No identity here, not sealed to this device (it joined
-                # later, or its key was not trusted yet), or altered: the
-                # draft stays as it is.
+                # later, or its key was not trusted yet; read again when our
+                # devices change), or altered: the draft stays as it is.
                 jlog debug "chatsync: draft for $jid not readable here: $text"
+                set DraftsUnread 1
             }
             return
         }
