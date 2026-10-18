@@ -1821,6 +1821,38 @@ test muc-join-refusal-after-join-leaves-the-room-alone \
         list $got [c muc is_joined -jid room@muc.example.com]
     } -result {ok 1}
 
+test muc-join-refusal-on-the-chat-row {a refused join reads error on the room's bookmark with the condition and its words} \
+    {*}$muc_common \
+    -body {
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+        set ::ev {}
+        tacky listen bookmarks <RoomState> {apply {{ev} { set ::ev $ev }}}
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [j presence -from room@muc.example.com/me -type error {
+            j error -type auth {
+                j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set bm [lindex [c bookmarks get] 0]
+        list [dict get $bm room_state] [dict get $bm room_error] [dict get $bm room_reason] \
+            [dict get $::ev -state] [dict get $::ev -error]
+    } -result {error registration-required {Membership required to join} error registration-required}
+
+test muc-refused-nick-change-leaves-the-row-joined \
+    {a refused nick change in a room we are in leaves its bookmark joined, with no error} \
+    {*}$muc_common \
+    -body {
+        c bookmarks Put [dict create jid room@muc.example.com name Room autojoin 1 nick me password "" extensions_xml ""]
+        muc_join room@muc.example.com me
+        c.conn feed [j presence -from room@muc.example.com/taken -type error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+        set bm [lindex [c bookmarks get] 0]
+        list [dict get $bm room_state] [dict get $bm room_error] [dict get $bm room_reason]
+    } -result {joined {} {}}
+
 # XEP-0045 7.2: a room that never answers the join presence.
 proc muc_join_timeout {ms} {
     set ::tacky_muc::JoinTimeoutMs $ms

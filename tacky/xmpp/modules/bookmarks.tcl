@@ -90,7 +90,8 @@
 # tacky listen bookmarks <RoomState> -acc $jid $command
 #   -jid $roomJid
 #   -state joined | joining | error | disconnected | idle
-#   -reason $errorCondition  (empty unless state is error)
+#   -reason $text            (the failure in words; empty unless state is error)
+#   -error $errorCondition   (the stanza error condition; empty unless error)
 
 snit::type tacky_bookmarks {
     variable client
@@ -220,7 +221,7 @@ snit::type tacky_bookmarks {
     }
 
     # Return full list of bookmarks from local store, with derived
-    # room_state/room_reason per item.
+    # room_state/room_reason/room_error per item.
     tackymethod get {args} {
         set results {}
         foreach row [$self Rows] {
@@ -229,7 +230,8 @@ snit::type tacky_bookmarks {
                 autojoin [dict get $row autojoin] nick [dict get $row nick] \
                 password [dict get $row password] \
                 room_state [$self RoomState $jid] \
-                room_reason [$self ResolveMucReason $jid]]
+                room_reason [$self ResolveMucReason $jid] \
+                room_error [$self ResolveMucError $jid]]
         }
         return $results
     }
@@ -471,9 +473,12 @@ snit::type tacky_bookmarks {
         $self EmitRoomState $opts(-jid)
     }
 
+    # A refusal in a room we are in (a nick change or a status the room
+    # turned down) leaves us in it: only a join that failed is a failure.
     method OnMucError {args} {
         array set opts {-jid "" -error ""}
         array set opts $args
+        if {[catch {$client muc is_joined -jid $opts(-jid)} in] == 0 && $in} return
         dict set mucStatus $opts(-jid) error
         dict set mucReason $opts(-jid) $opts(-error)
         $self EmitRoomState $opts(-jid)
@@ -506,7 +511,8 @@ snit::type tacky_bookmarks {
 
     method EmitRoomState {jid} {
         $client emit bookmarks <RoomState> -jid $jid \
-            -state [$self RoomState $jid] -reason [$self ResolveMucReason $jid]
+            -state [$self RoomState $jid] -reason [$self ResolveMucReason $jid] \
+            -error [$self ResolveMucError $jid]
     }
 
     method OnDisconnect {args} {
@@ -529,6 +535,15 @@ snit::type tacky_bookmarks {
     method ResolveMucReason {jid} {
         if {[dict exists $mucReason $jid]} {
             return [$self JoinErrorText [dict get $mucReason $jid]]
+        }
+        return ""
+    }
+
+    # The stanza error condition the join failed with ("" unless the room
+    # is in `error`), for a host that words the reason itself.
+    method ResolveMucError {jid} {
+        if {[dict exists $mucReason $jid]} {
+            return [dict get $mucReason $jid]
         }
         return ""
     }
