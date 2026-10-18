@@ -10,7 +10,9 @@
 # and 7-day exceptions; the installation's list when they are of no
 # account) and the redirect rules
 # below. The one host that cannot is the browser tab: its worker has no
-# sockets (-transfer none), and the page keeps its own fetch there.
+# sockets (-transfer memory, or none), and the page keeps its own fetch
+# there; under memory a text exchange (`request`) is still made, the page
+# moving it as the transfer object's `file <Transfer>`.
 #
 #   tacky http request  -method GET|POST|PUT -url U ?-headers {name value ...}?
 #       ?-body TEXT? ?-type MIME? ?-timeout_ms MS? ?-acc JID? ?-id ID?

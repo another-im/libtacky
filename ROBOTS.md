@@ -101,7 +101,10 @@ download` (to a file or into the answer, with a size cap), `http request`
 or the installation's), https-only, an upload's same-origin redirect rule
 and the automatic-fetch host gate hold for the hosts' requests too. The
 one exception is the browser tab: its worker has no sockets (`-transfer
-none`) and the page keeps its own fetch, under the browser's TLS and trust.
+memory`) and the page keeps its own fetch, under the browser's TLS and
+trust; what Tacky itself must ask over HTTP and keeps in memory (OAuth's
+discovery, registration and token, ejabberd's page) is handed to the page
+as `file <Transfer>`, and a transfer of a file is refused.
 
 **Media.** Calls are Jingle in Tcl; the media engine is the backend the
 host names (`-media-backend`): one of tacky-media's two

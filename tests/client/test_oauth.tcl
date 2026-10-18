@@ -277,6 +277,21 @@ tacky_test oauth-begin-registers-the-hosts-name-and-page {the client is register
         list [dict get $reg client_name] [dict get $reg client_uri]
     } -result {{Example (Qt)} https://example.org/app}
 
+# A browser tab's page comes back to its own origin over https: a web
+# client on that host, which is what mod_http_oauth2 takes for it.
+tacky_test oauth-begin-registers-a-web-client-for-an-https-redirect {an https redirect registers application_type web with the host's client_uri; a loopback one stays native} \
+    {*}$flow \
+    -body {
+        discover [begin o@example.com -redirect_uri https://web.example/oauth/callback \
+            -client_uri https://web.example]
+        set q [qparse [lindex [split [dict get $::_begin url] ?] 1]]
+        discover [begin o@example.com -redirect_uri http://127.0.0.1:9/cb]
+        set reg1 [::tacky::core::json::parse [lindex [seen /register] 0 1]]
+        set reg2 [::tacky::core::json::parse [lindex [seen /register] 1 1]]
+        list [dict get $reg1 application_type] [dict get $reg1 client_uri] [dict get $reg1 redirect_uris] \
+            [dict get $q redirect_uri] [dict get $reg2 application_type] $::_begin_error
+    } -result {web https://web.example https://web.example/oauth/callback https://web.example/oauth/callback native {}}
+
 tacky_test oauth-begin-takes-the-servers-scope-and-registers-once {the scope the server suggested is asked for, the client is registered once for the same redirect, and each sign-in gets its own state and challenge} \
     {*}$flow \
     -body {

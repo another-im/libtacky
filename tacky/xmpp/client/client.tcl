@@ -374,8 +374,10 @@ snit::type tacky_type {
     # XMPP connection); `host`,
     # the embedding program, over `file <Transfer>` and the transfer_progress
     # / transfer_done notifies (kept for a host that insists on its own
-    # stack; no shipped client since 0.17); `none`, every transfer fails at
-    # once (the browser worker, whose page has its own).
+    # stack; no shipped client since 0.17); `memory`, the host moves only
+    # what is answered in memory and a transfer of a file fails at once
+    # (the browser worker: its page fetches OAuth's exchanges and keeps
+    # its own seam for files); `none`, every transfer fails at once.
     option -transfer -readonly yes -default builtin
     # The directory role: an XEP-0114 component that answers XEP-0055
     # with a personal-code field by asking the broker (modules/directory.tcl).

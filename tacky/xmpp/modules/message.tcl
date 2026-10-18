@@ -3580,8 +3580,8 @@ snit::type tacky_message {
     }
 
     # Whether this build can PUT a file itself: the backend's transfer backend
-    # moves bytes (`builtin` or `host`, TRANSFER.md), not `none` -- the
-    # browser worker, whose page keeps its own upload seam. A backend that has
+    # moves files (`builtin` or `host`, TRANSFER.md), not `none` or
+    # `memory` -- the browser worker, whose page keeps its own upload seam. A backend that has
     # no transfer object (a bare front end in a suite) is taken to upload.
     # HostUploadsForTest, when set, is the answer: the suites use it to play
     # the browser without a second backend.
@@ -3590,7 +3590,7 @@ snit::type tacky_message {
         if {$HostUploadsForTest ne ""} { return $HostUploadsForTest }
         set backend [$client cget -owner]
         if {[catch {$backend transfer cget -backend} mode]} { return 1 }
-        return [expr {$mode ne "none"}]
+        return [expr {$mode ni {none memory}}]
     }
 
     # The end of a direct send (jinglefile.tcl): `ok URL SID PEER` and the

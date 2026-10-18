@@ -1951,8 +1951,8 @@
             "authorization_endpoint": {"type": "string", "required": false, "doc": "ejabberd's flow: the authorization page's URL (https, or http to this machine), for a server whose page is not at one of the derived places (since 1.0.0-beta7)."},
             "client_id": {"type": "string", "required": false, "doc": "ejabberd's flow: the client_id sent to the page (a server that allow-lists clients, as anotherim-server's mod_oauth_guard, names the ones it takes); the client name when left out (since 1.0.0-beta7)."},
             "client_name": {"type": "string", "required": false, "doc": "The client's name shown on the consent page; the installation's client name, else libtacky."},
-            "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (backend -client-uri), else libtacky's home page."},
-            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the browser back: a loopback http URL (any port; the host listens on it), a private scheme the host catches, or urn:ietf:wg:oauth:2.0:oob (the default), which Prosody shows as a code to copy and which only a host intercepting the window's navigation can use with ejabberd."}
+            "client_uri": {"type": "string", "required": false, "doc": "The client's home page (https); the installation's client URI (backend -client-uri), else libtacky's home page. With an https redirect_uri, Prosody's mod_http_oauth2 wants the redirect on this URL's host: a browser tab names its own origin (since 1.0.1)."},
+            "redirect_uri": {"type": "string", "required": false, "doc": "Where the authorization server sends the browser back: a loopback http URL (any port; the host listens on it), a private scheme the host catches, an https URL of the host's own (a browser tab's page on its origin; on XEP-0493 a web client is registered for it, since 1.0.1), or urn:ietf:wg:oauth:2.0:oob (the default), which Prosody shows as a code to copy and which only a host intercepting the window's navigation can use with ejabberd."}
           },
           "reply": "OAuthBegin",
           "notes": "Errors: the server offers neither OAUTHBEARER nor X-OAUTH2, the metadata cannot be read or lacks an endpoint, ejabberd's page was not found, client registration refused, timeout."
@@ -4314,13 +4314,20 @@
       },
       "events": {
         "Transfer": {
-          "doc": "The host backend: move these bytes.",
+          "doc": "The host backend: move these bytes. Under -transfer memory (the browser worker, since 1.0.1) only exchanges answered in memory come: path is empty and the host answers the response's text as transfer_done's body.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "body": {"type": "string", "doc": "The request's body as text, '' for none (since 1.0.1)."},
+            "ca_file": {"type": "string", "doc": "A PEM bundle to trust beside the platform's roots, '' for none (since 1.0.1)."},
             "headers": {"type": "map<string>"},
+            "id": {"type": "string", "doc": "The transfer's id: transfer_progress, transfer_done and <TransferCancel> name it (since 1.0.1)."},
             "max_bytes": {"type": "int"},
-            "timeout_ms": {"type": "int"}
+            "method": {"type": "string", "doc": "GET, PUT or POST (since 1.0.1)."},
+            "path": {"type": "string", "doc": "The file a GET writes to or a PUT or POST sends; '' when the answer is kept in memory (since 1.0.1)."},
+            "timeout_ms": {"type": "int"},
+            "type": {"type": "string", "doc": "The request's Content-Type, '' for none (since 1.0.1)."},
+            "url": {"type": "string", "doc": "The URL (since 1.0.1)."}
           }
         },
         "TransferCancel": {

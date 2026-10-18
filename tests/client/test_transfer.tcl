@@ -38,6 +38,7 @@ proc count_events {name} {
 
 set host [tacky_env -capture-emit 1 -backend-args {-transfer host}]
 set none [tacky_env -stub-emit 1 -backend-args {-transfer none}]
+set memory [tacky_env -capture-emit 1 -backend-args {-transfer memory}]
 
 # --- the host backend -------------------------------------------------------
 
@@ -190,11 +191,58 @@ test transfer-none-refuses {-transfer none fails every request at once} \
             -command {apply {{tok r} {}}}} err] $err [transfer backend]
     } -result {1 {no transfer backend} none}
 
+# --- memory --------------------------------------------------------------------
+
+test transfer-memory-hands-text-exchanges-to-the-host {-transfer memory: a GET without -file and a POST with -body are file <Transfer> events, answered with their body} \
+    {*}$memory -body {
+        set ::_res {}
+        set get [transfer request -method GET -url https://h/page -headers {Accept text/html} \
+            -command {apply {{tok r} {lappend ::_res $r}}}]
+        set ev1 [last_event Transfer]
+        set post [transfer request -method POST -url https://h/token -body a=1 \
+            -type application/x-www-form-urlencoded -command {apply {{tok r} {lappend ::_res $r}}}]
+        set ev2 [last_event Transfer]
+        tacky file transfer_done -id $get -status 200 -error "" -body <form/>
+        tacky file transfer_done -id $post -status 400 -error "" -body {{"error":"x"}}
+        list [dict get $ev1 -method] [dict get $ev1 -path] [dict get $ev1 -headers] \
+            [dict get $ev2 -method] [dict get $ev2 -body] [dict get $ev2 -type] $::_res [transfer backend]
+    } -result {GET {} {Accept text/html} POST a=1 application/x-www-form-urlencoded {{status ok code 200 body <form/>} {status ok code 400 body {{"error":"x"}}}} memory}
+
+test transfer-memory-refuses-files {-transfer memory: a transfer of a file fails at once and nothing is emitted} \
+    {*}$memory -body {
+        set n [count_events Transfer]
+        list [catch {transfer request -method GET -url https://h/x -file /tmp/x \
+            -command {apply {{tok r} {}}}} err] $err \
+            [catch {transfer request -method PUT -url https://h/x -file /tmp/x \
+                -command {apply {{tok r} {}}}} err2] $err2 \
+            [expr {[count_events Transfer] - $n}]
+    } -result {1 {no transfer backend} 1 {no transfer backend} 0}
+
+test transfer-memory-cancel {-transfer memory: a cancel is the host's <TransferCancel>} \
+    {*}$memory -body {
+        set ::_res {}
+        set tok [transfer request -method GET -url https://h/x -command {apply {{tok r} {set ::_res $r}}}]
+        transfer cancel $tok
+        list [dict get [last_event TransferCancel] -id] [dict get $::_res error]
+    } -result {t1 cancelled}
+
+test transfer-memory-leaves-uploads-to-the-page {-transfer memory, as none, is a build whose page uploads (message HostUploads 0); host and builtin upload themselves} \
+    -body {
+        set out {}
+        foreach mode {memory none host builtin} {
+            set e [tacky_env -mock conn -account user@example.com -backend-args [list -transfer $mode]]
+            eval [dict get $e -setup]
+            lappend out [$::_client message HostUploads]
+            eval [dict get $e -cleanup]
+        }
+        set out
+    } -result {0 0 1 1}
+
 test transfer-bad-backend {an unknown -transfer is refused at construction} -body {
     catch {tacky_driver create ::t2 -media-backend remote -transfer carrier} err
     catch {::t2 destroy}
     set err
-} -match glob -result {*-transfer must be builtin, host or none*}
+} -match glob -result {*-transfer must be builtin, host, memory or none*}
 
 # --- the same frames through tackyd-json ---------------------------------------
 

@@ -3,7 +3,7 @@
 # Tacky decides which URL to fetch or fill and when, holds the XEP-0454 key,
 # decrypts, keeps the rows and reports progress (file.tcl). This object
 # offers file.tcl, directory.tcl and http.tcl one call, `request`, and
-# answers it through one of three backends, the backend's `-transfer` option:
+# answers it through one of four backends, the backend's `-transfer` option:
 #
 #   builtin  the default (TRANSFER.md §8, 2026-09-27). Tacky moves the bytes
 #            itself: the Tcl HTTP library tacky::http (tacky/http),
@@ -24,9 +24,15 @@
 #            is a hung transfer, so the -timeout fires here too. Kept for a
 #            host that insists on its own stack (the iOS URLSession code);
 #            no shipped client uses it since 0.17.
-#   none     every request fails at once with "no transfer backend": the
-#            browser worker, whose page keeps its own seam (message
-#            upload_slot and its own fetch).
+#   memory   the browser worker (1.0.1): what is answered in memory -- a
+#            GET without -file, a POST with -body: OAuth's metadata, client
+#            registration, token and ejabberd's page probe -- goes to the
+#            host as with `host`, the page's fetch moving it; a transfer of
+#            a file fails at once as with `none`, the page keeping its own
+#            seam for those.
+#   none     every request fails at once with "no transfer backend": a
+#            browser worker whose page answers no `file <Transfer>`, and
+#            keeps its own seam (message upload_slot and its own fetch).
 #
 #   $transfer request -method GET|PUT|POST -url U ?-file PATH? ?-body TEXT? \
 #       ?-type MIME? ?-headers {name value ...}? ?-timeout MS? ?-max-bytes N? \
@@ -101,7 +107,7 @@ set ::tacky_transfer_dir [file dirname [file normalize [info script]]]
 
 snit::type tacky_transfer {
     option -owner -default ""
-    # builtin | host | none (the backend's -transfer).
+    # builtin | host | memory | none (the backend's -transfer).
     option -backend -default builtin -readonly yes
     option -ca-file -default ""
 
@@ -118,8 +124,8 @@ snit::type tacky_transfer {
 
     constructor {args} {
         $self configurelist $args
-        if {$options(-backend) ni {builtin host none}} {
-            error "-transfer must be builtin, host or none, got \"$options(-backend)\""
+        if {$options(-backend) ni {builtin host memory none}} {
+            error "-transfer must be builtin, host, memory or none, got \"$options(-backend)\""
         }
     }
 
@@ -168,7 +174,10 @@ snit::type tacky_transfer {
                 error "transfer request: a header name or value must not contain CR or LF"
             }
         }
-        if {$options(-backend) eq "none"} { error "no transfer backend" }
+        if {$options(-backend) eq "none"
+                || ($options(-backend) eq "memory" && $o(-file) ne "")} {
+            error "no transfer backend"
+        }
         set route [$self ProxyRoute $o(-acc)]
         if {$route ne "" && $options(-backend) ne "builtin"} {
             error "the account's proxy cannot carry the host's transfer"
@@ -235,7 +244,7 @@ snit::type tacky_transfer {
     method Withdraw {tok} {
         switch -- $options(-backend) {
             builtin { if {$Http ne ""} { catch {tacky::http::cancel $Http $tok} } }
-            host    { catch {$options(-owner) emit file <TransferCancel> -id $tok} }
+            host - memory { catch {$options(-owner) emit file <TransferCancel> -id $tok} }
         }
     }
 

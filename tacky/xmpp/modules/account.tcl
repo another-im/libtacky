@@ -160,7 +160,10 @@
 # -client-uri), redirect
 # urn:ietf:wg:oauth:2.0:oob, scope the server's suggestion or `xmpp`, and
 # `offline_access` beside it when the metadata's scopes_supported lists it
-# (Prosody issues a refresh token only under it).
+# (Prosody issues a refresh token only under it). An https redirect (the
+# browser tab's page, its own origin) registers a web client instead, which
+# mod_http_oauth2 takes only with the redirect on the client_uri's host:
+# such a host names its origin as -client_uri.
 # ejabberd (26.09) has none of XEP-0493, RFC 8414 or RFC 7591, and no code
 # grant: its tokens sign in by its own X-OAUTH2 (scope sasl_auth), issued by
 # the implicit grant on its page /oauth/authorization_token, which redirects
@@ -1235,7 +1238,10 @@ snit::type tacky_account {
             $self OAuthAuthorize $jid $d {*}$ClientIds($key)
         } else {
             # RFC 7591 §2: a native client of the code flow, its secret (if
-            # the server issues one) sent in the token request's form.
+            # the server issues one) sent in the token request's form; a web
+            # one when the redirect is https (the browser tab's page), which
+            # mod_http_oauth2 takes only on the client_uri's host.
+            set app [expr {[string match -nocase https://* [dict get $st redirect_uri]] ? "web" : "native"}]
             set body [::tacky::core::json::object \
                 client_name [::tacky::core::json::string [dict get $st client_name]] \
                 client_uri [::tacky::core::json::string [dict get $st client_uri]] \
@@ -1244,7 +1250,7 @@ snit::type tacky_account {
                     [::tacky::core::json::string refresh_token]] \
                 response_types [::tacky::core::json::array [::tacky::core::json::string code]] \
                 token_endpoint_auth_method [::tacky::core::json::string client_secret_post] \
-                application_type [::tacky::core::json::string native]]
+                application_type [::tacky::core::json::string $app]]
             if {[catch {
                 $options(-owner) http request -method POST -url $reg {*}[$self HttpAcc $jid] \
                     -type application/json -body $body -headers {Accept application/json} \
