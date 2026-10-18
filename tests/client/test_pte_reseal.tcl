@@ -23,13 +23,16 @@ set NS_KEYS urn:tacky:drafts-keys:0
 set NS_SEALED1 urn:tacky:sealed:1
 
 set rs_env [tacky_env -mock conn -account $acc -extra-setup {
+    set ::rs_savedJitter $::xmpp::client::pte_seal::RESEAL_JITTER_MS
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
     set ::rs_trust {}
     tacky listen omemo <TrustChanged> {apply {{ev} {
         lappend ::rs_trust [list [dict get $ev -jid] [dict get $ev -device] [dict get $ev -state]]
     }}}
 } -extra-cleanup {
+    set ::xmpp::client::pte_seal::RESEAL_JITTER_MS $::rs_savedJitter
     ::drafts_h::cleanup
-    unset -nocomplain ::rs_trust
+    unset -nocomplain ::rs_savedJitter ::rs_trust
 }]
 
 # $text sealed under urn:tacky:sealed:1 as item $itemId of $node, stamped
@@ -90,6 +93,124 @@ proc rs_open {node id o} {
     ::xmpp::client::pte_seal::open [list $node $id] [::drafts_h::stamp $item] \
         [::drafts_h::inner $item] [dict get $o dev] [dict get $o priv]
 }
+
+test pte-reseal-new-key-reseals-every-item-with-its-stamp {a new own device's seal key arriving has every synced item this device can open sealed again, to it too, with the stamp it had, and the new device opens each} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        set me [::drafts_h::self $::_client]
+        set ts [expr {[clock microseconds] - 60000000}]
+        rs_seed $phone [list $me $phone] $ts
+        set before [rs_items]
+        rs_key_arrives $tablet
+        set after [rs_items]
+        list [lmap i $before { llength [lindex $i 1] }] \
+            [lmap i $after { expr {888 in [lindex $i 1] && 777 in [lindex $i 1] && [dict get $me dev] in [lindex $i 1]} }] \
+            [expr {[lmap i $after { lindex $i 2 }] eq [lmap i $before { lindex $i 2 }]}] \
+            [expr {[lindex $after 0 2] == $ts}] \
+            [rs_open $NS_MUTE current $tablet] [rs_open $NS_PINS current $tablet] \
+            [string match *carol@example.com* [rs_open $NS_CHATPINS current $tablet]] \
+            [string match "*from the phone*" [rs_open $NS_DRAFT bob@example.com $tablet]]
+    } -result [list {2 2 2 2} {1 1 1 1} 1 1 [rs_mutes bob@example.com] [rs_pins alice@example.com sid-1] 1 1]
+
+test pte-reseal-signed-by-this-device {an item sealed again is signed by this device, and still opens on the device that wrote it} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        set me [::drafts_h::self $::_client]
+        rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
+        rs_key_arrives $tablet
+        set item [::drafts_srv item $acc $NS_MUTE current]
+        list [expr {[xsearch [::drafts_h::inner $item] sig -get @by] == [dict get $me dev]}] \
+            [rs_open $NS_MUTE current $phone]
+    } -result [list 1 [rs_mutes bob@example.com]]
+
+test pte-reseal-item-already-covered-is-left {an item that already carries a key for the new device (another device of ours sealed it again first) is not published again; nor is anything when no item lacks one} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        set me [::drafts_h::self $::_client]
+        rs_seed $phone [list $me $phone $tablet] [expr {[clock microseconds] - 60000000}]
+        ::drafts_srv clear_publishes
+        $::_client conn clear
+        rs_key_arrives $tablet
+        set reads [llength [lmap st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] ne $NS_MUTE} continue
+            set st
+        }]]
+        list [rs_published] $reads
+    } -result {{} 1}
+
+test pte-reseal-triggers-coalesce {a key and a trust change in one turn make one pass: each node is read once} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        set me [::drafts_h::self $::_client]
+        rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
+        $::_client conn clear
+        ::drafts_h::publishKey $acc $tablet
+        ::drafts_h::event $::_client $acc $NS_KEYS 888 [::drafts_h::keyItem $acc $tablet]
+        $::_client omemo set_blind_trust -value 1
+        ::drafts_h::settle $acc
+        set reads [llength [lmap st [$::_client conn get_written] {
+            if {[xsearch $st pubsub items -get @node] ne $NS_DRAFT} continue
+            set st
+        }]]
+        list $reads [expr {[lindex [rs_items] 3 1] eq [lsort -integer [list 777 888 [dict get $me dev]]]}]
+    } -result {1 1}
+
+test pte-reseal-waits-for-trust-once-an-own-device-is-verified {once a device of ours is verified, blind trust no longer covers a new own device: its key seals nothing again until it is trusted, and then everything is, the trust change told as omemo <TrustChanged>} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        $::_client omemo trust -jid $acc -device 777 -state trusted
+        ::drafts_h::settle $acc
+        set me [::drafts_h::self $::_client]
+        rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
+        ::drafts_srv clear_publishes
+        set ::rs_trust {}
+        rs_key_arrives $tablet
+        set untrusted [list [rs_published] [lmap i [rs_items] { expr {888 in [lindex $i 1]} }]]
+        $::_client omemo trust -jid $acc -device 888 -state trusted
+        ::drafts_h::settle $acc
+        list $untrusted [lmap i [rs_items] { expr {888 in [lindex $i 1]} }] $::rs_trust \
+            [rs_open $NS_MUTE current $tablet]
+    } -result [list {{} {0 0 0 0}} {1 1 1 1} [list [list $acc 888 trusted]] [rs_mutes bob@example.com]]
+
+test pte-reseal-not-for-an-item-this-device-cannot-open {an item not sealed to this device is left as it is} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        rs_seed $phone [list $phone] [expr {[clock microseconds] - 60000000}]
+        ::drafts_srv clear_publishes
+        rs_key_arrives $tablet
+        list [rs_published] [lmap i [rs_items] { lindex $i 1 }]
+    } -result {{} {777 777 777 777}}
+
+test pte-reseal-heals-at-ready {a key that arrived while this device was offline is found at the next <Ready>: the items are sealed to it then} \
+    {*}$rs_env -body {
+        set phone [::drafts_h::other $acc 777]
+        set tablet [::drafts_h::other $acc 888]
+        ::drafts_h::publishKey $acc $phone
+        ::drafts_h::up $::_client $acc laptop
+        set me [::drafts_h::self $::_client]
+        rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
+        ::drafts_h::publishKey $acc $tablet
+        ::drafts_h::up $::_client $acc laptop
+        lmap i [rs_items] { expr {888 in [lindex $i 1]} }
+    } -result {1 1 1 1}
 
 # -- a device that cannot read the account's lists yet --------------------------
 

@@ -10,9 +10,9 @@
 # its drafts stay on it and nothing of them is published; its mute list and
 # pins are published in clear, the element itself as the item's payload, as
 # before PTE, so it does not lose their sync. Each is logged once a
-# connection, never with the content. A device that joins later reads a
-# draft once another device saves it again, the mute list and the pins once
-# they next change; until then it publishes no mute list or pins over the
+# connection, never with the content. A device that joins later reads all
+# three once a device of ours that can seals them again to it (pte_seal.tcl,
+# sealing again); until then it publishes no mute list or pins over the
 # account's (they carry no stamp to order them, and the others would take
 # its few entries as the whole list): a chat muted or pinned there meanwhile
 # is held, and goes up over the account's list once that list is read here,
@@ -167,6 +167,10 @@ snit::type tacky_chatsync {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
+        # pte_seal seals their items again for an own device that joins.
+        $client pte_seal resealable $NS_MUTE 1
+        $client pte_seal resealable $NS_PINS 1
+        $client pte_seal resealable $NS_DRAFT max
         $self Load
     }
 

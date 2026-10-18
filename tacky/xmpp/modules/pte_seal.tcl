@@ -75,6 +75,32 @@
 #   seal: sealFor says so once a connection, by its caller's name, and
 #   returns nothing to publish. No key is ever logged.
 #
+#   Sealing again (Reseal): an item is sealed to the recipients of the
+#   moment, so a device of ours that publishes its key later could read
+#   nothing already on the server, and drafts and pins, which change rarely
+#   and per chat, would never come across. So whenever the recipients grow
+#   -- a key of ours arrives (an event, or the read at <Ready>), a key's
+#   device becomes one OMEMO encrypts to (its key pinned, the user trusting
+#   it, blind trust switched on: omemo <TrustList> for our JID, <BlindTrust>)
+#   -- this device reads every node declared resealable (the synced lists,
+#   chatsync.tcl's mute list, pins and drafts) and puts up again each item
+#   it can open (under the node's signer rule: what it would not take, it
+#   does not vouch for) that lacks a <key/> for one of today's recipients:
+#   the same text under the same stamp, so no device takes the copy for a
+#   newer change, sealed to today's recipients and to the devices it was
+#   sealed to before whose keys still verify (they had it; and a device of
+#   ours that disagrees about one of them does not seal it away again,
+#   which would have the two take turns), signed by this device. With
+#   several devices of ours online each waits a random 0.5 to 5 s
+#   (RESEAL_JITTER_MS) and reads the node only then, so the first one's copy
+#   is usually what the others find, already carrying the new key, and
+#   leave. The triggers of one turn are one check; the recipients a pass
+#   covered are kept in the module store (`chatsync` reseal_covered), so a
+#   check after them (a reconnect, another key event) reads nothing, and a
+#   device that left the recipients and comes back is sealed to again.
+#   Once the user has verified a device of ours, blind trust no longer
+#   covers the others: a new device is then sealed to only once trusted.
+#
 #   urn:tacky:drafts:1, the <draft/> envelope of v0.9.9-alpha3 and alpha4
 #   (the same cipher, "urn:tacky:drafts:1" in the associated data, the
 #   signature and the key label, the chat JID as the context, the body text
@@ -132,6 +158,8 @@
 #   $client pte_seal sync $name -node NS ... -> a tacky_pte_list
 #   $client pte_seal publish $name          (the list $name to its node)
 #   $client pte_seal nodeTs $name           (the newest stamp its node showed)
+#   $client pte_seal resealable $node $maxItems ?usable|verified?
+#       (its items sealed again for a new recipient; `sync` declares its own)
 
 snit::type tacky_pte_seal {
     option -client -readonly yes
@@ -156,6 +184,20 @@ snit::type tacky_pte_seal {
     variable KeyPair ""
     # name -> the tacky_pte_list kept in step for it.
     variable Lists {}
+    # node -> {max N signer usable|verified}: the nodes whose items are
+    # sealed again when an own device becomes a recipient (resealable).
+    variable Resealable {}
+    # 1 while the session is up and the keys node has been read.
+    variable Up 0
+    # The pending recipients check (after idle), and the re-seal pass waiting
+    # out its jitter; "" for none.
+    variable CheckToken ""
+    variable ResealToken ""
+    # The pass running, {serial S target RIDS pending N ok 0|1 count N}, ""
+    # for none; and 1 when a check was asked for while it ran.
+    variable Pass ""
+    variable PassSerial 0
+    variable Again 0
 
     constructor args {
         $self configurelist $args
@@ -166,10 +208,20 @@ snit::type tacky_pte_seal {
         $client caps addFeature $NS_PTE
         $client caps addFeature $NS_SEALED1
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self <Interrupted> [mymethod OnDown]
         $client bus subscribe $self omemo:<IdentityReady> [mymethod PublishOwnKey]
+        # What may make an own device a recipient: a key of ours pinned, a
+        # trust decision, blind trust switched on (omemo.tcl tells each of
+        # those as <TrustList> for our JID, or <BlindTrust>).
+        $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
+        $client bus subscribe $self omemo:<BlindTrust> [mymethod ScheduleCheck]
     }
 
     destructor {
+        after cancel $CheckToken
+        after cancel $ResealToken
         dict for {name list} $Lists { catch {$list destroy} }
         catch {$client pubsub unhandler $NS_KEYS}
         catch {$client bus unsubscribe $self}
@@ -181,6 +233,7 @@ snit::type tacky_pte_seal {
     method OnReady {args} {
         set NoSealLogged 0
         set NoPepLogged 0
+        $self OnDown
         $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
             j items -node $NS_KEYS
         }] -command [mymethod OnKeysResult]
@@ -197,6 +250,7 @@ snit::type tacky_pte_seal {
         set list [tacky_pte_list ${selfns}::list_[string map {- _} $name] \
             -client $client {*}$args]
         dict set Lists $name $list
+        $self resealable [$list cget -node] 1 [$list cget -signer]
         return $list
     }
 
@@ -341,15 +395,25 @@ snit::type tacky_pte_seal {
         set own [$h device_id]
         set out [list [list $own [lindex [$self DraftKeypair] 1]]]
         dict for {dev entry} $DraftKeys {
-            if {$dev == $own} continue
-            set msg [::xmpp::client::pte_seal::keyMessage $acc $dev [dict get $entry pub]]
-            if {[catch {$h verify $acc $dev \
-                    $msg [dict get $entry sig]} verdict] || $verdict ne "ok"} continue
+            if {$dev == $own || [$self VerifiedKey $h $dev] eq ""} continue
             if {![OwnDeviceTrusted $h $acc $dev]} continue
             lappend out [list $dev [dict get $entry pub]]
         }
         return $out
     }
+
+    # The seal key our keys node holds for $dev, once its signature verifies
+    # under the identity OMEMO holds for that device of ours; "" otherwise.
+    method VerifiedKey {h dev} {
+        if {![dict exists $DraftKeys $dev]} { return "" }
+        set acc [$h account_jid]
+        set entry [dict get $DraftKeys $dev]
+        set msg [::xmpp::client::pte_seal::keyMessage $acc $dev [dict get $entry pub]]
+        if {[catch {$h verify $acc $dev $msg [dict get $entry sig]} verdict]
+                || $verdict ne "ok"} { return "" }
+        return [dict get $entry pub]
+    }
+
 
     # Whether OMEMO would encrypt to $dev, a device of ours: trusted, or
     # undecided under blind trust as OMEMO applies it, only while no device
@@ -416,6 +480,8 @@ snit::type tacky_pte_seal {
             }
         }
         $self PublishOwnKey
+        set Up 1
+        $self ScheduleCheck
     }
 
     method OnKeysEvent {stanza} {
@@ -432,6 +498,7 @@ snit::type tacky_pte_seal {
         xsearch $eventNode items retract -script retractNode {
             dict unset DraftKeys [xsearch $retractNode -get @id]
         }
+        $self ScheduleCheck
     }
 
     # One device's key as published; its signature is checked when an item
@@ -528,6 +595,171 @@ snit::type tacky_pte_seal {
         set i [lsearch -exact $devs $old]
         if {$i < 0} return
         $self SaveOwnKeyDevices [lreplace $devs $i $i]
+    }
+
+    # -- sealing again for a new recipient ---------------------------------
+
+    # Items on $node (at most $maxItems, as privateOptions takes it) are
+    # sealed again, as they are, when an own device becomes a recipient;
+    # read under $signer (openSealed's). The synced lists are declared by
+    # `sync`, chatsync.tcl declares its nodes.
+    method resealable {node maxItems {signer usable}} {
+        dict set Resealable $node [dict create max $maxItems signer $signer]
+    }
+
+    method OnResumed {args} {
+        set Up 1
+        $self ScheduleCheck
+    }
+
+    method OnDown {args} {
+        set Up 0
+        after cancel $CheckToken
+        after cancel $ResealToken
+        set CheckToken ""
+        set ResealToken ""
+        set Pass ""
+        set Again 0
+    }
+
+    method OnTrustList {args} {
+        set h [$self OmemoHandle]
+        if {$h eq "" || ![dict exists $args -jid]} return
+        if {[jid norm [dict get $args -jid]] ne [jid norm [$h account_jid]]} return
+        $self ScheduleCheck
+    }
+
+    # Several triggers in one turn are one check.
+    method ScheduleCheck {args} {
+        if {$CheckToken eq ""} { set CheckToken [after idle [mymethod CheckRecipients]] }
+    }
+
+    # Whether a device items are sealed to now was not one when the items
+    # here were last made readable to every recipient (reseal_covered in the
+    # module store); if so, a pass after a random delay, so that of several
+    # devices of ours online one usually seals again and the rest find it
+    # done. A smaller set is remembered as it is, so a device that comes
+    # back is sealed to again.
+    method CheckRecipients {} {
+        set CheckToken ""
+        if {!$Up} return
+        if {$Pass ne ""} {
+            set Again 1
+            return
+        }
+        if {$ResealToken ne ""} return
+        set now [$self RecipientIds]
+        if {![llength $now]} return
+        set covered [$self Covered]
+        if {![llength [lmap d $now { if {$d in $covered} continue; set d }]]} {
+            if {$now ne $covered} { $self SaveCovered $now }
+            return
+        }
+        lassign $::xmpp::client::pte_seal::RESEAL_JITTER_MS lo hi
+        set ResealToken [after [expr {$lo + int(rand() * ($hi - $lo + 1))}] [mymethod Reseal]]
+    }
+
+    method RecipientIds {} {
+        lsort -integer -unique [lmap r [$self SealRecipients] { lindex $r 0 }]
+    }
+
+    method Covered {} {
+        set raw [[$client store] module_get_text [$client account_id] $STORE reseal_covered]
+        lmap d $raw { if {![::xmpp::client::pte_seal::isDeviceId $d]} continue; set d }
+    }
+
+    method SaveCovered {devs} {
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] $STORE reseal_covered $devs]]
+    }
+
+    # Every resealable node is read, and each item this device can open
+    # that lacks a key for one of today's recipients is sealed again: the
+    # same text, the same stamp (so no device takes it for a newer change),
+    # to those recipients and to the devices it was sealed to already (whose
+    # keys still verify: they had it, and a device of ours that disagrees
+    # about one of them does not seal it away again), signed by this device.
+    # An item that already has every recipient's key, because another device
+    # of ours got there first, stays as it is.
+    method Reseal {} {
+        set ResealToken ""
+        if {!$Up || ![llength $Resealable]} return
+        set target [$self RecipientIds]
+        if {![llength $target]} return
+        if {[catch {$client pubsub pep} pep] || $pep eq "unsupported"} return
+        set serial [incr PassSerial]
+        set Pass [dict create serial $serial target $target pending [dict size $Resealable] ok 1 count 0]
+        dict for {node spec} $Resealable {
+            $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+                j items -node $node
+            }] -command [mymethod OnResealItems $serial $node $spec]
+        }
+    }
+
+    method OnResealItems {serial node spec stanza} {
+        if {$Pass eq "" || [dict get $Pass serial] != $serial} return
+        if {[xsearch $stanza -get @type] eq "error"} {
+            # A node never published holds nothing to seal again.
+            if {[::xmpp::client::pte_seal::errorCondition $stanza] ne "item-not-found"} {
+                dict set Pass ok 0
+            }
+        } else {
+            xsearch $stanza pubsub items item -script itemNode {
+                if {[$self ResealItem $node $spec $itemNode [dict get $Pass target]]} {
+                    dict incr Pass count
+                }
+            }
+        }
+        dict incr Pass pending -1
+        if {[dict get $Pass pending] > 0} return
+        set done $Pass
+        set Pass ""
+        if {[dict get $done count]} {
+            jlog inform "pte_seal: [dict get $done count] synced item(s) sealed again for the devices of ours\
+                [join [dict get $done target] {, }]"
+        }
+        # A node that could not be read is tried again at the next check.
+        if {[dict get $done ok]} { $self SaveCovered [dict get $done target] }
+        if {$Again} {
+            set Again 0
+            $self ScheduleCheck
+        }
+    }
+
+    # 1 when the item went up sealed again.
+    method ResealItem {node spec itemNode target} {
+        set id [xsearch $itemNode -get @id]
+        set enc [::xmpp::client::pte::find $itemNode]
+        if {$id eq "" || $enc eq "" || [catch {$self pteEnvelope $enc} sealed]} { return 0 }
+        set have {}
+        xsearch $sealed key -script keyNode { lappend have [xsearch $keyNode -get @rid] }
+        if {![llength [lmap d $target { if {$d in $have} continue; set d }]]} { return 0 }
+        set ts [::xmpp::client::pte_seal::stampOf $sealed]
+        if {$ts <= 0} { return 0 }
+        # What this device would not take from the node, it does not vouch for.
+        if {[catch {$self openSealed [list $node $id] $ts $sealed [dict get $spec signer]} text]} {
+            return 0
+        }
+        set h [$self OmemoHandle]
+        set acc [$h account_jid]
+        set recipients [$self SealRecipients]
+        set ids [lmap r $recipients { lindex $r 0 }]
+        foreach dev [lsort -unique $have] {
+            if {$dev in $ids || [$h trustOf $acc $dev] in {untrusted compromised}} continue
+            set pub [$self VerifiedKey $h $dev]
+            if {$pub ne ""} { lappend recipients [list $dev $pub] }
+        }
+        set item [::xmpp::client::pte::wrap [jid bare $acc] $NS_SEALED1 \
+            [::xmpp::client::pte_seal::seal [list $node $id] $ts $text $recipients $h $NS_SEALED1]]
+        $client pubsub publishPrivate $node [j item -id $id { j #as-is $item }] \
+            [::xmpp::client::pte_seal::privateOptions [dict get $spec max]] [mymethod OnResealPublished $node]
+        return 1
+    }
+
+    method OnResealPublished {node stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} return
+        jlog inform "pte_seal: an item of $node could not be sealed again:\
+            [::xmpp::client::pte_seal::errorCondition $stanza]"
     }
 }
 
@@ -797,6 +1029,9 @@ namespace eval ::xmpp::client::pte_seal {
     variable NS_KEYS urn:tacky:drafts-keys:0
     variable LABEL "urn:tacky:drafts:1 key"
     variable LABEL1 "urn:tacky:sealed:1 key"
+    # The random delay, in milliseconds, before the items are sealed again
+    # for a new recipient: {least most}. A test sets {0 0}.
+    variable RESEAL_JITTER_MS {500 5000}
 }
 
 # The publish-options every private node carries (XEP-0223), $maxItems
