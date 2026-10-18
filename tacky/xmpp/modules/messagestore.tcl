@@ -2043,6 +2043,23 @@ snit::type tacky_messagestore {
         return $out
     }
 
+    # The stamp of a chat's newest row this device cannot read (a run, a
+    # placeholder), or "" when it has none: what dates a chat that has
+    # nothing readable for lastMessage, so it is in the chat list all the
+    # same (anotherim-js #26).
+    method lastUnreadable {chatJid} {
+        One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND unreadable != ''}
+    }
+
+    # chat_jid -> lastUnreadable, for every chat that has such a row, in
+    # one pass.
+    method lastUnreadables {} {
+        $db eval {SELECT chat_jid, MAX(timestamp) FROM chat_message
+            WHERE account_id=$account AND kind='message' AND unreadable != ''
+            GROUP BY chat_jid}
+    }
+
     # chat_jid -> newest message timestamp, most recent chat first; what this
     # device cannot read (lastMessage) moves no chat up.
     method activity {} {

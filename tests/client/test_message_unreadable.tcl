@@ -438,3 +438,66 @@ test message-unreadable-old-run-reads-unknown-sender-zero \
         $db eval {UPDATE chat_message SET unreadable_run=$old WHERE unreadable='run'}
         unr_runs4 alice@example.com
     } -result {{1 1 0 0}}
+
+# The chat list's row for $jid (`chatlist get`), or "" when it has none.
+proc unr_row {jid} {
+    foreach e [$::_client chatlist get] {
+        if {[dict get $e jid] eq $jid} { return $e }
+    }
+    return ""
+}
+
+# jid -> last_activity of each chatlist <Item> told since the listener went on.
+proc unr_listen_items {} {
+    set ::_items {}
+    tacky listen chatlist <Item> {apply {{ev} {
+        dict set ::_items [dict get $ev -jid] [dict get $ev -item last_activity]
+    }}}
+}
+
+test message-unreadable-only-chat-is-listed-after-catchup \
+    {a chat whose every message is unreadable is in the chat list, a stranger's as a contact's, stamped by its newest message with no preview, and told as it lands (anotherim-js #26)} \
+    {*}$unr_common -body {
+        $::_client roster StoreItem [j item -jid carol@example.com -subscription both]
+        unr_listen_items
+        unr_catchup [list \
+            [unr_archived a1 2024-01-01T10:00:00Z not_for_us] \
+            [unr_archived a2 2024-01-01T10:01:00Z crypto] \
+            [unr_archived c1 2024-01-01T11:00:00Z not_for_us carol@example.com/pc]]
+        set alice [unr_row alice@example.com]
+        set carol [unr_row carol@example.com]
+        list [dict get $alice source] \
+            [expr {[dict get $alice last_activity] == [unr_us 2024-01-01T10:01:00Z]}] \
+            [dict exists $alice last_message] [dict get $alice unread] \
+            [dict get $carol source] \
+            [expr {[dict get $carol last_activity] == [unr_us 2024-01-01T11:00:00Z]}] \
+            [dict exists $carol last_message] \
+            [expr {[dict getdef $::_items alice@example.com 0] == [unr_us 2024-01-01T10:01:00Z]}] \
+            [expr {[dict getdef $::_items carol@example.com 0] == [unr_us 2024-01-01T11:00:00Z]}]
+    } -result {free 1 0 0 roster 1 0 1 1}
+
+test message-unreadable-only-chat-is-listed-after-opening \
+    {opening a contact's chat whose archive holds only unreadable messages puts it in the chat list (anotherim-js #26)} \
+    {*}$unr_common -body {
+        $::_client roster StoreItem [j item -jid alice@example.com -subscription both]
+        set before [dict get [unr_row alice@example.com] last_activity]
+        unr_listen_items
+        tacky message history -acc $::acc -chat alice@example.com -limit 50 \
+            -command [list apply {{r} { set ::_page $r }}]
+        unr_mam_finish [unr_last_mam_iq] [list \
+            [unr_archived p1 2024-01-01T10:00:00Z not_for_us] \
+            [unr_archived p2 2024-01-01T10:30:00Z crypto]]
+        update idletasks
+        list $before \
+            [expr {[dict get [unr_row alice@example.com] last_activity] == [unr_us 2024-01-01T10:30:00Z]}] \
+            [expr {[dict getdef $::_items alice@example.com 0] == [unr_us 2024-01-01T10:30:00Z]}]
+    } -result {0 1 1}
+
+test message-unreadable-live-placeholder-only-chat-is-listed \
+    {a chat whose one message is a live unreadable placeholder is listed, stamped by it, with no preview} \
+    {*}$unr_common -body {
+        unr_live m1 not_for_us
+        update idletasks
+        set row [unr_row alice@example.com]
+        list [expr {[dict get $row last_activity] > 0}] [dict exists $row last_message]
+    } -result {1 0}

@@ -17,6 +17,9 @@
 # `unread_mentions`: how many of those named us. A chat with history carries
 # its newest message as `last_message` (a `history` dict), and `last_activity`
 # is that message's timestamp. Rendering a preview from it is the frontend's job.
+# An OMEMO message this device cannot read (a run, a placeholder) is never
+# the last_message; a chat that has nothing else carries none, and its
+# last_activity is the newest of those, so it is listed all the same.
 #
 # `pinned` is the chat's 1-based place among the chats the user pinned to the
 # top of the list, 0 for the rest; `pin` and `unpin` move it. The order lives
@@ -121,6 +124,11 @@ snit::type tacky_chatlist {
         $client bus subscribe $self message:<Retracted> [mymethod OnTailChanged]
         $client bus subscribe $self message:<Status> [mymethod OnTailChanged]
         $client bus subscribe $self message:<Confirmed> [mymethod OnTailConfirmed]
+        # A message this device cannot read is stored past the store's
+        # announcement chats:<Updated> hears (a run, messagestore
+        # absorbUnreadable), and a run that lands in a chat with nothing
+        # readable is what dates its row (MakeEntry's dark).
+        $client bus subscribe $self message:<Tail> [mymethod OnTail]
         $client bus subscribe $self presence:<Changed> [mymethod OnPresenceChanged]
         # An archive catch-up adds rows below a chat's newest, which
         # chats:<Updated> skips as backfill, yet they move the unread tally:
@@ -165,6 +173,7 @@ snit::type tacky_chatlist {
 
     tackymethod get {args} {
         set tails [$client message messagestore lastMessages]
+        set darks [$client message messagestore lastUnreadables]
         set tallies [$client message messagestore unreadTallies]
         set pins [$self Pins]
         set closed [$self Closed]
@@ -175,19 +184,28 @@ snit::type tacky_chatlist {
         foreach item [$client roster get] {
             set bare [dict get $item jid]
             lappend entries [$self MakeEntry $bare roster $item \
-                [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins $closed]
+                [$self Lookup $tails $bare] [$self Tally $tallies $bare] $pins $closed \
+                [$self Lookup $darks $bare]]
             dict set seen $bare 1
         }
         foreach item [$client bookmarks get] {
             set chatJid [dict get $item jid]?join
             lappend entries [$self MakeEntry $chatJid bookmarks $item \
-                [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed]
+                [$self Lookup $tails $chatJid] [$self Tally $tallies $chatJid] $pins $closed \
+                [$self Lookup $darks $chatJid]]
             dict set seen $chatJid 1
         }
         dict for {chatJid tail} $tails {
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} $tail \
                 [$self Tally $tallies $chatJid] $pins $closed]
+            dict set seen $chatJid 1
+        }
+        # A chat whose every message is one this device cannot read.
+        dict for {chatJid dark} $darks {
+            if {[dict exists $seen $chatJid]} continue
+            lappend entries [$self MakeEntry $chatJid free {} "" \
+                [$self Tally $tallies $chatJid] $pins $closed $dark]
             dict set seen $chatJid 1
         }
         foreach room [$client muc SubscribedRooms] {
@@ -416,7 +434,7 @@ snit::type tacky_chatlist {
     # -- single-entry resolution (event path) ---------------------------
 
     # The unified entry for one chat JID, or "" if it belongs to no source
-    # and has no chat history.
+    # and has no chat history, readable or not.
     # The source is looked up first, and the unread tally, the pins and
     # the closed chats only for a chat that has a row: a presence from a
     # stranger costs the tail's lookup and no more.
@@ -424,6 +442,7 @@ snit::type tacky_chatlist {
         set bare [regsub {\?join$} $chatJid {}]
         set isRoom [expr {$bare ne $chatJid}]
         set tail [$client message messagestore lastMessage $chatJid]
+        set dark [expr {$tail eq "" ? [$client message messagestore lastUnreadable $chatJid] : ""}]
         if {$isRoom} {
             set source bookmarks
             set base [$self BookmarkEntry $bare]
@@ -432,7 +451,7 @@ snit::type tacky_chatlist {
             set base [$self RosterEntry $bare]
         }
         if {$base eq ""} {
-            if {$tail eq "" && !($isRoom && [$client muc Subscribed $bare])} {
+            if {$tail eq "" && $dark eq "" && !($isRoom && [$client muc Subscribed $bare])} {
                 return ""
             }
             set source free
@@ -440,13 +459,17 @@ snit::type tacky_chatlist {
         }
         set tally [$client message messagestore unreadTally $chatJid]
         return [$self MakeEntry $chatJid $source $base $tail $tally \
-            [$self Pins] [$self Closed]]
+            [$self Pins] [$self Closed] $dark]
     }
 
     # tail is the chat's newest message dict, or "" for a chat with no history;
     # pins is the pinned order and closed the closed chats, handed in so
-    # `get` reads each once for the list.
-    method MakeEntry {chatJid source base tail tally pins closed} {
+    # `get` reads each once for the list. dark is the stamp of the chat's
+    # newest message this device cannot read (messagestore lastUnreadable),
+    # which dates a chat with no readable tail: such a chat has history, and
+    # a front end lists it by its last_activity (anotherim-js #26), though
+    # it carries no last_message to preview.
+    method MakeEntry {chatJid source base tail tally pins closed {dark ""}} {
         set unread [dict get $tally unread]
         set mentions [dict get $tally mentions]
         set entry $base
@@ -472,6 +495,8 @@ snit::type tacky_chatlist {
             }
             dict set entry last_message $tail
             dict set entry last_activity [dict get $tail timestamp]
+        } elseif {$dark ne ""} {
+            dict set entry last_activity $dark
         } else {
             dict set entry last_activity 0
         }
@@ -662,6 +687,18 @@ snit::type tacky_chatlist {
             set opts(-timestamp) [dict get $opts(-message) timestamp]
         }
         $self EmitIfTail $opts(-jid) $opts(-timestamp)
+    }
+
+    # A new tail this device cannot read: only a chat that has nothing
+    # readable takes its row's date from it, but the event says no more
+    # than the stamp, and a run or a placeholder is seldom the tail.
+    method OnTail {args} {
+        array set opts {-jid "" -timestamp ""}
+        array set opts $args
+        if {$opts(-jid) eq "" || $opts(-timestamp) eq ""} return
+        set row [$client message messagestore rowAt $opts(-jid) $opts(-timestamp)]
+        if {$row eq "" || [dict getdef $row unreadable ""] eq ""} return
+        $self EmitEntry $opts(-jid)
     }
 
     # A confirmation may relocate the row: test where it landed.

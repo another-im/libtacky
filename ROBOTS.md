@@ -427,6 +427,11 @@ a room private message) whose sender the room did not name
 in the same `unreadable_run` dict, no new column; an older run reads 0).
 The field name and value are a contract the apps implement. Every other
 failure keeps its placeholder.
+A chat whose every message is one of these (a new device's first walk
+over OMEMO chats) is still in the chat list (anotherim-js #26): no
+`last_message`, `last_activity` the newest run's or placeholder's stamp
+(messagestore `lastUnreadable`), re-emitted on the `<Tail>` FlushRuns
+gives; a chat with a readable message keeps that one's stamp.
 
 **Crypto (2026-10-07).** `tacky-crypto` (RustCrypto: digests, HMAC,
 HKDF, PBKDF2, AES-CBC/CTR/GCM, X25519, Ed25519 to X25519) under a C ABI
