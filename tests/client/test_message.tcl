@@ -1700,8 +1700,9 @@ test message-pendingsends-omemo-scope-excludes-in-flight \
 # encrypt() holds a send until every announced device is warm, so a peer
 # with several devices coming online produces several NOT_READY retries in
 # a row. None of them may fail the message: warming ends on its own (omemo's
-# per-device fetch deadline), and a row that never gets out is failed by the
-# archive-floor rule on the next connect, not by an attempt counter here.
+# per-device fetch deadline), and a row that never gets out is failed by
+# the connects that find it still parked (ParkedTooLong), not by a counter
+# of these ticks.
 test message-omemo-warming-ticks-keep-row-pending \
     {repeated NOT_READY retries during warming do not fail the message} \
     {*}$msg_common \
@@ -2176,6 +2177,100 @@ test message-catchup-walks-from-the-anchor-id-with-only-a-newer-pending-send \
         set iq [mam_catchup_iq]
         list [mam_iq_rsm $iq after] [mam_iq_field $iq start]
     } -result {s-answer {}}
+
+# An OMEMO send parked for keys never left the device, so the archive holds
+# no copy of it to confirm: walking from before it read the whole archive
+# since it at every connect (a week, 36 MB, at a wake; the user,
+# 2026-10-18). The walk stays on the anchor's id.
+proc msg_parked {oid chat ts} {
+    msg_store [list [msg_msg chat_jid $chat body "parked" from_jid $::acc \
+        own_id $oid server_status pending encryption omemo timestamp $ts]]
+}
+
+test message-catchup-walks-from-the-anchor-id-past-a-send-that-never-left \
+    {an OMEMO send parked for keys a week before the anchor does not move the walk's start} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body "answer" \
+            from_jid alice@example.com/phone server_id s-answer timestamp $::pending_sent]]
+        msg_parked oid-parked bob@example.com [expr {$::pending_sent - 7 * 86400000000}]
+        msg_ready
+        set iq [mam_catchup_iq]
+        list [mam_iq_rsm $iq after] [mam_iq_field $iq start]
+    } -result {s-answer {}}
+
+test message-catchup-parked-send-not-failed-by-archive-floor \
+    {a parked send older than an incomplete walk's floor is tried again, not failed as undelivered} \
+    {*}$msg_common \
+    -body {
+        msg_parked oid-parked bob@example.com 1000000
+        $::_client message RetryPending [expr {$::pending_sent}] 0
+        set r [msg_row {own_id oid-parked}]
+        list [dict get $r server_status] [dict get $r fail_reason]
+    } -result {pending {}}
+
+test message-parked-send-fails-after-three-connects \
+    {a send still parked for keys at the third connect fails as encrypt} \
+    {*}$msg_common \
+    -body {
+        msg_parked oid-parked bob@example.com 1000000
+        set seen {}
+        for {set i 0} {$i < 3} {incr i} {
+            $::_client message RetryPending "" 1
+            set r [msg_row {own_id oid-parked}]
+            lappend seen [dict get $r server_status]/[dict get $r fail_reason]
+        }
+        set seen
+    } -result {pending/ pending/ failed/encrypt}
+
+test message-parked-send-young-stays-pending \
+    {a send parked for keys less than ten minutes ago is not failed however many connects find it} \
+    {*}$msg_common \
+    -body {
+        msg_parked oid-young bob@example.com [clock microseconds]
+        for {set i 0} {$i < 5} {incr i} { $::_client message RetryPending "" 1 }
+        dict get [msg_row {own_id oid-young}] server_status
+    } -result {pending}
+
+test message-parked-send-retry-starts-the-count-again \
+    {the user's retry of a parked send gives it three more connects} \
+    {*}$msg_common \
+    -body {
+        msg_parked oid-parked bob@example.com 1000000
+        $::_client message RetryPending "" 1
+        $::_client message RetryPending "" 1
+        $::_client message retry -chat bob@example.com -id 1000000
+        $::_client message RetryPending "" 1
+        $::_client message RetryPending "" 1
+        dict get [msg_row {own_id oid-parked}] server_status
+    } -result {pending}
+
+test message-omemo-switched-off-fails-parked-sends \
+    {switching OMEMO off for a chat fails its sends parked for keys, and only those} \
+    {*}$msg_common \
+    -body {
+        msg_parked oid-bob bob@example.com 1000000
+        msg_parked oid-wired bob@example.com 2000000
+        $::_client message MarkWired oid-wired
+        msg_parked oid-carol carol@example.com 3000000
+        msg_store [list [msg_msg chat_jid bob@example.com body "clear" from_jid $::acc \
+            own_id oid-clear server_status pending encryption "" timestamp 4000000]]
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        lmap oid {oid-bob oid-wired oid-carol oid-clear} {
+            set r [msg_row [list own_id $oid]]
+            string cat [dict get $r server_status] / [dict get $r fail_reason]
+        }
+    } -result {failed/encrypt pending/ pending/ pending/}
+
+test message-omemo-switched-off-fails-a-rooms-parked-sends \
+    {switching OMEMO off for a room fails the room's sends parked for keys} \
+    {*}$msg_common \
+    -body {
+        msg_parked oid-room room@conf.example.com?join 1000000
+        $::_client omemo set_enabled -jid room@conf.example.com?join -value 0
+        set r [msg_row {own_id oid-room}]
+        list [dict get $r server_status] [dict get $r fail_reason]
+    } -result {failed encrypt}
 
 # How many message stanzas carrying $body went to $to.
 proc msg_sent_to {to body} {

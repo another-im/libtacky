@@ -147,6 +147,15 @@ snit::type tacky_message {
     # is the skew the walk forgives; what it costs is a page of messages
     # already stored, walked again.
     typevariable PendingMarginUs [expr {30 * 60 * 1000000}]
+    # An OMEMO send parked for keys (NeverLeft) that RetryPending still
+    # finds parked at this many connects, once it is at least this old,
+    # fails as `encrypt` rather than waiting for good: a peer whose device
+    # lists never come (a gateway that answers its PEP with a passing
+    # error, or not at all) held one pending for a week (the user,
+    # 2026-10-18). Warming retries within a connect do not count
+    # (message-omemo-warming-ticks-keep-row-pending).
+    typevariable ParkedMaxPasses 3
+    typevariable ParkedMinAgeUs [expr {10 * 60 * 1000000}]
 
     # LiveStamp's windows: whether our server's delay stamps are the
     # offline flush's (OfflineWindow, with the timer that ends it), and the
@@ -216,6 +225,9 @@ snit::type tacky_message {
     variable SuspectWalked 0
     variable SuspectRoomsDone {}
     typevariable ActivityNoteUs [expr {60 * 1000000}]
+    # own_id -> how many RetryPending passes found that OMEMO send still
+    # parked (ParkedMaxPasses).
+    variable ParkedPasses {}
 
     # Whether a bookmarks result has landed this session (bookmarks:<Changed>).
     variable BookmarksSeen 0
@@ -288,6 +300,10 @@ snit::type tacky_message {
         # retry pending OMEMO sends once they do.
         $client bus subscribe $self omemo:<SelfReady> \
             [mymethod OnOmemoSelfReady]
+        # The user switched OMEMO off for a chat: its sends still parked
+        # for keys fail (OnOmemoSwitchedOff).
+        $client bus subscribe $self omemo:<SwitchedOff> \
+            [mymethod OnOmemoSwitchedOff]
         # A notice for the chat (see "Notices").
         $client bus subscribe $self omemo:<LegacySession> \
             [mymethod OnOmemoLegacySession]
@@ -584,11 +600,16 @@ snit::type tacky_message {
     # (SM answers for those), or "": for $roomChatJid, that room's; for
     # none, what the account archive holds a copy of -- the 1:1 chats and
     # the rooms we are subscribed to (MUC/Sub), which it archives too.
+    # An OMEMO send parked for keys (NeverLeft) has no archive copy to
+    # find: walking from before it read the whole archive since it again at
+    # every connect, a week of it (16,236 messages, 36 MB) at a wake after
+    # five minutes asleep (the user, 2026-10-18).
     method OldestPendingTs {{roomChatJid ""}} {
         set oldest ""
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             if {[$self IsWired [dict get $msg own_id]]} continue
+            if {[NeverLeft $msg]} continue
             if {$roomChatJid ne ""} {
                 if {$chatJid ne $roomChatJid} continue
             } elseif {[string match {*\?join} $chatJid]} {
@@ -4000,9 +4021,19 @@ snit::type tacky_message {
                 chat_jid [dict get $row chat_jid] body [dict get $row body] \
                 own_id [dict get $row own_id] encryption [dict get $row encryption] \
                 reply_id [dict get $row reply_id] reply_to [dict get $row reply_to] \
-                timestamp [dict get $row timestamp]]
+                timestamp [dict get $row timestamp] \
+                omemo_profiles [dict get $row omemo_profiles]]
         }
         return $pending
+    }
+
+    # Whether a pending send never left this device: an OMEMO row no stanza
+    # was built for yet (parked for keys, NOT_READY), whose omemo_profiles
+    # are empty until one is (send, RetrySend, the forward; a media row's
+    # goes through RetrySend). No archive holds a copy of it.
+    proc NeverLeft {msg} {
+        expr {[dict getdef $msg encryption ""] eq "omemo"
+            && [dict getdef $msg omemo_profiles ""] eq ""}
     }
 
     # Decide what to do with each still-pending send, now that catchup has
@@ -4018,12 +4049,17 @@ snit::type tacky_message {
     #                        failed for the user to judge.
     #   complete archive   - nothing is outside the evidence; never fail.
     #   no floor at all    - no evidence; retry as before, fail nothing.
+    # A send that never left (NeverLeft) is outside all of it: the archive
+    # cannot hold it, so its encryption is tried again, until ParkedMaxPasses
+    # connects have found it parked (ParkedTooLong).
     method RetryPending {{archiveFloor ""} {complete 0}} {
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             # Written to the current stream: SM owns it for ack or replay,
             # so it isn't ours to re-send or judge.
             if {[$self IsWired [dict get $msg own_id]]} continue
+            set neverLeft [NeverLeft $msg]
+            if {$neverLeft && [$self ParkedTooLong $msg]} continue
             # MUC messages must wait for room join. The account archive
             # holds no room traffic, so the floor can't speak to them; the
             # room's own walk (DoMucCatchup) confirms what the room has. A
@@ -4046,13 +4082,47 @@ snit::type tacky_message {
             }
             set ts [expr {[dict exists $msg timestamp] \
                 ? [dict get $msg timestamp] : 0}]
-            if {!$complete && $archiveFloor ne "" && $ts < $archiveFloor} {
+            if {!$neverLeft && !$complete && $archiveFloor ne "" && $ts < $archiveFloor} {
                 jlog debug "RetryPending $chatJid oid=[dict get $msg own_id]:\
                     predates archive floor, marking delivery-failed"
                 $self MarkOutgoingFailed $chatJid [dict get $msg own_id] delivery
                 continue
             }
             $self RetrySend $msg
+        }
+    }
+
+    # Count one more connect that found $msg parked for keys; at
+    # ParkedMaxPasses, once it is ParkedMinAgeUs old, fail it as `encrypt`
+    # (the user's retry, or a send in the clear) and answer 1. A send that
+    # will never get its keys otherwise stays pending for good.
+    method ParkedTooLong {msg} {
+        set oid [dict get $msg own_id]
+        dict incr ParkedPasses $oid
+        set passes [dict get $ParkedPasses $oid]
+        set age [expr {[clock microseconds] - [dict getdef $msg timestamp 0]}]
+        if {$passes < $ParkedMaxPasses || $age < $ParkedMinAgeUs} { return 0 }
+        jlog warn "message to [dict get $msg chat_jid] oid=$oid: still waiting for\
+            OMEMO keys after $passes connects; marking it not sent"
+        dict unset ParkedPasses $oid
+        $self MarkOutgoingFailed [dict get $msg chat_jid] $oid encrypt
+        return 1
+    }
+
+    # omemo:<SwitchedOff> -jid J: the user turned OMEMO off for a chat (a
+    # room by its bare JID). Its sends still parked for keys would otherwise
+    # wait for keys the chat no longer asks for: they fail as `encrypt`, to
+    # be sent again (in the clear, or encrypted once it is back on) by the
+    # user. One already written stays SM's.
+    method OnOmemoSwitchedOff {args} {
+        set jid [dict get $args -jid]
+        foreach msg [$self PendingSends all] {
+            set chatJid [dict get $msg chat_jid]
+            if {$chatJid ne $jid && $chatJid ne "${jid}?join"} continue
+            if {[$self IsWired [dict get $msg own_id]] || ![NeverLeft $msg]} continue
+            jlog debug "OMEMO switched off for $jid: oid=[dict get $msg own_id] marked not sent"
+            dict unset ParkedPasses [dict get $msg own_id]
+            $self MarkOutgoingFailed $chatJid [dict get $msg own_id] encrypt
         }
     }
 
@@ -4320,6 +4390,7 @@ snit::type tacky_message {
         # so the GUI shows it in flight; MarkOutgoingFailed re-stamps
         # fail_reason if it fails again.
         $self ClearWired $oid
+        dict unset ParkedPasses $oid
         $messagestore retryPending $chatJid $ts
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending -fail_reason "" {*}$stamp

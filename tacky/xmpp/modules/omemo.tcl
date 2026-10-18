@@ -53,6 +53,8 @@
 #   omemo:<SessionReady>        -jid J    a peer became sendable-to
 #   omemo:<DevicelistResolved>  -jid J    a peer's list is known (maybe empty)
 #   omemo:<SelfReady>                     our own lists and bundles settled
+#   omemo:<SwitchedOff>         -jid J    the user turned OMEMO off for a
+#                     chat (a room by its bare JID): set_enabled 0
 #   omemo:<Devicelist>          -jid J -devices L   a peer's list changed
 #   omemo:<LegacySession>       -chat C -jid J -device D -direction out|in
 #                     an OMEMO 0.3 session started with a device of chat C
@@ -5917,12 +5919,15 @@ snit::type tacky_omemo {
             $self EmitRoomStatus $room
             $self EmitChatState $room
             $self ChatChoiceChanged
+            # The room's sends parked for keys fail (message OnOmemoSwitchedOff).
+            if {!$v} { $client bus publish omemo:<SwitchedOff> -jid $room }
             return $v
         }
         $client setting set -key omemo.enabled.$peerJid -value $v
         $client emit omemo <Enabled> -jid $peerJid -value [$self IsEnabled $peerJid]
         $self EmitChatState $peerJid
         $self ChatChoiceChanged
+        if {!$v} { $client bus publish omemo:<SwitchedOff> -jid [jid bare $peerJid] }
         return $v
     }
 
