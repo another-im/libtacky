@@ -10,7 +10,8 @@
 # Keystore and a biometric prompt) - so any of them opens the same files and
 # adding one rewrites a few hundred bytes, not the database. The per-account
 # stores are keyed by the same DEK, handed out by `rawkey` as each client is
-# built. The wrapping, the Argon2id work factor and the file format are the
+# built -- until the store is split into two tiers, below, when they have a
+# DEK of their own. The wrapping, the Argon2id work factor and the file format are the
 # keyring crate's (tacky-keyring, reached as the `tacky::core::keyring` package,
 # LOCALSTORE.md §3); the databases are opened and rekeyed through the sqlite3
 # package (SQLCipher); this module only decides *when*. Since 2026-09-29 it
@@ -22,10 +23,65 @@
 # Tcl has freed: the variable's and the statement's bytes are released at
 # lock, not zeroed.
 #
+# Two tiers (2026-10-20). Until then the one DEK opened everything, and
+# every host kept a way to it that needed nobody present: the device slot,
+# 32 bytes held by the iOS Secure Enclave, the Android Keystore or the OS
+# keyring with no user authentication, because a call answered on the lock
+# screen (CallKit, a full-screen intent) or a desktop started hidden in the
+# tray has to sign in before anyone has typed anything. The biometric or
+# system prompt in front of the UI was a gate the code on the device could
+# walk around. A store may now be *split* into two tiers, each under a DEK
+# and a keyring of its own:
+#
+# - The call tier: accounts.db under today's DEK (`Dek`), keyring
+#   accounts.db.keys, unchanged -- its device slot is still the ungated key
+#   (the hosts' K1), so a background wake can open it. It holds what signing
+#   in needs (the accounts' credentials, endpoints, FAST and OAuth tokens)
+#   and the installation's settings (setting.tcl's `setting` and
+#   `certificate` rows); nothing in it is history or key material of the
+#   conversations, which is why it may stay reachable without the person
+#   (read against setting.tcl and backup.tcl, 2026-10-20).
+# - The main tier: every <jid>.aps -- the archive, the roster, PEP, OMEMO
+#   and its trust, the attachment key rows -- under a DEK of its own
+#   (`DekMain`), keyring `data.keys` beside accounts.db. Its device slot is
+#   a second key (K2) the platform releases only with the person present
+#   (a Secure Enclave key with user presence, a Keystore key bound to user
+#   authentication, Windows Hello, Touch ID), its pin slot is the PIN bound
+#   to K2, and its passphrase slot the same passphrase as the call tier's:
+#   the escrow when K2 is lost.
+#
+# Which tiers are open is State: `call` (accounts.db open, the per-account
+# stores closed, DekMain absent) beside plaintext, locked and unlocked. An
+# unlock with K1 alone lands in `call`, and tacky_type builds each client in
+# its call tier (a throwaway store and only the modules a call needs); a
+# main-tier secret in the same request, or in a later one from `call`, opens
+# the rest, and tacky_type promotes the clients (PromoteClients) without
+# dropping a call in progress. `rawkey` keeps meaning "the key of the .aps
+# files", so it answers DekMain and only while unlocked; `callkey` is
+# accounts.db's.
+#
+# Being split is a fact of the files: data.keys exists. A store that has not
+# been split is the one-tier store of before -- DekMain is Dek while it is
+# unlocked, every method answers as it did and the main-tier arguments are
+# ignored -- so each host migrates when it is ready and the web build, with
+# no device key to hold, never does. The split (`split`) is a staged
+# migration like encrypt and decrypt: data.keys is staged first, drawing
+# DekMain there, every .aps is re-encrypted into the stage, then the
+# manifest, and the swap renames data.keys in first -- so a data.keys
+# anyone can see means every .aps is, or will be before anything opens one,
+# under DekMain. tacky-keyring is unchanged: one DEK per file was always
+# enough.
+#
+# The autolock policy reads both files: the delay in effect is the shorter
+# of the two, and it counts as vouched for only when both were vouched at
+# their last unwrap and carry the same delay, so raising the delay in one
+# file by hand, or deleting the pin slot from one, reads as unvouched just as
+# it did with one file.
+#
 # Locking. `lock` (the host's request)
 # destroys every client - a live session with nowhere to write is worse than
 # none; MAM catches up on unlock - then closes the accounts store and drops
-# the DEK (SQLCipher zeroises its copy of the key as a connection closes).
+# both DEKs (SQLCipher zeroises its copy of the key as a connection closes).
 # While locked there is no store handle at all: `store` answers "" and every
 # module that would write is not installed, as tacky/xmpp/client/client.tcl's constructor gate
 # arranges; what the lock screen needs (`lock_info`) is read from the keyring
@@ -110,16 +166,21 @@ snit::type tacky_storage {
     option -data-dir -default ""
     option -cache-dir -default ""
 
-    # plaintext | locked | unlocked - never a pending-* value; those are
-    # computed on the fly by the status method from this plus the marker
-    # file, not stored here.
+    # plaintext | locked | call | unlocked - never a pending-* value; those
+    # are computed on the fly by the status method from this plus the marker
+    # file, not stored here. `call` is a split store with its call tier
+    # open and its main tier not (see the header).
     variable State "plaintext"
-    # The tacky_store over accounts.db while it is open: plaintext or
+    # The tacky_store over accounts.db while it is open: plaintext, call or
     # unlocked. "" while locked and after destruction.
     variable Store ""
-    # The DEK, as 32 bytes, while the store is unlocked; "" otherwise. The
-    # one copy in Tcl: `lock` and `CloseStore` clear it.
+    # The DEK of accounts.db (the call tier), as 32 bytes, while the store
+    # is in call or unlocked; "" otherwise. The one copy in Tcl: `lock` and
+    # `CloseStore` clear it.
     variable Dek ""
+    # The DEK of the per-account stores (the main tier) while unlocked; ""
+    # otherwise. On a store that has not been split it is Dek itself.
+    variable DekMain ""
     # Why the store is locked: startup (found locked at construction),
     # manual (the host's `lock`), or "" while not locked.
     variable LockedBy ""
@@ -127,6 +188,9 @@ snit::type tacky_storage {
     # vouched for by the key (the keyring's `autolock_verified`); 1 before
     # any unlock and for a keyring this process wrote.
     variable AutolockVerified 1
+    # The same for the main keyring, data.keys, as its last unwrap in this
+    # process found it; 1 before one and for a data.keys this process wrote.
+    variable AutolockVerifiedMain 1
     # Whether tacky_type's CompleteUnlock has run in this process. The
     # constructor gate in tacky/xmpp/client/client.tcl defers it while the store is locked or an
     # encrypt is pending, and it is this module that ends the deferral; any
@@ -279,6 +343,33 @@ snit::type tacky_storage {
         ::tacky::core::keyring::info [$self KeyringPath]
     }
 
+    # The main tier's keyring (see the header): beside accounts.db in the
+    # config directory, under a name of its own rather than `<store>.keys`,
+    # since it keys no file of that name but every per-account store.
+    method MainKeyringPath {} {
+        return [file join $options(-config-dir) data.keys]
+    }
+
+    method HasMainKeyring {} {
+        expr {$options(-config-dir) ne ""
+            && [::tacky::core::keyring::exists [$self MainKeyringPath]]}
+    }
+
+    # data.keys' metadata, in KeyringInfo's shape; the empty shape without one.
+    method MainKeyringInfo {} {
+        if {![$self HasMainKeyring]} {
+            return [dict create slots {} hardware {} autolock 0 pending_rekey 0]
+        }
+        ::tacky::core::keyring::info [$self MainKeyringPath]
+    }
+
+    # Whether the store is in two tiers. A fact of the files, so it reads
+    # the same in every state and across a relaunch; a transient session has
+    # no config directory and so is never split.
+    method IsSplit {} {
+        $self HasMainKeyring
+    }
+
     # A secret as tacky::core::keyring spells it: `kind` is passphrase, pin or key
     # (the client's names), `device` the 32 bytes that bind a pin.
     proc SecretDict {kind secret {device ""}} {
@@ -328,6 +419,14 @@ snit::type tacky_storage {
     # - No keyring and an encrypted file: a store keyed by a passphrase
     #   directly, from before the keyring. Locked; `unlock -passphrase`
     #   adopts it.
+    #
+    # The main keyring (data.keys) follows the call keyring's rule: beside an
+    # accounts.db with content that opens with no key it is stale -- the same
+    # decrypt, which deletes data.keys before accounts.db.keys, cut short
+    # before either went -- and goes too, first. Beside a missing or empty
+    # accounts.db it stays, as the call keyring does: it is the only copy of
+    # the key every per-account store is under. One beside an encrypted
+    # accounts.db with no call keyring is not repaired here; `unlock` says so.
     method OpenStore {} {
         $self CloseStore
         $self RemoveLockedStand-in
@@ -339,11 +438,19 @@ snit::type tacky_storage {
         if {[$self HasKeyring]} {
             if {![HasContent $path]} { return locked }
             switch -- [$self Probe $path] {
-                opens { ::tacky::core::keyring::delete [$self KeyringPath] }
+                opens {
+                    if {[$self HasMainKeyring]} {
+                        ::tacky::core::keyring::delete [$self MainKeyringPath]
+                    }
+                    ::tacky::core::keyring::delete [$self KeyringPath]
+                }
                 wrong { return locked }
             }
-        } elseif {[HasContent $path] && [$self Probe $path] eq "wrong"} {
-            return locked
+        } elseif {[HasContent $path]} {
+            if {[$self Probe $path] eq "wrong"} { return locked }
+            if {[$self HasMainKeyring]} {
+                ::tacky::core::keyring::delete [$self MainKeyringPath]
+            }
         }
         set Store [tacky_store ${selfns}::store -path $path]
         return plaintext
@@ -375,6 +482,10 @@ snit::type tacky_storage {
         }
         set Store $store
         set Dek $dek
+        # One DEK for both tiers until the store is split; a split store's
+        # main DEK is data.keys' to give (UnwrapMain), and only to a
+        # main-tier secret.
+        set DekMain [expr {[$self IsSplit] ? "" : $dek}]
         # accounts.db is under the DEK now, but the adoption is complete only
         # once every per-account store is too; the mark stays until then, and
         # only the passphrase the stores are still under can finish them. Run
@@ -394,7 +505,13 @@ snit::type tacky_storage {
     # on one does not stop the others. The keyring's `pending_rekey` mark is
     # cleared only when none failed, so the next passphrase unlock finishes
     # what this one could not. Returns the failures.
+    #
+    # A split store has nothing to adopt: `split` refuses a keyring still
+    # marked, so every per-account store was under the call DEK when it
+    # ran, and they are under DekMain since -- which this DEK does not open,
+    # and which a rekey from the passphrase must not be tried on.
     method FinishAdoption {passphrase dek} {
+        if {[$self IsSplit]} { return {} }
         set failed {}
         foreach row [$Store account_list] {
             set f [$self AccountStorePath [dict get $row jid]]
@@ -416,6 +533,7 @@ snit::type tacky_storage {
     method CloseStore {} {
         if {$Store ne ""} { catch {$Store destroy} ; set Store "" }
         set Dek ""
+        set DekMain ""
     }
 
     # While locked, the command name the modules hold (`${selfns}::store`,
@@ -438,6 +556,8 @@ snit::type tacky_storage {
 
     # The store every other module writes through. Empty while locked, which
     # is why tacky_type defers the rest of its setup until CompleteUnlock.
+    # In `call` it is accounts.db, open as ever: the call tier is the
+    # accounts store, and what is closed then is the per-account ones.
     method store {} {
         if {$State eq "locked"} { return "" }
         return $Store
@@ -458,23 +578,35 @@ snit::type tacky_storage {
         if {$marker eq "decrypt" && $State ne "locked"} { $self MarkerDelete }
     }
 
-    # True once the store is open: either genuinely plaintext, or unlocked.
+    # True once accounts.db is open: genuinely plaintext, unlocked, or in
+    # `call`, where it is the one store open.
     method Readable {} {
         expr {$State ne "locked"}
     }
 
-    # The DEK, as bytes, for client.tcl to key each per-account db with;
-    # "" for a plaintext store.
+    # The DEK, as bytes, for client.tcl to key each per-account db with:
+    # the main tier's, and only while it is open; "" for a plaintext store
+    # and in `call`, where no per-account store is to be opened at all.
     method rawkey {} {
         if {$State ne "unlocked"} { return "" }
+        return $DekMain
+    }
+
+    # accounts.db's DEK (the call tier's) while it is open under one, call
+    # or unlocked; "" otherwise. The same bytes as rawkey on a store that
+    # has not been split. For the backup, which reads accounts.db, and for
+    # the tests.
+    method callkey {} {
+        if {$State ni {call unlocked}} { return "" }
         return $Dek
     }
 
-    # The raw plaintext|locked|unlocked state, ignoring any pending-request
-    # marker - unlike status, this never lies about whether the db is
-    # actually keyed right now. file.tcl's at-rest attachment encryption
-    # gate needs exactly this: during a pending-decrypt window the db is
-    # still genuinely encrypted, even though status reports pending-decrypt.
+    # The raw plaintext|locked|call|unlocked state, ignoring any
+    # pending-request marker - unlike status, this never lies about whether
+    # the db is actually keyed right now. file.tcl's at-rest attachment
+    # encryption gate needs exactly this: during a pending-decrypt window
+    # the db is still genuinely encrypted, even though status reports
+    # pending-decrypt.
     method state {} {
         return $State
     }
@@ -502,6 +634,8 @@ snit::type tacky_storage {
     # A marker can only ever be genuinely pending here, not stale:
     # CleanStaleMarker already ran at construction, and unlock/encrypt/
     # decrypt all delete it themselves the moment it stops being pending.
+    # `call` is reported as itself: a pending decrypt is the main tier's
+    # business and is only read once that is open.
     tackymethod status {args} {
         switch -- $State {
             plaintext { return [expr {[$self MarkerRead] eq "encrypt" ? "pending-encrypt" : "plaintext"}] }
@@ -519,26 +653,80 @@ snit::type tacky_storage {
     # On the wire this is `storage info`. snit reserves `info` for its own
     # introspection on every instance, so the method is `lock_info` here and
     # tacky_type routes `storage info` to it (see its component declaration).
+    #
+    # Since 1.0.4 it also says how the store is tiered: `split`, `tier`
+    # (`none` while plaintext or locked, `call`, or `main` once everything
+    # is open -- which is what an unlocked store that was never split is),
+    # and the main keyring's `mainSlots` and `mainHardware`, which on a
+    # store not split are `slots` and `hardware`: there the one keyring is
+    # both tiers'. `slots` and `hardware` stay the call keyring's, so a host
+    # written before the split reads what it always read.
     tackymethod lock_info {args} {
         set li [$self KeyringInfo]
+        set split [$self IsSplit]
+        set mi [expr {$split ? [$self MainKeyringInfo] : $li}]
         # `hardware`: which slots also need the 32 bytes the device holds.
         # The client reads this before prompting: a bound pin slot refuses
         # the PIN on its own, so the device key has to be fetched first.
         # `autolockVerified`: whether the last unlock found the delay set
         # with the key; false is the host's to act on, since the host runs
         # the timer.
+        set autolock [dict get $li autolock]
+        set verified $AutolockVerified
+        if {$split} {
+            # Two files, one policy (the header): the shorter delay is the
+            # one in effect, and it is vouched for only if each file's was
+            # at its last unwrap and the two agree -- one file's delay
+            # raised by hand, or its pin slot deleted, is a disagreement.
+            set mainAutolock [dict get $mi autolock]
+            set verified [expr {$AutolockVerified && $AutolockVerifiedMain
+                && $autolock == $mainAutolock}]
+            set autolock [expr {min($autolock, $mainAutolock)}]
+        }
+        set tier none
+        if {$State eq "call"} { set tier call }
+        if {$State eq "unlocked"} { set tier main }
         dict create status [$self status] slots [dict get $li slots] \
-            hardware [dict get $li hardware] autolock [dict get $li autolock] lockedBy $LockedBy \
-            autolockVerified $AutolockVerified
+            hardware [dict get $li hardware] autolock $autolock lockedBy $LockedBy \
+            autolockVerified $verified split $split tier $tier \
+            mainSlots [dict get $mi slots] mainHardware [dict get $mi hardware]
     }
 
     # The one secret among -passphrase, -pin and -key in $args, as {kind
-    # secret device}; `allowed` names the kinds this method takes. -key is
-    # 32 raw bytes (base64 on the wire; tackyd-json decodes it).
-    method SecretArg {args allowed} {
+    # secret device mainKey mainDeviceKey}; `allowed` names the kinds this
+    # method takes. -key is 32 raw bytes (base64 on the wire; tackyd-json
+    # decodes it). With `optional` the secret may be absent too, and kind,
+    # secret and device are then "": an unlock from `call`, where the call
+    # tier is open already and the main-tier arguments are what count.
+    #
+    # -mainKey and -mainDeviceKey are the main tier's (see the header): K2,
+    # the key the platform releases only with the person present, for
+    # data.keys' device slot, and the same 32 bytes as they bind its pin
+    # slot. They ride beside the one secret rather than counting as one --
+    # a host sends them with whatever it unlocks the call tier with, and on
+    # a store that has not been split they are ignored -- but they are
+    # checked like -deviceKey wherever they are given.
+    method SecretArg {args allowed {optional 0}} {
+        set main {}
+        foreach name {mainKey mainDeviceKey} {
+            set v ""
+            if {[dict exists $args -$name]} {
+                set v [dict get $args -$name]
+                if {[string length $v] != 32} {
+                    error "$name must be exactly 32 bytes"
+                }
+            }
+            lappend main $v
+        }
         set found {}
         foreach kind {passphrase pin key} {
             if {[dict exists $args -$kind]} { lappend found $kind }
+        }
+        if {$optional && ![llength $found]} {
+            if {[dict exists $args -deviceKey]} {
+                error "-deviceKey goes with -pin"
+            }
+            return [list "" "" "" {*}$main]
         }
         if {[llength $found] != 1} {
             error "exactly one of [join [lmap k $allowed {set k -$k}] {, }] is required"
@@ -565,7 +753,7 @@ snit::type tacky_storage {
                 error "deviceKey must be exactly 32 bytes"
             }
         }
-        return [list $kind $secret $device]
+        return [list $kind $secret $device {*}$main]
     }
 
     # The wrong-secret error text the client shows.
@@ -602,16 +790,125 @@ snit::type tacky_storage {
         return [dict get $r dek]
     }
 
+    # The main-tier secret an unlock request carries, as {kind SECRET} with
+    # SECRET in tacky::core::keyring's spelling, or "" when it carries none
+    # data.keys has a slot for. In a fixed order, and only the first that
+    # data.keys can take is ever tried (design of 2026-10-20): the
+    # passphrase, the same in both keyrings; the PIN, bound to -mainDeviceKey
+    # when the main pin slot is bound (as a host with K2 always writes it)
+    # and on its own when it is not (one `split -pin` wrote without
+    # -mainDeviceKey); then -mainKey, K2 itself, for the device slot. A PIN
+    # whose main slot is bound but which came without -mainDeviceKey is not
+    # a main secret: the request falls through to -mainKey, or to none.
+    method MainSecret {passphrase pin mainKey mainDeviceKey} {
+        set mi [$self MainKeyringInfo]
+        set slots [dict get $mi slots]
+        if {$passphrase ne "" && "passphrase" in $slots} {
+            return [list passphrase [SecretDict passphrase $passphrase]]
+        }
+        if {$pin ne "" && "pin" in $slots} {
+            if {"pin" ni [dict get $mi hardware]} {
+                return [list pin [SecretDict pin $pin]]
+            }
+            if {$mainDeviceKey ne ""} {
+                return [list pin [SecretDict pin $pin $mainDeviceKey]]
+            }
+        }
+        if {$mainKey ne "" && "device" in $slots} {
+            return [list key [SecretDict key $mainKey]]
+        }
+        return ""
+    }
+
+    # DekMain from data.keys under the secret MainSecret chose, a wrong one
+    # in the client's words as Unwrap's are; records whether data.keys'
+    # delay is vouched for (AutolockVerifiedMain).
+    method UnwrapMain {kind secret} {
+        $self Unwrapping $kind {
+            set r [::tacky::core::keyring::unwrap [$self MainKeyringPath] $secret]
+        }
+        set AutolockVerifiedMain [dict get $r autolock_verified]
+        return [dict get $r dek]
+    }
+
+    # With DekMain in hand, every secret of the same request whose slot
+    # data.keys lacks is added to it: the passphrase, the PIN bound to
+    # -mainDeviceKey, and -mainKey. This is how a store split by its device
+    # key alone (a desktop opened by K2, an iPhone by Face ID) gains its
+    # passphrase or PIN slot at the first unlock that carries one, without a
+    # request of its own. The passphrase and the PIN are taken only once the
+    # call keyring has accepted them -- `verified` is the kind the call tier
+    # was just opened with, which needs no second look, and any other is
+    # unwrapped against accounts.db.keys first -- so a mistyped PIN never
+    # becomes the main tier's; one the call keyring refuses is left out
+    # rather than failing an unlock that has succeeded. A slot that cannot
+    # be written is logged, for the same reason; the next unlock tries again.
+    method HealMainSlots {verified passphrase pin device mainKey mainDeviceKey} {
+        set slots [dict get [$self MainKeyringInfo] slots]
+        set add {}
+        if {$passphrase ne "" && "passphrase" ni $slots
+                && [$self AcceptedByCallKeyring $verified passphrase $passphrase ""]} {
+            lappend add [SecretDict passphrase $passphrase]
+        }
+        if {$pin ne "" && $mainDeviceKey ne "" && "pin" ni $slots
+                && [$self AcceptedByCallKeyring $verified pin $pin $device]} {
+            lappend add [SecretDict pin $pin $mainDeviceKey]
+        }
+        if {$mainKey ne "" && "device" ni $slots} {
+            lappend add [SecretDict key $mainKey]
+        }
+        foreach secret $add {
+            if {[catch {::tacky::core::keyring::set_slot [$self MainKeyringPath] $secret $DekMain} err]} {
+                catch {jlog warn "storage: could not add the main keyring's [SlotOf [dict get $secret kind]] slot: $err"}
+            }
+        }
+    }
+
+    # Whether the call keyring takes this secret: yes without asking when it
+    # is the kind the call tier was just opened with (`verified`), else by
+    # unwrapping it, which must give the DEK accounts.db is open under.
+    method AcceptedByCallKeyring {verified kind secret device} {
+        if {$kind eq $verified} { return 1 }
+        if {[SlotOf $kind] ni [dict get [$self KeyringInfo] slots]} { return 0 }
+        if {[catch {$self Unwrap $kind $secret $device} dek]} { return 0 }
+        expr {$dek eq $Dek}
+    }
+
     # Unlock with exactly one of -passphrase, -pin or -key. At startup this
     # ends the constructor's deferral of the rest of tacky_type's setup; after
     # a run-time lock it reconnects the accounts `lock` disconnected.
+    #
+    # On a split store (the header) the secret opens the call tier, exactly
+    # as it opened the one tier before, and then the main tier opens too if
+    # the request carries a secret for it (MainSecret: -passphrase, -pin
+    # with -mainDeviceKey, or -mainKey); slots data.keys lacks are added
+    # from the same request (HealMainSlots). Without one the store is left
+    # in `call`, and a later unlock from `call` needs only the main secret
+    # (UnlockMain). A wrong main secret fails the request in the usual words
+    # -- "incorrect pin" -- but the call tier stays open: a host told
+    # "incorrect pin" by an unlock of a split store is in `call`, and
+    # `<Unlocked> -tier call` has been emitted. Both tiers opened by one
+    # request emit one `<Unlocked> -tier main` and boot once, rather than
+    # building the call-tier clients only to promote them at once.
     tackymethod unlock {args} {
+        if {$State eq "call"} {
+            $self UnlockMain $args
+            return
+        }
         if {$State ne "locked"} {
             error "storage is not locked"
         }
-        lassign [$self SecretArg $args {passphrase pin key}] kind secret device
+        lassign [$self SecretArg $args {passphrase pin key}] kind secret device mainKey mainDeviceKey
         set failed {}
         if {![$self HasKeyring]} {
+            # A main keyring with no call keyring beside an encrypted
+            # accounts.db is not a state any run of this module leaves
+            # (split writes data.keys only beside an accounts.db.keys, and
+            # every removal takes data.keys first); guessing which half is
+            # missing could only make it worse.
+            if {[$self HasMainKeyring]} {
+                error "the main keyring is present but the call keyring is missing"
+            }
             # No keyring: a store keyed by its passphrase directly, from
             # before the keyring existed. Only the passphrase can open it,
             # and opening it is the moment it moves onto a DEK. The
@@ -628,17 +925,61 @@ snit::type tacky_storage {
             set dek [$self Unwrap $kind $secret $device]
             set failed [$self OpenWithDek $dek $kind $secret]
         }
-        set State unlocked
         set LockedBy ""
+        if {[$self IsSplit]} {
+            set pass [expr {$kind eq "passphrase" ? $secret : ""}]
+            set pin [expr {$kind eq "pin" ? $secret : ""}]
+            set main [$self MainSecret $pass $pin $mainKey $mainDeviceKey]
+            if {$main ne ""
+                    && ![catch {$self UnwrapMain {*}$main} dekMain mainOpts]} {
+                set DekMain $dekMain
+                $self HealMainSlots $kind $pass $pin $device $mainKey $mainDeviceKey
+                set State unlocked
+                $self Resume
+                $options(-owner) emit storage <Unlocked> -tier main
+                return
+            }
+            # The call tier alone, for want of a main secret or because the
+            # one given was wrong: the clients come up in their call tier
+            # either way, and a wrong one is said after.
+            set State call
+            $self Resume
+            $options(-owner) emit storage <Unlocked> -tier call
+            if {$main ne ""} {
+                return -options $mainOpts $dekMain
+            }
+            return
+        }
+        set State unlocked
         # A pending decrypt means the gate isn't done yet - the caller has
         # to run it before normal boot proceeds, same as pending-encrypt
         # defers CompleteUnlock at construction time.
         $self Resume
-        $options(-owner) emit storage <Unlocked>
+        $options(-owner) emit storage <Unlocked> -tier main
         if {[llength $failed]} {
             error "storage is unlocked, but re-keying failed for: [join $failed {; }]"
         }
         return
+    }
+
+    # The second half of a split store's unlock, from `call`: accounts.db is
+    # open already, so the call-tier secret is not looked at again (it may be
+    # absent, as from a host that sends K2 alone) and a main-tier secret is
+    # what the request must carry. A wrong one leaves the store in `call`.
+    # On success the clients are promoted (Resume from `call`).
+    method UnlockMain {request} {
+        lassign [$self SecretArg $request {passphrase pin key} 1] kind secret device mainKey mainDeviceKey
+        set pass [expr {$kind eq "passphrase" ? $secret : ""}]
+        set pin [expr {$kind eq "pin" ? $secret : ""}]
+        set main [$self MainSecret $pass $pin $mainKey $mainDeviceKey]
+        if {$main eq ""} {
+            error "storage is in call state; a main-tier secret is required"
+        }
+        set DekMain [$self UnwrapMain {*}$main]
+        $self HealMainSlots "" $pass $pin $device $mainKey $mainDeviceKey
+        set State unlocked
+        $self Resume call
+        $options(-owner) emit storage <Unlocked> -tier main
     }
 
     # The migration from before the keyring, on the first successful
@@ -684,6 +1025,9 @@ snit::type tacky_storage {
         $self RemoveLockedStand-in
         set Store [tacky_store ${selfns}::store -path $path -rawkey $dek]
         set Dek $dek
+        # A store from before the keyring is never split (unlock refuses a
+        # data.keys without a call keyring), so the one DEK keys both tiers.
+        set DekMain $dek
         # A keyring written just now vouches for its delay.
         set AutolockVerified 1
         return [$self FinishAdoption $passphrase $dek]
@@ -692,7 +1036,21 @@ snit::type tacky_storage {
     # Finish, or resume, tacky_type's boot. Once CompleteUnlock has run in
     # this process the accounts modules exist and a later unlock (after a
     # `lock`) only has to reconnect what `lock` tore down.
-    method Resume {} {
+    #
+    # The tiers change none of that for an unlock from `locked`, whichever
+    # state it lands in: into `call` the boot runs (or the reconnect) as into
+    # `unlocked`, and it is tacky_type that builds each client in its call
+    # tier while the storage state says `call` -- accounts.db, the account
+    # list and the settings, which is all its own setup reads, are open. From
+    # `call` into `unlocked` (`from` call) the boot has run, and what is left
+    # is tacky_type's PromoteClients: every client rebuilt in full except
+    # one with a call in progress, which keeps its session until the call
+    # ends (client.tcl).
+    method Resume {{from locked}} {
+        if {$from eq "call"} {
+            $options(-owner) PromoteClients
+            return
+        }
         if {$Booted} {
             $options(-owner) connect
             return
@@ -706,6 +1064,8 @@ snit::type tacky_storage {
     # then the connections closed and the key gone, status locked, and the
     # client told why so it can show the PIN pad rather than the passphrase
     # dialog. Refused on a plaintext store, which has nothing to lock with.
+    # From `call` as from `unlocked`: the call-tier clients go the same way,
+    # and both DEKs (CloseStore).
     tackymethod lock {args} {
         $self Lock manual
         return
@@ -746,6 +1106,12 @@ snit::type tacky_storage {
     # gone are not an error, so a crash midway is recovered by calling it
     # again.
     #
+    # A split store's main keyring goes first of all, before the call
+    # keyring: it is the one that opens the archives, which are what this
+    # exists to put out of reach, so a run cut short after it leaves
+    # per-account stores nothing on the device opens any more, whatever
+    # else is left.
+    #
     # snit keeps `destroy` for its own instance method, as it keeps `info`,
     # so the wire name is routed to this one from tacky/xmpp/client/client.tcl.
     tackymethod destroy_store {args} {
@@ -754,6 +1120,9 @@ snit::type tacky_storage {
         }
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
+        if {$options(-config-dir) ne ""} {
+            file delete -force -- [$self MainKeyringPath]
+        }
         file delete -force -- [$self KeyringPath]
         foreach suffix {"" -wal -shm -journal} {
             file delete -force -- $options(-store-path)$suffix
@@ -789,6 +1158,14 @@ snit::type tacky_storage {
     # hand to wrap it. A store whose only slot is `pin` has no escrow --
     # forgetting the PIN loses the data, exactly as with a passphrase -- and
     # the client says so when the PIN is set.
+    #
+    # On a split store the PIN goes into both keyrings: the call keyring's
+    # slot bound to -deviceKey (K1) as before, data.keys' bound to
+    # -mainDeviceKey (K2), the key only the person's presence releases, so
+    # the PIN opens the archives only together with the person. Without
+    # -mainDeviceKey the main slot is the PIN alone -- allowed, so a host
+    # that knows nothing of the tiers can still set a PIN that opens both,
+    # though a host holding K2 always passes it.
     tackymethod set_pin {args} {
         $self RequireUnlocked
         set pin [dict get $args -pin]
@@ -805,7 +1182,19 @@ snit::type tacky_storage {
                 error "deviceKey must be exactly 32 bytes"
             }
         }
+        set mainDevice ""
+        if {[dict exists $args -mainDeviceKey]} {
+            set mainDevice [dict get $args -mainDeviceKey]
+            if {[string length $mainDevice] != 32} {
+                error "mainDeviceKey must be exactly 32 bytes"
+            }
+        }
         ::tacky::core::keyring::set_slot [$self KeyringPath] [SecretDict pin $pin $device] $Dek
+        if {[$self IsSplit]} {
+            ::tacky::core::keyring::set_slot [$self MainKeyringPath] \
+                [SecretDict pin $pin $mainDevice] $DekMain
+            $self SyncMainAutolock
+        }
         return
     }
 
@@ -817,10 +1206,26 @@ snit::type tacky_storage {
     }
 
     # Add or replace the `device` slot: -key is 32 raw bytes the host keeps.
+    # A split store has a device slot in each keyring and takes both keys in
+    # one request, -key (K1) for the call keyring and -mainKey (K2) for
+    # data.keys; -key alone is refused there before anything is written,
+    # since K1 in data.keys would hand the archives to a key that needs
+    # nobody present.
     tackymethod set_device_key {args} {
         $self RequireUnlocked
-        lassign [$self SecretArg $args {key}] kind key _device
+        lassign [$self SecretArg $args {key}] kind key _device mainKey
+        set split [$self IsSplit]
+        if {$split && $mainKey eq ""} {
+            error "a split store needs -mainKey for its main device slot"
+        }
+        if {$split && $mainKey eq $key} {
+            error "mainKey must not be the key that opens the call tier"
+        }
         ::tacky::core::keyring::set_slot [$self KeyringPath] [SecretDict key $key] $Dek
+        if {$split} {
+            ::tacky::core::keyring::set_slot [$self MainKeyringPath] [SecretDict key $mainKey] $DekMain
+            $self SyncMainAutolock
+        }
         return
     }
 
@@ -833,11 +1238,55 @@ snit::type tacky_storage {
     # Remove a slot; the keyring refuses the last one in its own words. With
     # the DEK, so a delay vouched for stays so when removing the pin slot
     # changes the default (900 s with a pin, never without).
+    #
+    # On a split store from every keyring that has it, each with its own
+    # DEK, and "storage has no ... slot" only when neither has. A keyring
+    # for which it is the last slot is cleared first: it refuses, and then
+    # nothing has changed in the other either.
     method ClearSlot {slot} {
-        if {$slot ni [dict get [$self KeyringInfo] slots]} {
+        set files {}
+        set slots [dict get [$self KeyringInfo] slots]
+        if {$slot in $slots} {
+            lappend files [list [$self KeyringPath] $Dek [llength $slots]]
+        }
+        set split [$self IsSplit]
+        if {$split} {
+            set slots [dict get [$self MainKeyringInfo] slots]
+            if {$slot in $slots} {
+                lappend files [list [$self MainKeyringPath] $DekMain [llength $slots]]
+            }
+        }
+        if {![llength $files]} {
             error "storage has no $slot slot"
         }
-        ::tacky::core::keyring::clear_slot [$self KeyringPath] $slot $Dek
+        foreach f [lsort -integer -index 2 $files] {
+            lassign $f path dek
+            ::tacky::core::keyring::clear_slot $path $slot $dek
+        }
+        if {$split} { $self SyncMainAutolock }
+    }
+
+    # data.keys' delay kept the call keyring's. Only set_autolock sets a
+    # delay, and it writes both; but the delay in effect also follows the
+    # pin slot until one is chosen (900 s with a pin, never without), and
+    # the two files need not have the same slots -- a desktop's data.keys
+    # has none for a PIN -- so a slot added or removed can move one file's
+    # delay and not the other's, which `storage info` would rightly read as
+    # a policy nobody vouches for. After every slot change the call
+    # keyring's delay in effect -- the one the store followed before it was
+    # split -- is written to data.keys, vouched with DekMain only when the
+    # call keyring's is vouched for (a delay edited by hand is copied as
+    # unvouched, never laundered).
+    method SyncMainAutolock {} {
+        if {$DekMain eq "" || ![$self IsSplit]} return
+        set want [dict get [$self KeyringInfo] autolock]
+        if {[dict get [$self MainKeyringInfo] autolock] == $want} return
+        if {$AutolockVerified} {
+            ::tacky::core::keyring::set_autolock [$self MainKeyringPath] $want $DekMain
+            set AutolockVerifiedMain 1
+        } else {
+            ::tacky::core::keyring::set_autolock [$self MainKeyringPath] $want
+        }
     }
 
     # -- the autolock delay ------------------------------------------------
@@ -848,6 +1297,11 @@ snit::type tacky_storage {
     # settable then too. Set while unlocked it is vouched for with the DEK;
     # set while locked it is not, and the next unlock finds it unvouched
     # (see the header).
+    #
+    # A split store's two keyrings both get it, each vouched for with its
+    # own DEK where that is in hand: both while unlocked, the call keyring's
+    # alone in `call` (data.keys' then reads as unvouched at its next
+    # unwrap, as a delay set while locked does), neither while locked.
     tackymethod set_autolock {args} {
         set seconds [dict get $args -seconds]
         if {![string is integer -strict $seconds] || $seconds < 0} {
@@ -859,11 +1313,19 @@ snit::type tacky_storage {
         if {![$self HasKeyring]} {
             error "storage has no keyring yet; unlock it first"
         }
-        if {$State eq "unlocked" && $Dek ne ""} {
+        if {$State in {call unlocked} && $Dek ne ""} {
             ::tacky::core::keyring::set_autolock [$self KeyringPath] $seconds $Dek
             set AutolockVerified 1
         } else {
             ::tacky::core::keyring::set_autolock [$self KeyringPath] $seconds
+        }
+        if {[$self IsSplit]} {
+            if {$State eq "unlocked" && $DekMain ne ""} {
+                ::tacky::core::keyring::set_autolock [$self MainKeyringPath] $seconds $DekMain
+                set AutolockVerifiedMain 1
+            } else {
+                ::tacky::core::keyring::set_autolock [$self MainKeyringPath] $seconds
+            }
         }
         return
     }
@@ -879,12 +1341,22 @@ snit::type tacky_storage {
     # store: a locked one has no key to read the files with. A plaintext
     # store may be backed up, and a sealed file is encrypted all the same;
     # that is much of the point.
+    #
+    # A split store is read with both its keys, accounts.db with the call
+    # tier's and every per-account file with the main tier's, into the one
+    # document it always was -- so `import` restores it as any other, onto
+    # one DEK, and the host splits the new install as it would any store
+    # not yet split. In `call` there is no key for the per-account files,
+    # and a backup without its archives is no backup: refused.
     tackymethod export {args} {
         if {$options(-config-dir) eq ""} {
             error "a transient session has nothing to back up"
         }
         if {$State eq "locked"} {
             error "storage is locked"
+        }
+        if {$State eq "call"} {
+            error "storage is in call state; a main-tier secret is required"
         }
         set path [dict get $args -path]
         set format [expr {[dict exists $args -format] ? [dict get $args -format] : "sealed"}]
@@ -899,7 +1371,8 @@ snit::type tacky_storage {
             if {[file exists $f]} { dict set files $jid.aps $f }
         }
         set r [tacky_backup export $path $passphrase $files -format $format -passwords $passwords \
-            -generator "libtacky/[package present tacky::xmpp::client]" -rawkey [$self rawkey]]
+            -generator "libtacky/[package present tacky::xmpp::client]" \
+            -rawkey [$self rawkey] -accounts-rawkey [$self callkey]]
         $options(-owner) emit storage <Exported> -path $path -format $format \
             -bytes [dict get $r bytes] -entries [llength [dict get $r entries]] \
             -accounts [dict get $r accounts]
@@ -953,6 +1426,7 @@ snit::type tacky_storage {
         }
         $options(-owner) DisconnectAllAccounts
         $self CloseStore
+        $self DropOrphanMainKeyring
         if {[catch {
             $self Unwrapping passphrase {
                 set r [tacky_backup import $path $passphrase \
@@ -972,6 +1446,19 @@ snit::type tacky_storage {
         $self Resume
         $options(-owner) emit storage <Imported> -accounts [dict get $r accounts]
         return $r
+    }
+
+    # A data.keys beside a plaintext store that OpenStore could not call
+    # stale: accounts.db and its keyring both gone, the main keyring left,
+    # and a fresh accounts.db since. It keys per-account stores no account
+    # list names any more, and left in place it would make the store about
+    # to be encrypted, or restored, read as split under a key of somebody
+    # else's; so it goes before either writes a keyring of its own. Only
+    # from a plaintext store, none of whose files it can be keying.
+    method DropOrphanMainKeyring {} {
+        if {$State eq "plaintext" && [$self HasMainKeyring]} {
+            ::tacky::core::keyring::delete [$self MainKeyringPath]
+        }
     }
 
     # -- the staged migrations -------------------------------------------------
@@ -1021,14 +1508,19 @@ snit::type tacky_storage {
     # closed and reopened against the freshly swapped-in file before
     # CompleteUnlock can safely run against it. After an encrypt the fresh
     # file has a keyring, so it comes up locked and the secret just entered
-    # opens it.
+    # opens it. After a split accounts.db is the file it was, under the
+    # DEK it was under, and `secretKind` is `dek`: `secret` is that DEK.
     method ReopenDb {secretKind secret} {
         if {[catch {$self OpenStore} state]} {
             error "storage migration left accounts.db unreadable"
         }
         if {$state eq "locked"} {
             if {[catch {
-                set dek [$self Unwrap $secretKind $secret ""]
+                if {$secretKind eq "dek"} {
+                    set dek $secret
+                } else {
+                    set dek [$self Unwrap $secretKind $secret ""]
+                }
                 $self OpenWithDek $dek $secretKind $secret
             }]} {
                 error "storage migration left accounts.db unreadable"
@@ -1039,25 +1531,38 @@ snit::type tacky_storage {
     # Runs the migration and lands storage in its new resting state, in
     # this same process: reopens accounts.db against the freshly-swapped
     # file, updates State, clears the pending marker, and finishes the boot
-    # or reconnects - no restart needed.
-    method FinishMigration {direction secretKind secret newState} {
+    # or reconnects - no restart needed. `plan` is what a split stages
+    # (Stage); Migrate's result is returned.
+    method FinishMigration {direction secretKind secret newState {plan {}}} {
         # Before anything is touched: the store is closed after a swap that
         # failed part-way, and a leftover manifest is not ours to restage.
         $self RefuseUnfinishedSwap
         $options(-owner) DisconnectAllAccounts
-        $self Migrate $direction $secretKind $secret
+        set staged [$self Migrate $direction $secretKind $secret $plan]
         if {$direction eq "decrypt"} {
-            # The plaintext files are live; the keyring that opened the
-            # encrypted ones is the last thing to go. A crash before this
-            # line is caught by the store, which drops a keyring found
-            # beside a file that opens with no key.
+            # The plaintext files are live; the keyrings that opened the
+            # encrypted ones are the last thing to go, the main one first
+            # (destroy_store's order). A crash before these lines is caught
+            # by the store, which drops a keyring found beside a file that
+            # opens with no key.
+            if {$options(-config-dir) ne ""} {
+                file delete -force -- [$self MainKeyringPath]
+            }
             file delete -force -- [$self KeyringPath]
         }
         $self ReopenDb $secretKind $secret
+        if {$direction eq "split"} {
+            # The data.keys just swapped in was written by this process, so
+            # its delay is vouched for exactly as far as the call keyring's
+            # it was copied from (Stage).
+            set DekMain [dict get $staged dekMain]
+            set AutolockVerifiedMain $AutolockVerified
+        }
         set State $newState
         set LockedBy ""
         $self MarkerDelete
         $self Resume
+        return $staged
     }
 
     # Turn encryption on, with exactly one of -passphrase, -pin or -key as
@@ -1068,6 +1573,9 @@ snit::type tacky_storage {
     # keyring), with no passphrase at all. Losing that key loses the data,
     # as forgetting a lone passphrase does; a second way in is a slot the
     # host adds once the store is open (set_pin).
+    #
+    # The store it makes is one tier, as ever; a host that wants two runs
+    # `split` next, with the secrets it has just chosen.
     tackymethod encrypt {args} {
         if {$State ne "plaintext"} {
             error "storage is not plaintext"
@@ -1080,16 +1588,127 @@ snit::type tacky_storage {
             error "-deviceKey is not accepted by encrypt; encrypt with -key for a device slot, or add a bound pin with set_pin -deviceKey"
         }
         lassign [$self SecretArg $args {passphrase pin key}] kind secret
+        $self DropOrphanMainKeyring
         $self FinishMigration encrypt $kind $secret unlocked
-        $options(-owner) emit storage <Unlocked>
+        $options(-owner) emit storage <Unlocked> -tier main
         return
     }
 
+    # Turn encryption off. A split store's per-account files are staged
+    # from the main tier's DEK and accounts.db from the call tier's, and
+    # both keyrings go once the plaintext files are live.
     tackymethod decrypt {args} {
         if {$State ne "unlocked"} {
             error "storage is not unlocked"
         }
         $self FinishMigration decrypt "" "" plaintext
+        return
+    }
+
+    # Split an unlocked store into its two tiers (the header): data.keys is
+    # written with the slots the secrets given allow, every per-account
+    # store is re-encrypted under the DekMain it draws, and accounts.db and
+    # its keyring are left as they are. Since 1.0.4.
+    #
+    #   -passphrase P        data.keys' passphrase slot; P must open the
+    #                        call keyring's (it is the same passphrase)
+    #   -pin N               data.keys' pin slot, bound to -mainDeviceKey
+    #                        when given; N must open the call keyring's pin
+    #                        slot, with -deviceKey (K1) when that is bound
+    #   -mainKey K2          data.keys' device slot
+    #
+    # At least one main slot, or nothing would open the archives. Every
+    # call-tier secret is checked against accounts.db.keys before anything
+    # is written, so a mistyped PIN or passphrase never becomes the main
+    # tier's and a wrong one costs nothing; slots the request leaves out
+    # are added by a later unlock that carries their secrets (HealMainSlots)
+    # or, for the passphrase, `set_passphrase`. -deviceKey and
+    # -mainDeviceKey without -pin are ignored, as unlock ignores the main
+    # arguments on a store not split: a host may send what it holds.
+    #
+    # The re-encryption is a staged migration (Stage), so it is crash-safe
+    # the way encrypt and decrypt are, and like them it destroys every
+    # client for the swap and reconnects after (MAM catches up).
+    tackymethod split {args} {
+        if {$options(-config-dir) eq ""} {
+            error "local storage encryption requires persistent storage"
+        }
+        if {$State ne "unlocked"} {
+            error "storage is not unlocked"
+        }
+        if {[$self IsSplit]} {
+            error "storage is already split"
+        }
+        if {[$self MarkerRead] ne ""} {
+            error "a storage migration is already pending"
+        }
+        $self RefuseUnfinishedSwap
+        # An adoption not finished has per-account stores under the
+        # passphrase still; only a passphrase unlock finishes it, and a
+        # split would leave them under neither DEK.
+        if {[dict get [$self KeyringInfo] pending_rekey]} {
+            error "storage is still being re-keyed; unlock it with the passphrase first"
+        }
+        foreach name {passphrase pin} {
+            set $name [expr {[dict exists $args -$name] ? [dict get $args -$name] : ""}]
+            if {[dict exists $args -$name] && [set $name] eq ""} {
+                error "$name must not be empty"
+            }
+        }
+        foreach name {deviceKey mainKey mainDeviceKey} {
+            set $name ""
+            if {[dict exists $args -$name]} {
+                set $name [dict get $args -$name]
+                if {[string length [set $name]] != 32} {
+                    error "$name must be exactly 32 bytes"
+                }
+            }
+        }
+        set slots {}
+        if {$passphrase ne ""} { lappend slots [SecretDict passphrase $passphrase] }
+        if {$pin ne ""} { lappend slots [SecretDict pin $pin $mainDeviceKey] }
+        if {$mainKey ne ""} { lappend slots [SecretDict key $mainKey] }
+        if {![llength $slots]} {
+            error "split needs at least one of -passphrase, -pin or -mainKey"
+        }
+        foreach {kind secret device} [list passphrase $passphrase "" pin $pin $deviceKey] {
+            if {$secret eq ""} continue
+            if {[$self Unwrap $kind $secret $device] ne $Dek} {
+                error "the keyring's key does not open this database; the keyring is not this store's"
+            }
+        }
+        # K2 in place of K1 -- a host that handed over the wrong key -- would
+        # split the store into two tiers one ungated key opens: refused, as
+        # the cheap check it is (a device slot is no Argon2id).
+        if {$mainKey ne "" && "device" in [dict get [$self KeyringInfo] slots]
+                && ![catch {::tacky::core::keyring::unwrap [$self KeyringPath] \
+                        [SecretDict key $mainKey]}]} {
+            error "mainKey must not be the key that opens the call tier"
+        }
+        set dek $Dek
+        $self FinishMigration split dek $dek unlocked [dict create slots $slots]
+        $options(-owner) emit storage <Split>
+        return
+    }
+
+    # Add data.keys' passphrase slot to a split store whose passphrase opens
+    # the call tier but not yet the main one -- a desktop that split with its
+    # device key while the person was not there to type the recovery phrase.
+    # The passphrase is the call keyring's, checked against it, so this
+    # fills in the escrow and can never set a passphrase of its own. Since
+    # 1.0.4.
+    tackymethod set_passphrase {args} {
+        $self RequireUnlocked
+        if {![$self IsSplit]} {
+            error "storage is not split"
+        }
+        set passphrase [dict get $args -passphrase]
+        if {$passphrase eq ""} { error "passphrase must not be empty" }
+        if {[$self Unwrap passphrase $passphrase ""] ne $Dek} {
+            error [IncorrectMessage passphrase]
+        }
+        ::tacky::core::keyring::set_slot [$self MainKeyringPath] \
+            [SecretDict passphrase $passphrase] $DekMain
         return
     }
 
@@ -1111,18 +1730,19 @@ snit::type tacky_storage {
     # the original. `export_to` never touches the source and refuses to
     # overwrite an existing staged file, so an interrupted migration is always
     # safe to retry from scratch. Encrypting, `dek` is the key the copy gets;
-    # decrypting, the key the live file is under.
-    method ExportDb {liveFile stagedFile direction dek} {
-        if {$direction eq "decrypt"} {
+    # decrypting, the key the live file is under. `rekey` (a split) is both:
+    # the live file is under `dek` and the copy gets `newDek`.
+    method ExportDb {liveFile stagedFile direction dek {newDek ""}} {
+        if {$direction in {decrypt rekey}} {
             set src [tacky_store ${selfns}::migratesrc -path $liveFile -rawkey $dek]
         } else {
             set src [tacky_store ${selfns}::migratesrc -path $liveFile]
         }
         try {
-            if {$direction eq "encrypt"} {
-                $src export_to $stagedFile -rawkey $dek
-            } else {
-                $src export_to $stagedFile
+            switch -- $direction {
+                encrypt { $src export_to $stagedFile -rawkey $dek }
+                rekey   { $src export_to $stagedFile -rawkey $newDek }
+                default { $src export_to $stagedFile }
             }
         } finally {
             $src destroy
@@ -1147,8 +1767,13 @@ snit::type tacky_storage {
 
     # One account's store, opened with the key it is under right now.
     # Only called with every client destroyed (DisconnectAllAccounts), so this
-    # is the file's one open handle.
+    # is the file's one open handle. Refused in `call`: the key it is under
+    # is not here, and opening it without one would read nothing, or create
+    # a plaintext file where none was.
     method OpenAccountStore {jid} {
+        if {$State eq "call"} {
+            error "storage is in call state; a main-tier secret is required"
+        }
         set opts {}
         set key [$self rawkey]
         if {$key ne ""} { lappend opts -rawkey $key }
@@ -1261,7 +1886,13 @@ snit::type tacky_storage {
     # Encrypting, the keyring comes first: it draws the DEK every staged copy
     # is then keyed with, wrapped under the one slot the user chose. The DEK
     # is held here only for the duration of the staging.
-    method Migrate {direction secretKind secret} {
+    #
+    # Splitting (direction `split`, `secret` the call DEK the live stores are
+    # under, `plan` {slots {SECRET ...}}), data.keys comes first the same
+    # way, drawing DekMain, and the per-account stores are re-encrypted to
+    # it; Stage's result {dekMain DEK} is returned from here, and nothing
+    # else is.
+    method Migrate {direction secretKind secret {plan {}}} {
         set stageDir [file join $options(-config-dir) .storage-migrate]
         $self RefuseUnfinishedSwap
         file delete -force -- $stageDir
@@ -1269,9 +1900,9 @@ snit::type tacky_storage {
         # A staging that fails takes its copies with it: decrypting, they are
         # plaintext copies of every store staged so far, which nothing else
         # would ever delete. Nothing live has been touched yet.
-        if {[catch {$self Stage $direction $secretKind $secret $stageDir} err opts]} {
+        if {[catch {$self Stage $direction $secretKind $secret $stageDir $plan} staged opts]} {
             file delete -force -- $stageDir
-            return -options $opts $err
+            return -options $opts $staged
         }
         # Nothing may hold a live file open across the swap: Windows refuses
         # a rename over an open file, and elsewhere the handle would stay on
@@ -1284,6 +1915,7 @@ snit::type tacky_storage {
         if {[catch {tacky_storage_resume $options(-config-dir)} err]} {
             error "storage migration could not finish ($err); restart to complete it"
         }
+        return $staged
     }
 
     # A manifest is a swap that started and did not finish: some live files
@@ -1297,8 +1929,12 @@ snit::type tacky_storage {
     }
 
     # Migrate's staging: every changed file into `stageDir`, then the
-    # manifest, which is the commit point.
-    method Stage {direction secretKind secret stageDir} {
+    # manifest, which is the commit point. Returns {} -- or, splitting,
+    # {dekMain DEK}.
+    method Stage {direction secretKind secret stageDir {plan {}}} {
+        if {$direction eq "split"} {
+            return [$self StageSplit $secret $stageDir [dict get $plan slots]]
+        }
         set manifest {}
 
         if {$direction eq "encrypt"} {
@@ -1310,10 +1946,16 @@ snit::type tacky_storage {
         }
 
         # Stores first: the keys the attachments get go into the staged copies.
+        # Decrypting a split store, accounts.db is under the call tier's DEK
+        # and the per-account stores under the main tier's (rawkey); on one
+        # not split the two are the same key.
+        set accountsDb [file join $options(-config-dir) accounts.db]
         set stagedStores [dict create]
         foreach live [$self MigrateDbFiles] {
             set staged [file join $stageDir [file tail $live]]
-            $self ExportDb $live $staged $direction $dek
+            set key $dek
+            if {$direction eq "decrypt" && $live eq $accountsDb} { set key [$self callkey] }
+            $self ExportDb $live $staged $direction $key
             lappend manifest $staged $live
             dict set stagedStores $live $staged
         }
@@ -1360,5 +2002,48 @@ snit::type tacky_storage {
         # next launch.
         set fh [open [file join $stageDir manifest] w]
         try { puts $fh $manifest } finally { close $fh }
+        return {}
+    }
+
+    # A split's staging. data.keys first, at its staged path: it draws
+    # DekMain, wrapped under the first of `slots` and then the others, and
+    # gets the call keyring's delay in effect, vouched with DekMain only
+    # when the call keyring's was at its last unwrap -- a delay somebody
+    # edited is copied as the unvouched value it is, never laundered by the
+    # copy (SyncMainAutolock keeps them together after). Then every account's
+    # store that exists, from `dek` (the call DEK, which they are under
+    # today) to DekMain. accounts.db is not staged: it keeps its key, its
+    # keyring and its bytes. Nor are the attachments, sealed under their own
+    # keys whose rows are in the stores just staged.
+    #
+    # The manifest names data.keys first, so the swap renames it in before
+    # any store; and it is written only once every store is staged, so
+    # there is never a data.keys in place beside a store it does not open
+    # that a later start will not finish swapping before anything opens it.
+    # A crash before the manifest leaves a stage that the next start (or the
+    # next split) deletes, and nothing live changed.
+    method StageSplit {dek stageDir slots} {
+        set stagedKeys [file join $stageDir data.keys]
+        set dekMain [::tacky::core::keyring::new $stagedKeys [lindex $slots 0]]
+        foreach secret [lrange $slots 1 end] {
+            ::tacky::core::keyring::set_slot $stagedKeys $secret $dekMain
+        }
+        set autolock [dict get [$self KeyringInfo] autolock]
+        if {$AutolockVerified} {
+            ::tacky::core::keyring::set_autolock $stagedKeys $autolock $dekMain
+        } else {
+            ::tacky::core::keyring::set_autolock $stagedKeys $autolock
+        }
+        set manifest [list $stagedKeys [$self MainKeyringPath]]
+        foreach row [$Store account_list] {
+            set live [$self AccountStorePath [dict get $row jid]]
+            if {![file exists $live]} continue
+            set staged [file join $stageDir [file tail $live]]
+            $self ExportDb $live $staged rekey $dek $dekMain
+            lappend manifest $staged $live
+        }
+        set fh [open [file join $stageDir manifest] w]
+        try { puts $fh $manifest } finally { close $fh }
+        return [dict create dekMain $dekMain]
     }
 }

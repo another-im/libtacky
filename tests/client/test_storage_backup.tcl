@@ -255,6 +255,64 @@ test storage-backup-from-encrypted-store \
         still-fresh=plaintext {} 0 \
         imported=unlocked {bar@example.com foo@example.com} passphrase]
 
+# -- a split store: each tier read with its own key -----------------------------
+
+test storage-backup-from-a-split-store \
+    {a store split into two tiers exports accounts.db under the call key and each account store under the main key, refuses in call, and restores as one store not yet split} \
+    -setup {
+        backuptest_stub_tacky
+        lassign [backuptest_newdirs] cfg data cache
+        lassign [backuptest_newdirs] cfg2 data2 cache2
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        # tacky_type's half of the call state (client.tcl's PromoteClients),
+        # where this tree does not have it yet: with no client built it has
+        # nothing to do.
+        if {![llength [::t info methods PromoteClients]]} {
+            ::snit::method tacky_type PromoteClients {} {}
+        }
+        backuptest_populate ::t $data
+        t account set -acc foo@example.com -password "s3cret pw"
+        t storage encrypt -passphrase storepass
+        t storage set_device_key -key [string repeat 1 32]
+        t storage split -passphrase storepass -mainKey [string repeat 2 32]
+        set bak [file join $cfg me.aimbak]
+    } -cleanup {
+        catch {t destroy}
+        catch {t2 destroy}
+        backuptest_unstub_tacky
+        file delete -force $cfg $cfg2
+    } -body {
+        set results {}
+        t storage lock
+        t storage unlock -key [string repeat 1 32]
+        lappend results call=[t storage status] \
+            [catch {t storage export -path $bak -passphrase bk} err] $err \
+            no-file=[expr {![file exists $bak]}]
+        t storage unlock -mainKey [string repeat 2 32]
+        set r [t storage export -path $bak -passphrase bk]
+        # One entry per tier's files: accounts.db, read under the call
+        # tier's key, and the per-account stores under the main tier's.
+        lappend results entries=[lsort [lmap e [dict get $r entries] {dict get $e name}]] \
+            exported=[lsort [dict get $r accounts]]
+
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        t2 storage import -path $bak -passphrase bk
+        set info [t2 storage info]
+        lappend results imported=[t2 storage status] split=[dict get $info split] \
+            [lsort [t2 account list]] tier=[dict get $info tier] \
+            slots=[dict get $info slots] mainSlots=[dict get $info mainSlots]
+        lappend results password=[dict get [t2 account get -acc foo@example.com] password]
+        lappend results rows=[backuptest_rows ::t2 $data2]
+        set results
+    } -result [list \
+        call=call 1 {storage is in call state; a main-tier secret is required} no-file=1 \
+        {entries=accounts.db bar@example.com.aps foo@example.com.aps} \
+        {exported=bar@example.com foo@example.com} \
+        imported=unlocked split=0 {bar@example.com foo@example.com} \
+        tier=main slots=passphrase mainSlots=passphrase \
+        {password=s3cret pw} \
+        {rows=x=hello ratchet= own= session/legacy/x@y/1= device/x@y/1=trust}]
+
 # -- what import refuses -----------------------------------------------------
 
 test storage-backup-import-needs-a-fresh-install \

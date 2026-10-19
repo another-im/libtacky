@@ -284,7 +284,9 @@ proc isArgs {module method} {
         storage/request_encrypt     { return {} }
         storage/set_autolock        { return {seconds 0} }
         storage/set_device_key      { return [list key [binary encode base64 [string repeat k 32]]] }
+        storage/set_passphrase      { return {passphrase hunter2} }
         storage/set_pin             { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
+        storage/split               { return {} }
         storage/status              { return {} }
         storage/unlock              { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
         stories/delete              { return [list acc $A id s1] }
@@ -373,16 +375,16 @@ proc isHostModules {} {
 # destroy, which Forgot PIN sends, takes every store with it and runs last.
 proc isMutates {module method} {
     expr {$module eq "storage" && $method in {
-        encrypt set_pin set_device_key set_autolock clear_device_key clear_pin
-        export inspect_backup import lock unlock decrypt
+        encrypt set_pin set_device_key split set_passphrase set_autolock
+        clear_device_key clear_pin export inspect_backup import lock unlock decrypt
         request_encrypt request_decrypt cancel_pending destroy}}
 }
 
 # The storage verbs in an order where each can find the state the one before
 # left, so the run exercises the real paths rather than only the refusals.
 proc isStorageOrder {} {
-    return {encrypt set_pin set_device_key set_autolock clear_device_key clear_pin
-        export inspect_backup import lock unlock decrypt
+    return {encrypt set_pin set_device_key split set_passphrase set_autolock
+        clear_device_key clear_pin export inspect_backup import lock unlock decrypt
         request_encrypt request_decrypt cancel_pending destroy}
 }
 
@@ -471,7 +473,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 388 answered}
+    } -result {all 390 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

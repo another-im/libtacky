@@ -492,8 +492,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         chatlist/get            {list chat_entry}
         notify/get              {dict {muted bool mentions bool}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string}}}
-        storage/info            {dict {autolock int autolockVerified bool slots list hardware list}}
-        storage/lock_info       {dict {autolock int autolockVerified bool slots list hardware list}}
+        storage/info            {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}
+        storage/lock_info       {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/import          {dict {bytes int accounts list entries {list {dict {size int}}}}}
         storage/inspect_backup  {dict {version int created int entries int encrypted bool}}
@@ -591,9 +591,10 @@ snit::type ::tacky::core::wire::jsonify_type {
     -argschemas {
         avatar/publish          {data base64 png base64}
         avatar/inject           {data base64}
-        storage/unlock          {key base64 deviceKey base64}
-        storage/set_pin         {deviceKey base64}
-        storage/set_device_key  {key base64}
+        storage/unlock          {key base64 deviceKey base64 mainKey base64 mainDeviceKey base64}
+        storage/set_pin         {deviceKey base64 mainDeviceKey base64}
+        storage/set_device_key  {key base64 mainKey base64}
+        storage/split           {deviceKey base64 mainKey base64 mainDeviceKey base64}
         http/upload             {data base64}
         push/decrypt_envelope   {envelope base64}
         muc/set_avatar          {data base64}

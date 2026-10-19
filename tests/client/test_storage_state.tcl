@@ -1,7 +1,8 @@
 # tacky_storage's raw state and Readable (modules/storage.tcl): unlike
 # `status`, which reports a pending encrypt or decrypt, `state` is only ever
-# plaintext, unlocked or locked -- what file.tcl's at-rest encryption gate
-# reads -- and Readable is true whenever the store is open.
+# plaintext, unlocked, locked or, on a store split into two tiers, call --
+# what file.tcl's at-rest encryption gate reads -- and Readable is true
+# whenever accounts.db is open.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::driver
@@ -62,3 +63,25 @@ test storage-state-ignores-a-pending-request {a requested encrypt changes status
         t storage request_encrypt
         list [t storage status] [t storage state] [t storage Readable]
     } -result {pending-encrypt plaintext 1}
+
+test storage-state-through-the-call-tier {a split store moves locked, call, unlocked: Readable is true in call, where accounts.db is open, and the per-account key is handed out only once unlocked} \
+    {*}$persistent -body {
+        # tacky_type's half of the call state (client.tcl's PromoteClients),
+        # where this tree does not have it yet: with no client built it has
+        # nothing to do.
+        if {![llength [::t info methods PromoteClients]]} {
+            ::snit::method tacky_type PromoteClients {} {}
+        }
+        set k1 [string repeat 1 32]
+        set k2 [string repeat 2 32]
+        t storage encrypt -key $k1
+        t storage split -mainKey $k2
+        t storage lock
+        set out [list [t storage state] [t storage Readable]]
+        t storage unlock -key $k1
+        lappend out [t storage state] [t storage status] [t storage Readable] \
+            [string length [t storage rawkey]] [string length [t storage callkey]]
+        t storage unlock -mainKey $k2
+        lappend out [t storage state] [t storage Readable] \
+            [string length [t storage rawkey]] [expr {[t storage rawkey] ne [t storage callkey]}]
+    } -result {locked 0 call call 1 0 32 unlocked 1 32 1}

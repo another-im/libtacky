@@ -1186,8 +1186,8 @@ test storage-encrypt-with-pin-only {encrypt takes a pin; the keyring is written;
         lappend results accounts-usable=[expr {![catch {tacky account list}]}]
         set results
     } -result [list status=unlocked \
-        {info=status unlocked slots pin hardware {} autolock 900 lockedBy {} autolockVerified 1} keys=1 \
-        relaunch=locked {relaunch-info=status locked slots pin hardware {} autolock 900 lockedBy startup autolockVerified 1} \
+        {info=status unlocked slots pin hardware {} autolock 900 lockedBy {} autolockVerified 1 split 0 tier main mainSlots pin mainHardware {}} keys=1 \
+        relaunch=locked {relaunch-info=status locked slots pin hardware {} autolock 900 lockedBy startup autolockVerified 1 split 0 tier none mainSlots pin mainHardware {}} \
         no-passphrase=1 {storage has no passphrase slot} \
         wrong-pin=1 {incorrect pin} \
         unlocked=unlocked lockedBy= accounts-usable=1]
@@ -1244,7 +1244,7 @@ test storage-lock-and-unlock-at-run-time {lock drops the key and refuses reads; 
         relock=1 {storage is already locked} \
         {emits={emit storage <Locked> -reason manual}} \
         wrong=1 {incorrect passphrase} status=unlocked accounts=foo@example.com \
-        {emits={emit storage <Unlocked>}}]
+        {emits={emit storage <Unlocked> -tier main}}]
 
 test storage-lock-refused-on-plaintext {a plaintext store has nothing to lock with} \
     -setup {
@@ -1256,7 +1256,7 @@ test storage-lock-refused-on-plaintext {a plaintext store has nothing to lock wi
             [catch {tacky storage set_pin -pin 1234} err] $err \
             [catch {tacky storage set_autolock -seconds 60} err] $err \
             [tacky storage info]
-    } -result {1 {storage is plaintext} plaintext 1 {storage is not unlocked} 1 {storage is plaintext} {status plaintext slots {} hardware {} autolock 0 lockedBy {} autolockVerified 1}}
+    } -result {1 {storage is plaintext} plaintext 1 {storage is not unlocked} 1 {storage is plaintext} {status plaintext slots {} hardware {} autolock 0 lockedBy {} autolockVerified 1 split 0 tier none mainSlots {} mainHardware {}}}
 
 test storage-lock-destroys-live-clients {lock destroys every client: a session with nowhere to write is worse than none} \
     -setup {
@@ -1581,7 +1581,7 @@ test storage-legacy-passphrase-store-adopts-a-keyring \
         lappend results account-row=[[[t client foo@example.com] store] module_get_text \
             [[t client foo@example.com] account_id] scratch x]
         set results
-    } -result [list status=locked {info=status locked slots {} hardware {} autolock 0 lockedBy startup autolockVerified 1} \
+    } -result [list status=locked {info=status locked slots {} hardware {} autolock 0 lockedBy startup autolockVerified 1 split 0 tier none mainSlots {} mainHardware {}} \
         pin=1 {storage has no pin slot} wrong=1 {incorrect passphrase} still=locked \
         unlocked=unlocked slots=passphrase keys=1 account-row=hello \
         direct=1 direct-code=WRONG_KEY relaunch=locked relaunch-unlocked=unlocked account-row=hello]

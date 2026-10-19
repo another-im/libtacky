@@ -1554,14 +1554,18 @@
         "autolock": {"type": "int"},
         "autolockVerified": {"type": "bool", "doc": "Whether the last unlock found the autolock delay set with the key. False when it was edited in the keyring file, changed by a slot deleted from it, set while locked, or carried over from an older keyring. libtacky runs no timer: the host locks after `autolock` itself, and decides whether to trust an unvouched value (ask the user, lock sooner). True before any unlock in this process."},
         "hardware": {"type": "list<string>"},
-        "slots": {"type": "list<string>"}
+        "mainHardware": {"type": "list<string>", "doc": "Since 1.0.4. The main keyring's slots that need the 32 bytes the device holds (K2); on a store not split, `hardware`."},
+        "mainSlots": {"type": "list<string>", "doc": "Since 1.0.4. The main keyring's slots; on a store not split, `slots`."},
+        "slots": {"type": "list<string>"},
+        "split": {"type": "bool", "doc": "Since 1.0.4. Whether the store is in two tiers: accounts.db (the call tier) and the per-account stores (the main tier, keyring data.keys) under keys of their own."},
+        "tier": {"type": "string", "doc": "Since 1.0.4. What is open: `none` (plaintext or locked), `call` (accounts.db only) or `main` (everything; an unlocked store that is not split)."}
       }
     },
     "StorageStatus": {
-      "doc": "The store's state word, a bare string (`storage status`).",
+      "doc": "The store's state word, a bare string (`storage status`). Since 1.0.4 `call`: the call tier is open and the per-account stores are closed; only calls work.",
       "kind": "enum",
       "open": true,
-      "values": ["locked", "plaintext", "unlocked", "pending-encrypt", "pending-decrypt"]
+      "values": ["locked", "plaintext", "call", "unlocked", "pending-encrypt", "pending-decrypt"]
     },
     "Story": {
       "doc": "A XEP-0501 story: an Atom entry (XEP-0472) on a stories PEP node, with one media enclosure. Reserved at 0.9.9-alpha6; nothing returns it yet.",
@@ -8900,7 +8904,17 @@
           "doc": "Add or replace the device key slot.",
           "since": "0.18.0-alpha1",
           "args": {
-            "key": {"type": "base64", "required": true, "doc": "32 raw bytes the host keeps (on Android, behind the Keystore)."}
+            "key": {"type": "base64", "required": true, "doc": "32 raw bytes the host keeps (on Android, behind the Keystore)."},
+            "mainKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. K2 for the main tier's device slot; required on a split store."}
+          },
+          "reply": "string"
+        },
+        "set_passphrase": {
+          "kind": "request",
+          "doc": "Add the main tier's passphrase slot on a split store whose passphrase (checked against the call keyring) opens the call tier but not yet the main one.",
+          "since": "1.0.4",
+          "args": {
+            "passphrase": {"type": "string", "required": true, "doc": "The store's passphrase."}
           },
           "reply": "string"
         },
@@ -8910,13 +8924,27 @@
           "since": "0.18.0-alpha1",
           "args": {
             "deviceKey": {"type": "base64", "required": false, "doc": "A device key to add in the same step."},
+            "mainDeviceKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. K2 to bind the main tier's PIN slot to (split store)."},
             "pin": {"type": "string", "required": true, "doc": "The new PIN."}
+          },
+          "reply": "string"
+        },
+        "split": {
+          "kind": "request",
+          "doc": "Split an unlocked, unsplit store into the call tier (accounts.db, today's key) and the main tier (every per-account store under a new key, keyring data.keys): the main keyring is written with the slots the given secrets allow, every per-account store is re-encrypted through the staged migration, accounts.db is untouched.",
+          "since": "1.0.4",
+          "args": {
+            "deviceKey": {"type": "base64", "required": false, "doc": "The device key the call tier's PIN slot is bound to (K1), to check pin with; goes with pin."},
+            "mainDeviceKey": {"type": "base64", "required": false, "doc": "K2 to bind the main tier's PIN slot to; goes with pin."},
+            "mainKey": {"type": "base64", "required": false, "doc": "The 32-byte presence key K2, for the main tier's device slot."},
+            "passphrase": {"type": "string", "required": false, "doc": "The store's passphrase, checked against the call keyring, for the main tier's passphrase slot."},
+            "pin": {"type": "string", "required": false, "doc": "The store's PIN, checked against the call keyring, for the main tier's PIN slot (bound to mainDeviceKey when given)."}
           },
           "reply": "string"
         },
         "status": {
           "kind": "request",
-          "doc": "The store's state word: locked, plaintext, unlocked, pending-encrypt or pending-decrypt.",
+          "doc": "The store's state word: locked, plaintext, call, unlocked, pending-encrypt or pending-decrypt.",
           "since": "0.18.0-alpha1",
           "args": {},
           "reply": "StorageStatus",
@@ -8924,11 +8952,13 @@
         },
         "unlock": {
           "kind": "request",
-          "doc": "Unlock with one of a passphrase, a PIN or a device key.",
+          "doc": "Unlock with one of a passphrase, a PIN or a device key. On a split store a request without a main-tier secret opens the call tier only (status `call`); from `call`, a request with one opens the main tier.",
           "since": "0.18.0-alpha1",
           "args": {
             "deviceKey": {"type": "base64", "required": false, "doc": "The device key that goes with a PIN on a host that keeps one."},
             "key": {"type": "base64", "required": false, "doc": "The 32-byte device key, where a device slot exists."},
+            "mainDeviceKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. K2 as bound into the main tier's PIN slot; goes with pin."},
+            "mainKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. The 32-byte presence key K2 that opens the main tier's device slot on a split store (ignored on an unsplit one)."},
             "passphrase": {"type": "string", "required": false, "doc": "The passphrase."},
             "pin": {"type": "string", "required": false, "doc": "The PIN, where a PIN slot exists."}
           },
@@ -8976,10 +9006,17 @@
           },
           "notes": "Both clients listen for it (StorageController.cpp, state/storage.ts) and the web mock sends it; no Tacky module emits it today."
         },
+        "Split": {
+          "doc": "The store was split into two tiers.",
+          "since": "1.0.4",
+          "args": {}
+        },
         "Unlocked": {
           "doc": "The store unlocked.",
           "since": "0.18.0-alpha1",
-          "args": {}
+          "args": {
+            "tier": {"type": "string", "doc": "Since 1.0.4. `call` (accounts.db open, per-account stores closed) or `main` (everything open)."}
+          }
         }
       }
     },
