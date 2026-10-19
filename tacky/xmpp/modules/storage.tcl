@@ -843,6 +843,15 @@ snit::type tacky_storage {
     # becomes the main tier's; one the call keyring refuses is left out
     # rather than failing an unlock that has succeeded. A slot that cannot
     # be written is logged, for the same reason; the next unlock tries again.
+    #
+    # Nor is a key that opens the call tier ever written into data.keys, as
+    # -mainKey or as the -mainDeviceKey a PIN slot is bound to (IsCallKey):
+    # split and set_device_key refuse K1 in K2's place, and until the review
+    # of 2026-10-20 this path did not, so one unlock from a host that sent
+    # its one device key in both places (`unlock -passphrase P -mainKey K1`
+    # on a store split with the passphrase alone) made the ungated K1 open
+    # the archives for good. It is skipped with a warning: the unlock itself
+    # opened the main tier with another secret and stands.
     method HealMainSlots {verified passphrase pin device mainKey mainDeviceKey} {
         set slots [dict get [$self MainKeyringInfo] slots]
         set add {}
@@ -850,12 +859,19 @@ snit::type tacky_storage {
                 && [$self AcceptedByCallKeyring $verified passphrase $passphrase ""]} {
             lappend add [SecretDict passphrase $passphrase]
         }
-        if {$pin ne "" && $mainDeviceKey ne "" && "pin" ni $slots
-                && [$self AcceptedByCallKeyring $verified pin $pin $device]} {
-            lappend add [SecretDict pin $pin $mainDeviceKey]
+        if {$pin ne "" && $mainDeviceKey ne "" && "pin" ni $slots} {
+            if {[$self IsCallKey $mainDeviceKey $device]} {
+                catch {jlog warn "storage: not binding the main keyring's pin slot to the key that opens the call tier"}
+            } elseif {[$self AcceptedByCallKeyring $verified pin $pin $device]} {
+                lappend add [SecretDict pin $pin $mainDeviceKey]
+            }
         }
         if {$mainKey ne "" && "device" ni $slots} {
-            lappend add [SecretDict key $mainKey]
+            if {[$self IsCallKey $mainKey $device]} {
+                catch {jlog warn "storage: not adding the key that opens the call tier as the main keyring's device slot"}
+            } else {
+                lappend add [SecretDict key $mainKey]
+            }
         }
         foreach secret $add {
             if {[catch {::tacky::core::keyring::set_slot [$self MainKeyringPath] $secret $DekMain} err]} {
@@ -872,6 +888,20 @@ snit::type tacky_storage {
         if {[SlotOf $kind] ni [dict get [$self KeyringInfo] slots]} { return 0 }
         if {[catch {$self Unwrap $kind $secret $device} dek]} { return 0 }
         expr {$dek eq $Dek}
+    }
+
+    # Whether 32 bytes offered for one of data.keys' slots (-mainKey, or the
+    # -mainDeviceKey its PIN slot is bound to) are a key that opens the call
+    # tier: the -deviceKey of the same request, or the key of accounts.db.keys'
+    # device slot. Either written into data.keys would let the ungated K1
+    # open the archives, which is what the split exists to prevent. Both
+    # checks are cheap -- a string compare, and a device-slot unwrap, which
+    # is no Argon2id -- so every path that writes a main slot makes them.
+    method IsCallKey {key {device ""}} {
+        if {$key eq ""} { return 0 }
+        if {$device ne "" && $key eq $device} { return 1 }
+        if {"device" ni [dict get [$self KeyringInfo] slots]} { return 0 }
+        expr {![catch {::tacky::core::keyring::unwrap [$self KeyringPath] [SecretDict key $key]}]}
     }
 
     # Unlock with exactly one of -passphrase, -pin or -key. At startup this
@@ -963,10 +993,22 @@ snit::type tacky_storage {
     }
 
     # The second half of a split store's unlock, from `call`: accounts.db is
-    # open already, so the call-tier secret is not looked at again (it may be
-    # absent, as from a host that sends K2 alone) and a main-tier secret is
-    # what the request must carry. A wrong one leaves the store in `call`.
-    # On success the clients are promoted (Resume from `call`).
+    # open already, so the call-tier secret is not needed (it may be absent,
+    # as from a host that sends K2 alone) and a main-tier secret is what the
+    # request must carry. A wrong one leaves the store in `call`. On success
+    # the clients are promoted (Resume from `call`).
+    #
+    # A PIN or passphrase the request does carry is always checked, though:
+    # when data.keys has no slot it can open (a store split by K2 alone, as
+    # an iPhone by Face ID, has no main PIN slot until an unlock adds it)
+    # MainSecret falls through to -mainKey, and until the review of
+    # 2026-10-20 the PIN typed beside it was then never looked at, so a host
+    # that sent whatever the person typed with K2 opened the store and
+    # counted a wrong PIN as a right one. Such a secret is checked against
+    # accounts.db.keys, as from `locked`, and a wrong one is "incorrect pin"
+    # (or passphrase) with the store left in `call`; a right one is also
+    # what lets HealMainSlots add its slot from here. -key, the host's own
+    # 32 bytes and not a person's, is not looked at again.
     method UnlockMain {request} {
         lassign [$self SecretArg $request {passphrase pin key} 1] kind secret device mainKey mainDeviceKey
         set pass [expr {$kind eq "passphrase" ? $secret : ""}]
@@ -975,8 +1017,15 @@ snit::type tacky_storage {
         if {$main eq ""} {
             error "storage is in call state; a main-tier secret is required"
         }
+        set verified ""
+        if {$kind in {passphrase pin}} {
+            if {[lindex $main 0] ne $kind && [$self Unwrap $kind $secret $device] ne $Dek} {
+                error [IncorrectMessage $kind]
+            }
+            set verified $kind
+        }
         set DekMain [$self UnwrapMain {*}$main]
-        $self HealMainSlots "" $pass $pin $device $mainKey $mainDeviceKey
+        $self HealMainSlots $verified $pass $pin $device $mainKey $mainDeviceKey
         set State unlocked
         $self Resume call
         $options(-owner) emit storage <Unlocked> -tier main
@@ -1189,8 +1238,12 @@ snit::type tacky_storage {
                 error "mainDeviceKey must be exactly 32 bytes"
             }
         }
+        set split [$self IsSplit]
+        if {$split && [$self IsCallKey $mainDevice $device]} {
+            error "mainDeviceKey must not be the key that opens the call tier"
+        }
         ::tacky::core::keyring::set_slot [$self KeyringPath] [SecretDict pin $pin $device] $Dek
-        if {[$self IsSplit]} {
+        if {$split} {
             ::tacky::core::keyring::set_slot [$self MainKeyringPath] \
                 [SecretDict pin $pin $mainDevice] $DekMain
             $self SyncMainAutolock
@@ -1218,7 +1271,7 @@ snit::type tacky_storage {
         if {$split && $mainKey eq ""} {
             error "a split store needs -mainKey for its main device slot"
         }
-        if {$split && $mainKey eq $key} {
+        if {$split && [$self IsCallKey $mainKey $key]} {
             error "mainKey must not be the key that opens the call tier"
         }
         ::tacky::core::keyring::set_slot [$self KeyringPath] [SecretDict key $key] $Dek
@@ -1677,13 +1730,15 @@ snit::type tacky_storage {
                 error "the keyring's key does not open this database; the keyring is not this store's"
             }
         }
-        # K2 in place of K1 -- a host that handed over the wrong key -- would
+        # K1 in place of K2 -- a host that handed over the wrong key -- would
         # split the store into two tiers one ungated key opens: refused, as
-        # the cheap check it is (a device slot is no Argon2id).
-        if {$mainKey ne "" && "device" in [dict get [$self KeyringInfo] slots]
-                && ![catch {::tacky::core::keyring::unwrap [$self KeyringPath] \
-                        [SecretDict key $mainKey]}]} {
+        # the cheap check it is (IsCallKey), for -mainKey and for the
+        # -mainDeviceKey the main PIN slot is bound to alike.
+        if {[$self IsCallKey $mainKey $deviceKey]} {
             error "mainKey must not be the key that opens the call tier"
+        }
+        if {$pin ne "" && [$self IsCallKey $mainDeviceKey $deviceKey]} {
+            error "mainDeviceKey must not be the key that opens the call tier"
         }
         set dek $Dek
         $self FinishMigration split dek $dek unlocked [dict create slots $slots]

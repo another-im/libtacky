@@ -412,8 +412,13 @@ test storage-tiers-missing-main-slots-are-added-by-a-later-unlock \
     } -result [list device unlocked {passphrase device} unlocked {passphrase pin device} pin \
         pin=unlocked passphrase=unlocked row=hello]
 
+# A passphrase or PIN the person typed is checked from `call` too, even
+# when K2 beside it is what opens the main tier (review of 2026-10-20: a
+# wrong one used to open the store and count as right); a wrong one is
+# refused in the usual words, the store stays in `call` and nothing is
+# added to data.keys.
 test storage-tiers-a-secret-the-call-keyring-refuses-is-never-added \
-    {from call, a passphrase the call keyring does not take is not added to data.keys, though K2 in the same request opens the main tier} \
+    {from call, a passphrase the call keyring does not take is refused though K2 is beside it, and is not added to data.keys} \
     -setup {
         lassign [tierstest_newdirs] cfg data cache
         tierstest_stub_tacky
@@ -426,14 +431,97 @@ test storage-tiers-a-secret-the-call-keyring-refuses-is-never-added \
         t storage unlock -key $tierstest_k1
     } {*}$tierstest_common -body {
         set results {}
-        t storage unlock -passphrase typo -mainKey $tierstest_k2
+        lappend results [catch {t storage unlock -passphrase typo -mainKey $tierstest_k2} err] $err
         lappend results [t storage status] [dict get [t storage info] mainSlots]
-        t storage lock
-        t storage unlock -key $tierstest_k1
         t storage unlock -passphrase pw -mainKey $tierstest_k2
         lappend results [t storage status] [dict get [t storage info] mainSlots]
         set results
-    } -result [list unlocked device unlocked {passphrase device}]
+    } -result [list 1 {incorrect passphrase} call device unlocked {passphrase device}]
+
+# The iPhone's shape: a store split by Face ID (K2 alone) has no main PIN
+# slot, so from `call` the PIN cannot be the main secret and K2 opens the
+# main tier; the PIN typed beside it is still checked against the call
+# keyring (bound to K1), a wrong one is "incorrect pin" with the store in
+# `call` and no slot written, and the right one opens and adds the main
+# PIN slot from `call` itself.
+test storage-tiers-a-wrong-pin-from-call-is-refused-though-k2-would-open \
+    {from call, a wrong PIN beside K2 is refused when data.keys has no PIN slot, and the right one opens and heals it} \
+    -setup {
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_stub_tacky
+        tierstest_create $cfg $data $cache
+        t storage encrypt -pin 123456
+        t storage set_pin -pin 123456 -deviceKey $tierstest_k1
+        t storage set_device_key -key $tierstest_k1
+        tierstest_populate ::t $data
+        t storage split -mainKey $tierstest_k2
+        t storage lock
+        t storage unlock -key $tierstest_k1
+    } {*}$tierstest_common -body {
+        set results {}
+        lappend results [catch {t storage unlock -pin 999999 -deviceKey $tierstest_k1 \
+            -mainDeviceKey $tierstest_k2 -mainKey $tierstest_k2} err] $err
+        lappend results [t storage status] [dict get [t storage info] mainSlots]
+        t storage unlock -pin 123456 -deviceKey $tierstest_k1 \
+            -mainDeviceKey $tierstest_k2 -mainKey $tierstest_k2
+        set info [t storage info]
+        lappend results [t storage status] [dict get $info mainSlots] [dict get $info mainHardware]
+        set results
+    } -result [list 1 {incorrect pin} call device unlocked {pin device} pin]
+
+# K1 is never written into data.keys (review of 2026-10-20): not by an
+# unlock that heals a missing slot, as -mainKey or as the -mainDeviceKey a
+# PIN slot is bound to, nor by set_pin or split. Here a store split with
+# its passphrase alone (a desktop's or a phone's recovery phrase) is
+# unlocked by a host sending K1 in K2's places: the passphrase opens it,
+# K1 is not added, and K1 then still opens the call tier only.
+test storage-tiers-the-call-key-is-never-written-into-the-main-keyring \
+    {K1 as mainKey or mainDeviceKey is not added by an unlock and is refused by set_pin and split; unlock -key K1 -mainKey K1 stays in call} \
+    -setup {
+        lassign [tierstest_newdirs] cfg data cache
+        tierstest_stub_tacky
+        tierstest_create $cfg $data $cache
+        t storage encrypt -passphrase pw
+        t storage set_pin -pin 123456 -deviceKey $tierstest_k1
+        t storage set_device_key -key $tierstest_k1
+        tierstest_populate ::t $data
+    } {*}$tierstest_common -body {
+        set results {}
+        lappend results [catch {t storage split -passphrase pw -mainKey $tierstest_k1} err] $err
+        lappend results [catch {t storage split -passphrase pw -pin 123456 \
+            -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k1} err] $err
+        t storage split -passphrase pw
+        t storage lock
+        t storage unlock -passphrase pw -mainKey $tierstest_k1
+        lappend results [t storage status] [dict get [t storage info] mainSlots]
+        t storage lock
+        t storage unlock -pin 123456 -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k1
+        lappend results [t storage status] [dict get [t storage info] mainSlots]
+        t storage unlock -passphrase pw -mainKey $tierstest_k1
+        lappend results [t storage status] [dict get [t storage info] mainSlots]
+        lappend results [catch {t storage set_pin -pin 123456 -deviceKey $tierstest_k1 \
+            -mainDeviceKey $tierstest_k1} err] $err
+        lappend results [catch {t storage set_device_key -key $tierstest_k2 \
+            -mainKey $tierstest_k1} err] $err
+        lappend results [dict get [t storage info] mainSlots]
+        # With K2 in the device slot, a PIN unlock whose -mainDeviceKey is K1
+        # opens the main tier by K2 and does not bind the PIN slot to K1.
+        t storage set_device_key -key $tierstest_k1 -mainKey $tierstest_k2
+        t storage lock
+        t storage unlock -pin 123456 -deviceKey $tierstest_k1 -mainDeviceKey $tierstest_k1 \
+            -mainKey $tierstest_k2
+        lappend results [t storage status] [dict get [t storage info] mainSlots]
+        t storage lock
+        lappend results [catch {t storage unlock -key $tierstest_k1 -mainKey $tierstest_k1} err] $err
+        lappend results [t storage status]
+        set results
+    } -result [list \
+        1 {mainKey must not be the key that opens the call tier} \
+        1 {mainDeviceKey must not be the key that opens the call tier} \
+        unlocked passphrase call passphrase unlocked passphrase \
+        1 {mainDeviceKey must not be the key that opens the call tier} \
+        1 {mainKey must not be the key that opens the call tier} \
+        passphrase unlocked {passphrase device} 1 {incorrect key} call]
 
 test storage-tiers-set-passphrase-fills-the-main-escrow \
     {set_passphrase adds data.keys' passphrase slot with the call keyring's passphrase only, and only on a split store} \

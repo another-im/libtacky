@@ -89,7 +89,11 @@ keep the call tier's device key ungated. Then:
   UI locked.
 - `storage unlock` with `mainKey` (or the passphrase, or the PIN with
   `mainDeviceKey`) opens everything, from `locked` or from `call`. A call in
-  progress is not dropped.
+  progress is not dropped. A PIN or passphrase in the request is checked
+  even when `mainKey` opens the main tier: a wrong one is `incorrect pin`,
+  and the store stays in `call`.
+- Never send the call tier's key as `mainKey` or `mainDeviceKey`: `split`,
+  `set_pin` and `set_device_key` refuse it, and an unlock does not store it.
 - `storage info` says `split`, `tier` and the main tier's slots.
 
 A store that was never split works as before.

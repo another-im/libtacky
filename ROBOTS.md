@@ -827,10 +827,14 @@ present (K2: `-mainKey`, `-mainDeviceKey`). Split is a fact of the files
 unlock with no main-tier secret lands in status `call`: accounts.db open,
 `rawkey` "" (it is the .aps key, `callkey` accounts.db's), and tacky_type
 builds call-tier clients; a later unlock with the main secret promotes them
-(`PromoteClients`) without dropping a call. `storage info` adds `split`,
-`tier`, `mainSlots`, `mainHardware`; its `autolock` is the shorter of the
-two files' and `autolockVerified` holds only when both are vouched and
-equal. `set_pin`, `set_device_key` (which needs `-mainKey` once split),
+(`PromoteClients`) without dropping a call. A PIN or passphrase sent from
+`call` is checked against `accounts.db.keys` even when `-mainKey` beside it
+is what opens data.keys, and a key that opens the call tier is never
+written into data.keys (split, set_pin and set_device_key refuse it, an
+unlock's slot healing skips it; review of 2026-10-20). `storage info`
+adds `split`, `tier`, `mainSlots`, `mainHardware`; its `autolock` is the
+shorter of the two files' and `autolockVerified` holds only when both are
+vouched and equal. `set_pin`, `set_device_key` (which needs `-mainKey` once split),
 `clear_*` and `set_autolock` write both keyrings, `<Unlocked>` carries
 `-tier call|main`, backups read each tier with its key and restore unsplit.
 The design and every rule are in storage.tcl's header and doc comments;
