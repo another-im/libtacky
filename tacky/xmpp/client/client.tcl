@@ -491,7 +491,12 @@ snit::type tacky_type {
         # verifies the passphrase; a pending encrypt request needs a fresh
         # passphrase from the gate before there's anything to unlock. Either
         # way the rest defers to CompleteUnlock, which unlock (or the gate's
-        # own storage encrypt call) triggers once resolved.
+        # own storage encrypt call) triggers once resolved. A store in its
+        # `call` state (accounts.db open, the per-account stores shut) is
+        # not deferred: everything is installed and the clients are built
+        # for the call tier (`client`). No store is in it at construction,
+        # an unlock being what takes one there, but nothing here needs it
+        # not to be.
         if {[$storage status] in {locked pending-encrypt}} {
             return
         }
@@ -550,6 +555,7 @@ snit::type tacky_type {
     }
 
     destructor {
+        catch {$self DropPromotions}
         # Detach native log callbacks before teardown so no queued line
         # dispatches onto a dead thread.
         foreach src {libdatachannel rtcma rtcmv webrtc} {
@@ -688,6 +694,9 @@ snit::type tacky_type {
     # always a no-op: migrations only ever run at the pre-boot gate, before
     # any client has connected - kept as cheap insurance regardless.
     method DisconnectAllAccounts {} {
+        # A promotion waiting on a call (PromoteClients) waits on a client
+        # that goes now; the next unlock decides afresh.
+        $self DropPromotions
         # Before CompleteUnlock (the pre-boot gate) no account module exists
         # and no client can have been built, so there is nothing to disconnect.
         if {$account eq ""} return
@@ -697,6 +706,148 @@ snit::type tacky_type {
                 catch {$client destroy}
             }
         }
+    }
+
+    # -- the call tier ---------------------------------------------------
+    #
+    # The two-tier store (2026-10-20): accounts.db is the call tier, under a
+    # key the device holds with nobody present, and every <jid>.aps the main
+    # tier, under one the person's presence releases. While storage is in its
+    # `call` state -- a lock-screen call on a phone, a desktop in its tray
+    # before anyone unlocked -- only the first is open, and `client` builds
+    # each account a call-tier client (tacky_client -tier call): signed in
+    # from the account row, with the modules a call needs and a throwaway
+    # store. Once the person opens the main tier, storage calls
+    # PromoteClients, and the call tier's calls leave their rows through
+    # NoteCallRecord.
+    #
+    # Why a promotion rebuilds rather than upgrades in place: the modules a
+    # call-tier client lacks would each need the <Ready> they missed (the
+    # roster fetch, the archive walk, OMEMO's device lists), and calls.tcl
+    # ends every call on a fresh <Ready>, so there is no in-place upgrade
+    # that keeps a call. A client with no call is destroyed and built full
+    # at once (its new session's archive walk catches up on what the call
+    # tier dropped); one with a call up keeps its call-tier session until
+    # the last of its calls is over, and is built full then. The person
+    # sees the messages of every other account at once, and those of the
+    # account on the call when the call ends.
+
+    # Accounts whose call-tier client waits for its calls to end before it
+    # is built full: jid -> the `after idle` that looks again, "" while none
+    # is armed.
+    variable PromotePending {}
+
+    # The rows of the calls the call tier saw, per account: acc -> list of
+    # {chat call at}, `at` when the call ended (microseconds). In memory
+    # only, across locks: written into the account's history by its next
+    # full client (ReplayCallLedger), lost with the process -- the call
+    # record is the call tier's only write, and the call tier has nowhere
+    # durable to put it. At most CALL_LEDGER_MAX an account, the newest.
+    variable CallLedger {}
+    typevariable CALL_LEDGER_MAX 100
+
+    # calls.tcl Finish's word, from a client with no message module.
+    method NoteCallRecord {acc chat call} {
+        set acc [jid norm [jid bare $acc]]
+        set rows [expr {[dict exists $CallLedger $acc] ? [dict get $CallLedger $acc] : {}}]
+        lappend rows [list $chat $call [clock microseconds]]
+        if {[llength $rows] > $CALL_LEDGER_MAX} {
+            set rows [lrange $rows end-[expr {$CALL_LEDGER_MAX - 1}] end]
+        }
+        dict set CallLedger $acc $rows
+    }
+
+    # The ledger's rows for $jid into the history of $client, a full client
+    # of that account, then forgotten. A row that will not write is logged
+    # and dropped with the rest: kept, it would be written again beside the
+    # rows that did.
+    method ReplayCallLedger {jid client} {
+        set acc [jid norm [jid bare $jid]]
+        if {![dict exists $CallLedger $acc]} return
+        set rows [dict get $CallLedger $acc]
+        dict unset CallLedger $acc
+        foreach row $rows {
+            lassign $row chat call at
+            if {[catch {$client message LogCall $chat $call $at} err]} {
+                jlog warn "a call the call tier saw was not logged: $err" -acc $acc
+            }
+        }
+    }
+
+    # Storage went from `call` to `unlocked` (tacky_storage Resume): every
+    # account's call-tier client is built full, at once or, when it has a
+    # call up, once its calls are over; an enabled account with no client
+    # yet is built and connected as `connect` would.
+    method PromoteClients {} {
+        if {$account eq ""} return
+        set enabled [$self account list -enabled 1]
+        foreach jid [$self account list] {
+            set client $self.client($jid)
+            if {[info commands $client] eq ""} {
+                if {$jid in $enabled} { [$self client $jid] connect }
+                continue
+            }
+            if {[$client tier] ne "call"} continue
+            if {[$self PromoteWaits $jid $client]} continue
+            $self Promote $jid
+        }
+    }
+
+    # Whether $client, a call-tier client, has a call up: then it is left on
+    # its session and promoted when its calls have ended (OnCallTierCallOver).
+    method PromoteWaits {jid client} {
+        if {[catch {$client calls live_count} live] || $live == 0} { return 0 }
+        if {![dict exists $PromotePending $jid]} {
+            dict set PromotePending $jid ""
+            $client bus subscribe $self calls:<Ended> [mymethod OnCallTierCallOver $jid]
+            $client bus subscribe $self calls:<Failed> [mymethod OnCallTierCallOver $jid]
+        }
+        return 1
+    }
+
+    # A call of a client waiting for promotion ended. calls.tcl tells the
+    # bus before it drops the call and writes its row (Finish), and the
+    # client is not to be destroyed inside its own emit: the count is read
+    # again once the event loop is idle.
+    method OnCallTierCallOver {jid args} {
+        if {![dict exists $PromotePending $jid]} return
+        if {[dict get $PromotePending $jid] ne ""} return
+        dict set PromotePending $jid [after idle [mymethod PromoteIfOver $jid]]
+    }
+
+    method PromoteIfOver {jid} {
+        if {![dict exists $PromotePending $jid]} return
+        dict set PromotePending $jid ""
+        set client $self.client($jid)
+        if {[info commands $client] eq "" || [$client tier] ne "call"
+                || [$storage state] ne "unlocked"} {
+            dict unset PromotePending $jid
+            return
+        }
+        if {![catch {$client calls live_count} live] && $live > 0} return
+        $self Promote $jid
+    }
+
+    # $jid's call-tier client destroyed and built full; an enabled account
+    # connects, and the calls its call tier saw go into its history.
+    method Promote {jid} {
+        dict unset PromotePending $jid
+        set client $self.client($jid)
+        catch {$client bus unsubscribe $self}
+        catch {$client destroy}
+        if {$jid ni [$self account list]} return
+        set client [$self client $jid]
+        if {$jid in [$self account list -enabled 1]} { $client connect }
+    }
+
+    # Every promotion still waiting, dropped: the clients it waited on are
+    # going (DisconnectAllAccounts, the destructor).
+    method DropPromotions {} {
+        dict for {jid timer} $PromotePending {
+            if {$timer ne ""} { after cancel $timer }
+            catch {$self.client($jid) bus unsubscribe $self}
+        }
+        set PromotePending {}
     }
 
     method connect {} {
@@ -719,12 +870,29 @@ snit::type tacky_type {
             set resource [$account resource -acc $jid]
             set extra [list -data-dir $options(-data-dir) \
                             -cache-dir $options(-cache-dir)]
-            if {!$options(-transient)} {
+            set tier full
+            if {[$storage state] eq "call"} {
+                # The call tier (see "the call tier" above): the account's
+                # own store is shut, so the client gets a store of its own
+                # that dies with it. Not `-store-path ""`: that is no store
+                # in memory but a temporary file on disk (tacky::core::storage
+                # TempPath), written in the clear, and tacky_store takes no
+                # key for one. So a temporary file of our own, born 0600 and
+                # keyed with 32 random bytes nobody keeps -- what a call
+                # writes there (a setting, a caps row) cannot be read from
+                # what a crash leaves of it -- and deleted with the client
+                # (-store-throwaway).
+                set tier call
+                close [file tempfile tmp tacky-call-.aps]
+                lappend extra -tier call -store-path $tmp -store-throwaway 1 \
+                    -rawkey [::tacky::core::keyring::random 32]
+            } elseif {!$options(-transient)} {
                 # One store file (tacky::core::storage over the sqlite3 package)
-                # per account, keyed with the same DEK as accounts.db -- handed
-                # out by the storage module while the store is unlocked and
-                # dropped at `storage lock`. (Upstream Tacky's $jid.db, a
-                # sqlite history, is not read.)
+                # per account, keyed with the same DEK as accounts.db -- or,
+                # once the store is split, the main tier's -- handed out by
+                # the storage module while the store is unlocked and dropped
+                # at `storage lock`. (Upstream Tacky's $jid.db, a sqlite
+                # history, is not read.)
                 lappend extra -store-path [file join $options(-data-dir) $jid.aps] \
                     -rawkey [$storage rawkey]
             }
@@ -753,6 +921,8 @@ snit::type tacky_type {
             # And one built while the host has no network is told so, so
             # its first dial is the network's return, not a failure.
             if {!$Online} { $client set_online 0 }
+            # A full client is where the calls the call tier saw are written.
+            if {$tier eq "full"} { $self ReplayCallLedger $jid $client }
         }
         return $client
     }
