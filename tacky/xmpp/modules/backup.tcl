@@ -761,14 +761,17 @@ proc ::tacky_backup::ClientText {children} {
 # The document, from <?xml to </server-data>, as a list of {name text}
 # sections: the installation's part under the accounts entry's name, then
 # one per account, in file order. `files` is the dict entry name -> live
-# path; `rawkey` opens the live files ("" for a plaintext installation).
-proc ::tacky_backup::WriteDocument {files rawkey passwords generator} {
+# path; `rawkey` opens the live per-account files and `accountsRawkey`
+# accounts.db ("" for a plaintext installation; the same DEK unless the
+# store is split into two tiers, storage.tcl's header).
+proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords generator} {
     variable NS_PIE
     variable NS_AIM
     variable AccountsEntry
     if {![dict exists $files $AccountsEntry]} { Format "no accounts.db among the entries" }
     set keyopts [expr {$rawkey ne "" ? [list -rawkey $rawkey] : {}}]
-    set accounts [tacky_store %AUTO% -path [dict get $files $AccountsEntry] {*}$keyopts]
+    set accountsKeyopts [expr {$accountsRawkey ne "" ? [list -rawkey $accountsRawkey] : {}}]
+    set accounts [tacky_store %AUTO% -path [dict get $files $AccountsEntry] {*}$accountsKeyopts]
     try {
         set settings [$accounts account_list]
         set head "<?xml version='1.0' encoding='UTF-8'?>\n<server-data xmlns='$NS_PIE'>\n"
@@ -826,11 +829,14 @@ proc ::tacky_backup::CreatePrivate {path} {
 # names being accounts.db and <jid>.aps -- as a XEP-0227 document to `out`.
 #
 #   tacky_backup export OUT PASSPHRASE FILES ?-format sealed|plain?
-#       ?-passwords 0|1? ?-generator TEXT? ?-rawkey DEK?
+#       ?-passwords 0|1? ?-generator TEXT? ?-rawkey DEK? ?-accounts-rawkey DEK?
 #
 # -rawkey opens the live files (the DEK of an encrypted installation; none
 # for a plaintext one); they are read through connections of their own and
-# never written to. The passphrase is required for a sealed export and
+# never written to. -accounts-rawkey, when given, opens accounts.db instead
+# of -rawkey, which then opens the per-account files alone: a store split
+# into two tiers (storage.tcl, 2026-10-20) has accounts.db under one DEK and
+# the per-account files under another. The document is the same either way. The passphrase is required for a sealed export and
 # ignored for a plain one. Returns {entries {{name N size N sha256 {}} …}
 # bytes N accounts {jid …}}, the entry sizes being each part's bytes in the
 # document; on any error `out` is removed.
@@ -846,22 +852,25 @@ proc ::tacky_backup::export {out passphrase files args} {
     variable Argon2
     variable NS_PIE
     set format sealed; set passwords 1; set generator ""; set rawkey ""
+    set accountsRawkey ""; set accountsKeyGiven 0
     foreach {k v} $args {
         switch -- $k {
             -format    { set format $v }
             -passwords { set passwords $v }
             -generator { set generator $v }
             -rawkey    { set rawkey $v }
+            -accounts-rawkey { set accountsRawkey $v; set accountsKeyGiven 1 }
             default    { error "tacky_backup export: unknown option $k" }
         }
     }
+    if {!$accountsKeyGiven} { set accountsRawkey $rawkey }
     if {$format ni {sealed plain}} { error "format must be sealed or plain" }
     if {![dict size $files]} { Format "nothing to back up" }
     if {[file exists $out]} { Fail IO "$out already exists" }
     if {$format eq "sealed" && $passphrase eq ""} { Format "a sealed backup needs a passphrase" }
     set fh [CreatePrivate $out]
     try {
-        set sections [WriteDocument $files $rawkey $passwords $generator]
+        set sections [WriteDocument $files $rawkey $accountsRawkey $passwords $generator]
         set entries {}
         set accounts {}
         set doc ""
