@@ -831,7 +831,14 @@ builds call-tier clients; a later unlock with the main secret promotes them
 `call` is checked against `accounts.db.keys` even when `-mainKey` beside it
 is what opens data.keys, and a key that opens the call tier is never
 written into data.keys (split, set_pin and set_device_key refuse it, an
-unlock's slot healing skips it; review of 2026-10-20). `storage info`
+unlock's slot healing skips it; review of 2026-10-20). A call-tier
+client acks and drops every message calls does not take, for MAM to bring
+back after the promotion: what the server's archive does not keep is lost
+for good -- everything on a server without MAM, and on one that archives
+only bodies the receipts and markers for what we sent -- so a host that
+keeps a call tier up for long (a desktop in its tray) weighs that; the
+client logs at info, when it goes, how many it dropped and how many had no
+body (modules/client.tcl MessageChain). `storage info`
 adds `split`, `tier`, `mainSlots`, `mainHardware`; its `autolock` is the
 shorter of the two files' and `autolockVerified` holds only when both are
 vouched and equal. `set_pin`, `set_device_key` (which needs `-mainKey` once split),

@@ -205,6 +205,12 @@ snit::type tacky_client {
     # devices got or sent, which is the one to answer it (IsCarbon).
     variable CarbonKind ""
 
+    # What the call tier dropped (MessageChain): every message calls did not
+    # take, and of those the ones with no <body/>, which a server's archive
+    # need not keep. Said once, when the client goes (the destructor).
+    variable CallTierDropped 0
+    variable CallTierDroppedBare 0
+
     # The timers of `after` (the entity interface): n -> after id.
     variable Timers -array {}
     variable TimerSeq 0
@@ -804,8 +810,28 @@ snit::type tacky_client {
         # flush, a room's invite to its call (XEP-0482) -- has nowhere to go
         # but the archive, which the full tier walks once the person has
         # opened the messages (message.tcl DoCatchup), and is dropped here.
+        #
+        # It is acked all the same (the session's ack contract counts every
+        # stanza handled), so what the server's archive does not hold is
+        # lost for good: on a server without MAM everything, and on one that
+        # archives only messages with a body or a store hint (XEP-0313 §8,
+        # XEP-0334) the delivery receipts for what we sent (XEP-0184), chat
+        # markers and other body-less traffic -- a sent message's state then
+        # never moves past "sent". The review of 2026-10-20 weighed the ways
+        # around it and kept none: a negative priority keeps the server's
+        # bare-JID traffic away, and the JMI <propose/> to the bare JID with
+        # it (RFC 6121 §8.5.2.1.1); XEP-0198's <a h=/> counts every stanza
+        # in order, so one cannot be left unacked without holding back
+        # every one after it, the call's own signalling too. So the loss is
+        # documented (ROBOTS.md, docs/using.md) for hosts that keep a call
+        # tier up for long (a desktop started in its tray), and counted: the
+        # destructor says how many went, and how many had no body.
         if {$options(-tier) eq "call"} {
             if {![$calls OnMessage $stanza]} {
+                incr CallTierDropped
+                if {[xsearch $stanza body -get node] eq ""} {
+                    incr CallTierDroppedBare
+                }
                 jlog debug "call tier: message dropped, the archive keeps it" \
                     -obj $self
             }
@@ -852,6 +878,11 @@ snit::type tacky_client {
     }
 
     destructor {
+        if {$CallTierDropped} {
+            catch {jlog inform "call tier: $CallTierDropped message(s) dropped,\
+                $CallTierDroppedBare without a body (receipts, markers: the\
+                server's archive may not keep them)" -obj $self}
+        }
         if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
         if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
         # What the account had going ends while its modules and link are

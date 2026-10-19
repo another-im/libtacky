@@ -343,6 +343,41 @@ test calltier-a-chat-message-goes-nowhere {a chat message to the call tier is dr
         list [c.conn get_written] [lsearch -all -inline -index 0 $::_emitted message]
     } -result {{} {}}
 
+# What the call tier drops is acked and lost where the archive does not
+# keep it (receipts, markers on a server archiving bodies only: review of
+# 2026-10-20), so the client says, when it goes, how many it dropped and how
+# many had no body; a JMI message, which calls takes, is not counted.
+test calltier-dropped-messages-are-counted-when-the-client-goes {the destructor logs how many messages the call tier dropped and how many had no body} \
+    {*}$tier_env -body {
+        set ::calltier_log {}
+        set saved [jlog cget -logproc]
+        set savedLevel [jlog cget -defaultlevel]
+        jlog configure -defaultlevel info -logproc {apply {{opts} {
+            if {[string match "call tier: *dropped*" [dict get $opts -text]]} {
+                lappend ::calltier_log [list [dict get $opts -level] [dict get $opts -text]]
+            }
+        }}}
+        try {
+            c.conn feed [j message -from $::PEER -to user@test.example.com/res -type chat -id m1 {
+                j body -body "are you there?"
+            }]
+            c.conn feed [j message -from $::PEER -to user@test.example.com/res -id r1 {
+                j received -ns urn:xmpp:receipts -id sent1
+            }]
+            c.conn feed [j message -from $::PEER -to user@test.example.com/res -id d1 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id sent1
+            }]
+            c.conn feed [calls_jmi_in propose sid-count $::PEER]
+            c destroy
+            # tacky_env's cleanup destroys `c` itself: a stand-in that goes
+            # with that call, so the next test can build its own.
+            proc ::c {args} { rename ::c {} }
+        } finally {
+            jlog configure -defaultlevel $savedLevel -logproc $saved
+        }
+        set ::calltier_log
+    } -result [list [list info {call tier: 3 message(s) dropped, 2 without a body (receipts, markers: the server's archive may not keep them)}]]
+
 test calltier-presence-is-not-tracked {a contact's presence, vCard hash and caps included, changes nothing in the call tier} \
     {*}$tier_env -body {
         c.conn clear

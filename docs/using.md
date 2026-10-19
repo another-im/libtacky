@@ -95,6 +95,11 @@ keep the call tier's device key ungated. Then:
 - Never send the call tier's key as `mainKey` or `mainDeviceKey`: `split`,
   `set_pin` and `set_device_key` refuse it, and an unlock does not store it.
 - `storage info` says `split`, `tier` and the main tier's slots.
+- In `call` every message that is not a call is dropped. The account's
+  archive (MAM) brings the messages back once everything is open, but not
+  what the server does not archive: on many servers that is the delivery
+  receipts and read markers for what you sent, and on a server without MAM
+  it is everything. Keep the call tier up only as long as you need it.
 
 A store that was never split works as before.
 
