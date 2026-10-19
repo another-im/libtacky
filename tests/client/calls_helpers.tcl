@@ -38,7 +38,8 @@ proc calls_jmi_in {action sid from {reason ""}} {
     }
 }
 
-# The call rows of a chat, newest first: {state direction duration_ms video sid}.
+# The call rows of a chat, in the chat's order (oldest first): {state
+# direction duration_ms video sid}.
 proc calls_logged {peerBare} {
     set out {}
     foreach m [dict get [c message messagestore get latest $peerBare] messages] {

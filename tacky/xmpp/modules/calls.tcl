@@ -217,6 +217,47 @@
 # aloud and compared over the call itself, they catch a fingerprint swapped
 # in the signalling whether or not OMEMO sealed it -- ZRTP's idea, Jitsi's
 # emoji -- and give an OMEMO-verified call the words the badge stands on.
+#
+# The call tier (the two-tier store of 2026-10-20). A client built while
+# storage is in its `call` state -- accounts.db open, every <jid>.aps shut,
+# the person not there to open them: a call answered on a phone's lock
+# screen, or rung in a desktop's tray before anyone has unlocked -- carries
+# this module and none that reads the account's own store (client.tcl
+# CALL_MODULES, -tier call). So what a call takes from omemo, message,
+# jinglefile and groupcall is asked of `$client has` first, and without
+# them:
+#   - No OMEMO device is announced in our <propose/> or <proceed/>
+#     (OwnOmemoDevice), so the peer sends its DTLS fingerprint in the
+#     clear, as it does to a client with no ratchet; a device the peer
+#     announced is not acted on (NoteAnnouncedDevice, WantsOmemo). A
+#     description whose fingerprint came only sealed fails the call closed
+#     (OpenFingerprints), as one that will not open does: the identity and
+#     the sessions that open it are in the store that is shut. DTLS still
+#     encrypts the media, and <Security> says encryption none beside the
+#     SAS, which the two can read to each other.
+#   - The stranger rule rings whoever calls. It reads the roster, which is
+#     in the store (message StrangerBlocked is not there to ask, and an
+#     absent rule is no block), and the platform's push that woke the app
+#     has rung the phone already. A room's occupant is still turned away:
+#     the rooms we know are in the store too, so the muc#user <x/> a room
+#     puts on a private message (XEP-0045 §7.5), the sign message.tcl's
+#     PeerChat reads, is what tells one (HandleJmiPropose). A group call is
+#     not had at all: a room's invite to one never reaches this module
+#     (client.tcl MessageChain) and a <muji/> initiate is refused as an
+#     unknown session (OpenGroupLeg); a file is not either (jinglefile).
+#   - A propose is judged stale by the message module's own rule
+#     (::tacky_message::trusted_stamp), over offline and resume windows
+#     this module keeps for itself (StampWindow): one that waited in
+#     offline storage longer than a ring is missed and never rings at a
+#     lock-screen wake, and outside those windows a caller cannot backdate
+#     its own, as in the full tier.
+#   - The call's history row goes to the backend (tacky_type
+#     NoteCallRecord), which keeps it in memory until a full client of the
+#     account is built and writes it there (Finish). `history` is refused:
+#     it is the message store's to answer.
+# A call-tier client is promoted -- destroyed, and built again full -- when
+# the person opens the messages, but never while a call of its own is up
+# (live_count, tacky_type PromoteClients).
 
 package require tacky::media
 
@@ -290,9 +331,20 @@ snit::type tacky_calls {
         foreach feature [calls_features [::tacky::media capabilities]] {
             $client caps addFeature $feature
         }
-        # Claimed only with a ratchet behind it, as omemo.tcl claims its own.
-        if {[::xmpp::client::omemo::extension_present]} {
+        # Claimed only with a ratchet behind it, as omemo.tcl claims its own,
+        # and an omemo module to run it: the call tier has none.
+        if {[$client has omemo] && [::xmpp::client::omemo::extension_present]} {
             $client caps addFeature $NS_OMEMO_DTLS
+        }
+        # The call tier keeps the stamp windows the message module would
+        # (StampWindow).
+        if {![$client has message]} {
+            $client bus subscribe $self <Ready> [mymethod OpenStampWindow offline]
+            $client bus subscribe $self <Resumed> [mymethod OpenStampWindow resume]
+            $client bus subscribe $self <Interrupted> [mymethod OnStampDrop]
+            $client bus subscribe $self <Disconnect> [mymethod OnStampDrop]
+            $client bus subscribe $self <Message> [mymethod OnStampMessage]
+            $client bus subscribe $self <Presence> [mymethod NoteStampInbound]
         }
     }
 
@@ -303,8 +355,9 @@ snit::type tacky_calls {
             $self TeardownMedia $sid
         }
         # Every timer of ours -- a ring or setup watch, a description
-        # waiting for its keys -- would otherwise fire into a command that
-        # no longer exists, a background error on a client being torn down.
+        # waiting for its keys, the call tier's stamp window -- would
+        # otherwise fire into a command that no longer exists, a background
+        # error on a client being torn down.
         cancel_instance_timers $selfns
     }
 
@@ -455,10 +508,28 @@ snit::type tacky_calls {
         # A group call's leg is one of many, and the call is groupcall's to
         # report: no row in the participant's chat.
         if {[dict get $call group] ne ""} return
-        if {[catch {$client message log_call -chat [jid bare [dict get $call peer]] \
-                -call $record} err]} {
+        set chat [jid bare [dict get $call peer]]
+        # The call tier has no message store to write the row to: the
+        # backend holds it until there is one (the file header, "The call
+        # tier"; tacky_type NoteCallRecord).
+        if {![$client has message]} {
+            if {[catch {[$client cget -owner] NoteCallRecord \
+                    [jid bare [$client cget -jid]] $chat $record} err]} {
+                jlog warn "call $sid not kept for the history: $err"
+            }
+            return
+        }
+        if {[catch {$client message log_call -chat $chat -call $record} err]} {
             jlog warn "call $sid not logged: $err"
         }
+    }
+
+    # The calls not over yet, ringing ones included: what tacky_type's
+    # PromoteClients waits for before it rebuilds a call-tier client full,
+    # since the rebuild ends the session every one of them runs on. Cleanup
+    # drops a call in the frame that ends it, so every one held counts.
+    method live_count {} {
+        return [dict size $Calls]
     }
 
     # An answered call ended: by us, by the peer, or by the media path. One
@@ -661,6 +732,10 @@ snit::type tacky_calls {
     tackymethod history {args} {
         array set opts {-limit 50 -before ""}
         array set opts $args
+        # The rows are the message store's, shut in the call tier.
+        if {![$client has message]} {
+            error "history: the call history is in the account's store, which is not open"
+        }
         set hidden [$self HiddenCalls]
         if {[dict size $hidden] == 0} {
             return [$client message call_history -limit $opts(-limit) -before $opts(-before)]
@@ -958,7 +1033,8 @@ snit::type tacky_calls {
         if {![dict exists $Calls $sid]} {
             # A file transfer's pc reports through these same four methods
             # (the page knows a pc by its sid alone); jinglefile.tcl holds
-            # those sids.
+            # those sids. The call tier has none.
+            if {![$client has jinglefile]} { return "" }
             return [$client jinglefile RemotePc $sid]
         }
         set pc [dict get $Calls $sid pc]
@@ -1242,6 +1318,9 @@ snit::type tacky_calls {
     # announced device obliges the peer to seal for it (WantsOmemo), and
     # one the peer's fetch of our list does not name fails its call closed.
     method OwnOmemoDevice {peer} {
+        # The call tier has no OMEMO (the file header, "The call tier"):
+        # announcing nothing is what makes the peer send in the clear.
+        if {![$client has omemo]} { return "" }
         if {![$client omemo usable [jid bare $peer]]} { return "" }
         set dev [$client omemo listed_device_id]
         return [expr {$dev == 0 ? "" : $dev}]
@@ -1253,6 +1332,7 @@ snit::type tacky_calls {
     # peer whose device list the server withholds would otherwise make the
     # chat's default plaintext, and the call with it.
     method WantsOmemo {sid} {
+        if {![$client has omemo]} { return 0 }
         set call [dict get $Calls $sid]
         return [expr {[dict get $call omemo_device] ne ""
                       && [$client omemo usableAnnounced [jid bare [dict get $call peer]]]}]
@@ -1267,7 +1347,10 @@ snit::type tacky_calls {
 
     # The peer announced a device: remember it and start fetching its keys
     # now, during the ringing, so the description finds them in the cache.
+    # Without OMEMO (the call tier) there is nothing to seal for it, and
+    # our <proceed/> announcing no device tells the peer not to seal either.
     method NoteAnnouncedDevice {sid child} {
+        if {![$client has omemo]} return
         set dev [$self AnnouncedDevice $child]
         if {$dev eq ""} return
         dict set Calls $sid omemo_device $dev
@@ -1301,6 +1384,14 @@ snit::type tacky_calls {
         if {[jingle_has_doubled_fingerprint $jingle] && [dict exists $Calls $sid]
                 && [$self WantsOmemo $sid]} {
             return [list failed "a DTLS fingerprint came both plain and sealed"]
+        }
+        # The call tier (the file header): the OMEMO identity and sessions
+        # that open a seal are in the store that is shut. A fingerprint that
+        # came only sealed fails the call closed, as one that will not open
+        # does; one beside its plaintext is read as the plaintext, as from
+        # any peer we announced no device to.
+        if {![$client has omemo] && [jingle_has_sealed_only_fingerprint $jingle]} {
+            return [list failed "cannot open a sealed DTLS fingerprint without the message store"]
         }
         set opened [jingle_open_fingerprints $client $jingle [jid bare $from]]
         if {[lindex $opened 0] eq "failed"} { return $opened }
@@ -1815,12 +1906,14 @@ snit::type tacky_calls {
         # is online and leave a missed call under the room, with a fresh
         # sid as often as they like. Dropped unanswered, whatever the
         # rule; a group call is the room's own (groupcall.tcl).
-        if {[jid resource $from] ne ""
-                && ![catch {$client message IsKnownRoom [jid norm $bare]} room] && $room} {
+        if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $stanza]} {
             jlog debug "call propose from $from dropped: an occupant of a room, not an account"
             return
         }
-        if {![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
+        # The call tier has no rule to ask (the file header, "The call
+        # tier"): the roster it reads is in the store that is shut.
+        if {[$client has message]
+                && ![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
             jlog debug "call propose from $bare dropped: no subscription and messages_from_strangers is off"
             $client emit message <Blocked> -from $bare -reason stranger
             return
@@ -1902,6 +1995,21 @@ snit::type tacky_calls {
         $client write [$self BuildJmiMessage $from ringing $sid 0]
         $client emit calls <Incoming> -sid $sid -from [jid bare $from] \
             -video $hasVideo
+    }
+
+    # Whether a JMI message from the full JID $from is a room occupant's: a
+    # room the message module knows (joined, joining, bookmarked or
+    # subscribed: message IsKnownRoom). The call tier knows no room, all of
+    # that being in the store that is shut, and reads the muc#user <x/> the
+    # room puts on an occupant's private message (XEP-0045 §7.5), as
+    # message.tcl's PeerChat also does; a room that leaves it off is not
+    # told from an account there.
+    method FromRoomOccupant {from stanza} {
+        if {![$client has message]} {
+            return [expr {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]] > 0}]
+        }
+        set bare [jid norm [jid bare $from]]
+        expr {![catch {$client message IsKnownRoom $bare} room] && $room}
     }
 
     method HandleJmiRinging {stanza sid from} {
@@ -2068,12 +2176,117 @@ snit::type tacky_calls {
     # inside the offline or resume window, or our own account's), so a
     # caller cannot write our domain on its own propose to log a missed call
     # without ringing; "" when no trusted stamp names an age.
+    # In the call tier the rule is the same proc's, over this module's own
+    # windows (StampWindow).
     method TrustedAge {stanza} {
         set from [xsearch $stanza -get @from]
         if {![jid valid $from]} { return "" }
-        set ts [$client message TrustedStamp [jid norm [jid bare $from]] $stanza]
+        set chat [jid norm [jid bare $from]]
+        if {[$client has message]} {
+            set ts [$client message TrustedStamp $chat $stanza]
+        } else {
+            set ts [$self CallTierStamp $chat $stanza]
+        }
         if {$ts eq ""} { return "" }
         return [expr {max(0, [clock microseconds] - $ts)}]
+    }
+
+    # =========================================================================
+    # The call tier's stamp windows (the file header, "The call tier")
+    # =========================================================================
+    # What message.tcl's LiveStamp keeps, kept here because the call tier
+    # has no message module to keep it, and read by the same rule
+    # (::tacky_message::trusted_stamp): our server's stamp is believed only
+    # in the offline window, the flush of XEP-0160 offline storage after a
+    # fresh session's initial presence, and our server's or our account's
+    # only in the resume window, the queue a resumed stream resends. Each
+    # ends OfflineWindowMs after the last stanza in (OfflineWindowCapMs at
+    # the latest), at a drop, or at the first live message from another
+    # party with no stamp the rule believes, as the message module's do.
+    # What it cannot have is the previous session's last activity, kept in
+    # the store (message/activity): its offline floor is the bound the
+    # message module takes on an account's first session, the session's
+    # start less OfflineFloorBoundUs. The floor keeps a row from sorting
+    # under the whole history; for a propose, older than a ring is missed
+    # however much older, and what bounds a caller writing our domain on
+    # its own is the window, in the full tier as here.
+    variable StampWindow {}
+    variable StampTimer ""
+    variable StampOpenMs 0
+    variable StampLastMs 0
+    variable StampSessionUs ""
+    variable StampDropUs ""
+
+    method CallTierStamp {chat stanza} {
+        set myJid [$client cget -jid]
+        if {$myJid eq ""} { return "" }
+        ::tacky_message::trusted_stamp $stanza [jid bare $myJid] \
+            [dict replace $StampWindow chat $chat]
+    }
+
+    # <Ready> (offline) or <Resumed> (resume).
+    method OpenStampWindow {kind args} {
+        $self CloseStampWindow
+        set now [clock microseconds]
+        if {$kind eq "resume"} {
+            set StampWindow [dict create resume 1 \
+                session_start_us $StampSessionUs resume_floor_us $StampDropUs]
+        } else {
+            set StampSessionUs $now
+            set StampWindow [dict create offline 1 offline_floor_us \
+                [expr {$now - $::tacky_message::OfflineFloorBoundUs}]]
+        }
+        set StampDropUs ""
+        set StampOpenMs [clock milliseconds]
+        set StampLastMs $StampOpenMs
+        set StampTimer [after $::tacky_message::OfflineWindowMs [mymethod StampWindowTick]]
+    }
+
+    method StampWindowTick {} {
+        set StampTimer ""
+        set now [clock milliseconds]
+        set quiet [expr {$now - $StampLastMs}]
+        set wait [expr {min($::tacky_message::OfflineWindowMs - $quiet,
+            $StampOpenMs + $::tacky_message::OfflineWindowCapMs - $now)}]
+        if {$wait <= 0} {
+            $self CloseStampWindow
+            return
+        }
+        set StampTimer [after $wait [mymethod StampWindowTick]]
+    }
+
+    method CloseStampWindow {} {
+        set StampWindow {}
+        if {$StampTimer ne ""} {
+            after cancel $StampTimer
+            set StampTimer ""
+        }
+    }
+
+    method NoteStampInbound {args} {
+        set StampLastMs [clock milliseconds]
+    }
+
+    # The first drop since the last <Ready> or <Resumed>: what a resume
+    # resends was queued after it.
+    method OnStampDrop {args} {
+        if {$StampDropUs eq ""} { set StampDropUs [clock microseconds] }
+        $self CloseStampWindow
+    }
+
+    # Every message as it came in (client.tcl's <Message>, a carbon
+    # unwrapped): it keeps the window open, and one from another party
+    # that is no JMI message and carries no stamp the rule believes is
+    # live, so what was held for us has been handed over.
+    method OnStampMessage {stanza} {
+        $self NoteStampInbound
+        if {$StampWindow eq {}} return
+        set from [xsearch $stanza -get @from]
+        if {![jid valid $from] || [jid matches-bare $from [$client cget -jid]]} return
+        if {[xsearch $stanza -get @type] eq "groupchat"} return
+        if {[llength [xsearch $stanza * -ns urn:xmpp:jingle-message:0]]} return
+        if {[$self CallTierStamp [jid norm [jid bare $from]] $stanza] ne ""} return
+        $self CloseStampWindow
     }
 
     method HandleJmiRetract {stanza sid from} {
@@ -2159,8 +2372,9 @@ snit::type tacky_calls {
 
         # A file transfer (XEP-0234: a file-transfer description in the
         # session-initiate, or a sid jinglefile.tcl holds) is that module's,
-        # never a call.
-        if {![dict exists $Calls $sid]
+        # never a call. The call tier has no jinglefile, and an initiate of
+        # one is an unknown session like any other it never agreed to.
+        if {![dict exists $Calls $sid] && [$client has jinglefile]
                 && [$client jinglefile ClaimsJingle $jingle $sid $from]} {
             $client jinglefile OnJingleIq $stanza $jingle $action $sid $from
             return
@@ -3002,11 +3216,17 @@ snit::type tacky_calls {
     # call with no leg to us yet. `opened`: a callee leg in `proceeded` now
     # exists, and the normal path takes it from there; `held`: the IQ waits
     # (ResumeHeld / RefuseHeld); anything else refuses it.
+    # The call tier has no groupcall (the file header, "The call tier"): a
+    # room's call is not answered there, and its initiate is refused.
     method OpenGroupLeg {stanza jingle sid from} {
         set room [xsearch $jingle muji -ns urn:xmpp:jingle:muji:0 -get @room]
         if {$room eq "" || ![jid valid $room] || $sid eq ""
                 || [dict exists $Calls $sid] || [dict exists $HeldInitiates $sid]
                 || ![jid valid $from] || [jid resource $from] eq ""} { return "" }
+        if {![$client has groupcall]} {
+            jlog inform "group-call initiate from $from (sid=$sid) refused: the call tier holds no group call"
+            return ""
+        }
         set hasVideo 0
         xsearch $jingle content -script content {
             set d [xsearch $content description \
@@ -3459,6 +3679,22 @@ proc jingle_has_sealed_fingerprint {jingle} {
         foreach k [dict getdef $content children {}] {
             if {[dict get $k tag] eq "transport"
                     && [xsearch $k fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS -get node] ne ""} {
+                return 1
+            }
+        }
+    }
+    return 0
+}
+
+# Whether any ICE transport of a jingle node carries a sealed DTLS
+# fingerprint and no plaintext one: what only an OMEMO session opens.
+proc jingle_has_sealed_only_fingerprint {jingle} {
+    foreach content [dict getdef $jingle children {}] {
+        if {[dict get $content tag] ne "content"} continue
+        foreach k [dict getdef $content children {}] {
+            if {[dict get $k tag] eq "transport"
+                    && [xsearch $k fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS -get node] ne ""
+                    && [xsearch $k fingerprint -ns $::tacky_jingle::NS_DTLS -get node] eq ""} {
                 return 1
             }
         }

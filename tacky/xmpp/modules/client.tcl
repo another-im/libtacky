@@ -16,6 +16,41 @@ snit::type tacky_client {
     foreach mod $mods {
         component $mod -public $mod
     }
+
+    # The call tier's modules (the two-tier store of 2026-10-20: storage's
+    # state `call`, accounts.db open and every <jid>.aps shut, tacky_type's
+    # `client`): a client built so signs in from the account row and keeps
+    # a throwaway store, for a call answered on a lock screen or in a tray
+    # with nobody there to open the messages. Installed in `mods`' order, so
+    # the rule above holds for them. Each is here because the call cannot be
+    # had without it, found by building a call-tier client over mock_conn
+    # (tests/client/test_calls_tier.tcl) and taking modules away until it
+    # broke:
+    #   caps      our XEP-0115 node, which the initial presence carries
+    #             (presencemod ownStanza asks `caps cNode`) and calls'
+    #             constructor adds its Jingle, JMI and DTLS features to
+    #   presence  the initial presence itself (OnBound): RFC 6121
+    #             §8.5.2.1.1 delivers a message to the bare JID, which is
+    #             where a JMI <propose/> goes, only to an available resource
+    #             with a non-negative priority, so a session that never said
+    #             it is available is never rung
+    #   extdisco  the STUN/TURN services (XEP-0215) a call's pc is built with
+    #   calls     the call
+    #   disco     the disco#info answer caps hashes into its ver (caps
+    #             BuildQueryNode reads `disco query`) and a peer asks of the
+    #             ver before it calls: without it the bind's presence could
+    #             not be built at all, and no peer would see a Jingle feature
+    # pubsub, which the full tier installs first, is not: none of these five
+    # registers a node handler on it, and without it a call went through all
+    # the same. The first list tried, {pubsub caps presence extdisco calls},
+    # had it and lacked disco, and its bind failed for the want of disco.
+    # Nothing that reads or writes the account's history, roster, OMEMO or
+    # files is here: it all lives in <jid>.aps, which is shut. What a call
+    # does without it is calls.tcl's ("The call tier"), and what the client
+    # does with the stanzas none of these take is OnStanza's and
+    # MessageChain's.
+    typevariable CALL_MODULES {caps presence extdisco calls disco}
+
     # `disco info` is the wire name; snit reserves `info` on every
     # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
     # `storage info`.
@@ -85,12 +120,33 @@ snit::type tacky_client {
     # Full JID assigned by the server after binding
     option -jid -default ""
 
-    # The store's raw key: the DEK tacky_storage unwrapped for accounts.db,
-    # which keys every per-account file too; "" for a plaintext or transient
-    # store.
+    # The store's raw key: the DEK tacky_storage unwrapped for the per-account
+    # files (accounts.db's own on a store that was never split, the main
+    # tier's on one that was); "" for a plaintext or transient store. A
+    # call-tier client's is a random key of its own, for a store that is a
+    # temporary file (tacky_type `client`).
     option -rawkey -default "" -readonly yes
     option -store -default "" -readonly yes
     option -store-path -default "" -readonly yes
+    # 1 when the file at -store-path is this client's alone and goes with it:
+    # the call tier's (tacky_type `client`), a temporary file keyed with
+    # bytes nobody keeps. tacky_store deletes the file of a store it opened
+    # with no path, but takes no key for one (tacky/core/storage.tcl), so
+    # the call tier names a file of its own and the destructor deletes it,
+    # its write-ahead log and journal with it, once the store is closed.
+    option -store-throwaway -default 0 -readonly yes
+
+    # Which modules the client is built with: `full`, every one of `mods`,
+    # or `call`, CALL_MODULES alone over a throwaway store (see there).
+    # Fixed for the client's life: a call-tier client becomes a full one by
+    # being destroyed and built again (tacky_type PromoteClients).
+    option -tier -default full -readonly yes -validatemethod ValidateTier
+
+    method ValidateTier {opt value} {
+        if {$value ni {full call}} {
+            error "-tier must be full or call, got \"$value\""
+        }
+    }
 
     # This account's id inside the store; assigned by the store on first use.
     variable AccountId ""
@@ -284,10 +340,27 @@ snit::type tacky_client {
     }
 
     method InitModules {} {
+        if {$options(-tier) eq "call"} {
+            set _modules [lmap mod $_modules {
+                if {$mod ni $CALL_MODULES} continue
+                set mod
+            }]
+        }
         foreach mod $_modules {
             install $mod using tacky_$mod $self.$mod -client $self
         }
     }
+
+    # Whether this client is built with module MOD (`message`, `omemo`, ...):
+    # the tier's list, so a module asking from its constructor learns of one
+    # installed after it as well (calls asks for omemo, which comes later).
+    # What a module shared by both tiers asks before it reaches into another.
+    method has {mod} {
+        expr {$mod in $_modules}
+    }
+
+    # full or call (-tier).
+    method tier {} { return $options(-tier) }
 
     method store {} { return $store }
 
@@ -686,6 +759,15 @@ snit::type tacky_client {
             }
             presence {
                 $self PublishStanza <Presence> $stanza
+                # The call tier tracks nobody's presence: a call goes to the
+                # bare JID and needs no peer's resource or caps, what the
+                # tracking is for (the roster's dots, the chat's devices) is
+                # behind the gate the host keeps shut, and caps would ask
+                # every contact's ver into a cache that dies with the client.
+                # A subscription request is no loss either: the server hands
+                # a pending one over again at every initial presence until
+                # it is answered (RFC 6121 §3.1.3).
+                if {$options(-tier) eq "call"} return
                 $caps OnPresence $stanza
                 set type_ [xsearch $stanza -get @type]
                 if {$type_ in {subscribe subscribed unsubscribe unsubscribed}} {
@@ -716,6 +798,19 @@ snit::type tacky_client {
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
         #   message: DM        → store under user@domain
+        #
+        # The call tier has calls alone: JMI is all it reads. A message
+        # for anything else -- a chat message, a carbon of one, the offline
+        # flush, a room's invite to its call (XEP-0482) -- has nowhere to go
+        # but the archive, which the full tier walks once the person has
+        # opened the messages (message.tcl DoCatchup), and is dropped here.
+        if {$options(-tier) eq "call"} {
+            if {![$calls OnMessage $stanza]} {
+                jlog debug "call tier: message dropped, the archive keeps it" \
+                    -obj $self
+            }
+            return
+        }
         if {[$mam onResultMessage $stanza]} return
 
         # Before muc: a room's XEP-0158 challenge on a join is no groupchat.
@@ -780,6 +875,10 @@ snit::type tacky_client {
         # Only close the store if we opened it
         if {[info commands $self.store] ne ""} {
             catch {$self.store destroy}
+        }
+        if {$options(-store-throwaway) && $options(-store-path) ne ""} {
+            set path $options(-store-path)
+            catch {file delete -force -- $path $path-wal $path-shm $path-journal}
         }
     }
 }
