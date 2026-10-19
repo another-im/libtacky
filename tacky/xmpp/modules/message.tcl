@@ -1882,28 +1882,68 @@ snit::type tacky_message {
     # LiveStamp's trusted <delay/> alone, in microseconds and never later
     # than now, or "" when the stanza has none; it changes nothing, so a
     # module that reads a stanza before this one does (tacky_omemo, for the
-    # time a device was last heard from) asks the same question.
+    # time a device was last heard from) asks the same question. The rule is
+    # trusted_stamp's, over this module's windows (StampWindow).
     method TrustedStamp {chatJid stanza} {
-        set now [clock microseconds]
         set myJid [$client cget -jid]
         if {$myJid eq ""} { return "" }
-        set myBare [jid norm [jid bare $myJid]]
-        set domain [string tolower [jid domain $myJid]]
+        return [trusted_stamp $stanza [jid bare $myJid] [$self StampWindow $chatJid]]
+    }
+
+    # The windows LiveStamp's rule reads, as trusted_stamp takes them, for a
+    # stanza filed under $chatJid.
+    method StampWindow {chatJid} {
+        dict create chat $chatJid \
+            offline $OfflineWindow offline_floor_us $OfflineFloorUs \
+            resume $ResumeWindow session_start_us $SessionStartUs \
+            resume_floor_us $ResumeFloorUs join [dict keys $JoinHistory]
+    }
+
+    # The rule of LiveStamp's header as a proc of the stanza, our own bare
+    # JID and the windows open, so a module with no message module beside it
+    # asks it too: the call tier's calls (calls.tcl, "The call tier"), which
+    # keeps windows of its own over the same rule, and judges a propose that
+    # waited in offline storage longer than a ring by the stamp this module
+    # would believe. WINDOW is a dict, every key optional:
+    #   chat              the chat the stanza is filed under, the sender's
+    #                     bare JID when absent or "" (room?join for a room's)
+    #   offline           1 while the offline window is open, with
+    #   offline_floor_us  the previous session's last activity ("" none)
+    #   resume            1 while the resume window is open, with
+    #   session_start_us  when the resumed session began, and
+    #   resume_floor_us   the drop the resume ends ("" for either: none)
+    #   join              the rooms whose join history is still arriving
+    # An empty one believes only our own account's stamp on its own stanza.
+    proc trusted_stamp {stanza ownBare {window {}}} {
+        set now [clock microseconds]
+        if {$ownBare eq ""} { return "" }
+        set w [dict merge {chat "" offline 0 offline_floor_us "" resume 0
+            session_start_us "" resume_floor_us "" join {}} $window]
+        set skew $::tacky_message::ResumeSkewUs
+        set myBare [jid norm [jid bare $ownBare]]
+        set domain [string tolower [jid domain $ownBare]]
         set rawFrom [xsearch $stanza -get @from]
         set fromBare [expr {[jid valid $rawFrom] ? [jid norm [jid bare $rawFrom]] : ""}]
+        set chatJid [dict get $w chat]
+        if {$chatJid eq ""} { set chatJid $fromBare }
+        set offline [string is true -strict [dict get $w offline]]
+        set offlineFloor [dict get $w offline_floor_us]
+        set sessionStart [dict get $w session_start_us]
+        set resumeFloor [dict get $w resume_floor_us]
         set trusted {}
         if {[string match {*\?join} $chatJid]} {
             # Only the MUC module hands in a room chat (?join).
             set room [jid norm [jid bare [regsub {\?join$} $chatJid {}]]]
-            if {[dict exists $JoinHistory $room]} { lappend trusted $room }
+            if {$room in [dict get $w join]} { lappend trusted $room }
         } else {
-            if {$OfflineWindow} { lappend trusted $domain }
+            if {$offline} { lappend trusted $domain }
             if {$fromBare eq $myBare} { lappend trusted $myBare }
         }
         # The resumed queue's stamps, from our domain or our bare JID on
         # anyone's stanza, only while the window lasts.
         set resumed {}
-        if {$ResumeWindow && ![string match {*\?join} $chatJid]} {
+        if {[string is true -strict [dict get $w resume]]
+                && ![string match {*\?join} $chatJid]} {
             set resumed [list $domain $myBare]
         }
         foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
@@ -1914,10 +1954,10 @@ snit::type tacky_message {
             if {$ts eq ""} continue
             if {$by ni $trusted} {
                 if {$by ni $resumed} continue
-                if {$SessionStartUs ne "" && $ts < $SessionStartUs - $ResumeSkewUs} continue
-                if {$ResumeFloorUs ne "" && $ts < $ResumeFloorUs - $ResumeSkewUs} continue
-            } elseif {$by eq $domain && $OfflineWindow
-                      && $OfflineFloorUs ne "" && $ts < $OfflineFloorUs - $ResumeSkewUs} {
+                if {$sessionStart ne "" && $ts < $sessionStart - $skew} continue
+                if {$resumeFloor ne "" && $ts < $resumeFloor - $skew} continue
+            } elseif {$by eq $domain && $offline
+                      && $offlineFloor ne "" && $ts < $offlineFloor - $skew} {
                 # Before the previous session's last activity: not the
                 # flush's, so a peer's. The next <delay/> may still be.
                 continue
@@ -2439,16 +2479,27 @@ snit::type tacky_message {
     method log_call {args} {
         array set opts {-chat "" -call {}}
         array set opts $args
-        set chatJid [jid norm [jid bare $opts(-chat)]]
+        $self LogCall $opts(-chat) $opts(-call)
+    }
+
+    # log_call's row, stamped $at (microseconds, never later than now) when
+    # it is written later than the call ended: a call the call tier saw,
+    # held by the backend until this account's store was open (client.tcl
+    # NoteCallRecord, ReplayCallLedger). Now when "".
+    method LogCall {chat call {at ""}} {
+        set chatJid [jid norm [jid bare $chat]]
         # A room's call row is filed under room?join, the chat every other
         # row of the room lives in.
-        if {[string match {*\?join} $opts(-chat)]} { append chatJid ?join }
+        if {[string match {*\?join} $chat]} { append chatJid ?join }
         set ts [clock microseconds]
+        if {[string is wide -strict $at] && $at > 0} {
+            set ts [expr {min($at, $ts)}]
+        }
         set myBare [jid norm [jid bare [$client cget -jid]]]
-        set from [expr {[dict get $opts(-call) direction] eq "out" ? $myBare : $chatJid}]
+        set from [expr {[dict get $call direction] eq "out" ? $myBare : $chatJid}]
         set msg [dict create \
             timestamp $ts chat_jid $chatJid from_jid $from body "" \
-            server_status "" call $opts(-call)]
+            server_status "" call $call]
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
         if {![llength $inserted]} return
