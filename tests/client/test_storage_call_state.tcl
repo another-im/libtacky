@@ -8,18 +8,13 @@
 # `state` answers what a suite says (callstate_fake), so what tacky_type
 # does with each state is proven on this tree alone. The second is the
 # integration with the storage module's split (modules/storage.tcl `split`,
-# `unlock -key` into `call`, `unlock -mainKey`), built in parallel on the
-# libtacky-tiers branch: its tests carry the constraint tiersStorage, true
-# only where tacky_storage has a `split`, so they are skipped until both
-# branches are merged and run, and must pass, from then on.
+# `unlock -key` into `call`, `unlock -mainKey`): the real store, split,
+# opened by K1 and then by K2.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::mockconn
-
-testConstraint tiersStorage \
-    [expr {[info commands ::tacky_storage::Snit_methodsplit] ne ""}]
 
 # tacky_type's own `tacky emit` calls need a ::tacky.
 proc callstate_stub_tacky {} {
@@ -323,7 +318,7 @@ set tiers_env {
 
 test callstate-tiers-device-key-opens-the-call-tier \
     {unlock -key K1 on a split store leaves it in `call`, and every account's client is a call-tier one with no message module} \
-    -constraints tiersStorage {*}$tiers_env -body {
+    {*}$tiers_env -body {
         t storage unlock -key $K1
         list [t storage state] [callstate_tiers alice@example.com bob@example.com] \
             [[t client alice@example.com] has message]
@@ -331,7 +326,7 @@ test callstate-tiers-device-key-opens-the-call-tier \
 
 test callstate-tiers-main-key-promotes \
     {unlock -mainKey K2 from `call` promotes the idle account at once and the one on a call when it ends, and the call's row is in its history} \
-    -constraints tiersStorage {*}$tiers_env -body {
+    {*}$tiers_env -body {
         t storage unlock -key $K1
         set bob [callstate_ready bob@example.com]
         $bob conn feed [callstate_jmi bob@example.com propose tk-s1 peer@example.com/phone]
@@ -345,7 +340,7 @@ test callstate-tiers-main-key-promotes \
 
 test callstate-tiers-lock-from-call-destroys-the-call-clients \
     {storage lock from `call` destroys the call-tier clients and leaves the store locked} \
-    -constraints tiersStorage {*}$tiers_env -body {
+    {*}$tiers_env -body {
         t storage unlock -key $K1
         set a [t client alice@example.com]
         t storage lock

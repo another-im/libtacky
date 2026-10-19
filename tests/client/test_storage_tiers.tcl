@@ -43,17 +43,12 @@ proc tierstest_unstub_tacky {} {
     catch {rename ::tacky {}}
 }
 
-# tacky_type as these tests build it, with the owner's half of the call
-# state in place. tacky_type's PromoteClients (client.tcl) is the
-# call-state work's; where this tree does not have it yet, the storage
-# module's call to it is given a stand-in that does what it would with no
-# client built -- nothing -- so the unlock from `call` runs to its end.
+# tacky_type as these tests build it. Its PromoteClients (client.tcl),
+# which the unlock from `call` ends in, has no client to rebuild here: the
+# accounts are never enabled.
 proc tierstest_create {cfg data cache} {
     tacky_type create ::t -media-backend remote -transient 0 \
         -config-dir $cfg -data-dir $data -cache-dir $cache
-    if {![llength [::t info methods PromoteClients]]} {
-        ::snit::method tacky_type PromoteClients {} {}
-    }
     return ::t
 }
 

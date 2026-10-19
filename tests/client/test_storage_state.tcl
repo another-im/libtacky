@@ -66,12 +66,6 @@ test storage-state-ignores-a-pending-request {a requested encrypt changes status
 
 test storage-state-through-the-call-tier {a split store moves locked, call, unlocked: Readable is true in call, where accounts.db is open, and the per-account key is handed out only once unlocked} \
     {*}$persistent -body {
-        # tacky_type's half of the call state (client.tcl's PromoteClients),
-        # where this tree does not have it yet: with no client built it has
-        # nothing to do.
-        if {![llength [::t info methods PromoteClients]]} {
-            ::snit::method tacky_type PromoteClients {} {}
-        }
         set k1 [string repeat 1 32]
         set k2 [string repeat 2 32]
         t storage encrypt -key $k1

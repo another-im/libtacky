@@ -264,12 +264,6 @@ test storage-backup-from-a-split-store \
         lassign [backuptest_newdirs] cfg data cache
         lassign [backuptest_newdirs] cfg2 data2 cache2
         tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
-        # tacky_type's half of the call state (client.tcl's PromoteClients),
-        # where this tree does not have it yet: with no client built it has
-        # nothing to do.
-        if {![llength [::t info methods PromoteClients]]} {
-            ::snit::method tacky_type PromoteClients {} {}
-        }
         backuptest_populate ::t $data
         t account set -acc foo@example.com -password "s3cret pw"
         t storage encrypt -passphrase storepass
