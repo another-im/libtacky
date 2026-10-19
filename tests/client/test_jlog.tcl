@@ -220,6 +220,23 @@ test jlog-record-carries-no-aesgcm-key \
         unset -nocomplain ::jlog_seen
     } -result {0 0 0 0 0 1}
 
+# A debug line quoting a storage request names the host's device keys: K1
+# as -key and -deviceKey, and on a store split into two tiers (2026-10-20)
+# the main tier's K2 as -mainKey and -mainDeviceKey, which with data.keys
+# opens every archive. Neither reaches a record or the line (the review of
+# 2026-10-20 found K2 written in the clear beside a blanked K1).
+test jlog-record-carries-no-device-keys \
+    {-key, -deviceKey, -mainKey and -mainDeviceKey in a record's text reach neither the -logproc nor the line} \
+    {*}$probe -body {
+        jprobe setLevel ::c verbose
+        jprobe log debug "storage unlock -pin 123456 -deviceKey K1SECRETaaaa -mainDeviceKey K2SECRETbbbb -mainKey K2SECRETbbbb -command x" -obj ::c
+        jprobe log debug "storage split -key K1SECRETaaaa -mainKey K2SECRETbbbb" -obj ::c
+        set lines [lmap r $::jlog_seen {jprobe FormatLine $r}]
+        list [regexp {SECRET} $::jlog_seen] [regexp {SECRET} $lines] \
+            [string match {*-deviceKey <redacted> -mainDeviceKey <redacted> -mainKey <redacted> -command x*} [lindex $lines 0]] \
+            [string match {*split -key <redacted> -mainKey <redacted>*} [lindex $lines 1]]
+    } -result {0 0 1 1}
+
 # A XEP-0448 source carries the file's key and iv as elements of their own
 # (urn:xmpp:esfs:0), beside the https URL: a stanza dump blanks them,
 # decrypted or not; the rest of the source stays.

@@ -14,7 +14,13 @@ namespace eval ::tacky::redact {
     # account), and `account
     # oauth_finish` gets the authorization code as -code, though not Tcl's
     # own `return -code error`), and `storage
-    # unlock` the key and device key, so all of them are
+    # unlock` the key and device key -- and, on a store split into two
+    # tiers (2026-10-20), the main tier's presence key K2 as -mainKey and
+    # -mainDeviceKey, which with data.keys opens the DEK of every archive
+    # and is what the split keeps off the device's readable files (`split`,
+    # `set_pin` and `set_device_key` take them too; until the review of
+    # 2026-10-20 they went into a trace in the clear beside a blanked
+    # -key) -- so all of them are
     # blanked before a trace is logged or put on the front-end wire -- as
     # options, and as the JSON keys of a frame the embedded backend's
     # Tcl_EvalObjv puts into errorInfo whole. A message's text (`message
@@ -24,7 +30,7 @@ namespace eval ::tacky::redact {
     # braces or backslashes it holds. An account's proxy
     # (`socks5://user:pass@host:port`, account.tcl) and the route dict a
     # connection is handed as -proxy carry its login: blanked whole.
-    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|body|desc}
+    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|key|deviceKey|mainKey|mainDeviceKey|body|desc}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), for
@@ -149,15 +155,15 @@ proc ::tacky::redact::options {text keys with} {
 
 # The values a trace names that are blanked wherever they recur: those of
 # the options and JSON keys in valueKeys (a message's text and caption, the
-# passwords, passphrases, secrets and tokens), and the fragment of every
-# aesgcm:// URL. Not -key or -pin: `setting set -key` names a setting, and
+# passwords, passphrases, secrets and tokens, a host's device keys K1 and
+# K2), and the fragment of every aesgcm:// URL. Not -key or -pin: `setting set -key` names a setting, and
 # a PIN is too short to look for. A value shorter than MIN_VALUE characters
 # is not looked for elsewhere (a "1" or an "ok" would shred the trace; the
 # option form above still blanks it where it is named), nor is one that is
 # a frame's source text (`$var`, `[cmd]`) or already redacted. Longest
 # first, so a value inside another is not cut out of it first.
 namespace eval ::tacky::redact {
-    variable valueKeys {secret|password|proxy|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|deviceKey|body|desc}
+    variable valueKeys {secret|password|proxy|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|code(?!\s+(?:ok|error|return|break|continue)\M)|deviceKey|mainKey|mainDeviceKey|body|desc}
     variable MIN_VALUE 4
 }
 proc ::tacky::redact::values {text} {

@@ -172,6 +172,33 @@ test bgerror-redacts-tokens-and-keys {-token, -fast_token, -key and -deviceKey a
             [string match {*"key":"<redacted>","deviceKey":"<redacted>","token":"<redacted>"*} $info]
     } -result {0 0 1 1}
 
+# A split store's presence key K2 (2026-10-20) travels as -mainKey and
+# -mainDeviceKey beside K1's -key and -deviceKey, in unlock, split, set_pin
+# and set_device_key, option and JSON key alike; until the review of
+# 2026-10-20 it reached the trace in the clear where K1 beside it was
+# blanked. Each value is long enough to be looked for elsewhere too, so a
+# frame further down that got K2 as a plain argument is blanked as well.
+test bgerror-redacts-the-main-tier-keys {-mainKey and -mainDeviceKey and their JSON keys are blanked, and their values wherever they recur} \
+    {*}$bgenv -body {
+        set ::errorInfo "boom
+    (procedure \"::tacky::core::keyring::set_slot\" line 1)
+    invoked from within
+\"::tacky::core::keyring::set_slot /c/data.keys device SECRET9 x\"
+    invoked from within
+\"::tacky::backend storage unlock -key SECRET1 -mainKey SECRET9 -mainDeviceKey SECRET9\"
+    invoked from within
+\"::tacky::backend storage split -pin 123456 -deviceKey SECRET3 -mainDeviceKey SECRET4\"
+    invoked from within
+\"::tacky::core::wire::dispatch {\[\"storage\",\"unlock\",{\"key\":\"SECRET5\",\"mainKey\":\"SECRET6\",\"mainDeviceKey\":\"SECRET7\"},3\]}\""
+        ::tacky_bg::report boom
+        set info [dict get [lrange [lindex $::_emitted 0] 2 end] -errorinfo]
+        list [regexp {SECRET} $info] [regexp {SECRET} [join $::_bgLog \n]] \
+            [string match "*unlock -key <redacted> -mainKey <redacted> -mainDeviceKey <redacted>*" $info] \
+            [string match "*-deviceKey <redacted> -mainDeviceKey <redacted>*" $info] \
+            [string match {*"key":"<redacted>","mainKey":"<redacted>","mainDeviceKey":"<redacted>"*} $info] \
+            [string match {*data.keys device \[redacted\] x*} $info]
+    } -result {0 0 1 1 1 1}
+
 # An account's proxy carries its login (account.tcl, proxy.tcl): the URL
 # `account set` takes and the route dict conn takes, option and JSON key.
 test bgerror-redacts-the-proxy-login {-proxy and its JSON key are blanked, the login nowhere in the trace} \
