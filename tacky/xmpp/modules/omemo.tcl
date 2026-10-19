@@ -3034,7 +3034,12 @@ snit::type tacky_omemo {
         dict set d sender_fingerprint [dict getdef $row key ""]
         # Trust does not decide what is read (invariant 5); another key than
         # the pin does (below).
-        set kex [dict get $mine kex]
+        # XEP-0384 0.9.1 §5.6: whether the key is an OMEMOKeyExchange is read
+        # from its contents, not from the kex/prekey attribute, which senders
+        # on QXmpp <= 1.16.0 leave off a repeated exchange (and which nothing
+        # stops a sender from setting wrongly the other way).
+        set kex [expr {![catch {tacky::omemo::ratchet session prekey_identity \
+            [dict get $mine data] {*}$popt}]}]
         set sess [$self Session $jid $dev $p]
         if {$sess eq "" && !$kex} { return [dict set d status no_session] }
         # A plain message moves its session's chain: kept, so a move the store

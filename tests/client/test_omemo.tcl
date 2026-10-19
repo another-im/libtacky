@@ -2301,6 +2301,9 @@ proc ::test::omemo::notKex {msg} {
     return $msg
 }
 
+# notKex takes the flag off a key exchange, and XEP-0384 0.9.1 §5.6 reads the
+# kind of a key from its contents: the message stays a key exchange, from a
+# device romeo's list does not name, so it is that placeholder.
 test omemo-heal-only-a-listed-device {a broken message from a device the sender's list does not name is the placeholder, and fetches no bundle and keeps no heal deadline: the sid is the sender's to choose} \
     {*}$common -body {
         ::test::omemo::up
@@ -2316,7 +2319,7 @@ test omemo-heal-only-a-listed-device {a broken message from a device the sender'
         list [::test::omemo::bodies] \
             [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 5151]] \
             [dict keys [set [c omemo info vars HealAt]]]
-    } -result {{{[OMEMO] Could not decrypt message}} 0 {}}
+    } -result {{{[OMEMO] Message from a device the sender does not list}} 0 {}}
 
 test omemo-heal-deadlines-that-passed-are-forgotten {the heal deadlines kept across reconnects do not pile up: one whose window has passed is forgotten at the next heal} \
     {*}$common -body {
@@ -3818,3 +3821,70 @@ test omemo-v2-label-the-ratchet-will-not-sign-goes-out-unnamed {a label of exact
             [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current] skipped labels]
         list [expr {$dev in $devs}] [dict exists $labels $dev]
     } -result {1 0}
+
+# ---- a key exchange is read from the key's contents (XEP-0384 0.9.1 §5.6) ----
+
+# The message with the key exchange flag on juliet's key set ($on 1) or taken
+# off ($on 0): `prekey` on a legacy <key/>, `kex` on a :2 <key/>, which sits in
+# a <keys jid/> per recipient. What a sender that sets the flag wrongly sends.
+proc ::test::omemo::withKexFlag {msg on} {
+    set rid [c omemo device_id]
+    set children {}
+    foreach c [dict get $msg children] {
+        if {[dict get $c tag] eq "encrypted"} {
+            set flag [expr {[dict get $c ns] eq $::test::omemo::NS_V2 ? "kex" : "prekey"}]
+            set inner {}
+            foreach cc [dict get $c children] {
+                if {[dict get $cc tag] eq "header"} {
+                    dict set cc children [lmap k [dict get $cc children] {
+                        if {[dict get $k tag] eq "keys"} {
+                            dict set k children [lmap kk [dict get $k children] {
+                                ::test::omemo::kexFlag $kk $rid $flag $on
+                            }]
+                        } else {
+                            set k [::test::omemo::kexFlag $k $rid $flag $on]
+                        }
+                        set k
+                    }]
+                }
+                lappend inner $cc
+            }
+            dict set c children $inner
+        }
+        lappend children $c
+    }
+    dict set msg children $children
+    return $msg
+}
+proc ::test::omemo::kexFlag {k rid flag on} {
+    if {[dict get $k tag] ne "key" || [xsearch $k -get @rid] ne $rid} { return $k }
+    set a [dict remove [dict get $k attrs] prekey kex]
+    if {$on} { dict set a $flag true }
+    dict set k attrs $a
+    return $k
+}
+
+foreach p {legacy v2} {
+    test omemo-repeated-key-exchange-without-flag-is-read-$p "a key exchange romeo repeats ($p) with no flag on juliet's key, as QXmpp up to 1.16.0 sends it, is read: its contents say it is one" \
+        {*}$common -body [string map [list @P@ $p] {
+            ::test::omemo::up
+            ::test::omemo::romeoOffers @P@
+            ::test::omemo::romeoLearnsJuliet @P@
+            c clear
+            c feed [::test::omemo::romeoSends one @P@]
+            # Juliet has not answered: romeo's next message is the key exchange again.
+            c feed [::test::omemo::withKexFlag [::test::omemo::romeoSends two @P@] 0]
+            ::test::omemo::settle
+            ::test::omemo::bodies
+        }] -result {one two}
+}
+
+test omemo-plain-message-flagged-as-key-exchange-is-read {a plain message on a working session that its sender flags as a key exchange (prekey='true') is read as the plain message its contents are} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::acknowledged
+        c clear
+        c feed [::test::omemo::withKexFlag [::test::omemo::romeoSends plain] 1]
+        ::test::omemo::settle
+        ::test::omemo::bodies
+    } -result plain
