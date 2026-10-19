@@ -165,9 +165,11 @@ snit::type tacky_media {
             if {$options(-owner) eq ""} {
                 $self Fail $name "no event channel"
             }
-            dict set perBackend host [concat $common [list -emit \
-                [list $options(-owner) emit media <HostCommand>] \
-                -ice-restart $options(-ice-restart)]]
+            # -ice-restart before -emit: tools/api reads what follows an
+            # emit on its line as the event's args.
+            dict set perBackend host [concat $common [list \
+                -ice-restart $options(-ice-restart) \
+                -emit [list $options(-owner) emit media <HostCommand>]]]
         }
         if {[catch {::tacky::media init -backend $name -requested $requested \
                 -options $perBackend} opened]} {
