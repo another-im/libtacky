@@ -5,7 +5,7 @@ end-to-end encryption, calls and file transfer live here, behind one JSON
 wire API that apps speak, and as Tcl packages that programs and gateways
 load directly. No client of libtacky speaks XMPP itself.
 
-Version 1.0.2. Licence GPL-3.0 (`LICENSE`).
+Version 1.0.3. Licence GPL-3.0 (`LICENSE`).
 
 ## What you get
 
@@ -126,14 +126,14 @@ is the only contract a host has to know.
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2 | 531 | 407 | 97.0 % lines |
 |  | Rust | `tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, with a C ABI | 617 | 1,375 | 91.5 % lines |
 | **http** | Tcl | `tacky/http`: `tacky::http`, HTTP/1.1 for uploads and downloads over `tacky::core::net`'s socket and a pluggable TLS wrap (rustls by default): handles, transfers side by side on the event loop, redirects, the loopback rule for plain http, the one-call verbs | 1,034 | 2,158 | 100.0 % procs |
-| **media** | Tcl | `tacky/media`: the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 996 | 1,895 | 96.3 % procs |
+| **media** | Tcl | `tacky/media`: the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 1,004 | 1,895 | 96.3 % procs |
 |  | C | `ext/media`: `tacky::media::rtc` over tacky-media's C ABI and `tacky::media::view`, the Tk viewer of a frame stream; `tacky-media`: libtackymedia, the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma (miniaudio devices, Opus, the jitter buffer, RTP) and rtc-mv (V4L2 and test cameras, VP8 over libvpx, RTP, frame streams) | 9,642 | 10,340 | -- |
 |  | C++ | `tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame stream writer | 3,723 | 271 | -- |
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's | 921 | 398 | 98.3 % lines |
 |  | Rust | `tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3 and OMEMO 2, under one identity, with a C ABI | 1,974 | 3,921 | 97.2 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch`, data forms and XEP-0420's envelope; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process | 49,852 | 88,925 | 99.7 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch`, data forms and XEP-0420's envelope; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process | 49,960 | 89,090 | 99.7 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 9,934 | 3,599 | -- |
-| **total** (without *everything else*) | Tcl 53,748 · C/C++ 18,667 · Rust 14,522 | | **86,937** | **121,536** | Tcl 99.6 % procs · Rust 97.3 % lines · C 96.1 % lines |
+| **total** (without *everything else*) | Tcl 53,864 · C/C++ 18,667 · Rust 14,522 | | **87,053** | **121,701** | Tcl 99.6 % procs · Rust 97.3 % lines · C 96.1 % lines |
 
 One row per component and language, the component named on its first row. *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise that part (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where; an extension's Tcl suites count as tests of its C). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `4201d46c`.
 <!-- /stats:architecture -->
@@ -165,7 +165,7 @@ today.
 
 ## Status and tests
 
-1.0.2: the API is stable; a change that breaks a host comes with a new major version. Every layer is tested against
+1.0.3: the API is stable; a change that breaks a host comes with a new major version. Every layer is tested against
 in-process peers: a fake server with real SCRAM, TLS and WebSocket on
 loopback, a scripted stream relay, the fault shims of the C bindings, and
 the picomemo oracle and libsignal's vectors for the ratchet. The
@@ -184,7 +184,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no feature row is DONE.
 
 <!-- stats:summary -->
-86,937 lines of code and 121,536 lines of tests (the table under Architecture), 7,038 of them the integration suites run against a real server; 7,487 test cases defined (below). Coverage: Tcl 99.6 % procs · Rust 97.3 % lines · C 96.1 % lines (the `make coverage-all` run on 2026-10-07 at commit `4201d46c`).
+87,053 lines of code and 121,701 lines of tests (the table under Architecture), 7,038 of them the integration suites run against a real server; 7,494 test cases defined (below). Coverage: Tcl 99.6 % procs · Rust 97.3 % lines · C 96.1 % lines (the `make coverage-all` run on 2026-10-07 at commit `4201d46c`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -194,7 +194,7 @@ whose full report is `_build/cov/REPORT.md`.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 190 | 5570 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 190 | 5577 |
 | Tacky integration suites (tests/integration, need a server) | 28 | 186 |
 | Rust: tacky-core | 52 | 373 |
 | Rust: tacky-keyring | 6 | 47 |
@@ -203,7 +203,7 @@ whose full report is `_build/cov/REPORT.md`.
 | Tcl extensions (ext/*) | 19 | 1028 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 41 | 41 |
 | C++: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **364** | **7487** |
+| **total** | **364** | **7494** |
 <!-- /stats:tests -->
 
 ## Building
