@@ -376,6 +376,54 @@ test calls-omemo-initiate-fails-closed-without-keys {a peer with no keys to fetc
             [dict exists [calls_state] $sid]]
     } -result {1 security-error -sid 0}
 
+test calls-omemo-initiate-for-an-unverified-device-fails-here {a call answered on a new device of a peer whose other device is verified ends here, saying why, rather than go out sealed past it (BUG_84)} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set ROMEO $::test::callsomemo::ROMEO
+        set RDEV $::test::callsomemo::RDEV
+        set new [omemo_peer $ROMEO 4343]
+        srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $RDEV 4343]]
+        foreach {dev peer} [list $RDEV $::R 4343 $new] {
+            srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy $dev] current \
+                [::xmpp::client::omemo::bundleToNode [$peer bundle legacy]]
+        }
+        c omemo prepare_chat -jid $ROMEO
+        ::test::callsomemo::settle
+        # The old phone verified: the reinstalled one, 4343, stays undecided
+        # and an encrypt leaves it out.
+        c omemo trust -jid $ROMEO -device $RDEV -state trusted
+        set sid [c.calls start -to $ROMEO]
+        c conn feed [::test::callsomemo::jmi proceed $sid 4343]
+        ::test::callsomemo::answerExtdisco
+        mockrtc::fire [::test::callsomemo::pc $sid] localDescription \
+            sdp $::test::callsomemo::OFFER sdpType offer
+        ::test::callsomemo::settle
+        $new destroy
+        set term [::test::callsomemo::jingleSent session-terminate]
+        set failed [lindex [::test::callsomemo::eventsNamed <Failed>] 0]
+        list [expr {[::test::callsomemo::jingleSent session-initiate] eq ""}] \
+             [xsearch $term reason * -gather tag] [xsearch $term reason text -get body] \
+             [string match "*new device (4343)*not verified*" [dict get $failed -reason]]
+    } -result {1 {security-error text} {the other side has not verified this device's OMEMO key} 1}
+
+test calls-omemo-terminate-text-reaches-the-reason {a peer's session-terminate with a fault and a <text/> fails the call with both} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls]
+        c conn feed [j iq -type set -from $::test::callsomemo::RFULL \
+                -to $::test::callsomemo::JFULL -id t1 {
+            j jingle -ns urn:xmpp:jingle:1 -action session-terminate -sid $sid {
+                j reason {
+                    j security-error
+                    j text -body "the other side has not verified this device's OMEMO key"
+                }
+            }
+        }]
+        dict get [lindex [::test::callsomemo::eventsNamed <Failed>] 0] -reason
+    } -result {the peer reported security-error: the other side has not verified this device's OMEMO key}
+
 test calls-omemo-plain-initiate-when-peer-announced-nothing {a peer without a device gets the fingerprint as before} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up

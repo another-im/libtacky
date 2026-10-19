@@ -1187,6 +1187,23 @@ snit::type tacky_calls {
                 $self FailCall $sid "OMEMO keys for $peer unavailable: $sealed" security-error
                 return
             }
+            # The device that announced itself is the one that opens it, and
+            # an encrypt leaves out a device not to be encrypted to (one
+            # undecided beside a verified one, a declined one): sent anyway,
+            # the call would fail on the peer's side alone (BUG_84). A key
+            # not in yet is waited for as a not-ready encrypt is.
+            set dev [dict get $call omemo_device]
+            if {$dev ni [jingle_sealed_rids $sealed]} {
+                set trust [$client omemo trustOf $peer $dev]
+                if {$trust eq "" && $tries > 0} {
+                    after $KEY_WAIT_STEP_MS \
+                        [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}]]
+                    return
+                }
+                lassign [calls_unsealed_reason $peer $dev $trust] why text
+                $self FailCall $sid $why security-error $text
+                return
+            }
             set jingle $sealed
         }
         if {$sdpType eq "offer"} {
@@ -1334,10 +1351,10 @@ snit::type tacky_calls {
 
     # A call this side cannot continue: say so, drop the media, and tell the
     # peer with the reason that names the fault.
-    method FailCall {sid reason {jingleReason general-error}} {
+    method FailCall {sid reason {jingleReason general-error} {text ""}} {
         set call [dict get $Calls $sid]
         $self TeardownMedia $sid
-        $self SendTerminate $sid [dict get $call peer] $jingleReason
+        $self SendTerminate $sid [dict get $call peer] $jingleReason $text
         $self Finish $sid failed $reason Failed
     }
 
@@ -2876,9 +2893,13 @@ snit::type tacky_calls {
         # FAULTS fails the call; otherwise a peer that ends a call it never
         # let connect declined it if we called, and took its call back if
         # we were the one ringing.
-        set reason [lindex [xsearch $jingle reason * -get tag] 0]
+        set reason [lindex [lsearch -all -inline -not -exact \
+            [xsearch $jingle reason * -gather tag] text] 0]
         if {$reason in $FAULTS} {
-            $self Finish $sid failed "the peer reported $reason" Failed
+            set why "the peer reported $reason"
+            set text [xsearch $jingle reason text -get body]
+            if {$text ne ""} { append why ": $text" }
+            $self Finish $sid failed $why Failed
             return
         }
         set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "declined" : "missed"}]
@@ -3034,9 +3055,9 @@ snit::type tacky_calls {
         }
     }
 
-    method SendTerminate {sid peer reason} {
+    method SendTerminate {sid peer reason {text ""}} {
         $client iq request -type set -to $peer \
-            -payload [jingle_terminate_payload $sid $reason]
+            -payload [jingle_terminate_payload $sid $reason $text]
     }
 
     # Bare match while peer is still a bare JID (the JMI window: we
@@ -3257,6 +3278,42 @@ proc jingle_seal_fingerprints {client jingle peer} {
     }
     dict set jingle children $out
     return $jingle
+}
+
+# The OMEMO devices every sealed fingerprint in a jingle node was wrapped for
+# (the <key rid/> of each <encrypted/>), with repeats.
+proc jingle_sealed_rids {jingle} {
+    xsearch $jingle content transport fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS \
+        encrypted header key -gather @rid
+}
+
+# Why $peer's device $dev, the one that announced itself in the call, was not
+# sealed for: {reason-here text-for-the-peer}. $trust is omemo trustOf's.
+proc calls_unsealed_reason {peer dev trust} {
+    switch -- $trust {
+        undecided {
+            list "$peer is on a new device ($dev) whose OMEMO key you have not\
+                    verified: verify it and call again" \
+                "the other side has not verified this device's OMEMO key"
+        }
+        untrusted {
+            list "$peer is on a device ($dev) whose OMEMO key you declined" \
+                "the other side declined this device's OMEMO key"
+        }
+        compromised {
+            list "$peer is on a device ($dev) whose OMEMO key changed: verify it\
+                    and call again" \
+                "the other side has not verified this device's new OMEMO key"
+        }
+        "" {
+            list "the OMEMO key of $peer's device $dev did not arrive" \
+                "the other side has no OMEMO key for this device"
+        }
+        default {
+            list "no OMEMO session with $peer's device $dev" \
+                "the other side has no OMEMO session with this device"
+        }
+    }
 }
 
 proc jingle_seal_transport {client transport peer} {
@@ -3519,10 +3576,11 @@ proc jingle_keep_payload_types {children keep} {
 
 # The <jingle action='session-terminate'> for $sid with $reason (XEP-0166
 # 7.4), ready for `iq request -type set`.
-proc jingle_terminate_payload {sid reason} {
+proc jingle_terminate_payload {sid reason {text ""}} {
     set jingle [j jingle -ns urn:xmpp:jingle:1 {
         j reason {
             j $reason
+            if {$text ne ""} { j text -body $text }
         }
     }]
     dict set jingle attrs action session-terminate
