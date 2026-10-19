@@ -71,6 +71,29 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 - data: one encrypted database per account and the downloaded files.
 - cache: anything that can be rebuilt.
 
+### Two tiers
+
+An encrypted store can be split in two with `storage split`:
+
+- The call tier: the account list in the config directory, under the key
+  in `accounts.db.keys`. It holds what signing in needs.
+- The main tier: every account's database, under a second key in
+  `data.keys`. It holds the history, the contacts and the encryption keys.
+
+Give the main tier's device slot a key the platform releases only with the
+person present (Face ID, Windows Hello, a fingerprint), as `mainKey`, and
+keep the call tier's device key ungated. Then:
+
+- `storage unlock` with the call tier's key alone answers status `call`:
+  calls can be signed in and answered, nothing else is readable. Keep the
+  UI locked.
+- `storage unlock` with `mainKey` (or the passphrase, or the PIN with
+  `mainDeviceKey`) opens everything, from `locked` or from `call`. A call in
+  progress is not dropped.
+- `storage info` says `split`, `tier` and the main tier's slots.
+
+A store that was never split works as before.
+
 ## Requests, replies, events
 
 A request is a module, a method, the arguments and an optional token:

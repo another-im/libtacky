@@ -816,6 +816,25 @@ slot (no passphrase: the host keeps the 32 bytes in the platform's key
 store, libtacky has no OS keyring of its own). `storage status` may also say `pending-encrypt` or
 `pending-decrypt`: a requested migration runs first, reported by
 `storage <MigrateProgress>`, dropped by `storage cancel_pending`.
+Since 1.0.4 (2026-10-20) a store may be split into two tiers (`storage
+split`, a staged migration like encrypt): the call tier is accounts.db
+under its DEK and `accounts.db.keys`, unchanged, whose device slot is the
+host's ungated key (K1), so a lock-screen call can sign in; the main tier
+is every `<jid>.aps` under a second DEK in `data.keys` beside it, whose
+device and PIN slots take a key the platform releases only with the person
+present (K2: `-mainKey`, `-mainDeviceKey`). Split is a fact of the files
+(`data.keys` exists); a store never split behaves exactly as before. An
+unlock with no main-tier secret lands in status `call`: accounts.db open,
+`rawkey` "" (it is the .aps key, `callkey` accounts.db's), and tacky_type
+builds call-tier clients; a later unlock with the main secret promotes them
+(`PromoteClients`) without dropping a call. `storage info` adds `split`,
+`tier`, `mainSlots`, `mainHardware`; its `autolock` is the shorter of the
+two files' and `autolockVerified` holds only when both are vouched and
+equal. `set_pin`, `set_device_key` (which needs `-mainKey` once split),
+`clear_*` and `set_autolock` write both keyrings, `<Unlocked>` carries
+`-tier call|main`, backups read each tier with its key and restore unsplit.
+The design and every rule are in storage.tcl's header and doc comments;
+`tests/client/test_storage_tiers.tcl` is the suite.
 `chat_message`'s indexes on `server_id`, `own_id`, `origin_id` (and
 `chat_unreadable_msg`'s) are partial (`WHERE col != ''`), and SQLite takes a
 partial index only for a statement that states its condition: a lookup by
