@@ -322,6 +322,9 @@ snit::type tacky_type {
     # read as datachannel for one release.
     option -media-backend -readonly yes -default ""
     option -webrtc-lib -readonly yes -default ""
+    # On the host backend: the app can restart ICE (its `restartIce` verb,
+    # tacky/media/media_host.tcl), so a call restarts and follows restarts.
+    option -media-ice-restart -readonly yes -default 0
     # The browser client's older spelling of the same thing: `-media remote`
     # is `-media-backend remote` (the page holds the peer connection and
     # exchanges SDP over the JSON pipe); `native` says nothing and leaves
@@ -521,7 +524,7 @@ snit::type tacky_type {
             : [file join $options(-cache-dir) frames]}]
         install media using tacky_media ${selfns}::media -owner $self \
             -backend [$self MediaBackendChoice] -webrtc-lib $options(-webrtc-lib) \
-            -frame-dir $frameDir
+            -ice-restart $options(-media-ice-restart) -frame-dir $frameDir
         install audio using tacky_audio ${selfns}::audio -owner $self
         install video using tacky_video ${selfns}::video -owner $self
         install register using tacky_register ${selfns}::register -owner $self

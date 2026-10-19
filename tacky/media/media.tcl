@@ -79,6 +79,10 @@
 #                 set a new offer, and the caller applies the peer's answer
 #                 to it (webrtc); without it (datachannel: libjuice has no
 #                 ICE restart) the caller does not try
+#   restartIce    a caller may start a restart itself: setLocalDescription
+#                 -type offer -ice-restart 1 sets an offer under new ICE
+#                 credentials (the host app's restartIce(), opened with
+#                 -ice-restart 1); without it a call only follows the peer's
 #   dataBackpressure  incoming data-channel messages wait in the backend
 #                 and the peer is held back by flow control, so nothing is
 #                 lost however slowly the caller takes them (datachannel);
@@ -203,7 +207,7 @@ namespace eval ::tacky::media {
     variable CAPABILITIES {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
-        audioCalls videoCalls iceRestart preview dataBackpressure
+        audioCalls videoCalls iceRestart restartIce preview dataBackpressure
     }
 
     # The data channel's pacing constants, shared by every sender over it.

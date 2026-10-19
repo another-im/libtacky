@@ -240,6 +240,15 @@ snit::type tacky_calls {
     # ICE that recovers by itself does too.
     typevariable DISCONNECT_GRACE_MS 2000
 
+    # A caller whose backend can (restartIce) restarts ICE once the media
+    # path has stayed disconnected past the grace, or when it failed (BUG_84:
+    # a path inside the LAN that iOS closes under an app denied the local
+    # network, with no relay gathered beside it). The restart has this long
+    # to connect again; a `failed` meanwhile is the old credentials' and
+    # waits for it. A connect gives the call its restarts back.
+    typevariable RESTART_WAIT_MS 10000
+    typevariable MAX_ICE_RESTARTS 3
+
     # Every action XEP-0166 §7.2 defines; anything else is bad-request.
     typevariable JINGLE_ACTIONS {
         content-accept content-add content-modify content-reject
@@ -352,6 +361,7 @@ snit::type tacky_calls {
             group $group \
             pc -1 track -1 jingle 0 accepted 0 contents {} \
             local_ice {} remote_ice {} remote_jingle "" restarting 0 restart_answer "" \
+            ice_restarts 0 media_up 0 \
             pending_fingerprints "" \
             held 0 audio_muted 0 video_muted 0 \
             peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
@@ -1126,16 +1136,23 @@ snit::type tacky_calls {
         # trickles each candidate (XEP-0176 §5.3: ufrag and pwd go with
         # every candidate).
         dict set Calls $sid local_ice [calls_ice_credentials $jingle]
+        # Our own restart's offer (RestartIce): its credentials go out, and
+        # the peer's that come back are the answer (FollowIceRestart).
+        if {[dict get $call restarting] == 2 && $sdpType eq "offer"} {
+            dict set Calls $sid restarting 3
+            $self SendIceCredentials $sid
+            return
+        }
         # The answer to a peer's ICE restart: its new credentials go out
         # in a transport-info; the session itself is not renegotiated.
-        if {[dict get $call restarting] && $sdpType eq "answer"} {
+        if {[dict get $call restarting] == 1 && $sdpType eq "answer"} {
             dict set Calls $sid restarting 0
             $self SendIceCredentials $sid
             return
         }
         # The caller's side of one: our new offer is set, and the peer's
         # description is the answer to it (FollowIceRestart).
-        if {[dict get $call restarting] && $sdpType eq "offer" && $isInitiator} {
+        if {[dict get $call restarting] == 1 && $sdpType eq "offer" && $isInitiator} {
             $self ApplyRestartAnswer $sid
             return
         }
@@ -1435,6 +1452,8 @@ snit::type tacky_calls {
     # The pre-media transitions (<Outgoing>, <Incoming>, <Ringing>) are
     # emitted from the JMI handlers, not from here.
     method OnPcState {sid state} {
+        if {![dict exists $Calls $sid]} return
+        dict set Calls $sid media_up [expr {$state eq "connected"}]
         # ICE lost consent. The backend recovers or moves on to failed by
         # itself, so warn if it lasts (DISCONNECT_GRACE_MS) and leave the
         # call running. Any other state, or the call ending, takes the
@@ -1447,6 +1466,9 @@ snit::type tacky_calls {
             return
         }
         $self CancelInterrupted $sid
+        # A failed path the caller restarts (or a restart still waiting) is
+        # not the end of the call yet, and the call keeps its state.
+        if {$state eq "failed" && [$self RestartIce $sid]} return
         set mapped [$self MapPcState $state]
         if {$mapped eq ""} return
         dict set Calls $sid state $mapped
@@ -1454,6 +1476,12 @@ snit::type tacky_calls {
             new        -
             connecting { return }
             active     {
+                # Back up: on the new credentials, or on the old path by
+                # itself, which leaves a restart still waiting for the
+                # peer's answer to be given up (a later one would follow).
+                $self CancelRestartWait $sid
+                dict set Calls $sid ice_restarts 0
+                if {[dict get $Calls $sid restarting] == 3} { dict set Calls $sid restarting 0 }
                 # The first time only: a reconnect after an ICE restart
                 # keeps the stamp, so the host's timer runs from the start.
                 if {[dict get $Calls $sid answered_ts] eq ""} {
@@ -1476,21 +1504,72 @@ snit::type tacky_calls {
                 # that is a failure, whatever the backend calls it.
                 $self Finish $sid [$self Outcome $sid failed] "media path closed"
             }
-            failed     {
-                set call [dict get $Calls $sid]
-                $self TeardownMedia $sid
-                if {[dict get $call jingle]} {
-                    $self SendTerminate $sid [dict get $call peer] connectivity-error
-                }
-                $self Finish $sid failed "media path failed (ICE/DTLS)" Failed
-            }
+            failed     { $self MediaFailed $sid }
         }
+    }
+
+    method MediaFailed {sid} {
+        set call [dict get $Calls $sid]
+        $self TeardownMedia $sid
+        if {[dict get $call jingle]} {
+            $self SendTerminate $sid [dict get $call peer] connectivity-error
+        }
+        $self Finish $sid failed "media path failed (ICE/DTLS)" Failed
     }
 
     method WarnInterrupted {sid} {
         if {![dict exists $Calls $sid disconnect_timer]} return
         dict unset Calls $sid disconnect_timer
         $client emit calls <Warning> -sid $sid -reason "media path interrupted"
+        $self RestartIce $sid
+    }
+
+    # Restart ICE on a call whose media path broke (RESTART_WAIT_MS): the
+    # caller sets an offer under new credentials, which go to the peer in a
+    # transport-info (OnLocalDescription), and the peer's new ones that come
+    # back are the answer to it (FollowIceRestart). Only the caller starts
+    # one, so two never cross; the callee follows. 1 while a restart is
+    # under way (this one or an earlier one still waiting), else 0.
+    method RestartIce {sid} {
+        if {![dict exists $Calls $sid]} { return 0 }
+        set call [dict get $Calls $sid]
+        if {[dict exists $call restart_timer]} { return 1 }
+        if {![dict get $call initiator] || ![dict get $call accepted]
+                || [dict get $call pc] eq -1 || [dict get $call restarting]
+                || [dict get $call ice_restarts] >= $MAX_ICE_RESTARTS
+                || ![::tacky::media capability restartIce]} { return 0 }
+        dict set Calls $sid ice_restarts [expr {[dict get $call ice_restarts] + 1}]
+        dict set Calls $sid restarting 2
+        $self ArmRestartWait $sid
+        jlog inform "call $sid: media path broke, restarting ICE\
+            ([dict get $Calls $sid ice_restarts] of $MAX_ICE_RESTARTS)"
+        ::tacky::media setLocalDescription [dict get $call pc] -type offer -ice-restart 1
+        return 1
+    }
+
+    # A restart, ours or the peer's, has RESTART_WAIT_MS to connect: a
+    # `failed` meanwhile waits for it (RestartIce answers 1).
+    method ArmRestartWait {sid} {
+        if {[dict exists $Calls $sid restart_timer]} return
+        dict set Calls $sid restart_timer \
+            [after $RESTART_WAIT_MS [mymethod RestartTimedOut $sid]]
+    }
+
+    # The restart did not bring the path back in time. A path that came back
+    # by itself meanwhile is left be, the restart given up.
+    method RestartTimedOut {sid} {
+        if {![dict exists $Calls $sid restart_timer]} return
+        dict unset Calls $sid restart_timer
+        if {[dict get $Calls $sid restarting] == 3} { dict set Calls $sid restarting 0 }
+        if {[dict get $Calls $sid media_up]} return
+        jlog inform "call $sid: the ICE restart did not reconnect"
+        $self MediaFailed $sid
+    }
+
+    method CancelRestartWait {sid} {
+        if {![dict exists $Calls $sid restart_timer]} return
+        after cancel [dict get $Calls $sid restart_timer]
+        dict unset Calls $sid restart_timer
     }
 
     method CancelInterrupted {sid} {
@@ -2680,8 +2759,8 @@ snit::type tacky_calls {
     # transport-info (OnLocalDescription).
     # A backend that cannot is told nothing, and the new generation's
     # candidates are not handed to an agent still on the old credentials;
-    # the call is warned and lives or dies on the old path. We never start
-    # a restart ourselves: no backend verb asks for one.
+    # the call is warned and lives or dies on the old path. A caller whose
+    # backend can starts one itself when the path breaks (RestartIce).
     method HandleTransportInfo {stanza jingle sid from} {
         if {[calls_first_fingerprint $jingle] ne ""
                 || [xsearch $jingle content transport fingerprint \
@@ -2781,6 +2860,13 @@ snit::type tacky_calls {
         }
         dict set Calls $sid remote_jingle $remote
         $self NoteRemoteIce $sid $remote
+        $self ArmRestartWait $sid
+        # The peer's answer to our own restart: our offer is set already.
+        if {[dict get $call restarting] == 3} {
+            dict set Calls $sid restart_answer $sdp
+            $self ApplyRestartAnswer $sid
+            return
+        }
         dict set Calls $sid restarting 1
         if {[dict get $call initiator]} {
             dict set Calls $sid restart_answer $sdp
@@ -3078,6 +3164,7 @@ snit::type tacky_calls {
         set timer [dict get $Calls $sid ring_timer]
         if {$timer ne ""} { after cancel $timer }
         $self CancelInterrupted $sid
+        $self CancelRestartWait $sid
         dict unset Calls $sid
     }
 

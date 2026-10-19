@@ -1328,6 +1328,76 @@ test media-ice-restart-on-the-callers-side-applies-an-answer {on a backend with 
             [dict get [calls_state] $sid restarting]
     } -result {offer 0 answer 1 1 1 {{set transport-info}} {ours2 ourpw2ourpw2} 0}
 
+# BUG_84: a path inside the LAN that iOS closes a few seconds in, under an app
+# denied the local network, with nothing else gathered beside it. The caller
+# restarts ICE itself rather than end the call.
+proc media_with_restart {script} {
+    dict set ::tacky::media::Caps iceRestart 1
+    dict set ::tacky::media::Caps restartIce 1
+    try {
+        uplevel 1 $script
+    } finally {
+        dict set ::tacky::media::Caps iceRestart 0
+        dict set ::tacky::media::Caps restartIce 0
+    }
+}
+
+test media-ice-restart-started-by-the-caller {on a backend with restartIce, a failed path makes the caller set an offer under new credentials, send them, and take the callee's new ones as the answer, the call going on} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        media_with_restart {
+            mockrtc::fire $pc connectionState state connected
+            mockrtc::fire $pc connectionState state failed
+            set local [lindex [mockrtc::calls set-local-description] end]
+            set offer [string map {ice-ufrag:abc ice-ufrag:ours2 ice-pwd:xyzxyzxyzxyz ice-pwd:ourpw2ourpw2} $::MEDIA_OFFER_SDP]
+            mockrtc::fire $pc localDescription sdp $offer sdpType offer
+            set ti [media_jingle_sent]
+            set sent [media_written]
+            c.conn clear
+            c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
+            set applied [lindex [mockrtc::calls set-remote-description] end]
+            mockrtc::fire $pc connectionState state connected
+        }
+        set call [dict get [calls_state] $sid]
+        list [media_opt $local -type] [media_opt $local -ice-restart] \
+            $sent [xsearch $ti content transport -get {@ufrag @pwd}] \
+            [media_opt $applied -type] \
+            [expr {"a=ice-ufrag:newu" in [split [string map {"\r" ""} [media_opt $applied -sdp]] "\n"]}] \
+            [dict get $call restarting] [dict exists $call restart_timer] \
+            [lsearch -index 0 [calls_events] <Failed>] [lindex [calls_events] end 0]
+    } -result {offer 1 {{set transport-info}} {ours2 ourpw2ourpw2} answer 1 0 0 -1 <Active>}
+
+test media-ice-restart-that-does-not-reconnect-fails {a restart with no connect inside RESTART_WAIT_MS ends the call as a failed path does} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set wait $::tacky_calls::RESTART_WAIT_MS
+        set ::tacky_calls::RESTART_WAIT_MS 20
+        try {
+            media_with_restart {
+                mockrtc::fire [media_pc $sid] connectionState state failed
+                set before [dict exists [calls_state] $sid]
+                after 60 {set ::media_restart_waited 1}
+                vwait ::media_restart_waited
+            }
+        } finally { set ::tacky_calls::RESTART_WAIT_MS $wait }
+        list $before [dict exists [calls_state] $sid] \
+            [lindex [calls_events] end 0] [lindex [calls_events] end end] \
+            [xsearch [media_jingle_sent] reason connectivity-error -get tag]
+    } -result {1 0 <Failed> {media path failed (ICE/DTLS)} connectivity-error}
+
+test media-ice-restart-not-started-by-the-callee {the callee leaves the restart to the caller: a failed path ends its call as before} \
+    {*}$media_env -body {
+        set sid tk-ir3
+        media_callee $sid
+        media_with_restart {
+            mockrtc::fire [media_pc $sid] connectionState state failed
+        }
+        list [dict exists [calls_state] $sid] [lindex [calls_events] end 0] \
+            [llength [lmap c [mockrtc::calls set-local-description] {
+                if {[media_opt $c -ice-restart] ne 1} continue; set c }]]
+    } -result {0 <Failed> 0}
+
 # A transport-info whose transport names a ufrag but no pwd.
 proc media_ti_ufrag_only {sid ufrag} {
     j iq -type set -from $::MEDIA_PEER -to user@test.example.com -id ti8 {

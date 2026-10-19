@@ -78,6 +78,7 @@ snit::type tacky_media {
     option -backend    -default ""
     option -webrtc-lib -default ""
     option -frame-dir  -default ""
+    option -ice-restart -default 0
 
     constructor args {
         $self configurelist $args
@@ -165,7 +166,8 @@ snit::type tacky_media {
                 $self Fail $name "no event channel"
             }
             dict set perBackend host [concat $common [list -emit \
-                [list $options(-owner) emit media <HostCommand>]]]
+                [list $options(-owner) emit media <HostCommand>] \
+                -ice-restart $options(-ice-restart)]]
         }
         if {[catch {::tacky::media init -backend $name -requested $requested \
                 -options $perBackend} opened]} {

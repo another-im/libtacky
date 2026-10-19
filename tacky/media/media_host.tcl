@@ -71,6 +71,12 @@ namespace eval ::tacky::media::host {
     # and a transfer offers IBB alone.
     variable DataChannel 0
 
+    # Whether the app restarts ICE: `open -ice-restart 1` says its pc takes
+    # new credentials both ways, following the peer's restart (iceRestart)
+    # and setting an offer under new ones of its own (restartIce: the
+    # setLocalDescription command carries `iceRestart 1`).
+    variable IceRestart 0
+
     # A candidate with no mid means the audio m-line: the one a caller cannot
     # name for itself, and the only m-line a call is guaranteed to have.
     variable DEFAULT_MID audio
@@ -104,6 +110,9 @@ proc ::tacky::media::host::Open {args} {
     if {[dict exists $args -data-channel]} {
         set DataChannel [expr {[dict get $args -data-channel] ? 1 : 0}]
     }
+    if {[dict exists $args -ice-restart]} {
+        set IceRestart [expr {[dict get $args -ice-restart] ? 1 : 0}]
+    }
     return
 }
 
@@ -123,10 +132,12 @@ proc ::tacky::media::host::Close {} {
 # the caller goes on without a self-view.
 proc ::tacky::media::host::Capabilities {} {
     variable DataChannel
+    variable IceRestart
     return [dict create \
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 1 \
         autoAnswer 0 sdpSanitize 0 trickleIce 1 sharedCapture 1 \
-        audioCalls 1 videoCalls 1 preview 1 dataChannel $DataChannel]
+        audioCalls 1 videoCalls 1 preview 1 dataChannel $DataChannel \
+        iceRestart $IceRestart restartIce $IceRestart]
 }
 
 # No opinion: what the app's stack decodes is the app's to know.
@@ -191,10 +202,13 @@ proc ::tacky::media::host::AddTrack {h track args} {
     return
 }
 
+# -ice-restart 1 (restartIce): the offer is made under new ICE credentials.
 proc ::tacky::media::host::SetLocalDescription {h args} {
-    set opts [dict merge {-sdp "" -type ""} $args]
+    set opts [dict merge {-sdp "" -type "" -ice-restart 0} $args]
+    set extra {}
+    if {[dict get $opts -ice-restart]} { lappend extra -iceRestart 1 }
     Command setLocalDescription -pc $h \
-        -sdp [dict get $opts -sdp] -sdpType [dict get $opts -type]
+        -sdp [dict get $opts -sdp] -sdpType [dict get $opts -type] {*}$extra
     return
 }
 
