@@ -8,8 +8,10 @@
 #     xmpp:JID?pubsub;action=retrieve;node=NODE;item=ID (the item fetched
 #     from that JID's node), or an https: URL whose document is the <pack/>
 #     (or an <item/> holding one); plain http only to this machine, as for
-#     every transfer. The pack's hash is checked (PackHash, below) and so is
-#     its id against the item's, and a pack that does not verify is refused.
+#     every transfer. The pack is kept under the hash its publisher
+#     declares; the item id must be that hash's first 24 characters, and a
+#     pack with no <hash/> is refused. Our own computation (PackHash) is
+#     checked beside it and only warns when it differs.
 #     It is kept, published to the account's own node under the same item
 #     id unless it carries <restricted/>, and <PacksChanged> goes out.
 #     Answered once kept; the publish follows.
@@ -187,12 +189,12 @@ snit::type tacky_stickers {
     # for an import; $itemId is the id it was served under ("" for none).
     method Import {pack itemId command onerror} {
         if {[catch {ParsePack $pack} info]} {
-            Fail $onerror "The sticker pack does not verify: $info"
+            Fail $onerror "The sticker pack cannot be read: $info"
             return
         }
         set id [dict get $info id]
         if {$itemId ne "" && $itemId ne $id} {
-            Fail $onerror "The sticker pack does not verify: it is served as item $itemId, its hash makes it $id"
+            Fail $onerror "The sticker pack is served as item $itemId, but its <hash/> makes its id $id"
             return
         }
         $self Keep $info
@@ -388,7 +390,7 @@ snit::type tacky_stickers {
         set pack [lindex [xsearch $item pack -ns $NS] 0]
         if {$pack eq "" || [$self Has $itemId]} { return 0 }
         if {[catch {ParsePack $pack} info] || [dict get $info id] ne $itemId} {
-            jlog warn "stickers: the pack $itemId on our own node does not verify; not taken"
+            jlog warn "stickers: the pack $itemId on our own node has no <hash/> or one that does not make that id; not taken"
             return 0
         }
         $self Keep $info
@@ -597,11 +599,17 @@ snit::type tacky_stickers {
 
     # -- the pack ------------------------------------------------------------
 
-    # A <pack/> read and verified: {id hash name summary restricted xml
-    # stickers}, `hash` its own <hash/> as base64 and `stickers` each item's
-    # ParseItem, in order. Errors, saying why, on a pack whose <hash/> is
-    # missing, of a function we do not compute, or not what PackHash makes
-    # of it, and on an item ParseItem refuses.
+    # A <pack/> read: {id hash verified name summary restricted xml
+    # stickers}. Its identity is what its publisher declares: `hash` its own
+    # <hash/> as given and `id` that hash's first 24 characters, which the
+    # caller holds the item id to. Our PackHash of it is computed beside it
+    # and never decides: `verified` 1 when it agrees, else 0 with one
+    # warning naming the pack (a function we do not compute counts as not
+    # agreeing), since a reading of §4.3.2 that differs from ours must not
+    # cost the user a pack. `stickers` is each item's ParseItem, in order.
+    # Errors, saying why, only on a pack with no <hash/> (or one that is no
+    # base64 of at least 24 characters), with no items or too many, and on
+    # an item ParseItem refuses.
     proc ParsePack {pack} {
         set claim ""
         set algo ""
@@ -611,18 +619,27 @@ snit::type tacky_stickers {
             break
         }
         if {$claim eq ""} { error "it has no <hash/>" }
-        if {$algo ni $Algos} { error "its hash function \"$algo\" is not one tacky computes" }
+        if {[string length $claim] < 24 || [catch {binary decode base64 -strict $claim} want]} {
+            error "its <hash/> is not base64: $claim"
+        }
         set items [xsearch $pack item -ns $NS]
         if {[llength $items] == 0} { error "it has no stickers" }
         if {[llength $items] > $MaxStickers} { error "it has more than $MaxStickers stickers" }
         set stickers [lmap item $items { ParseItem $item }]
-        set made [PackHash $pack $algo]
-        if {[catch {binary decode base64 -strict $claim} want] || $want ne $made} {
-            error "its <hash/> says $claim, its contents make [binary encode base64 $made]"
+        set id [string range $claim 0 23]
+        set name [Text $pack name]
+        if {$algo ni $Algos} {
+            set verified 0
+            jlog warn "stickers: pack $id ($name) is hashed with \"$algo\", which tacky does not compute; kept under its declared hash unchecked"
+        } else {
+            set made [binary encode base64 [PackHash $pack $algo]]
+            set verified [expr {$made eq [binary encode base64 $want]}]
+            if {!$verified} {
+                jlog warn "stickers: pack $id ($name) declares hash $claim, tacky computes $made; kept under its declared hash"
+            }
         }
-        set b64 [binary encode base64 $made]
-        dict create id [string range $b64 0 23] hash $b64 \
-            name [Text $pack name] summary [Text $pack summary] \
+        dict create id $id hash $claim verified $verified \
+            name $name summary [Text $pack summary] \
             restricted [expr {[llength [xsearch $pack restricted -ns $NS]] > 0}] \
             xml [::tacky::core::xml::write $pack] stickers $stickers
     }

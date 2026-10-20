@@ -867,9 +867,12 @@ item as desc then 0x1e, then its hashes as algo, text, each followed by
 0x1f, then 0x1e, sorted, then 0x1d; each half sorted bytewise, joined and
 closed by 0x1c; text untrimmed. The XEP's example cannot check it (its
 pack's `<!-- ... -->` hides items), so `test_stickers.tcl` pins it to an
-independent reading in Python; a pack that does not verify, or whose item
-id is not its hash's first 24 characters, is refused, which is the risk to
-watch when another client's packs first arrive. A sticker goes out through
+independent reading in Python. moxxmpp (Moxxy, xep_0449.dart, read
+2026-10-21) serialises exactly so (name and summary with an empty
+xml:lang, i;octet sorts); no published vector exists. A pack is kept under
+the hash its publisher declares and only logged when ours differs
+(ParsePack `verified`); refused only without a <hash/> or when its item id
+is not that hash's first 24 characters. A sticker goes out through
 `message send -sticker` (internal), its nodes as content (`extra`), so it
 rides inside the OMEMO 2 envelope and a retry rebuilds it from the row
 (`StickerNodes`, the attachment's `hashes`, dropped from served rows).

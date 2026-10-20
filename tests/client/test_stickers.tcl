@@ -144,13 +144,16 @@ test stickers-pack-hash-sorts-and-reads-xml-lang {names with xml:lang, an empty 
     binary encode base64 [::tacky_stickers::PackHash $pack sha-256]
 } -result FnkXe3I769V7ELZA+cEI94S+O/0iDLX04Nc4g38PGag=
 
-test stickers-pack-that-does-not-verify-is-refused {a pack whose <hash/> is not what its contents make, or of a function not computed, does not parse} -body {
-    list [catch {::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]} e1] \
-        [string match "*its contents make $::XEP_HASH*" $e1] \
-        [catch {::tacky_stickers::ParsePack [::tacky::core::xml::parse \
-            [string map {algo='sha-256'>N6z algo='md5'>N6z} [::tacky::core::xml::write [xep_pack]]]]} e2] \
-        [string match "*md5*" $e2]
-} -result {1 1 1 1}
+test stickers-pack-keeps-its-declared-hash {a pack whose <hash/> is not what tacky computes, or of a function not computed, keeps its declared hash and id, unverified; one with no <hash/> does not parse} -body {
+    set a [::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]
+    set b [::tacky_stickers::ParsePack [::tacky::core::xml::parse \
+        [string map {algo='sha-256'>N6z algo='md5'>N6z} [::tacky::core::xml::write [xep_pack]]]]]
+    set c [::tacky_stickers::ParsePack [xep_pack]]
+    set none [::tacky::core::xml::parse [regsub {<hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>N6z[^<]*</hash>} \
+        [::tacky::core::xml::write [xep_pack]] ""]]
+    list [dict get $a id] [dict get $a hash] [dict get $a verified] [dict get $b id] [dict get $b verified] \
+        [dict get $c verified] [catch {::tacky_stickers::ParsePack $none} e] $e
+} -result [list EpRv28DHHzFrE4zd+xaNpVb4 EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= 0 $XEP_ID 0 1 1 {it has no <hash/>}]
 
 # -- importing -----------------------------------------------------------------
 
@@ -183,11 +186,11 @@ test stickers-import-from-a-pubsub-uri {import_pack fetches the item the URI nam
         gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY= \
         https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_kiss.png]
 
-test stickers-import-refuses-a-pack-that-does-not-verify {a fetched pack whose hash is wrong, or served under another item id, is the error; nothing is kept or published} \
+test stickers-import-keeps-the-declared-hash-and-refuses-a-wrong-item-id {a fetched pack whose declared hash is not what tacky computes is kept and published under it, with a warning; one served under an item id its declared hash does not make is the error and kept nowhere} \
     {*}$common -body {
         set out {}
-        foreach {item hash} [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= \
-                                  EpRv28DHHzFrE4zd+xaNpVb4 $XEP_HASH] {
+        foreach {item hash} [list EpRv28DHHzFrE4zd+xaNpVb4 EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= \
+                                  EpRv28DHHzFrE4zd+xaNpVb5 EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] {
             st_call $::_client stickers import_pack -acc $acc \
                 -uri "xmpp:romeo@montague.lit?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $item]"
             st_answer [st_last_iq items] result {
@@ -195,10 +198,12 @@ test stickers-import-refuses-a-pack-that-does-not-verify {a fetched pack whose h
                     j items -node urn:xmpp:stickers:0 { j item -id $item { j #as-is [xep_pack $hash] } }
                 }
             }
-            lappend out [lindex $::st_r 0] [string match "*does not verify*" [lindex $::st_r 1]]
+            lappend out $::st_r
         }
-        list $out [tacky stickers packs -acc $acc] [st_last_iq publish] [st_changed]
-    } -result {{error 1 error 1} {} {} 0}
+        list [lindex $out 0] [lindex $out 1 0] [string match "*makes its id EpRv28DHHzFrE4zd+xaNpVb4*" [lindex $out 1 1]] \
+            [lmap p [tacky stickers packs -acc $acc] { dict get $p hash }] \
+            [xsearch [st_last_iq publish] pubsub publish item -get @id] [st_changed]
+    } -result {{ok EpRv28DHHzFrE4zd+xaNpVb4} error 1 EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= EpRv28DHHzFrE4zd+xaNpVb4 1}
 
 test stickers-import-refuses-a-uri-that-names-no-item {an xmpp: URI that is no pubsub item, or a URI of another scheme, is refused before anything is sent} \
     {*}$common -body {

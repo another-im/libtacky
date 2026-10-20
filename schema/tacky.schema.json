@@ -1550,7 +1550,7 @@
       "kind": "object",
       "open": true,
       "fields": {
-        "hash": {"type": "string", "doc": "Since 1.0.6. The pack's hash (XEP-0449 §4.3.2) in base64, checked when the pack came; `id` is its first 24 characters."},
+        "hash": {"type": "string", "doc": "Since 1.0.6. The pack's hash in base64 as its publisher declares it (XEP-0449 §4.3.2); `id` is its first 24 characters."},
         "id": {"type": "string", "required": true, "doc": "The pack's id: the pubsub item id it is published under (the first 144 bits of its hash in base64), what remove_pack, add and send take. A pack that changes (stickers add) has a new one."},
         "name": {"type": "string", "required": true, "doc": "The pack's name (its <name/> with no xml:lang, else its first)."},
         "restricted": {"type": "bool", "doc": "Since 1.0.6. The pack says <restricted/>: not to be used or imported by others. Kept here but never published to the account's node, and add does not change it."},
@@ -8730,7 +8730,7 @@
         },
         "import_pack": {
           "kind": "request",
-          "doc": "Import a sticker pack: from its XEP-0449 URI, xmpp:JID?pubsub;action=retrieve;node=NODE;item=ID (the item fetched from that JID's node), or from an https: URL whose document is the <pack xmlns='urn:xmpp:stickers:0'/> or an <item/> holding one (plain http only to this machine). The pack's hash is checked, and its id against the item id it was served under; a pack that does not verify, or has an item with no <desc/> or no hash, is the error and nothing is kept. Kept in the store (in place when it is there already), published to the account's own node under the same item id unless it says <restricted/>, and <PacksChanged> follows. Answers the pack's id once it is kept; the publish follows it.",
+          "doc": "Import a sticker pack: from its XEP-0449 URI, xmpp:JID?pubsub;action=retrieve;node=NODE;item=ID (the item fetched from that JID's node), or from an https: URL whose document is the <pack xmlns='urn:xmpp:stickers:0'/> or an <item/> holding one (plain http only to this machine). The pack keeps the hash its publisher declares and the id that hash's first 24 characters make: a pack with no <hash/>, one served under an item id that is not that, or one with an item with no <desc/> or no hash is the error and nothing is kept. tacky's own computation of the hash (XEP-0449 §4.3.2) is checked beside it and, where it differs, only logged. Kept in the store (in place when it is there already), published to the account's own node under the same item id unless it says <restricted/>, and <PacksChanged> follows. Answers the pack's id once it is kept; the publish follows it.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
