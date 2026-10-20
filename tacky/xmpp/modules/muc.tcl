@@ -86,6 +86,14 @@
 #     ;# reason; a room that already exists is an error, and is left
 #   $client muc FindService -command $cb    ;# our server's MUC service, "" if none
 #   $client muc RealJid $room $nick         ;# an occupant's real JID, "" when hidden
+#   $client muc MentionIds $room $nick
+#     ;# {occupantId realBareJid} of the occupant here under $nick, for a
+#     ;# XEP-0513 mention of them: the id only where the room vouches for
+#     ;# it (TrustsOccupantId), the JID only where the room shows it; {}
+#     ;# when no one is here under that nick
+#   $client muc NickOfMention $room $occupantId $realBareJid
+#     ;# the nick of the occupant here a XEP-0513 mention names, by the
+#     ;# occupant id the room vouches for or else by real JID; "" if none
 #   $client muc IsHidden $room
 #   $client muc SetMemberSource $cmd
 #     ;# who `people` lists as absent: {*}$cmd $room answers {list L
@@ -906,6 +914,36 @@ snit::type tacky_muc {
         if {![dict exists $occs $nick]} { return "" }
         set real [dict get $occs $nick jid]
         return [expr {$real ne "" && [jid valid $real] ? $real : ""}]
+    }
+
+    # Who a XEP-0513 mention of $nick names: {occupantId realBareJid},
+    # each "" where the room does not vouch for its ids or shows no real
+    # JID; {} when no one is here under that nick.
+    method MentionIds {roomJid nick} {
+        set roomJid [jid norm $roomJid]
+        set occs [$self OccupantsOf $roomJid]
+        if {$nick eq "" || ![dict exists $occs $nick]} { return {} }
+        set occ [$self Shown $roomJid [dict get $occs $nick]]
+        list [dict get $occ occupant_id] [$self OccupantRealJid $occ]
+    }
+
+    # The nick of the occupant here a XEP-0513 mention names: the one under
+    # $occId where the room vouches for occupant ids, else the one whose
+    # real JID is $real; "" when neither is here.
+    method NickOfMention {roomJid occId real} {
+        set roomJid [jid norm $roomJid]
+        set occs [$self OccupantsOf $roomJid]
+        if {$occId ne "" && [$self TrustsOccupantId $roomJid]} {
+            dict for {nick occ} $occs {
+                if {[dict get $occ occupant_id] eq $occId} { return $nick }
+            }
+            return ""
+        }
+        if {$real eq ""} { return "" }
+        dict for {nick occ} $occs {
+            if {[$self OccupantRealJid $occ] eq $real} { return $nick }
+        }
+        return ""
     }
 
     # =====================================================================

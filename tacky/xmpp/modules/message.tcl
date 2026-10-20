@@ -332,10 +332,13 @@ snit::type tacky_message {
         # send it (XEP-0030 disco, the caps hash): corrections (XEP-0308),
         # retractions (XEP-0424), fallback spans (XEP-0428), styling
         # (XEP-0393), replies (XEP-0461), OOB and SIMS shares (XEP-0066,
-        # XEP-0385), mentions (XEP-0372).
+        # XEP-0385), mentions (XEP-0372, and XEP-0513's explicit ones with
+        # their room-wide #channel group; its #associations is not claimed,
+        # since of its roles and affiliations only the roles are read).
         foreach feature {urn:xmpp:message-correct:0 urn:xmpp:message-retract:1
                          urn:xmpp:fallback:0 urn:xmpp:styling:0 urn:xmpp:reply:0
-                         jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0} {
+                         jabber:x:oob urn:xmpp:sims:1 urn:xmpp:reference:0
+                         urn:xmpp:mentions:0 urn:xmpp:mentions:0#channel} {
             $client caps addFeature $feature
         }
         set WiredNow [dict create]
@@ -3195,17 +3198,26 @@ snit::type tacky_message {
     # then sees it as a reply to the message it belongs under, and one with
     # XEP-0428 alone sees the quote.
     #
-    # -mentions {{begin B end E uri xmpp:...} ...} marks XEP-0372 mentions:
+    # -mentions {{begin B end E uri xmpp:...} ...} marks mentions:
     # code-point offsets into -body, end exclusive, each naming who is
     # mentioned by an xmpp: URI (a contact's bare JID, a room occupant's
     # room@service/nick). They are checked before anything is stored (an
     # error names the first that is out of the body or not an xmpp: JID),
-    # stored with the row, and sent as <reference type='mention'/> with the
-    # offsets moved past a reply's quote, which the wire body starts with.
-    # A mention's other keys -- kind, jid, occupant_id, role, reserved at
-    # 0.9.9-alpha6 for XEP-0513 explicit mentions and XEP-0452 room mention
-    # notifications -- are accepted and dropped (CheckMentions keeps begin,
-    # end and uri): the message goes out as it would without them.
+    # stored with the row, and sent with the offsets moved past a reply's
+    # quote, which the wire body starts with: each as a XEP-0372
+    # <reference type='mention'/> and, since 1.0.5, a XEP-0513 <mention/>
+    # beside it naming the person by the caller's occupant_id or jid, else
+    # by the occupant id of whoever is in the room under the uri's nick
+    # (where the room vouches for ids), else by their real JID (where the
+    # room shows it), else, for a uri that names no room occupant, by its
+    # bare JID; a room occupant known by none of these gets the reference
+    # alone (ResolveMentions). kind `everyone` and kind `role` (role
+    # moderator, participant or visitor) mention the room or a role in it
+    # as XEP-0513 groups (#channel, #moderators, ...), with no reference:
+    # their begin and end are optional (none, or 0 and 0, marks no span)
+    # and so is their uri, which the row keeps as xmpp:<room>; outside a
+    # room they are an error. noping and active are read off what arrives,
+    # never sent.
     #
     # Answers the stored row's timestamp (the key its <New> carries), so a
     # host can match the bubble it drew while waiting.
@@ -3213,7 +3225,8 @@ snit::type tacky_message {
         array set opts {-mentions {}}
         array set opts $args
         set opts(-body) [XmlText $opts(-body)]
-        set mentions [CheckMentions $opts(-body) $opts(-mentions)]
+        set mentions [$self ResolveMentions $opts(-chat) \
+            [CheckMentions $opts(-body) $opts(-mentions)]]
 
         set ts [clock microseconds]
         set oid $ts
@@ -4331,8 +4344,9 @@ snit::type tacky_message {
                 body extra
         }
         # The thread the row is in goes out again with it (XEP-0201), and
-        # its mentions (XEP-0372), which index the stored body the retry
-        # sends as it is.
+        # its mentions (XEP-0372, and XEP-0513 as ResolveMentions settled
+        # them at the send), which index the stored body the retry sends
+        # as it is.
         lassign [RowThread $dbRow] thread threadParent
         if {$dbRow ne ""} {
             lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
@@ -7095,8 +7109,9 @@ snit::type tacky_message {
                 set body $stripped
             }
         }
-        # XEP-0372 mentions, moved from the body as sent onto the body kept.
-        set mentions [ParseMentions $msgNode $wireBody $fbRanges]
+        # XEP-0372 and XEP-0513 mentions, moved from the body as sent onto
+        # the body kept.
+        set mentions [$self MessageMentions $chatJid $msgNode $wireBody $fbRanges]
         # Before the classification: a XEP-0447 share may come with no body
         # at all, and is a message for having something to show.
         set attachments [$self ExpectAttachmentHashes $chatJid \
@@ -7432,27 +7447,201 @@ snit::type tacky_message {
 
 
     # Does this room message name us? A XEP-0372 mention of our occupant
-    # (xmpp:room@service/ournick) or of our account, or our nick in the text,
-    # caseless and as a whole word: not inside a longer one, however the nick
-    # starts or ends -- a nick of punctuation or ending in it ("[bot]", "a.")
-    # is found as much as a word is. Rooms only -- a 1:1 message has nothing
-    # to mention -- and nothing we said counts, whether it echoed back with
-    # our id or under our nick.
+    # (xmpp:room@service/ournick) or of our account; a XEP-0513 one of our
+    # occupant id (only where the room vouches for ids: my_occupant_id is ""
+    # elsewhere), of our bare JID, of everyone in the room or of a role we
+    # hold; or our nick in the text, caseless and as a whole word: not
+    # inside a longer one, however the nick starts or ends -- a nick of
+    # punctuation or ending in it ("[bot]", "a.") is found as much as a word
+    # is. A mention marked <noping/> is the sender's wish that we not be
+    # alerted, and it never counts: one that names us (and none that would
+    # alert does) keeps our nick in the text from counting too. <active/>
+    # counts as any mention; what active means is the host's to judge.
+    # Rooms only -- a 1:1 message has nothing to mention -- and nothing we
+    # said counts, whether it echoed back with our id or under our nick.
     method MentionsMe {chatJid body ownId senderNick {mentions {}}} {
         if {$ownId ne "" || $body eq ""} { return 0 }
         if {![string match {*\?join} $chatJid]} { return 0 }
         set room [regsub {\?join$} $chatJid {}]
         set nick [$self MyNickFor $room]
         if {$nick eq "" || $senderNick eq $nick} { return 0 }
-        set me [list [jid norm [jid bare [$client cget -jid]]] [jid norm $room]/$nick]
+        set myBare [jid norm [jid bare [$client cget -jid]]]
+        set me [list $myBare [jid norm $room]/$nick]
+        if {[catch {$self MyOccupantIdFor $room} myOcc]} { set myOcc "" }
+        set myRole ""
+        set quiet 0
         foreach m $mentions {
-            # The JID without the ?query an xmpp: URI may carry (?message).
-            set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
-            if {[catch {jid norm [jid bare $who]} bare]} continue
-            set res [jid resource $who]
-            if {($res eq "" && $bare in $me) || "$bare/$res" in $me} { return 1 }
+            set kind [dict getdef $m kind user]
+            set named 0
+            if {$kind eq "everyone"} {
+                set named [expr {![dict getdef $m noping 0]}]
+            } elseif {$kind eq "role"} {
+                if {$myRole eq "" && [catch {$client muc my_role -jid $room} myRole]} {
+                    set myRole ""
+                }
+                set named [expr {$myRole ne "" && [dict getdef $m role ""] eq $myRole
+                                 && ![dict getdef $m noping 0]}]
+            } else {
+                set occ [dict getdef $m occupant_id ""]
+                set mjid [dict getdef $m jid ""]
+                if {$occ ne "" && $occ eq $myOcc} {
+                    set named 1
+                } elseif {$mjid ne "" && ![catch {jid norm [jid bare $mjid]} b]
+                        && $b eq $myBare && [jid resource $mjid] eq ""} {
+                    set named 1
+                } elseif {[string match xmpp:?* [dict get $m uri]]} {
+                    # The JID without the ?query an xmpp: URI may carry (?message).
+                    set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
+                    if {![catch {jid norm [jid bare $who]} bare]} {
+                        set res [jid resource $who]
+                        set named [expr {($res eq "" && $bare in $me) || "$bare/$res" in $me}]
+                    }
+                }
+                if {$named && [dict getdef $m noping 0]} {
+                    set quiet 1
+                    set named 0
+                }
+            }
+            if {$named} { return 1 }
         }
+        if {$quiet} { return 0 }
         return [nick_named_in $nick $body]
+    }
+
+    # The caller's mentions (CheckMentions) as the row keeps and the wire
+    # sends them (MentionNodes): who each XEP-0513 <mention/> names,
+    # settled once here, so a retry sends what the first send did. A
+    # person (kind user, or none) keeps the caller's occupant_id or jid;
+    # with neither, a uri naming an occupant of this room (room@service/
+    # nick, the chat being room@service?join) takes the occupant id of
+    # whoever is here under that nick where the room vouches for ids, else
+    # their real JID where the room shows it, else nothing (the reference
+    # goes out alone); a uri of a room we know names no person; any other
+    # names its bare JID. A group (everyone, role) is for a room alone, and
+    # its uri, when the caller gave none, is the room's.
+    method ResolveMentions {chatJid mentions} {
+        set room [expr {[string match {*\?join} $chatJid]
+            ? [jid norm [regsub {\?join$} $chatJid {}]] : ""}]
+        set out {}
+        foreach m $mentions {
+            set kind [dict getdef $m kind ""]
+            if {$kind in {everyone role}} {
+                if {$room eq ""} {
+                    error "send: a mention of kind $kind is for a room, not $chatJid"
+                }
+                if {[dict get $m uri] eq ""} { dict set m uri xmpp:$room }
+                lappend out $m
+                continue
+            }
+            if {[dict getdef $m occupant_id ""] ne "" || [dict getdef $m jid ""] ne ""} {
+                lappend out [dict replace $m kind user]
+                continue
+            }
+            set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
+            set bare [jid norm [jid bare $who]]
+            set nick [jid resource $who]
+            if {$room ne "" && $bare eq $room} {
+                if {$nick ne "" && ![catch {$client muc MentionIds $room $nick} ids]} {
+                    lassign $ids occ real
+                    if {$occ ne ""} {
+                        dict set m occupant_id $occ
+                    } elseif {$real ne ""} {
+                        dict set m jid $real
+                    }
+                }
+            } elseif {$nick eq "" || [catch {$client muc IsKnown $bare} known] || !$known} {
+                dict set m jid $bare
+            }
+            if {[dict exists $m occupant_id] || [dict exists $m jid]} {
+                dict set m kind user
+            } else {
+                dict unset m kind
+            }
+            lappend out $m
+        }
+        return $out
+    }
+
+    # The mentions a message carries, as the row keeps them: the XEP-0372
+    # references (ParseMentions) and the XEP-0513 <mention/>s
+    # (ParseExplicitMentions), a <mention/> given the uri of the occupant
+    # here it names (by the occupant id the room vouches for, or the real
+    # JID) or, for a group, the room's. A reference and a <mention/> over
+    # the same span are one mention when they name the same uri, or when
+    # they are the only two over it (a sender of both says it twice, the
+    # one by nick, the other by id or JID); several over one span ("Hi
+    # Spartacists") pair only by uri. Ordered by where they start, at most
+    # 64.
+    method MessageMentions {chatJid msgNode wireBody fbRanges} {
+        set refs [ParseMentions $msgNode $wireBody $fbRanges]
+        set room [expr {[string match {*\?join} $chatJid]
+            ? [jid norm [regsub {\?join$} $chatJid {}]] : ""}]
+        set exps {}
+        foreach m [ParseExplicitMentions $msgNode $wireBody $fbRanges $room] {
+            if {[dict get $m kind] ne "user"} {
+                dict set m uri xmpp:$room
+            } elseif {$room ne "" && [dict get $m uri] eq ""} {
+                if {[catch {$client muc NickOfMention $room \
+                        [dict getdef $m occupant_id ""] [dict getdef $m jid ""]} nick]} {
+                    set nick ""
+                }
+                if {$nick ne ""} {
+                    dict set m uri xmpp:$room/$nick
+                } elseif {[dict getdef $m jid ""] ne ""} {
+                    dict set m uri xmpp:[dict get $m jid]
+                }
+            } elseif {[dict get $m uri] eq "" && [dict getdef $m jid ""] ne ""} {
+                dict set m uri xmpp:[dict get $m jid]
+            }
+            lappend exps $m
+        }
+        if {[llength $exps] == 0} { return $refs }
+        set out {}
+        set used {}
+        foreach r $refs {
+            set span [list [dict get $r begin] [dict get $r end]]
+            set refsHere 0
+            foreach o $refs {
+                if {[list [dict get $o begin] [dict get $o end]] eq $span} { incr refsHere }
+            }
+            set here {}
+            set i -1
+            foreach m $exps {
+                incr i
+                if {$i in $used || [dict get $m kind] ne "user"} continue
+                if {[list [dict get $m begin] [dict get $m end]] eq $span} { lappend here $i }
+            }
+            set pick ""
+            foreach i $here {
+                if {[MentionUriKey [dict get [lindex $exps $i] uri]] eq [MentionUriKey [dict get $r uri]]} {
+                    set pick $i
+                    break
+                }
+            }
+            if {$pick eq "" && [llength $here] == 1 && $refsHere == 1} { set pick [lindex $here 0] }
+            if {$pick eq ""} {
+                lappend out $r
+                continue
+            }
+            lappend used $pick
+            set m [lindex $exps $pick]
+            # The uri a host draws: the occupant's room/nick where either
+            # says it, the <mention/>'s (its id's current nick) first.
+            set mu [dict get $m uri]
+            if {$mu eq "" || ![MentionUriInRoom $mu $room] && [MentionUriInRoom [dict get $r uri] $room]} {
+                dict set m uri [dict get $r uri]
+            }
+            lappend out $m
+        }
+        set i -1
+        foreach m $exps {
+            incr i
+            if {$i ni $used} { lappend out $m }
+        }
+        set out [lmap pair [lsort -integer -index 0 [lmap m $out {list [dict get $m begin] $m}]] {
+            lindex $pair 1
+        }]
+        return [lrange $out 0 63]
     }
 }
 
@@ -7491,6 +7680,89 @@ proc ParseMentions {msgNode wireBody fbRanges} {
     return $out
 }
 
+# The XEP-0513 <mention/>s of a message (urn:xmpp:mentions:0), as Mention
+# dicts indexing the body we keep (begin, end, uri "", kind, and jid,
+# occupant_id or role, noping and active where set), their offsets moved
+# past the fallback spans as ParseMentions moves a reference's. Offsets are
+# a hint: a mention without them gets begin 0 and end 0, and one whose span
+# is not a range of the body or falls in a stripped span is left out. A
+# person is named by occupantid, else by jid (a room's room@service/nick
+# goes to uri: it is an occupant, not a person's JID); a group only in a
+# room ($room, "" outside one), and only those of the room itself:
+# #channel (kind everyone) and the roles #moderators, #participants and
+# #visitors (kind role); a group with a uri naming anything but this room,
+# and the affiliations, hats, spaces and servers, are left out. More than
+# 64 is a message mentioning everyone it can, and none of them are read.
+proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
+    set els [xsearch $msgNode mention -ns urn:xmpp:mentions:0]
+    if {[llength $els] > 64} { return {} }
+    set len [string length $wireBody]
+    set out {}
+    foreach el $els {
+        set b [xsearch $el -get @begin]
+        set e [xsearch $el -get @end]
+        if {$b eq "" && $e eq ""} {
+            set nb 0
+            set ne 0
+        } else {
+            if {![string is entier -strict $b] || ![string is entier -strict $e]
+                    || $b < 0 || $e <= $b || $e > $len} continue
+            set nb [reply::map_offset $fbRanges $b]
+            set ne [reply::map_offset $fbRanges [expr {$e - 1}]]
+            if {$nb < 0 || $ne < 0} continue
+            incr ne
+        }
+        set m [dict create begin $nb end $ne uri ""]
+        set group [xsearch $el -get @mentions]
+        if {$group ne ""} {
+            if {$room eq "" || ![regexp {^urn:xmpp:mentions:0#?([a-z]+)$} $group -> what]} continue
+            set uri [xsearch $el -get @uri]
+            if {$uri ne "" && ([catch {jid norm [string range $uri 5 end]} u]
+                    || ![string match xmpp:* $uri] || $u ne $room)} continue
+            switch -- $what {
+                channel     { dict set m kind everyone }
+                moderators  { dict set m kind role; dict set m role moderator }
+                participants { dict set m kind role; dict set m role participant }
+                visitors    { dict set m kind role; dict set m role visitor }
+                default     continue
+            }
+        } else {
+            set occ [xsearch $el -get @occupantid]
+            set who [xsearch $el -get @jid]
+            if {$occ ne ""} {
+                dict set m occupant_id $occ
+            } elseif {$who ne "" && [jid valid $who]} {
+                set bare [jid norm [jid bare $who]]
+                if {[jid resource $who] ne "" && $bare eq $room} {
+                    dict set m uri xmpp:$bare/[jid resource $who]
+                } else {
+                    dict set m jid $bare
+                }
+            } else continue
+            dict set m kind user
+        }
+        if {[llength [xsearch $el noping -ns urn:xmpp:mentions:0]] > 0} { dict set m noping 1 }
+        if {[llength [xsearch $el active -ns urn:xmpp:mentions:0]] > 0} { dict set m active 1 }
+        lappend out $m
+    }
+    return $out
+}
+
+# A mention uri compared as its JID: normalised, without the ?query.
+proc MentionUriKey {uri} {
+    set who [lindex [split [string range $uri 5 end] ?] 0]
+    if {[catch {jid norm $who} n]} { return $uri }
+    return $n
+}
+
+# Whether a mention uri names an occupant of $room (room@service/nick).
+proc MentionUriInRoom {uri room} {
+    if {$room eq "" || ![string match xmpp:?* $uri]} { return 0 }
+    set who [lindex [split [string range $uri 5 end] ?] 0]
+    expr {![catch {jid norm [jid bare $who]} bare] && $bare eq $room
+          && [jid resource $who] ne ""}
+}
+
 # An xmpp: URI naming a JID (RFC 5122), without the query a URI may add.
 proc MentionUriOk {uri} {
     if {![string match xmpp:?* $uri]} { return 0 }
@@ -7510,35 +7782,101 @@ proc XmlText {text} {
     regsub -all {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $text {}
 }
 
+# A person (kind user, or none) is {begin B end E uri xmpp:...}, as strict
+# as it always was, with an occupant_id or a jid (a bare JID) of the
+# caller's kept beside; a group, kind everyone or kind role (with role
+# moderator, participant or visitor), may leave out its span (or give 0
+# and 0) and its uri, and a uri it gives is an xmpp: JID. Whatever else a
+# mention carries (noping, active) is dropped.
 proc CheckMentions {body mentions} {
     set len [string length $body]
     set out {}
     foreach m $mentions {
-        if {[catch {dict get $m begin} b] || [catch {dict get $m end} e]
-                || [catch {dict get $m uri} uri]} {
+        if {[catch {dict size $m}]} {
             error "send: a mention is {begin B end E uri xmpp:...}, got \"$m\""
         }
-        if {![string is entier -strict $b] || ![string is entier -strict $e]
+        set kind [dict getdef $m kind ""]
+        if {$kind ni {"" user everyone role}} {
+            error "send: mention kind \"$kind\" is not user, everyone or role"
+        }
+        set group [expr {$kind in {everyone role}}]
+        if {$group && ![dict exists $m begin] && ![dict exists $m end]} {
+            set b 0
+            set e 0
+        } elseif {[catch {dict get $m begin} b] || [catch {dict get $m end} e]
+                || !$group && ![dict exists $m uri]} {
+            error "send: a mention is {begin B end E uri xmpp:...}, got \"$m\""
+        }
+        set uri [dict getdef $m uri ""]
+        if {$group && [string is entier -strict $b] && [string is entier -strict $e]
+                && $b == 0 && $e == 0} {
+            # No span: the group is named, no word of the body marked.
+        } elseif {![string is entier -strict $b] || ![string is entier -strict $e]
                 || $b < 0 || $e <= $b || $e > $len} {
             error "send: mention $b-$e is not a range of the body"
         }
-        if {![MentionUriOk $uri]} {
+        if {!($group && $uri eq "") && ![MentionUriOk $uri]} {
             error "send: mention uri \"$uri\" is not an xmpp: JID"
         }
-        lappend out [dict create begin [expr {$b}] end [expr {$e}] uri $uri]
+        set d [dict create begin [expr {$b}] end [expr {$e}] uri $uri]
+        if {$kind eq "role"} {
+            set role [dict getdef $m role ""]
+            if {$role ni {moderator participant visitor}} {
+                error "send: a role mention names moderator, participant or visitor, not \"$role\""
+            }
+            dict set d kind role
+            dict set d role $role
+        } elseif {$kind eq "everyone"} {
+            dict set d kind everyone
+        } else {
+            set occ [dict getdef $m occupant_id ""]
+            set who [dict getdef $m jid ""]
+            if {$occ ne ""} {
+                dict set d occupant_id $occ
+            } elseif {$who ne ""} {
+                if {![jid valid $who] || [jid resource $who] ne ""} {
+                    error "send: mention jid \"$who\" is not a bare JID"
+                }
+                dict set d jid [jid norm $who]
+            }
+        }
+        lappend out $d
     }
     return $out
 }
 
-# The <reference type='mention'/> nodes of the mentions a row keeps, their
-# offsets moved $shift code points on (the reply quote the wire body starts
-# with).
+# The nodes of the mentions a row keeps, their offsets moved $shift code
+# points on (the reply quote the wire body starts with): a person's XEP-0372
+# <reference type='mention'/> and, when ResolveMentions found who it names,
+# its XEP-0513 <mention/> by occupantid or jid; a group's <mention/> alone,
+# #channel or the role's, with no span when it marks none.
 proc MentionNodes {mentions shift} {
-    lmap m $mentions {
-        j reference -ns urn:xmpp:reference:0 -type mention \
-            -begin [expr {[dict get $m begin] + $shift}] \
-            -end [expr {[dict get $m end] + $shift}] -uri [dict get $m uri]
+    set out {}
+    foreach m $mentions {
+        set b [dict get $m begin]
+        set e [dict get $m end]
+        set span [expr {$e > $b
+            ? [list -begin [expr {$b + $shift}] -end [expr {$e + $shift}]] : {}}]
+        set kind [dict getdef $m kind ""]
+        if {$kind in {"" user}} {
+            lappend out [j reference -ns urn:xmpp:reference:0 -type mention \
+                {*}$span -uri [dict get $m uri]]
+        }
+        switch -- $kind {
+            user {
+                if {[dict getdef $m occupant_id ""] ne ""} {
+                    set who [list -occupantid [dict get $m occupant_id]]
+                } elseif {[dict getdef $m jid ""] ne ""} {
+                    set who [list -jid [dict get $m jid]]
+                } else continue
+            }
+            everyone { set who {-mentions urn:xmpp:mentions:0#channel} }
+            role     { set who [list -mentions urn:xmpp:mentions:0#[dict get $m role]s] }
+            default  continue
+        }
+        lappend out [j mention -ns urn:xmpp:mentions:0 {*}$span {*}$who]
     }
+    return $out
 }
 
 # Whether a string is one emoji, as a XEP-0444 <reaction/> must be: one

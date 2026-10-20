@@ -731,21 +731,23 @@
       }
     },
     "Mention": {
-      "doc": "A mention in a message's body: who is named, and where. Today a XEP-0372 reference (begin, end, uri); kind, jid, occupant_id and role are reserved at 0.9.9-alpha6 for XEP-0513 explicit mentions and XEP-0452 MUC mention notifications, left unset on a row and accepted and ignored by `message send`.",
+      "doc": "A mention in a message's body: who is named, and where. A XEP-0372 reference gives begin, end and uri; since 1.0.5 a XEP-0513 explicit mention (urn:xmpp:mentions:0) is read and sent as well, and sets kind with jid, occupant_id or role. A reference and an explicit mention of the same person over the same span are one Mention. `message send` sends a person (kind `user` or unset) as a reference and, where it knows who that is, a <mention/> by occupant id or bare JID beside it; a group (`everyone`, `role`) as a <mention/> alone.",
       "kind": "object",
       "open": true,
       "fields": {
-        "begin": {"type": "int", "required": true, "doc": "Where the mention starts in the body, in code points from 0."},
+        "active": {"type": "bool", "doc": "Since 1.0.5. Read only: the sender marked the mention <active/>, alert only if the person is active now. tacky counts it as any mention (mentions_me); what active means is the host's to judge. Absent otherwise; `message send` does not send it."},
+        "begin": {"type": "int", "required": true, "doc": "Where the mention starts in the body, in code points from 0. 0 with `end` 0 when it marks no span: a group, or an explicit mention whose sender gave no offsets."},
         "end": {"type": "int", "required": true, "doc": "Where it ends, in code points, exclusive."},
-        "jid": {"type": "jid", "doc": "Reserved (XEP-0513): the bare JID of the person named, where it is known (a contact, or a room member in a non-anonymous room)."},
-        "kind": {"type": "MentionKind", "doc": "Reserved (XEP-0513): `user` names one person (jid, occupant_id), `everyone` the whole room, `role` everyone holding `role`; unset today, which means `user`."},
-        "occupant_id": {"type": "string", "doc": "Reserved (XEP-0513, XEP-0421): the room occupant named, by the stable id a nick change does not move."},
-        "role": {"type": "string", "doc": "Reserved (XEP-0513): for kind `role`, the room role named (`moderator`, `participant`, `visitor`)."},
-        "uri": {"type": "string", "required": true, "doc": "Who is mentioned, as an xmpp: URI: a contact's bare JID, or a room occupant's room@service/nick."}
+        "jid": {"type": "jid", "doc": "Since 1.0.5 (XEP-0513): the bare JID of the person named, where it is known: a contact, or a room member in a room that shows real JIDs and does not vouch for occupant ids. On `message send` the caller's own, else worked out (see `uri`)."},
+        "kind": {"type": "MentionKind", "doc": "Since 1.0.5 (XEP-0513): `user` names one person (jid or occupant_id), `everyone` the whole room (#channel), `role` everyone holding `role`. Unset on a reference that came (or went) without an explicit mention, which means `user`."},
+        "noping": {"type": "bool", "doc": "Since 1.0.5. Read only: the sender marked the mention <noping/>, asking that the person not be alerted; such a mention never sets mentions_me (nor does our nick in the text beside one that names us). Absent otherwise; `message send` does not send it."},
+        "occupant_id": {"type": "string", "doc": "Since 1.0.5 (XEP-0513, XEP-0421): the room occupant named, by the stable id a nick change does not move. It names us only in a room that vouches for occupant ids (MucRoomInfo.occupant_id). On `message send` the caller's own, else the occupant id of whoever is in the room under the uri's nick, where the room vouches for ids."},
+        "role": {"type": "string", "doc": "Since 1.0.5 (XEP-0513): for kind `role`, the room role named: `moderator`, `participant` or `visitor` (#moderators, #participants, #visitors). Affiliation, hat, space and server groups are not read."},
+        "uri": {"type": "string", "required": true, "doc": "Who is mentioned, as an xmpp: URI: a contact's bare JID, or a room occupant's room@service/nick; for a group, the room's xmpp:room@service. On an explicit mention received it is the occupant the occupant id or JID names where that occupant is in the room, else the JID; \"\" when neither is known (an occupant id of someone not in the room). `message send` takes it required for a person, optional for a group."}
       }
     },
     "MentionKind": {
-      "doc": "Who a XEP-0513 explicit mention names (reserved at 0.9.9-alpha6): one person, everyone in the room, or everyone holding a room role.",
+      "doc": "Who a XEP-0513 explicit mention names (since 1.0.5): one person, everyone in the room, or everyone holding a room role.",
       "kind": "enum",
       "values": ["user", "everyone", "role"]
     },
@@ -775,7 +777,7 @@
         "me": {"type": "bool", "doc": "Since 1.0.0-beta2. XEP-0245: true when the shown text (a text row's body, a media row's caption) begins with `/me ` -- the space included, so `/me` alone or `/me` and a newline is plain text -- in a 1:1 chat, a room PM or a groupchat; a correction is judged by its new body. The row is a third-person action: the host draws the sender's name (the nick in a room) in the place of `/me`, then the text after `/me `, which is what `styled` is parsed from on such a row; the body keeps the command as sent. Absent otherwise. `message send` sends a body beginning `/me ` as it is."},
         "me_text": {"type": "string", "doc": "Since 1.0.0-beta2. On a chat list entry's `last_message` that is a `me` row only: the line a preview shows, `* <name> <rest>`, the name the author module gives the sender (as notify <Notify>'s body reads)."},
         "media": {"type": "string"},
-        "mentions": {"type": "list<Mention>", "doc": "XEP-0372 mentions, their offsets indexing the body as stored (a reply's quote already gone); absent when there are none. XEP-0513 explicit mentions will be listed here as well, with the reserved Mention fields set."},
+        "mentions": {"type": "list<Mention>", "doc": "XEP-0372 and (since 1.0.5) XEP-0513 mentions, their offsets indexing the body as stored (a reply's quote already gone), ordered by where they start, at most 64 (a message with more than 64 explicit mentions has none of them read); absent when there are none."},
         "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},
@@ -5704,7 +5706,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "body": {"type": "string", "required": true, "doc": "The message text."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
-            "mentions": {"type": "list<Mention>", "required": false, "doc": "XEP-0372 mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. Each Mention's XEP-0513 fields (kind, jid, occupant_id, role) are reserved at 0.9.9-alpha6: accepted and ignored, so the message goes out as without them."},
+            "mentions": {"type": "list<Mention>", "required": false, "doc": "Mentions in body, offsets into body as given; one out of the body or naming no xmpp: JID is an error and nothing is sent. A person (kind unset or `user`) needs begin, end and uri, and goes out as a XEP-0372 reference and, since 1.0.5, a XEP-0513 <mention/>: by the occupant_id or bare jid given, else by the occupant id (room vouching for ids) or real JID (room showing it) of whoever is in the room under the uri's nick, else by the uri's bare JID when it names no room occupant; an occupant known by neither gets the reference alone. Since 1.0.5 kind `everyone` and kind `role` (role moderator, participant or visitor) mention the room or a role in it (#channel, #moderators, ...) with no reference; their begin, end and uri are optional, and outside a room they are an error. The row keeps what was sent, and a retry sends it again; noping and active are not sent."},
             "reply_to_ts": {"type": "timestamp_us", "required": false, "doc": "The stamp of the message this one answers (XEP-0461)."},
             "thread": {"type": "string", "required": false, "doc": "The XEP-0201 thread; empty for the timeline."},
             "thread_parent": {"type": "string", "required": false, "doc": "The thread this one branched from."}

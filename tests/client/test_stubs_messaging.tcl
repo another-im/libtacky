@@ -5,8 +5,8 @@
 # implementation is on branch otr-v3-secret-chats), the SOCKS5 path of direct
 # file transfer (XEP-0065 proxies and the XEP-0260 transport order, in
 # jinglefile) and XEP-0518 Payment Required (module payment). Each such method answers one
-# error and does nothing else; the reserved arguments of `message send`
-# (XEP-0513 mention fields) are accepted and ignored.
+# error and does nothing else. (The XEP-0513 mention fields of `message
+# send`, reserved here once, are live since 1.0.5: test_message_mentions.tcl.)
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -96,11 +96,11 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral, explicit or room mentions, link metadata, reporting, WebXDC, Tacky's own poll and contact namespaces (pins are implemented, chatsync's urn:tacky:pins:0+notify), OTR, SOCKS5 bytestreams and their Jingle transport, payment} \
+    {our disco features name none of the reserved protocols: ephemeral, room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC, Tacky's own poll and contact namespaces (pins are implemented, chatsync's urn:tacky:pins:0+notify), OTR, SOCKS5 bytestreams and their Jingle transport, payment} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
-            foreach pat {*ephemeral* *mention* *mmn* *link-metadata*
+            foreach pat {*ephemeral* *mmn* *link-metadata*
                          *reporting* *webxdc* urn:tacky:poll*
                          urn:tacky:contact* *otr* *bytestreams* *s5b*
                          *payment*} {
@@ -109,22 +109,6 @@ test stubs-no-reserved-feature-is-advertised \
         }
         set hits
     } -result {}
-
-test stubs-send-with-explicit-mention-fields-sends-the-plain-message \
-    {message send takes a mention's reserved XEP-0513 fields (kind, jid, occupant_id, role) and drops them: the stanza and the row are those of the XEP-0372 mention alone} \
-    {*}$common -body {
-        $::_client omemo set_enabled -jid alice@example.com -value 0
-        tacky message send -acc $acc -chat alice@example.com -body "hi Bob" \
-            -mentions [list [dict create begin 3 end 6 uri xmpp:bob@example.com \
-                kind user jid bob@example.com occupant_id occ1 role participant]]
-        set st [lindex [$::_client conn get_written] end]
-        set ref [lindex [xsearch $st reference -ns urn:xmpp:reference:0] 0]
-        set row [lindex [sm_latest alice@example.com] 0]
-        list [xsearch $st body -get body] \
-            [xsearch $ref -get {@type @begin @end @uri}] \
-            [llength [xsearch $st reference]] [dict get $row mentions] \
-            [dict exists $row forward_from]
-    } -result {{hi Bob} {mention 3 6 xmpp:bob@example.com} 1 {{begin 3 end 6 uri xmpp:bob@example.com}} 0}
 
 test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
     {a request frame for a reserved method, through tacky::core::wire's dispatch, is answered with an error frame carrying the reserved error} \
