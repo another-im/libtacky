@@ -1,6 +1,6 @@
 # The group, account and call level features reserved in the wire API at
-# 0.9.9-alpha6 and not implemented (reserved.tcl): XEP-0449 stickers,
-# XEP-0488 MUC token invites, XEP-0401 account invitations, XEP-0469
+# 0.9.9-alpha6 and not implemented (reserved.tcl): XEP-0488 MUC token
+# invites, XEP-0401 account invitations, XEP-0469
 # bookmark pinning, XEP-0450 automatic trust management, XEP-0501 stories,
 # XEP-0503 spaces, XEP-0507 screen sharing and XEP-0012 last activity. Each
 # method is on the wire and answers one error through the ordinary error
@@ -14,10 +14,6 @@ set acc user@example.com
 
 # module method {wire arguments besides acc} reference
 set stubs {
-    stickers packs               {}                                          XEP-0449
-    stickers import_pack         {uri xmpp:pubsub.example.com?;node=stickers} XEP-0449
-    stickers remove_pack         {id pack1}                                  XEP-0449
-    stickers send                {jid bob@example.com pack_id pack1 sticker_id s1} XEP-0449
     muc      create_invite_link  {jid room@muc.example.com expires 3600 reusable 1} XEP-0488
     muc      revoke_invite_link  {jid room@muc.example.com token t0k}        XEP-0488
     muc      join_by_link        {uri xmpp:room@muc.example.com?join;token=t0k nick me} XEP-0488
@@ -98,16 +94,16 @@ foreach {module method wargs ref} $stubs {
 test stubs-a-stub-called-with-command-alone-reports-a-method-error \
     {without -onerror the reserved error is the <MethodError> every failing request raises, naming the module and method} \
     {*}$stubs_env -body {
-        set ev [wait_call_methoderror tacky stickers packs -acc $acc]
+        set ev [wait_call_methoderror tacky spaces list -acc $acc]
         list [dict get $ev -module] [dict get $ev -method] [dict get $ev -message]
-    } -result [list stickers packs [reserved_error stickers packs XEP-0449]]
+    } -result [list spaces list [reserved_error spaces list XEP-0503]]
 
 test stubs-no-reserved-feature-is-advertised \
     {our caps carry none of the reserved features' namespaces, so no peer is told we do what we do not} \
     {*}$stubs_env -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set reserved {
-            urn:xmpp:stickers:0 urn:xmpp:emoji:0
+            urn:xmpp:emoji:0
             urn:xmpp:muc:token-invite:0 urn:xmpp:invite
             urn:xmpp:bookmarks-pinning:0 urn:xmpp:bookmarks-pinning:0+notify
             urn:xmpp:atm:1 urn:xmpp:tm:1
@@ -119,7 +115,7 @@ test stubs-no-reserved-feature-is-advertised \
         }
         set hits [lmap v $vars {
             if {$v in $reserved
-                || [regexp {sticker|token-invite|urn:xmpp:invite|pinning|atm|:tm:|stor(y|ies)|social-feed|spaces|category|iq:last} $v]} {
+                || [regexp {token-invite|urn:xmpp:invite|pinning|atm|:tm:|stor(y|ies)|social-feed|spaces|category|iq:last} $v]} {
                 set v
             } else continue
         }]

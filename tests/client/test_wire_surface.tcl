@@ -265,6 +265,7 @@ proc isArgs {module method} {
         spaces/join                 { return [list acc $A jid space@example.com] }
         spaces/leave                { return [list acc $A jid space@example.com] }
         spaces/list                 { return [list acc $A] }
+        stickers/add                { return [list acc $A url ftp://stickers.example.com/a.webp] }
         stickers/import_pack        { return [list acc $A uri "xmpp:pubsub.example.com?;node=stickers"] }
         stickers/packs              { return [list acc $A] }
         stickers/remove_pack        { return [list acc $A id pack1] }
@@ -473,7 +474,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 390 answered}
+    } -result {all 391 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

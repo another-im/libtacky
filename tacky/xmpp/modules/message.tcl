@@ -3262,6 +3262,15 @@ snit::type tacky_message {
         # send_location's place (internal: no host sends -location).
         set location [expr {[info exists opts(-location)] ? $opts(-location) : ""}]
         if {$location ne ""} { lappend extra [GeolocNode $location] }
+        # stickers send's sticker (internal: no host sends -sticker), a dict
+        # {pack ID attachment ATT}: its <sticker/> and XEP-0447 share are
+        # content, inside an OMEMO envelope with the body (StickerNodes).
+        set sticker [expr {[info exists opts(-sticker)] ? $opts(-sticker) : ""}]
+        set stickerAtts ""
+        if {$sticker ne ""} {
+            set stickerAtts [list [dict get $sticker attachment]]
+            lappend extra {*}[StickerNodes [dict get $sticker pack] [dict get $sticker attachment]]
+        }
         set stanza ""
         set status "pending"
         set failReason ""
@@ -3300,7 +3309,10 @@ snit::type tacky_message {
             encryption $encMode \
             omemo_profiles [StanzaProfiles $stanza] \
             fail_reason $failReason \
-            location $location]
+            location $location \
+            attachments $stickerAtts \
+            sticker [expr {$sticker ne ""}] \
+            sticker_pack [expr {$sticker ne "" ? [dict get $sticker pack] : ""}]]
 
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
@@ -4320,7 +4332,11 @@ snit::type tacky_message {
         set oobUrl ""
         set album [expr {$dbRow ne "" && $encMode eq ""
             && [llength [dict getdef $dbRow attachments {}]] > 1}]
-        if {$dbRow ne "" && [dict exists $dbRow attachments] && !$album} {
+        # A sticker's share is its own <file-sharing/> beside the
+        # <sticker/> (StickerNodes, below), never an OOB or SIMS one.
+        set isSticker [expr {$dbRow ne "" && [string is true -strict [dict getdef $dbRow sticker 0]]
+            && [dict getdef $dbRow sticker 0]}]
+        if {$dbRow ne "" && [dict exists $dbRow attachments] && !$album && !$isSticker} {
             set share [lindex [dict get $dbRow attachments] 0]
             if {[dict size $share] > 0 && [dict get $share url] eq ""} { set share {} }
         }
@@ -4353,6 +4369,11 @@ snit::type tacky_message {
             # A location share's <geoloc/> (send_location).
             if {[dict getdef $dbRow location ""] ne ""} {
                 lappend extra [GeolocNode [dict get $dbRow location]]
+            }
+            # A sticker's <sticker/> and share (stickers send).
+            if {$isSticker && [llength [dict get $dbRow attachments]] > 0} {
+                lappend extra {*}[StickerNodes [dict get $dbRow sticker_pack] \
+                    [lindex [dict get $dbRow attachments] 0]]
             }
         }
 
@@ -7149,6 +7170,8 @@ snit::type tacky_message {
         # came bodyless shows its geo: URI.
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
+        # XEP-0449: a share with a <sticker/> beside it is a sticker.
+        lassign [ParseSticker $msgNode $body $attachments] sticker stickerPack
         if {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
                 && [llength $attachments] == 0} {
             return ""
@@ -7243,6 +7266,8 @@ snit::type tacky_message {
             invite     $invite \
             invite_state $inviteState \
             location   $location \
+            sticker    $sticker \
+            sticker_pack $stickerPack \
             unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}]
     }
 
@@ -8104,6 +8129,61 @@ proc GeoUri {loc} {
     return $uri
 }
 
+# XEP-0449: a sticker as it goes out (stickers send, RetrySend) -- the
+# <sticker/> naming its pack (no attribute for none) and the XEP-0447
+# <file-sharing/> whose XEP-0446 metadata is the pack item's: media type,
+# description (the sticker's name), size, <dimensions/> WxH as the XEP's
+# examples write them, and the hashes; one <url-data/> source. $att is
+# the row's attachment: url, mime, desc, size, width, height and `hashes`,
+# a list of {algo base64}.
+proc StickerNodes {pack att} {
+    set sticker [expr {$pack ne ""
+        ? [j sticker -ns urn:xmpp:stickers:0 -pack $pack]
+        : [j sticker -ns urn:xmpp:stickers:0]}]
+    set share [j file-sharing -ns urn:xmpp:sfs:0 {
+        j file -ns urn:xmpp:file:metadata:0 {
+            if {[dict getdef $att mime ""] ne ""} { j media-type -body [dict get $att mime] }
+            if {[dict getdef $att desc ""] ne ""} { j desc -body [dict get $att desc] }
+            set size [dict getdef $att size ""]
+            if {[string is entier -strict $size] && $size >= 0} { j size -body $size }
+            set w [dict getdef $att width 0]
+            set h [dict getdef $att height 0]
+            if {[string is entier -strict $w] && [string is entier -strict $h] && $w > 0 && $h > 0} {
+                j dimensions -body ${w}x$h
+            }
+            foreach pair [dict getdef $att hashes {}] {
+                lassign $pair algo value
+                j hash -ns urn:xmpp:hashes:2 -algo $algo -body $value
+            }
+        }
+        j sources {
+            j url-data -ns http://jabber.org/protocol/url-data -target [dict get $att url]
+        }
+    }]
+    list $sticker $share
+}
+
+# A received message is a XEP-0449 sticker when a <sticker/> rides beside a
+# <file-sharing/> that itself made the row's attachment (not a sourceless
+# share beside an OOB or SIMS link, which would make a sticker of that
+# file): {1 pack} then, the pack the sticker's pack attribute names ("" for
+# none), else {0 ""}. Our own reader takes the nodes where the message
+# module takes every share's: the message, or the OMEMO 2 envelope
+# synthesised onto it.
+proc ParseSticker {msgNode body attachments} {
+    set node [lindex [xsearch $msgNode sticker -ns urn:xmpp:stickers:0] 0]
+    if {$node eq "" || [llength $attachments] == 0} { return {0 ""} }
+    set sfs [lmap a [ExtractSfsAttachments $msgNode $body] { dict get $a url }]
+    if {[lsearch -exact $sfs [dict get [lindex $attachments 0] url]] < 0
+            || [dict get [lindex $attachments 0] url] eq ""} {
+        return {0 ""}
+    }
+    set pack [string trim [xsearch $node -get @pack]]
+    # An item id is base64; anything else is not one we could look up.
+    if {[string length $pack] > 128 || ![regexp {^[A-Za-z0-9+/=_-]*$} $pack]} { set pack "" }
+    list 1 $pack
+}
+
 # A location's <geoloc/> (XEP-0080), its children in the schema's order.
 proc GeolocNode {loc} {
     j geoloc -ns http://jabber.org/protocol/geoloc {
@@ -8366,6 +8446,12 @@ proc MergeFileMetadata {att fileNode} {
     foreach key {width height} {
         set v [string trim [xsearch $fileNode $key -get body]]
         if {[string is entier -strict $v] && $v > 0 && $v < 1000000} { dict set att $key $v }
+    }
+    # XEP-0446 before 0.2 (and XEP-0449's examples): <dimensions>WxH</...>.
+    if {[regexp {^\s*(\d{1,6})x(\d{1,6})\s*$} [xsearch $fileNode dimensions -get body] -> w h]
+            && $w > 0 && $h > 0} {
+        if {[dict getdef $att width 0] == 0} { dict set att width [scan $w %d] }
+        if {[dict getdef $att height 0] == 0} { dict set att height [scan $h %d] }
     }
     return $att
 }

@@ -299,6 +299,11 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- body; LOCATION_COLUMNS): a Tcl dict {lat lon accuracy text}, or
         -- '' on every other row (since 1.0.0-beta8).
         location       TEXT   NOT NULL DEFAULT '',
+        -- A XEP-0449 sticker (STICKER_COLUMNS, since 1.0.6): 1 on a row
+        -- whose <file-sharing/> came (or went) beside a <sticker/>, with
+        -- the pack id its pack attribute named ('' for none).
+        sticker        INTEGER NOT NULL DEFAULT 0 CHECK (sticker IN (0,1)),
+        sticker_pack   TEXT   NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -373,6 +378,7 @@ set ::tacky::core::storage::HISTORY_SQL {
 
     -- And v5's (REVISION_SQL).
     @REVISION_SQL@
+    @STICKER_SQL@
 
     -- How far we have read each chat ourselves.
     CREATE TABLE IF NOT EXISTS chat_own_read (
@@ -509,6 +515,13 @@ set ::tacky::core::storage::NOTICE_COLUMNS {
 set ::tacky::core::storage::LOCATION_COLUMNS {
     location {TEXT NOT NULL DEFAULT ''}
 }
+# chat_message's sticker and sticker_pack (HISTORY_SQL), added in place the
+# same way (1.0.6): a received or sent XEP-0449 sticker (message.tcl,
+# stickers.tcl).
+set ::tacky::core::storage::STICKER_COLUMNS {
+    sticker      {INTEGER NOT NULL DEFAULT 0 CHECK (sticker IN (0,1))}
+    sticker_pack {TEXT NOT NULL DEFAULT ''}
+}
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room
         ON chat_message (account_id, invite_room) WHERE invite_room != '';
@@ -565,10 +578,50 @@ set ::tacky::core::storage::REVISION_SQL {
         PRIMARY KEY (account_id, chat_jid, target_ts, ts, kind)
     ) STRICT;
 }
+# The account's XEP-0449 sticker packs (stickers.tcl, 1.0.6), in HISTORY_SQL
+# for a fresh file and made in place in an older one (Migrate), as the
+# columns above are: tables an older build never reads, so the version does
+# not move and a 1.0.5 build still opens the file. One row per pack, keyed
+# by its pubsub item id (the first 24 base64 characters of its hash), with
+# the <pack/> as it was verified (`xml`, what is published to the account's
+# own node), and one row per sticker of it in the pack's order. A sticker's
+# id is the base64 of its file's sha-256 (its first hash's when it has no
+# sha-256); `hash` is that hash as `algo:base64`, `urls` and `suggest` Tcl
+# lists.
+set ::tacky::core::storage::STICKER_SQL {
+    CREATE TABLE IF NOT EXISTS sticker_pack (
+        account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        id          TEXT    NOT NULL,
+        hash        TEXT    NOT NULL,
+        name        TEXT    NOT NULL DEFAULT '',
+        summary     TEXT    NOT NULL DEFAULT '',
+        restricted  INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0,1)),
+        position    INTEGER NOT NULL,
+        xml         TEXT    NOT NULL,
+        PRIMARY KEY (account_id, id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS sticker (
+        account_id  INTEGER NOT NULL,
+        pack_id     TEXT    NOT NULL,
+        position    INTEGER NOT NULL,
+        id          TEXT    NOT NULL,
+        hash        TEXT    NOT NULL,
+        mime        TEXT    NOT NULL DEFAULT '',
+        name        TEXT    NOT NULL DEFAULT '',
+        size        INTEGER NOT NULL DEFAULT 0,
+        width       INTEGER NOT NULL DEFAULT 0,
+        height      INTEGER NOT NULL DEFAULT 0,
+        urls        TEXT    NOT NULL DEFAULT '',
+        suggest     TEXT    NOT NULL DEFAULT '',
+        PRIMARY KEY (account_id, pack_id, position),
+        FOREIGN KEY (account_id, pack_id) REFERENCES sticker_pack(account_id, id) ON DELETE CASCADE
+    ) STRICT;
+}
 set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
     @UNREADABLE_SQL@ $::tacky::core::storage::UNREADABLE_SQL \
     @REVISION_SQL@ $::tacky::core::storage::REVISION_SQL \
+    @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX] $::tacky::core::storage::HISTORY_SQL]
@@ -709,19 +762,23 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
         }
         # The invite columns (INVITE_COLUMNS), omemo_profiles
-        # (OMEMO_COLUMNS), notice (NOTICE_COLUMNS) and location
-        # (LOCATION_COLUMNS), NOT NULL with a default.
+        # (OMEMO_COLUMNS), notice (NOTICE_COLUMNS), location
+        # (LOCATION_COLUMNS) and the sticker's (STICKER_COLUMNS), NOT NULL
+        # with a default; and the sticker packs' tables (STICKER_SQL).
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
+        variable STICKER_COLUMNS; variable STICKER_SQL
         $db transaction {
-            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS] {
+            foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
+                                   $STICKER_COLUMNS] {
                 if {$col ni $have} {
                     $db eval "ALTER TABLE chat_message ADD COLUMN $col $def"
                 }
             }
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
+            $db eval $STICKER_SQL
         }
         return
     }

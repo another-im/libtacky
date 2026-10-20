@@ -186,7 +186,7 @@ namespace eval ::tacky_backup {
         occupant_id edited_ts retracted reply_id reply_to raw_xml kind server_status
         remote_status encryption sender_fp fail_reason mentions_me attachments call
         forward thread thread_parent media mentions invite invite_room invite_id
-        invite_state
+        invite_state sticker sticker_pack
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -474,6 +474,11 @@ proc ::tacky_backup::RowExtension {row} {
     if {[dict get $row edited_ts] != 0} { dict set attrs edited-ts [dict get $row edited_ts] }
     if {[dict get $row retracted] != 0} { dict set attrs retracted 1 }
     if {[dict get $row mentions_me] != 0} { dict set attrs mentions-me 1 }
+    # A XEP-0449 sticker (1.0.6): drawn inline, with the pack it named.
+    if {[dict get $row sticker] != 0} {
+        dict set attrs sticker 1
+        if {[dict get $row sticker_pack] ne ""} { dict set attrs sticker-pack [dict get $row sticker_pack] }
+    }
     set children {}
     if {[dict get $row attachments] ne ""} {
         lappend children [Node attachments $NS_AIM {} [dict get $row attachments]]
@@ -707,6 +712,13 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
         lappend client [Node module-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $r(value)]]
+    }
+    # The XEP-0449 packs (1.0.6), restricted ones included, which are on no
+    # node: each as its <pack/> as kept, with its id, hash and place.
+    $db eval {SELECT id, hash, restricted, position, xml FROM sticker_pack
+              WHERE account_id = $acc ORDER BY position} r {
+        lappend client [Node sticker-pack $NS_AIM [dict create id $r(id) hash $r(hash) \
+            restricted $r(restricted) position $r(position)] $r(xml)]
     }
     append out [ClientText $client] "    </user>\n"
     return $out
@@ -1818,6 +1830,33 @@ proc ::tacky_backup::ImportClientChild {el} {
             $db eval {INSERT OR REPLACE INTO pep_items(account_id, publisher, node, item_id, payload, at)
                 VALUES ($acc, $me, $node, $itemId, @payload, $at)}
         }
+        sticker-pack {
+            # The pack's stickers are read again from its <pack/>, under
+            # the id and hash the document gives (stickers.tcl ParsePack).
+            set id [Attr $el id]
+            set xml [Text $el]
+            if {$id eq "" || [catch {::tacky_stickers::ParsePack [::tacky::core::xml::parse $xml]} info]
+                    || [dict get $info id] ne $id} return
+            set hash [dict get $info hash]
+            set name [dict get $info name]
+            set summary [dict get $info summary]
+            set restricted [expr {[Attr $el restricted] eq "1" || [dict get $info restricted] ? 1 : 0}]
+            set position [IntAttr $el position 0]
+            $db eval {INSERT OR REPLACE INTO sticker_pack(account_id, id, hash, name, summary,
+                          restricted, position, xml)
+                      VALUES ($acc, $id, $hash, $name, $summary, $restricted, $position, $xml)}
+            $db eval {DELETE FROM sticker WHERE account_id = $acc AND pack_id = $id}
+            set n 0
+            foreach stk [dict get $info stickers] {
+                incr n
+                lassign [lmap k {id hash mime name size width height urls suggest} {
+                    dict get $stk $k }] sid shash smime sname ssize swidth sheight surls ssuggest
+                $db eval {INSERT INTO sticker(account_id, pack_id, position, id, hash, mime, name,
+                              size, width, height, urls, suggest)
+                          VALUES ($acc, $id, $n, $sid, $shash, $smime, $sname, $ssize, $swidth,
+                              $sheight, $surls, $ssuggest)}
+            }
+        }
         module-state {
             set module [Attr $el module]
             set key [Attr $el key]
@@ -1855,6 +1894,7 @@ proc ::tacky_backup::EmptyRow {} {
     foreach c $RowColumns { dict set row $c "" }
     dict set row timestamp 0; dict set row edited_ts 0; dict set row retracted 0
     dict set row mentions_me 0; dict set row kind message; dict set row remote_status none
+    dict set row sticker 0
     return $row
 }
 
@@ -1919,12 +1959,12 @@ proc ::tacky_backup::InsertRow {row} {
             server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
             forward, thread, thread_parent, media, mentions, invite, invite_room,
-            invite_id, invite_state)
+            invite_id, invite_state, sticker, sticker_pack)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
-            $invite_room, $invite_id, $invite_state)}
+            $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack)}
     }
 }
 
@@ -1981,6 +2021,8 @@ proc ::tacky_backup::RowFromResult {result me} {
         dict set row edited_ts [IntAttr $ext edited-ts 0]
         dict set row retracted [expr {[Attr $ext retracted] eq "1" ? 1 : 0}]
         dict set row mentions_me [expr {[Attr $ext mentions-me] eq "1" ? 1 : 0}]
+        dict set row sticker [expr {[Attr $ext sticker] eq "1" ? 1 : 0}]
+        dict set row sticker_pack [expr {[dict get $row sticker] ? [Attr $ext sticker-pack] : ""}]
         set remote [Attr $ext remote-status]
         dict set row remote_status [expr {$remote eq "" ? "none" : $remote}]
         set atts [Child $ext $NS_AIM attachments]
