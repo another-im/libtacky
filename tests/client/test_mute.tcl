@@ -300,3 +300,135 @@ test mute-node-purge-returns-every-chat-to-its-default \
         list [dict get [tacky notify get -acc $acc -chat bob@example.com] muted] \
             [llength [mute_publishes]] [$::_client chatsync hasPolicy bob@example.com]
     } -result {0 0 0}
+
+# -- a room's mute with its mentions through, and where a timed mute lapses to
+
+# Move the end of $chat's mute into the past, as time passing would.
+proc mute_lapse {chat} {
+    set all [$::_client setting get -key notify_until]
+    dict set all $chat [expr {[clock seconds] - 5}]
+    $::_client setting set -key notify_until -value $all
+}
+
+# {chat back} per <chat/> of the newest published list that carries back.
+proc mute_published_back {} {
+    set st [lindex [mute_publishes] end]
+    set out {}
+    xsearch $st pubsub publish item chats chat -script c {
+        if {[xsearch $c -get @back] ne ""} {
+            lappend out [list [xsearch $c -get @jid] [xsearch $c -get @back]]
+        }
+    }
+    return $out
+}
+
+test mute-room-with-mentions-is-mentions-only-for-the-time \
+    {chats mute -mentions 1 on a room keeps its mentions alerting until the end (ownLevel mentions, the chat row's notify mentions) and publishes it so; -mentions 0 silences it (ownLevel none)} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        set quiet quiet@conf.example.com?join
+        tacky chats mute -acc $acc -jid $room -until 3600 -mentions 1
+        tacky chats mute -acc $acc -jid $quiet -until 3600 -mentions 0
+        list [lrange [mute_policy $room] 0 1] [dict get [$::_client notify ownLevel $room] level] \
+            [lrange [mute_policy $quiet] 0 1] [dict get [$::_client notify ownLevel $quiet] level] \
+            [lmap c [mute_published_list] { lrange $c 0 2 }]
+    } -result {{1 1} mentions {1 0} none {{quiet@conf.example.com?join 1 0} {room@conf.example.com?join 1 1}}}
+
+test mute-room-on-every-message-lapses-back-to-it \
+    {a room on every message muted for a time goes back to every message when the mute lapses, not to the room's default; the published list carries back='all' while the mute runs} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client notify set -chat $room -muted 0
+        tacky chats mute -acc $acc -jid $room -until 3600
+        set during [list [lrange [mute_policy $room] 0 1] [mute_published_back]]
+        mute_lapse $room
+        list $during [mute_policy $room] [dict get [$::_client notify ownLevel $room] level] \
+            [$::_client notify Back $room]
+    } -result {{{1 0} {{room@conf.example.com?join all}}} {0 1 {}} all {}}
+
+test mute-room-on-mentions-only-lapses-back-to-it \
+    {a room on mentions only muted outright for a time goes back to mentions only, and a second mute before the first ended keeps the first one's level to go back to} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        set loud loud@conf.example.com?join
+        tacky chats mute -acc $acc -jid $room -until 3600
+        set back [$::_client notify Back $room]
+        mute_lapse $room
+        set after [mute_policy $room]
+        $::_client notify set -chat $loud -muted 0
+        tacky chats mute -acc $acc -jid $loud -until 3600 -mentions 1
+        tacky chats mute -acc $acc -jid $loud -until 7200
+        mute_lapse $loud
+        list $back $after [mute_policy $loud]
+    } -result {mentions {1 1 {}} {0 1 {}}}
+
+test mute-a-permanent-or-unmuted-room-mute-has-no-back \
+    {a room muted for good records nowhere to go back to, and unmute clears what a timed mute recorded} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client notify set -chat $room -muted 0
+        tacky chats mute -acc $acc -jid $room
+        set forever [$::_client notify Back $room]
+        $::_client notify set -chat $room -muted 0
+        tacky chats mute -acc $acc -jid $room -until 3600
+        set timed [$::_client notify Back $room]
+        tacky chats unmute -acc $acc -jid $room
+        list $forever $timed [$::_client notify Back $room] [mute_published_back]
+    } -result {{} all {} {}}
+
+test mute-chat-ignores-mentions \
+    {on a 1:1 chat -mentions is ignored: the mute is muted outright either way (ownLevel none), its mentions flag as it was, and no back is recorded} \
+    {*}$mute_env -body {
+        tacky chats mute -acc $acc -jid alice@example.com -until 3600 -mentions 1
+        set a [list [lrange [mute_policy alice@example.com] 0 1] [dict get [$::_client notify ownLevel alice@example.com] level]]
+        tacky chats mute -acc $acc -jid bob@example.com -until 3600 -mentions 0
+        set b [list [lrange [mute_policy bob@example.com] 0 1] [dict get [$::_client notify ownLevel bob@example.com] level]]
+        mute_lapse alice@example.com
+        list $a $b [$::_client notify Back alice@example.com] [mute_policy alice@example.com] [mute_published_back]
+    } -result {{{1 1} none} {{1 1} none} {} {0 1 {}} {}}
+
+test mute-remote-back-is-applied-and-lapses-there \
+    {a remote list's back on a room's timed mute is kept and the room lapses to it; one on a mute with no end, on a 1:1 chat, or of another value is dropped; an entry without it (an older device) lapses to the default} \
+    {*}$mute_env -body {
+        set until [clock format [expr {[clock seconds] + 3600}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+        $::_client conn feed [j message -from $::acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NS_MUTE {
+                    j item -id current {
+                        j chats -ns $::NS_MUTE {
+                            j chat -jid a@conf.example.com?join -muted 1 -mentions 0 -until $until -back all
+                            j chat -jid b@conf.example.com?join -muted 1 -mentions 0 -until never -back all
+                            j chat -jid c@conf.example.com?join -muted 1 -mentions 0 -until $until
+                            j chat -jid d@conf.example.com?join -muted 1 -mentions 0 -until $until -back loud
+                            j chat -jid alice@example.com -muted 1 -mentions 1 -until $until -back all
+                        }
+                    }
+                }
+            }
+        }]
+        set backs [lmap c {a@conf.example.com?join b@conf.example.com?join c@conf.example.com?join
+                           d@conf.example.com?join alice@example.com} { $::_client notify Back $c }]
+        set mirror [dict get [$::_client setting get -key chatsync_mutes] a@conf.example.com?join]
+        foreach c {a@conf.example.com?join c@conf.example.com?join} { mute_lapse $c }
+        list $backs [dict get $mirror back] [mute_policy a@conf.example.com?join] [mute_policy c@conf.example.com?join]
+    } -result {{all {} {} {} {}} all {0 1 {}} {1 1 {}}}
+
+test mute-back-round-trips-through-the-published-list \
+    {the back this device publishes is the one another device applies: the list read back from the node gives the room the same lapse} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client notify set -chat $room -muted 0
+        tacky chats mute -acc $acc -jid $room -until 3600
+        set chats [lindex [xsearch [lindex [mute_publishes] end] pubsub publish item chats] 0]
+        # A fresh start of the policy, as on another device, then the list.
+        $::_client notify SetBack $room ""
+        $::_client notify set -chat $room -muted 1 -mentions 1 -until ""
+        $::_client conn feed [j message -from $::acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NS_MUTE { j item -id current { j #as-is $chats } }
+            }
+        }]
+        set back [$::_client notify Back $room]
+        mute_lapse $room
+        list $back [mute_policy $room]
+    } -result {all {0 1 {}}}

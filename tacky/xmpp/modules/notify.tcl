@@ -22,14 +22,24 @@
 # unmuted chat, `never` for a permanent mute, or epoch seconds after which
 # the chat returns to its kind's default (DefaultPolicy: a room to muted
 # with mentions through, a 1:1 chat to unmuted) -- applied on every read,
-# so nothing has to fire at the moment it lapses. The policy is device-local
-# here; the chatsync module mirrors it to the account's other devices over
-# PEP.
+# so nothing has to fire at the moment it lapses. A room's timed mute may
+# say where it goes back to instead (Back, since 1.0.5: `all` or
+# `mentions`, the level the room had when `chats mute` muted it), so a
+# room that alerted on every message does so again. The policy is
+# device-local here; the chatsync module mirrors it to the account's other
+# devices over PEP.
 #
 #   notify get -chat J                 -> {muted B mentions B until U}
 #                                         (U "" | never | RFC 3339 on the wire;
 #                                         ShouldNotify's precedence applied)
 #   notify set -chat J ?-muted B? ?-mentions B? ?-until ""|never|<epoch>?
+#
+# For the other modules (not the wire):
+#   $client notify Back J            -> "" | all | mentions
+#   $client notify SetBack J B       ;# where a room's timed mute lapses to,
+#                                    ;# set before the `notify set` of the
+#                                    ;# mute; a set that leaves no timed
+#                                    ;# mute clears it
 #
 #   notify <Notify>     -jid J -timestamp T -nick N -body S -unread C -mention B
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
@@ -107,9 +117,12 @@ snit::type tacky_notify {
             # and stays so. A 1:1 chat is unmuted; a room is muted with
             # mentions through again, not "every message", which is a
             # policy nobody chose and which the push lists (ownLevel) would
-            # say too, so every room message would reach the phone.
+            # say too, so every room message would reach the phone -- unless
+            # the mute said where the room was before it (Back): a room on
+            # every message, or on mentions only, goes back to that.
             set until ""
-            set default [DefaultPolicy $chat]
+            set default [BackPolicy $chat [$self Back $chat]]
+            $self SetBack $chat ""
             if {[dict get $policy muted] != [dict get $default muted]
                     || [dict get $policy mentions] != [dict get $default mentions]} {
                 set policy $default
@@ -135,6 +148,8 @@ snit::type tacky_notify {
             $self SetUntil $chat $opts(-until)
         }
         if {![dict get $policy muted]} { $self SetUntil $chat "" }
+        # Where a timed mute goes back to belongs to that mute alone.
+        if {![string is entier -strict [$self Until $chat]]} { $self SetBack $chat "" }
         $self Store setNotifyPolicy $chat \
             [dict get $policy muted] [dict get $policy mentions]
         $client emit notify <Settings> -jid $chat \
@@ -161,6 +176,39 @@ snit::type tacky_notify {
             dict set all $chat $until
         }
         $client setting set -key notify_until -value $all
+    }
+
+    # Where a room's timed mute lapses to: "" for the room's default (an
+    # older device's mute, or one of a room that was silenced), `all` for
+    # every message, `mentions` for mentions only; a 1:1 chat has none. In
+    # the account's settings beside notify_until.
+    method Back {chat} {
+        set all [$client setting get -key notify_back]
+        if {$all eq "" || [catch {dict size $all}]} { return "" }
+        return [dict getdef $all $chat ""]
+    }
+
+    method SetBack {chat back} {
+        if {$back ni {all mentions} || ![string match {*\?join} $chat]} { set back "" }
+        set all [$client setting get -key notify_back]
+        if {$all eq "" || [catch {dict size $all}]} { set all {} }
+        if {$back eq ""} {
+            if {![dict exists $all $chat]} return
+            dict unset all $chat
+        } else {
+            dict set all $chat $back
+        }
+        $client setting set -key notify_back -value $all
+    }
+
+    # The policy a lapsed mute leaves: the room's level before it ($back),
+    # else the chat's kind's default.
+    proc BackPolicy {chat back} {
+        switch -- $back {
+            all      { return {muted 0 mentions 1} }
+            mentions { return {muted 1 mentions 1} }
+        }
+        return [DefaultPolicy $chat]
     }
 
     # The policy of a chat nobody set one for (messagestore notifyPolicy

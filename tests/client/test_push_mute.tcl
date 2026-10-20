@@ -321,3 +321,40 @@ test push-mute-lists-are-capped-at-1000-latest-first \
         list [llength $out] [lrange $out 0 1] [lindex $out end] \
             [llength [::tacky_push::Latest {{0 b} {0 a} {7 c}}]] [::tacky_push::Latest {{0 b} {0 a} {7 c}}]
     } -result {1000 {u1001 u1000} u2 3 {c a b}}
+
+test push-mute-a-room-muted-with-mentions-goes-on-the-mentions-list \
+    {chats mute -mentions 1 on a room sends it as apushMentionsOnly with our nick for the time; -mentions 0 as apushMuted until its end} \
+    {*}$mute_common -body {
+        set until [expr {[clock seconds] + 3600}]
+        $::_client bookmarks item -jid some@conf.example.com -nick bob
+        $::_client bookmarks item -jid quiet@conf.example.com -nick bob
+        $::_client notify set -chat some@conf.example.com?join -muted 0
+        $::_client notify set -chat quiet@conf.example.com?join -muted 0
+        $::_client chats mute -jid some@conf.example.com?join -until 3600 -mentions 1
+        $::_client chats mute -jid quiet@conf.example.com?join -until 3600 -mentions 0
+        $::_client conn clear
+        apush_target tok
+        lassign [lindex [mute_enables] end] node fields
+        list [string map [list [dict get [$::_client notify ownLevel quiet@conf.example.com?join] until] UNTIL] \
+                [mute_field $fields apushMuted]] \
+            [mute_field $fields apushMentionsOnly]
+    } -result {{{quiet@conf.example.com UNTIL}} {{some@conf.example.com bob}}}
+
+test push-mute-a-lapsed-room-mute-goes-back-to-the-room-level \
+    {a room on every message whose timed mute has passed is off both lists again (every message pushed), and one on mentions only is back on apushMentionsOnly} \
+    {*}$mute_common -body {
+        $::_client bookmarks item -jid loud@conf.example.com -nick bob
+        $::_client bookmarks item -jid some@conf.example.com -nick bob
+        $::_client notify set -chat loud@conf.example.com?join -muted 0
+        $::_client chats mute -jid loud@conf.example.com?join -until 3600
+        $::_client chats mute -jid some@conf.example.com?join -until 3600
+        foreach room {loud@conf.example.com?join some@conf.example.com?join} {
+            set all [$::_client setting get -key notify_until]
+            dict set all $room [expr {[clock seconds] - 5}]
+            $::_client setting set -key notify_until -value $all
+        }
+        $::_client conn clear
+        apush_target tok
+        lassign [lindex [mute_enables] end] node fields
+        list [mute_field $fields apushMuted] [mute_field $fields apushMentionsOnly]
+    } -result {- {{some@conf.example.com bob}}}

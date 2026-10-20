@@ -641,6 +641,7 @@ namespace eval ::tacky::core::wire {
         calls/set_video {on bool}
         calls/start {video bool}
         captcha/answer {values dict}
+        chats/mute {mentions bool}
         chats/pin_message {timestamp int}
         chats/unpin_message {timestamp int}
         chats/view {timestamp int}

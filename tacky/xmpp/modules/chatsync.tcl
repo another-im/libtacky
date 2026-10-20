@@ -30,8 +30,12 @@
 #
 #   urn:tacky:mute:0    one item, id `current`, the whole list each time:
 #       <chats xmlns='urn:tacky:mute:0'>
-#         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'/>...
+#         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'
+#               back='all|mentions'/>...
 #       </chats>
+#     back (since 1.0.5) only on a room's mute with an end: the level the
+#     room goes back to when it lapses (notify Back); without it, as an
+#     older device writes and reads it, the room's default.
 #     sealed under PTE (the item's stamp: when it was published). A chat
 #     that is not listed has the default policy (a room starts muted with
 #     mentions on, a 1:1 chat unmuted -- messagestore notifyPolicy). Last
@@ -213,6 +217,7 @@ snit::type tacky_chatsync {
         set Applying 1
         dict for {jid pol} $Mutes {
             catch {
+                $client notify SetBack $jid [dict getdef $pol back ""]
                 $client notify set -chat $jid -muted [dict get $pol muted] \
                     -mentions [dict get $pol mentions] -until [dict get $pol until]
             }
@@ -460,20 +465,39 @@ snit::type tacky_chatsync {
     # Every chat a policy was set for, rooms as room@service?join.
     method policyChats {} { dict keys $Mutes }
 
-    # A room's mute is a mute: its mentions stop alerting too (a room's
-    # default already has it muted with mentions through, so a mute that
-    # kept them changed nothing but the end), and the push lists hold it as
-    # muted rather than mentions-only (push.tcl MuteLists, notify ownLevel).
-    # Unmute puts the mentions back (below). A 1:1 chat's mentions flag
-    # plays no part in its alerts (ownLevel) and is kept as it was.
+    # A room's mute is a mute: its mentions stop alerting too, and the
+    # push lists hold it as muted rather than mentions-only (push.tcl
+    # MuteLists, notify ownLevel) -- unless -mentions 1 (since 1.0.5) keeps
+    # them through: muted with mentions, "mentions only", for the time
+    # given. A room's mute with an end records the level the room had
+    # (notify Back: `all` for every message, `mentions` for mentions only;
+    # a mute over a mute that has not ended keeps the first one's), so it
+    # lapses back to that and not to the room's default. Unmute lands on
+    # the default (below). A 1:1 chat's mentions flag plays no part in its
+    # alerts (ownLevel) and is kept as it was; -mentions is ignored there.
     tackymethod mute {args} {
-        array set opts {-until never}
+        array set opts {-until never -mentions 0}
         array set opts $args
         set jid $opts(-jid)
         set pol [$client notify get -chat $jid]
-        set mentions [expr {[string match {*\?join} $jid] ? 0 : [dict get $pol mentions]}]
-        $client notify set -chat $jid -muted 1 -mentions $mentions \
-            -until [UntilToEpoch $opts(-until)]
+        set until [UntilToEpoch $opts(-until)]
+        if {[string match {*\?join} $jid]} {
+            set mentions [AsBool $opts(-mentions)]
+            set back ""
+            if {[string is entier -strict $until]} {
+                if {[string is entier -strict [$client notify Until $jid]]} {
+                    set back [$client notify Back $jid]
+                } elseif {![dict get $pol muted]} {
+                    set back all
+                } elseif {[dict get $pol mentions]} {
+                    set back mentions
+                }
+            }
+            $client notify SetBack $jid $back
+        } else {
+            set mentions [dict get $pol mentions]
+        }
+        $client notify set -chat $jid -muted 1 -mentions $mentions -until $until
         return [$client notify get -chat $jid]
     }
 
@@ -522,6 +546,8 @@ snit::type tacky_chatsync {
         }
         dict set Mutes $opts(-jid) [dict create muted [AsBool $opts(-muted)] \
             mentions [AsBool $opts(-mentions)] until $until]
+        set back [$client notify Back $opts(-jid)]
+        if {$back ne ""} { dict set Mutes $opts(-jid) back $back }
         $self SaveMutes
         if {$Applying} return
         if {![$self Known $NS_MUTE]} {
@@ -532,9 +558,10 @@ snit::type tacky_chatsync {
     }
 
     # A mute whose end has passed goes out as what the lapse made of it
-    # (notify get, the expiry applied: the kind's default), never as the
-    # mute it was with the end cut off, which another device would read as
-    # a mute for good; the mirror follows.
+    # (notify get, the expiry applied: the kind's default, or the level the
+    # room had before, back), never as the mute it was with the end cut
+    # off, which another device would read as a mute for good; the mirror
+    # follows. A mute still running carries its back.
     method PublishMutes {} {
         set now [clock seconds]
         set lapsed 0
@@ -545,6 +572,7 @@ snit::type tacky_chatsync {
                     if {$until <= $now} {
                         set pol [$client notify get -chat $jid]
                         dict set pol until ""
+                        dict unset pol back
                         dict set Mutes $jid $pol
                         set lapsed 1
                         set until ""
@@ -552,11 +580,12 @@ snit::type tacky_chatsync {
                         set until [EpochToRfc3339 $until]
                     }
                 }
-                if {$until eq ""} {
-                    j chat -jid $jid -muted [dict get $pol muted] -mentions [dict get $pol mentions]
-                } else {
-                    j chat -jid $jid -muted [dict get $pol muted] -mentions [dict get $pol mentions] -until $until
+                set attrs [list -jid $jid -muted [dict get $pol muted] -mentions [dict get $pol mentions]]
+                if {$until ne ""} { lappend attrs -until $until }
+                if {$until ni {"" never} && [dict getdef $pol back ""] ne ""} {
+                    lappend attrs -back [dict get $pol back]
                 }
+                j chat {*}$attrs
             }
         }]
         if {$lapsed} { $self SaveMutes }
@@ -681,6 +710,11 @@ snit::type tacky_chatsync {
                     muted [AsBool [xsearch $chatNode -get @muted]] \
                     mentions [AsBool [xsearch $chatNode -get @mentions]] \
                     until $until]
+                set back [xsearch $chatNode -get @back]
+                if {$back in {all mentions} && [string is entier -strict $until]
+                        && [string match {*\?join} $jid]} {
+                    dict set remote $jid back $back
+                }
             }
         }
         foreach jid $HeldMutes {
@@ -688,6 +722,7 @@ snit::type tacky_chatsync {
         }
         set Applying 1
         dict for {jid pol} $remote {
+            $client notify SetBack $jid [dict getdef $pol back ""]
             $client notify set -chat $jid -muted [dict get $pol muted] \
                 -mentions [dict get $pol mentions] -until [dict get $pol until]
         }
