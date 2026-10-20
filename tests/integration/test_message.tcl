@@ -86,17 +86,23 @@ namespace eval ::test::message_int {
     }
 
     # $romeoSm 0 brings Romeo up without stream management (conn -sm 0), on
-    # the same server.
-    proc setup {{romeoSm 1}} {
+    # the same server. $pair names the two accounts (user and password each)
+    # that play Romeo and Juliet: romeo and juliet unless a case asks for a
+    # pair of its own; cleanup gives the names back.
+    proc setup {{romeoSm 1} {pair {romeo romeopass juliet julietpass}}} {
         variable HOST
         variable ROMEO
         variable JULIET
 
+        lassign $pair ruser rpass juser jpass
+        set ROMEO $ruser@$HOST
+        set JULIET $juser@$HOST
+
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass \
-            -domain $HOST -username romeo
-        tacky account add -acc $JULIET -password julietpass \
-            -domain $HOST -username juliet
+        tacky account add -acc $ROMEO -password $rpass \
+            -domain $HOST -username $ruser
+        tacky account add -acc $JULIET -password $jpass \
+            -domain $HOST -username $juser
 
         if {!$romeoSm} {
             [tacky client $ROMEO] conn configure -sm 0
@@ -105,16 +111,18 @@ namespace eval ::test::message_int {
         tacky account enable -acc $JULIET
 
         # Wait for both connections to be ready and catchup done
-        wait_events {
-            {conn <State> -acc romeo@example.local -state connected}
-            {conn <State> -acc juliet@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
-            {message <CatchupDone> -acc juliet@example.local}
-        }
+        wait_events [list \
+            [list conn <State> -acc $ROMEO -state connected] \
+            [list conn <State> -acc $JULIET -state connected] \
+            [list message <CatchupDone> -acc $ROMEO] \
+            [list message <CatchupDone> -acc $JULIET]]
     }
 
     proc cleanup {} {
+        variable HOST
         catch {tacky destroy}
+        set [namespace current]::ROMEO romeo@$HOST
+        set [namespace current]::JULIET juliet@$HOST
     }
 
     # Send a message from juliet to romeo and wait for it to be received
@@ -349,9 +357,19 @@ namespace eval ::test::message_int {
             llength [ms $ROMEO hole list $JULIET]
         } -result {0}
 
+    # The pair is one of its own, mamholea and mamholeb (tests/servers/
+    # _lib.sh), which no other suite writes to: the case needs an archive with
+    # nothing older than its anchor, or at least fewer than the 50 one page
+    # takes, and romeo's archive with juliet holds what every suite before
+    # this one left there (the calls' JMI, and since the sealed Muji legs of
+    # d57c925d an empty OMEMO 0.3 key-exchange answer from each group-call
+    # case), past 50 by now, so the page came back incomplete and the hole
+    # moved to its far edge instead of going.
     test message-int-history-mam-complete-removes-hole \
         {history MAM with empty result + complete=true clears the bounding hole} \
-        {*}$common \
+        -constraints withServer \
+        -setup { ::test::message_int::setup 1 {mamholea mamholeapass mamholeb mamholebpass} } \
+        -cleanup { ::test::message_int::cleanup } \
         -body {
             variable ROMEO
             variable JULIET

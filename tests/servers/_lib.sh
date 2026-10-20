@@ -77,6 +77,10 @@ USERS=(
   "search5b:search5bpass"
   "search6a:search6apass"
   "search6b:search6bpass"
+  # test_message.tcl's mam-complete-removes-hole: a pair no other suite
+  # writes to, so their archive holds only what that case sends.
+  "mamholea:mamholeapass"
+  "mamholeb:mamholebpass"
   # OMEMO 2 interop: our account in test_omemo2_interop.tcl, and the
   # omemo-bot smoke test's three clients (one per OMEMO mode).
   "omemo2:omemo2pass"
