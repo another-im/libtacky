@@ -128,7 +128,7 @@ snit::type tacky_messagestore {
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
                 invite invite_room invite_id invite_state omemo_profiles
-                unreadable unreadable_run notice location}
+                unreadable unreadable_run notice location sticker sticker_pack}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -341,14 +341,15 @@ snit::type tacky_messagestore {
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
-                            unreadable, notice, location)
+                            unreadable, notice, location, sticker, sticker_pack)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
                             $fail_reason, $mentions_me, $attachments, $call, $forward,
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
-                            $omemo_profiles, $unreadable, $notice, $location)}
+                            $omemo_profiles, $unreadable, $notice, $location,
+                            $sticker, $sticker_pack)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -374,9 +375,13 @@ snit::type tacky_messagestore {
         foreach k {from_jid from_resource body server_id own_id origin_id occupant_id
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
-                   invite invite_state omemo_profiles unreadable notice location} {
+                   invite invite_state omemo_profiles unreadable notice location
+                   sticker_pack} {
             dict set row $k [dict getdef $m $k ""]
         }
+        # A XEP-0449 sticker (message.tcl, stickers.tcl): 0 or 1.
+        set st [dict getdef $m sticker 0]
+        dict set row sticker [expr {[string is true -strict $st] ? 1 : 0}]
         # An invite's room and id are the dict's, kept beside it as columns.
         set inv [dict get $row invite]
         dict set row invite_room [expr {$inv eq "" ? "" : [dict getdef $inv room ""]}]
@@ -1760,8 +1765,10 @@ snit::type tacky_messagestore {
             : "$n encrypted messages cannot be read on this device"}]
         set d $row
         foreach k {body attachments kind call forward invite invite_room
-                   invite_id invite_state unreadable_run mentions notice location} { dict unset d $k }
+                   invite_id invite_state unreadable_run mentions notice location
+                   sticker_pack} { dict unset d $k }
         dict set d mentions_me 0
+        dict set d sticker 0
         dict set d is_outgoing 0
         dict set d edited 0
         dict set d retracted 0
@@ -2307,6 +2314,10 @@ snit::type tacky_messagestore {
                     set a [dict merge \
                         {url "" path "" type file name "" size "" mime "" \
                          thumb "" thumb_width 0 thumb_height 0 kind "" duration 0} $a]
+                    # A sent sticker's hashes, kept for its retry
+                    # (message.tcl StickerNodes), are no field of the host's.
+                    dict unset a hashes
+                    set a
                 }]
                 set content [dict create type media \
                     attachments $atts \
@@ -2356,6 +2367,12 @@ snit::type tacky_messagestore {
         set mm [dict getdef $d mentions_me 0]
         dict set d mentions_me [expr {[string is true -strict $mm] && $mm ne ""
             && ![dict get $d retracted] ? 1 : 0}]
+        # A XEP-0449 sticker: its share is the row's attachment, drawn
+        # inline; the pack it named beside it ("" for none). Not a
+        # tombstone's.
+        set st [dict getdef $d sticker 0]
+        dict set d sticker [expr {[string is true -strict $st] && ![dict get $d retracted] ? 1 : 0}]
+        if {![dict get $d sticker]} { dict unset d sticker_pack }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }

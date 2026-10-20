@@ -112,4 +112,31 @@ test messagestore-upgrade-keeps-a-test-builds-versions {a v3 store whose rows go
         }
     } -result {{old {v2 legacy} {}}}
 
+test messagestore-upgrade-a-1.0.5-store-gains-the-sticker-columns {a v5 store from before stickers gains chat_message's sticker columns and the pack tables in place, stays at v5, and keeps a sticker row} \
+    -setup {
+        set path [file join $up_dir stickers.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {DROP TABLE sticker; DROP TABLE sticker_pack;
+                     ALTER TABLE chat_message DROP COLUMN sticker;
+                     ALTER TABLE chat_message DROP COLUMN sticker_pack}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set db [up_store db]
+        up_ms store [list [dict create timestamp 5 chat_jid alice@example.com \
+            from_jid alice@example.com/phone body 😘 server_id s5 own_id "" raw_xml "" \
+            sticker 1 sticker_pack P \
+            attachments [list [dict create url https://h.example/k.png type image mime image/png name k.png]]]]
+        set m [lindex [dict get [up_ms get latest alice@example.com] messages] 0]
+        list [$db onecolumn {PRAGMA user_version}] \
+            [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name IN ('sticker', 'sticker_pack')}] \
+            [dict get $m sticker] [dict get $m sticker_pack] [dict get $m content type]
+    } -result {5 2 1 P media}
+
 file delete -force $up_dir
