@@ -778,6 +778,7 @@
         "me_text": {"type": "string", "doc": "Since 1.0.0-beta2. On a chat list entry's `last_message` that is a `me` row only: the line a preview shows, `* <name> <rest>`, the name the author module gives the sender (as notify <Notify>'s body reads)."},
         "media": {"type": "string"},
         "mentions": {"type": "list<Mention>", "doc": "XEP-0372 and (since 1.0.5) XEP-0513 mentions, their offsets indexing the body as stored (a reply's quote already gone), ordered by where they start, at most 64 (a message with more than 64 explicit mentions has none of them read); absent when there are none."},
+        "mentions_me": {"type": "bool", "required": true, "doc": "Since 1.0.5. Whether the row names this user, as tacky decided when it arrived: a room message mentioning us by reference, explicit mention (our occupant id where the room vouches, our JID, the room, a role we hold; never one marked noping) or our nick in the text, or a relayed invite there. 0 on our own rows, on 1:1 rows, on tombstones and on an unreadable run. What unread_mentions counts."},
         "newtimestamp": {"type": "timestamp_us", "doc": "Set when the server echoed a pending send under a new stamp."},
         "nick": {"type": "string"},
         "occupant_id": {"type": "string", "doc": "XEP-0421 occupant id, the stable key a nick change does not move."},

@@ -1759,8 +1759,9 @@ snit::type tacky_messagestore {
             ? "1 encrypted message cannot be read on this device"
             : "$n encrypted messages cannot be read on this device"}]
         set d $row
-        foreach k {body attachments mentions_me kind call forward invite invite_room
+        foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location} { dict unset d $k }
+        dict set d mentions_me 0
         dict set d is_outgoing 0
         dict set d edited 0
         dict set d retracted 0
@@ -2350,7 +2351,12 @@ snit::type tacky_messagestore {
         } else {
             dict unset d mentions
         }
-        foreach k {body caption attachments mentions_me kind call forward unstyled
+        # Whether the row names us, as MentionsMe decided at arrival (a room
+        # row only; ours and a 1:1 chat's are 0), and never a tombstone.
+        set mm [dict getdef $d mentions_me 0]
+        dict set d mentions_me [expr {[string is true -strict $mm] && $mm ne ""
+            && ![dict get $d retracted] ? 1 : 0}]
+        foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] eq "omemo"

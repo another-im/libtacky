@@ -431,3 +431,27 @@ test mentions-explicit-flags-reach-the-wire-as-booleans \
             message [dict create timestamp 1 mentions [list [dict create begin 0 end 0 uri xmpp:r@m \
                 kind everyone noping 1 active 1]]]]
     } -result {{"jid":"a@b","message":{"timestamp":1,"mentions":[{"begin":0,"end":0,"uri":"xmpp:r@m","kind":"everyone","noping":true,"active":true}]}}}
+
+test mentions-served-rows-carry-mentions-me \
+    {a served room row that names us by occupant id has mentions_me 1, our own echo 0 and a 1:1 row naming us 0, and it crosses the wire as a boolean} \
+    -setup {package require tacky::core::wire} {*}$common -body {
+        mn_join_room room@muc.example.com me
+        $::_client conn feed [j message -type groupchat -id a1 -from room@muc.example.com/alice {
+            j body -body "look"
+            j mention -ns urn:xmpp:mentions:0 -occupantid occ-me
+        }]
+        $::_client conn feed [j message -type groupchat -id mine -from room@muc.example.com/me {
+            j body -body "all of you"
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j mention -ns urn:xmpp:mentions:0 -mentions urn:xmpp:mentions:0#channel
+        }]
+        $::_client conn feed [j message -type chat -id c1 -from alice@example.com/phone {
+            j body -body "me, look"
+            j mention -ns urn:xmpp:mentions:0 -jid user@test.example.com
+        }]
+        set room [lmap r [mn_latest room@muc.example.com?join] { dict get $r mentions_me }]
+        set chat [dict get [lindex [mn_latest alice@example.com] 0] mentions_me]
+        set json [::tacky::core::wire::jsonify convert message/<New> [dict create jid a@b \
+            message [lindex [mn_latest room@muc.example.com?join] 0]]]
+        list [lsort $room] $chat [string match {*"mentions_me":true*} $json]
+    } -result {{0 1} 0 1}
