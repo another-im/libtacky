@@ -31,11 +31,13 @@
 #   urn:tacky:mute:0    one item, id `current`, the whole list each time:
 #       <chats xmlns='urn:tacky:mute:0'>
 #         <chat jid='J' muted='0|1' mentions='0|1' until='never|RFC3339'
-#               back='all|mentions'/>...
+#               back='all|mentions|none'/>...
 #       </chats>
-#     back (since 1.0.5) only on a room's mute with an end: the level the
-#     room goes back to when it lapses (notify Back); without it, as an
-#     older device writes and reads it, the room's default.
+#     back (since 1.0.5, all|mentions|none) only on a room's mute with an
+#     end: the level the room goes back to when it lapses (notify Back);
+#     without it, as an older device writes and reads it, the room's
+#     default -- save that an entry the same as ours but for a missing
+#     back (an older device republishing the list) keeps ours.
 #     sealed under PTE (the item's stamp: when it was published). A chat
 #     that is not listed has the default policy (a room starts muted with
 #     mentions on, a 1:1 chat unmuted -- messagestore notifyPolicy). Last
@@ -491,6 +493,8 @@ snit::type tacky_chatsync {
                     set back all
                 } elseif {[dict get $pol mentions]} {
                     set back mentions
+                } else {
+                    set back none
                 }
             }
             $client notify SetBack $jid $back
@@ -711,9 +715,20 @@ snit::type tacky_chatsync {
                     mentions [AsBool [xsearch $chatNode -get @mentions]] \
                     until $until]
                 set back [xsearch $chatNode -get @back]
-                if {$back in {all mentions} && [string is entier -strict $until]
+                if {$back in {all mentions none} && [string is entier -strict $until]
                         && [string match {*\?join} $jid]} {
                     dict set remote $jid back $back
+                } elseif {$back eq "" && [dict exists $Mutes $jid]} {
+                    # A device older than back republishes the whole list
+                    # (a mute of some other chat) with it left off: a mute
+                    # it did not change keeps the back this device has.
+                    set mine [dict get $Mutes $jid]
+                    if {[dict getdef $mine back ""] ne ""
+                            && [dict get $mine muted] == [dict get $remote $jid muted]
+                            && [dict get $mine mentions] == [dict get $remote $jid mentions]
+                            && [dict get $mine until] eq $until} {
+                        dict set remote $jid back [dict get $mine back]
+                    }
                 }
             }
         }

@@ -7517,11 +7517,18 @@ snit::type tacky_message {
     # whoever is here under that nick where the room vouches for ids, else
     # their real JID where the room shows it, else nothing (the reference
     # goes out alone); a uri of a room we know names no person; any other
-    # names its bare JID. A group (everyone, role) is for a room alone, and
-    # its uri, when the caller gave none, is the room's.
+    # names its bare JID. In a room that vouches for ids a person is never
+    # sent by JID (XEP-0513 3.1: occupantid MUST be used there): a JID, the
+    # caller's or the uri's, is looked up among the occupants by real JID
+    # for their id, and without one the reference goes out alone. An
+    # occupant_id is for a room alone. A group (everyone, role) is for a
+    # room alone too, and names it: its uri, when the caller gave none, is
+    # the room's, and one naming another room is an error.
     method ResolveMentions {chatJid mentions} {
         set room [expr {[string match {*\?join} $chatJid]
             ? [jid norm [regsub {\?join$} $chatJid {}]] : ""}]
+        set vouches [expr {$room ne ""
+            && ![catch {$client muc TrustsOccupantId $room} t] && $t}]
         set out {}
         foreach m $mentions {
             set kind [dict getdef $m kind ""]
@@ -7529,28 +7536,47 @@ snit::type tacky_message {
                 if {$room eq ""} {
                     error "send: a mention of kind $kind is for a room, not $chatJid"
                 }
-                if {[dict get $m uri] eq ""} { dict set m uri xmpp:$room }
+                if {[dict get $m uri] eq ""} {
+                    dict set m uri xmpp:$room
+                } elseif {[MentionUriKey [dict get $m uri]] ne $room} {
+                    error "send: a mention of kind $kind names this room, not \"[dict get $m uri]\""
+                }
                 lappend out $m
                 continue
             }
-            if {[dict getdef $m occupant_id ""] ne "" || [dict getdef $m jid ""] ne ""} {
+            if {[dict getdef $m occupant_id ""] ne ""} {
+                if {$room eq ""} {
+                    error "send: a mention by occupant_id is for a room, not $chatJid"
+                }
                 lappend out [dict replace $m kind user]
                 continue
             }
-            set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
-            set bare [jid norm [jid bare $who]]
-            set nick [jid resource $who]
-            if {$room ne "" && $bare eq $room} {
-                if {$nick ne "" && ![catch {$client muc MentionIds $room $nick} ids]} {
-                    lassign $ids occ real
-                    if {$occ ne ""} {
-                        dict set m occupant_id $occ
-                    } elseif {$real ne ""} {
-                        dict set m jid $real
+            if {[dict getdef $m jid ""] eq ""} {
+                set who [lindex [split [string range [dict get $m uri] 5 end] ?] 0]
+                set bare [jid norm [jid bare $who]]
+                set nick [jid resource $who]
+                if {$room ne "" && $bare eq $room} {
+                    if {$nick ne "" && ![catch {$client muc MentionIds $room $nick} ids]} {
+                        lassign $ids occ real
+                        if {$occ ne ""} {
+                            dict set m occupant_id $occ
+                        } elseif {$real ne "" && !$vouches} {
+                            dict set m jid $real
+                        }
                     }
+                } elseif {$nick eq "" || [catch {$client muc IsKnown $bare} known] || !$known} {
+                    dict set m jid $bare
                 }
-            } elseif {$nick eq "" || [catch {$client muc IsKnown $bare} known] || !$known} {
-                dict set m jid $bare
+            }
+            if {$vouches && [dict getdef $m jid ""] ne ""} {
+                # A person's JID in a room that vouches: their occupant id.
+                set real [dict get $m jid]
+                dict unset m jid
+                if {![catch {$client muc NickOfMention $room "" $real} nick] && $nick ne ""
+                        && ![catch {$client muc MentionIds $room $nick} ids]
+                        && [lindex $ids 0] ne ""} {
+                    dict set m occupant_id [lindex $ids 0]
+                }
             }
             if {[dict exists $m occupant_id] || [dict exists $m jid]} {
                 dict set m kind user
@@ -7571,7 +7597,11 @@ snit::type tacky_message {
     # they are the only two over it (a sender of both says it twice, the
     # one by nick, the other by id or JID); several over one span ("Hi
     # Spartacists") pair only by uri. Ordered by where they start, at most
-    # 64.
+    # 64. The "only two" pairing holds only where the <mention/> names no
+    # occupant here (its uri "" or no room/nick): one that resolves to an
+    # occupant other than the reference's is another person, and both are
+    # kept. A person's <mention/> with no span (0 and 0) pairs with a
+    # reference by uri alone, and takes the reference's span.
     method MessageMentions {chatJid msgNode wireBody fbRanges} {
         set refs [ParseMentions $msgNode $wireBody $fbRanges]
         set room [expr {[string match {*\?join} $chatJid]
@@ -7605,26 +7635,37 @@ snit::type tacky_message {
                 if {[list [dict get $o begin] [dict get $o end]] eq $span} { incr refsHere }
             }
             set here {}
+            set spanless {}
             set i -1
             foreach m $exps {
                 incr i
                 if {$i in $used || [dict get $m kind] ne "user"} continue
-                if {[list [dict get $m begin] [dict get $m end]] eq $span} { lappend here $i }
+                set mspan [list [dict get $m begin] [dict get $m end]]
+                if {$mspan eq $span} {
+                    lappend here $i
+                } elseif {$mspan eq {0 0}} {
+                    lappend spanless $i
+                }
             }
             set pick ""
-            foreach i $here {
+            foreach i [concat $here $spanless] {
                 if {[MentionUriKey [dict get [lindex $exps $i] uri]] eq [MentionUriKey [dict get $r uri]]} {
                     set pick $i
                     break
                 }
             }
-            if {$pick eq "" && [llength $here] == 1 && $refsHere == 1} { set pick [lindex $here 0] }
+            if {$pick eq "" && [llength $here] == 1 && $refsHere == 1
+                    && ![MentionUriInRoom [dict get [lindex $exps [lindex $here 0]] uri] $room]} {
+                set pick [lindex $here 0]
+            }
             if {$pick eq ""} {
                 lappend out $r
                 continue
             }
             lappend used $pick
             set m [lindex $exps $pick]
+            dict set m begin [dict get $r begin]
+            dict set m end [dict get $r end]
             # The uri a host draws: the occupant's room/nick where either
             # says it, the <mention/>'s (its id's current nick) first.
             set mu [dict get $m uri]
@@ -7715,7 +7756,7 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
         set m [dict create begin $nb end $ne uri ""]
         set group [xsearch $el -get @mentions]
         if {$group ne ""} {
-            if {$room eq "" || ![regexp {^urn:xmpp:mentions:0#?([a-z]+)$} $group -> what]} continue
+            if {$room eq "" || ![regexp {^urn:xmpp:mentions:0#([a-z]+)$} $group -> what]} continue
             set uri [xsearch $el -get @uri]
             if {$uri ne "" && ([catch {jid norm [string range $uri 5 end]} u]
                     || ![string match xmpp:* $uri] || $u ne $room)} continue

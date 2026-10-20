@@ -271,8 +271,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- The kinds of media the row carries (MEDIA.md §3): a
         -- space-separated set of image video audio file webxdc link.
         media         TEXT    NOT NULL DEFAULT '',
-        -- XEP-0372 mentions: a Tcl list of {begin end uri} dicts, the
-        -- offsets indexing `body` (v2).
+        -- Mentions (XEP-0372, XEP-0513): a Tcl list of Mention dicts
+        -- (begin end uri, and kind jid occupant_id role noping active where
+        -- set), the offsets indexing `body` (v2).
         mentions      TEXT    NOT NULL DEFAULT '',
         -- An invitation the row is (message.tcl, "Invites"): a Tcl dict of
         -- a group chat's (kind room) or a group call's (kind call), or ''; its

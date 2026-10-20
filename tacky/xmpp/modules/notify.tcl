@@ -23,9 +23,9 @@
 # the chat returns to its kind's default (DefaultPolicy: a room to muted
 # with mentions through, a 1:1 chat to unmuted) -- applied on every read,
 # so nothing has to fire at the moment it lapses. A room's timed mute may
-# say where it goes back to instead (Back, since 1.0.5: `all` or
-# `mentions`, the level the room had when `chats mute` muted it), so a
-# room that alerted on every message does so again. The policy is
+# say where it goes back to instead (Back, since 1.0.5: `all`, `mentions`
+# or `none`, the level the room had when `chats mute` muted it), so a room
+# that alerted on every message does so again and a silenced one stays so. The policy is
 # device-local here; the chatsync module mirrors it to the account's other
 # devices over PEP.
 #
@@ -35,7 +35,7 @@
 #   notify set -chat J ?-muted B? ?-mentions B? ?-until ""|never|<epoch>?
 #
 # For the other modules (not the wire):
-#   $client notify Back J            -> "" | all | mentions
+#   $client notify Back J            -> "" | all | mentions | none
 #   $client notify SetBack J B       ;# where a room's timed mute lapses to,
 #                                    ;# set before the `notify set` of the
 #                                    ;# mute; a set that leaves no timed
@@ -180,7 +180,9 @@ snit::type tacky_notify {
 
     # Where a room's timed mute lapses to: "" for the room's default (an
     # older device's mute, or one of a room that was silenced), `all` for
-    # every message, `mentions` for mentions only; a 1:1 chat has none. In
+    # every message, `mentions` for mentions only, `none` for silenced (a
+    # room muted outright for good, or by its XEP-0492 `never`, then muted
+    # for a time comes back silenced, not louder); a 1:1 chat has none. In
     # the account's settings beside notify_until.
     method Back {chat} {
         set all [$client setting get -key notify_back]
@@ -189,7 +191,7 @@ snit::type tacky_notify {
     }
 
     method SetBack {chat back} {
-        if {$back ni {all mentions} || ![string match {*\?join} $chat]} { set back "" }
+        if {$back ni {all mentions none} || ![string match {*\?join} $chat]} { set back "" }
         set all [$client setting get -key notify_back]
         if {$all eq "" || [catch {dict size $all}]} { set all {} }
         if {$back eq ""} {
@@ -207,6 +209,7 @@ snit::type tacky_notify {
         switch -- $back {
             all      { return {muted 0 mentions 1} }
             mentions { return {muted 1 mentions 1} }
+            none     { return {muted 1 mentions 0} }
         }
         return [DefaultPolicy $chat]
     }

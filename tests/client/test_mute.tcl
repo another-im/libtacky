@@ -432,3 +432,30 @@ test mute-back-round-trips-through-the-published-list \
         mute_lapse $room
         list $back [mute_policy $room]
     } -result {all {0 1 {}}}
+
+test mute-silenced-room-stays-silenced-after-a-timed-mute \
+    {a room silenced for good, then muted for a time, comes back silenced when that mute lapses, not on mentions only} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        tacky chats mute -acc $acc -jid $room
+        tacky chats mute -acc $acc -jid $room -until 3600
+        set back [$::_client notify Back $room]
+        mute_lapse $room
+        list $back [mute_policy $room] [dict get [$::_client notify ownLevel $room] level]
+    } -result {none {1 0 {}} none}
+
+test mute-an-older-devices-republish-keeps-our-back \
+    {a list republished by a device that knows no back (its entry for our timed room mute the same but for back) keeps the back here; an entry that changed the mute takes the default} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        set other other@conf.example.com?join
+        $::_client notify set -chat $room -muted 0
+        $::_client notify set -chat $other -muted 0
+        tacky chats mute -acc $acc -jid $room -until 3600
+        tacky chats mute -acc $acc -jid $other -until 3600
+        set until [lindex [mute_policy $room] 2]
+        set untilOther [lindex [mute_policy $other] 2]
+        mute_remote [list [list $room 1 0 $until] [list $other 1 1 $untilOther] \
+            [list alice@example.com 1 1 never]]
+        list [$::_client notify Back $room] [$::_client notify Back $other]
+    } -result {all {}}
