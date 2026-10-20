@@ -724,7 +724,7 @@ test groupcall-start-hosted {start makes a room of the call's own, lets the chat
             [xsearch $invite -get @multi] \
             [expr {[xsearch [gc_muji_written] preparing -get node] ne ""}] \
             [string map [list $call CALL] [lsearch -inline [gc_events] {<Started>*}]]
-    } -result [list muc.example.com 1 1 anyone {bob@example.com member} groupchat 1 1 true 1 \
+    } -result [list muc.example.com 1 1 anyone {bob@example.com admin} groupchat 1 1 true 1 \
         [list <Started> -jid CALL -chat $ROOM]]
 
 test groupcall-start-falls-back-to-own-service {a chat service that will not have us: our server's} \
@@ -848,7 +848,7 @@ test groupcall-hosted-leave-after-company {leaving once someone came says left, 
         list [lindex [gc_invite_sent $ROOM left] 1] [gc_invite_sent $ROOM retract]
     } -result {inv42 {}}
 
-test groupcall-hosted-admits-late-arrival {someone entering the chat mid-call is let into its room} \
+test groupcall-hosted-admits-late-arrival {someone entering the chat mid-call is let into its room, as an admin who can let others in} \
     {*}$groupcall_env -body {
         gc_room
         set call [gc_start_hosted]
@@ -856,10 +856,12 @@ test groupcall-hosted-admits-late-arrival {someone entering the chat mid-call is
         set affil ""
         foreach w [gc_written_to $call] {
             set item [xsearch $w query -ns http://jabber.org/protocol/muc#admin item -get node]
-            if {$item ne ""} { lappend affil [xsearch $item -get @jid] }
+            if {$item ne ""} {
+                lappend affil [xsearch $item -get @affiliation] [xsearch $item -get @jid]
+            }
         }
         set affil
-    } -result {carol@example.com}
+    } -result {admin carol@example.com}
 
 # The muc#admin requests of one kind we wrote to $jid: {id affiliation jid}
 # of each item, in order.
@@ -901,7 +903,42 @@ test groupcall-hosted-admits-chat-members {the chat's member list, once it comes
         c.conn clear
         c.conn feed [gc_presence dave -jid dave@example.com/laptop]
         list $admitted [lmap r [gc_admin_written $call set] { lrange $r 1 2 }]
-    } -result {{bob@example.com dave@example.com} {{member dave@example.com}}}
+    } -result {{bob@example.com dave@example.com} {{admin dave@example.com}}}
+
+# Someone else's hosted call, joined from $ROOM's invite with our affiliation
+# there $affil; its starter, alice, and bob are in it, and alice leaves.
+proc gc_join_hosted_as {affil} {
+    set call call@muc.example.com
+    c.groupcall join -jid $call -chat $::ROOM?join -id inv42
+    set nick [jid resource [gc_last_join]]
+    c.conn feed [gc_presence a1ice -room $call -jid alice@example.com/x \
+        -affiliation owner -contents [list audio [list $::OPUS_111]]]
+    c.conn feed [gc_presence b0b -room $call -jid $::BOB \
+        -affiliation admin -contents [list audio [list $::OPUS_111]]]
+    c.conn feed [gc_presence $nick -room $call -self 1 \
+        -jid user@test.example.com/res -affiliation $affil]
+    c.conn feed [gc_presence a1ice -room $call -jid alice@example.com/x \
+        -affiliation owner -type unavailable]
+    c.conn clear
+    return $call
+}
+
+test groupcall-hosted-admin-admits-after-the-starter-left {a participant the starter made an admin lets a late arrival to the chat into the call's room, as a member} \
+    {*}$groupcall_env -body {
+        gc_room
+        set call [gc_join_hosted_as admin]
+        c.conn feed [gc_presence carol -jid $CAROL]
+        list [c.groupcall in_call -jid $call] \
+            [lmap r [gc_admin_written $call set] { lrange $r 1 2 }]
+    } -result {1 {{member carol@example.com}}}
+
+test groupcall-hosted-member-admits-nobody {a participant that is only a member of the call's room, as a Dino-style call may make us, admits no late arrival} \
+    {*}$groupcall_env -body {
+        gc_room
+        set call [gc_join_hosted_as member]
+        c.conn feed [gc_presence carol -jid $CAROL]
+        list [c.groupcall in_call -jid $call] [gc_admin_written $call set]
+    } -result {1 {}}
 
 test groupcall-in-room-shared-nick-any-item {a nick shared with another device is caught whichever item comes first} \
     {*}$groupcall_env -body {

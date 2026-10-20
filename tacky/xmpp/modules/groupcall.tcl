@@ -92,14 +92,19 @@
 # presence arrives (the leg opens) or the wait runs out (item-not-found, as
 # for any unknown sid).
 #
-# Admission to a hosted call's room. Everyone in the chat is made a
-# *member*, the least a members-only room needs to let them in -- not an
-# owner (upstream's and Dino's choice), which would let any participant
-# reconfigure the room (make its JIDs hidden, open it), destroy it or throw
-# the others out. The starter, its owner, admits late arrivals to the chat
-# while it is in the call (OnChatPresence) and `invite`s; once it has left,
-# someone who arrives in the chat after that cannot enter. A call from Dino
-# gives us its own affiliation, and we admit with it whatever it allows.
+# Admission to a hosted call's room. The starter, its owner, makes everyone
+# in the chat an *admin* -- not an owner (upstream's and Dino's choice),
+# which would let any participant reconfigure the room (make its JIDs
+# hidden, open it), destroy it or throw the others out, but more than a
+# member, so that every participant can let someone in. Whoever of us is in
+# the call as owner or admin admits a late arrival to the chat
+# (OnChatPresence) and whom it `invite`s, so the call stays open to the
+# chat after the starter has left. An admin can grant no more than
+# membership (XEP-0045 §9.3; admin is an owner's to give, §10.6), so the
+# starter admits as admin and an admin as member (AdmitAs). The price: an
+# admin may ban a member. A call from Dino gives us its own affiliation,
+# and we admit with it whatever it allows; a member, as someone else's room
+# may make us, admits nobody.
 #
 # Sealed legs. A one-to-one call seals its DTLS fingerprints with OMEMO once
 # both sides announced a device in their JMI <propose/> and <proceed/>
@@ -1892,8 +1897,8 @@ snit::type tacky_groupcall {
         }]
     }
 
-    # Everyone in the call's chat, made a member of its room (see the
-    # header, "Admission"): a group chat's occupants whose real JIDs show,
+    # Everyone in the call's chat, let into its room (see the header,
+    # "Admission"): a group chat's occupants whose real JIDs show,
     # and its member lists when we may read them; a 1:1 chat's contact.
     method AdmitChat {room} {
         set chat [dict get $Calls($room) chat]
@@ -1925,14 +1930,22 @@ snit::type tacky_groupcall {
     method Admit {room jids} {
         if {![info exists Calls($room)]} return
         set me [jid norm [jid bare [$client cget -jid]]]
+        set as [$self AdmitAs $room]
         foreach bare $jids {
             if {![jid valid $bare]} continue
             set bare [jid norm [jid bare $bare]]
             if {$bare eq $me || $bare in [dict get $Calls($room) admitted]} continue
             dict lappend Calls($room) admitted $bare
-            $client muc affiliation -jid $room -target $bare -affiliation member \
+            $client muc affiliation -jid $room -target $bare -affiliation $as \
                 -onerror [mymethod OnAdmitRefused $room $bare]
         }
+    }
+
+    # The affiliation we let someone into $room's call with: admin from its
+    # owner, so they too can admit late arrivals; member from anyone else,
+    # an admin granting no more (the header, "Admission").
+    method AdmitAs {room} {
+        expr {[$client muc my_affiliation -jid $room] eq "owner" ? "admin" : "member"}
     }
 
     method OnAdmitRefused {room bare text} {
@@ -1946,7 +1959,8 @@ snit::type tacky_groupcall {
 
     # Someone entering a chat whose hosted call we are in is let into its
     # room, so a late arrival can still come to the call -- while our
-    # affiliation there lets us.
+    # affiliation there lets us: owner or admin, which every participant
+    # the starter admitted is, so it holds after the starter has left.
     method OnChatPresence {args} {
         set chat [jid norm [dict get $args -jid]]
         set occ [dict get $args -occupant]
