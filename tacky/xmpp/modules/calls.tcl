@@ -145,8 +145,17 @@
 # sid meanwhile waits with it. Legs emit no <Outgoing>/<Incoming>, send no
 # JMI <finish/> and leave no call row in any chat: the media events are the
 # same, and groupcall reports the call.
+# A leg is sealed as a one-to-one call is (OMEMO-verified DTLS below) when
+# both ends announced an OMEMO device in their room presence, the <muji/>
+# taking the place of the JMI <propose/>/<proceed/> (groupcall's header,
+# "Sealed legs"): groupcall hands the participant's device over with
+# -device, or answers PeerDevice for an inbound leg, only when it announced
+# ours as well (NoteLegDevice). The two announcements alone decide it: a
+# 1:1 chat's OMEMO switch has no say over a leg (WantsOmemo), since our
+# presence announced the device to everyone in the room and a participant
+# who announced theirs fails closed on a fingerprint we left unsealed.
 #
-#   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1?  ;# -> sid
+#   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1? ?-device $dev?  ;# -> sid
 #   $client calls LegState $sid   ;# {initiator accepted state jingle}, "" if gone
 #
 # Per-call state ([dict get $Calls $sid] dict):
@@ -429,7 +438,7 @@ snit::type tacky_calls {
     # JMI: the peer announced itself in the room, so this goes straight to
     # the ICE servers, the media and the session-initiate. Returns the sid.
     method StartGroupSession {args} {
-        array set opts {-room "" -peer "" -video 0}
+        array set opts {-room "" -peer "" -video 0 -device ""}
         array set opts $args
         if {![jid valid $opts(-room)] || ![jid valid $opts(-peer)]
                 || [jid resource $opts(-peer)] eq ""} {
@@ -439,6 +448,7 @@ snit::type tacky_calls {
         set sid [$self NewSid]
         dict set Calls $sid [$self NewCallDict $opts(-peer) 1 proceeded \
             [expr {$opts(-video) ? 1 : 0}] [jid norm [jid bare $opts(-room)]]]
+        $self NoteLegDevice $sid $opts(-device)
         $self ArmSetupTimer $sid
         $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
         return $sid
@@ -1334,6 +1344,11 @@ snit::type tacky_calls {
     method WantsOmemo {sid} {
         if {![$client has omemo]} { return 0 }
         set call [dict get $Calls $sid]
+        # A group-call leg: both ends announced a device, which is all
+        # (the file header, "Group-call legs").
+        if {[dict get $call group] ne ""} {
+            return [expr {[dict get $call omemo_device] ne ""}]
+        }
         return [expr {[dict get $call omemo_device] ne ""
                       && [$client omemo usableAnnounced [jid bare [dict get $call peer]]]}]
     }
@@ -1358,6 +1373,17 @@ snit::type tacky_calls {
         if {[$client omemo usableAnnounced $peer]} {
             $client omemo prepare_chat -jid $peer
         }
+    }
+
+    # A group-call leg's participant announced device $dev in its room
+    # presence and we announced ours there (groupcall decided both, "" when
+    # either did not): the leg is sealed, and the participant's keys are
+    # fetched now, as NoteAnnouncedDevice does for a JMI announcement.
+    method NoteLegDevice {sid dev} {
+        if {![$client has omemo] || ![dict exists $Calls $sid]} return
+        if {![string is integer -strict $dev] || $dev <= 0} return
+        dict set Calls $sid omemo_device $dev
+        $client omemo prepare_chat -jid [jid bare [dict get $Calls $sid peer]]
     }
 
     # Every DTLS fingerprint in a jingle node, sealed for $peer: the
@@ -3247,6 +3273,11 @@ snit::type tacky_calls {
         dict set Calls $sid [$self NewCallDict $from 0 proceeded \
             [expr {$answer ? 1 : 0}] [jid norm [jid bare $room]]]
         dict set Calls $sid video_remote $hasVideo
+        # Sealed when both of us announced a device in the room (the file
+        # header, "Group-call legs"); the fingerprint is opened next.
+        if {![catch {$client groupcall PeerDevice -room $room -peer $from} dev]} {
+            $self NoteLegDevice $sid $dev
+        }
         $self ArmSetupTimer $sid
         return opened
     }

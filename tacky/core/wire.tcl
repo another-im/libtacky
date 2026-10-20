@@ -418,7 +418,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}
         groupcall/list          {list {dict {hosted bool count int video bool preview {dict {}}}}}
         groupcall/in_call       bool
-        groupcall/get           {list {dict {hosted bool since int video bool camera bool preview {dict {}} count int participants {list {dict {joined bool video bool}}}}}}
+        groupcall/get           {list {dict {hosted bool since int video bool camera bool preview {dict {}} count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list}}}}}}
         caps/server_features    list
         caps/server_identities  {list {dict {}}}
         author/get              {dict {}}
@@ -582,7 +582,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
-        groupcall/<State>       {dict {hosted bool since int video bool camera bool preview {dict {}} count int participants {list {dict {joined bool video bool}}}}}
+        groupcall/<State>       {dict {hosted bool since int video bool camera bool preview {dict {}} count int participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list}}}}}
         tags/<Changed>          {dict {tags {list tag}}}
         autofetch/<Changed>     {dict {hosts list}}
         media/<HostCommand>     {dict {iceServers list on bool volume double inputVolume double outputVolume double}}

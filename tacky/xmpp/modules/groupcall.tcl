@@ -46,7 +46,8 @@
 # host that draws from one (upstream tacky's <State>, which quackchat's Qt
 # and Android frontends read): phase idle (a call in a room of ours we are
 # not in), joining, live or ended, and a row per occupant in the call, us
-# left out, with their leg's state, reason, warning and video stream. It
+# left out, with their leg's state, reason, warning, video stream and
+# security (the verdict and SAS of calls <Encryption> and <Security>). It
 # goes out at most once per room per event-loop turn and only when it
 # changed; ended once, with the reason ("" for our own leave); a last idle
 # with count 0 and nobody in it says there is nothing left to show. It is
@@ -100,6 +101,27 @@
 # someone who arrives in the chat after that cannot enter. A call from Dino
 # gives us its own affiliation, and we admit with it whatever it allows.
 #
+# Sealed legs. A one-to-one call seals its DTLS fingerprints with OMEMO once
+# both sides announced a device in their JMI <propose/> and <proceed/>
+# (calls.tcl, "OMEMO-verified DTLS"); a leg has no JMI, the room presence
+# being its ring, so the device rides there: a <device xmlns=NS_OMEMO_DTLS
+# id=.../> child of our <muji/>, as it is a child of <propose/>, in the
+# <preparing/> presence and the announcing one alike. This is our own
+# extension of the draft: Dino and Movim announce nothing there and keep
+# getting plaintext fingerprints. Ours is decided once per join (OwnDevice:
+# an OMEMO identity on our published list, as calls OwnOmemoDevice asks),
+# so every presence of the call says the same. A participant's device is
+# taken only from the room's presence of them with their real full JID in
+# it (OnPresence), kept with that JID, and handed to a leg only when the
+# leg goes to that very JID and we announced ours (PeerDevice): Dial passes
+# it to calls StartGroupSession, an inbound leg's OpenGroupLeg asks for it.
+# Such a leg's session-initiate and session-accept carry the fingerprint
+# sealed, a sealed one that will not open fails that leg closed
+# (security-error, as a 1:1 call does), the call going on with the others,
+# and a participant that announced nothing gets the plaintext as before.
+# Each leg's verdict and SAS (calls <Encryption>, <Security>) stand in its
+# participant's row of <State>.
+#
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability. Without it (datachannel) the camera reaches one leg, the
 # others only receive, and a <Warning> says so.
@@ -120,9 +142,13 @@
 #   preview  : the media preview held for the self-view, "" when none
 #   view     : its channel, {name $n} or {id $i}, {} until it is up
 #   expect   : nick -> the after id of the fallback dial (Tie-breaks)
+#   device   : the OMEMO device our <muji/> announces, "" for none (Sealed
+#              legs)
 #
 # Muji($room): every tracked room's view of the call, nick -> {preparing
-# 0|1 contents {media -> payload list}}, whether we are in it or not.
+# 0|1 contents {media -> payload list} device D djid J}, whether we are in
+# it or not; device the OMEMO device the occupant's <muji/> announced and
+# djid the real full JID the room gave with it ("" for none).
 #
 # Calls($room): a hosted call we are entering or in: {chat id ours met
 # admitted}, `id` the XEP-0482 invite id our accept/left/retract refer to,
@@ -141,6 +167,7 @@ snit::type tacky_groupcall {
     typevariable NS_RTP     urn:xmpp:jingle:apps:rtp:1
     typevariable NS_INVITES urn:xmpp:call-invites:0
     typevariable NS_MUC_USER http://jabber.org/protocol/muc#user
+    typevariable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
 
     typevariable PREPARE_TIMEOUT_MS 5000
     typevariable ECHO_TIMEOUT_MS 10000
@@ -206,7 +233,8 @@ snit::type tacky_groupcall {
                     <Warning> <VideoPreview> <Left>} {
             $client bus subscribe $self groupcall:$ev [mymethod StateOn $ev]
         }
-        foreach ev {<Active> <Warning> <VideoTrack> <VideoEnded> <Ended> <Failed>} {
+        foreach ev {<Active> <Warning> <VideoTrack> <VideoEnded> <Ended> <Failed>
+                    <Encryption> <Security>} {
             $client bus subscribe $self calls:$ev [mymethod StateOnLeg $ev]
         }
         foreach bus {muc mucHidden} {
@@ -546,6 +574,33 @@ snit::type tacky_groupcall {
         return [dict get $Rooms($room) video]
     }
 
+    # The OMEMO device a leg with $peer, of $room's call, is sealed for: the
+    # one their <muji/> announced, when the room gave it with this very
+    # real JID and we announced ours too; "" otherwise (Sealed legs).
+    method PeerDevice {args} {
+        array set opts {-room "" -peer ""}
+        array set opts $args
+        if {![jid valid $opts(-room)] || ![jid valid $opts(-peer)]} { return "" }
+        set room [jid norm [jid bare $opts(-room)]]
+        if {![info exists Rooms($room)] || [dict get $Rooms($room) device] eq ""} { return "" }
+        set nick [$self NickOf $room $opts(-peer)]
+        if {$nick eq "" || ![info exists Muji($room)] || ![dict exists $Muji($room) $nick]} {
+            return ""
+        }
+        set info [dict get $Muji($room) $nick]
+        set djid [dict getdef $info djid ""]
+        if {$djid eq "" || [jid norm $djid] ne [jid norm $opts(-peer)]} { return "" }
+        return [dict getdef $info device ""]
+    }
+
+    # Our device for this join's <muji/>, "" when there is none to announce:
+    # no OMEMO here, no identity yet, or one not on our published list.
+    method OwnDevice {} {
+        if {![$client has omemo]} { return "" }
+        set dev [$client omemo listed_device_id]
+        return [expr {$dev == 0 ? "" : $dev}]
+    }
+
     # Our leg $old with $nick gives way to a new initiate of theirs unless
     # its media is up: 1, and it is hung up as no news. Either it is ours,
     # unanswered, and their initiate crossed it (Tie-breaks), or it is one
@@ -669,7 +724,28 @@ snit::type tacky_groupcall {
             $self OnMujiGone $room $nick $isSelf
             return
         }
-        dict set Muji($room) $nick [dict create preparing $preparing contents $contents]
+        # Their OMEMO device (Sealed legs), only with the real JID the room
+        # gives in this presence: a device nobody can be tied to is none.
+        set dev ""
+        set djid ""
+        if {!$isSelf} {
+            set real [$client muc RealJid $room $nick]
+            set d [xsearch $muji device -ns $NS_OMEMO_DTLS -get @id]
+            if {$real ne "" && [jid resource $real] ne ""
+                    && [string is integer -strict $d] && $d > 0} {
+                set dev $d
+                set djid $real
+            }
+        }
+        set was [expr {[info exists Muji($room)] && [dict exists $Muji($room) $nick]
+            ? [dict getdef [dict get $Muji($room) $nick] device ""] : ""}]
+        dict set Muji($room) $nick [dict create preparing $preparing contents $contents \
+            device $dev djid $djid]
+        # Their keys fetched now, while the leg is still being set up.
+        if {$dev ne "" && $dev ne $was && [info exists Rooms($room)]
+                && [dict get $Rooms($room) device] ne ""} {
+            $client omemo prepare_chat -jid [jid bare $djid]
+        }
 
         if {$isSelf} {
             $self OnOwnEcho $room $preparing
@@ -771,7 +847,8 @@ snit::type tacky_groupcall {
         }
         dict set Rooms($room) payloads $payloads
         dict set Rooms($room) state announced
-        $client muc SetPresenceExtension $room $NS [list [$self ContentsNode $payloads]]
+        $client muc SetPresenceExtension $room $NS \
+            [list [$self ContentsNode $payloads [dict get $Rooms($room) device]]]
         $client emit groupcall <Joined> -jid $room {*}[$self ChatArgs $room]
         $client message PatchCallRows $room
 
@@ -801,8 +878,8 @@ snit::type tacky_groupcall {
             ? [dict getdef [dict get $Rooms($room) peers $nick] tries 0] : 0}]
         set video [expr {[dict get $Rooms($room) video]
                          && [dict exists $info contents video]}]
-        set sid [$client calls StartGroupSession \
-            -room $room -peer $real -video $video]
+        set sid [$client calls StartGroupSession -room $room -peer $real \
+            -video $video -device [$self PeerDevice -room $room -peer $real]]
         dict set Rooms($room) peers $nick \
             [dict create jid $real sid $sid video $video tries $tries]
         $client emit groupcall <PeerJoined> -jid $room -nick $nick \
@@ -860,7 +937,8 @@ snit::type tacky_groupcall {
         if {[catch {$self AgreedPayloads $room} payloads]} return
         if {$payloads eq [dict get $Rooms($room) payloads]} return
         dict set Rooms($room) payloads $payloads
-        $client muc SetPresenceExtension $room $NS [list [$self ContentsNode $payloads]]
+        $client muc SetPresenceExtension $room $NS \
+            [list [$self ContentsNode $payloads [dict get $Rooms($room) device]]]
     }
 
     # An occupant's presence lost its <muji>, or they left.
@@ -1062,12 +1140,15 @@ snit::type tacky_groupcall {
     #                    and with what video (<Joined>), the camera's toggle
     #                    (set_video; the join's video until then), the
     #                    call's last <Warning>. Gone with <Left>.
-    #   LegX($sid)     : {active warning stream} of a leg of ours: active
-    #                    1 once its calls <Active> came (connecting until
-    #                    then), its last <Warning> (cleared by <Active>),
-    #                    and its incoming <VideoTrack> (a frame stream's
-    #                    name, or on the host backend the track's id) until
-    #                    <VideoEnded>.
+    #   LegX($sid)     : {active warning stream security} of a leg of ours:
+    #                    active 1 once its calls <Active> came (connecting
+    #                    until then), its last <Warning> (cleared by
+    #                    <Active>), its incoming <VideoTrack> (a frame
+    #                    stream's name, or on the host backend the track's
+    #                    id) until <VideoEnded>, and what its calls
+    #                    <Encryption> and <Security> said (encryption device
+    #                    fingerprint trust sas sas_emoji sas_names), {}
+    #                    before either.
     #   SidRoom($sid)  : the room a leg is in, from <PeerJoined>.
     #   LegEnd($room)  : nick -> {leg ended|failed reason R}, a participant
     #                    whose leg ended while they stay in the call
@@ -1090,7 +1171,7 @@ snit::type tacky_groupcall {
             <PeerJoined> {
                 set sid [dict get $args -sid]
                 set SidRoom($sid) $room
-                set LegX($sid) {active 0 warning "" stream ""}
+                set LegX($sid) {active 0 warning "" stream "" security {}}
                 if {[info exists LegEnd($room)]} {
                     dict unset LegEnd($room) [dict get $args -nick]
                 }
@@ -1134,6 +1215,16 @@ snit::type tacky_groupcall {
                     [dict getdef $args -name [dict getdef $args -id ""]]
             }
             <VideoEnded> { dict set LegX($sid) stream "" }
+            <Encryption> - <Security> {
+                if {![info exists LegX($sid)]} return
+                set sec [dict get $LegX($sid) security]
+                foreach key {encryption device fingerprint trust sas sas_emoji sas_names} {
+                    if {[dict exists $args -$key]} {
+                        dict set sec $key [dict get $args -$key]
+                    }
+                }
+                dict set LegX($sid) security $sec
+            }
             <Ended> - <Failed> { unset -nocomplain LegX($sid) SidRoom($sid) }
         }
         $self Touch $room
@@ -1282,6 +1373,7 @@ snit::type tacky_groupcall {
             if {[dict get $LegX($sid) active]} { dict set p leg active }
             dict set p warning [dict get $LegX($sid) warning]
             dict set p stream [dict get $LegX($sid) stream]
+            set p [dict merge $p [dict get $LegX($sid) security]]
         }
         return $p
     }
@@ -1451,11 +1543,13 @@ snit::type tacky_groupcall {
             $client emit groupcall <Warning> -jid $room -reason \
                 "this media backend sends the camera to one participant at most"
         }
+        set device [$self OwnDevice]
         set Rooms($room) [dict create state preparing video $video mode mesh \
             payloads {} peers {} echoed 0 preview "" view {} expect {} \
+            device $device \
             timer [after $ECHO_TIMEOUT_MS [mymethod OnEchoTimeout $room]]]
         if {![info exists Muji($room)]} { set Muji($room) {} }
-        $client muc SetPresenceExtension $room $NS [list [$self PreparingNode]]
+        $client muc SetPresenceExtension $room $NS [list [$self PreparingNode $device]]
         if {$video} { $self OpenPreview $room }
     }
 
@@ -1866,9 +1960,12 @@ snit::type tacky_groupcall {
         }
     }
 
-    method PreparingNode {} {
+    # $device: our OMEMO device to announce beside it, "" for none (Sealed
+    # legs).
+    method PreparingNode {{device ""}} {
         return [j muji -ns $NS {
             j preparing
+            if {$device ne ""} { j device -ns $NS_OMEMO_DTLS -id $device }
         }]
     }
 
@@ -1876,7 +1973,7 @@ snit::type tacky_groupcall {
     # reads it (Movim does the same). The content name is the media name,
     # which is also the leg's m-line label (tacky_calls MID / VIDEO_MID):
     # XEP-0272 §3 matches session contents to conference ones by name.
-    method ContentsNode {payloads} {
+    method ContentsNode {payloads {device ""}} {
         return [j muji -ns $NS {
             dict for {media pts} $payloads {
                 j content -ns $NS_JINGLE -creator initiator -name $media {
@@ -1893,6 +1990,7 @@ snit::type tacky_groupcall {
                     }
                 }
             }
+            if {$device ne ""} { j device -ns $NS_OMEMO_DTLS -id $device }
         }]
     }
 

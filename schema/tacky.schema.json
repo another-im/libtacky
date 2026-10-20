@@ -564,12 +564,19 @@
       "kind": "object",
       "open": true,
       "fields": {
+        "device": {"type": "int", "doc": "Since 1.0.7. With `omemo`, the OMEMO device that sealed their fingerprint (calls <Security> device); null with `none`."},
+        "encryption": {"type": "string", "doc": "Since 1.0.7. The leg's verdict, as its calls <Encryption> and <Security> say it: `omemo` once their DTLS fingerprint came sealed with OMEMO and was opened (both of us announced a device in the call's presence), else `none`. Absent until the leg's <Security> (or <Encryption>) came, and with no leg."},
+        "fingerprint": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's identity fingerprint, for the badge (calls <Security> fingerprint); `\"\"` with `none`."},
         "jid": {"type": "jid", "required": true, "doc": "Their real bare JID; `\"\"` in a room that hides it."},
         "joined": {"type": "bool", "required": true, "doc": "They have announced the call (past <preparing/>)."},
         "leg": {"type": "string", "required": true, "doc": "Our leg with them: `expected` (none yet, or we are not in the call), `connecting`, `active`, `ended` (it ended while they stay in the call) or `failed` (it failed, or the room hides their address)."},
         "nick": {"type": "string", "required": true, "doc": "Their nick in the call's room."},
         "reason": {"type": "string", "required": true, "doc": "With `ended` or `failed`, why; `\"\"` otherwise."},
+        "sas": {"type": "list<int>", "doc": "Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls <Security> gives them, sealed or not. Absent before."},
+        "sas_emoji": {"type": "list<string>", "doc": "Since 1.0.7. The SAS as emoji (calls <Security> sas_emoji)."},
+        "sas_names": {"type": "list<string>", "doc": "Since 1.0.7. The SAS emoji's names (calls <Security> sas_names)."},
         "stream": {"type": "string", "required": true, "doc": "Their incoming video: a frame stream's name, or on the host backend the track's id; `\"\"` without."},
+        "trust": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's trust (calls <Security> trust); `\"\"` with `none`."},
         "video": {"type": "bool", "required": true, "doc": "They announced a video content."},
         "warning": {"type": "string", "required": true, "doc": "The leg's last calls <Warning>, cleared when its media comes up again."}
       }
