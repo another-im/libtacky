@@ -190,7 +190,7 @@ namespace eval ::tacky::core::wire {
             create join leave list
         }
         stickers {
-            import_pack packs remove_pack send
+            add import_pack packs remove_pack send
         }
         storage {
             cancel_pending clear_device_key clear_pin decrypt destroy encrypt
@@ -585,6 +585,7 @@ namespace eval ::tacky::core::wire {
         spaces/join {acc jid}
         spaces/leave {acc jid}
         spaces/list {acc}
+        stickers/add {acc url}
         stickers/import_pack {acc uri}
         stickers/packs {acc}
         stickers/remove_pack {acc id}

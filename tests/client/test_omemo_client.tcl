@@ -768,6 +768,61 @@ test omemo-client-double-envelope-and-the-v2-marker {a peer with a device on bot
             [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {1 {one for all} {one for all} {{urn:xmpp:omemo:2 OMEMO}} 1 1 {{one for all}}}
 
+# A XEP-0449 sticker (stickers send) is content like the body: under :2 its
+# <sticker/> and its XEP-0447 share ride inside the envelope, and nothing of
+# either stands beside the ciphertext.
+test omemo-client-sticker-rides-inside-the-v2-envelope {a sticker sent to an OMEMO chat has its <sticker/> and <file-sharing/> inside the :2 envelope with its name as the body, none beside the ciphertext, and its row is a sticker} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c omemo set_enabled -jid $ROMEO -value 1
+        catch {c omemo encrypt_message $ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        catch {c omemo encrypt_message $ROMEO warm-up}
+        ::test::omemoclient::settleClient
+        set pack [::tacky::core::xml::parse [::tacky::core::xml::write [::tacky_stickers::WithItem \
+            [j pack -ns urn:xmpp:stickers:0 { j name -ns urn:xmpp:stickers:0 -body Cats }] \
+            [j item -ns urn:xmpp:stickers:0 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j media-type -body image/webp
+                    j desc -body 😺
+                    j size -body 7996
+                    j dimensions -body 512x512
+                    j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA=
+                }
+                j sources -ns urn:xmpp:sfs:0 {
+                    j url-data -ns http://jabber.org/protocol/url-data -target https://ebala.net/sticker.webp
+                }
+            }]]]]
+        set info [::tacky_stickers::ParsePack $pack]
+        c stickers Keep $info
+        c conn clear
+        c stickers send -acc $::test::omemoclient::JBARE -jid $ROMEO -pack_id [dict get $info id] \
+            -sticker_id rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA=
+        ::test::omemoclient::settleClient
+        set s ""
+        foreach w [c conn get_written] {
+            if {[dict get $w tag] eq "message" && [xsearch $w -get @to] eq $ROMEO} { set s $w }
+        }
+        ::test::omemoclient::learnJuliet $::R v2
+        set content ""
+        foreach e [xsearch $s encrypted] {
+            if {[::xmpp::client::omemo::profileOf $e] ne "v2"} continue
+            set d [$::R decrypt $::test::omemoclient::JBARE [::xmpp::client::omemo::encFromNode $e]]
+            set content [lindex [xsearch [::tacky::core::xml::parse \
+                [encoding convertfrom utf-8 [dict get $d plaintext]]] content] 0]
+        }
+        set row [lindex [::test::omemoclient::latest $ROMEO] 0]
+        list [xsearch $content body -get body] [xsearch $content sticker -get @pack] \
+            [xsearch $content file-sharing file hash -get body] \
+            [xsearch $content file-sharing sources url-data -get @target] \
+            [llength [xsearch $s sticker]] [llength [xsearch $s file-sharing]] \
+            [expr {[xsearch $content sticker -get @pack] eq [dict get $info id]}] \
+            [dict get $row sticker] [dict get $row encryption]
+    } -result [list 😺 9DhEdfkrrcjVF+y+GJrRX2q3 \
+        rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= https://ebala.net/sticker.webp 0 0 1 1 omemo]
+
 test omemo-client-too-large-send-fails-the-row {an encrypted message over the server's stanza limit is refused by the session and its row fails with reason too-large, nothing written} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up

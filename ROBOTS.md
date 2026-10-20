@@ -856,6 +856,24 @@ before 2026-10-12; `test_messagestore.tcl`'s
 `messagestore-id-lookups-take-the-indexes-not-the-chat` counts the VM's
 instructions.
 
+**Stickers (XEP-0449 0.2.0, 1.0.6).** stickers.tcl keeps the account's
+packs in two tables made in place (STICKER_SQL, and chat_message's
+`sticker`/`sticker_pack` in STICKER_COLUMNS), so the version stays 5 and a
+1.0.5 build still opens the store; a pack row holds the `<pack/>` as
+verified, which is what is republished, so the hash never moves under it.
+The pack hash is §4.3.2 read to the letter (`PackHash`): each name/summary
+as element name, xml:lang, text, each followed by 0x1f, then 0x1e; each
+item as desc then 0x1e, then its hashes as algo, text, each followed by
+0x1f, then 0x1e, sorted, then 0x1d; each half sorted bytewise, joined and
+closed by 0x1c; text untrimmed. The XEP's example cannot check it (its
+pack's `<!-- ... -->` hides items), so `test_stickers.tcl` pins it to an
+independent reading in Python; a pack that does not verify, or whose item
+id is not its hash's first 24 characters, is refused, which is the risk to
+watch when another client's packs first arrive. A sticker goes out through
+`message send -sticker` (internal), its nodes as content (`extra`), so it
+rides inside the OMEMO 2 envelope and a retry rebuilds it from the row
+(`StickerNodes`, the attachment's `hashes`, dropped from served rows).
+
 **Sign-in, in detail.** `account add` stores the account before anything is
 verified, hence `account remove` on `<AuthError>`. `<ConnError>` retries
 show as `<State>` `waiting` with `retry_in`. `trust_certificate` pins that
