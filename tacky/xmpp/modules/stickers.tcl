@@ -197,7 +197,18 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker pack is served as item $itemId, but its <hash/> makes its id $id"
             return
         }
-        $self Keep $info
+        # A pack only declares its id: one that names a pack held already
+        # replaces it only when it is the same pack, or when tacky's own
+        # hash agrees with what it declares.
+        if {[$self Has $id] && ![dict get $info verified]
+                && [$self PackXml $id] ne [dict get $info xml]} {
+            Fail $onerror "The sticker pack declares the id $id of a different pack held here; not imported"
+            return
+        }
+        if {[catch {$self Keep $info} err]} {
+            Fail $onerror "The sticker pack cannot be kept: $err"
+            return
+        }
         if {![dict get $info restricted]} {
             $self Publish $id $pack
         }
@@ -231,7 +242,14 @@ snit::type tacky_stickers {
         set command [dict getdef $args -command ""]
         set onerror [dict getdef $args -onerror ""]
         if {![regexp -nocase {^https?://[^/?#]+} $url]} {
-            error "stickers add: -url must be an https: URL, not \"$url\""
+            error "stickers add: -url must be an https: URL (plain http only to this machine), not \"$url\""
+        }
+        # The image's bytes land in a file: a memory answer is text (UTF-8,
+        # tacky::http Complete) and would not be the image. A backend that
+        # writes no file (the browser worker's `memory`, `none`) cannot add.
+        set backend [[$client cget -owner] transfer cget -backend]
+        if {$backend ni {builtin host}} {
+            error "stickers add: the transfer backend `$backend` writes no files; the image cannot be fetched here"
         }
         set packId [dict getdef $args -pack_id ""]
         if {$packId ne ""} {
@@ -323,14 +341,13 @@ snit::type tacky_stickers {
         } else {
             $self Keep $info
         }
-        $self Publish $newId $pack
+        # The old item goes only once the new one is on the node, so a
+        # refused publish leaves the node with the pack it had.
+        set then ""
         if {$packId ne "" && $packId ne $newId} {
-            $self Retract $packId [list apply {{id stanza} {
-                if {[xsearch $stanza -get @type] eq "error"} {
-                    jlog warn "stickers: could not retract the old pack $id: [stanza_error_text $stanza]"
-                }
-            }} $packId]
+            set then [mymethod RetractOld $packId]
         }
+        $self Publish $newId $pack "" $then
         $client emit stickers <PacksChanged>
         Answer $command $hash
     }
@@ -372,13 +389,26 @@ snit::type tacky_stickers {
             -command [mymethod OnOwnItems]
     }
 
-    # The node's packs this store lacks are taken; an error (no node yet,
-    # no PEP) leaves the store as it is.
+    # The node is the account's list: its packs this store lacks are
+    # taken, and every unrestricted pack held here that the node no longer
+    # has is forgotten (another device removed it, or `add` moved it to a
+    # new id while this one was offline). An error (no node yet, no PEP)
+    # leaves the store as it is.
     method OnOwnItems {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} return
         set changed 0
+        set onNode {}
         foreach item [xsearch $stanza pubsub items item] {
+            lappend onNode [xsearch $item -get @id]
             incr changed [$self TakeOwn $item]
+        }
+        set db [$self Db]
+        set acc [$client account_id]
+        foreach id [$db eval {SELECT id FROM sticker_pack WHERE account_id = $acc AND restricted = 0}] {
+            if {$id ni $onNode} {
+                $self Forget $id
+                set changed 1
+            }
         }
         if {$changed} { $client emit stickers <PacksChanged> }
     }
@@ -393,7 +423,10 @@ snit::type tacky_stickers {
             jlog warn "stickers: the pack $itemId on our own node has no <hash/> or one that does not make that id; not taken"
             return 0
         }
-        $self Keep $info
+        if {[catch {$self Keep $info} err]} {
+            jlog warn "stickers: the pack $itemId on our own node cannot be kept: $err"
+            return 0
+        }
         return 1
     }
 
@@ -422,21 +455,34 @@ snit::type tacky_stickers {
         if {$changed} { $client emit stickers <PacksChanged> }
     }
 
-    method Publish {id pack {fields ""}} {
+    # Publish a pack as item $id of our node; $then runs once the server
+    # has taken it.
+    method Publish {id pack {fields ""} {then ""}} {
         if {$fields eq ""} { set fields $PublishOptions }
         if {$fields eq "none"} { set fields {} }
         set item [j item -id $id { j #as-is $pack }]
         $client pubsub publishItem $NS $item $fields \
-            [mymethod OnPublished $id $pack [expr {[llength $fields] > 0}]]
+            [mymethod OnPublished $id $pack [expr {[llength $fields] > 0}] $then]
     }
 
-    method OnPublished {id pack withOptions stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} return
+    method OnPublished {id pack withOptions then stanza} {
+        if {[xsearch $stanza -get @type] ne "error"} {
+            if {$then ne ""} { {*}$then }
+            return
+        }
         if {$withOptions && [llength [xsearch $stanza error precondition-not-met -ns $NS_PUBSUB_ERRORS]]} {
-            $self Publish $id $pack none
+            $self Publish $id $pack none $then
             return
         }
         jlog warn "stickers: could not publish the pack $id: [stanza_error_text $stanza]"
+    }
+
+    method RetractOld {id} {
+        $self Retract $id [list apply {{id stanza} {
+            if {[xsearch $stanza -get @type] eq "error"} {
+                jlog warn "stickers: could not retract the old pack $id: [stanza_error_text $stanza]"
+            }
+        }} $id]
     }
 
     method Retract {id command} {
@@ -661,16 +707,24 @@ snit::type tacky_stickers {
             if {[lindex $pair 0] eq "sha-256"} { set pick $pair; break }
         }
         set size [string trim [xsearch $file size -get body]]
-        if {![string is entier -strict $size] || $size < 0} { set size 0 }
+        if {![string is entier -strict $size] || $size < 0 || $size >= 2**53} { set size 0 }
         set att [MergeFileMetadata {width 0 height 0} $file]
         set urls {}
         foreach target [xsearch $item sources -ns $NS_SFS url-data -gather @target] {
-            if {[is_remote_attachment_url $target]} { lappend urls $target }
+            if {[StickerUrl $target]} { lappend urls $target }
         }
         dict create id [lindex $pick 1] hash [join $pick :] \
             mime [string trim [xsearch $file media-type -get body]] name $desc \
             size $size width [dict get $att width] height [dict get $att height] \
             urls $urls suggest [xsearch $item suggest -gather body]
+    }
+
+    # Whether a pack's source is one a sticker may be sent with in a
+    # cleartext <url-data/>: https, or plain http to this machine (what the
+    # transfer allows). Never an aesgcm:// URL, whose fragment is its key.
+    proc StickerUrl {url} {
+        if {[regexp -nocase {^https://[^/?#\s]+} $url]} { return 1 }
+        regexp -nocase {^http://(127(\.[0-9]+){3}|localhost|\[::1\])(:[0-9]+)?(/|$)} $url
     }
 
     # The <desc/> of a <file/> that carries no xml:lang.

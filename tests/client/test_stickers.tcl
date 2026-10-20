@@ -318,7 +318,7 @@ test stickers-add-makes-my-stickers {add fetches the image, hashes it, reads Web
         http://127.0.0.1:*/sticker.webp] 1 1 1] \
     -match glob
 
-test stickers-add-again-moves-the-pack-to-a-new-id {a second sticker gives the pack a new hash and id in the same place: the new item published, the old one retracted; the same file again changes nothing} \
+test stickers-add-again-moves-the-pack-to-a-new-id {a second sticker gives the pack a new hash and id in the same place: the new item published, and the old one retracted once the server has it; the same file again changes nothing} \
     {*}$common -body {
         set base [st_serve]
         set ::st_routes [dict create /a.webp [list image/webp [webp_bytes 4000]] \
@@ -330,6 +330,8 @@ test stickers-add-again-moves-the-pack-to-a-new-id {a second sticker gives the p
         st_call $::_client stickers add -acc $acc -url $base/b.webp -pack_id $first
         st_wait
         set p [lindex [tacky stickers packs -acc $acc] 0]
+        set early [st_last_iq retract]
+        st_answer [st_last_iq publish]
         set ret [st_last_iq retract]
         set pubs [llength [lmap st [$::_client conn get_written] {
             if {[llength [xsearch $st pubsub publish]] == 0} continue; set st }]]
@@ -342,10 +344,10 @@ test stickers-add-again-moves-the-pack-to-a-new-id {a second sticker gives the p
         set bad [st_wait]
         list [expr {[dict get $p id] ne $first}] [llength [tacky stickers packs -acc $acc]] \
             [lmap s [dict get $p stickers] { dict get $s name }] \
-            [expr {[xsearch $ret pubsub retract item -get @id] eq $first}] $pubs \
+            $early [expr {[xsearch $ret pubsub retract item -get @id] eq $first}] $pubs \
             [expr {$again eq [list [dict get $p id] 2]}] [lindex $bad 0] \
             [string match "*not an image*" [lindex $bad 1]]
-    } -result {1 1 {a b} 1 2 1 error 1}
+    } -result {1 1 {a b} {} 1 2 1 error 1}
 
 test stickers-image-info-reads-the-headers {PNG, WebP (lossy, lossless, extended), GIF and JPEG give their sizes; AVIF its type; anything else nothing} -body {
     set png "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR[binary format IuIu 300 200]"
@@ -431,4 +433,139 @@ test stickers-packs-cross-the-wire-typed {a StickerPack crosses the JSON wire wi
         restricted 0 stickers [list [dict create id S hash sha-256:S mime image/png name x size 5 \
             width 2 height 3 url https://u suggest {+1 ok}]]]]
 } -result {[{"id":"I","hash":"H","name":"N","summary":"","restricted":false,"stickers":[{"id":"S","hash":"sha-256:S","mime":"image/png","name":"x","size":5,"width":2,"height":3,"url":"https://u","suggest":["+1","ok"]}]}]}
+st_stop
+
+# -- review fixes ----------------------------------------------------------------
+
+test stickers-a-refused-publish-keeps-the-old-item {when the server refuses the changed pack's publish the old item is never retracted; a precondition-not-met is retried bare and retracts on its success} \
+    {*}$common -body {
+        set base [st_serve]
+        set ::st_routes [dict create /a.webp [list image/webp [webp_bytes 4000]] \
+                                     /b.webp [list image/webp [webp_bytes 5000]] \
+                                     /c.webp [list image/webp [webp_bytes 6000]]]
+        st_call $::_client stickers add -acc $acc -url $base/a.webp
+        st_wait
+        st_answer [st_last_iq publish]
+        set first [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+        st_call $::_client stickers add -acc $acc -url $base/b.webp
+        st_wait
+        st_answer [st_last_iq publish] error {
+            j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set refused [st_last_iq retract]
+        set second [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+        st_call $::_client stickers add -acc $acc -url $base/c.webp
+        st_wait
+        st_answer [st_last_iq publish] error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }
+        set bare [st_last_iq publish]
+        set before [st_last_iq retract]
+        st_answer $bare
+        st_stop
+        list $refused [llength [xsearch $bare pubsub publish-options]] $before \
+            [expr {[xsearch [st_last_iq retract] pubsub retract item -get @id] eq $second}]
+    } -result {{} 0 {} 1}
+
+test stickers-a-huge-size-is-no-size {a stranger's pack whose <size/> is past 2**53 imports with size 0, and on our node it neither stops the packs after it} \
+    {*}$common -body {
+        set pack [::tacky::core::xml::parse [string map {<size>67016</size> <size>123456789012345678901234567890</size>} \
+            [::tacky::core::xml::write [xep_pack]]]]
+        st_call $::_client stickers import_pack -acc $acc \
+            -uri "xmpp:romeo@montague.lit?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $XEP_ID]"
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is $pack } }
+            }
+        }
+        set imported [list $::st_r [dict get [lindex [dict get [lindex [tacky stickers packs -acc $acc] 0] stickers] 1] size]]
+        $::_client stickers Forget $XEP_ID
+        set other [::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is $pack }
+                    j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] }
+                }
+            }
+        }
+        list $imported [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]
+    } -result [list [list [list ok $XEP_ID] 0] [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4]]
+
+test stickers-login-forgets-what-the-node-no-longer-has {a fresh session's read of our node forgets every unrestricted pack held here that the node lacks, so a stale "My stickers" goes, and keeps a restricted one} \
+    {*}$common -body {
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack [::tacky::core::xml::parse \
+            [string map {<name>Marsey the Cat</name> {<name>My stickers</name>} </summary> {</summary><restricted/>}} \
+                [::tacky::core::xml::write [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]]]]
+        set stale [::tacky::core::xml::parse [string map {<name>Marsey the Cat</name> {<name>My stickers</name>}} \
+            [::tacky::core::xml::write [xep_pack Abcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=]]]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack $stale]
+        set fresh [::tacky::core::xml::parse [string map {<name>Marsey the Cat</name> {<name>My stickers</name>}} \
+            [::tacky::core::xml::write [xep_pack ZZcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=]]]]
+        $::_client conn fire_ready 0
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id ZZcdefghijklmnopqrstuvwx { j #as-is $fresh }
+                }
+            }
+        }
+        list [lmap p [tacky stickers packs -acc $acc] { list [dict get $p id] [dict get $p restricted] }] \
+            [$::_client stickers OwnPackId] [st_changed]
+    } -result {{{EpRv28DHHzFrE4zd+xaNpVb4 1} {ZZcdefghijklmnopqrstuvwx 0}} ZZcdefghijklmnopqrstuvwx 1}
+
+test stickers-import-of-a-held-id-must-be-the-same-pack {an unverified pack declaring the id of a pack held here is refused when it is another pack, and taken when it is the same} \
+    {*}$common -body {
+        set held [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]
+        $::_client stickers Keep [::tacky_stickers::ParsePack $held]
+        set other [::tacky::core::xml::parse [string map {Marsey Mallory} [::tacky::core::xml::write $held]]]
+        set out {}
+        foreach pack [list $other $held] {
+            st_call $::_client stickers import_pack -acc $acc \
+                -uri "xmpp:romeo@montague.lit?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode EpRv28DHHzFrE4zd+xaNpVb4]"
+            st_answer [st_last_iq items] result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is $pack } }
+                }
+            }
+            lappend out [lindex $::st_r 0]
+        }
+        list $out [dict get [lindex [tacky stickers packs -acc $acc] 0] name] \
+            [string match "*different pack*" [lindex $::st_r 1]]
+    } -result {{error ok} {Marsey the Cat} 0}
+
+test stickers-only-https-sources-are-kept {a pack item's aesgcm:// and remote http sources are dropped, https and loopback http kept} -body {
+    set item [::tacky::core::xml::parse {<item xmlns='urn:xmpp:stickers:0'><file xmlns='urn:xmpp:file:metadata:0'><desc>x</desc><hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>AAAA</hash></file><sources xmlns='urn:xmpp:sfs:0'><url-data xmlns='http://jabber.org/protocol/url-data' target='aesgcm://h.example/a.png#00112233'/><url-data xmlns='http://jabber.org/protocol/url-data' target='http://h.example/b.png'/><url-data xmlns='http://jabber.org/protocol/url-data' target='https://h.example/c.png'/><url-data xmlns='http://jabber.org/protocol/url-data' target='http://127.0.0.1:8080/d.png'/></sources></item>}]
+    dict get [::tacky_stickers::ParseItem $item] urls
+} -result {https://h.example/c.png http://127.0.0.1:8080/d.png}
+
+test stickers-add-says-plain-http-is-for-this-machine {the URL error says plain http is only for this machine} \
+    {*}$common -body {
+        catch {$::_client stickers add -acc $acc -url ftp://x/y.webp} e
+        string match "*https: URL (plain http only to this machine)*" $e
+    } -result 1
+
+test stickers-add-refuses-a-backend-that-writes-no-files {on the memory transfer backend add is refused before anything is fetched or made} \
+    {*}[tacky_env -mock conn -account $acc -backend-args {-transfer memory}] -body {
+        catch {$::_client stickers add -acc $acc -url https://h.example/s.webp} e
+        string match "*backend `memory` writes no files*" $e
+    } -result 1
+
+test stickers-a-sourceless-share-beside-oob-is-no-sticker {a <sticker/> beside a sourceless <file-sharing/> whose file came by OOB is not a sticker} \
+    {*}$common -body {
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -id s9 {
+            j body -body https://h.example/f.png
+            j sticker -ns urn:xmpp:stickers:0
+            j #as-is [::tacky::core::xml::parse {<file-sharing xmlns='urn:xmpp:sfs:0'><file xmlns='urn:xmpp:file:metadata:0'><media-type>image/png</media-type></file><sources/></file-sharing>}]
+            j x -ns jabber:x:oob { j url -body https://h.example/f.png }
+        }]
+        set r [lindex [st_latest alice@example.com] 0]
+        list [dict get $r content type] [dict get $r sticker]
+    } -result {media 0}
+
 st_stop

@@ -7171,7 +7171,7 @@ snit::type tacky_message {
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
         # XEP-0449: a share with a <sticker/> beside it is a sticker.
-        lassign [ParseSticker $msgNode $attachments] sticker stickerPack
+        lassign [ParseSticker $msgNode $body $attachments] sticker stickerPack
         if {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
                 && [llength $attachments] == 0} {
             return ""
@@ -8164,14 +8164,18 @@ proc StickerNodes {pack att} {
 }
 
 # A received message is a XEP-0449 sticker when a <sticker/> rides beside a
-# <file-sharing/> that made an attachment: {1 pack} then, the pack the
-# sticker's pack attribute names ("" for none), else {0 ""}. Our own reader
-# takes the nodes where the message module takes every share's: the
-# message, or the OMEMO 2 envelope synthesised onto it.
-proc ParseSticker {msgNode attachments} {
+# <file-sharing/> that itself made the row's attachment (not a sourceless
+# share beside an OOB or SIMS link, which would make a sticker of that
+# file): {1 pack} then, the pack the sticker's pack attribute names ("" for
+# none), else {0 ""}. Our own reader takes the nodes where the message
+# module takes every share's: the message, or the OMEMO 2 envelope
+# synthesised onto it.
+proc ParseSticker {msgNode body attachments} {
     set node [lindex [xsearch $msgNode sticker -ns urn:xmpp:stickers:0] 0]
-    if {$node eq "" || [llength $attachments] == 0
-            || [llength [xsearch $msgNode file-sharing -ns urn:xmpp:sfs:0]] == 0} {
+    if {$node eq "" || [llength $attachments] == 0} { return {0 ""} }
+    set sfs [lmap a [ExtractSfsAttachments $msgNode $body] { dict get $a url }]
+    if {[lsearch -exact $sfs [dict get [lindex $attachments 0] url]] < 0
+            || [dict get [lindex $attachments 0] url] eq ""} {
         return {0 ""}
     }
     set pack [string trim [xsearch $node -get @pack]]

@@ -8718,7 +8718,7 @@
       "methods": {
         "add": {
           "kind": "request",
-          "doc": "Add one image at an https: URL (plain http only to this machine) to one of the account's packs as a sticker: fetched (4 MiB at most), its sha-256 taken, its media type and size in pixels read off its first bytes (PNG, WebP, GIF and JPEG; AVIF by its type alone; anything else is the error), and added as the pack's last item with the URL as its source. The pack is pack_id's, else the account's own \"My stickers\", made when it has none. A pack that changes has a new hash and so a new id: it keeps its place, the new item is published to the account's own node and the old one retracted, and <PacksChanged> follows. The same file already in the pack changes nothing. Answers the sticker's id (Sticker.id).",
+          "doc": "Add one image at an https: URL (plain http only to this machine) to one of the account's packs as a sticker: fetched (4 MiB at most), its sha-256 taken, its media type and size in pixels read off its first bytes (PNG, WebP, GIF and JPEG; AVIF by its type alone; anything else is the error), and added as the pack's last item with the URL as its source. The pack is pack_id's, else the account's own \"My stickers\", made when it has none. A pack that changes has a new hash and so a new id: it keeps its place, the new item is published to the account's own node and the old one retracted, and <PacksChanged> follows. The same file already in the pack changes nothing. Answers the sticker's id (Sticker.id). Refused on a transfer backend that writes no files (`memory`, `none`): a memory answer is text, not the image.",
           "since": "1.0.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

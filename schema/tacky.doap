@@ -1037,8 +1037,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0513.html"/>
-        <xmpp:status>partial</xmpp:status>
-        <xmpp:version>0.1.0</xmpp:version>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:note>Explicit Mentions</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

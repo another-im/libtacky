@@ -1136,6 +1136,33 @@ test backup-format-every-facet-of-a-stored-row-survives \
     } -result [list quoted=1 client-throughout=0 password=1 {facets=5 1 1 hi} raw=1 1 {thread=t1 p0} built=1 1 1 label=Romeo \
         {invite=link {{begin 0 end 5 uri xmpp:juliet@capulet.lit}} {kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1} call@muc.lit inv1 missed}]
 
+test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        set pack {<pack xmlns='urn:xmpp:stickers:0'><name>Cats</name><item><file xmlns='urn:xmpp:file:metadata:0'><media-type>image/webp</media-type><desc>😺</desc><size>7996</size><dimensions>512x512</dimensions><hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA=</hash></file><sources xmlns='urn:xmpp:sfs:0'><url-data xmlns='http://jabber.org/protocol/url-data' target='https://ebala.net/sticker.webp'/></sources></item><restricted/><hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=</hash></pack>}
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, attachments, sticker, sticker_pack)
+                VALUES (1, 'romeo@montague.lit', 1000, 'romeo@montague.lit', '😺', 's-1',
+                        '{url https://ebala.net/sticker.webp type image name sticker.webp}', 1, 'EpRv28DHHzFrE4zd+xaNpVb4')}
+            $db eval {INSERT INTO sticker_pack(account_id, id, hash, name, summary, restricted, position, xml)
+                VALUES (1, 'EpRv28DHHzFrE4zd+xaNpVb4', 'EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=', 'Cats', '', 1, 3, $pack)}
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            list [$db eval {SELECT sticker, sticker_pack FROM chat_message WHERE server_id = 's-1'}] \
+                [$db eval {SELECT id, name, restricted, position, xml = $pack FROM sticker_pack}] \
+                [$db eval {SELECT pack_id, id, mime, name, size, width, urls FROM sticker}]
+        }
+    } -result {{1 EpRv28DHHzFrE4zd+xaNpVb4} {EpRv28DHHzFrE4zd+xaNpVb4 Cats 1 3 1} {EpRv28DHHzFrE4zd+xaNpVb4 rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= image/webp 😺 7996 512 https://ebala.net/sticker.webp}}
+
 test backup-format-bookmarks-travel-as-conferences-and-an-unreadable-one-verbatim \
     {bookmarks are Tcl dicts in the store and XEP-0402 conferences in the document, every field and the extensions subtree included; a value that is not a dict this build reads travels verbatim instead of being dropped} \
     -setup {
