@@ -157,6 +157,7 @@
 #
 #   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1? ?-device $dev?  ;# -> sid
 #   $client calls LegState $sid   ;# {initiator accepted state jingle}, "" if gone
+#   $client calls TakeSealFailure $sid  ;# 1 once if the failed leg failed on its seal
 #
 # Per-call state ([dict get $Calls $sid] dict):
 #   peer       : remote JID (bare until proceeded, then full)
@@ -325,6 +326,10 @@ snit::type tacky_calls {
     # initiate groupcall holds (file header, "Group-call legs"), and what its
     # sender sent for the same sid since.
     variable HeldInitiates [dict create]
+    # sid -> 1: a group-call leg that failed closed on its seal (FailCall
+    # with security-error, or the participant's own security-error), until
+    # groupcall takes it (TakeSealFailure) on that leg's <Failed>.
+    variable SealFailed [dict create]
     # How much of one held sid is kept beside its initiate.
     typevariable MAX_HELD_STANZAS 64
 
@@ -1375,6 +1380,16 @@ snit::type tacky_calls {
         }
     }
 
+    # Whether the group-call leg $sid, just failed, failed closed on its
+    # seal (SealFailed): 1 once, 0 otherwise. groupcall asks it on the leg's
+    # <Failed> and does not dial such a leg again (its header, "Sealed
+    # legs").
+    method TakeSealFailure {sid} {
+        if {![dict exists $SealFailed $sid]} { return 0 }
+        dict unset SealFailed $sid
+        return 1
+    }
+
     # A group-call leg's participant announced device $dev in its room
     # presence and we announced ours there (groupcall decided both, "" when
     # either did not): the leg is sealed, and the participant's keys are
@@ -1487,6 +1502,9 @@ snit::type tacky_calls {
     # peer with the reason that names the fault.
     method FailCall {sid reason {jingleReason general-error} {text ""}} {
         set call [dict get $Calls $sid]
+        if {$jingleReason eq "security-error" && [dict get $call group] ne ""} {
+            dict set SealFailed $sid 1
+        }
         $self TeardownMedia $sid
         $self SendTerminate $sid [dict get $call peer] $jingleReason $text
         $self Finish $sid failed $reason Failed
@@ -3222,6 +3240,9 @@ snit::type tacky_calls {
         set reason [lindex [lsearch -all -inline -not -exact \
             [xsearch $jingle reason * -gather tag] text] 0]
         if {$reason in $FAULTS} {
+            if {$reason eq "security-error" && [dict get $Calls $sid group] ne ""} {
+                dict set SealFailed $sid 1
+            }
             set why "the peer reported $reason"
             set text [xsearch $jingle reason text -get body]
             if {$text ne ""} { append why ": $text" }

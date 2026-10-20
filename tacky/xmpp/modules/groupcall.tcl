@@ -81,7 +81,8 @@
 #
 # Redials. A leg that ends while both of us still announce the call (ICE
 # failed, the setup timed out, our initiate was refused) is dialled again,
-# by the same rule (MaybeRedial), up to MAX_REDIALS times in a row.
+# by the same rule (MaybeRedial), up to MAX_REDIALS times in a row; one
+# that failed closed on its seal is not (Sealed legs).
 #
 # Held initiates. A joiner's session-initiate can reach us before the MUC
 # broadcast of the presence that announces them: the two travel different
@@ -125,7 +126,12 @@
 # (security-error, as a 1:1 call does), the call going on with the others,
 # and a participant that announced nothing gets the plaintext as before.
 # Each leg's verdict and SAS (calls <Encryption>, <Security>) stand in its
-# participant's row of <State>.
+# participant's row of <State>. A leg that failed closed on its seal, by
+# our security-error or the participant's (calls TakeSealFailure), is not
+# dialled again (Redials are for transport and ICE drops): its row stays
+# failed with encryption `failed` and what was known of the device, for
+# the host to show as not verified and the person to decide; a new leg
+# comes only from the participant's own initiate or their next arrival.
 #
 # Video needs one camera feeding every leg: the backend's sharedCapture
 # capability. Without it (datachannel) the camera reaches one leg, the
@@ -212,6 +218,8 @@ snit::type tacky_groupcall {
     variable StateX -array {}
     variable LegX -array {}
     variable LegEnd -array {}
+    # sid -> 1: a leg OnLegEnded found failed on its seal, for its <PeerLeft>.
+    variable SealFail -array {}
     variable SidRoom -array {}
     variable Dirty -array {}
     variable Sent -array {}
@@ -1074,6 +1082,11 @@ snit::type tacky_groupcall {
     # crossing leg we gave up (Superseded) is no news at all.
     method OnLegEnded {how args} {
         set sid [dict get $args -sid]
+        # A leg that failed closed on its seal (Sealed legs) is not dialled
+        # again: the same seal would fail the same way, or a server in the
+        # middle would get as many tries as it likes.
+        set sealFailed [expr {$how eq "failed"
+            && ![catch {$client calls TakeSealFailure $sid} f] && $f}]
         if {[info exists Superseded($sid)]} {
             unset Superseded($sid)
             return
@@ -1084,6 +1097,7 @@ snit::type tacky_groupcall {
                 dict set Rooms($room) peers $nick sid ""
                 set reason [expr {$how eq "failed" && [dict exists $args -reason]
                                   ? [dict get $args -reason] : "session ended"}]
+                if {$sealFailed} { set SealFail($sid) 1 }
                 $client emit groupcall <PeerLeft> -jid $room -nick $nick \
                     -peer [dict get $peer jid] -sid $sid -reason $reason
                 # A peer that refuses our session does not see us in the
@@ -1096,7 +1110,11 @@ snit::type tacky_groupcall {
                         -reason "$nick does not see you in the call; is another\
                             device of yours in this room as $me?"
                 }
-                $self MaybeRedial $room $nick
+                if {$sealFailed} {
+                    $self CancelExpect $room $nick
+                } else {
+                    $self MaybeRedial $room $nick
+                }
                 return
             }
         }
@@ -1183,10 +1201,23 @@ snit::type tacky_groupcall {
             }
             <PeerLeft> {
                 set sid [dict get $args -sid]
+                set sec [expr {[info exists LegX($sid)]
+                    ? [dict get $LegX($sid) security] : {}}]
                 unset -nocomplain LegX($sid) SidRoom($sid)
                 set nick [dict get $args -nick]
                 set reason [dict get $args -reason]
-                if {$reason eq "left the call"} {
+                if {[info exists SealFail($sid)]} {
+                    # Failed on its seal: the row keeps saying so, with
+                    # whatever of the device was known, for the host to
+                    # show as not verified (Sealed legs).
+                    unset SealFail($sid)
+                    dict set sec encryption failed
+                    dict unset sec sas
+                    dict unset sec sas_emoji
+                    dict unset sec sas_names
+                    dict set LegEnd($room) $nick \
+                        [dict merge $sec [list leg failed reason $reason]]
+                } elseif {$reason eq "left the call"} {
                     if {[info exists LegEnd($room)]} { dict unset LegEnd($room) $nick }
                 } elseif {$reason eq "session ended"} {
                     dict set LegEnd($room) $nick {leg ended reason ""}

@@ -402,6 +402,39 @@ test groupcall-omemo-unopenable-leg-fails-closed-others-run {a sealed accept tha
             [lindex [c.groupcall status -jid $::test::gcomemo::ROOM] 3]
     } -result {security-error failed connecting 1 0 AA:BB:CC 1}
 
+test groupcall-omemo-seal-failure-is-not-redialled {a leg failed closed on its seal is not dialled again and its row says failed, while a plaintext leg that dropped is redialled} \
+    {*}$::test::gcomemo::env -body {
+        set ::test::gcomemo::expect $::tacky_groupcall::EXPECT_MS
+        set ::tacky_groupcall::EXPECT_MS 5
+        ::test::gcomemo::up
+        ::test::gcomemo::romeoOffers
+        ::test::gcomemo::room \
+            [::test::gcomemo::presence romeo -jid $::test::gcomemo::RFULL -device $::test::gcomemo::RDEV] \
+            [::test::gcomemo::presence bob -jid $::test::gcomemo::BOB]
+        ::test::gcomemo::join
+        set rsid [::test::gcomemo::offer romeo]
+        set bsid [::test::gcomemo::offer bob]
+        ::test::gcomemo::romeoLearnsJuliet
+        c conn feed [::test::gcomemo::session session-accept $rsid $::test::gcomemo::RFULL \
+            [list [::test::gcomemo::sealedFp \
+                [::test::gcomemo::withoutKeys [::test::gcomemo::romeoSeals DD:EE:FF]] active]]]
+        mockmedia::drive connectionState [::test::gcomemo::pcOf $bsid] failed
+        after 100 {set ::test::gcomemo::waited 1}
+        vwait ::test::gcomemo::waited
+        set ::tacky_groupcall::EXPECT_MS $::test::gcomemo::expect
+        set joined {}
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {groupcall <PeerJoined>}} {
+                dict incr joined [dict get [lrange $e 2 end] -nick]
+            }
+        }
+        set r [::test::gcomemo::row romeo]
+        list [dict get $joined romeo] [dict get $joined bob] \
+            [dict get $r leg] [dict get $r encryption] [dict exists $r sas] \
+            [regexp {open} [dict get $r reason]] \
+            [dict get [::test::gcomemo::row bob] leg]
+    } -result {1 2 failed failed 0 1 connecting}
+
 # -- Whose word the device is --
 
 test groupcall-omemo-device-only-from-the-rooms-word {a device counts only from the room's presence of a participant with their real full JID, and only for that JID} \
