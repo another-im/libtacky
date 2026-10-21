@@ -800,7 +800,14 @@ snit::type tacky_jinglefile {
             $self IqError $stanza bad-request
             return
         }
-        if {$mime eq ""} { set mime [attachment_mime $name] }
+        # Under JET the <file/> crosses the server in clear and nothing
+        # authenticates it, while the row it makes is shown as encrypted:
+        # the offered type is not taken (the server could name an active
+        # one, such as text/html, for the sender's PDF), the name's own
+        # mapping stands in (never an active type), and the row says its
+        # name is unauthenticated (name_unauthenticated).
+        set security [xsearch $content security -ns $NS_JET -get node]
+        if {$mime eq "" || $security ne ""} { set mime [attachment_mime $name] }
         # An empty file never completes: the receiver completes on its last
         # byte and the sender's AllSent wants a size, and no byte would
         # cross; nothing of ours offers one (message.tcl's send_file refuses
@@ -856,7 +863,6 @@ snit::type tacky_jinglefile {
         # cross (the ciphertext under JET), checked before the file is taken.
         dict set s offered_hashes [hash_nodes $fileNode]
         # JET: openable, or the session ends before anything else happens.
-        set security [xsearch $content security -ns $NS_JET -get node]
         if {$security ne ""} {
             set encNode [$client omemo FindEncrypted $security]
             set cipher [xsearch $security -get @cipher]
@@ -975,6 +981,7 @@ snit::type tacky_jinglefile {
             }
         }
         set enc [expr {[dict get $s jet] ? "omemo" : ""}]
+        if {[dict get $s jet]} { dict set att name_unauthenticated 1 }
         set ts [$client message insert_p2p_offer -chat [dict get $s chat] -from $from \
             -att $att -encryption $enc -sender_fp [dict get $s omemo_fp]]
         dict set Sessions $sid row_ts $ts

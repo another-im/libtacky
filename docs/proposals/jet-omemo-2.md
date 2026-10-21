@@ -332,6 +332,10 @@ profile, and the profile names the OMEMO version.
   the received file deserves; clients SHOULD show it as they show it for a
   message, and SHOULD NOT fetch a file from a device the user does not trust
   without asking.
+- **The description.** The XEP-0234 `<file/>` (name, media type, size) is
+  not authenticated. A receiver SHOULD NOT let the offered media type or
+  name decide how the file is shown or opened as if the encryption vouched
+  for them.
 - **The transport.** JET protects the file, not the Jingle transport.
   Addresses exchanged in ICE candidates, for example, are visible to the
   server. A transport with its own encryption, such as the DTLS of XEP-0343's

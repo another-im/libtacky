@@ -106,7 +106,9 @@ the session's, the content's and the `<security/>`'s; its text must decode
 usable: undecided without blind trust, or beside a verified device of the
 peer) is taken, but its row is flagged `untrusted_sender` as a message from
 that device is (the row keeps the device's key, `sender_fp`), and the file is
-not fetched until the user asks (`jinglefile.tcl:MayAutoAccept`).
+not fetched until the user asks (`jinglefile.tcl:MayAutoAccept`). The offer's
+`<file/>` is not authenticated: its media type is not taken (the name's own
+mapping stands in) and the row's attachment says `name_unauthenticated`.
 
 ## 6. Business rules
 

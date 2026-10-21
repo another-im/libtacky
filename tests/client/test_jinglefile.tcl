@@ -1638,6 +1638,25 @@ proc ::ftt::offer_from {from sid name size {mime ""} {jet 0}} {
     update
 }
 
+# AUDIT-2026-10-22 item 16: a JET offer's <file/> crosses the server in
+# clear, so the row shown as encrypted does not take its media type and
+# says its name is unauthenticated.
+test jinglefile-jet-offer-type-is-not-taken {a JET offer's media type is not taken (the name's own mapping stands) and its row's name is marked unauthenticated; a plain offer's type is taken} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::with_kt $::ftt::KT_OK {
+        ::ftt::offer_from $::ftt::JFULL ft-jtype report.pdf 100 text/html 1
+    }
+    ::ftt::offer_from $::ftt::JFULL ft-ptype page.pdf 100 text/html 0
+    set out {}
+    foreach row [::ftt::rows d $::ftt::JBARE] {
+        set att [lindex [dict get $row attachments] 0]
+        lappend out [list [dict get $att name] [dict get $att mime] \
+            [dict getdef $att name_unauthenticated 0] [dict get $row encryption]]
+    }
+    lsort $out
+} -result {{page.pdf text/html 0 {}} {report.pdf application/pdf 1 omemo}}
+
 # AUDIT-2026-10-22 item 15: a plain offer in a chat that writes OMEMO is
 # the sender's (or a server's) choice to send it in clear: it waits for
 # the user.
