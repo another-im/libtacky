@@ -563,3 +563,105 @@ test otr-chats-survive-a-restart-in-plaintext \
         $fresh destroy
         set out
     } -result {romeo@montague.lit/garden plaintext}
+
+# ---- a chat once had stays (AUDIT-2026-10-22 items 1 and 4) ----------------------
+
+# The chats otr.tcl keeps across a restart.
+proc ::otrt::saved {cl} {
+    [$cl store] module_get_text [$cl account_id] otr chats
+}
+
+# The bodies a client wrote in clear (anything that is not OTR's).
+proc ::otrt::clear_bodies {cl} {
+    set out {}
+    foreach s [$cl conn get_written] {
+        if {[dict get $s tag] ne "message"} continue
+        set b [xsearch $s body -get body]
+        if {$b ne "" && ![string equal -length 4 $b {?OTR}]} { lappend out $b }
+    }
+    return $out
+}
+
+# What a restart leaves of a client's secret chats: every session gone,
+# every saved entry as LoadChats makes it.
+proc ::otrt::restart {cl} {
+    foreach jid [$cl otr chats] { $cl otr DropSession $jid }
+    $cl otr LoadChats
+}
+
+test otr-an-offer-of-nothing-leaves-a-chat-secret \
+    {?OTRv2?, ?OTR? and a malformed ?OTR:AAMC on an ended and on a restarted chat: still a secret chat, still saved, and a send writes nothing in clear} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c otr end -jid $::otrt::RFULL
+        ::otrt::pump
+        set out {}
+        foreach phase {ended restarted} {
+            if {$phase eq "restarted"} { ::otrt::restart c }
+            foreach b {?OTRv2? ?OTR? ?OTR:AAMCbroken.} {
+                c conn clear
+                c conn feed [::otrt::chat $::otrt::RFULL $b]
+                update
+                lappend out [c otr isSecretChat $::otrt::RFULL] [::otrt::state c $::otrt::RFULL]
+            }
+            c conn clear
+            lappend out [::otrt::code {c message send -chat $::otrt::RFULL -body "in clear?"}] \
+                [::otrt::clear_bodies c] [expr {$::otrt::RFULL in [::otrt::saved c]}]
+        }
+        set out
+    } -result {1 finished 1 finished 1 finished {OTR NOT_ENCRYPTED} {} 1 1 plaintext 1 plaintext 1 plaintext {OTR NOT_ENCRYPTED} {} 1}
+
+test otr-declining-a-request-on-a-known-chat-keeps-the-chat \
+    {the peer asks again on a chat we had: pending, kept by another chat's save, and decline leaves it secret and finished, nothing sent} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c otr end -jid $::otrt::RFULL
+        ::otrt::pump
+        d otr start -jid $::otrt::JFULL
+        ::otrt::pump
+        set out [list [::otrt::state c $::otrt::RFULL]]
+        # Another chat's save.
+        c otr start -jid $::otrt::RBARE/phone
+        lappend out [expr {$::otrt::RFULL in [::otrt::saved c]}]
+        c conn clear
+        c otr decline -jid $::otrt::RFULL
+        lappend out [c otr isSecretChat $::otrt::RFULL] [::otrt::state c $::otrt::RFULL] \
+            [expr {$::otrt::RFULL in [::otrt::saved c]}] [llength [c conn get_written]] \
+            [dict get [::otrt::entry c $::otrt::RFULL] kind]
+    } -result {pending 1 1 finished 1 0 secret}
+
+test otr-a-chat-holding-secret-rows-never-takes-the-ordinary-path \
+    {a full-JID chat with encryption otr rows that otr.tcl does not know: a send is {OTR REFUSED secret}, no row, nothing written} \
+    {*}$::otrt::common -body {
+        set jid romeo@montague.lit/lost
+        c message messagestore store [list [dict create timestamp [clock microseconds] \
+            chat_jid $jid from_jid $::otrt::RBARE from_resource lost body old \
+            server_id "" own_id "" origin_id o1 reply_id "" reply_to "" raw_xml "" \
+            server_status "" encryption otr sender_fp "" fail_reason ""]]
+        c conn clear
+        list [c otr isSecretChat $jid] [::otrt::code {c message send -chat $jid -body "hello"}] \
+            [llength [c conn get_written]] [llength [c message messagestore rows $jid]]
+    } -result {0 {OTR REFUSED secret} 0 1}
+
+test otr-a-fragmented-commit-on-an-ended-chat-is-a-request \
+    {a D-H Commit in fragments to an ended chat is held as a request, nothing answered; accept answers it with a D-H Key} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c otr end -jid $::otrt::RFULL
+        ::otrt::pump
+        set ::_emitted {}
+        set k [::tacky::crypto::otr::dsa_generate]
+        set m [::tacky::xmpp::otr::new -key $k -max 100]
+        set frags [::tacky::xmpp::otr::start $m]
+        c conn clear
+        foreach f $frags { c conn feed [::otrt::chat $::otrt::RFULL $f] }
+        update
+        set out [list [expr {[llength $frags] > 1}] [string range [lindex $frags 0] 0 4] \
+            [::otrt::state c $::otrt::RFULL] [dict get [::otrt::last $::otrt::JBARE otr <Request>] -jid] \
+            [llength [c conn get_written]]]
+        c otr accept -jid $::otrt::RFULL
+        lappend out [string range [xsearch [lindex [c conn get_written] 0] body -get body] 0 8]
+        ::tacky::xmpp::otr::close $m
+        ::tacky::crypto::otr::dsa_free $k
+        set out
+    } -result {1 ?OTR| pending romeo@montague.lit/garden 0 ?OTR:AAMK}

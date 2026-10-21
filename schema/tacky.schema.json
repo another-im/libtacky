@@ -7748,7 +7748,7 @@
         },
         "decline": {
           "kind": "request",
-          "doc": "Decline a pending secret chat: nothing goes to the peer, and the pending entry and whatever it held are dropped (a <Remove> for its chat-list row).",
+          "doc": "Decline a pending secret chat: nothing goes to the peer, and the offer it held is dropped. A first request goes with its entry (a <Remove> for its chat-list row); a request on a secret chat the user once started or accepted leaves that chat as it was (otr <State>), with its history.",
           "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7888,7 +7888,7 @@
           }
         },
         "Request": {
-          "doc": "A contact's device asked for a secret chat (an OTR query, a whitespace tag or a key exchange): a pending entry (kind `secret`, otr_state `pending`) is in the chat list and nothing is answered until `otr accept`; `otr decline` drops it.",
+          "doc": "A contact's device asked for a secret chat (an OTR query, a whitespace tag or a key exchange, whole or in fragments): a pending entry (kind `secret`, otr_state `pending`) is in the chat list and nothing is answered until `otr accept`; `otr decline` drops it. A secret chat with no session (ended by either side, or after a restart) asked again is a request too, never answered on its own; one that is offered nothing stays as it was.",
           "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -2253,6 +2253,14 @@ snit::type tacky_messagestore {
             AND attachments LIKE '%aesgcm:%'}
     }
 
+    # Whether a chat holds any row stamped with $encryption (message.tcl
+    # SecretChat asks for `otr`).
+    method hasEncryption {chatJid encryption} {
+        expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid
+              AND encryption=$encryption LIMIT 1)}] > 0}
+    }
+
     # Row count, for tests: every row, one chat, one kind.
     method count {{chatJid ""} {kind ""}} {
         One $db {SELECT COUNT(*) FROM chat_message WHERE account_id=$account

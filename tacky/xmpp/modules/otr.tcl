@@ -35,7 +35,8 @@
 #   start      -jid FULL|BARE      the entry and the ?OTRv3? query; a bare JID
 #                                  picks the most available resource
 #   accept     -jid FULL           a pending request answered
-#   decline    -jid FULL           a pending request dropped, nothing sent
+#   decline    -jid FULL           a pending request dropped, nothing sent; a
+#                                  chat once had stays as it was
 #   end        -jid FULL           TLV 1 when encrypted; the entry stays finished
 #   forget     -jid FULL           end, then the entry and its history deleted
 #   state      -jid FULL           -> OtrStateReply
@@ -64,7 +65,8 @@
 # Storage: the DSA key in otr_key (op_otr_key_put), per account and device;
 # peer fingerprints and their trust in otr_fingerprint
 # (op_otr_fingerprint_put), keyed by the peer's bare JID; module_state
-# `otr` keys instance_tag and chats (the accepted secret chats' JIDs).
+# `otr` keys instance_tag and chats (the JIDs of the secret chats the user
+# started or accepted, a pending request on one of them included).
 #
 # Rules kept:
 #   1. Nothing of a secret chat goes on the wire in clear: `send` stores the
@@ -74,7 +76,14 @@
 #   2. Nothing starts on its own: an OTR query, a v3 whitespace tag or a D-H
 #      Commit from a contact's resource with no session opens a pending
 #      entry (otr <Request>) the user accepts or declines; the engine holds
-#      the offer meanwhile (tacky::xmpp::otr -accept 0). A room occupant's, a
+#      the offer meanwhile (tacky::xmpp::otr -accept 0). The same holds for a
+#      chat we have with no session (ended, or after a restart): every
+#      session is -accept 0 until `start` or `accept` arms it, so an offer of
+#      any framing, a fragmented D-H Commit too, is held and is a request;
+#      what offers nothing leaves the chat as it was. A chat once started or
+#      accepted is never deleted but by `forget`, and message.tcl takes a
+#      chat holding `otr` rows for a secret chat whatever this module says
+#      (RefuseOutside). A room occupant's, a
 #      bare sender's, a carbon's and our own OTR bodies are dropped; a
 #      stranger's (no roster subscription and no chat history), and a data
 #      message from a device with no secret chat, go on as before secret
@@ -150,12 +159,22 @@ snit::type tacky_otr {
     # The DSA key's handle (tacky::crypto::otr), made or loaded on first use.
     variable Key ""
     variable InstanceTag 0
-    # full JID -> {s SESSION pending 0|1 awaiting 0|1 ended ""|us|peer fp HEX}
+    # full JID -> {s SESSION pending 0|1 awaiting 0|1 ended ""|us|peer fp HEX
+    #              known 0|1 armed 0|1}
     #   s        the engine session, "" until one is needed
-    #   pending  a request the user has not answered (never persisted)
+    #   pending  a request the user has not answered
     #   awaiting an AKE we started or accepted is under way
     #   ended    who ended the session last ("" while it is not finished)
     #   fp       the peer's fingerprint as last seen encrypted
+    #   known    the user once started or accepted the chat: it is
+    #            persisted, and nothing the peer sends deletes it (a
+    #            request on it that comes to nothing, or is declined,
+    #            leaves it as it was); only `forget` does
+    #   armed    the session may answer an offer: set by `start` and
+    #            `accept`, cleared when the session ends. A session made
+    #            while it is 0 is -accept 0, so an offer of any framing (a
+    #            query, a tag, a D-H Commit whole or in fragments) is held
+    #            and becomes a request, judged on the reassembled message
     variable Chats
     variable Seq 0
 
@@ -180,7 +199,7 @@ snit::type tacky_otr {
     # =====================================================================
 
     method Fresh {} {
-        dict create s "" pending 0 awaiting 0 ended "" fp ""
+        dict create s "" pending 0 awaiting 0 ended "" fp "" known 0 armed 0
     }
 
     method LoadChats {} {
@@ -188,15 +207,16 @@ snit::type tacky_otr {
         catch {set text [$store module_get_text $accountId \
             $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS]}
         foreach jid $text {
-            dict set Chats $jid [$self Fresh]
+            dict set Chats $jid [dict merge [$self Fresh] {known 1}]
         }
     }
 
-    # The accepted chats; a pending request is this run's only.
+    # The chats the user started or accepted, a request on one of them
+    # included; a first request is this run's only.
     method SaveChats {} {
         set keep {}
         dict for {jid c} $Chats {
-            if {![dict get $c pending]} { lappend keep $jid }
+            if {[dict get $c known]} { lappend keep $jid }
         }
         $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
             $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS $keep]]
@@ -230,13 +250,14 @@ snit::type tacky_otr {
     }
 
     # The engine session of a chat, made on first use with the account's
-    # key and instance tag; -accept 0 while the chat is a pending request.
+    # key and instance tag; -accept 0 unless the user armed it (`start`,
+    # `accept`): an offer to a chat with no session is held, a request.
     method Session {jid} {
         set s [dict get $Chats $jid s]
         if {$s ne ""} { return $s }
         $self EnsureKey
         set s [::tacky::xmpp::otr::new -key $Key -tag $InstanceTag \
-            -accept [expr {![dict get $Chats $jid pending]}]]
+            -accept [dict get $Chats $jid armed]]
         if {$InstanceTag == 0} {
             set InstanceTag [dict get [::tacky::xmpp::otr::describe $s] tag]
             $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
@@ -459,36 +480,43 @@ snit::type tacky_otr {
         $self Receive $from "?OTRv3?"
     }
 
+    # The chat becomes a pending request: whatever it was stays beside it
+    # (known, ended, fp) for `decline` to fall back to.
     method Request {jid} {
-        dict set Chats $jid [dict merge [$self Fresh] {pending 1}]
+        dict set Chats $jid pending 1
         set name ""
         catch {set name [$client author ResolveBareName [jid bare $jid]]}
         if {$name eq [jid bare $jid]} { set name "" }
         $client emit otr <Request> -jid $jid -name $name
     }
 
-    # One body through the engine, with every side effect.
-    method Receive {jid body {id ""} {replaceId ""} {retractId ""}} {
-        set fresh 0
-        if {![dict exists $Chats $jid]} {
-            $self Request $jid
-            set fresh 1
-        } elseif {[$self StateOf $jid] in {plaintext finished}
-                && [::tacky::xmpp::client::otr::opens_session $body]} {
-            # A chat with no session (ended, or after a restart) starts
-            # again only as the user says: the peer's offer is a request,
-            # as the first one was. A re-keying while encrypted, or the
-            # answer to our own start, goes to the session.
-            $self DropSession $jid
-            set fp [dict get $Chats $jid fp]
-            $self Request $jid
-            dict set Chats $jid fp $fp
-            set fresh 1
+    # A request dropped (`decline`): its session and the offer it held go;
+    # a chat the user once had stays as it was, a first request goes.
+    method DropRequest {jid} {
+        $self DropSession $jid
+        if {[dict get $Chats $jid known]} {
+            dict set Chats $jid pending 0
+            dict set Chats $jid armed 0
+            $self EmitState $jid
+            return
         }
+        dict unset Chats $jid
+        $client chatlist EmitEntry $jid
+    }
+
+    # One body through the engine, with every side effect. A chat the
+    # user has not armed holds whatever offer arrives (Session -accept 0),
+    # so what makes a request is the engine's word on the reassembled
+    # message (`offer`), not the body's first characters; a body that
+    # offers nothing leaves a chat as it was.
+    method Receive {jid body {id ""} {replaceId ""} {retractId ""}} {
+        set fresh [expr {![dict exists $Chats $jid]}]
+        if {$fresh} { dict set Chats $jid [$self Fresh] }
         set before [$self StateOf $jid]
         set fpBefore [$self PeerFp $jid]
         if {[catch {$self Session $jid} s]} {
             jlog warn "OTR: no session for a secret chat: $s"
+            if {$fresh} { dict unset Chats $jid }
             return
         }
         set r [::tacky::xmpp::otr::receive $s $body]
@@ -498,7 +526,7 @@ snit::type tacky_otr {
             dict set Chats $jid ended ""
             $self RecordFingerprint $jid [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
         } elseif {[llength [dict get $r send]] && [dict get $r status] ne "error"
-                && ![dict get $Chats $jid pending]} {
+                && [dict get $Chats $jid armed]} {
             dict set Chats $jid awaiting 1
             dict set Chats $jid ended ""
         }
@@ -529,23 +557,30 @@ snit::type tacky_otr {
                 $client emit otr <Error> -jid $jid -text $text
             }
         }
-        if {[dict get $r ended]} {
-            dict set Chats $jid ended peer
-            dict set Chats $jid awaiting 0
-        }
         set smp [dict get $r smp]
         if {$smp ne ""} { $self OnSmp $jid $smp }
-        if {$fresh} {
-            if {![dict get $r offer] && [dict get $Chats $jid pending]} {
-                # Nothing to hold after all (a query for versions we do not
-                # speak): no request.
-                $self DropSession $jid
-                dict unset Chats $jid
-                return
-            }
-            $client chatlist EmitEntry $jid
+        if {[dict get $r ended]} {
+            # The session is over: it answers no further offer on its own.
+            dict set Chats $jid ended peer
+            dict set Chats $jid awaiting 0
+            dict set Chats $jid armed 0
+            $self DropSession $jid
         }
-        if {$fresh || $before ne [$self StateOf $jid] || [dict get $r changed]
+        set requested 0
+        if {[dict get $r offer] && ![dict get $Chats $jid pending]} {
+            $self Request $jid
+            set requested 1
+        }
+        if {$fresh && !$requested} {
+            # A first contact that offered nothing to hold (a query for
+            # versions we do not speak, a commit that does not parse): no
+            # request, no entry.
+            $self DropSession $jid
+            dict unset Chats $jid
+            return
+        }
+        if {$requested} { $client chatlist EmitEntry $jid }
+        if {$requested || $before ne [$self StateOf $jid] || [dict get $r changed]
                 || $fpBefore ne [$self PeerFp $jid]} {
             $self EmitState $jid
         }
@@ -635,6 +670,15 @@ snit::type tacky_otr {
             "$what is not available in a secret chat: OTR carries text only"
     }
 
+    # A write message.tcl routed here for a chat that holds a secret chat's
+    # rows and is none now: refused as RefuseWrite refuses, never sent by
+    # the ordinary path (rule 1).
+    method RefuseOutside {jid} {
+        if {[dict exists $Chats $jid]} return
+        return -code error -errorcode {OTR REFUSED secret} \
+            "$jid held a secret chat: nothing is sent to it outside one"
+    }
+
     # send -chat JID -body TEXT: the row first (rule 1), then the wire.
     method Send {args} {
         array set opts {-forward ""}
@@ -643,6 +687,7 @@ snit::type tacky_otr {
             if {[info exists opts($o)] && $opts($o) ne ""} { $self RefuseWrite "a [string range $o 1 end]" }
         }
         set jid $opts(-chat)
+        $self RefuseOutside $jid
         set body $opts(-body)
         set ts [clock microseconds]
         set oid $ts
@@ -717,6 +762,7 @@ snit::type tacky_otr {
     method Edit {args} {
         array set opts $args
         set jid $opts(-chat)
+        $self RefuseOutside $jid
         set targetId [$self OwnRowId $jid $opts(-timestamp)]
         if {$targetId eq ""} return
         set s [$self RequireEncrypted $jid]
@@ -733,6 +779,7 @@ snit::type tacky_otr {
     method Retract {args} {
         array set opts $args
         set jid $opts(-chat)
+        $self RefuseOutside $jid
         set targetId [$self OwnRowId $jid $opts(-timestamp)]
         if {$targetId eq ""} return
         set s [$self RequireEncrypted $jid]
@@ -749,7 +796,7 @@ snit::type tacky_otr {
     method Resend {msg} {
         set jid [dict get $msg chat_jid]
         set oid [dict get $msg own_id]
-        if {[$self StateOf $jid] ne "encrypted"
+        if {![dict exists $Chats $jid] || [$self StateOf $jid] ne "encrypted"
                 || [catch {::tacky::xmpp::otr::send [$self Session $jid] [dict get $msg body]} bodies]} {
             $client message MarkOutgoingFailed $jid $oid otr
             return
@@ -807,6 +854,8 @@ snit::type tacky_otr {
         if {!$fresh} { $self DropSession $jid }
         dict set Chats $jid [dict merge [$self Fresh] [dict create fp [$self PeerFp $jid]]]
         dict set Chats $jid awaiting 1
+        dict set Chats $jid known 1
+        dict set Chats $jid armed 1
         $self SaveChats
         $self Wire $jid [::tacky::xmpp::otr::query [$self Session $jid]]
         $self EmitState $jid
@@ -820,6 +869,9 @@ snit::type tacky_otr {
         }
         dict set Chats $jid pending 0
         dict set Chats $jid awaiting 1
+        dict set Chats $jid ended ""
+        dict set Chats $jid known 1
+        dict set Chats $jid armed 1
         $self SaveChats
         $self WireAll $jid [::tacky::xmpp::otr::accept [$self Session $jid]]
         $self EmitState $jid
@@ -831,9 +883,7 @@ snit::type tacky_otr {
         if {![dict exists $Chats $jid] || ![dict get $Chats $jid pending]} {
             return -code error -errorcode {OTR NO_REQUEST} "no secret chat request from $jid is pending"
         }
-        $self DropSession $jid
-        dict unset Chats $jid
-        $client chatlist EmitEntry $jid
+        $self DropRequest $jid
         return $jid
     }
 
@@ -848,6 +898,8 @@ snit::type tacky_otr {
         dict set Chats $jid ended us
         dict set Chats $jid awaiting 0
         dict set Chats $jid pending 0
+        dict set Chats $jid armed 0
+        dict set Chats $jid known 1
         $self SaveChats
         $self EmitState $jid
         return finished
