@@ -2107,7 +2107,7 @@ snit::type tacky_message {
             }
             new {
                 set msg [dict get $verdict msg]
-                if {[$self MergeP2pAnnouncement $chatJid $msg]} return
+                if {[$self MergeP2pAnnouncement $chatJid msg]} return
                 set result [$messagestore store [list $msg]]
                 set confirmed [dict get $result confirmed]
                 if {[llength $confirmed] > 0} {
@@ -3926,8 +3926,15 @@ snit::type tacky_message {
     # (or an older build's <p2p/>), or under the legacy OMEMO profile,
     # whose element carries the body alone, the bare <jinglepub/> beside
     # it (BuildMessageStanza). Only from the device the session was with:
-    # anyone else naming its sid merges nothing. 1 when merged.
-    method MergeP2pAnnouncement {chatJid msg} {
+    # anyone else naming its sid merges nothing. Under the legacy profile
+    # the marker stands outside the ciphertext (omemo.tcl LEGACY_OUTSIDE),
+    # where the server could graft it onto any later message of the peer's;
+    # such an announcement is merged only when its decrypted text is the
+    # fallback body the row's file gives (p2p_fallback_body), and any other
+    # is the message it is, its marker taken off ($msgVar's dict, which the
+    # caller stores). 1 when merged.
+    method MergeP2pAnnouncement {chatJid msgVar} {
+        upvar 1 $msgVar msg
         set sid ""
         set pubFrom ""
         set share {}
@@ -3961,6 +3968,15 @@ snit::type tacky_message {
         if {$row ne "" && [dict getdef $row encryption ""] eq "omemo"
                 && [dict getdef $msg encryption ""] ne "omemo"} {
             return 0
+        }
+        if {[dict getdef $msg omemo_profiles ""] eq "legacy"} {
+            set rowAtt [expr {$row eq "" ? "" : [lindex [dict get $row attachments] 0]}]
+            set text [RawBody [dict getdef $msg raw_xml ""]]
+            if {$rowAtt eq "" || [catch {dict size $rowAtt}]
+                    || $text ne [p2p_fallback_body [dict getdef $rowAtt name ""]]} {
+                set msg [WithoutP2pMarker $msg $text]
+                return 0
+            }
         }
         set attOpts {}
         if {[dict getdef $share thumb ""] ne ""} {
@@ -9054,6 +9070,32 @@ proc ParsedJinglepub {msgNode} {
     set pub [jinglepub_of $msgNode]
     if {![llength $pub]} { return {} }
     return [list jinglepub $pub]
+}
+
+# The <body/> of a row's stanza as it came (raw_xml: the decrypted form
+# for OMEMO), before any fallback was cut from it; "" when there is none.
+proc RawBody {xml} {
+    if {$xml eq ""} { return "" }
+    if {[catch {::tacky::core::xml::parse "<w xmlns='jabber:client'>$xml</w>"} wrap]} { return "" }
+    set node [lindex [dict get $wrap children] 0]
+    if {$node eq ""} { return "" }
+    return [xsearch $node body -get body]
+}
+
+# A message whose direct-file marker is not the sender's word (a legacy
+# OMEMO message that is no announcement, MergeP2pAnnouncement) without it:
+# no session, no attachment without bytes, and, when that leaves it with
+# no attachment, its text as it came ($text) in place of what a share's
+# fallback cut.
+proc WithoutP2pMarker {msg text} {
+    dict unset msg jinglepub
+    set atts [lmap a [dict getdef $msg attachments {}] {
+        if {![catch {dict size $a}] && [dict getdef $a p2p 0] && [dict getdef $a url ""] eq ""} continue
+        set a
+    }]
+    dict set msg attachments $atts
+    if {![llength $atts] && [dict getdef $msg body ""] eq ""} { dict set msg body $text }
+    return $msg
 }
 
 # The fallback body of the announcement: what a reader without XEP-0447

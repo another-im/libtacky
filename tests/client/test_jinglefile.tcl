@@ -542,7 +542,7 @@ set ::ftt::png8 [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED7
 test jinglefile-announcement-legacy-form-merges {a legacy OMEMO announcement -- its text and the bare <jinglepub/> beside it -- lands on the row the session-initiate made} \
     {*}$::ftt::common -body {
     set sid [::ftt::transferred]
-    d conn feed [::ftt::announcement $::ftt::JFULL $sid leg-1 -legacy 1]
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid leg-1 -legacy 1 -body [p2p_fallback_body pic.png]]
     set rows [::ftt::rows d $::ftt::JBARE]
     list [llength $rows] [dict get [lindex $rows 0] origin_id] \
         [string range [dict get [lindex [dict get [lindex $rows 0] attachments] 0] url] 0 3]
