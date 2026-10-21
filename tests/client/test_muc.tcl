@@ -2254,6 +2254,118 @@ test muc-join-pending-at-disconnect {a join still pending when the stream drops 
         list $::got [c muc IsKnown room@muc.example.com]
     } -result {{error Disconnected} 0}
 
+# -- A fresh stream without <Disconnect> (-autoreconnect) ---------------------
+
+# The burst a room sends on a join: $nicks' presences, then our own (110).
+proc muc_burst {room nicks me} {
+    foreach n $nicks {
+        c.conn feed [muc_presence from $room/$n self 0 jid $n@example.com/r]
+    }
+    c.conn feed [muc_presence from $room/$me self 1]
+}
+
+# The stream back up, fresh (0) or resumed (1), as the session reports it.
+proc muc_stream_up {resumed} {
+    c.conn configure -bound-jid user@test.example.com/res
+    c.conn fire_ready $resumed
+    update
+}
+
+proc muc_occupant_nicks {room} {
+    set out {}
+    foreach o [c muc occupants -jid $room] { lappend out [dict get $o nick] }
+    lsort $out
+}
+
+test muc-fresh-stream-leaves-joined-rooms \
+    {a fresh stream after a drop says the rooms of the old session are left, and forgets their occupants} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { lappend ::got [dict get $ev -jid] [dict get $ev -involuntary] }}}
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a b} me
+        muc_stream_up 0
+        list $::got [c muc is_joined -jid room@muc.example.com] \
+            [muc_occupant_nicks room@muc.example.com]
+    } -result {{room@muc.example.com 1} 0 {}}
+
+test muc-fresh-stream-rejoins-autojoin-room \
+    {an autojoin room is joined again on a fresh stream, and lists who came while we were away} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a} me
+        c.conn clear
+        muc_stream_up 0
+        set joins 0
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] eq "presence"
+                    && [xsearch $st -get @to] eq "room@muc.example.com/me"
+                    && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+                incr joins
+            }
+        }
+        muc_burst room@muc.example.com {a b c} me
+        list [expr {$joins > 0}] [c muc is_joined -jid room@muc.example.com] \
+            [muc_occupant_nicks room@muc.example.com]
+    } -result {1 1 {a b c me}}
+
+# Join presences written to $room/$nick since the last clear.
+proc muc_join_presences {room nick} {
+    set n 0
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq "$room/$nick"
+                && [xsearch $st x -ns http://jabber.org/protocol/muc] ne ""} {
+            incr n
+        }
+    }
+    return $n
+}
+
+test muc-fresh-stream-rejoins-a-room-rejoined-before \
+    {a room the last session already rejoined once is rejoined on the fresh stream too} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a} me
+        # Put out by the service (332: shutting down), and rejoined.
+        c.conn clear
+        c.conn feed [muc_presence from room@muc.example.com/me \
+            type unavailable self 1 codes 332]
+        set first [muc_join_presences room@muc.example.com me]
+        muc_burst room@muc.example.com {a} me
+        c.conn clear
+        muc_stream_up 0
+        list $first [muc_join_presences room@muc.example.com me]
+    } -result {1 1}
+
+test muc-fresh-stream-keeps-pending-join \
+    {a join asked while the stream was down is answered on the fresh one} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { lappend ::got [dict get $ev -jid] }}}
+        c muc join -jid room@muc.example.com -nick me
+        muc_stream_up 0
+        muc_burst room@muc.example.com {a} me
+        list $::got [c muc is_joined -jid room@muc.example.com] \
+            [muc_occupant_nicks room@muc.example.com]
+    } -result {{} 1 {a me}}
+
+test muc-resumed-stream-keeps-rooms \
+    {a resumed stream keeps the rooms and who is in them} \
+    {*}$muc_common \
+    -body {
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a b} me
+        muc_stream_up 1
+        list [c muc is_joined -jid room@muc.example.com] \
+            [muc_occupant_nicks room@muc.example.com]
+    } -result {1 {a b me}}
+
 # -- tacky listen filtering ---------------------------------------------------
 
 test muc-listen-filters-by-jid {tacky listen filters message <New> by -jid} \

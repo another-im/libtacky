@@ -132,6 +132,9 @@ snit::type tacky_bookmarks {
     # PEP last time: fetched now. Otherwise once the account's disco#info
     # has said where the list is kept (OnOwnInfo).
     method OnReady {args} {
+        # A fresh stream under -autoreconnect follows no <Disconnect>: a room
+        # rejoined once in the last session may be rejoined in this one.
+        set mucRejoined {}
         set AwaitInfo 1
         set FetchedFrom ""
         if {[$self Storage] eq "pep"} {

@@ -147,6 +147,8 @@ snit::type tacky_muc {
     typevariable PingRetryMs 60000
     typevariable PingTickMs 60000
     variable PingTimer ""
+    # The leave of the rooms a fresh stream found us in (OnFreshStream).
+    variable StaleTimer ""
 
     # Tells one join of a room from the next, for answers still in flight.
     variable JoinSerial 0
@@ -204,6 +206,7 @@ snit::type tacky_muc {
         set client $options(-client)
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        $client bus subscribe $self <Ready> [mymethod OnFreshStream]
         # XEP-0045 6.1 and XEP-0249 2: a client that joins rooms and takes
         # direct invitations says so.
         $client caps addFeature http://jabber.org/protocol/muc
@@ -215,6 +218,7 @@ snit::type tacky_muc {
         foreach t [array names JoinTimers] { after cancel $JoinTimers($t) }
         foreach r [array names PeopleDue] { after cancel $PeopleDue($r) }
         if {$PingTimer ne ""} { after cancel $PingTimer }
+        after cancel $StaleTimer
     }
 
     method OnDisconnect {args} {
@@ -237,6 +241,39 @@ snit::type tacky_muc {
             dict set SubRooms($room) occupants {}
             dict set SubRooms($room) asked 0
             dict set SubRooms($room) info [dict create fetched 0 features {} name "" form {}]
+        }
+    }
+
+    # A fresh stream (<Ready>; a resumed one is <Resumed>) is a new session,
+    # and the server took the old one's rooms away with it: under
+    # -autoreconnect no <Disconnect> came between to say so. A room still
+    # marked joined is one we are no longer in -- its occupants frozen at the
+    # drop, those who came since never seen, and bookmarks not re-entering it
+    # since it reads joined -- so it is left as a room that put us out is:
+    # <Left>, involuntary, on which bookmarks rejoins an autojoin room. Once
+    # the <Ready> is through, so the modules that drop their own room state
+    # on it (groupcall) have done so, quietly, before they hear <Left>. A
+    # join still pending was asked on this stream or times out as any other.
+    method OnFreshStream {args} {
+        set stale {}
+        foreach roomJid [array names Rooms] {
+            if {[dict get $Rooms($roomJid) joined]} {
+                lappend stale $roomJid [dict get $Rooms($roomJid) serial]
+            }
+        }
+        if {$stale eq ""} return
+        after cancel $StaleTimer
+        set StaleTimer [after idle [mymethod LeaveStale $stale]]
+    }
+
+    method LeaveStale {stale} {
+        set StaleTimer ""
+        foreach {roomJid serial} $stale {
+            if {[info exists Rooms($roomJid)]
+                    && [dict get $Rooms($roomJid) serial] == $serial
+                    && [dict get $Rooms($roomJid) joined]} {
+                $self SelfLeft $roomJid 1 {}
+            }
         }
     }
 
