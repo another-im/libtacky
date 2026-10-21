@@ -27,6 +27,28 @@
         "websocket_url": {"type": "string", "doc": "The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; \"\" means none."}
       }
     },
+    "Activity": {
+      "doc": "The last XEP-0108 activity a JID published, ours included (activity get, list, <Changed>); one past its expiry is none.",
+      "kind": "object",
+      "fields": {
+        "activity": {"type": "string", "required": true, "doc": "An ActivityValue, or \"\" for none (none published, cleared or expired)."},
+        "expires": {"type": "timestamp_us", "required": true, "doc": "When the activity ends by itself (urn:tacky:pep-expiry:0), 0 for no end."},
+        "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
+        "received": {"type": "timestamp_us", "required": true, "doc": "When this device learnt it; 0 for none."},
+        "specific": {"type": "string", "required": true, "doc": "An ActivitySpecific under `activity`, '' for none; a specific activity of another namespace is not read."},
+        "text": {"type": "string", "required": true, "doc": "The activity's free text, '' for none; at most 1024 characters."}
+      }
+    },
+    "ActivitySpecific": {
+      "doc": "A XEP-0108 (version 1.3) specific activity; each belongs under one or two categories (doing_chores: buying_groceries, cleaning, cooking, doing_maintenance, doing_the_dishes, doing_the_laundry, gardening, running_an_errand, walking_the_dog; drinking: having_a_beer, having_coffee, having_tea; eating: having_a_snack, having_breakfast, having_dinner, having_lunch; exercising: cycling, dancing, hiking, jogging, playing_sports, running, skiing, swimming, working_out; grooming: at_the_spa, brushing_teeth, getting_a_haircut, shaving, taking_a_bath, taking_a_shower; having_appointment: (none); inactive: day_off, hanging_out, hiding, on_vacation, praying, scheduled_holiday, sleeping, thinking; relaxing: fishing, gaming, going_out, partying, reading, rehearsing, shopping, smoking, socializing, sunbathing, watching_tv, watching_a_movie; talking: in_real_life, on_the_phone, on_video_phone; traveling: commuting, cycling, driving, in_a_car, on_a_bus, on_a_plane, on_a_train, on_a_trip, walking; working: coding, in_a_meeting, studying, writing), and `other` under any.",
+      "kind": "enum",
+      "values": ["at_the_spa", "brushing_teeth", "buying_groceries", "cleaning", "coding", "commuting", "cooking", "cycling", "dancing", "day_off", "doing_maintenance", "doing_the_dishes", "doing_the_laundry", "driving", "fishing", "gaming", "gardening", "getting_a_haircut", "going_out", "hanging_out", "having_a_beer", "having_a_snack", "having_breakfast", "having_coffee", "having_dinner", "having_lunch", "having_tea", "hiding", "hiking", "in_a_car", "in_a_meeting", "in_real_life", "jogging", "on_a_bus", "on_a_plane", "on_a_train", "on_a_trip", "on_the_phone", "on_vacation", "on_video_phone", "other", "partying", "playing_sports", "praying", "reading", "rehearsing", "running", "running_an_errand", "scheduled_holiday", "shaving", "shopping", "skiing", "sleeping", "smoking", "socializing", "studying", "sunbathing", "swimming", "taking_a_bath", "taking_a_shower", "thinking", "walking", "walking_the_dog", "watching_a_movie", "watching_tv", "working_out", "writing"]
+    },
+    "ActivityValue": {
+      "doc": "A XEP-0108 (version 1.3) general activity category.",
+      "kind": "enum",
+      "values": ["doing_chores", "drinking", "eating", "exercising", "grooming", "having_appointment", "inactive", "relaxing", "talking", "traveling", "working"]
+    },
     "AdhocStage": {
       "doc": "One stage of an ad-hoc command.",
       "kind": "object",
@@ -906,12 +928,15 @@
       }
     },
     "Mood": {
-      "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list).",
+      "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list, <Changed>); a mood past its expiry is none.",
       "kind": "object",
       "fields": {
+        "expires": {"type": "timestamp_us", "required": true, "doc": "Since 1.1.0-beta1: when the mood ends by itself (urn:tacky:pep-expiry:0, libtacky's own extension), 0 for no end. A mood past it reads as none."},
         "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
         "mood": {"type": "string", "required": true, "doc": "A MoodValue, or \"\" for no mood (none published, or cleared). A value outside the XEP's list arrives as `undefined`."},
         "received": {"type": "timestamp_us", "required": true, "doc": "When this device learnt it; 0 for no mood."},
+        "specific": {"type": "string", "required": true, "doc": "Since 1.1.0-beta1: a more specific mood, the local name of the namespaced child of the value element (XEP-0107's extension, e.g. `ecstatic`), '' for none."},
+        "specific_ns": {"type": "string", "required": true, "doc": "Since 1.1.0-beta1: the namespace of `specific`, '' for none."},
         "text": {"type": "string", "required": true, "doc": "The mood's free text, '' for none; at most 1024 characters."}
       }
     },
@@ -1694,6 +1719,22 @@
         "thread": {"type": "string", "required": true}
       }
     },
+    "Tune": {
+      "doc": "The last XEP-0118 tune a JID published, ours included (tune get, list, <Changed>).",
+      "kind": "object",
+      "fields": {
+        "active": {"type": "bool", "required": true, "doc": "Whether a tune is published; false, with the other fields empty, for none or an empty <tune/>."},
+        "artist": {"type": "string", "required": true, "doc": "The artist or performer, '' for none."},
+        "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
+        "length": {"type": "int", "required": true, "doc": "The duration in seconds (0..65535), 0 when not given."},
+        "rating": {"type": "int", "required": true, "doc": "The user's rating, 1 (lowest) to 10 (highest), 0 when not given."},
+        "received": {"type": "timestamp_us", "required": true, "doc": "When this device learnt it; 0 for none."},
+        "source": {"type": "string", "required": true, "doc": "The album or other collection, '' for none."},
+        "title": {"type": "string", "required": true, "doc": "The title, '' for none."},
+        "track": {"type": "string", "required": true, "doc": "The track number or other identifier in the source, '' for none."},
+        "uri": {"type": "string", "required": true, "doc": "A URI about the track or artist, '' for none."}
+      }
+    },
     "UploadSlot": {
       "doc": "An HTTP upload slot and whether to encrypt into it.",
       "kind": "object",
@@ -2217,6 +2258,70 @@
             "dir": {"type": "string", "required": true, "doc": "`in` from the server, `out` to it."},
             "ts": {"type": "timestamp_ms", "required": true, "doc": "When the element was written or read."},
             "xml": {"type": "string", "required": true, "doc": "The element as text, redacted and at most 64 KiB plus the marker."}
+          }
+        }
+      }
+    },
+    "activity": {
+      "doc": "XEP-0108 User Activity over PEP: ours, account-wide, and our contacts'. With no mood to show, our presence status follows our activity unless an explicit status is set (presence set -follow_mood).",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/activity.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
+      "methods": {
+        "clear": {
+          "kind": "request",
+          "doc": "End our activity: publish an empty <activity/> (XEP-0108). Answers \"\" once the server has it.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The last activity a JID published, ours included, kept across restarts; activity \"\" for none.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Activity"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every activity kept: ours and our contacts', ordered by JID.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Activity>"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Publish what we are doing to the node http://jabber.org/protocol/activity (seen by whoever sees our presence): a general category, optionally a specific activity listed under it (or `other`), and a text. With no mood, our presence status follows it unless an explicit one is set. Answers \"\" once the server has it; a refusal is an error with the server's text.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "activity": {"type": "ActivityValue", "required": true, "doc": "The XEP-0108 general category."},
+            "expires": {"type": "timestamp_us", "required": false, "doc": "When the activity ends by itself (urn:tacky:pep-expiry:0 inside the payload), in the future; 0 or absent for no end. Handled as mood set's."},
+            "specific": {"type": "ActivitySpecific", "required": false, "doc": "A specific activity the XEP lists under `activity`, or `other`."},
+            "text": {"type": "string", "required": false, "doc": "A free text."}
+          },
+          "reply": "string",
+          "notes": "To end the activity use `clear`."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A JID's activity changed: a contact's, ours from this device or another of ours, or one reached its expiry (activity \"\"). Said once per change.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "activity": {"type": "string", "doc": "The ActivityValue, \"\" when cleared or expired."},
+            "expires": {"type": "timestamp_us", "doc": "When it ends by itself, 0 for no end."},
+            "jid": {"type": "jid", "doc": "Whose activity."},
+            "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when cleared."},
+            "specific": {"type": "string", "doc": "The ActivitySpecific, '' for none."},
+            "text": {"type": "string", "doc": "Its text, '' for none."}
           }
         }
       }
@@ -6166,7 +6271,7 @@
     "mood": {
       "doc": "XEP-0107 User Mood over PEP: ours, account-wide, and our contacts'. Our presence status follows our mood unless an explicit status is set (presence set -follow_mood).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mood.tcl"],
+      "tcl": ["tacky/xmpp/modules/mood.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -6202,7 +6307,10 @@
           "since": "1.0.0-beta8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "expires": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.0-beta1: when the mood ends by itself (urn:tacky:pep-expiry:0 inside the payload), in the future; 0 or absent for no end. Our readers take it as cleared then, and this device clears the node at that time (or at its next sign-in); other clients see a normal mood."},
             "mood": {"type": "MoodValue", "required": false, "doc": "One of the XEP-0107 values."},
+            "specific": {"type": "string", "required": false, "doc": "Since 1.1.0-beta1: a more specific mood, an XML element name sent as a child of the value in `specific_ns` (XEP-0107's extension)."},
+            "specific_ns": {"type": "string", "required": false, "doc": "Since 1.1.0-beta1: the namespace of `specific`, any but http://jabber.org/protocol/mood; required with it."},
             "text": {"type": "string", "required": false, "doc": "A free text, e.g. what a presence status said."}
           },
           "reply": "string",
@@ -6211,13 +6319,16 @@
       },
       "events": {
         "Changed": {
-          "doc": "A JID's mood changed: a contact's, ours from this device or from another of our devices. Said once per change (our publish and the server's echo of it are one).",
+          "doc": "A JID's mood changed: a contact's, ours from this device or from another of our devices, or one reached its expiry (mood \"\"). Said once per change (our publish and the server's echo of it are one).",
           "since": "1.0.0-beta8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "expires": {"type": "timestamp_us", "doc": "Since 1.1.0-beta1: when it ends by itself, 0 for no end; at that moment a <Changed> with mood \"\" follows."},
             "jid": {"type": "jid", "doc": "Whose mood."},
             "mood": {"type": "string", "doc": "The MoodValue, \"\" when cleared."},
             "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when cleared."},
+            "specific": {"type": "string", "doc": "Since 1.1.0-beta1: the specific mood, '' for none."},
+            "specific_ns": {"type": "string", "doc": "Since 1.1.0-beta1: its namespace, '' for none."},
             "text": {"type": "string", "doc": "Its text, '' for none."}
           }
         }
@@ -8023,7 +8134,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "follow_mood": {"type": "bool", "required": false, "doc": "Since 1.0.0-beta8. Whether the status follows our mood (XEP-0107, the default): while on, the status sent is the mood's text (or its value in words), empty without a mood, and moves with the mood set here or on another of our devices. Omitted, a `status` given turns it off (an explicit status) and otherwise it stays as it was."},
+            "follow_mood": {"type": "bool", "required": false, "doc": "Since 1.0.0-beta8. Whether the status follows our mood (XEP-0107, the default): while on, the status sent is the mood's text (or its value in words); since 1.1.0-beta1, with no mood to show, the XEP-0108 activity's text (or its specific or general activity in words); empty with neither; it moves with the mood or activity set here or on another of our devices. Omitted, a `status` given turns it off (an explicit status) and otherwise it stays as it was."},
             "priority": {"type": "int", "required": false, "doc": "The priority."},
             "show": {"type": "string", "required": true, "doc": "available, chat, away, xa or dnd."},
             "status": {"type": "string", "required": false, "doc": "The explicit status text; giving it stops the status following the mood unless `follow_mood` is given too."}
@@ -9305,6 +9416,77 @@
         }
       },
       "events": {}
+    },
+    "tune": {
+      "doc": "XEP-0118 User Tune over PEP: what we and our contacts are listening to. Nothing is published unless the host calls `set` (from its player); receiving is on unless the account setting `tune_notify` is 0.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/tune.tcl"],
+      "methods": {
+        "clear": {
+          "kind": "request",
+          "doc": "The music stopped: publish an empty <tune/> (XEP-0118), rate-limited with `set`. Answers \"\" once the server has it.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The last tune a JID published, ours included, kept across restarts; active false for none.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Tune"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every tune kept: ours and our contacts', ordered by JID.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Tune>"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Publish what we are listening to on the node http://jabber.org/protocol/tune (seen by whoever sees our presence). Rate-limited (XEP-0118 §4): at most one publish every 10 s; a call inside the window waits for its end and a later `set` or `clear` replaces it, the last one winning, and each call is answered (\"\", or the refusal) when the publish that carries it or replaced it is answered.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "artist": {"type": "string", "required": false, "doc": "The artist or performer."},
+            "length": {"type": "int", "required": false, "doc": "The duration in seconds, 0..65535."},
+            "rating": {"type": "int", "required": false, "doc": "The user's rating, 1..10."},
+            "source": {"type": "string", "required": false, "doc": "The album or other collection."},
+            "title": {"type": "string", "required": false, "doc": "The title."},
+            "track": {"type": "string", "required": false, "doc": "The track number or other identifier in the source."},
+            "uri": {"type": "string", "required": false, "doc": "A URI about the track or artist."}
+          },
+          "reply": "string",
+          "notes": "At least one field is needed; each text is at most 1024 characters. The XEP's composer, date, genre, language, lyricist and performer are not sent or read."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A JID's tune changed: a contact's (unless `tune_notify` is 0), or ours from this device or another of ours. Said once per change.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "active": {"type": "bool", "doc": "Whether a tune is published; false when it ended."},
+            "artist": {"type": "string", "doc": "As Tune.artist."},
+            "jid": {"type": "jid", "doc": "Whose tune."},
+            "length": {"type": "int", "doc": "As Tune.length."},
+            "rating": {"type": "int", "doc": "As Tune.rating."},
+            "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when it ended."},
+            "source": {"type": "string", "doc": "As Tune.source."},
+            "title": {"type": "string", "doc": "As Tune.title."},
+            "track": {"type": "string", "doc": "As Tune.track."},
+            "uri": {"type": "string", "doc": "As Tune.uri."}
+          }
+        }
+      }
     },
     "vcard": {
       "doc": "vCard-temp: our name and photo, and other people's cards.",

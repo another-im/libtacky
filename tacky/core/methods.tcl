@@ -17,6 +17,9 @@ namespace eval ::tacky::core::wire {
             remove server_info set trust_certificate unregister
             untrust_certificate user_agent_id xml_console
         }
+        activity {
+            clear get list set
+        }
         adhoc {
             execute list
         }
@@ -205,6 +208,9 @@ namespace eval ::tacky::core::wire {
         tags {
             active list match remove select set
         }
+        tune {
+            clear get list set
+        }
         vcard {
             clear_name clear_photo fetch get nick set_fields set_name set_nick
         }
@@ -239,6 +245,10 @@ namespace eval ::tacky::core::wire {
         account/untrust_certificate {acc host}
         account/user_agent_id {acc}
         account/xml_console {acc enabled}
+        activity/clear {acc}
+        activity/get {acc jid}
+        activity/list {acc}
+        activity/set {acc activity}
         adhoc/execute {acc jid node}
         adhoc/list {acc jid}
         audio/get_preferred_device {kind}
@@ -611,6 +621,10 @@ namespace eval ::tacky::core::wire {
         tags/remove {id}
         tags/select {id}
         tags/set {filter name}
+        tune/clear {acc}
+        tune/get {acc jid}
+        tune/list {acc}
+        tune/set {acc}
         vcard/clear_name {acc}
         vcard/clear_photo {acc}
         vcard/fetch {acc jid}
@@ -630,6 +644,7 @@ namespace eval ::tacky::core::wire {
         account/list {enabled int}
         account/set {i2p bool tor bool}
         account/xml_console {enabled bool}
+        activity/set {expires int}
         adhoc/execute {form dict values dict}
         audio/set_volume {volume double}
         avatar/inject {height int width int}
@@ -711,6 +726,7 @@ namespace eval ::tacky::core::wire {
         microblog/comments {max int}
         microblog/posts {max int}
         microblog/publish {categories list comments bool links list}
+        mood/set {expires int}
         muc/accept_invite {timestamp int}
         muc/answer_voice_request {allow bool}
         muc/create_invite_link {expires int reusable bool}
@@ -749,6 +765,7 @@ namespace eval ::tacky::core::wire {
         storage/set_autolock {seconds int}
         stories/publish {expires int}
         tags/set {filter dict}
+        tune/set {length int rating int}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
     }
