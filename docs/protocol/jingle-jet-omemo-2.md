@@ -84,9 +84,13 @@ profiles include OMEMO 2; AES-256-GCM when the device advertises it, else
 AES-128-GCM. To such a device in such a chat (or one whose profiles cannot
 be told) it is JET-OMEMO 2 or no JET: never XEP-0396, the file going by
 upload instead. Otherwise XEP-0396 (AES-128-GCM) when the device advertises
-`urn:xmpp:jingle:jet-omemo:0`: a chat set to OMEMO 0.3, or a device that
-advertises XEP-0396 alone. A seal that cannot be made fails the session
-and the file goes by upload (`ShipInitiate`).
+`urn:xmpp:jingle:jet-omemo:0`: a chat set to OMEMO 0.3, or, in a chat that
+writes OMEMO 2, a device that advertises XEP-0396 alone of a peer with a
+usable device off its OMEMO 2 list. A device on the peer's OMEMO 2 list, or
+proven to speak OMEMO 2 and off it, is left out of the XEP-0396 key
+(`omemo.tcl:keyTransport`): the advertisement is the server's to strip, and
+such a device gets JET-OMEMO 2 or an upload. A seal that cannot be made
+fails the session and the file goes by upload (`ShipInitiate`).
 
 **Receiving** (`jinglefile.tcl:HandleSessionInitiate`, `OpenJet2`): a
 `<security/>` whose `type` is this namespace must hold an OMEMO 2

@@ -113,9 +113,10 @@
 #     <time/> within five minutes of its clock (JET2_TIME_SKEW), no <body/>.
 #   - XEP-0396 under OMEMO 0.3 otherwise: a fresh 16-byte key wrapped in an
 #     OMEMO key-transport message, the IV its header IV (omemo `keyTransport`
-#     / `openKeyTransport`), AES-128-GCM only; never to a device advertising
-#     JET-OMEMO 2 in a chat that writes OMEMO 2 (the downgrade rule:
-#     JET-OMEMO 2 or an upload there).
+#     / `openKeyTransport`), AES-128-GCM only; in a chat that writes OMEMO
+#     2 never to a device advertising JET-OMEMO 2, nor to one on the peer's
+#     OMEMO 2 list whatever it advertises (the downgrade rule: JET-OMEMO 2
+#     or an upload there).
 # The wire carries AES-GCM(key, iv, file) with the 16-byte tag appended, so
 # the wire size is the size plus sixteen and the <size> stays the file's
 # (::tacky::omemo::media_encrypt_with). Both cipher identifiers are
@@ -344,19 +345,26 @@ snit::type tacky_jinglefile {
     # device that advertises JET-OMEMO 2 in a chat that writes OMEMO 2 (or
     # whose profiles cannot be told): JET-OMEMO 2 or nothing there (the
     # proposal's downgrade rule), so a file that cannot go under it is
-    # uploaded instead. XEP-0396 stays for a device that advertises it
-    # alone, and for a chat set to OMEMO 0.3.
+    # uploaded instead. XEP-0396 stays for a chat set to OMEMO 0.3, and for
+    # a device that advertises it alone while the peer has a usable device
+    # off its OMEMO 2 list: a device on that list gets JET-OMEMO 2 or
+    # nothing (the proposal's section 8), as the advertisement is the
+    # server's to strip; omemo keyTransport leaves such devices out of the
+    # key, so one that is the target cannot open it and the file is
+    # uploaded.
     method JetProfile {full} {
         set feats [$self PeerFeatures $full]
         if {$NS_JET ni $feats} { return "" }
-        if {$NS_JET_OMEMO2 in $feats
-                && ([catch {$client omemo ChatProfiles [jid bare $full]} cp]
-                    || "v2" in [dict get $cp profiles])} {
+        set told [expr {![catch {$client omemo ChatProfiles [jid bare $full]} cp]}]
+        if {$NS_JET_OMEMO2 in $feats && (!$told || "v2" in [dict get $cp profiles])} {
             if {![$self HaveJet2]} { return "" }
             set cipher [expr {$JET_CIPHER_256 in $feats ? $JET_CIPHER_256 : $JET_CIPHER}]
             return [list v2 $cipher]
         }
-        if {$NS_JET_OMEMO in $feats} { return [list legacy $JET_CIPHER] }
+        if {$NS_JET_OMEMO in $feats && $told && ("v2" ni [dict get $cp profiles]
+                || [jid bare $full] in [dict get $cp legacy_jids])} {
+            return [list legacy $JET_CIPHER]
+        }
         return ""
     }
 

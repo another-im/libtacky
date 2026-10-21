@@ -257,7 +257,10 @@ terminate the session with the reason `<security-error/>`:
     applies. It uses XEP-0396 when the chat is encrypted with OMEMO 0.3 and
     the responder advertises `urn:xmpp:jingle:jet-omemo:0`, and MAY use it
     in a chat encrypted with OMEMO 2 toward a responder that advertises
-    `urn:xmpp:jingle:jet-omemo:0` but not this profile (see Downgrade).
+    `urn:xmpp:jingle:jet-omemo:0` but not this profile (see Downgrade), but
+    MUST NOT write the XEP-0396 key transport to a device on the
+    responder's OMEMO 2 device list, or to one proven to speak OMEMO 2:
+    such a device gets this profile or no JET.
     XEP-0396 is used with AES-128-GCM.
 11. A sender that cannot produce the envelope element (no OMEMO 2 session can
     be built with any of the responder's devices, the user's trust settings
@@ -327,7 +330,10 @@ profile, and the profile names the OMEMO version.
   account toward a device that advertises this profile in a chat encrypted
   with OMEMO 2 (rule 10); toward a device that advertises XEP-0396 alone it
   may, which is the downgrade an attacker who edits capabilities can still
-  cause, and the file then stays end-to-end encrypted under OMEMO 0.3.
+  cause, and the file then stays end-to-end encrypted under OMEMO 0.3. The
+  XEP-0396 key is never written to a device on the responder's OMEMO 2
+  device list or proven to speak OMEMO 2 (rule 10), so the downgrade reaches
+  only devices that never showed OMEMO 2.
 - **Trust.** The trust the user placed in the sending device is the trust
   the received file deserves; clients SHOULD show it as they show it for a
   message, and SHOULD NOT fetch a file from a device the user does not trust

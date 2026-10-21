@@ -3497,11 +3497,30 @@ snit::type tacky_omemo {
     # <encrypted/> without payload wrapping a fresh $keyLen-byte file key, its
     # IV in the header's <iv/>, which only 0.3's element has. Returns {enc
     # NODE key K iv V}: the node goes in the Jingle <security/>, K and V seal
-    # the file (tacky::omemo::media_encrypt_with).
+    # the file (tacky::omemo::media_encrypt_with). Under a mode that allows
+    # :2, a device of the peer on its :2 list, or proven to speak :2 and
+    # off it (Downgraded), is left out: it gets
+    # JET-OMEMO 2 or no key (docs/proposals/jet-omemo-2.md, section 8),
+    # and a peer with no other device fails {TACKY_OMEMO_TERMINAL
+    # DOWNGRADE}.
     method keyTransport {peerBare {keyLen 16}} {
         set key [tacky::crypto::random $keyLen]
         set iv [tacky::crypto::random 12]
-        set r [$self LegacyPlan [jid bare $peerBare]]
+        set peer [jid bare $peerBare]
+        set r [$self LegacyPlan $peer]
+        if {"v2" in [$self ModeProfiles $peer]} {
+            set v2 [dict getdef $Lists [list $peer v2] {}]
+            set kept [lmap t [dict get $r targets] {
+                if {[lindex $t 0] eq $peer && ([lindex $t 1] in $v2
+                        || [$self Downgraded $peer [lindex $t 1]])} continue
+                set t
+            }]
+            if {[lsearch -exact -index 0 $kept $peer] < 0} {
+                return -code error -errorcode {TACKY_OMEMO_TERMINAL DOWNGRADE} \
+                    "every device of $peer is on its OMEMO 2 list: no XEP-0396 key for it"
+            }
+            dict set r targets $kept
+        }
         set enc [$self Element $r legacy [dict create key_material $key iv $iv ciphertext ""]]
         return [dict create enc $enc key $key iv $iv]
     }

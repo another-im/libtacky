@@ -723,15 +723,23 @@ test jinglefile-jet2-never-falls-back-to-xep0396 {in a chat that writes OMEMO 2,
     list $target $sid [llength [fs_jingles c session-initiate]]
 } -result {0 {} 0}
 
-test jinglefile-jet2-xep0396-to-a-device-without-jet2 {in a chat that writes OMEMO 2, a device advertising XEP-0396 alone is sent XEP-0396 (the downgrade the proposal allows)} \
+# AUDIT-2026-10-22 item 18: a device on the peer's OMEMO 2 list (romeo's
+# one device here) is never sent XEP-0396 in a chat that writes OMEMO 2,
+# however its advertisement reads: JET-OMEMO 2 or an upload.
+test jinglefile-jet2-no-xep0396-to-a-device-on-the-v2-list {in a chat that writes OMEMO 2, a device on the peer's OMEMO 2 list whose JET-OMEMO 2 feature is stripped gets no XEP-0396 key, listed or proven} \
     {*}$fs_env -body {
     fs_with_features {apply {{full f} { lsearch -all -inline -not -exact $f $::fs::NS_JET2 }}} {
+        set canJet [c jinglefile CanJet $::fs::RFULL]
         set sid [fs_offer [fs_write_file secret.bin 3000] 1]
-        fs_answer_and_stream $sid
     }
-    set sec [xsearch [lindex [fs_jingles c session-initiate] 0] content security -ns $::fs::NS_JET -get node]
-    list [xsearch $sec -get @type] [xsearch $sec -get @cipher] [lmap d $::fs_done { lindex $d 0 }]
-} -result [list $::fs::NS_LEGACY $::fs::AES128 {ok}]
+    catch {c omemo keyTransport $::fs::RBARE} - listed
+    # Off its :2 list now, as a server withholding it would have it: the
+    # device has proven it speaks OMEMO 2.
+    c omemo ApplyDevicelist $::fs::RBARE v2 {}
+    catch {c omemo keyTransport $::fs::RBARE} - proven
+    list $canJet $sid [llength [fs_jingles c session-initiate]] \
+        [dict get $listed -errorcode] [dict get $proven -errorcode]
+} -result {0 {} 0 {TACKY_OMEMO_TERMINAL DOWNGRADE} {TACKY_OMEMO_TERMINAL DOWNGRADE}}
 
 # AUDIT-2026-10-22 item 3: a JET file is a message from the device that
 # sealed its key, and is flagged and held as one.
