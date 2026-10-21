@@ -153,3 +153,43 @@ test omemo-publish-refused-otherwise-is-not-retried {a refusal that is no precon
                 set s
             }]] [::test::ompub::warnings]
     } -result [list 1 0 [list "OMEMO v2 device list publish rejected (auth: forbidden)"]]
+
+# -- our lists wait for every profile's bundle ----------------------------------------
+
+test omemo-publish-lists-wait-for-every-bundle {a new device goes on neither list while one profile's bundle is still going out (a peer speaking both, told by one list, fetches both bundles), and on both once it is up} \
+    {*}$common -body {
+        srv mongoose 1
+        srv hold [::xmpp::client::omemo::bundlesNode v2]
+        c ready
+        ::test::ompub::settle
+        set dev [c omemo device_id]
+        set listed {}
+        foreach p {legacy v2} {
+            set node [srv item $::test::ompub::JBARE [::xmpp::client::omemo::devicesNode $p] current]
+            lappend listed [expr {$node ne "" && $dev in [::xmpp::client::omemo::deviceListFromNode $node]}]
+        }
+        set legacyBundle [srv has $::test::ompub::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]]
+        srv unhold [::xmpp::client::omemo::bundlesNode v2]
+        ::test::ompub::settle
+        foreach p {legacy v2} {
+            set node [srv item $::test::ompub::JBARE [::xmpp::client::omemo::devicesNode $p] current]
+            lappend listed [expr {$node ne "" && $dev in [::xmpp::client::omemo::deviceListFromNode $node]}]
+        }
+        list $legacyBundle $listed
+    } -result {1 {0 0 1 1}}
+
+test omemo-publish-nothing-encrypted-before-we-are-listed {while our lists wait for our bundles nothing is encrypted from this device (a peer would not find it on our lists), and <SelfReady> wakes the held sends once the lists go out} \
+    {*}$common -body {
+        srv hold [::xmpp::client::omemo::bundlesNode v2]
+        set ::ompub_ready 0
+        c bus subscribe ::test::ompub omemo:<SelfReady> {apply {args { incr ::ompub_ready }}}
+        c ready
+        ::test::ompub::settle
+        set before [list [catch {c omemo PlanWith romeo@montague.lit legacy} msg opts] \
+            [dict get $opts -errorcode] [string match "our device is not on our * device list yet" $msg]]
+        set ::ompub_ready 0
+        srv unhold [::xmpp::client::omemo::bundlesNode v2]
+        ::test::ompub::settle
+        catch {c omemo PlanWith romeo@montague.lit legacy} msg
+        list $before [expr {$::ompub_ready > 0}] [string match "our device is not on our*" $msg]
+    } -result {{1 TACKY_OMEMO_NOT_READY 1} 1 0}

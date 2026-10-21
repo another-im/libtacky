@@ -998,10 +998,18 @@ snit::type tacky_omemo {
     # Whether this device took itself off our lists (retireDevice), until the
     # next <Ready>.
     variable Retired 0
-    # Profile -> whether a list publish waits for our bundle under it, which
+    # Profile -> whether a list publish waits for our bundle under it (1, or
+    # `label` for a list to republish under our label alone), which
     # is checked and published first at a connect (PublishBundle holdList):
-    # peers told of the device by the list fetch the bundle at once.
+    # peers told of the device by the list fetch the bundle at once. Every
+    # held list waits for every held profile's bundle (BundlesUp, the
+    # profiles whose bundle is up): a peer speaking both, told of the device
+    # by one list, fetches the other profile's bundle too, and one fetched
+    # before ours is up left it holding a key that was not this device's
+    # (MongooseIM, where our :2 bundle's publish takes a configure and two
+    # publishes).
     variable ListHeld {}
+    variable BundlesUp {}
     # {jid device profile} -> whether a peer device's bundle that could not be
     # had this connection failed a send's own fetch, after which sends give up
     # on it (RefetchForSend); the ones a send is fetching again; and the
@@ -1475,6 +1483,7 @@ snit::type tacky_omemo {
         $self StopAwaitingNewDevice
         $self DropRetries ListRetries
         $self CancelOwnGone
+        set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
                 PostponedHeals PostponedBeats Rooms Bundles} {
             set $v [dict create]
@@ -1672,13 +1681,18 @@ snit::type tacky_omemo {
                 } else {
                     $self PublishDevicelist $p [linsert $devices end $Device]
                 }
-            } elseif {$p eq "v2" && !$Retired && !$LabelFixed && ![dict exists $ListHeld $p]
+            } elseif {$p eq "v2" && !$Retired && !$LabelFixed
                     && [dict getdef [dict getdef [dict getdef $Labels $accountJid {}] $Device {}] label ""]
                         ne [$self OwnLabel]} {
                 # Listed, but not under our label (renamed while offline, or a
-                # list another client rewrote).
+                # list another client rewrote); a list held goes out with it
+                # once released.
                 set LabelFixed 1
-                $self PublishDevicelist $p $devices
+                if {![dict exists $ListHeld $p]} {
+                    $self PublishDevicelist $p $devices
+                } elseif {[dict get $ListHeld $p] eq "0"} {
+                    dict set ListHeld $p label
+                }
             }
             $self WarmBundles $jid $p $devices
             $self PruneIdleOwn $p $devices
@@ -1960,19 +1974,32 @@ snit::type tacky_omemo {
         if {$holdList} { $self ReleaseOwnList $p }
     }
 
-    # Our bundle under $p is up (or will not be): the list held for it goes
-    # out if one waits, built from the list as it stands now, less this
-    # connection's prunes, with this device on it unless retired.
+    # Our bundle under $p is up (or will not be). Once every held profile's
+    # is, each list held goes out if one waits, built from the list as it
+    # stands now, less this connection's prunes, with this device on it
+    # unless retired.
     method ReleaseOwnList {p} {
         if {![dict exists $ListHeld $p]} return
-        set waiting [dict get $ListHeld $p]
-        dict unset ListHeld $p
-        if {!$waiting || $Keys eq ""} return
-        set devices [dict getdef $Lists [list $accountJid $p] {}]
-        set pruned [dict getdef $OwnPruned $p {}]
-        set out [lmap d $devices { if {$d in $pruned} continue; set d }]
-        if {!$Retired && $Device ni $out} { lappend out $Device }
-        if {$out ne $devices} { $self PublishDevicelist $p $out }
+        if {$p ni $BundlesUp} { lappend BundlesUp $p }
+        foreach q [dict keys $ListHeld] {
+            if {$q ni $BundlesUp} return
+        }
+        set held $ListHeld
+        set ListHeld {}
+        set BundlesUp {}
+        set woken 0
+        dict for {q waiting} $held {
+            if {$waiting eq "0" || $Keys eq ""} continue
+            set devices [dict getdef $Lists [list $accountJid $q] {}]
+            set pruned [dict getdef $OwnPruned $q {}]
+            set out [lmap d $devices { if {$d in $pruned} continue; set d }]
+            if {!$Retired && $Device ni $out} { lappend out $Device }
+            if {$out ne $devices || $waiting eq "label"} { $self PublishDevicelist $q $out }
+            if {$waiting eq "1"} { set woken 1 }
+        }
+        # The sends RequireOwnListed held go out behind the lists' publishes
+        # on the stream, so the server has us listed before a peer reads them.
+        if {$woken} { $client bus publish omemo:<SelfReady> }
     }
 
     # One republish per burst of pre-key messages, not one per message.
@@ -3367,6 +3394,20 @@ snit::type tacky_omemo {
         return [::tacky::xmpp::sce::serialize $env]
     }
 
+    # Nothing is encrypted from this device while a list of ours that is to
+    # name it waits for our bundles (ListHeld): a peer finds a sender by our
+    # lists, and one that read them before we are on them cannot open what
+    # we sent. ReleaseOwnList's <SelfReady> wakes the sends held.
+    method RequireOwnListed {} {
+        dict for {p waiting} $ListHeld {
+            if {$waiting eq "1" && !$Retired
+                    && $Device ni [dict getdef $Lists [list $accountJid $p] {}]} {
+                return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                    "our device is not on our $p device list yet"
+            }
+        }
+    }
+
     # The plan for $chatJid's devices and ours under $ps, or raise as
     # encrypt_message does. A list still to come is fetched and holds the
     # send; so are missing bundles, ahead of the queue. A peer reached by no
@@ -3377,6 +3418,7 @@ snit::type tacky_omemo {
             return -code error -errorcode TACKY_OMEMO_NOT_READY "OMEMO account not initialised yet"
         }
         set chatJid [jid bare $chatJid]
+        $self RequireOwnListed
         # Our own lists and the plan take every profile allowed, so our
         # devices are reached whichever the peer's speak.
         $self RequirePeerDevices $chatJid $ps
@@ -4736,6 +4778,7 @@ snit::type tacky_omemo {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
         }
+        $self RequireOwnListed
         set reasons [$self RoomReasons $room]
         if {[llength $reasons]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
