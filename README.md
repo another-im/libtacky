@@ -149,19 +149,25 @@ under `docs/`.
 Every specification the library touches has a row in
 [docs/features.md](docs/features.md), with what is implemented, what is
 missing and a status. The same table is a part of the handbook and is what
-`schema/tacky.doap` (XEP-0453) is generated from.
+`schema/tacky.doap` (XEP-0453) is generated from. The library's own
+protocol extensions, the `urn:tacky:*` namespaces, are specified one per
+file under [docs/protocol/](docs/protocol/README.md).
 
 | status | meaning | specifications |
 |---|---|---:|
-| 🔵 MOSTLY | implemented and its tests pass; not yet verified by hand against real servers and clients | 110 |
+| 🔵 MOSTLY | implemented and its tests pass; not yet verified by hand against real servers and clients | 111 |
 | 🟡 WIP | implemented but not finished, or not fully covered by tests | 19 |
-| 🔴 TODO | not implemented; at most reserved in the API | 33 |
+| 🔴 TODO | not implemented; at most reserved in the API | 32 |
 | 🟢 DONE | verified and stabilised, set by a maintainer by hand | 0 |
 
 Two things worth knowing before the table: OMEMO speaks both deployed
 versions, OMEMO 0.3 and OMEMO 2 (with XEP-0420), under one identity, each
 device written under the newest it speaks and a mixed chat getting both
-elements; and the rows marked "reserved in the API" are methods that exist in the
+elements; secret chats (since 1.1.0) speak OTR v3 with SMP, a chat of their
+own bound to one device each side and kept off the record (no archive, no
+carbons, no sync, no backup), the protocol in Tcl over keys that live in
+tacky-crypto, tested against libotr and python3-otr (`make test-otr-interop`);
+and the rows marked "reserved in the API" are methods that exist in the
 schema and answer "not implemented", so a host can be written against them
 today.
 

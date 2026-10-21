@@ -8,8 +8,8 @@
 #   </encrypted>
 # and what the mechanism's element decrypts to is the item's real payload.
 # `by` and `type` are both required (XEP-0477 §3); a client that reads or
-# writes these advertises urn:xmpp:pte:0 in its disco#info (chatsync.tcl
-# does, beside the mechanisms it speaks).
+# writes these advertises urn:xmpp:pte:0 in its disco#info (pte_seal.tcl
+# does, beside urn:tacky:sealed:1, the mechanism of its own it speaks).
 #
 # Two mechanisms are spoken here:
 #   urn:tacky:sealed:1  our own (pte_seal.tcl, whose header says it all,

@@ -606,6 +606,9 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         return $out
     }
     set db [$store db]
+    # The secret chats (otr.tcl): off the record, so nothing of them -- a
+    # row, a read point, a mute, a draft, a pin -- goes into a backup.
+    set secret [SecretChats $db $acc]
 
     # The roster.
     set items {}
@@ -669,7 +672,8 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     # a new device, does not have.
     set opened 0
     $db eval "SELECT [join $RowColumns {, }] FROM chat_message WHERE account_id = \$acc
-              AND unreadable != 'run' AND notice = '' ORDER BY timestamp, chat_jid" r {
+              AND unreadable != 'run' AND notice = '' AND encryption != 'otr' ORDER BY timestamp, chat_jid" r {
+        if {$r(chat_jid) in $secret} continue
         if {!$opened} {
             append out "      [OpenTag archive $NS_PIE_MAM {}]\n"
             set opened 1
@@ -698,16 +702,19 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     # wrote from the archive_sync table, is gone with that table: nothing
     # ever wrote it, LOCALSTORE.md §0; a document carrying one is read past.)
     $db eval {SELECT chat_jid, read_ts, read_id FROM chat_own_read WHERE account_id = $acc ORDER BY chat_jid} r {
+        if {$r(chat_jid) in $secret} continue
         set attrs [dict create chat $r(chat_jid) ts $r(read_ts)]
         if {$r(read_id) ne ""} { dict set attrs id $r(read_id) }
         lappend client [Node read $NS_AIM $attrs]
     }
     $db eval {SELECT chat_jid, muted, mentions FROM chat_notify WHERE account_id = $acc ORDER BY chat_jid} r {
+        if {$r(chat_jid) in $secret} continue
         lappend client [Node notify $NS_AIM [dict create chat $r(chat_jid) \
             muted [expr {$r(muted) ? "true" : "false"}] mentions [expr {$r(mentions) ? "true" : "false"}]]]
     }
     $db eval {SELECT chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts FROM message_reaction
               WHERE account_id = $acc ORDER BY chat_jid, target_id, sender_id} r {
+        if {$r(chat_jid) in $secret} continue
         set attrs [dict create chat $r(chat_jid) target $r(target_id) sender $r(sender_id) ts $r(ts)]
         if {$r(sender_label) ne ""} { dict set attrs label $r(sender_label) }
         if {$r(is_own)} { dict set attrs own true }
@@ -715,11 +722,13 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     }
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
-        lappend client [Node module-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $r(value)]]
+        set value [WithoutSecret $r(module) $r(key) $r(value) $secret]
+        if {$value eq "-"} continue
+        lappend client [Node module-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $value]]
     }
     # The XEP-0449 packs (1.0.6), restricted ones included, which are on no
     # node: each as its <pack/> as kept, with its id, hash and place, and
-    # (1.0.9) whether the server took it on the account's node and the pack
+    # (1.1.0-beta1) whether the server took it on the account's node and the pack
     # it is to replace there (stickers.tcl OnOwnItems).
     $db eval {SELECT id, hash, restricted, position, xml, published, replaces FROM sticker_pack
               WHERE account_id = $acc ORDER BY position} r {
@@ -730,6 +739,38 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     }
     append out [ClientText $client] "    </user>\n"
     return $out
+}
+
+# The secret chats' JIDs (otr.tcl's module_state `otr` `chats`).
+proc ::tacky_backup::SecretChats {db acc} {
+    set raw [$db onecolumn {SELECT value FROM module_state
+                            WHERE account_id = $acc AND module = 'otr' AND key = 'chats'}]
+    if {$raw eq "" || [catch {FromUtf8 $raw} text] || [catch {llength $text}]} { return {} }
+    return $text
+}
+
+# A setting with every secret chat taken out of it, or "-" for one that is
+# a secret chat's alone (its draft): the chat list's pins and closed chats
+# (lists of chat JIDs), chatsync's mutes and pinned messages (dicts keyed by
+# chat JID). Anything else, or a value that does not parse, as it is.
+proc ::tacky_backup::WithoutSecret {module key value secret} {
+    if {$module ne "setting" || ![llength $secret]} { return $value }
+    if {[regexp {^draft(?:_cleared)?:(.*)$} $key -> jid]} {
+        return [expr {$jid in $secret ? "-" : $value}]
+    }
+    if {[catch {FromUtf8 $value} text]} { return $value }
+    switch -- $key {
+        chatlist_pinned - chatlist_closed {
+            if {[catch {lmap jid $text { expr {$jid in $secret ? [continue] : $jid} }} kept]} { return $value }
+            return [Utf8 $kept]
+        }
+        chatsync_mutes - chatsync_pins {
+            if {[catch {dict size $text}]} { return $value }
+            foreach jid $secret { dict unset text $jid }
+            return [Utf8 $text]
+        }
+    }
+    return $value
 }
 
 proc ::tacky_backup::ModuleStateKept {module key} {
@@ -1850,7 +1891,7 @@ proc ::tacky_backup::ImportClientChild {el} {
             set summary [dict get $info summary]
             set restricted [expr {[Attr $el restricted] eq "1" || [dict get $info restricted] ? 1 : 0}]
             set position [IntAttr $el position 0]
-            # A document from before 1.0.9 says nothing of the node: the pack
+            # A document from before 1.1.0-beta1 says nothing of the node: the pack
             # counts as not published, so the next login publishes it again
             # rather than forgetting it when the node lacks it.
             set published [expr {[Attr $el published] eq "1" ? 1 : 0}]

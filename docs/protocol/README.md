@@ -1,0 +1,66 @@
+# libtacky's own protocol extensions
+
+Every protocol extension of libtacky's own lives under `urn:tacky:*` (there
+is no `urn:libtacky:` any more). Each one is specified in a file of this
+directory, written from what the code sends and accepts, with the code's
+`file:proc` for each rule. Where a spec and the code disagree, the code is
+right and the spec is the bug.
+
+The rule (ROBOTS.md, Rules): a new `urn:tacky` namespace, or a new version of
+one, ships with its spec here and its row below in the same commit, and a
+change to what one sends or accepts updates its spec in that commit too.
+Work still on a branch adds its own specs when it lands.
+
+**Status**: *Implemented* (on the wire today; its docs/features.md status in
+brackets), *Legacy* (read, never written), *Reserved* (a namespace the API
+names for a feature not implemented; nothing is sent), *Test-only* (spoken
+only between the test suites and a test peer). **Since**: the first tag that
+carried the feature. The prefixes changed twice with no migration (an older
+prefix from v0.9.9-alpha3, `urn:libtacky:` from v0.9.9-alpha6, `urn:tacky:`
+from v1.0.0-alpha7); old names are not read. v1.1.0-beta1 is not tagged yet.
+
+## The seal and the account's synced state
+
+All private PEP nodes of the account, sealed to its own devices.
+
+| Namespace | Purpose | Status | Since | Spec |
+|---|---|---|---|---|
+| `urn:tacky:sealed:1` | XEP-0477 mechanism: an item encrypted to the account's own devices' seal keys and signed by the publishing device's OMEMO identity | Implemented (MOSTLY) | v1.0.0-alpha5 | [sealed-1.md](sealed-1.md) |
+| `urn:tacky:drafts-keys:0` | Each device's X25519 seal key, signed by its OMEMO identity | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-keys-0.md](drafts-keys-0.md) |
+| `urn:tacky:mute:0` | The per-chat notification policy (muted, mentions, until, back) | Implemented (under XEP-0223) | v0.9.9-alpha3 | [mute-0.md](mute-0.md) |
+| `urn:tacky:pins:0` | Pinned messages, per chat, for the account itself | Implemented (MOSTLY) | v0.9.9-alpha6 | [pins-0.md](pins-0.md) |
+| `urn:tacky:drafts:0` | A chat's unsent text, one sealed item per chat | Implemented (MOSTLY) | v0.9.9-alpha3 | [drafts-0.md](drafts-0.md) |
+| `urn:tacky:drafts:1` | The first sealed-draft envelope, before `sealed:1` | Legacy | v0.9.9-alpha3 | [drafts-1.md](drafts-1.md) |
+| `urn:tacky:chatpins:0` | The chats pinned to the top of the chat list, in pin order | Implemented (MOSTLY) | v1.0.0-beta1 | [chatpins-0.md](chatpins-0.md) |
+| `urn:tacky:tags:0` | The installation's custom chat-list tags (display filters), on every account's node | Implemented (MOSTLY) | v0.9.9-alpha6 | [tags-0.md](tags-0.md) |
+| `urn:tacky:autofetch:0` | The hosts whose files are fetched without asking, on every account's node | Implemented (MOSTLY) | v1.0.0-beta3 | [autofetch-0.md](autofetch-0.md) |
+| `urn:tacky:omemo-chats:0` | The per-chat OMEMO switch and mode; a newer list replaces all choices | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-chats-0.md](omemo-chats-0.md) |
+| `urn:tacky:omemo-trust:0` | The user's OMEMO trust decisions, bound to fingerprints, merged per device | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-trust-0.md](omemo-trust-0.md) |
+
+## OMEMO and Jingle
+
+| Namespace | Purpose | Status | Since | Spec |
+|---|---|---|---|---|
+| `urn:tacky:omemo-link:0` | OMEMO verification carried by a device-link QR (`omemo`, `ofp`, `osec`) and an HMAC'd claim on a private node | Implemented (MOSTLY) | v1.0.0-beta7 | [omemo-link-0.md](omemo-link-0.md) |
+| `urn:tacky:jingle:jet-omemo:2` | XEP-0391 envelope: the JET transport secret inside an OMEMO 2 / XEP-0420 envelope | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-jet-omemo-2.md](jingle-jet-omemo-2.md), full text [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
+| `urn:tacky:jingle:dtls-omemo:0` | Disco feature: a file transfer's data-channel DTLS fingerprints are sealed with OMEMO | Implemented (MOSTLY) | v1.1.0-beta1 | [jingle-dtls-omemo-0.md](jingle-dtls-omemo-0.md) |
+| `urn:tacky:p2p:0` | Session-id marker on an older build's direct-file announcement | Legacy | v0.9.9-alpha3 | [p2p-0.md](p2p-0.md) |
+
+## Presence, services and files
+
+| Namespace | Purpose | Status | Since | Spec |
+|---|---|---|---|---|
+| `urn:tacky:pep-expiry:0` | `<expires at/>` inside a XEP-0107 mood or XEP-0108 activity: a status that ends by itself | Implemented (MOSTLY) | v1.1.0-beta1 | [pep-expiry-0.md](pep-expiry-0.md) |
+| `urn:tacky:directory:0` | Listing oneself in a people directory (name, phone, personal code); the search is XEP-0055 | Implemented (MOSTLY, under XEP-0055) | v1.1.0-beta1 | [directory-0.md](directory-0.md) |
+| `urn:tacky:storage:0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
+| `urn:tacky:pie:0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
+
+## Reserved and test-only
+
+| Namespace | Purpose | Status | Since | Spec |
+|---|---|---|---|---|
+| `urn:tacky:poll:0` | Polls | Reserved (TODO) | v0.9.9-alpha6 | [poll-0.md](poll-0.md) |
+| `urn:tacky:contact:0` | Contact cards | Reserved (TODO, named in the poll row) | v0.9.9-alpha6 | [contact-0.md](contact-0.md) |
+| `urn:tacky:relay:0` | Commands to the stream core's test relay on loopback | Test-only | v1.0.0-alpha6 | [relay-0.md](relay-0.md) |
+
+`urn:tacky:test:*` names exist only inside test suites and have no spec.

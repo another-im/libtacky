@@ -159,8 +159,8 @@ namespace eval ::tacky::core::wire {
             wipe_own_devices
         }
         otr {
-            end fingerprint forget pull resources smp_abort smp_answer
-            smp_start start state verify
+            accept decline end fingerprint forget pull resources smp_abort
+            smp_respond smp_start start state verify
         }
         payment {
             dismiss get_invoice invoices pay
@@ -532,13 +532,15 @@ namespace eval ::tacky::core::wire {
         omemo/trust_list {acc jid}
         omemo/wipe_own_device {acc device}
         omemo/wipe_own_devices {acc}
+        otr/accept {acc jid}
+        otr/decline {acc jid}
         otr/end {acc jid}
         otr/fingerprint {acc}
         otr/forget {acc jid}
         otr/pull {acc event jid}
         otr/resources {acc jid}
         otr/smp_abort {acc jid}
-        otr/smp_answer {acc jid secret}
+        otr/smp_respond {acc jid secret}
         otr/smp_start {acc jid secret}
         otr/start {acc jid}
         otr/state {acc jid}

@@ -34,11 +34,19 @@ into the `sqlite3` package alongside SQLCipher's own amalgamation.
 | `tests/ffi.rs` | the C ABI called as C would, every code provoked, the header compiled with `-Werror` |
 | `tests/consumers.rs` | the three consumers' constructions rebuilt from the primitives |
 | `tests/wipe.rs` | key material zeroed before its memory is freed: an allocator that scans every freed block for a known key's state |
+| `src/otr/` | OTR version 3's cryptography behind objects (since 2026-10-21): `dsa` (the long-term DSA-1024 key, RFC 6979 nonces, signatures over a MAC taken mod q), `ake::Dh` (a 1536-bit MODP key pair with the AKE's commitment and derived keys), `keys::SessionKeys` (a data-phase pairing), `smp::Smp` (the Socialist Millionaires' Protocol's arithmetic), `group` and `mpi`; `otr/ffi.rs` is their C face, `tacky_otr_*` in the header's last section |
+| `tests/otr.rs` | an AKE, data and SMP through the C ABI as a caller frames them, every documented error, header and source agreeing |
+| `tests/otr/smp_kat.py` | an independent SMP over Python's integers, printing the known answers `src/otr/smp.rs` checks |
 
 Nothing here implements a primitive: `aes`, `aes-gcm`, `cbc`, `ctr`, `hmac`,
 `sha1`, `sha2`, `sha3`, `hkdf`, `pbkdf2`, `x25519-dalek`, `curve25519-dalek` and
 `getrandom` do, all pure Rust, constant-time where it matters, with hardware
-AES where the target has it.
+AES where the target has it. The one exception is OTR (`src/otr/`), whose
+DSA signing (FIPS 186-4 with RFC 6979's nonce) and SMP are written here over
+`crypto-bigint`'s constant-time modular arithmetic, since no maintained
+crate signs a 32-byte value mod q or speaks SMP; domain parameters come from
+`crypto-primes`, and the vectors are RFC 6979 A.2.1's and an independent
+SMP's. Every secret of it lives in an object that wipes it when dropped.
 
 Key material is zeroed when the state holding it is dropped (review of
 2026-10-07, S2): the cipher crates by their `zeroize` features (`aes`, `cbc`,

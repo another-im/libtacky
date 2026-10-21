@@ -44,6 +44,7 @@ PACKAGES = [
      ['tacky/xmpp/xmpp.tcl', 'tacky/xmpp/jid.tcl', 'tacky/xmpp/node.tcl',
       'tacky/xmpp/xsearch.tcl', 'tacky/xmpp/forms.tcl'], None),
     ('tacky::xmpp::sce', 'tacky/xmpp', ['tacky/xmpp/sce.tcl'], None),
+    ('tacky::xmpp::otr', 'tacky/xmpp', ['tacky/xmpp/otr.tcl'], None),
     ('tacky::xmpp::session', 'tacky/xmpp/session',
      ['tacky/xmpp/session/session_pkg.tcl', 'tacky/xmpp/session/bind.tcl',
       'tacky/xmpp/session/console.tcl', 'tacky/xmpp/session/csi.tcl',

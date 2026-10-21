@@ -30,7 +30,8 @@
 # XEP carries a pin for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only):
 #   <chats xmlns='urn:tacky:chatpins:0'><chat jid='J'/>...</chats>
 # in pin order, first pinned first, sealed and stamped with the list's
-# stamp. Each change here
+# stamp, and read only when signed by this device or another of ours the
+# user verified (pte_seal -signer verified). Each change here
 # stamps the list past both the clock and the stamp it had, so it is newer
 # than a list read from a device whose clock runs ahead; a newer list from
 # another device replaces this one whole. That list may name a chat this
@@ -56,9 +57,9 @@
 # `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
 # is 1 (the front ends' own groupchat rule decides the rest).
 #
-# `self` is 1 for the chat with one's own bare JID -- Saved messages
-# (STORAGE.md 6.2): a front end labels it so and draws no presence for it,
-# without comparing JIDs itself. It is a `free` entry like any chat that is
+# `self` is 1 for the chat with one's own bare JID -- Saved messages: a
+# front end labels it so and draws no presence for it, without comparing
+# JIDs itself. It is a `free` entry like any chat that is
 # in neither roster nor bookmarks, so it appears once it has a message;
 # a front end opens it by the account's bare JID before that, as it opens
 # any chat with no history yet.
@@ -66,8 +67,8 @@
 # `muted` and `muted_until` are the chat's notification policy with its
 # expiry applied (notify.tcl), `draft` and `draft_ts` its unsent text and
 # the stamp it was typed at (chatsync.tcl); both are synced to the account's
-# other devices over private PEP nodes (NOTIFY.md 2-3), and a change to
-# either re-emits the entry.
+# other devices over private PEP nodes (docs/protocol/mute-0.md,
+# drafts-0.md), and a change to either re-emits the entry.
 #
 # `callable` is 1 when the peer can take the audio call the calls module
 # places: one of its online resources resolved (XEP-0115) to caps holding
@@ -114,7 +115,8 @@ snit::type tacky_chatlist {
         $client bus subscribe $self bookmarks:<RoomState> [mymethod OnRoomState]
         # A new message, either way, brings a closed chat back.
         $client bus subscribe $self chats:<Updated> [mymethod OnNewMessage]
-        # A mute or a draft changes the row (NOTIFY.md 2-3); both carry -jid.
+        # A mute or a draft changes the row (docs/protocol/mute-0.md,
+        # drafts-0.md); both carry -jid.
         $client bus subscribe $self notify:<Settings> [mymethod OnChatUpdated]
         $client bus subscribe $self chats:<Draft> [mymethod OnChatUpdated]
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
@@ -139,13 +141,13 @@ snit::type tacky_chatlist {
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
-            -list "a pinned chats list" -stamp [mymethod pinsTs] \
+            -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
             -ahead [mymethod PinsAhead]
         set backend [$client cget -owner]
         if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
             set TagsList [$client pte_seal sync tags -node urn:tacky:tags:0 \
-                -what tags -list "a tags list" -stamp [list $backend tags ts] \
+                -what tags -list "a tags list" -signer verified -stamp [list $backend tags ts] \
                 -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote]]
             $backend tags attach $TagsList
             set Backend $backend
@@ -212,6 +214,13 @@ snit::type tacky_chatlist {
             set chatJid $room?join
             if {[dict exists $seen $chatJid]} continue
             lappend entries [$self MakeEntry $chatJid free {} "" \
+                [$self Tally $tallies $chatJid] $pins $closed]
+            dict set seen $chatJid 1
+        }
+        # A secret chat is a row with or without history (otr.tcl).
+        foreach chatJid [$self SecretChats] {
+            if {[dict exists $seen $chatJid]} continue
+            lappend entries [$self MakeEntry $chatJid secret {} "" \
                 [$self Tally $tallies $chatJid] $pins $closed]
             dict set seen $chatJid 1
         }
@@ -297,6 +306,8 @@ snit::type tacky_chatlist {
     # {ts xml}: what goes to the node.
     method PinsItem {} {
         lassign [$self pinsSnapshot] ts jids
+        # A secret chat's pin stays on this device (otr.tcl).
+        set jids [lmap jid $jids { expr {[$self Secret $jid] ? [continue] : $jid} }]
         list $ts [::tacky::core::xml::write [j chats -ns $NS_PINS {
             foreach jid $jids { j chat -jid $jid }
         }]]
@@ -346,6 +357,10 @@ snit::type tacky_chatlist {
     # none is kept for when it does. 1 when applied, 0 for one not newer.
     method applyRemotePins {ts jids} {
         if {![string is entier -strict $ts] || $ts <= [$self pinsTs]} { return 0 }
+        # Another device's list never names a secret chat: ours keep their pins.
+        foreach jid [$self Pins] {
+            if {[$self Secret $jid] && $jid ni $jids} { lappend jids $jid }
+        }
         $self SetPins $jids $ts EmitIfChat
         return 1
     }
@@ -439,6 +454,11 @@ snit::type tacky_chatlist {
     # the closed chats only for a chat that has a row: a presence from a
     # stranger costs the tail's lookup and no more.
     method EntryFor {chatJid} {
+        if {[$self Secret $chatJid]} {
+            set tail [$client message messagestore lastMessage $chatJid]
+            set tally [$client message messagestore unreadTally $chatJid]
+            return [$self MakeEntry $chatJid secret {} $tail $tally [$self Pins] [$self Closed]]
+        }
         set bare [regsub {\?join$} $chatJid {}]
         set isRoom [expr {$bare ne $chatJid}]
         set tail [$client message messagestore lastMessage $chatJid]
@@ -470,6 +490,9 @@ snit::type tacky_chatlist {
     # a front end lists it by its last_activity (anotherim-js #26), though
     # it carries no last_message to preview.
     method MakeEntry {chatJid source base tail tally pins closed {dark ""}} {
+        if {[$self Secret $chatJid]} {
+            return [$self MakeSecretEntry $chatJid $tail $tally $pins $closed]
+        }
         set unread [dict get $tally unread]
         set mentions [dict get $tally mentions]
         set entry $base
@@ -520,8 +543,9 @@ snit::type tacky_chatlist {
         }
         # The mute policy (notify.tcl, expiry applied) and the draft
         # (chatsync.tcl), both synced across the account's devices
-        # (NOTIFY.md 2-3): muted 0|1, muted_until "" | never | RFC 3339,
-        # draft the text ("" for none), draft_ts its microsecond stamp (0).
+        # (docs/protocol/mute-0.md, drafts-0.md): muted 0|1, muted_until
+        # "" | never | RFC 3339, draft the text ("" for none), draft_ts its
+        # microsecond stamp (0).
         set policy [$client notify get -chat $chatJid]
         dict set entry muted [dict get $policy muted]
         dict set entry muted_until [dict get $policy until]
@@ -565,6 +589,81 @@ snit::type tacky_chatlist {
         dict set entry invited [expr {$isRoomEntry && ![dict get $entry autojoin]
             && [$client message messagestore pendingInvite $chatJid]}]
         return $entry
+    }
+
+    # -- secret chats (otr.tcl) -----------------------------------------
+    #
+    # A secret chat is a row of its own beside the contact's, keyed by the
+    # peer's full JID: kind `secret`, the contact's name and presence (peer
+    # the bare JID, resource the device), its own last message, unread count,
+    # mute, draft, pin and closed state, the OTR state and trust the lock is
+    # drawn from. It is this device's alone: its pin is kept out of the
+    # synced list (PinsItem) and kept through another device's list
+    # (applyRemotePins), and `otr forget` drops pin and close with the row.
+
+    method Secret {chatJid} {
+        expr {![catch {$client otr isSecretChat $chatJid} s] && $s}
+    }
+
+    method SecretChats {} {
+        if {[catch {$client otr chats} jids]} { return {} }
+        return $jids
+    }
+
+    method MakeSecretEntry {chatJid tail tally pins closed} {
+        set peer [jid norm [jid bare $chatJid]]
+        set entry [$self RosterEntry $peer]
+        dict set entry jid $chatJid
+        dict set entry source secret
+        dict set entry kind secret
+        dict set entry groupchat 0
+        dict set entry encrypted_possible 1
+        dict set entry self 0
+        dict set entry pm 0
+        dict set entry peer $peer
+        dict set entry resource [jid resource $chatJid]
+        set otr [$client otr entryState $chatJid]
+        dict set entry otr_state [dict get $otr state]
+        dict set entry otr_trust [dict get $otr trust]
+        if {$tail ne ""} {
+            dict set entry last_message $tail
+            dict set entry last_activity [dict get $tail timestamp]
+        } else {
+            dict set entry last_activity 0
+        }
+        dict set entry unread [dict get $tally unread]
+        dict set entry unread_mentions [dict get $tally mentions]
+        dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
+        dict set entry closed [expr {$chatJid in $closed}]
+        dict set entry callable 0
+        dict set entry presence [$self ShowOf $peer]
+        dict set entry idle_since [$client presence idle -jid $peer]
+        set policy [$client notify get -chat $chatJid]
+        dict set entry muted [dict get $policy muted]
+        dict set entry muted_until [dict get $policy until]
+        dict set entry notify [expr {![dict get $policy muted] ? "all"
+            : [dict get $policy mentions] ? "mentions" : "none"}]
+        if {[catch {$client chatsync draftFor $chatJid} draft]} { set draft "" }
+        dict set entry draft [expr {$draft eq "" ? "" : [dict get $draft text]}]
+        dict set entry draft_ts [expr {$draft eq "" ? 0 : [dict get $draft ts]}]
+        if {![dict exists $entry name]} { dict set entry name "" }
+        if {[dict get $entry name] eq ""
+                && ![catch {$client nick get -jid $peer} published] && $published ne ""} {
+            dict set entry name $published
+        }
+        if {![dict exists $entry autojoin]} { dict set entry autojoin 0 }
+        dict set entry invited 0
+        return $entry
+    }
+
+    # The pins and the closed chats forget a secret chat `otr forget` wiped.
+    method forgetChat {chatJid} {
+        set pins [$self Pins]
+        set at [lsearch -exact $pins $chatJid]
+        if {$at >= 0} {
+            $client setting set -key chatlist_pinned -value [lreplace $pins $at $at]
+        }
+        $self Unclose $chatJid
     }
 
     # The show a row carries for a bare JID: the presence module's best

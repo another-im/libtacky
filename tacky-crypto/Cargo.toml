@@ -16,7 +16,7 @@
 
 [package]
 name = "tacky-crypto"
-description = "libtacky's cryptographic primitives: digests, HMAC, HKDF, PBKDF2, AES in CBC, CTR and GCM, X25519 and the Ed25519 to X25519 conversion, with a C ABI"
+description = "libtacky's cryptographic primitives: digests, HMAC, HKDF, PBKDF2, AES in CBC, CTR and GCM, X25519 and the Ed25519 to X25519 conversion, and OTR version 3's keys, DSA and SMP, with a C ABI"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
@@ -45,6 +45,14 @@ cbc = { version = "0.1", features = ["alloc", "zeroize"] }
 ctr = { version = "0.9", features = ["zeroize"] }
 ghash = { version = "0.5", default-features = false, features = ["zeroize"] }
 polyval = { version = "0.6", default-features = false, features = ["zeroize"] }
+# OTR (src/otr): the group arithmetic in constant time (Montgomery
+# multiplication, fixed-window exponentiation, full-width reductions) for
+# the D-H keys, SMP and DSA's x and k; crypto-primes for DSA's domain
+# parameters, which are public; rand_core's OsRng is the generator
+# crypto-primes takes.
+crypto-bigint = { version = "0.6", default-features = false, features = ["zeroize", "rand_core"] }
+crypto-primes = { version = "0.6", default-features = false }
+rand_core = { version = "0.6", features = ["getrandom"] }
 curve25519-dalek = "4.1.3"
 getrandom = "0.2"
 hkdf = "0.12"
@@ -63,6 +71,14 @@ zeroize = "1"
 # tests/wipe.rs computes the inner HMAC state of a known key with SHA-256's
 # bare compression function, to look for it in freed memory.
 sha2 = { version = "0.10", features = ["compress"] }
+
+# The bignum crates at full optimisation in the test build: SMP's and
+# DSA's exponentiations take seconds unoptimised.
+[profile.dev.package.crypto-bigint]
+opt-level = 3
+
+[profile.dev.package.crypto-primes]
+opt-level = 3
 
 [lints.rust]
 missing_debug_implementations = "warn"

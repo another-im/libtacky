@@ -605,6 +605,130 @@ test jinglefile-jet2-type-names-the-profile {an OMEMO 0.3 element under the JET-
     list [fs_reason c2] $::fs_done
 } -result {security-error {{failed security-error 1}}}
 
+# Run $body with every JET-OMEMO 2 envelope (one whose <content/> holds a
+# <secret/>) rewritten by $script before it is sealed: the script sees the
+# envelope node as `env` and leaves it changed in `env`. What a sender gets
+# wrong, or a sender of the server's making would write.
+proc fs_with_envelope {script body} {
+    set ::fs_env_script $script
+    rename ::tacky_omemo::Snit_methodSceSeal ::tacky_omemo::Snit_methodSceSeal.real
+    proc ::tacky_omemo::Snit_methodSceSeal {type selfns win self content to} {
+        set bytes [::tacky_omemo::Snit_methodSceSeal.real $type $selfns $win $self $content $to]
+        if {$::fs::NS_JET2 ni [lmap n $content { dict get $n ns }]} { return $bytes }
+        set env [::tacky::xmpp::sce::parse $bytes]
+        set env [apply [list {env} "$::fs_env_script\nreturn \$env"] $env]
+        return [::tacky::xmpp::sce::serialize $env]
+    }
+    try {
+        uplevel 1 $body
+    } finally {
+        rename ::tacky_omemo::Snit_methodSceSeal {}
+        rename ::tacky_omemo::Snit_methodSceSeal.real ::tacky_omemo::Snit_methodSceSeal
+    }
+}
+
+# The envelope's <time/> set to $offset seconds from now.
+proc fs_env_time {env offset} {
+    set kids {}
+    foreach k [dict get $env children] {
+        if {[dict get $k tag] eq "time"} {
+            dict set k attrs stamp [clock format [expr {[clock seconds] + $offset}] \
+                -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        }
+        lappend kids $k
+    }
+    dict set env children $kids
+    return $env
+}
+
+# An offer under JET-OMEMO 2 with its envelope rewritten by $script: what
+# romeo answered, whether a row landed, and how the send ended.
+proc fs_jet2_tampered {script} {
+    fs_with_envelope $script {
+        set sid [fs_offer [fs_write_file secret.bin 2000] 1]
+        fs_wait {[llength $::fs_done] > 0} 100
+    }
+    list [fs_reason c2] [llength [c2 message messagestore rows $::fs::JBARE]] $::fs_done
+}
+
+test jinglefile-jet2-envelope-without-to-is-refused {a JET-OMEMO 2 envelope that names no recipient (<to/> left out, as a 1:1 message may) is refused security-error before any row} \
+    {*}$fs_env -body {
+    fs_jet2_tampered {
+        dict set env children [lmap k [dict get $env children] {
+            if {[dict get $k tag] eq "to"} continue
+            set k
+        }]
+    }
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-jet2-envelope-with-a-body-is-refused {a JET-OMEMO 2 envelope whose <content/> carries a <body/> beside the secret is refused security-error before any row} \
+    {*}$fs_env -body {
+    fs_jet2_tampered {
+        set kids {}
+        foreach k [dict get $env children] {
+            if {[dict get $k tag] eq "content"} {
+                dict lappend k children [dict create tag body ns jabber:client attrs {} \
+                    body "look at this" tail {} children {}]
+            }
+            lappend kids $k
+        }
+        dict set env children $kids
+    }
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-jet2-envelope-stamped-before-the-window-is-refused {a JET-OMEMO 2 envelope stamped six minutes ago (the window is five either way) is refused security-error before any row} \
+    {*}$fs_env -body {
+    fs_jet2_tampered { set env [fs_env_time $env -360] }
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-jet2-envelope-stamped-after-the-window-is-refused {a JET-OMEMO 2 envelope stamped six minutes ahead is refused security-error before any row} \
+    {*}$fs_env -body {
+    fs_jet2_tampered { set env [fs_env_time $env 360] }
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-jet2-envelope-without-time-is-refused {a JET-OMEMO 2 envelope with no <time/> is refused security-error before any row} \
+    {*}$fs_env -body {
+    fs_jet2_tampered {
+        dict set env children [lmap k [dict get $env children] {
+            if {[dict get $k tag] eq "time"} continue
+            set k
+        }]
+    }
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-jet2-envelope-within-the-window-is-taken {a JET-OMEMO 2 envelope stamped four minutes ago is inside the window: the file lands} \
+    {*}$fs_env -body {
+    fs_with_envelope { set env [fs_env_time $env -240] } {
+        set sid [fs_offer [fs_write_file near.bin 2000] 1]
+        fs_answer_and_stream $sid
+    }
+    list [lmap d $::fs_done { lindex $d 0 }] [llength [c2 message messagestore rows $::fs::JBARE]]
+} -result {ok 1}
+
+test jinglefile-jet2-never-falls-back-to-xep0396 {in a chat that writes OMEMO 2, a device advertising JET-OMEMO 2 is never sent XEP-0396: when JET-OMEMO 2 cannot be had here the file is not sent direct} \
+    {*}$fs_env -body {
+    rename ::tacky_jinglefile::Snit_methodHaveJet2 ::tacky_jinglefile::Snit_methodHaveJet2.real
+    proc ::tacky_jinglefile::Snit_methodHaveJet2 {type selfns win self} { return 0 }
+    try {
+        set target [c jinglefile CanJet $::fs::RFULL]
+        set sid [fs_offer [fs_write_file secret.bin 2000] 1]
+    } finally {
+        rename ::tacky_jinglefile::Snit_methodHaveJet2 {}
+        rename ::tacky_jinglefile::Snit_methodHaveJet2.real ::tacky_jinglefile::Snit_methodHaveJet2
+    }
+    list $target $sid [llength [fs_jingles c session-initiate]]
+} -result {0 {} 0}
+
+test jinglefile-jet2-xep0396-to-a-device-without-jet2 {in a chat that writes OMEMO 2, a device advertising XEP-0396 alone is sent XEP-0396 (the downgrade the proposal allows)} \
+    {*}$fs_env -body {
+    fs_with_features {apply {{full f} { lsearch -all -inline -not -exact $f $::fs::NS_JET2 }}} {
+        set sid [fs_offer [fs_write_file secret.bin 3000] 1]
+        fs_answer_and_stream $sid
+    }
+    set sec [xsearch [lindex [fs_jingles c session-initiate] 0] content security -ns $::fs::NS_JET -get node]
+    list [xsearch $sec -get @type] [xsearch $sec -get @cipher] [lmap d $::fs_done { lindex $d 0 }]
+} -result [list $::fs::NS_LEGACY $::fs::AES128 {ok}]
+
 test jinglefile-jet2-content-roundtrip {omemo encrypt_content and decrypt_content: the envelope's content back, an OMEMO 0.3 element refused} \
     {*}$fs_env -body {
     set enc [c omemo encrypt_content $::fs::RBARE [list [j secret -ns $::fs::NS_JET2 -sid s1 -body QUJD]]]

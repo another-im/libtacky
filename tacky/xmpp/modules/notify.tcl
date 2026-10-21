@@ -18,7 +18,7 @@
 # Policy per chat is `muted` plus `mentions`, and a mention overrides the
 # mute; a room nobody set a policy for here follows its bookmark's XEP-0492
 # setting (ShouldNotify says the order). Rooms default to muted, which leaves a public room pinging on your
-# nick alone. A mute may carry `until` (NOTIFY.md 2): "" for no limit on an
+# nick alone. A mute may carry `until` (docs/protocol/mute-0.md): "" for no limit on an
 # unmuted chat, `never` for a permanent mute, or epoch seconds after which
 # the chat returns to its kind's default (DefaultPolicy: a room to muted
 # with mentions through, a 1:1 chat to unmuted) -- applied on every read,
@@ -300,9 +300,11 @@ snit::type tacky_notify {
         if {[$client chats looking -jid $opts(-jid)]} return
         set mention [$self Store mentionAt $opts(-jid) $ts]
         if {![$self ShouldNotify $opts(-jid) $mention]} return
+        # A secret chat's text never reaches a notification (otr.tcl).
+        set body [expr {[dict getdef $opts(-message) encryption ""] eq "otr"
+            ? $::tacky::xmpp::client::otr::PREVIEW : [ContentPreview $opts(-message)]}]
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
-            from [dict get $opts(-message) from_jid] \
-            body [ContentPreview $opts(-message)]]
+            from [dict get $opts(-message) from_jid] body $body]
     }
 
     method Schedule {alert} {

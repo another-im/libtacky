@@ -31,7 +31,10 @@
 # file.tcl, as the tags' is: each account's private PEP node
 # urn:tacky:autofetch:0 holds the whole list in one item, sealed to the
 # account's own devices and signed by the publishing one, so the server can
-# neither read it nor plant a host of its own; the lists register here
+# neither read it nor plant a host of its own; a list is read only when
+# this device or another of ours the user verified signed it (pte_seal
+# -signer verified), so a device the server added to our OMEMO device list
+# under blind trust cannot plant one either; the lists register here
 # (attach) and are told to publish when the list changes. A
 # newer list read from any account's node is applied here (applyRemote)
 # and passed on to the other accounts' nodes. Without an OMEMO identity the

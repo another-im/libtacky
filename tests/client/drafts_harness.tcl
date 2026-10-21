@@ -225,3 +225,9 @@ proc ::drafts_h::open {what draft o} {
     if {[lindex $context 0] ne $NS_DRAFT} { return $text }
     return [xsearch [::tacky::core::xml::parse $text] body -get body]
 }
+
+# The user verifies the own device $o here (omemo trust, after up): what a
+# list read under the `verified` signer rule asks of its signer.
+proc ::drafts_h::verify {client acc o} {
+    $client omemo trust -jid $acc -device [dict get $o dev] -state trusted
+}
