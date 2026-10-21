@@ -281,18 +281,20 @@
         "idle_since": {"type": "timestamp_us", "doc": "A 1:1 contact's XEP-0319 idle time across their resources (`presence idle`), 0 for none and always for a room; tacky re-emits the row when it moves."},
         "invited": {"type": "bool", "doc": "A group chat we are not in (no `autojoin`) that holds an invite still `pending`: usually why an unjoined room is listed at all."},
         "jid": {"type": "jid", "required": true},
-        "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `chat` for anyone else. Reserved at 0.9.9-alpha6, never set yet: `secret` for an OTR v3 secret chat (module `otr`), a row of its own beside the contact's `chat` row, its `jid` the peer's full JID."},
+        "kind": {"type": "string", "doc": "What kind of conversation the row is: `muc` for a XEP-0045 room, `secret` (since 1.1.0) for an OTR v3 secret chat (module `otr`), and `chat` for anyone else. A secret chat is a row of its own beside the contact's `chat` row, which it never changes: its `jid` is the peer's full JID, its `peer` the contact's bare JID (whose name, avatar and presence it shows), its own last message, unread count, mute, pin and closed state; it exists on this device only (never synced, its pin and mute stay here) and goes away (<Remove>) with `otr forget` or `otr decline`."},
         "last_activity": {"type": "timestamp_us", "required": true, "doc": "The stamp of `last_message`; for a chat whose every message this device cannot read (Message.unreadable), the newest of those, so the chat is listed with no preview; 0 for a chat with no history."},
         "last_message": {"type": "Message", "doc": "The chat's newest message this device can read, whole, in the shape `message/history` returns; absent when the chat has no such history."},
         "muted_until": {"type": "string"},
         "name": {"type": "string", "doc": "The contact's roster name or the room's bookmark name; for a MUC PM the nick when nothing else names it."},
         "nick": {"type": "string", "doc": "A room's: our own nick there, from its bookmark. A MUC PM's (`pm`): the occupant's nick in `room`."},
         "notify": {"type": "string"},
-        "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Reserved at 0.9.9-alpha6 (module `otr`, OTR v3 secret chats; the implementation is on branch otr-v3-secret-chats): never set yet."},
-        "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Reserved at 0.9.9-alpha6 (module `otr`, OTR v3 secret chats; the implementation is on branch otr-v3-secret-chats): never set yet."},
+        "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Since 1.1.0."},
+        "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Since 1.1.0."},
+        "peer": {"type": "jid", "doc": "A `kind secret` row's contact, the bare JID its name, avatar and presence are the ones of; absent on other rows. Since 1.1.0."},
         "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
         "presence": {"type": "string", "doc": "CHATLIST.md §4: a 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
+        "resource": {"type": "string", "doc": "A `kind secret` row's device: the resource of the peer's full JID the chat is bound to; absent on other rows. Since 1.1.0."},
         "room": {"type": "jid", "doc": "A MUC PM's (`pm`): the room's chat JID (`room@muc?join`), the chat to open for the room itself; absent on other rows."},
         "room_error": {"type": "string", "doc": "Rooms only: the stanza error condition the join failed with (`registration-required`, `forbidden`, `conflict`, `not-authorized`, `service-unavailable`, `item-not-found`, `remote-server-not-found`, `remote-server-timeout` when the room never answered, `jid-malformed`, `gone`, ...), for a host that words the reason itself; \"\" unless room_state is `error` (since 1.0.1)."},
         "room_name": {"type": "string", "doc": "A MUC PM's (`pm`): the room's bookmark name, `\"\"` for a room without one (a front end falls back to the room's address); absent on other rows."},
@@ -766,7 +768,7 @@
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true},
-        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (reserved at 0.9.9-alpha6, never set yet: a row of an OTR v3 secret chat, kept on this device only), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
+        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words for the user; absent when it said nothing."},
         "expires_at": {"type": "timestamp_us", "doc": "Reserved (XEP-0466 ephemeral messages, module `ephemeral`): when the row disappears, here and on the peer's side; unset today. At that time it is deleted and announced as `message <Expired>`."},
         "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), and a direct transfer's own reasons (`cancelled`, `expired`, ...); '' otherwise."},
@@ -1199,30 +1201,31 @@
         "this": {"type": "bool", "required": true, "doc": "It was this device."}
       }
     },
-    "OtrSmpResult": {
-      "doc": "How an SMP run of a secret chat ended (otr <SmpResult>): `succeeded` (both knew the secret; the fingerprint's trust becomes `smp`), `failed` (the secrets differed) or `aborted` (either side gave up). Reserved at 0.9.9-alpha6; nothing emits it yet.",
+    "OtrSmpPhase": {
+      "doc": "Where an SMP verification of a secret chat stands (otr <Smp>): `asked` (the peer started one: `otr smp_respond` is wanted), `progress` (a step went out or came in), `succeeded` (both knew the secret; the fingerprint's trust becomes `smp`), `failed` (the secrets differed) or `aborted` (either side gave up, or a step was out of order or did not verify).",
       "kind": "enum",
-      "values": ["succeeded", "failed", "aborted"]
+      "values": ["asked", "progress", "succeeded", "failed", "aborted"]
     },
     "OtrState": {
-      "doc": "Where a secret chat's OTR v3 session stands: `plaintext` (the chat is known, no session: nothing can be sent until `otr start`), `awaiting` (the AKE is under way), `encrypted`, or `finished` (ended by either side). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "Where a secret chat's OTR v3 session stands: `pending` (the peer asked, `otr accept` or `decline` is wanted), `plaintext` (the chat is known, no session: nothing can be sent until `otr start`; also after a restart, as sessions live in memory only), `awaiting` (the key exchange is under way), `encrypted`, or `finished` (ended by either side: the keys are gone, `otr start` begins again).",
       "kind": "enum",
-      "values": ["plaintext", "awaiting", "encrypted", "finished"]
+      "values": ["pending", "plaintext", "awaiting", "encrypted", "finished"]
     },
     "OtrStateReply": {
-      "doc": "A secret chat's state (`otr state`, and the args of otr <State>). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "A secret chat's state (`otr state`; otr <State> carries the same fields).",
       "kind": "object",
       "fields": {
-        "emoji": {"type": "string", "required": true, "doc": "The peer's fingerprint as the seven SAS emoji the calls use, space-separated; empty while no fingerprint is known."},
+        "by": {"type": "string", "required": true, "doc": "On `finished`: `peer` or `us`; empty otherwise."},
+        "emoji": {"type": "string", "required": true, "doc": "The peer's fingerprint as the seven SAS emoji the calls use, space-separated; empty while none is known."},
         "fingerprint": {"type": "string", "required": true, "doc": "The peer's fingerprint, 40 hex in five groups of eight; empty while none is known."},
-        "ssid": {"type": "string", "required": true, "doc": "The session id, 16 hex, while encrypted or finished; empty otherwise."},
+        "ssid": {"type": "string", "required": true, "doc": "The session id, 16 hex, while encrypted; empty otherwise."},
         "ssid_bold": {"type": "string", "required": true, "doc": "Which half of the ssid an OTR client shows bold, `first` or `second`; empty with no ssid."},
         "state": {"type": "OtrState", "required": true, "doc": "Where the session stands."},
         "trust": {"type": "OtrTrust", "required": true, "doc": "The trust of the peer's fingerprint: `untrusted` while none is known."}
       }
     },
     "OtrTrust": {
-      "doc": "The trust of a secret chat's peer fingerprint, kept per fingerprint, the lock's three states: `untrusted` (unverified: a new fingerprint, or `otr verify -value 0`), `smp` (an SMP run succeeded: both knew the secret) or `manual` (the user compared the fingerprint, `otr verify -value 1`), so SMP and manual verification stay distinct. SMP is the stronger: an SMP success writes smp, also over manual; a manual verification writes manual only over untrusted and leaves smp as it is. Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "The trust of a secret chat's peer fingerprint, kept per fingerprint, the lock's three states: `untrusted` (unverified: a new fingerprint, or `otr verify -value 0`), `smp` (an SMP run succeeded: both knew the secret) or `manual` (the user compared the fingerprint, `otr verify -value 1`). SMP is the stronger: an SMP success writes smp, also over manual; a manual verification writes manual only over untrusted and leaves smp as it is.",
       "kind": "enum",
       "values": ["untrusted", "smp", "manual"]
     },
@@ -5731,7 +5734,7 @@
         },
         "send": {
           "kind": "request",
-          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing).",
+          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing). Since 1.1.0 a secret chat's jid (ChatEntry kind `secret`) sends through its OTR session (module `otr`): refused with errorcode {OTR NOT_ENCRYPTED} and the row stored failed (fail_reason `otr`) unless it is encrypted; `edit` and `retract` go the same way, and what OTR cannot carry is refused with {OTR REFUSED secret}.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7176,7 +7179,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "body": {"type": "string", "doc": "The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`."},
+            "body": {"type": "string", "doc": "The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`. Since 1.1.0 a secret chat's (ChatEntry kind `secret`) is `Secret message`, never its text."},
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
             "nick": {"type": "string"},
@@ -7620,194 +7623,199 @@
       "events": {}
     },
     "otr": {
-      "doc": "OTR v3 secret chats (XEP-0364, OTR version 3 with SMP): a secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`), bound to the peer's full JID, beside the ordinary 1:1; every stanza of it carries the XEP-0334 no-copy, no-store and no-permanent-store hints and the carbons <private/>, so neither the server's archive nor a carbon keeps it, and its history is kept on this device only (Message.encryption `otr`). Its lock has three states (OtrTrust): untrusted, verified by SMP (`smp`) and verified manually by fingerprint (`manual`), smp ranking over manual. Reserved in the API at 0.9.9-alpha6, not implemented: every method answers \"not implemented: otr <method> (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", nothing is sent or stored, no event is emitted and no disco feature is advertised; an OTR message that arrives is the foreign-encryption notice. The working implementation (otr.tcl over the tclotr extension), removed from develop by de90b3d, is on branch otr-v3-secret-chats.",
+      "doc": "OTR v3 secret chats (the Off-the-Record Messaging Protocol version 3 with the Socialist Millionaires' Protocol, carried as XEP-0364 says). A secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`) beside the contact's ordinary chat, which it never touches: its `jid` is the peer's FULL JID, so it is bound to one device of theirs and to this device of ours. Off the record on the wire: every stanza of it goes `type='chat'` to that full JID with the XEP-0334 <no-copy/>, <no-store/> and <no-permanent-store/> hints and the XEP-0280 <private/>, so neither the server's archive nor a carbon to our other devices keeps it; no receipt, marker or chat state is sent to it. Off the record here: its rows (Message.encryption `otr`) live in this device's encrypted store only, never in a backup, the chat sync, the archive catch-up, the search index or a notification's text (`notify <Notify>` says `Secret message`), and `otr forget` ends the session and deletes the chat with its history. Text goes through `message send`, `edit` and `retract` with the secret chat's jid; what OTR cannot carry (files, reactions, stickers, polls, forwards of files) is refused with errorcode {OTR REFUSED secret}, never sent in clear. The protocol is Tcl (tacky/otr), every key and secret is tacky-crypto's behind handles. Only version 3 is spoken. Trust is per fingerprint (OtrTrust): `untrusted`, `smp` (an SMP run succeeded) or `manual` (the user compared fingerprints), smp ranking over manual. With the installation setting `otr_enabled` at 0 the module offers nothing and an OTR message is the foreign-encryption notice as before; at 1 (unset is 1) a contact's OTR query or key exchange opens a pending secret chat the user accepts (`otr accept`) or declines (`otr decline`), never started on its own; a stranger's (no roster subscription and no chat history) and a room occupant's are dropped.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/otr.tcl"],
       "methods": {
-        "end": {
+        "accept": {
           "kind": "request",
-          "doc": "End the secret chat (OTR TLV 1 to the peer); the entry stays, finished, until `otr start` again.",
-          "since": "1.0.0-beta2",
+          "doc": "Accept a pending secret chat (otr <Request>): the key exchange the peer offered is answered.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."}
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr end (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Errorcode {OTR NO_REQUEST} when no request from that jid is pending."
+        },
+        "decline": {
+          "kind": "request",
+          "doc": "Decline a pending secret chat: nothing goes to the peer, and the pending entry and whatever it held are dropped (a <Remove> for its chat-list row).",
+          "since": "1.1.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {OTR NO_REQUEST} when no request from that jid is pending."
+        },
+        "end": {
+          "kind": "request",
+          "doc": "End the secret chat: OTR's disconnect (TLV 1) to the peer when encrypted; the session's keys are forgotten and the entry stays, state `finished`, with its history, until `otr start` again or `otr forget`. Replies `finished`.",
+          "since": "1.1.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
+          },
+          "reply": "string"
         },
         "fingerprint": {
           "kind": "request",
-          "doc": "Our own OTR fingerprint for the account, 40 hex in five groups of eight.",
-          "since": "1.0.0-beta2",
+          "doc": "An OTR fingerprint, 40 upper-case hex digits in five groups of eight as every OTR client shows them: our own for the account (made on first use: a DSA-1024 key per account and device, kept in the account's encrypted store), or with -jid the peer's as last seen in that secret chat (empty while none).",
+          "since": "1.1.0",
           "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "A secret chat's jid, for the peer's."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr fingerprint (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "string"
         },
         "forget": {
           "kind": "request",
-          "doc": "Forget a secret chat: its session, its chat-list entry and its history on this device.",
-          "since": "1.0.0-beta2",
+          "doc": "End and wipe: `otr end`, then the secret chat's entry and every row of its history are deleted from this device (message <Cleared>, chatlist <Remove>). The fingerprint's trust is kept: it is the peer's, not the chat's.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."}
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr forget (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "string"
         },
         "pull": {
           "kind": "request",
-          "doc": "Re-emit a secret chat's <State>.",
-          "since": "1.0.0-beta2",
+          "doc": "Re-emit a secret chat's otr <State>.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "event": {"type": "string", "required": true, "doc": "The event to re-emit, `State`."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."}
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr pull (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "string"
         },
         "resources": {
           "kind": "request",
-          "doc": "The full JIDs of a contact that are online now, for a \"start a secret chat with...\" picker.",
-          "since": "1.0.0-beta2",
+          "doc": "The full JIDs of a contact online now, most available first, for a \"start a secret chat with...\" picker.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
           },
-          "reply": "list<string>",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr resources (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "list<string>"
         },
         "smp_abort": {
           "kind": "request",
-          "doc": "Abort an SMP verification under way; <SmpResult> says `aborted`.",
-          "since": "1.0.0-beta2",
+          "doc": "Abort an SMP verification under way (TLV 6 to the peer); otr <Smp> says `aborted`.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."}
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr smp_abort (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "string"
         },
-        "smp_answer": {
+        "smp_respond": {
           "kind": "request",
-          "doc": "Answer the peer's SMP question (otr <SmpRequest>) with the shared secret.",
-          "since": "1.0.0-beta2",
+          "doc": "Answer the peer's SMP verification (otr <Smp> phase `asked`) with the secret.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."},
-            "secret": {"type": "string", "required": true, "doc": "The SMP answer: the secret both sides should know."}
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."},
+            "secret": {"type": "string", "required": true, "doc": "The secret, as the peer should know it."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr smp_answer (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Errorcode {OTR NO_SMP} when no question is waiting."
         },
         "smp_start": {
           "kind": "request",
-          "doc": "Start an SMP verification of the peer with a shared secret and an optional question; a success raises the fingerprint's trust to `smp`.",
-          "since": "1.0.0-beta2",
+          "doc": "Start an SMP verification (the Socialist Millionaires' Protocol) with a shared secret and an optional question; otr <Smp> reports `progress`, then `succeeded` (the fingerprint's trust becomes `smp`), `failed` or `aborted`. One run under way already is aborted first.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."},
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."},
             "question": {"type": "string", "required": false, "doc": "The question shown to the peer."},
-            "secret": {"type": "string", "required": true, "doc": "The secret both sides should know."}
+            "secret": {"type": "string", "required": true, "doc": "The secret both sides should know (UTF-8, compared byte for byte)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr smp_start (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Errorcode {OTR NOT_ENCRYPTED} unless the session is encrypted."
         },
         "start": {
           "kind": "request",
-          "doc": "Start a secret chat with one of the peer's resources: a chat-list entry of `kind secret` for the full JID, and the ?OTRv3? query. Replies with the full JID.",
-          "since": "1.0.0-beta2",
+          "doc": "Start a secret chat: its chat-list entry (kind `secret`, state `awaiting`) and the ?OTRv3? query to the device. Replies with the secret chat's jid, the full JID.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."}
+            "jid": {"type": "jid", "required": true, "doc": "The contact: a full JID names the device; a bare JID lets tacky pick the most available online resource (show, then priority)."}
           },
           "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr start (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing. A room, a channel or a bare JID will be refused."
+          "notes": "Refused (errorcode {OTR REFUSED <why>}): `disabled` (setting otr_enabled 0), `muc` (a room, an occupant, a channel), `stranger` (no roster subscription and no chat history), `self` (our own account), `offline` (a bare JID with no online resource). On an entry that exists (finished, plaintext or pending) it starts again."
         },
         "state": {
           "kind": "request",
           "doc": "A secret chat's session state, the peer's fingerprint and its trust.",
-          "since": "1.0.0-beta2",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."}
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
           },
-          "reply": "OtrStateReply",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr state (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "reply": "OtrStateReply"
         },
         "verify": {
           "kind": "request",
-          "doc": "Mark the peer's current fingerprint verified by the user's own comparison (1: trust `manual` over `untrusted`, while `smp`, the stronger, stays `smp`) or back to `untrusted` from either (0). Replies with the trust now.",
-          "since": "1.0.0-beta2",
+          "doc": "Mark the peer's current fingerprint verified by the user's own comparison (1: trust `manual` over `untrusted`, while `smp`, the stronger, stays `smp`) or back to `untrusted` from either (0). Replies with the trust now; otr <State> follows.",
+          "since": "1.1.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The peer's full JID: a secret chat is bound to one resource."},
-            "value": {"type": "bool", "required": true, "doc": "1 manual (smp stays smp), 0 back to untrusted."}
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."},
+            "value": {"type": "bool", "required": true, "doc": "1 manual (smp stays smp), 0 untrusted."}
           },
           "reply": "OtrTrust",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: otr verify (OTR v3 secret chats; reserved in the API at 0.9.9-alpha6)\", sends nothing and changes nothing."
+          "notes": "Errorcode {OTR NO_FINGERPRINT} before any key exchange completed."
         }
       },
       "events": {
-        "Ended": {
-          "doc": "A secret chat ended; its entry stays, finished.",
-          "since": "1.0.0-beta2",
-          "dead": true,
-          "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "by": {"type": "string", "required": true, "doc": "`peer` or `us`."},
-            "jid": {"type": "jid", "required": true, "doc": "The secret chat's full JID."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
-        },
         "Error": {
-          "doc": "An OTR error in a secret chat (an error message from the peer, a message that could not be decrypted).",
-          "since": "1.0.0-beta2",
+          "doc": "An OTR error in a secret chat: the peer's error message, a message that could not be read (the peer is told), or a refusal of the protocol.",
+          "since": "1.1.0",
           "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "required": true, "doc": "The secret chat's full JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid."},
             "text": {"type": "string", "required": true, "doc": "What went wrong, for the user."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         },
-        "SmpRequest": {
-          "doc": "The peer started an SMP verification; `otr smp_answer` is wanted.",
-          "since": "1.0.0-beta2",
+        "Request": {
+          "doc": "A contact's device asked for a secret chat (an OTR query, a whitespace tag or a key exchange): a pending entry (kind `secret`, otr_state `pending`) is in the chat list and nothing is answered until `otr accept`; `otr decline` drops it.",
+          "since": "1.1.0",
           "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "required": true, "doc": "The secret chat's full JID."},
-            "question": {"type": "string", "required": true, "doc": "The peer's question, empty for none."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid, the device's full JID."},
+            "name": {"type": "string", "required": true, "doc": "The contact's name as the chat list gives it, empty when none."}
+          }
         },
-        "SmpResult": {
-          "doc": "An SMP verification finished.",
-          "since": "1.0.0-beta2",
+        "Smp": {
+          "doc": "An SMP verification moved.",
+          "since": "1.1.0",
           "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "jid": {"type": "jid", "required": true, "doc": "The secret chat's full JID."},
-            "result": {"type": "OtrSmpResult", "required": true, "doc": "How it ended."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid."},
+            "phase": {"type": "OtrSmpPhase", "required": true, "doc": "Where it stands."},
+            "question": {"type": "string", "required": true, "doc": "On `asked`: the peer's question, empty for none; empty otherwise."}
+          }
         },
         "State": {
-          "doc": "A secret chat's session state or its fingerprint's trust changed (also on `otr start`, `end`, `verify` and an SMP success); pullable with `otr pull`.",
-          "since": "1.0.0-beta2",
+          "doc": "A secret chat's session state or its fingerprint's trust changed (also on `otr start`, `accept`, `end`, `verify` and an SMP success); pullable with `otr pull`.",
+          "since": "1.1.0",
           "dead": true,
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "emoji": {"type": "string", "required": true, "doc": "The peer's fingerprint as the seven SAS emoji, space-separated; empty while none is known."},
+            "by": {"type": "string", "required": true, "doc": "On `finished`: `peer` (their disconnect) or `us`; empty otherwise."},
+            "emoji": {"type": "string", "required": true, "doc": "The peer's fingerprint as the seven SAS emoji the calls use, space-separated; empty while none is known."},
             "fingerprint": {"type": "string", "required": true, "doc": "The peer's fingerprint, 40 hex in five groups of eight; empty while none is known."},
-            "jid": {"type": "jid", "required": true, "doc": "The secret chat's full JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid."},
+            "ssid": {"type": "string", "required": true, "doc": "The session id, 16 hex, while encrypted or finished; empty otherwise."},
+            "ssid_bold": {"type": "string", "required": true, "doc": "Which half of the ssid an OTR client shows bold, `first` or `second`; empty with no ssid."},
             "state": {"type": "OtrState", "required": true, "doc": "Where the session stands."},
             "trust": {"type": "OtrTrust", "required": true, "doc": "The trust of the peer's fingerprint: `untrusted` while none is known."}
-          },
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: nothing emits it yet; a host may subscribe to it now."
+          }
         }
       }
     },
@@ -8566,7 +8574,7 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`1` or unset, since 1.0.0-rc1): every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`); setting it to anything else deletes all that was kept. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `preserve_history` (`1` or unset, since 1.0.0-rc1): every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`); setting it to anything else deletes all that was kept. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. Reserved at 0.9.9-alpha6 and read by nothing yet: `link_previews` (`never`, `sender` or `always`; unset is `never`) -- whether XEP-0511 link previews are attached to links we send (`sender`, `always`) and shown on rows received (`always`), Message.link_metadata.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/setting.tcl", "tacky/xmpp/modules/certtrust.tcl"],
       "methods": {

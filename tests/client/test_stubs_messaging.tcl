@@ -38,7 +38,9 @@ set ::sm_calls [list \
     {otr fingerprint} {} [sm_reserved "otr fingerprint" "OTR v3 secret chats"] \
     {otr verify} {-jid alice@example.com/phone -value 1} [sm_reserved "otr verify" "OTR v3 secret chats"] \
     {otr smp_start} {-jid alice@example.com/phone -secret s3cret -question {Our first city?}} [sm_reserved "otr smp_start" "OTR v3 secret chats"] \
-    {otr smp_answer} {-jid alice@example.com/phone -secret s3cret} [sm_reserved "otr smp_answer" "OTR v3 secret chats"] \
+    {otr smp_respond} {-jid alice@example.com/phone -secret s3cret} [sm_reserved "otr smp_respond" "OTR v3 secret chats"] \
+    {otr accept} {-jid alice@example.com/phone} [sm_reserved "otr accept" "OTR v3 secret chats"] \
+    {otr decline} {-jid alice@example.com/phone} [sm_reserved "otr decline" "OTR v3 secret chats"] \
     {otr smp_abort} {-jid alice@example.com/phone} [sm_reserved "otr smp_abort" "OTR v3 secret chats"] \
     {otr resources} {-jid alice@example.com} [sm_reserved "otr resources" "OTR v3 secret chats"] \
     {otr pull} {-event State -jid alice@example.com/phone} [sm_reserved "otr pull" "OTR v3 secret chats"] \
@@ -65,7 +67,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {30 {}}
+    } -result {32 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
@@ -77,7 +79,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {30 1}
+    } -result {32 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
