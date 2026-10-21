@@ -57,8 +57,10 @@ impl Public {
     fn sane(&self) -> bool {
         let two = Wide::from_u8(2);
         self.q.bits_vartime() == Q_BITS
+            && bool::from(self.q.is_odd())
             && self.p.bits_vartime() <= Wide::BITS
             && bool::from(self.p.is_odd())
+            && self.q.resize::<{ Wide::LIMBS }>().cmp_vartime(&self.p).is_lt()
             && self.g.cmp_vartime(&two).is_ge()
             && self.g.cmp_vartime(&self.p).is_lt()
             && self.y.cmp_vartime(&two).is_ge()
@@ -254,16 +256,19 @@ impl DsaKey {
     /// The signature of the 32-byte `m` (an AKE's MAC), r and s 20 bytes each.
     pub fn sign(&self, m: &[u8; 32]) -> [u8; SIG_LEN] {
         let z = self.public.reduce(m);
-        self.sign_reduced(&z, m)
+        self.sign_reduced(&z)
     }
 
     /// The signature of the integer `z` (below q), the nonce derived from
-    /// x and `h1` as RFC 6979 3.2 derives it.
-    fn sign_reduced(&self, z: &Narrow, h1: &[u8]) -> [u8; SIG_LEN] {
+    /// x and `z` itself as RFC 6979 3.2 derives it: the value signed and the
+    /// value the nonce comes from are the same bits, so two messages signed
+    /// with one k are the same message (AUDIT-2026-10-22 item 9: before, k
+    /// came from m's first 160 bits while z was all of m mod q).
+    fn sign_reduced(&self, z: &Narrow) -> [u8; SIG_LEN] {
         let public = &self.public;
         let qp = public.q_params();
         let pp = public.p_params();
-        let mut nonces = Rfc6979::new(&self.x, &public.q, h1);
+        let mut nonces = Rfc6979::new(&self.x, &public.q, z);
         loop {
             let k = Zeroizing::new(nonces.next());
             let r = public.wide_mod_q(&MontyForm::new(&public.g, pp).pow_bounded_exp(&*k, Q_BITS).retrieve());
@@ -334,11 +339,9 @@ impl Rfc6979 {
     }
 
     /// 3.2 steps b to f: x as int2octets, h1 as bits2octets.
-    fn new(x: &Narrow, q: &Narrow, h1: &[u8]) -> Self {
+    fn new(x: &Narrow, q: &Narrow, z: &Narrow) -> Self {
         let x_octets = Zeroizing::new(uint_to_be_padded(x, SIG_HALF));
-        let z1 = bits2int(h1);
-        let z2 = if z1.cmp_vartime(q).is_ge() { z1.wrapping_sub(q) } else { z1 };
-        let h_octets = Zeroizing::new(uint_to_be_padded(&z2, SIG_HALF));
+        let h_octets = Zeroizing::new(uint_to_be_padded(z, SIG_HALF));
         let mut g = Self { k: [0; 32], v: [1; 32], q: *q };
         g.k = Self::hmac(&g.k, &[&g.v, &[0x00], &x_octets, &h_octets]);
         g.v = Self::hmac(&g.k, &[&g.v]);
@@ -422,7 +425,7 @@ pub(crate) mod tests {
             if z.cmp_vartime(&key.public.q).is_ge() {
                 z = z.wrapping_sub(&key.public.q);
             }
-            let sig = key.sign_reduced(&z, &h1);
+            let sig = key.sign_reduced(&z);
             let hex: String = sig.iter().map(|b| format!("{b:02X}")).collect();
             assert_eq!(&hex[..40], r, "r for {msg:?}");
             assert_eq!(&hex[40..], s, "s for {msg:?}");
@@ -434,10 +437,52 @@ pub(crate) mod tests {
     fn rfc6979_k_for_sample() {
         let key = rfc6979_key();
         let h1 = sha256(b"sample");
-        let mut g = Rfc6979::new(&key.x, &key.public.q, &h1);
+        let mut z = bits2int(&h1);
+        if z.cmp_vartime(&key.public.q).is_ge() {
+            z = z.wrapping_sub(&key.public.q);
+        }
+        let mut g = Rfc6979::new(&key.x, &key.public.q, &z);
         let k = g.next();
         let hex: String = k.to_be_bytes().iter().skip(4).map(|b| format!("{b:02X}")).collect();
         assert_eq!(hex, "519BA0546D0C39202A7D34D7DFA5E760B318BCFB");
+    }
+
+    /// A peer's PUBKEY whose q is even (or not below p) is refused at the
+    /// parse, never reaching the Montgomery parameters, which want an odd
+    /// modulus and panicked on it (AUDIT-2026-10-22 item 2).
+    #[test]
+    fn a_key_with_an_even_q_is_refused_not_panicked() {
+        let mut p = vec![0u8; 128];
+        p[0] = 0x80;
+        p[127] = 0x01;
+        let mut q = vec![0u8; 20];
+        q[0] = 0x80;
+        q[19] = 0x02;
+        let wire = |q: &[u8]| {
+            let mut out = vec![0u8, 0u8];
+            for part in [&p[..], q, &[2u8][..], &[3u8][..]] {
+                out.extend(mpi::encode(part));
+            }
+            out
+        };
+        let m = [0u8; 32];
+        let mut sig = [0u8; 40];
+        sig[19] = 1;
+        sig[39] = 1;
+        assert_eq!(fingerprint_of(&wire(&q)), None);
+        assert_eq!(verify(&wire(&q), &m, &sig), Err(Error::Invalid));
+        q[19] = 0x03;
+        assert!(fingerprint_of(&wire(&q)).is_some(), "the odd neighbour parses");
+        assert_eq!(verify(&wire(&q), &m, &sig), Ok(false));
+        // q not below p: a p of 160 bits under this q.
+        let mut small = vec![0u8; 20];
+        small[0] = 0x80;
+        small[19] = 0x01;
+        let mut out = vec![0u8, 0u8];
+        for part in [&small[..], &q[..], &[2u8][..], &[3u8][..]] {
+            out.extend(mpi::encode(part));
+        }
+        assert_eq!(fingerprint_of(&out), None);
     }
 
     #[test]
