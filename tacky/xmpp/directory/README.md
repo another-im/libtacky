@@ -89,12 +89,26 @@ An element left out or empty is not listed; a listing replaces the last.
 Both answer an empty result. Refusals: `bad-request` (nothing to list, a
 phone that is no number, a name over 200 characters, a code with spaces
 or over 64), `conflict` (another JID holds the personal code: the first
-keeps it), `not-allowed` (a registry field changed, or a registry entry
-unlisted). Unlisting what is not listed is no error.
+keeps it; or the registry gave the phone number to another JID),
+`not-allowed` (a registry field changed, a registry entry unlisted, or a
+phone or code of one's own where the service takes them from the
+registry only). Unlisting what is not listed is no error.
+
+A self-listed phone number or personal code is a claim nobody checked:
+the service does not verify that the number or the code is the person's.
+A search by phone can find whoever typed that number, and a free code is
+whoever's lists it first, until a registry import gives it to its JID. A
+phone or code the registry gave is refused to everyone else, and the
+import takes a registry phone from every row that listed it as its own.
+A deployment with a registry can take both from the import only:
+`-self-phone 0` and `-self-code 0` refuse a phone or code in a listing
+(`not-allowed`) unless it is the one the registry gave that person, and
+the `list` command then asks for neither.
 
 The same two operations as XEP-0050 commands on the service: `list` (one
 stage: a form with `name`, `phone` and `code`, prefilled with the current
-entry) and `unlist`, offered to local users only.
+entry; `phone` or `code` left out under `-self-phone 0` or `-self-code
+0`) and `unlist`, offered to local users only.
 
 ## The store
 
@@ -115,8 +129,10 @@ and `status` counts searches, rate refusals, listings and unlistings.
 The CSV is `jid,name,phone,code` (RFC 4180 quoting; a first line starting
 `jid` is a header). Rows are written in one transaction as *provisioned*:
 the person cannot change or remove their name and code, nor a phone the
-registry gave; with no phone in the registry they can add their own. A
-code a self-listed JID held goes to the registry's JID. Any bad line (not
+registry gave; with no phone in the registry they can add their own
+(unless `-self-phone 0`). A code a self-listed JID held goes to the
+registry's JID, and a phone the registry gives is taken from every row
+that listed it as its own. Any bad line (not
 four fields, no bare JID, a bad phone or code, a code twice, a code
 another provisioned row holds) fails the whole import, every bad line
 named, nothing written. The import may run while the service serves the
@@ -127,9 +143,11 @@ same file.
     tackyd directory run -domain people.example.com -secret S \
         ?-host 127.0.0.1? ?-port 5347? ?-db people.db? ?-country-code 372? \
         ?-rate 30? ?-domain-rate 90? ?-global-rate 300? ?-local-only 1? \
-        ?-min-name 2? ?-name People? ?-log info?
+        ?-min-name 2? ?-self-phone 1? ?-self-code 1? ?-name People? \
+        ?-log info?
 
 The environment gives the same: `DIRECTORY_DOMAIN`, `COMPONENT_SECRET`,
 `DIRECTORY_HOST`, `DIRECTORY_PORT`, `DIRECTORY_DB`,
-`DIRECTORY_COUNTRY_CODE`, `DIRECTORY_LOCAL_ONLY`. The server declares the component on its
+`DIRECTORY_COUNTRY_CODE`, `DIRECTORY_LOCAL_ONLY`, `DIRECTORY_SELF_PHONE`,
+`DIRECTORY_SELF_CODE`. The server declares the component on its
 component listener with that secret and lists it in its disco#items.

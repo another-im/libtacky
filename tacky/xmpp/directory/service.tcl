@@ -5,11 +5,11 @@
 #
 # Per handle, in Served(H): the store, the options (the rates per minute
 # per searcher, per searcher's domain and in all, whether only the
-# server's own users may search, the shortest name searched), and the
-# searches of the last minute by bucket (jid:BARE, domain:DOMAIN, * ->
-# times in ms). Nothing of a query is logged: `status` counts searches,
-# refusals, listings and unlistings, and the log line of each search is
-# its count of rows.
+# server's own users may search, the shortest name searched, whether a
+# person may list their own phone and code), and the searches of the last
+# minute by bucket (jid:BARE, domain:DOMAIN, * -> times in ms). Nothing of
+# a query is logged: `status` counts searches, refusals, listings and
+# unlistings, and the log line of each search is its count of rows.
 
 namespace eval ::tacky::xmpp::directory {
     variable NS urn:another-im:directory:0
@@ -27,7 +27,7 @@ proc ::tacky::xmpp::directory::serve {H S args} {
     variable NS_SEARCH
     Store $S
     set opts [dict create -rate 30 -domain-rate 90 -global-rate 300 -local-only 1 \
-        -min-name 2 -name People]
+        -min-name 2 -self-phone 1 -self-code 1 -name People]
     foreach {k v} $args {
         if {![dict exists $opts $k]} {
             error "serve: unknown option $k ([join [dict keys $opts] {, }])"
@@ -41,13 +41,14 @@ proc ::tacky::xmpp::directory::serve {H S args} {
         set v [dict get $opts $k]
         if {![string is entier -strict $v] || $v < 0} { error "serve: $k is a count, 0 or more" }
     }
-    foreach k {-local-only} {
+    foreach k {-local-only -self-phone -self-code} {
         if {![string is boolean -strict [dict get $opts $k]]} { error "serve: $k is a boolean" }
         dict set opts $k [expr {[dict get $opts $k] ? 1 : 0}]
     }
     set Served($H) [dict create store $S name $name rate $rate \
         domain_rate [dict get $opts -domain-rate] global_rate [dict get $opts -global-rate] \
         local_only [dict get $opts -local-only] min_name [dict get $opts -min-name] \
+        self_phone [dict get $opts -self-phone] self_code [dict get $opts -self-code] \
         asked {} pruned 0 counts [dict create searches 0 limited 0 listings 0 unlistings 0]]
     set C ::tacky::xmpp::component
     $C disco $H identity directory user -name $name
@@ -237,6 +238,14 @@ proc ::tacky::xmpp::directory::Local {H from} {
     return $b
 }
 
+# listing's options for handle H: whether a person may list their own
+# phone and code.
+proc ::tacky::xmpp::directory::SelfOpts {H} {
+    variable Served
+    return [list -self-phone [dict get $Served($H) self_phone] \
+        -self-code [dict get $Served($H) self_code]]
+}
+
 proc ::tacky::xmpp::directory::OnListing {H req} {
     variable Served
     set who [Lister $H [Attr $req from]]
@@ -260,7 +269,7 @@ proc ::tacky::xmpp::directory::OnListing {H req} {
                     dict set fields $tag [dict get $c body]
                 }
             }
-            listing $S $who $fields
+            listing $S $who $fields {*}[SelfOpts $H]
             Count $H listings
         }
         unlist {
@@ -292,11 +301,17 @@ proc ::tacky::xmpp::directory::CmdList {H req} {
     if {[dict get $req first]} {
         set e [entry $S $who]
         set get [list apply {{e k} { expr {$e eq "" ? "" : [dict get $e $k]} }} $e]
+        # A phone or code only the registry gives is not asked for.
+        set fields [list [Field name Name [{*}$get name]]]
+        if {[dict get $Served($H) self_phone]} {
+            lappend fields [Field phone "Phone number" [{*}$get phone]]
+        }
+        if {[dict get $Served($H) self_code]} {
+            lappend fields [Field code "Personal code" [{*}$get code]]
+        }
         set form [dict create type form title "List me in [dict get $Served($H) name]" \
             instructions "What others may find you by. A field left empty is not listed." \
-            fields [list [Field name Name [{*}$get name]] \
-                         [Field phone "Phone number" [{*}$get phone]] \
-                         [Field code "Personal code" [{*}$get code]]]]
+            fields $fields]
         return [dict create status executing form $form actions {complete} \
             default complete notes {} state asked]
     }
@@ -306,7 +321,7 @@ proc ::tacky::xmpp::directory::CmdList {H req} {
             dict set fields $var [join $vals " "]
         }
     }
-    listing $S $who $fields
+    listing $S $who $fields {*}[SelfOpts $H]
     Count $H listings
     return [dict create status completed form "" \
         notes [list [dict create type info text "Listed"]]]

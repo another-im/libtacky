@@ -190,11 +190,25 @@ proc ::tacky::xmpp::directory::entry {S jid} {
     return $out
 }
 
-# listing S JID {name N phone P code C}: JID lists itself. A key left out or
-# blank is not listed. Refusals raise ::tacky::xmpp::fail: bad-request
-# (nothing to list, or a value that is not one), conflict (another JID
-# holds the code), not-allowed (a provisioned field changed).
-proc ::tacky::xmpp::directory::listing {S jid fields} {
+# listing S JID {name N phone P code C} ?-self-phone 1? ?-self-code 1?:
+# JID lists itself. A key left out or blank is not listed. A phone and a
+# code are the person's claims, checked by nobody: one the registry gave
+# another JID (a provisioned row's code, or its phone_provisioned phone)
+# is refused, and with -self-phone 0 or -self-code 0 a person lists no
+# phone or code of their own, only the one the registry gave them.
+# Refusals raise ::tacky::xmpp::fail: bad-request (nothing to list, or a
+# value that is not one), conflict (another JID holds the code, or the
+# registry gave the phone to another JID), not-allowed (a provisioned
+# field changed, or a phone or code the options keep to the registry).
+proc ::tacky::xmpp::directory::listing {S jid fields args} {
+    set selfPhone 1; set selfCode 1
+    foreach {k v} $args {
+        switch -- $k {
+            -self-phone { set selfPhone [expr {$v ? 1 : 0}] }
+            -self-code { set selfCode [expr {$v ? 1 : 0}] }
+            default { error "listing: unknown option $k (-self-phone, -self-code)" }
+        }
+    }
     set cc [dict get [Store $S] country_code]
     set name ""; set ph ""; set code ""
     if {[dict exists $fields name]} {
@@ -213,7 +227,19 @@ proc ::tacky::xmpp::directory::listing {S jid fields} {
         }
     }
     set old [entry $S $jid]
-    if {$old ne "" && [dict get $old provisioned]} {
+    set prov [expr {$old ne "" && [dict get $old provisioned]}]
+    if {$ph ne "" && !$selfPhone && !($prov && [dict get $old phone_provisioned]
+                                     && $ph eq [dict get $old phone])} {
+        ::tacky::xmpp::fail not-allowed -text "Phone numbers are listed from the registry only"
+    }
+    if {$code ne "" && !$selfCode && !($prov && $code eq [dict get $old code])} {
+        ::tacky::xmpp::fail not-allowed -text "Personal codes are listed from the registry only"
+    }
+    if {$ph ne "" && [$S exists {SELECT 1 FROM people WHERE phone_normalised = $ph
+                                 AND phone_provisioned = 1 AND jid <> $jid}]} {
+        ::tacky::xmpp::fail conflict -text "This phone number is the registry's for another account"
+    }
+    if {$prov} {
         # The registry's row: its name and code stay; its phone too when
         # the registry gave one, else the person's own to set or clear.
         foreach {k v} [list name $name code $code] {
@@ -272,7 +298,8 @@ proc ::tacky::xmpp::directory::unlist {S jid} {
 # written as provisioned in one transaction. The row of a JID already
 # listed is overwritten with the registry's name and code, and its phone
 # when the line has one (else the person's own phone stays); a code a
-# self-listed JID holds goes to the line's JID. Any bad line -- not four
+# self-listed JID holds goes to the line's JID, and a phone the line gives
+# is taken from every other row that listed it as its own. Any bad line -- not four
 # fields, no bare JID with a local part, a name, phone or code that is not
 # one, a code two lines or a line and another provisioned row give -- fails
 # the whole import: an error listing every bad line ("line N: why"), and
@@ -324,6 +351,10 @@ proc ::tacky::xmpp::directory::import {S chan} {
             set folded [Fold $name]
             if {$code ne ""} {
                 $S eval {UPDATE people SET code = NULL WHERE code = $code AND jid <> $j}
+            }
+            if {$ph ne ""} {
+                $S eval {UPDATE people SET phone_normalised = NULL
+                         WHERE phone_normalised = $ph AND jid <> $j AND phone_provisioned = 0}
             }
             set pp [expr {$ph ne ""}]
             $S eval {

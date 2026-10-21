@@ -9,9 +9,12 @@
 # code taken from a self-listed JID, a person's own phone kept) whose name
 # and code nobody changes; and on the wire disco#info, the search form, a
 # data-form and a legacy search answering jid and name only, the rate
-# limit, the listing iq from a local user (a foreign one, or one naming
-# someone else, forbidden), unlist, the two ad-hoc commands, and a log that
-# holds counts, never a query.
+# limits (per searcher, per domain, in all), searching for local users
+# only and a name of two letters at least, the listing iq from a local
+# user (a foreign one, or one naming someone else, forbidden), a phone or
+# code the registry gave another refused and -self-phone/-self-code 0
+# keeping them to the registry, unlist, the two ad-hoc commands, and a log
+# that holds counts, never a query.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp::component
@@ -205,6 +208,49 @@ test people-reimport-keeps-a-persons-own-phone \
     set e [tacky::xmpp::directory::entry $::S riho@example.test]
     list [dict get $e name] [dict get $e phone] [jids [find name tamm]]
 } -cleanup closedb -result {{Riho Moisaar-Tamm} +37251234567 riho@example.test}
+
+# -- unverified claims (the audit of 2026-10-21, Medium 3) --------------------------------
+
+test people-listing-refuses-what-the-registry-gave-another \
+    {a self-listed phone the registry gave another JID, or a code a provisioned row holds, is conflict; the registry's own holder lists them; a phone a JID only listed itself is no conflict} -setup {
+    freshdb -country-code 372
+    importText "riho@example.test,Riho Moisaar,+372 5123 4567,38001011234\nmari@example.test,Mari,,\n"
+    lst mari@example.test name Mari phone 5555 5555
+} -body {
+    list [refusal {lst mallory@example.test name "Bank Support" phone 51234567}] \
+        [refusal {lst mallory@example.test name "Bank Support" code 38001011234}] \
+        [refusal {lst riho@example.test name "Riho Moisaar" phone 51234567 code 38001011234}] \
+        [refusal {lst eve@example.test name Eve phone 55555555}] \
+        [jids [find phone 51234567]] [tacky::xmpp::directory::entry $::S mallory@example.test]
+} -cleanup closedb -result {conflict conflict ok ok riho@example.test {}}
+
+test people-import-takes-a-phone-from-self-listers \
+    {a phone the registry gives is taken from every JID that listed it as its own, and is theirs no more} -setup {
+    freshdb -country-code 372
+    lst mallory@example.test name "Bank Support" phone 51234567
+    lst eve@example.test name Eve phone 51234567
+} -body {
+    importText "riho@example.test,Riho Moisaar,5123 4567,\n"
+    list [jids [find phone 51234567]] [dict get [tacky::xmpp::directory::entry $::S mallory@example.test] phone] \
+        [jids [find name bank]] [refusal {lst mallory@example.test name "Bank Support" phone 51234567}]
+} -cleanup closedb -result {riho@example.test {} mallory@example.test conflict}
+
+test people-listing-self-phone-and-code-off \
+    {with -self-phone 0 and -self-code 0 a listing with a phone or code of one's own is not-allowed; the registry's own phone and code, or a listing without them, pass} -setup {
+    freshdb -country-code 372
+    importText "riho@example.test,Riho Moisaar,+372 5123 4567,38001011234\nmari@example.test,Mari,,\n"
+} -body {
+    set off {-self-phone 0 -self-code 0}
+    list [refusal {tacky::xmpp::directory::listing $::S eve@example.test {name Eve phone 55555555} {*}$off}] \
+        [refusal {tacky::xmpp::directory::listing $::S eve@example.test {name Eve code 49001011234} {*}$off}] \
+        [refusal {tacky::xmpp::directory::listing $::S mari@example.test {name Mari phone 55555555} {*}$off}] \
+        [refusal {tacky::xmpp::directory::listing $::S mari@example.test {name Mari code 49001011234} {*}$off}] \
+        [refusal {tacky::xmpp::directory::listing $::S riho@example.test {name {Riho Moisaar} phone 51234567 code 38001011234} {*}$off}] \
+        [refusal {tacky::xmpp::directory::listing $::S eve@example.test {name Eve} {*}$off}] \
+        [refusal {tacky::xmpp::directory::listing $::S eve@example.test {name Eve phone 55555555} -self-phone 1 -self-code 0}] \
+        [catch {tacky::xmpp::directory::listing $::S eve@example.test {name Eve} -bogus 1}] \
+        [jids [find phone 55555555]]
+} -cleanup closedb -result {not-allowed not-allowed not-allowed not-allowed ok ok ok 1 eve@example.test}
 
 test people-main-imports-a-file {`directory import FILE` imports and says how many; a bad line exits 1} -setup {
     set f [file join $::Dir main.csv]
@@ -487,6 +533,17 @@ test people-wire-adhoc-conflict-is-an-error {a held code through the command is 
     condition [ask [commandXml c2 mallory@example.test/r list -sessionid $sid -action complete \
         -values {name Mallory code 38001011234}]]
 } -result conflict
+
+test people-wire-registry-only-phone-and-code \
+    {under -self-phone 0 -self-code 0 the list command asks for the name only, and a listing iq with a phone is not-allowed} \
+    -setup {up -self-phone 0 -self-code 0} -cleanup down -body {
+    set r [ask [commandXml c1 riho@example.test/r list]]
+    set form [::tacky::forms::parse [xsearch $r command x -ns jabber:x:data -get node]]
+    list [lmap f [dict get $form fields] {dict get $f var}] \
+        [condition [ask [listingXml p1 eve@example.test/r "<name>Eve</name><phone>55555555</phone>"]]] \
+        [condition [ask [listingXml p2 eve@example.test/r "<name>Eve</name><code>49001011234</code>"]]] \
+        [condition [ask [listingXml p3 eve@example.test/r "<name>Eve</name>"]]]
+} -result {name not-allowed not-allowed result}
 
 test people-wire-logs-no-query {the log holds counts, never what was searched or listed} {*}$wire -body {
     ask [listingXml li1 riho@example.test/r "<name>Riho Moisaar</name><code>38001011234</code>"]
