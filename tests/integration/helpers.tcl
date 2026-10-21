@@ -193,6 +193,41 @@ proc server_args {{for conn}} {
     return $args
 }
 
+# Wait until account $acc of ::tacky sees account $peer's session -- the
+# one $peer's client is bound as -- with its caps resolved, and fail at
+# once, naming them, when it sees another session of $peer beside it. The
+# direct-transfer suites pick their target among the contact's resources,
+# and a session an earlier suite left on the server (a connection dropped
+# rather than closed is kept there to be resumed, XEP-0198, for minutes)
+# would be picked, or have its caps asked first, instead of the live one.
+proc await_sole_device {acc peer {timeout 30000}} {
+    set c [tacky client $acc]
+    set own [jid resource [[tacky client $peer] cget -jid]]
+    set deadline [expr {[clock milliseconds] + $timeout}]
+    while 1 {
+        set entries [$c presence resources -jid $peer]
+        if {[dict exists $entries $own]} {
+            set stale [lsearch -all -inline -exact -not [dict keys $entries] $own]
+            if {[llength $stale]} {
+                error "$acc sees stale sessions of $peer beside $own: $stale\
+                    (left on the server by an earlier suite)"
+            }
+            set info [dict get $entries $own client]
+            if {$info ne "" && [dict exists $info features]
+                    && [llength [dict get $info features]]} {
+                return
+            }
+        }
+        if {[clock milliseconds] > $deadline} {
+            error "$acc never saw $peer/$own with its caps (sees: [dict keys $entries])"
+        }
+        set tick ::test::helpers::_soleTick
+        set $tick 0
+        after 50 [list set $tick 1]
+        vwait $tick
+    }
+}
+
 # Displayed text of a derived message dict: the text body or a media caption.
 # "" for a retracted tombstone, which carries no content.
 proc ::test::helpers::msgText {msg} {

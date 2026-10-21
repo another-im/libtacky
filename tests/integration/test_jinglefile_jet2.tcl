@@ -60,7 +60,11 @@ namespace eval ::test::jet2_int {
         tacky roster approve -acc $ROMEO -jid $JULIET
         tacky roster approve -acc $JULIET -jid $ROMEO
         wait_expected $seen
-        # Each has the other's caps, and both devices' keys under OMEMO 2.
+        # Each has the other's caps, and both devices' keys under OMEMO 2:
+        # the other's one live device, whatever an earlier suite left on
+        # the server.
+        await_sole_device $ROMEO $JULIET
+        await_sole_device $JULIET $ROMEO
         waitUntil {[::test::jet2_int::NS_SEAL_seen]}
         waitUntil {![catch {[tacky client $::test::jet2_int::ROMEO] omemo PlanWith $::test::jet2_int::JULIET v2}]
             && ![catch {[tacky client $::test::jet2_int::JULIET] omemo PlanWith $::test::jet2_int::ROMEO v2}]}
@@ -76,7 +80,7 @@ namespace eval ::test::jet2_int {
     }
 
     proc cleanup {} {
-        catch {tacky destroy}
+        server_tacky_destroy
     }
 
     proc write_file {name n} {
@@ -135,8 +139,10 @@ namespace eval ::test::jet2_int {
         return 0
     }
 
-    # The newest file juliet received from romeo, as its bytes.
-    proc received {} {
+    # The newest file named $name juliet received from romeo, as its bytes:
+    # by its name too, since a fresh device catches up the server's archive
+    # (XEP-0313) and with it the files earlier tests and suites sent.
+    proc received {name} {
         variable JULIET
         variable ROMEO
         set j [tacky client $JULIET]
@@ -144,7 +150,7 @@ namespace eval ::test::jet2_int {
         set url ""
         foreach row [$j message messagestore rows $ROMEO] {
             set att [lindex [dict getdef $row attachments {}] 0]
-            if {$att eq "" || [dict getdef $att url ""] eq ""} continue
+            if {$att eq "" || ![string match p2p:*/$name [dict getdef $att url ""]]} continue
             if {$best eq "" || [dict get $row timestamp] > $best} {
                 set best [dict get $row timestamp]
                 set url [dict get $att url]
@@ -165,7 +171,7 @@ namespace eval ::test::jet2_int {
         set path [::test::jet2_int::write_file jet2.bin 300000]
         set outcome [::test::jet2_int::transfer $path 1]
         list $outcome $::test::jet2_int::Seen \
-            [expr {[::test::jet2_int::received] eq [::test::jet2_int::read_file $path]}]
+            [expr {[::test::jet2_int::received [file tail $path]] eq [::test::jet2_int::read_file $path]}]
     } -result [list ok [list jet v2 $::test::jet2_int::AES256 sealed-in 1 by-romeo 1 sealed-out 1] 1]
 
     test jet2-int-plain-chat-still-sealed {in a chat with OMEMO switched off the file goes plain and the DTLS fingerprints still cross sealed} \
@@ -177,6 +183,6 @@ namespace eval ::test::jet2_int {
         set path [::test::jet2_int::write_file plain.bin 200000]
         set outcome [::test::jet2_int::transfer $path 0]
         list $outcome $::test::jet2_int::Seen \
-            [expr {[::test::jet2_int::received] eq [::test::jet2_int::read_file $path]}]
+            [expr {[::test::jet2_int::received [file tail $path]] eq [::test::jet2_int::read_file $path]}]
     } -result {ok {jet {} {} sealed-in 1 by-romeo 1 sealed-out 1} 1}
 }
