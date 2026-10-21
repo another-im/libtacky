@@ -592,10 +592,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn at_a_descriptor_limit_of_one_every_call_reports_its_error() {
-        let st = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "wakeup::tests::child_at_a_descriptor_limit_of_one", "--ignored", "--test-threads=1"])
-            .status()
+        // The test's path in this harness: the crate's name is not in it.
+        let name = format!("{}::child_at_a_descriptor_limit_of_one", module_path!().split_once("::").unwrap().1);
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--ignored", "--test-threads=1"])
+            .output()
             .unwrap();
-        assert!(st.success(), "the child's assertion failed: {st:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "the child's assertion failed: {said}");
+        // A name that matches nothing runs nothing, and passes.
+        assert!(said.contains("1 passed"), "the child ran no test: {said}");
     }
 }
