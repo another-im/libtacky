@@ -55,10 +55,9 @@ namespace eval ::test::jet2_int {
             [list presence <Changed> -acc $ROMEO -jid $JULIET]]]
         foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
         wait_events [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }]
-        tacky roster subscribe -acc $ROMEO -jid $JULIET
-        tacky roster subscribe -acc $JULIET -jid $ROMEO
-        tacky roster approve -acc $ROMEO -jid $JULIET
-        tacky roster approve -acc $JULIET -jid $ROMEO
+        # Each approves once the other's request has arrived (helpers.tcl
+        # server_befriend): MongooseIM drops an approval sent before it.
+        server_befriend $ROMEO $JULIET
         wait_expected $seen
         # Each has the other's caps, and both devices' keys under OMEMO 2:
         # the other's one live device, whatever an earlier suite left on

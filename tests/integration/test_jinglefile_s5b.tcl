@@ -51,10 +51,9 @@ namespace eval ::test::s5b_int {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
         }
-        tacky roster subscribe -acc $ROMEO -jid $JULIET
-        tacky roster subscribe -acc $JULIET -jid $ROMEO
-        tacky roster approve -acc $ROMEO -jid $JULIET
-        tacky roster approve -acc $JULIET -jid $ROMEO
+        # Each approves once the other's request has arrived (helpers.tcl
+        # server_befriend): MongooseIM drops an approval sent before it.
+        server_befriend $ROMEO $JULIET
         wait_expected $seen
         catch {tacky setting set -key file_transfer_p2p -value ""}
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0

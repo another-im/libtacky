@@ -48,10 +48,9 @@ namespace eval ::test::p2p_int {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
         }
-        tacky roster subscribe -acc $ROMEO -jid $JULIET
-        tacky roster subscribe -acc $JULIET -jid $ROMEO
-        tacky roster approve -acc $ROMEO -jid $JULIET
-        tacky roster approve -acc $JULIET -jid $ROMEO
+        # Each approves once the other's request has arrived (helpers.tcl
+        # server_befriend): MongooseIM drops an approval sent before it.
+        server_befriend $ROMEO $JULIET
         wait_expected $seen
         # The policy's own inputs, as the suite expects them whatever ran
         # before: the switch on, the default transport order, and juliet's
