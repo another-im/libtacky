@@ -37,7 +37,11 @@
 # The listener (the direct candidates' far end) is never on 0.0.0.0: it
 # binds the addresses jinglefile hands it, the ones local_addresses found,
 # and only while a session wants it; a connection that has not finished its
-# handshake within HANDSHAKE_MS, or past MAX_HANDSHAKES at once, is closed.
+# handshake within HANDSHAKE_MS is closed. At most MAX_HANDSHAKES are in
+# handshake at once, MAX_HANDSHAKES_PER_ADDR of them from one address: a
+# connection past either cap closes the oldest one in handshake (of that
+# address, or of all), so silent connections hold no slot the real peer
+# needs, from one address or from many.
 # Only the no-authentication method is offered and accepted (XEP-0065 §5.3:
 # the hash is the stream's whole authentication); CONNECT with an ATYP 3
 # DST.ADDR of forty hex characters and port 0 is the one request answered.
@@ -53,6 +57,7 @@ snit::type tacky_s5b {
     typevariable DIAL_TIMEOUT_MS 5000
     typevariable HANDSHAKE_MS 10000
     typevariable MAX_HANDSHAKES 16
+    typevariable MAX_HANDSHAKES_PER_ADDR 2
     typevariable PROBE_TIMEOUT_MS 5000
     # The addresses local_addresses answers, for the suites (a mock conn has
     # no route to probe): a dict of an account's bare JID, or `*` for any,
@@ -69,7 +74,8 @@ snit::type tacky_s5b {
     variable Probing 0
     variable Servers           ;# addr -> server channel
     variable Expect            ;# dstaddr -> CB
-    variable Hands             ;# chan -> dict buf state timer
+    variable Hands             ;# chan -> dict buf state timer addr seq
+    variable HandSeq 0
     variable Dials             ;# token -> dict
     variable DialCount 0
 
@@ -344,14 +350,32 @@ snit::type tacky_s5b {
     }
 
     method OnAccept {chan addr port} {
-        if {[array size Hands] >= $MAX_HANDSHAKES || [array size Expect] == 0} {
+        if {[array size Expect] == 0} {
             catch {close $chan}
             return
         }
+        set addr [s5b_normalize_ip $addr]
+        set same [lmap c [array names Hands] {
+            expr {[dict get $Hands($c) addr] eq $addr ? $c : [continue]}
+        }]
+        if {[llength $same] >= $MAX_HANDSHAKES_PER_ADDR} {
+            $self DropHand [$self OldestHand $same]
+        } elseif {[array size Hands] >= $MAX_HANDSHAKES} {
+            $self DropHand [$self OldestHand [array names Hands]]
+        }
         fconfigure $chan -blocking 0 -translation binary -buffering none
-        set Hands($chan) [dict create buf "" state greet \
+        set Hands($chan) [dict create buf "" state greet addr $addr seq [incr HandSeq] \
             timer [after $HANDSHAKE_MS [mymethod DropHand $chan]]]
         fileevent $chan readable [mymethod OnHandReadable $chan]
+    }
+
+    # Of the connections $chans in handshake, the one accepted first.
+    method OldestHand {chans} {
+        set oldest ""
+        foreach c $chans {
+            if {$oldest eq "" || [dict get $Hands($c) seq] < [dict get $Hands($oldest) seq]} { set oldest $c }
+        }
+        return $oldest
     }
 
     method DropHand {chan} {

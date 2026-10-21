@@ -982,6 +982,66 @@ test s5b-priority-is-32-bit {a candidate priority above 0xFFFFFFFF is dropped an
         [s5b_by_priority {priority 7} {priority 7}]
 } -result {{d c e} -1 1 0}
 
+# Connections to the listener at $port from $from that say nothing.
+proc ::s5t::silent {port from n} {
+    set out {}
+    for {set i 0} {$i < $n} {incr i} {
+        set ch [socket -myaddr [lindex $from [expr {$i % [llength $from]}]] 127.0.0.1 $port]
+        fconfigure $ch -blocking 0 -translation binary
+        lappend out $ch
+    }
+    ::s5t::settle 100
+    return $out
+}
+# Those of $chans the listener has closed.
+proc ::s5t::closed {chans} {
+    lmap ch $chans {
+        expr {[catch {read $ch} d] || ($d eq "" && [eof $ch]) ? $ch : [continue]}
+    }
+}
+# A whole handshake for $dst from $from; 1 when the listener handed it over.
+proc ::s5t::handshake {x port dst from} {
+    unset -nocomplain ::s5t::handed
+    set ch [socket -myaddr $from 127.0.0.1 $port]
+    fconfigure $ch -blocking 0 -translation binary -buffering none
+    puts -nonewline $ch [binary format ccc 5 1 0]
+    ::s5t::settle 50
+    ::s5t::read_n $ch 2
+    puts -nonewline $ch [binary format ccccc 5 1 0 3 40]$dst[binary format S 0]
+    ::s5t::until {[info exists ::s5t::handed]} 3000
+    catch {close $ch}
+    return [info exists ::s5t::handed]
+}
+
+test s5b-handshake-slots-per-address {a listener gives one address two handshake slots of its sixteen: a third connection from it closes its oldest, and silent connections from one address or from many keep the real peer out of none} \
+    {*}$::s5t::common -body {
+    set x [tacky_s5b %AUTO% -client c]
+    set out {}
+    try {
+        set dst [string repeat b 40]
+        set port [$x listen 127.0.0.1 $dst {apply {{ch} { set ::s5t::handed 1; close $ch }}}]
+        # Three from one address: the first is closed, the two after kept.
+        set three [::s5t::silent $port 127.0.0.1 3]
+        lappend out [expr {[::s5t::closed $three] eq [lrange $three 0 0]}]
+        # Twenty more from it: the real peer, on the same address, still gets in.
+        set more [::s5t::silent $port 127.0.0.1 20]
+        lappend out [::s5t::handshake $x $port $dst 127.0.0.1]
+        foreach ch [concat $three $more] { catch {close $ch} }
+        # Sixteen addresses, one silent connection each, fill the slots; the
+        # seventeenth address closes the oldest, and the peer still gets in.
+        $x listen 127.0.0.1 $dst {apply {{ch} { set ::s5t::handed 1; close $ch }}}
+        set many {}
+        for {set i 2} {$i <= 18} {incr i} { lappend many 127.0.0.$i }
+        set wide [::s5t::silent $port $many 17]
+        lappend out [expr {[::s5t::closed $wide] eq [lrange $wide 0 0]}]
+        lappend out [::s5t::handshake $x $port $dst 127.0.0.30]
+        foreach ch $wide { catch {close $ch} }
+    } finally {
+        $x destroy
+    }
+    set out
+} -result {1 1 1 1}
+
 test s5b-udp-mode-is-not-taken {an offer whose s5b transport is udp is unsupported-transports} \
     {*}$::s5t::common -body {
     ::s5t::contacts
