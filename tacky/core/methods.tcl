@@ -17,6 +17,9 @@ namespace eval ::tacky::core::wire {
             remove server_info set trust_certificate unregister
             untrust_certificate user_agent_id xml_console
         }
+        activity {
+            clear get list set
+        }
         adhoc {
             execute list
         }
@@ -239,6 +242,10 @@ namespace eval ::tacky::core::wire {
         account/untrust_certificate {acc host}
         account/user_agent_id {acc}
         account/xml_console {acc enabled}
+        activity/clear {acc}
+        activity/get {acc jid}
+        activity/list {acc}
+        activity/set {acc activity}
         adhoc/execute {acc jid node}
         adhoc/list {acc jid}
         audio/get_preferred_device {kind}
@@ -630,6 +637,7 @@ namespace eval ::tacky::core::wire {
         account/list {enabled int}
         account/set {i2p bool tor bool}
         account/xml_console {enabled bool}
+        activity/set {expires int}
         adhoc/execute {form dict values dict}
         audio/set_volume {volume double}
         avatar/inject {height int width int}
