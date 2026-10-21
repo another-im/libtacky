@@ -530,6 +530,19 @@ int tacky_stream_set_max_bytes(tacky_stream_t *s, size_t max_bytes);
  * code TACKY_STREAM_CLOSED_EOF and the text "closed by the host". */
 int tacky_stream_close(tacky_stream_t *s, int polite);
 
+/* Let a polite close under way finish before the handle goes: the
+ * server's footer is no longer waited for, and this blocks, `wait_ms` at
+ * most, until what was queued, the footer and the TLS close_notify are
+ * written and the connection is ended. `*finished` (when not NULL) is 1
+ * when it has, or when no polite close is under way (never closed, cut,
+ * already over), 0 at the bound, the close still under way (the destroy
+ * that follows cuts it). Call it right before tacky_stream_destroy, which
+ * alone cuts at once: a footer still queued behind the host's last
+ * stanzas would never reach the server, which then keeps the session for
+ * a resumption (XEP-0198) that will not come. The browser's core never
+ * waits (the page sends what it was given). */
+int tacky_stream_finish(tacky_stream_t *s, uint32_t wait_ms, int *finished);
+
 /* The channel binding `type` (TACKY_STREAM_CB_*) of the secured connection,
  * by the out/out_cap/out_len convention. A binding this connection cannot
  * give is TACKY_STREAM_E_UNAVAILABLE. The bytes never appear in an event

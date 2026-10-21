@@ -98,13 +98,13 @@ proc server_tacky {args} {
 # account's OMEMO device retired and the account disabled (its calls hang
 # up, its transfers end, the footer goes out), and the event loop run
 # until the core says each stream is closed (the server's footer back), at
-# most $timeout ms. `tacky destroy` alone
-# destroys a stream still closing (session.tcl's destroy, the `dying`
-# handles), and when the footer was still queued behind what the
-# teardown wrote -- a hosted call's starter leaving its room -- the server
-# saw a connection drop and kept the session for resumption (XEP-0198,
-# 300 s under ejabberd): a stale resource of the account that the later
-# suites' romeo or juliet saw (2026-10-21).
+# most $timeout ms. `tacky destroy` lets a close under way finish too
+# (session.tcl's CLOSE_WAIT_MS), but blocked, with the loop stopped: a close
+# relayed by a TcpProxy of this interpreter cannot cross it then, and until
+# 2026-10-21 the destroy cut a close still under way outright -- a footer
+# queued behind a hosted call's teardown never reached the server, which
+# kept the session for resumption (XEP-0198, 300 s under ejabberd), a stale
+# resource the later suites' romeo or juliet saw.
 proc server_tacky_destroy {{timeout 5000}} {
     set handles {}
     catch {

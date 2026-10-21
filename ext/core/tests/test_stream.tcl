@@ -141,8 +141,8 @@ proc plain_stream {tag} {
 
 # =============================================================================
 puts "-- package and command surface"
-set cmds {binding close connect destroy info limit new now open send stats}
-check "eleven commands in ::tacky::core::stream" {[lsort [lmap c [info commands ::tacky::core::stream::*] {namespace tail $c}]] eq $cmds}
+set cmds {binding close connect destroy finish info limit new now open send stats}
+check "twelve commands in ::tacky::core::stream" {[lsort [lmap c [info commands ::tacky::core::stream::*] {namespace tail $c}]] eq $cmds}
 check "::tacky::core::stream is an ensemble over them" {[namespace ensemble exists ::tacky::core::stream] && [lsort [namespace eval ::tacky::core::stream {namespace export}]] eq $cmds}
 check "package version" {[package present tacky::core] eq "0.1"}
 # The Rust session's frame commands went with it on 2026-10-07; tls moved
@@ -175,8 +175,8 @@ check "a -command that is not a list is Tcl's error" {[errname [list tacky::core
 set h1 [tacky::core::stream new -command {on_ev a}]
 set h2 [tacky::core::stream new -command {on_ev b}]
 check "handles look like tackystreamN, each its own" {[regexp {^tackystream\d+$} $h1] && [regexp {^tackystream\d+$} $h2] && $h1 ne $h2}
-foreach c {connect open send limit close binding info stats destroy} {
-    set a [expr {$c in {connect open send limit binding} ? [list tackystream999 x] : [list tackystream999]}]
+foreach c {connect open send limit close binding info stats finish destroy} {
+    set a [expr {$c in {connect open send limit binding finish} ? [list tackystream999 x] : [list tackystream999]}]
     if {$c eq "binding"} { set a {tackystream999 exporter} }
     check "$c on an unknown handle is BAD_HANDLE" {[errname [list tacky::core::stream $c {*}$a]] eq "BAD_HANDLE"}
 }
@@ -406,6 +406,51 @@ tacky::core::stream close $h 0
 check "close 0 cuts at once: CLOSED without the server's footer" {[wait_kind $h closed] ne "" && [wait_for "\[info exists ::srv_eof($n)\]"]}
 check "and wrote no footer" {[string first </stream:stream> $::srv_in($n)] < 0}
 tacky::core::stream destroy $h
+
+puts "-- finish: a polite close let finish before the destroy"
+set h [tacky::core::stream new -command {on_ev f0}]
+check "finish on a handle never connected answers 1 at once" {[tacky::core::stream finish $h 500] == 1}
+check "finish wants a count of milliseconds" {[errname {tacky::core::stream finish $h -1}] eq "ARG" && [errname {tacky::core::stream finish $h soon}] eq "ARG" && [string match {wrong # args*} [errmsg {tacky::core::stream finish $h}]]}
+tacky::core::stream destroy $h
+lassign [plain_stream f1] h n
+set t0 [clock milliseconds]
+set r [tacky::core::stream finish $h 2000]
+check "finish on an open stream nobody closed answers 1 at once and leaves it open" {$r == 1 && [clock milliseconds] - $t0 < 200 && [errname {tacky::core::stream send $h {tag presence ns jabber:client}}] eq "OK"}
+tacky::core::stream close $h 0
+check "and on one cut by close 0, 1 at once" {[tacky::core::stream finish $h 2000] == 1}
+tacky::core::stream destroy $h
+# The server never answers the footer; the host lets go right behind its
+# close, with no turn of the loop in between, as a quitting host does.
+lassign [plain_stream f2] h n
+set before [string length $::srv_in($n)]
+for {set i 0} {$i < 200} {incr i} {
+    tacky::core::stream send $h [list tag message ns jabber:client attrs [list id f$i] children [list [list tag body body [string repeat y 200]]]]
+}
+tacky::core::stream close $h
+set t0 [clock milliseconds]
+set r [tacky::core::stream finish $h 1500]
+set took [expr {[clock milliseconds] - $t0}]
+tacky::core::stream destroy $h
+check "finish right behind a polite close answers 1, without waiting out the core's 2 s grace for the server's footer" {$r == 1 && $took < 1000}
+check "and everything sent before the close and the footer reached the server, in order, before the destroy cut it" {[wait_for [format {[info exists ::srv_eof(%d)]} $n]] && [string first "id='f199'" $::srv_in($n)] > 0 && [string match "*</stream:stream>" $::srv_in($n)] && [string first "id='f199'" $::srv_in($n)] < [string first </stream:stream> $::srv_in($n)]}
+# A server that reads nothing more: the outbox stays full, the footer
+# cannot go, and finish gives up at its bound.
+lassign [plain_stream f3] h n
+fileevent $::srv_chan($n) readable {}
+set big [list tag message ns jabber:client attrs {} children [list [list tag body body [string repeat z 500000]]]]
+for {set i 0} {$i < 14} {incr i} {
+    if {[errname {tacky::core::stream send $h $big}] ne "OK"} break
+    pump 30
+    if {[dict get [tacky::core::stream stats $h] queued_out] >= 2000000} break
+}
+set backlog [dict get [tacky::core::stream stats $h] queued_out]
+tacky::core::stream close $h
+set t0 [clock milliseconds]
+set r [tacky::core::stream finish $h 300]
+set took [expr {[clock milliseconds] - $t0}]
+tacky::core::stream destroy $h
+check "with a server that reads nothing, finish answers 0 at its bound and no later (backlog $backlog bytes, $took ms)" {$backlog > 0 && $r == 0 && $took >= 250 && $took < 1000}
+close $::srv_chan($n)
 
 puts "-- a server that stops reading"
 lassign [plain_stream o] h n

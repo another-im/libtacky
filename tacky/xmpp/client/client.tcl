@@ -562,6 +562,7 @@ snit::type tacky_type {
             catch {::tacky::media::native::set-log-level $src none}
         }
         catch {
+            set clients {}
             foreach jid [$self account list] {
                 set client $self.client($jid)
                 if {[info commands $client] ne ""} {
@@ -575,8 +576,16 @@ snit::type tacky_type {
                     # Its calls hang up and its transfers end before the
                     # link drops (tacky_client shutdown).
                     catch {$client shutdown "shutting down"}
-                    catch {$client destroy}
+                    lappend clients $client
                 }
+            }
+            # Every account's close is under way before the first client
+            # goes, and their destroys share one bound (session.tcl's
+            # CLOSE_WAIT_MS): each lets its close finish -- the footer and
+            # the close_notify out, not cut behind the teardown's last
+            # stanzas -- and the quit waits that long at most in all.
+            ::tacky::xmpp::session::finishing {
+                foreach client $clients { catch {$client destroy} }
             }
         }
         # After the clients: their calls hold peer connections on it.
