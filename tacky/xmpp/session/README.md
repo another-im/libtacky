@@ -33,8 +33,9 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::finishing SCRIPT
 
 `destroy` lets a polite close already under way finish first (the core's
-`tacky::core::stream finish`: what was queued, the footer and the TLS
-close_notify written, the server's footer no longer waited for), blocking
+`tacky::core::stream finish`: what was queued and the footer written, the
+server's footer read, so the server has read ours, waited for until shortly
+before the bound, and the TLS close_notify written), blocking
 `CLOSE_WAIT_MS` (1000) at most, then cuts; a stream nobody closed is cut at
 once. Inside `finishing SCRIPT` every destroy shares one such deadline, so a
 host quitting with several accounts closes them all and then destroys them
