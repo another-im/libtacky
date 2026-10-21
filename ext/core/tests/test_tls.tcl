@@ -666,8 +666,21 @@ if {[wait_for {[chan pending output $p] == 0} 2000]} {
 } else {
     puts "skip a full pipe below the handshake: this pipe holds less than 64 KiB"
 }
-fconfigure $p -blocking 0
+# Skipped, the bytes are still in the channel's buffer, and a non-blocking
+# close would leave them to Tcl's background flush: once `sleep` is gone,
+# Tcl 9.0's flush meets EPIPE on every writable event and never ends, the
+# loop never idles, and every `after idle` after it (http::geturl opens its
+# socket from one) never runs. The child goes first and the close blocks:
+# the write fails at once and the channel is gone.
+set child [pid $p]
+catch {exec kill $child}
+fconfigure $p -blocking 1
 catch {close $p}
+# The spin starts only once the child is gone (where /proc says so).
+if {[file isdirectory /proc/self]} { wait_for {![file exists /proc/$child]} 5000 }
+set ::idled 0
+after idle {set ::idled 1}
+check "nothing is left spinning the event loop: an idle callback runs" {[wait_for {$::idled} 2000]}
 check "-close-wait-ms wants milliseconds" {[errname {tacky::core::net::tls::import stdin -servername x -close-wait-ms soon}] eq "ARG" && [errname {tacky::core::net::tls::socket -close-wait-ms -1 localhost $port}] eq "ARG" && [errname {tacky::core::net::tls::socket -close-wait-ms 600001 localhost $port}] eq "ARG"}
 
 puts "-- peers that are not TLS"
@@ -898,19 +911,21 @@ check "a POST" {[http::ncode $tok] == 200 && [http::data $tok] eq "a=1&b=2" && [
 http::cleanup $tok
 set ::hdone ""
 set tok [http::geturl https://localhost:$port/bytes/100000 -timeout 60000 -command {apply {{t} { set ::hdone $t }}}]
-wait_for {$::hdone ne ""} 5000
+wait_for {$::hdone ne ""} 65000
 check "asynchronous, -command" {$::hdone eq $tok && [http::ncode $tok] == 200 && [string length [http::data $tok]] == 100000}
 http::cleanup $tok
 http::register https 443 tacky::core::net::tls::socket
-# No -timeout on the two refusals: the handshake's failure is deterministic
+# The two refusals' -timeout is a guard against a hang only, as the
+# successes' is, so it is as long: the handshake's failure is deterministic,
 # and a timeout shorter than the machine's worst case would test the machine
 # (it fired once under the gate's parallel make on 2026-10-05, and the error
-# named a timeout instead of the certificate). The successes above keep one,
-# as a guard against a hang only, so it is long.
-check "an untrusted root: a synchronous geturl raises it, named" {[string match {*invalid peer certificate*} [errmsg {http::geturl https://localhost:$port/hello}]]}
+# named a timeout instead of the certificate). Without one a synchronous
+# geturl that never opens its socket waits forever (2026-10-21: an event
+# loop that never idled held the suite an hour).
+check "an untrusted root: a synchronous geturl raises it, named" {[string match {*invalid peer certificate*} [errmsg {http::geturl https://localhost:$port/hello -timeout 60000}]]}
 set ::hdone ""
-set tok [http::geturl https://localhost:$port/hello -command {apply {{t} { set ::hdone $t }}}]
-wait_for {$::hdone ne ""} 5000
+set tok [http::geturl https://localhost:$port/hello -timeout 60000 -command {apply {{t} { set ::hdone $t }}}]
+wait_for {$::hdone ne ""} 65000
 check "and an asynchronous one ends in error, named" {[http::status $tok] eq "error" && [string match {*invalid peer certificate*} [http::error $tok]]}
 http::cleanup $tok
 http::unregister https
