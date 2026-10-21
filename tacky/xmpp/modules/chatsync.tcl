@@ -366,6 +366,7 @@ snit::type tacky_chatsync {
     method PublishPins {} {
         set node [j pins -ns $NS_PINS {
             dict for {jid list} $Pins {
+                if {[$self Secret $jid]} continue
                 j chat -jid $jid {
                     foreach p $list {
                         j message -id [dict get $p id] -at [EpochToRfc3339 [dict get $p at]]
@@ -448,6 +449,9 @@ snit::type tacky_chatsync {
             } else {
                 dict unset remote $jid
             }
+        }
+        dict for {jid list} $Pins {
+            if {[$self Secret $jid]} { dict set remote $jid $list }
         }
         set moved {}
         foreach jid [lsort -unique [concat [dict keys $Pins] [dict keys $remote]]] {
@@ -554,6 +558,7 @@ snit::type tacky_chatsync {
         if {$back ne ""} { dict set Mutes $opts(-jid) back $back }
         $self SaveMutes
         if {$Applying} return
+        if {[$self Secret $opts(-jid)]} return
         if {![$self Known $NS_MUTE]} {
             set HeldMutes [lsort -unique [concat $HeldMutes [list $opts(-jid)]]]
             return
@@ -571,6 +576,7 @@ snit::type tacky_chatsync {
         set lapsed 0
         set node [j chats -ns $NS_MUTE {
             dict for {jid pol} $Mutes {
+                if {[$self Secret $jid]} continue
                 set until [dict get $pol until]
                 if {[string is entier -strict $until]} {
                     if {$until <= $now} {
@@ -735,6 +741,9 @@ snit::type tacky_chatsync {
         foreach jid $HeldMutes {
             if {[dict exists $Mutes $jid]} { dict set remote $jid [dict get $Mutes $jid] }
         }
+        dict for {jid pol} $Mutes {
+            if {[$self Secret $jid]} { dict set remote $jid $pol }
+        }
         set Applying 1
         dict for {jid pol} $remote {
             $client notify SetBack $jid [dict getdef $pol back ""]
@@ -773,6 +782,7 @@ snit::type tacky_chatsync {
         dict set Drafts $jid [dict create ts $ts text $opts(-text)]
         $self SaveDraft $jid
         $client emit chats <Draft> -jid $jid -text $opts(-text) -ts $ts
+        if {[$self Secret $jid]} return
         $self PublishDraft $jid $ts $opts(-text)
     }
 
@@ -815,7 +825,7 @@ snit::type tacky_chatsync {
         }
         $self SaveDraft $jid
         $client emit chats <Draft> -jid $jid -text "" -ts 0
-        if {!$retract} return
+        if {!$retract || [$self Secret $jid]} return
         # A server without PEP holds no draft to retract.
         if {[$client pubsub pep] eq "unsupported"} return
         $client iq request -type set -command [mymethod OnPublishResult "retract $jid"] -payload \
@@ -939,6 +949,37 @@ snit::type tacky_chatsync {
     # the context other nodes seal under in a chat's place (pte_seal
     # sealFor). The pinned chats and the OMEMO chat choices (chatlist.tcl,
     # omemo.tcl) read their lists' entries by it too.
+    # -- secret chats (otr.tcl) ----------------------------------------------
+    #
+    # A secret chat's draft, mute and pinned messages are this device's
+    # alone: kept and applied here like any chat's, never published, and
+    # kept through another device's list, which never names one.
+
+    method Secret {jid} {
+        expr {![catch {$client otr isSecretChat $jid} s] && $s}
+    }
+
+    # `otr forget`: the chat's draft, mute and pinned messages go with it.
+    method forgetChat {jid} {
+        if {[dict exists $Drafts $jid]} {
+            dict unset Drafts $jid
+            $self SaveDraft $jid
+        }
+        if {[dict exists $Cleared $jid]} {
+            dict unset Cleared $jid
+            $self SaveCleared $jid
+        }
+        if {[dict exists $Mutes $jid]} {
+            dict unset Mutes $jid
+            $self SaveMutes
+        }
+        if {[dict exists $Pins $jid]} {
+            dict unset Pins $jid
+            $client setting set -key $PINS_KEY -value $Pins
+        }
+        catch {$client message messagestore setNotifyPolicy $jid 0 1}
+    }
+
     proc IsChatJid {id} {
         regsub {\?join$} $id {} bare
         expr {$bare ne "" && ![string match -nocase urn:* $bare] && [jid valid $bare]}

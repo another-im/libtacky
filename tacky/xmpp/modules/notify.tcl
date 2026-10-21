@@ -300,9 +300,11 @@ snit::type tacky_notify {
         if {[$client chats looking -jid $opts(-jid)]} return
         set mention [$self Store mentionAt $opts(-jid) $ts]
         if {![$self ShouldNotify $opts(-jid) $mention]} return
+        # A secret chat's text never reaches a notification (otr.tcl).
+        set body [expr {[dict getdef $opts(-message) encryption ""] eq "otr"
+            ? $::tacky::xmpp::client::otr::PREVIEW : [ContentPreview $opts(-message)]}]
         $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
-            from [dict get $opts(-message) from_jid] \
-            body [ContentPreview $opts(-message)]]
+            from [dict get $opts(-message) from_jid] body $body]
     }
 
     method Schedule {alert} {

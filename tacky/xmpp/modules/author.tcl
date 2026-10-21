@@ -59,9 +59,15 @@ snit::type tacky_author {
         return [dict get $State $chatJid]
     }
 
+    method Secret {chatJid} {
+        expr {![catch {$client otr isSecretChat $chatJid} s] && $s}
+    }
+
     method Build {chatJid} {
         set d [dict create]
-        if {[IsMucChatJid $chatJid]} {
+        # A secret chat (otr.tcl) is keyed by the peer's full JID, the shape
+        # of a room's PM, and named as the 1:1 it is.
+        if {![$self Secret $chatJid] && [IsMucChatJid $chatJid]} {
             # Strip ?join (groupchat) or /nick (PM) to get the room JID
             if {[string match {*\?join} $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
@@ -107,7 +113,7 @@ snit::type tacky_author {
     # author; emit <Changed> on actual diffs.
     method RefreshBareIn1to1 {bareJid} {
         dict for {chatJid entries} $State {
-            if {[IsMucChatJid $chatJid]} continue
+            if {[IsMucChatJid $chatJid] && ![$self Secret $chatJid]} continue
             if {![dict exists $entries $bareJid]} continue
             set oldName [dict get $entries $bareJid]
             set newName [$self ResolveBareName $bareJid]
@@ -126,7 +132,7 @@ snit::type tacky_author {
             # the distinct authors first and refresh each one once.
             set authors [dict create]
             dict for {chatJid entries} $State {
-                if {[IsMucChatJid $chatJid]} continue
+                if {[IsMucChatJid $chatJid] && ![$self Secret $chatJid]} continue
                 dict for {fromJid _} $entries {
                     dict set authors $fromJid 1
                 }

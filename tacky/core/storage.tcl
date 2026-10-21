@@ -26,6 +26,10 @@
 #   ::tacky::core::storage::op_module_put ACCOUNT MODULE KEY VALUE    an account's, bytes
 #   ::tacky::core::storage::op_module_put_text ACCOUNT MODULE KEY TEXT  the same, as UTF-8
 #   ::tacky::core::storage::op_module_delete ACCOUNT MODULE KEY
+#   ::tacky::core::storage::op_otr_key_put ACCOUNT KEY CREATED   the account's OTR
+#       key on this device (otr_key: the private format, a timestamp)
+#   ::tacky::core::storage::op_otr_fingerprint_put ACCOUNT PEER FP TRUST FIRST LAST
+#       one peer fingerprint's row (otr_fingerprint), replaced whole
 #   ::tacky::core::storage::op_account_settings ACCOUNT ?-resource R? ?-password P?
 #       ?-host H? ?-port N? ?-tls T? ?-enabled B? ?-fast_token T? ?-oauth_token T? ..
 #                                                  only the fields given change
@@ -336,21 +340,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         tokenize = 'unicode61'
     );
 
-    CREATE TRIGGER IF NOT EXISTS chat_fts_insert
-    AFTER INSERT ON chat_message WHEN new.kind = 'message' BEGIN
-        INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
-    END;
-
-    CREATE TRIGGER IF NOT EXISTS chat_fts_delete
-    AFTER DELETE ON chat_message WHEN old.kind = 'message' BEGIN
-        INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
-    END;
-
-    CREATE TRIGGER IF NOT EXISTS chat_fts_update
-    AFTER UPDATE OF body ON chat_message WHEN old.kind = 'message' BEGIN
-        INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
-        INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
-    END;
+    @FTS_TRIGGERS@
 
     -- XEP-0444 reactions: one row per (message, reactor), keyed by the wire
     -- target id so a reaction that arrives before its target is kept.
@@ -625,6 +615,30 @@ set ::tacky::core::storage::STICKER_SQL {
         FOREIGN KEY (account_id, pack_id) REFERENCES sticker_pack(account_id, id) ON DELETE CASCADE
     ) STRICT;
 }
+# The full-text index's triggers. A secret chat's row (encryption `otr`,
+# modules/otr.tcl) is never indexed (since 1.1.0): its text is off the
+# record, kept for the chat on this device and nowhere else. A row's
+# encryption is fixed when it is stored, so the delete and update triggers
+# take the same condition as the insert and never drop an entry that was not
+# made. A file made before has the triggers without it and gets these in
+# place (Migrate): it holds no secret chat's row yet.
+set ::tacky::core::storage::FTS_TRIGGERS {
+    CREATE TRIGGER IF NOT EXISTS chat_fts_insert
+    AFTER INSERT ON chat_message WHEN new.kind = 'message' AND new.encryption != 'otr' BEGIN
+        INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS chat_fts_delete
+    AFTER DELETE ON chat_message WHEN old.kind = 'message' AND old.encryption != 'otr' BEGIN
+        INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS chat_fts_update
+    AFTER UPDATE OF body ON chat_message WHEN old.kind = 'message' AND old.encryption != 'otr' BEGIN
+        INSERT INTO chat_fts (chat_fts, rowid, body) VALUES ('delete', old.rowid, old.body);
+        INSERT INTO chat_fts (rowid, body) VALUES (new.rowid, new.body);
+    END;
+}
 # sticker_pack's columns since 1.0.9, added in place to a table an older
 # build made (Migrate). A pack held before them counts as not published:
 # the first read of the node marks every one it holds, and republishes the
@@ -640,7 +654,8 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @STICKER_SQL@ $::tacky::core::storage::STICKER_SQL \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
-    @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX] $::tacky::core::storage::HISTORY_SQL]
+    @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
+    @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
 # transaction that writes the version it reaches.
@@ -800,6 +815,16 @@ proc ::tacky::core::storage::Migrate {db path} {
                 if {$col ni $packHas} {
                     $db eval "ALTER TABLE sticker_pack ADD COLUMN $col $def"
                 }
+            }
+            # The full-text triggers that leave a secret chat's rows out.
+            variable FTS_TRIGGERS
+            set trig [$db onecolumn {SELECT sql FROM sqlite_master
+                                     WHERE type = 'trigger' AND name = 'chat_fts_insert'}]
+            if {[string first 'otr' $trig] < 0} {
+                $db eval {DROP TRIGGER IF EXISTS chat_fts_insert;
+                          DROP TRIGGER IF EXISTS chat_fts_delete;
+                          DROP TRIGGER IF EXISTS chat_fts_update}
+                $db eval $FTS_TRIGGERS
             }
         }
         return
@@ -1062,6 +1087,15 @@ snit::type tacky_store {
                     ::tacky::core::storage::fail NOT_FOUND "no such row: account $account"
                 }
             }
+            put_otr_key {
+                $db eval {INSERT OR REPLACE INTO otr_key (account_id, dsa_private, created_ts)
+                          VALUES ($account, @key, $created)}
+            }
+            put_otr_fingerprint {
+                $db eval {INSERT OR REPLACE INTO otr_fingerprint
+                          (account_id, peer_bare, fingerprint, trust, first_seen_ts, last_seen_ts)
+                          VALUES ($account, $peer, $fp, $trust, $first, $last)}
+            }
             remove_account {
                 # The cascade takes every row of the account with it.
                 $db eval {DELETE FROM accounts WHERE id = $account}
@@ -1257,6 +1291,32 @@ snit::type tacky_store {
         }
     }
 
+    # ---- OTR (modules/otr.tcl) ------------------------------------------------
+
+    # The account's long-term OTR key on this device, {dsa_private BYTES
+    # created_ts N}, or "" when none was made yet.
+    method otr_key {account} {
+        $self db
+        set row ""
+        $db eval {SELECT dsa_private, created_ts FROM otr_key WHERE account_id = $account} r {
+            set row [dict create dsa_private $r(dsa_private) created_ts $r(created_ts)]
+        }
+        return $row
+    }
+
+    # Every fingerprint seen of a peer's bare JID, {fingerprint F trust T
+    # first_seen_ts N last_seen_ts N} each, newest first.
+    method otr_fingerprints {account peer} {
+        $self db
+        set out {}
+        $db eval {SELECT fingerprint, trust, first_seen_ts, last_seen_ts FROM otr_fingerprint
+                  WHERE account_id = $account AND peer_bare = $peer ORDER BY last_seen_ts DESC} r {
+            lappend out [dict create fingerprint $r(fingerprint) trust $r(trust) \
+                first_seen_ts $r(first_seen_ts) last_seen_ts $r(last_seen_ts)]
+        }
+        return $out
+    }
+
     # ---- roster ------------------------------------------------------------
 
     method roster_version {account} {
@@ -1374,6 +1434,17 @@ proc ::tacky::core::storage::op_module_delete {account module key} {
 # op carries only the fields given: toggling `enabled` at startup must not
 # wipe a saved password. `-port` is a numeric column: a number goes
 # through as one, "" as NULL; `-tor` and `-i2p` boolean ones, "" NULL (off).
+# The account's OTR key on this device (otr_key), replaced whole.
+proc ::tacky::core::storage::op_otr_key_put {account key created} {
+    dict create op put_otr_key account $account key $key created $created
+}
+
+# One peer fingerprint's row (otr_fingerprint), replaced whole.
+proc ::tacky::core::storage::op_otr_fingerprint_put {account peer fp trust first last} {
+    dict create op put_otr_fingerprint account $account peer $peer fp $fp trust $trust \
+        first $first last $last
+}
+
 proc ::tacky::core::storage::op_account_settings {account args} {
     set op [dict create op set_account_settings account $account]
     foreach {opt name} {-resource resource -password password -websocket_url websocket_url

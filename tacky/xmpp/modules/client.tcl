@@ -800,6 +800,7 @@ snit::type tacky_client {
         #   mucsub:  ejabberd MUC/Sub events from a subscribed room
         #   pubsub:  XEP-0060 event stanzas → per-node handler
         #   calls:   XEP-0353 JMI propose/proceed/reject/retract
+        #   otr:     an OTR body (secret chats, otr.tcl) → its session
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -847,6 +848,9 @@ snit::type tacky_client {
         if {[$mucsub OnMessage $stanza]} return
         if {[$pubsub OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
+        # Before omemo, whose foreign-encryption notice an OTR body is when
+        # secret chats are off (otr.tcl claims nothing then).
+        if {[$otr OnMessage $stanza]} return
         if {[$omemo OnMessage $stanza]} return
 
         $message OnMessage $stanza

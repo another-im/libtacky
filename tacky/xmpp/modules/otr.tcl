@@ -1,67 +1,930 @@
-if 0 {
-    tacky_otr - OTR v3 secret chats. The wire API (schema/tacky.schema.json,
-    module otr, since 1.1.0) is settled ahead of the implementation, which
-    lands on branch feat/otr-v3 in stages: every method still answers "not
-    implemented" and no event is emitted yet. An OTR message that arrives
-    meanwhile is the foreign-encryption notice (omemo.tcl), as before.
+# tacky_otr - OTR v3 secret chats, for one account: the XMPP side of
+# tacky::xmpp::otr (tacky/xmpp/otr.tcl, the protocol in Tcl), whose keys and
+# secrets are tacky-crypto's behind handles.
+#
+# A secret chat is a chat of its own beside the contact's ordinary one,
+# which it never touches (the user, 2026-10-21: "this chat is truly off the
+# record and won't sync between devices"): its chat JID is the peer's FULL
+# JID, so it is bound to one device of theirs and to this device of ours,
+# and its chat-list row is `kind secret` (chatlist.tcl asks this module).
+#
+# Off the record on the wire. Every stanza of it -- the query, the AKE, data
+# messages, corrections, retractions, SMP and the TLV 1 that ends it -- goes
+# `type='chat'` to that full JID with XEP-0334's <no-copy/>, <no-store/> and
+# <no-permanent-store/>, XEP-0280's <private/> and XEP-0380's
+# <encryption namespace='urn:xmpp:otr:0' name='OTR'/> beside the OTR body
+# (XEP-0364), so no archive keeps it and no carbon copies it to our other
+# devices. Nothing else is sent to it: no receipt, no chat marker, no chat
+# state (message.tcl). XEP-0364 carries only the body inside OTR, so a chat
+# state outside it would tell the server and the peer's other devices when
+# we type into a secret chat, and one inside it would be text to every other
+# OTR client: none is sent, either way. What comes back from elsewhere is
+# dropped, never decrypted or stored: an OTR body in a carbon (another
+# device's session, or our own copy), one in an archive result (message.tcl
+# Classify asks `claimsArchived`).
+#
+# Off the record here. The plaintext is stored on this device only, under
+# the full JID with `encryption otr`: the full-text index leaves those rows
+# out (storage.tcl FTS_TRIGGERS), a backup leaves out every row and setting
+# of a secret chat (backup.tcl), chatsync publishes no draft, mute or pinned
+# message of one and chatlist no pin, a notification says "Secret message"
+# (notify.tcl), and `forget` deletes the chat with its history. Sessions
+# live in memory only: a restart leaves the entries in state plaintext.
+#
+# Public API (wire methods; schema module `otr`):
+#   start      -jid FULL|BARE      the entry and the ?OTRv3? query; a bare JID
+#                                  picks the most available resource
+#   accept     -jid FULL           a pending request answered
+#   decline    -jid FULL           a pending request dropped, nothing sent
+#   end        -jid FULL           TLV 1 when encrypted; the entry stays finished
+#   forget     -jid FULL           end, then the entry and its history deleted
+#   state      -jid FULL           -> OtrStateReply
+#   fingerprint ?-jid FULL?        ours, or the peer's, 40 hex in five groups
+#   verify     -jid FULL -value B  manual trust (smp stays smp) or untrusted
+#   smp_start  -jid FULL -secret S ?-question Q?
+#   smp_respond -jid FULL -secret S
+#   smp_abort  -jid FULL
+#   resources  -jid BARE           the contact's online full JIDs, best first
+#   pull       -event State -jid FULL
+# Events: otr <Request> -jid -name, <State> -jid -state -fingerprint -emoji
+# -trust -ssid -ssid_bold -by, <Smp> -jid -phase -question, <Error> -jid -text.
+#
+# Internal (message.tcl, chatlist.tcl, chatsync.tcl, notify.tcl, backup.tcl,
+# client.tcl's message chain):
+#   OnMessage STANZA       1 when the stanza is OTR's (claimed)
+#   claimsArchived NODE    1 when an archived message is an OTR body to drop
+#   isSecretChat JID       1 for a secret chat's JID (pending ones too)
+#   chats                  the secret chats' JIDs
+#   entryState JID         {state S trust T peer BARE resource R}
+#   Send -chat JID -body T ?...?   the routed message send: row, then wire
+#   Edit -chat JID -timestamp TS -body T / Retract -chat JID -timestamp TS
+#   Resend MSG             message.tcl RetrySend for a secret chat
+#   RefuseWrite WHAT       raises {OTR REFUSED secret}
+#
+# Storage: the DSA key in otr_key (op_otr_key_put), per account and device;
+# peer fingerprints and their trust in otr_fingerprint
+# (op_otr_fingerprint_put), keyed by the peer's bare JID; module_state
+# `otr` keys instance_tag and chats (the accepted secret chats' JIDs).
+#
+# Rules kept:
+#   1. Nothing of a secret chat goes on the wire in clear: `send` stores the
+#      row first and refuses (row failed, fail_reason otr) unless the session
+#      is encrypted; message.tcl hands every outbound write for a secret
+#      chat here, and what OTR cannot carry is refused, never sent in clear.
+#   2. Nothing starts on its own: an OTR query, a v3 whitespace tag or a D-H
+#      Commit from a contact's resource with no session opens a pending
+#      entry (otr <Request>) the user accepts or declines; the engine holds
+#      the offer meanwhile (tacky::xmpp::otr -accept 0). A room occupant's, a
+#      bare sender's, a carbon's and our own OTR bodies are dropped; a
+#      stranger's (no roster subscription and no chat history), and a data
+#      message from a device with no secret chat, go on as before secret
+#      chats (the stranger rule, the foreign-encryption notice). With the installation
+#      setting otr_enabled at 0 the module claims nothing: an OTR message is
+#      the foreign-encryption notice (omemo.tcl), as before.
+#   3. Trust is per fingerprint: untrusted, smp (an SMP run succeeded) or
+#      manual (`verify -value 1`), smp > manual > untrusted (the user,
+#      2026-10-01: "SMP is better than manual"): an SMP success writes smp
+#      over manual; manual is written only over untrusted; -value 0 writes
+#      untrusted from either. A row from before the two were told apart
+#      says `verified`, read as manual.
+
+package require tacky::xmpp::otr
+
+namespace eval ::tacky::xmpp::client::otr {
+    variable NS_HINTS   urn:xmpp:hints
+    variable NS_CARBONS urn:xmpp:carbons:2
+    variable NS_EME     urn:xmpp:eme:0
+    variable NS_OTR     urn:xmpp:otr:0
+    variable HINTS {no-copy no-store no-permanent-store}
+    variable MODULE otr
+    variable KEY_TAG instance_tag
+    variable KEY_CHATS chats
+    # The notification text of a secret chat's message (notify.tcl).
+    variable PREVIEW "Secret message"
+
+    # 40 hex -> five groups of eight, as every OTR client shows one.
+    proc format_fingerprint {hex} {
+        if {$hex eq ""} { return "" }
+        return [join [regexp -all -inline {.{1,8}} $hex] " "]
+    }
+
+    # The peer's fingerprint as the seven SAS emoji the calls use
+    # (modules/sas.tcl), over this one key.
+    proc emoji_of {hex} {
+        if {$hex eq ""} { return "" }
+        return [join [calls_sas_emoji [calls_sas $hex]] " "]
+    }
+
+    proc trust_name {stored} {
+        switch -- $stored {
+            smp - manual { return $stored }
+            verified     { return manual }
+        }
+        return untrusted
+    }
+
+    # A body the protocol owns. The prefix is the literal four characters:
+    # `?` is a glob wildcard to `string match`.
+    proc is_otr_body {body} {
+        return [string equal -length 4 $body {?OTR}]
+    }
+
+    # A body that may open a secret chat with a resource we have none with:
+    # a query, or a v3 D-H Commit (base64 of 00 03 02: "AAMC").
+    proc opens_session {body} {
+        return [expr {[string equal -length 5 $body {?OTR?}]
+                   || [string equal -length 5 $body {?OTRv}]
+                   || [string equal -length 9 $body {?OTR:AAMC}]}]
+    }
+
+    # The order in which `start` picks a bare JID's resource.
+    variable SHOW_RANK {chat 0 available 1 away 2 xa 3 dnd 4}
 }
 
 snit::type tacky_otr {
     option -client -readonly yes
 
+    variable client
+    variable store
+    variable accountId
+    # The DSA key's handle (tacky::crypto::otr), made or loaded on first use.
+    variable Key ""
+    variable InstanceTag 0
+    # full JID -> {s SESSION pending 0|1 awaiting 0|1 ended ""|us|peer fp HEX}
+    #   s        the engine session, "" until one is needed
+    #   pending  a request the user has not answered (never persisted)
+    #   awaiting an AKE we started or accepted is under way
+    #   ended    who ended the session last ("" while it is not finished)
+    #   fp       the peer's fingerprint as last seen encrypted
+    variable Chats
+    variable Seq 0
+
     constructor args {
         $self configurelist $args
+        set client $options(-client)
+        set store [$client store]
+        set accountId [$client account_id]
+        set Chats [dict create]
+        $self LoadChats
+    }
+
+    destructor {
+        dict for {jid c} $Chats {
+            if {[dict get $c s] ne ""} { catch {::tacky::xmpp::otr::close [dict get $c s]} }
+        }
+        if {$Key ne ""} { catch {::tacky::crypto::otr::dsa_free $Key} }
+    }
+
+    # =====================================================================
+    # Persistence and the key
+    # =====================================================================
+
+    method Fresh {} {
+        dict create s "" pending 0 awaiting 0 ended "" fp ""
+    }
+
+    method LoadChats {} {
+        set text ""
+        catch {set text [$store module_get_text $accountId \
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS]}
+        foreach jid $text {
+            dict set Chats $jid [$self Fresh]
+        }
+    }
+
+    # The accepted chats; a pending request is this run's only.
+    method SaveChats {} {
+        set keep {}
+        dict for {jid c} $Chats {
+            if {![dict get $c pending]} { lappend keep $jid }
+        }
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_CHATS $keep]]
+    }
+
+    # The installation setting otr_enabled: "0" turns the module off, unset
+    # or anything else is on.
+    method Enabled {} {
+        set v ""
+        catch {set v [tacky_setting_get $client otr_enabled 1]}
+        expr {$v ne "0"}
+    }
+
+    method EnsureKey {} {
+        if {$Key ne ""} return
+        set row ""
+        catch {set row [$store otr_key $accountId]}
+        if {$row ne "" && [dict get $row dsa_private] ne ""
+                && ![catch {::tacky::crypto::otr::dsa_import [dict get $row dsa_private]} h]} {
+            set Key $h
+        } else {
+            set Key [::tacky::crypto::otr::dsa_generate]
+            $store commit [list [::tacky::core::storage::op_otr_key_put $accountId \
+                [::tacky::crypto::otr::dsa_export $Key] [clock seconds]]]
+            jlog debug "OTR: made this device's long-term key"
+        }
+        set tag ""
+        catch {set tag [$store module_get_text $accountId \
+            $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_TAG]}
+        if {[string is entier -strict $tag] && $tag >= 0x100} { set InstanceTag $tag }
+    }
+
+    # The engine session of a chat, made on first use with the account's
+    # key and instance tag; -accept 0 while the chat is a pending request.
+    method Session {jid} {
+        set s [dict get $Chats $jid s]
+        if {$s ne ""} { return $s }
+        $self EnsureKey
+        set s [::tacky::xmpp::otr::new -key $Key -tag $InstanceTag \
+            -accept [expr {![dict get $Chats $jid pending]}]]
+        if {$InstanceTag == 0} {
+            set InstanceTag [dict get [::tacky::xmpp::otr::describe $s] tag]
+            $store commit [list [::tacky::core::storage::op_module_put_text $accountId \
+                $::tacky::xmpp::client::otr::MODULE $::tacky::xmpp::client::otr::KEY_TAG $InstanceTag]]
+        }
+        dict set Chats $jid s $s
+        return $s
+    }
+
+    method DropSession {jid} {
+        set s [dict get $Chats $jid s]
+        if {$s ne ""} { catch {::tacky::xmpp::otr::close $s} }
+        dict set Chats $jid s ""
+    }
+
+    # =====================================================================
+    # Fingerprints and trust
+    # =====================================================================
+
+    method FingerprintRow {bare fp} {
+        foreach row [$store otr_fingerprints $accountId $bare] {
+            if {[dict get $row fingerprint] eq $fp} { return $row }
+        }
+        return ""
+    }
+
+    method TrustOf {jid fp} {
+        if {$fp eq ""} { return untrusted }
+        set row ""
+        catch {set row [$self FingerprintRow [jid bare $jid] $fp]}
+        if {$row eq ""} { return untrusted }
+        return [::tacky::xmpp::client::otr::trust_name [dict get $row trust]]
+    }
+
+    # The peer's fingerprint as seen now: a known one keeps its trust and
+    # first-seen stamp unless $trust says otherwise (rule 3).
+    method RecordFingerprint {jid fp {trust ""}} {
+        if {$fp eq ""} return
+        set bare [jid bare $jid]
+        set now [clock seconds]
+        set first $now
+        set row [$self FingerprintRow $bare $fp]
+        if {$row ne ""} {
+            set first [dict get $row first_seen_ts]
+            set was [::tacky::xmpp::client::otr::trust_name [dict get $row trust]]
+            if {$trust eq ""} { set trust $was }
+            if {$trust eq "manual" && $was eq "smp"} { set trust smp }
+        }
+        if {$trust eq ""} { set trust untrusted }
+        $store commit [list [::tacky::core::storage::op_otr_fingerprint_put $accountId \
+            $bare $fp $trust $first $now]]
+        dict set Chats $jid fp $fp
+    }
+
+    method PeerFp {jid} {
+        if {![dict exists $Chats $jid]} { return "" }
+        set s [dict get $Chats $jid s]
+        if {$s ne ""} {
+            set fp [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
+            if {$fp ne ""} { return $fp }
+        }
+        return [dict get $Chats $jid fp]
+    }
+
+    # =====================================================================
+    # State
+    # =====================================================================
+
+    method StateOf {jid} {
+        if {![dict exists $Chats $jid]} { return plaintext }
+        set c [dict get $Chats $jid]
+        if {[dict get $c pending]} { return pending }
+        if {[dict get $c ended] ne ""} { return finished }
+        set s [dict get $c s]
+        if {$s eq ""} { return plaintext }
+        set es [::tacky::xmpp::otr::state $s]
+        if {$es eq "encrypted"} { return encrypted }
+        if {$es eq "finished"} { return finished }
+        return [expr {[dict get $c awaiting] ? "awaiting" : "plaintext"}]
+    }
+
+    method StateReply {jid} {
+        set fp [$self PeerFp $jid]
+        set ssid ""
+        set bold ""
+        set state [$self StateOf $jid]
+        if {$state eq "encrypted"} {
+            set d [::tacky::xmpp::otr::describe [dict get $Chats $jid s]]
+            set ssid [dict get $d ssid]
+            set bold [dict get $d ssid_bold]
+        }
+        set by [expr {[dict exists $Chats $jid] && $state eq "finished" ? [dict get $Chats $jid ended] : ""}]
+        dict create state $state \
+            fingerprint [::tacky::xmpp::client::otr::format_fingerprint $fp] \
+            emoji [::tacky::xmpp::client::otr::emoji_of $fp] \
+            trust [$self TrustOf $jid $fp] ssid $ssid ssid_bold $bold by $by
+    }
+
+    method EmitState {jid} {
+        set r [$self StateReply $jid]
+        $client emit otr <State> -jid $jid -state [dict get $r state] \
+            -fingerprint [dict get $r fingerprint] -emoji [dict get $r emoji] \
+            -trust [dict get $r trust] -ssid [dict get $r ssid] \
+            -ssid_bold [dict get $r ssid_bold] -by [dict get $r by]
+        $client chatlist EmitEntry $jid
+    }
+
+    method entryState {jid} {
+        set fp [$self PeerFp $jid]
+        dict create state [$self StateOf $jid] trust [$self TrustOf $jid $fp] \
+            peer [jid bare $jid] resource [jid resource $jid]
+    }
+
+    method isSecretChat {jid} {
+        dict exists $Chats $jid
+    }
+
+    method chats {} {
+        dict keys $Chats
+    }
+
+    # =====================================================================
+    # The wire (XEP-0364)
+    # =====================================================================
+
+    method Wire {jid body {id ""} {extra {}}} {
+        if {$id eq ""} { set id otr[incr Seq]-[clock microseconds] }
+        $client write [j message -to $jid -type chat -id $id {
+            j body -body $body
+            foreach node $extra { j #as-is $node }
+            j encryption -ns $::tacky::xmpp::client::otr::NS_EME \
+                -namespace $::tacky::xmpp::client::otr::NS_OTR -name OTR
+            foreach hint $::tacky::xmpp::client::otr::HINTS {
+                j $hint -ns $::tacky::xmpp::client::otr::NS_HINTS
+            }
+            j private -ns $::tacky::xmpp::client::otr::NS_CARBONS
+        }]
+    }
+
+    method WireAll {jid bodies} {
+        foreach b $bodies { $self Wire $jid $b }
+    }
+
+    # =====================================================================
+    # Inbound
+    # =====================================================================
+
+    # Whether a full JID may have a secret chat at all, or why not: muc (a
+    # room, one of its occupants, a bookmark), bare_jid, self.
+    method RefusalFor {jid} {
+        if {[string match {*\?join} $jid]} { return muc }
+        if {[catch {jid explode $jid e}]} { return bare_jid }
+        set bare [jid norm [jid bare $jid]]
+        if {$bare eq [jid norm [jid bare [$client cget -jid]]]} { return self }
+        if {![catch {$client muc is_joined -jid $bare} joined] && $joined} { return muc }
+        if {![catch {$client message IsKnownRoom $bare} known] && $known} { return muc }
+        if {[jid resource $jid] eq ""} { return bare_jid }
+        return ""
+    }
+
+    # A contact: a roster subscription, or a chat we have with the bare JID.
+    method KnownPeer {jid} {
+        set bare [jid norm [jid bare $jid]]
+        set sub ""
+        catch {set sub [$client roster subscription -jid $bare]}
+        if {$sub ni {"" none}} { return 1 }
+        set n 0
+        catch {set n [$client message messagestore count $bare]}
+        return [expr {$n > 0}]
+    }
+
+    # From client.tcl's message chain, before omemo and message: 1 when the
+    # stanza is OTR's, whatever came of it.
+    method OnMessage {stanza} {
+        if {[dict get $stanza tag] ne "message"} { return 0 }
+        if {![$self Enabled]} { return 0 }
+        set body [xsearch $stanza body -get body]
+        if {![::tacky::xmpp::client::otr::is_otr_body $body]} {
+            $self WhitespaceOffer $stanza $body
+            return 0
+        }
+        set from [xsearch $stanza -get @from]
+        set type_ [xsearch $stanza -get @type]
+        if {![catch {$client IsCarbon} carbon] && $carbon ne ""} {
+            jlog debug "OTR drop: $carbon carbon with an OTR body"
+            return 1
+        }
+        if {$type_ in {groupchat headline error}} { return 1 }
+        if {$from eq "" || [jid resource $from] eq ""} { return 1 }
+        if {$from eq [$client cget -jid]} { return 1 }
+        if {[$self RefusalFor $from] ne ""} { return 1 }
+        set known [dict exists $Chats $from]
+        # From a device we have no secret chat with, only a contact's offer
+        # (a query or a D-H Commit) is ours: it opens a request. Anything
+        # else -- a stranger's offer, a data message, an error or a fragment
+        # -- goes on down the chain as it did before secret chats (the
+        # stranger rule, the foreign-encryption notice), so nothing a peer
+        # sent vanishes unseen and no flood becomes a list of entries.
+        if {!$known && (![$self KnownPeer $from]
+                || ![::tacky::xmpp::client::otr::opens_session $body])} {
+            return 0
+        }
+        $self Receive $from $body [xsearch $stanza -get @id] \
+            [xsearch $stanza replace -ns urn:xmpp:message-correct:0 -get @id] \
+            [xsearch $stanza retract -ns urn:xmpp:message-retract:1 -get @id]
+        return 1
+    }
+
+    # A plaintext message with OTR's whitespace tag offering version 3 from
+    # a contact's device we have no secret chat with: a pending request,
+    # the message itself left to the ordinary chat.
+    method WhitespaceOffer {stanza body} {
+        set tag [::tacky::xmpp::otr::whitespace_tag $body]
+        if {$tag eq "" || ![dict get $tag offers3]} return
+        set from [xsearch $stanza -get @from]
+        if {[xsearch $stanza -get @type] in {groupchat headline error}} return
+        if {![catch {$client IsCarbon} carbon] && $carbon ne ""} return
+        if {$from eq "" || [jid resource $from] eq "" || [dict exists $Chats $from]} return
+        if {[$self RefusalFor $from] ne "" || ![$self KnownPeer $from]} return
+        $self Receive $from "?OTRv3?"
+    }
+
+    method Request {jid} {
+        dict set Chats $jid [dict merge [$self Fresh] {pending 1}]
+        set name ""
+        catch {set name [$client author ResolveBareName [jid bare $jid]]}
+        if {$name eq [jid bare $jid]} { set name "" }
+        $client emit otr <Request> -jid $jid -name $name
+    }
+
+    # One body through the engine, with every side effect.
+    method Receive {jid body {id ""} {replaceId ""} {retractId ""}} {
+        set fresh 0
+        if {![dict exists $Chats $jid]} {
+            $self Request $jid
+            set fresh 1
+        }
+        set before [$self StateOf $jid]
+        set fpBefore [$self PeerFp $jid]
+        if {[catch {$self Session $jid} s]} {
+            jlog warn "OTR: no session for a secret chat: $s"
+            return
+        }
+        set r [::tacky::xmpp::otr::receive $s $body]
+        $self WireAll $jid [dict get $r send]
+        if {[dict get $r state] eq "encrypted"} {
+            dict set Chats $jid awaiting 0
+            dict set Chats $jid ended ""
+            $self RecordFingerprint $jid [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
+        } elseif {[llength [dict get $r send]] && [dict get $r status] ne "error"
+                && ![dict get $Chats $jid pending]} {
+            dict set Chats $jid awaiting 1
+            dict set Chats $jid ended ""
+        }
+        switch -- [dict get $r status] {
+            plaintext {
+                # Only what the session decrypted is the peer's: a ?OTR body
+                # that is none of the protocol's comes out unencrypted, and
+                # anyone on the path can write one. It is dropped, and so is
+                # the <replace/> or <retract/> beside it.
+                if {[dict get $r encrypted]} {
+                    set text [dict get $r text]
+                    if {$retractId ne ""} {
+                        $self ApplyPeerRetract $jid $retractId
+                    } elseif {$replaceId ne "" && [$self ApplyPeerEdit $jid $replaceId $text]} {
+                    } elseif {$text ne ""} {
+                        $self StoreInbound $jid $text $id
+                    }
+                }
+            }
+            error {
+                if {[llength [dict get $r send]]} {
+                    set text "an unreadable encrypted message arrived; the peer was told"
+                } else {
+                    set text [dict get $r text]
+                    if {$text eq ""} { set text "the peer reported an OTR error" }
+                    $self FailPending $jid
+                }
+                $client emit otr <Error> -jid $jid -text $text
+            }
+        }
+        if {[dict get $r ended]} {
+            dict set Chats $jid ended peer
+            dict set Chats $jid awaiting 0
+        }
+        set smp [dict get $r smp]
+        if {$smp ne ""} { $self OnSmp $jid $smp }
+        if {$fresh} {
+            if {![dict get $r offer] && [dict get $Chats $jid pending]} {
+                # Nothing to hold after all (a query for versions we do not
+                # speak): no request.
+                $self DropSession $jid
+                dict unset Chats $jid
+                return
+            }
+            $client chatlist EmitEntry $jid
+        }
+        if {$fresh || $before ne [$self StateOf $jid] || [dict get $r changed]
+                || $fpBefore ne [$self PeerFp $jid]} {
+            $self EmitState $jid
+        }
+    }
+
+    method OnSmp {jid smp} {
+        set phase [dict get $smp event]
+        if {$phase eq "succeeded"} {
+            $self RecordFingerprint $jid [$self PeerFp $jid] smp
+        }
+        $client emit otr <Smp> -jid $jid -phase $phase -question [dict get $smp question]
+        if {$phase eq "succeeded"} { $self EmitState $jid }
+    }
+
+    # The decrypted text as a row of the secret chat, stored straight
+    # through the message store and announced as message.tcl announces its
+    # own (HandleInsertion: <New>, <Tail>, the chat list, the alert). The
+    # stanza id is the row's origin_id: the sender's own id for it, which a
+    # later <replace/> or <retract/> names.
+    method StoreInbound {jid text {id ""}} {
+        set msg [dict create \
+            timestamp [clock microseconds] \
+            chat_jid $jid \
+            from_jid [jid norm [jid bare $jid]] \
+            from_resource [jid resource $jid] \
+            body $text \
+            server_id "" own_id "" origin_id $id \
+            reply_id "" reply_to "" \
+            raw_xml "" \
+            server_status "" \
+            encryption otr \
+            sender_fp [$self PeerFp $jid] \
+            fail_reason ""]
+        set result [$client message messagestore store [list $msg]]
+        $client message HandleInsertion $jid [dict get $result inserted]
+    }
+
+    # The peer's own row a correction or retraction may touch.
+    method PeerRow {jid targetId} {
+        if {$targetId eq ""} { return "" }
+        set row ""
+        catch {set row [$client message messagestore rowByTarget $jid $targetId]}
+        if {$row eq "" || [dict get $row kind] ne "message"} { return "" }
+        if {[dict get $row own_id] ne "" || [dict get $row from_jid] ne [jid norm [jid bare $jid]]} {
+            return ""
+        }
+        return $row
+    }
+
+    method ApplyPeerEdit {jid targetId text} {
+        set row [$self PeerRow $jid $targetId]
+        if {$row eq "" || $text eq ""} { return 0 }
+        set ts [$client message messagestore applyEdit $jid $targetId $text "" \
+            [clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
+        if {$ts ne ""} { $client message EmitMessagePatch $jid $ts }
+        return 1
+    }
+
+    method ApplyPeerRetract {jid targetId} {
+        set row [$self PeerRow $jid $targetId]
+        if {$row eq ""} return
+        set ts [$client message messagestore applyRetract $jid $targetId]
+        if {$ts ne ""} { $client message EmitRetracted $jid $ts }
+    }
+
+    method FailPending {jid} {
+        foreach row [$client message messagestore pendingSends otr $jid] {
+            $client message MarkOutgoingFailed $jid [dict get $row own_id] otr
+        }
+    }
+
+    # An archived message (message.tcl Classify): an OTR body is a secret
+    # chat's, whose keys are gone, and is never stored in the ordinary chat.
+    method claimsArchived {node} {
+        if {![$self Enabled]} { return 0 }
+        ::tacky::xmpp::client::otr::is_otr_body [xsearch $node body -get body]
+    }
+
+    # =====================================================================
+    # Outbound (routed here by message.tcl)
+    # =====================================================================
+
+    method RefuseWrite {what} {
+        return -code error -errorcode {OTR REFUSED secret} \
+            "$what is not available in a secret chat: OTR carries text only"
+    }
+
+    # send -chat JID -body TEXT: the row first (rule 1), then the wire.
+    method Send {args} {
+        array set opts {-forward ""}
+        array set opts $args
+        foreach o {-location -sticker} {
+            if {[info exists opts($o)] && $opts($o) ne ""} { $self RefuseWrite "a [string range $o 1 end]" }
+        }
+        set jid $opts(-chat)
+        set body $opts(-body)
+        set ts [clock microseconds]
+        set oid $ts
+        set state [$self StateOf $jid]
+        set bodies {}
+        set err ""
+        if {$state eq "encrypted"} {
+            if {[catch {::tacky::xmpp::otr::send [$self Session $jid] $body} bodies]} {
+                set err $bodies
+                set bodies {}
+            }
+        } else {
+            set err "the secret chat is $state, not encrypted"
+        }
+        set ok [expr {$err eq ""}]
+        set me [$client cget -jid]
+        set msg [dict create \
+            timestamp $ts \
+            chat_jid $jid \
+            from_jid [jid norm [jid bare $me]] \
+            from_resource [jid resource $me] \
+            body $body \
+            server_id "" own_id $oid origin_id $oid \
+            reply_id "" reply_to "" \
+            raw_xml "" \
+            server_status [expr {$ok ? "pending" : "failed"}] \
+            encryption otr \
+            fail_reason [expr {$ok ? "" : "otr"}]]
+        set result [$client message messagestore store [list $msg]]
+        $client message HandleInsertion $jid [dict get $result inserted]
+        if {!$ok} {
+            return -code error -errorcode {OTR NOT_ENCRYPTED} $err
+        }
+        $self WireBodies $jid $oid $bodies
+        return $ts
+    }
+
+    # The bodies of one row: the first carries the row's own id, so the SM
+    # ack confirms the row as it confirms any other send; `extra` rides on
+    # the first stanza too.
+    method WireBodies {jid oid bodies {extra {}}} {
+        $client message MarkWired $oid
+        set first 1
+        foreach b $bodies {
+            $self Wire $jid $b [expr {$first ? $oid : ""}] [expr {$first ? $extra : {}}]
+            set first 0
+        }
+    }
+
+    method OwnRowId {jid targetTs} {
+        set row ""
+        catch {set row [$client message messagestore rowAt $jid $targetTs]}
+        if {$row eq "" || [dict get $row kind] ne "message" || [dict get $row own_id] eq ""} {
+            return ""
+        }
+        if {[dict get $row origin_id] ne ""} { return [dict get $row origin_id] }
+        return [dict get $row own_id]
+    }
+
+    method RequireEncrypted {jid} {
+        $self Known $jid
+        set st [$self StateOf $jid]
+        if {$st ne "encrypted"} {
+            return -code error -errorcode {OTR NOT_ENCRYPTED} \
+                "the secret chat is $st, not encrypted"
+        }
+        return [$self Session $jid]
+    }
+
+    # edit -chat JID -timestamp TS -body T: the new text through the session
+    # with <replace id/> beside it (XEP-0308), then the row.
+    method Edit {args} {
+        array set opts $args
+        set jid $opts(-chat)
+        set targetId [$self OwnRowId $jid $opts(-timestamp)]
+        if {$targetId eq ""} return
+        set s [$self RequireEncrypted $jid]
+        set bodies [::tacky::xmpp::otr::send $s $opts(-body)]
+        $self WireBodies $jid [clock microseconds] $bodies \
+            [list [j replace -ns urn:xmpp:message-correct:0 -id $targetId]]
+        set ts [$client message messagestore applyEdit $jid $targetId $opts(-body) "" \
+            [clock microseconds] [dict create encryption otr sender_fp ""]]
+        if {$ts ne ""} { $client message EmitMessagePatch $jid $ts }
+    }
+
+    # retract -chat JID -timestamp TS: XEP-0424's fallback text through the
+    # session with <retract id/> beside it, then the tombstone.
+    method Retract {args} {
+        array set opts $args
+        set jid $opts(-chat)
+        set targetId [$self OwnRowId $jid $opts(-timestamp)]
+        if {$targetId eq ""} return
+        set s [$self RequireEncrypted $jid]
+        set bodies [::tacky::xmpp::otr::send $s "This message was retracted."]
+        $self WireBodies $jid [clock microseconds] $bodies \
+            [list [j retract -ns urn:xmpp:message-retract:1 -id $targetId] \
+                  [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]
+        set ts [$client message messagestore applyRetract $jid $targetId]
+        if {$ts ne ""} { $client message EmitRetracted $jid $ts }
+    }
+
+    # message.tcl's RetrySend for a secret chat's pending row: through the
+    # session if it is still up, failed otherwise; never the plain path.
+    method Resend {msg} {
+        set jid [dict get $msg chat_jid]
+        set oid [dict get $msg own_id]
+        if {[$self StateOf $jid] ne "encrypted"
+                || [catch {::tacky::xmpp::otr::send [$self Session $jid] [dict get $msg body]} bodies]} {
+            $client message MarkOutgoingFailed $jid $oid otr
+            return
+        }
+        $self WireBodies $jid $oid $bodies
+    }
+
+    # =====================================================================
+    # Public API
+    # =====================================================================
+
+    method Known {jid} {
+        if {![dict exists $Chats $jid]} {
+            return -code error -errorcode {OTR NO_CHAT} "no secret chat with $jid"
+        }
+    }
+
+    method Refuse {why jid} {
+        return -code error -errorcode [list OTR REFUSED $why] "no secret chat with $jid: $why"
+    }
+
+    # The online resources of a bare JID, best first: by show, then priority.
+    method Ranked {bare} {
+        set out {}
+        if {[catch {$client presence resources -jid $bare} res]} { return {} }
+        dict for {r p} $res {
+            set show [dict getdef $p show available]
+            if {$show eq "offline"} continue
+            set rank [dict getdef $::tacky::xmpp::client::otr::SHOW_RANK $show 5]
+            lappend out [list $r $rank [dict getdef $p priority 0]]
+        }
+        # lsort is stable: by priority, then by show.
+        set out [lsort -integer -decreasing -index 2 $out]
+        set out [lsort -integer -index 1 $out]
+        lmap e $out { string cat $bare / [lindex $e 0] }
     }
 
     tackymethod start {args} {
-        tacky_not_implemented "otr start" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        if {![$self Enabled]} { $self Refuse disabled $jid }
+        if {[jid resource $jid] eq "" && ![string match {*\?join} $jid]} {
+            set why [$self RefusalFor $jid/x]
+            if {$why ne ""} { $self Refuse $why $jid }
+            set best [lindex [$self Ranked [jid norm [jid bare $jid]]] 0]
+            if {$best eq ""} { $self Refuse offline $jid }
+            set jid $best
+        }
+        set why [$self RefusalFor $jid]
+        if {$why ne ""} { $self Refuse $why $jid }
+        if {![dict exists $Chats $jid] && ![$self KnownPeer $jid]} { $self Refuse stranger $jid }
+        if {[dict exists $Chats $jid] && [dict get $Chats $jid pending]} {
+            return [$self accept -jid $jid]
+        }
+        set fresh [expr {![dict exists $Chats $jid]}]
+        if {!$fresh} { $self DropSession $jid }
+        dict set Chats $jid [dict merge [$self Fresh] [dict create fp [$self PeerFp $jid]]]
+        dict set Chats $jid awaiting 1
+        $self SaveChats
+        $self Wire $jid [::tacky::xmpp::otr::query [$self Session $jid]]
+        $self EmitState $jid
+        return $jid
     }
 
     tackymethod accept {args} {
-        tacky_not_implemented "otr accept" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        if {![dict exists $Chats $jid] || ![dict get $Chats $jid pending]} {
+            return -code error -errorcode {OTR NO_REQUEST} "no secret chat request from $jid is pending"
+        }
+        dict set Chats $jid pending 0
+        dict set Chats $jid awaiting 1
+        $self SaveChats
+        $self WireAll $jid [::tacky::xmpp::otr::accept [$self Session $jid]]
+        $self EmitState $jid
+        return $jid
     }
 
     tackymethod decline {args} {
-        tacky_not_implemented "otr decline" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        if {![dict exists $Chats $jid] || ![dict get $Chats $jid pending]} {
+            return -code error -errorcode {OTR NO_REQUEST} "no secret chat request from $jid is pending"
+        }
+        $self DropSession $jid
+        dict unset Chats $jid
+        $client chatlist EmitEntry $jid
+        return $jid
     }
 
     tackymethod end {args} {
-        tacky_not_implemented "otr end" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        $self Known $jid
+        set s [dict get $Chats $jid s]
+        if {$s ne "" && [$self StateOf $jid] eq "encrypted"} {
+            $self WireAll $jid [::tacky::xmpp::otr::disconnect $s]
+        }
+        $self DropSession $jid
+        dict set Chats $jid ended us
+        dict set Chats $jid awaiting 0
+        dict set Chats $jid pending 0
+        $self SaveChats
+        $self EmitState $jid
+        return finished
     }
 
+    # End and wipe: the session ended as `end` does, then the chat's every
+    # row, its draft, mute and pins here, and its entry. The fingerprint's
+    # trust stays: it is the peer's, not the chat's.
     tackymethod forget {args} {
-        tacky_not_implemented "otr forget" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        $self Known $jid
+        set s [dict get $Chats $jid s]
+        if {$s ne "" && [$self StateOf $jid] eq "encrypted"} {
+            $self WireAll $jid [::tacky::xmpp::otr::disconnect $s]
+        }
+        $self DropSession $jid
+        dict unset Chats $jid
+        $self SaveChats
+        $client message messagestore clearChat $jid
+        catch {$client chatsync forgetChat $jid}
+        catch {$client chatlist forgetChat $jid}
+        $client emit message <Cleared> -jid $jid
+        $client chatlist EmitEntry $jid
+        return $jid
     }
 
     tackymethod state {args} {
-        tacky_not_implemented "otr state" "OTR v3 secret chats"
+        return [$self StateReply [dict get $args -jid]]
     }
 
     tackymethod fingerprint {args} {
-        tacky_not_implemented "otr fingerprint" "OTR v3 secret chats"
+        if {[dict exists $args -jid] && [dict get $args -jid] ne ""} {
+            return [::tacky::xmpp::client::otr::format_fingerprint [$self PeerFp [dict get $args -jid]]]
+        }
+        $self EnsureKey
+        return [::tacky::xmpp::client::otr::format_fingerprint \
+            [::tacky::xmpp::otr::hex [::tacky::crypto::otr::dsa_fingerprint $Key]]]
     }
 
     tackymethod verify {args} {
-        tacky_not_implemented "otr verify" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        $self Known $jid
+        set fp [$self PeerFp $jid]
+        if {$fp eq ""} {
+            return -code error -errorcode {OTR NO_FINGERPRINT} "no fingerprint of $jid is known yet"
+        }
+        set v [expr {!![string is true -strict [dict get $args -value]]}]
+        $self RecordFingerprint $jid $fp [expr {$v ? "manual" : "untrusted"}]
+        $self EmitState $jid
+        return [$self TrustOf $jid $fp]
     }
 
     tackymethod smp_start {args} {
-        tacky_not_implemented "otr smp_start" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        set s [$self RequireEncrypted $jid]
+        set q [expr {[dict exists $args -question] ? [dict get $args -question] : ""}]
+        $self WireAll $jid [::tacky::xmpp::otr::smp_start $s [dict get $args -secret] $q]
+        $client emit otr <Smp> -jid $jid -phase progress -question ""
+        return ""
     }
 
     tackymethod smp_respond {args} {
-        tacky_not_implemented "otr smp_respond" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        set s [$self RequireEncrypted $jid]
+        if {[dict get [::tacky::xmpp::otr::describe $s] smp] ne "asked"} {
+            return -code error -errorcode {OTR NO_SMP} "no SMP question from $jid is waiting"
+        }
+        $self WireAll $jid [::tacky::xmpp::otr::smp_respond $s [dict get $args -secret]]
+        $client emit otr <Smp> -jid $jid -phase progress -question ""
+        return ""
     }
 
     tackymethod smp_abort {args} {
-        tacky_not_implemented "otr smp_abort" "OTR v3 secret chats"
+        set jid [dict get $args -jid]
+        set s [$self RequireEncrypted $jid]
+        $self WireAll $jid [::tacky::xmpp::otr::smp_abort $s]
+        $client emit otr <Smp> -jid $jid -phase aborted -question ""
+        return ""
     }
 
     tackymethod resources {args} {
-        tacky_not_implemented "otr resources" "OTR v3 secret chats"
+        return [$self Ranked [jid norm [jid bare [dict get $args -jid]]]]
     }
 
     tackymethod pull {args} {
-        tacky_not_implemented "otr pull" "OTR v3 secret chats"
+        set event [string trim [dict get $args -event] <>]
+        if {$event ne "State"} {
+            return -code error "otr pull: event $event is not pullable"
+        }
+        $self EmitState [dict get $args -jid]
+        return ""
     }
 }
