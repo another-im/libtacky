@@ -12,7 +12,7 @@ package's command contract; this file is the wire and the operations.
 |---|---|
 | directory.tcl | the package, its contract, the program (`main`: run and import) and the log |
 | store.tcl | the SQLite file: open, phone normalisation, search, listing, unlist, the CSV import |
-| service.tcl | the component side: disco, the XEP-0055 search, the listing iq, the ad-hoc commands, the rate limit and the counts |
+| service.tcl | the component side: disco, the XEP-0055 search, the listing iq, the ad-hoc commands, who may search, the rate limits and the counts |
 | ../../programs/directory.tcl | what `tackyd directory` runs |
 
 ## On the wire
@@ -39,7 +39,9 @@ A submitted form:
 
 - `name`: each word of the query starts a word of the listed name, case
   aside (`riho`, `Moi`, `riho moi` all find "Riho Moisaar"). The legacy
-  fields and elements are searched as a name.
+  fields and elements are searched as a name. The query's longest word
+  must have at least 2 letters (`-min-name`), else the answer is
+  `not-acceptable`: one letter would page through the directory.
 - `phone`: exact after normalisation: digits only, a leading `+` (or
   `00`) kept as international; a number with neither is taken in the
   service's country code (`-country-code`), one trunk `0` dropped, so
@@ -51,8 +53,20 @@ A submitted form:
 The answer is a result form whose reported fields are `jid` (jid-single)
 and `name`, one `<item/>` per row; phone and code are never in a result.
 A legacy search (no data form) is answered with legacy `<item jid=''>`
-elements carrying `<nick/>`. A searcher (bare JID) gets 30 searches a
-minute (`-rate`); beyond that the answer is `resource-constraint`.
+elements carrying `<nick/>`.
+
+Who may search, and how often. By default only a user of the server's
+own domain may search (`-local-only 1`); anyone else is answered
+`forbidden`. A phone or personal-code search is an oracle over a small,
+structured space (a national number range, a birth date and a serial), so
+searches are bounded per minute three ways: 30 per searcher's bare JID
+(`-rate`), 90 per searcher's domain (`-domain-rate`) and 300 in all
+(`-global-rate`); beyond any of them the answer is `resource-constraint`,
+and a refused search counts against nothing. `-domain-rate 0` and
+`-global-rate 0` lift those two bounds. A server with many users raises
+`-domain-rate` (its own users share one domain) and `-global-rate`;
+`-local-only 0` opens the directory to every federated server, whose
+domains are then bounded by `-domain-rate` alone.
 
 Listing, by the person themself:
 
@@ -112,9 +126,10 @@ same file.
 
     tackyd directory run -domain people.example.com -secret S \
         ?-host 127.0.0.1? ?-port 5347? ?-db people.db? ?-country-code 372? \
-        ?-rate 30? ?-name People? ?-log info?
+        ?-rate 30? ?-domain-rate 90? ?-global-rate 300? ?-local-only 1? \
+        ?-min-name 2? ?-name People? ?-log info?
 
 The environment gives the same: `DIRECTORY_DOMAIN`, `COMPONENT_SECRET`,
 `DIRECTORY_HOST`, `DIRECTORY_PORT`, `DIRECTORY_DB`,
-`DIRECTORY_COUNTRY_CODE`. The server declares the component on its
+`DIRECTORY_COUNTRY_CODE`, `DIRECTORY_LOCAL_ONLY`. The server declares the component on its
 component listener with that secret and lists it in its disco#items.

@@ -342,7 +342,8 @@ test people-wire-search-by-each-key {a search by name, phone or code answers jid
 } -result {{{jid name} {{jid riho@example.test name {Riho Moisaar}}}} {{jid name} {{jid riho@example.test name {Riho Moisaar}}}} {{jid name} {{jid riho@example.test name {Riho Moisaar}}}} {{jid name} {{jid riho@example.test name {Riho Moisaar}}}} {{jid name} {}}}
 
 test people-wire-search-from-anyone-answers-only-the-sender \
-    {the answer goes back to the asker with the asker's id} {*}$wire -body {
+    {with -local-only 0 anyone may search, and the answer goes back to the asker with the asker's id} \
+    -setup {up -local-only 0} -cleanup down -body {
     lst riho@example.test name "Riho"
     set r [ask [searchXml s9 someone@elsewhere.test/x {name riho}]]
     list [attr $r type] [attr $r id] [attr $r to] [attr $r from]
@@ -361,10 +362,10 @@ test people-wire-legacy-search {the legacy fields search the name and answer leg
 
 test people-wire-rate-limit {beyond -rate searches a minute a searcher is answered resource-constraint} \
     -setup {up -rate 2} -cleanup down -body {
-    list [condition [ask [searchXml r1 u@example.test/a {name x}]]] \
-        [condition [ask [searchXml r2 u@example.test/b {name x}]]] \
-        [condition [ask [searchXml r3 u@example.test/c {name x}]]] \
-        [condition [ask [searchXml r4 v@example.test/c {name x}]]] \
+    list [condition [ask [searchXml r1 u@example.test/a {name xy}]]] \
+        [condition [ask [searchXml r2 u@example.test/b {name xy}]]] \
+        [condition [ask [searchXml r3 u@example.test/c {name xy}]]] \
+        [condition [ask [searchXml r4 v@example.test/c {name xy}]]] \
         [tacky::xmpp::directory::status $::H]
 } -result {result result resource-constraint result {searches 3 limited 1 listings 0 unlistings 0}}
 
@@ -386,6 +387,62 @@ test people-wire-listing-refusals \
         [condition [ask [listingXml x5 example.test "<name>Server</name>"]]] \
         [jids [find code 38001011234]]
 } -result {forbidden forbidden conflict result forbidden riho@example.test}
+
+# -- enumeration (the audit of 2026-10-21, Medium 2) ------------------------------------
+
+test people-wire-domain-and-global-rates \
+    {beyond -domain-rate a minute every searcher of that domain is refused, others not; beyond -global-rate everyone is; a refused search counts against nothing} \
+    -setup {up -local-only 0 -rate 5 -domain-rate 2 -global-rate 4} -cleanup down -body {
+    set out {}
+    foreach {id from} {d1 a@far.test/r d2 b@far.test/r d3 c@far.test/r d4 c@far.test/r
+                       d5 u@example.test/r d6 v@other.test/r d7 w@third.test/r} {
+        lappend out [condition [ask [searchXml $id $from {name riho}]]]
+    }
+    lappend out [dict get [tacky::xmpp::directory::status $::H] limited]
+} -result {result result resource-constraint resource-constraint result result resource-constraint 3}
+
+test people-wire-zero-rates-are-unbounded {-domain-rate 0 and -global-rate 0 bound nothing but the searcher} \
+    -setup {up -local-only 0 -rate 1 -domain-rate 0 -global-rate 0} -cleanup down -body {
+    lmap {id from} {z1 a@far.test/r z2 b@far.test/r z3 c@far.test/r z4 c@far.test/x} {
+        condition [ask [searchXml $id $from {name riho}]]
+    }
+} -result {result result result resource-constraint}
+
+test people-wire-only-local-users-search-by-default \
+    {by default a foreign searcher is refused forbidden, and a local one answered} {*}$wire -body {
+    lst riho@example.test name "Riho Moisaar" phone "+372 5123 4567"
+    list [condition [ask [searchXml o1 mallory@elsewhere.test/r {phone 37251234567}]]] \
+        [condition [ask [searchXml o2 mallory@people.example.test/r {phone 37251234567}]]] \
+        [rows [ask [searchXml o3 u@example.test/r {phone 37251234567}]]] \
+        [tacky::xmpp::directory::status $::H]
+} -result {forbidden forbidden {{jid name} {{jid riho@example.test name {Riho Moisaar}}}} {searches 1 limited 0 listings 0 unlistings 0}}
+
+test people-wire-a-name-needs-two-letters \
+    {a name whose longest word is one letter is refused not-acceptable, in a form or legacy, and counts against nothing; two letters, or a short word beside a longer, is searched; -min-name changes the bound} \
+    -setup {up -rate 3} -cleanup down -body {
+    lst riho@example.test name "Riho Moisaar"
+    set out {}
+    lappend out [condition [ask [searchXml m1 u@example.test/r {name r}]]]
+    lappend out [condition [ask [searchXml m2 u@example.test/r {name {r m}}]]]
+    lappend out [condition [ask "<iq type='set' id='m3' from='u@example.test/r' to='$::D'><query xmlns='jabber:iq:search'><first>R</first></query></iq>"]]
+    lappend out [lindex [rows [ask [searchXml m4 u@example.test/r {name ri}]]] 1 0 1]
+    lappend out [lindex [rows [ask [searchXml m5 u@example.test/r {name {r moisaar}}]]] 1 0 1]
+    lappend out [condition [ask [searchXml m6 u@example.test/r {name {} phone 51234567}]]]
+    lappend out [condition [ask [searchXml m7 u@example.test/r {name riho}]]]
+    down
+    up -min-name 4
+    lappend out [condition [ask [searchXml m8 u@example.test/r {name rih}]]] \
+        [condition [ask [searchXml m9 u@example.test/r {name riho}]]]
+} -result {not-acceptable not-acceptable not-acceptable riho@example.test riho@example.test result resource-constraint not-acceptable result}
+
+test people-serve-refuses-bad-options {serve names its options and refuses a bad value} -setup {
+    freshdb
+} -body {
+    list [catch {tacky::xmpp::directory::serve h $::S -domain-rate -1} e1] \
+        [catch {tacky::xmpp::directory::serve h $::S -local-only maybe} e2] \
+        [catch {tacky::xmpp::directory::serve h $::S -min-name x} e3] \
+        [string match "*unknown option -bogus*-domain-rate*" [lindex [list [catch {tacky::xmpp::directory::serve h $::S -bogus 1} e4] $e4] 1]]
+} -cleanup closedb -result {1 1 1 1}
 
 proc commandXml {id from node args} {
     array set a {-sessionid "" -action "" -values {}}

@@ -3,11 +3,13 @@
 # search, the listing iq and the two ad-hoc commands (directory.tcl's
 # header and README.md are the contract).
 #
-# Per handle, in Served(H): the store, the server's domain (whose local
-# users may list), the rate per searcher and minute, and the searches of
-# the last minute by searcher (bare JID -> times in ms). Nothing of a
-# query is logged: `status` counts searches, refusals, listings and
-# unlistings, and the log line of each search is its count of rows.
+# Per handle, in Served(H): the store, the options (the rates per minute
+# per searcher, per searcher's domain and in all, whether only the
+# server's own users may search, the shortest name searched), and the
+# searches of the last minute by bucket (jid:BARE, domain:DOMAIN, * ->
+# times in ms). Nothing of a query is logged: `status` counts searches,
+# refusals, listings and unlistings, and the log line of each search is
+# its count of rows.
 
 namespace eval ::tacky::xmpp::directory {
     variable NS urn:another-im:directory:0
@@ -24,18 +26,29 @@ proc ::tacky::xmpp::directory::serve {H S args} {
     variable NS
     variable NS_SEARCH
     Store $S
-    set rate 30
-    set name People
+    set opts [dict create -rate 30 -domain-rate 90 -global-rate 300 -local-only 1 \
+        -min-name 2 -name People]
     foreach {k v} $args {
-        switch -- $k {
-            -rate { set rate $v }
-            -name { set name $v }
-            default { error "serve: unknown option $k (-rate, -name)" }
+        if {![dict exists $opts $k]} {
+            error "serve: unknown option $k ([join [dict keys $opts] {, }])"
         }
+        dict set opts $k $v
     }
+    set rate [dict get $opts -rate]
+    set name [dict get $opts -name]
     if {![string is entier -strict $rate] || $rate < 1} { error "serve: -rate is a positive count" }
-    set Served($H) [dict create store $S rate $rate name $name asked {} pruned 0 \
-        counts [dict create searches 0 limited 0 listings 0 unlistings 0]]
+    foreach k {-domain-rate -global-rate -min-name} {
+        set v [dict get $opts $k]
+        if {![string is entier -strict $v] || $v < 0} { error "serve: $k is a count, 0 or more" }
+    }
+    foreach k {-local-only} {
+        if {![string is boolean -strict [dict get $opts $k]]} { error "serve: $k is a boolean" }
+        dict set opts $k [expr {[dict get $opts $k] ? 1 : 0}]
+    }
+    set Served($H) [dict create store $S name $name rate $rate \
+        domain_rate [dict get $opts -domain-rate] global_rate [dict get $opts -global-rate] \
+        local_only [dict get $opts -local-only] min_name [dict get $opts -min-name] \
+        asked {} pruned 0 counts [dict create searches 0 limited 0 listings 0 unlistings 0]]
     set C ::tacky::xmpp::component
     $C disco $H identity directory user -name $name
     $C disco $H feature $NS_SEARCH jabber:x:data $NS
@@ -96,12 +109,15 @@ proc ::tacky::xmpp::directory::OnForm {H req} {
     }]
 }
 
-# One searcher gets -rate searches a minute; a refused one counts against
-# nothing.
+# One searcher gets -rate searches a minute, its domain -domain-rate and
+# everyone together -global-rate (0: no such bound): a search by phone or
+# code is an oracle over a small, structured space, so nobody may run
+# through it -- not from many accounts, nor from a federated domain minting
+# them (as the old tacky_directory, modules/directory.tcl, bounded it). A
+# refused search counts against nothing.
 proc ::tacky::xmpp::directory::Allowed {H who} {
     variable Served
     set now [clock milliseconds]
-    set rate [dict get $Served($H) rate]
     set asked [dict get $Served($H) asked]
     if {$now - [dict get $Served($H) pruned] >= 60000} {
         dict set Served($H) pruned $now
@@ -110,16 +126,25 @@ proc ::tacky::xmpp::directory::Allowed {H who} {
             if {[llength $keep]} { dict set asked $k $keep } else { dict unset asked $k }
         }
     }
-    set recent {}
-    if {[dict exists $asked $who]} {
-        set recent [lmap t [dict get $asked $who] {expr {$now - $t < 60000 ? $t : [continue]}}]
+    set limits [list jid:$who [dict get $Served($H) rate] \
+        domain:[jid domain $who] [dict get $Served($H) domain_rate] \
+        * [dict get $Served($H) global_rate]]
+    set recents {}
+    foreach {key limit} $limits {
+        set recent {}
+        if {[dict exists $asked $key]} {
+            set recent [lmap t [dict get $asked $key] {expr {$now - $t < 60000 ? $t : [continue]}}]
+        }
+        if {$limit > 0 && [llength $recent] >= $limit} {
+            dict set Served($H) asked $asked
+            return 0
+        }
+        dict set recents $key $recent
     }
-    if {[llength $recent] >= $rate} {
-        dict set Served($H) asked $asked
-        return 0
+    foreach {key limit} $limits {
+        if {$limit == 0} continue
+        dict set asked $key [linsert [dict get $recents $key] end $now]
     }
-    lappend recent $now
-    dict set asked $who $recent
     dict set Served($H) asked $asked
     return 1
 }
@@ -131,6 +156,9 @@ proc ::tacky::xmpp::directory::OnSearch {H req} {
     variable LEGACY
     set who [tacky::xmpp::component::Bare [Attr $req from]]
     if {$who eq ""} { tacky::xmpp::component fail bad-request }
+    if {[dict get $Served($H) local_only] && [Local $H $who] eq ""} {
+        tacky::xmpp::component fail forbidden -text "Only this server's users may search"
+    }
     set query [lindex [dict get $req children] 0]
     set criteria [dict create name "" phone "" code ""]
     set names {}
@@ -155,6 +183,13 @@ proc ::tacky::xmpp::directory::OnSearch {H req} {
     }
     dict set criteria name [join $names " "]
     set empty [expr {[string trim [join [dict values $criteria] ""]] eq ""}]
+    # A name must have a word of -min-name characters: one or two letters
+    # would page through the whole directory.
+    set min [dict get $Served($H) min_name]
+    set words [Fold [dict get $criteria name]]
+    if {$words ne "" && [tcl::mathfunc::max 0 {*}[lmap w [split $words " "] {string length $w}]] < $min} {
+        tacky::xmpp::component fail not-acceptable -text "Give at least $min letters of a name"
+    }
     if {!$empty && ![Allowed $H $who]} {
         Count $H limited
         tacky::xmpp::component fail resource-constraint -text "Too many searches; wait a minute"
@@ -191,6 +226,11 @@ proc ::tacky::xmpp::directory::OnSearch {H req} {
 
 # The JID FROM may list: a local user of the server's domain. "" when not.
 proc ::tacky::xmpp::directory::Lister {H from} {
+    return [Local $H $from]
+}
+
+# FROM's bare JID when it is a user of the server's own domain, else "".
+proc ::tacky::xmpp::directory::Local {H from} {
     set b [tacky::xmpp::component::Bare $from]
     if {$b eq "" || [jid username $b] eq ""} { return "" }
     if {[jid domain $b] ne [tacky::xmpp::component::Bare [tacky::xmpp::component::Server $H]]} { return "" }
