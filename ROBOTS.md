@@ -468,7 +468,7 @@ libdatachannel's DTLS, built and patched privately inside
 `tacky-media`; rustls has no DTLS. New crypto goes on tacky-crypto,
 never on libcrypto calls. The bar for crypto code is 100 % line coverage.
 
-**OTR secret chats (2026-10-21, since 1.1.0).** The user: "OTR and OMEMO are
+**OTR secret chats (2026-10-21, since 1.1.0-beta1).** The user: "OTR and OMEMO are
 separate features ... we start OTRv3 secret chat with verification with SMP
 protocol and this chat is truly off the record and won't sync between
 devices"; "rewrite OTR in TCL using crypto primitives in rust". Three layers:
