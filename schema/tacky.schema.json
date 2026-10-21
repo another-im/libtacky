@@ -905,12 +905,15 @@
       }
     },
     "Mood": {
-      "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list).",
+      "doc": "The last XEP-0107 mood a JID published, ours included (mood get, list, <Changed>); a mood past its expiry is none.",
       "kind": "object",
       "fields": {
+        "expires": {"type": "timestamp_us", "required": true, "doc": "Since 1.1.0-beta1: when the mood ends by itself (urn:tacky:pep-expiry:0, libtacky's own extension), 0 for no end. A mood past it reads as none."},
         "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
         "mood": {"type": "string", "required": true, "doc": "A MoodValue, or \"\" for no mood (none published, or cleared). A value outside the XEP's list arrives as `undefined`."},
         "received": {"type": "timestamp_us", "required": true, "doc": "When this device learnt it; 0 for no mood."},
+        "specific": {"type": "string", "required": true, "doc": "Since 1.1.0-beta1: a more specific mood, the local name of the namespaced child of the value element (XEP-0107's extension, e.g. `ecstatic`), '' for none."},
+        "specific_ns": {"type": "string", "required": true, "doc": "Since 1.1.0-beta1: the namespace of `specific`, '' for none."},
         "text": {"type": "string", "required": true, "doc": "The mood's free text, '' for none; at most 1024 characters."}
       }
     },
@@ -6169,7 +6172,7 @@
     "mood": {
       "doc": "XEP-0107 User Mood over PEP: ours, account-wide, and our contacts'. Our presence status follows our mood unless an explicit status is set (presence set -follow_mood).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mood.tcl"],
+      "tcl": ["tacky/xmpp/modules/mood.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -6205,7 +6208,10 @@
           "since": "1.0.0-beta8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "expires": {"type": "timestamp_us", "required": false, "doc": "Since 1.1.0-beta1: when the mood ends by itself (urn:tacky:pep-expiry:0 inside the payload), in the future; 0 or absent for no end. Our readers take it as cleared then, and this device clears the node at that time (or at its next sign-in); other clients see a normal mood."},
             "mood": {"type": "MoodValue", "required": false, "doc": "One of the XEP-0107 values."},
+            "specific": {"type": "string", "required": false, "doc": "Since 1.1.0-beta1: a more specific mood, an XML element name sent as a child of the value in `specific_ns` (XEP-0107's extension)."},
+            "specific_ns": {"type": "string", "required": false, "doc": "Since 1.1.0-beta1: the namespace of `specific`, any but http://jabber.org/protocol/mood; required with it."},
             "text": {"type": "string", "required": false, "doc": "A free text, e.g. what a presence status said."}
           },
           "reply": "string",
@@ -6214,13 +6220,16 @@
       },
       "events": {
         "Changed": {
-          "doc": "A JID's mood changed: a contact's, ours from this device or from another of our devices. Said once per change (our publish and the server's echo of it are one).",
+          "doc": "A JID's mood changed: a contact's, ours from this device or from another of our devices, or one reached its expiry (mood \"\"). Said once per change (our publish and the server's echo of it are one).",
           "since": "1.0.0-beta8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "expires": {"type": "timestamp_us", "doc": "Since 1.1.0-beta1: when it ends by itself, 0 for no end; at that moment a <Changed> with mood \"\" follows."},
             "jid": {"type": "jid", "doc": "Whose mood."},
             "mood": {"type": "string", "doc": "The MoodValue, \"\" when cleared."},
             "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when cleared."},
+            "specific": {"type": "string", "doc": "Since 1.1.0-beta1: the specific mood, '' for none."},
+            "specific_ns": {"type": "string", "doc": "Since 1.1.0-beta1: its namespace, '' for none."},
             "text": {"type": "string", "doc": "Its text, '' for none."}
           }
         }

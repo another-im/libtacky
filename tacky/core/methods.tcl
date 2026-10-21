@@ -711,6 +711,7 @@ namespace eval ::tacky::core::wire {
         microblog/comments {max int}
         microblog/posts {max int}
         microblog/publish {categories list comments bool links list}
+        mood/set {expires int}
         muc/accept_invite {timestamp int}
         muc/answer_voice_request {allow bool}
         muc/create_invite_link {expires int reusable bool}

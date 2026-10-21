@@ -112,7 +112,7 @@ test mood-clear-publishes-an-empty-mood {mood clear publishes an empty <mood/> a
         mood_answer $iq result
         list [llength [dict get $m children]] [c mood get -jid user@test.example.com] \
             [lindex $::mood_events end]
-    } -result {0 {jid user@test.example.com mood {} text {} received 0} {user@test.example.com {} {}}}
+    } -result {0 {jid user@test.example.com mood {} text {} specific {} specific_ns {} expires 0 received 0} {user@test.example.com {} {}}}
 
 test mood-refused-publish-answers-the-error {a refused publish reaches -onerror with the server's text, and stores nothing} \
     {*}$mood_common -body {
@@ -270,3 +270,262 @@ test mood-own-mood-is-in-the-bind-presence {after a restart the bind presence ca
         c.conn fire_bound
         xsearch [mood_last_presence] status -get body
     } -result {thanks all}
+
+# -- the specific mood (XEP-0107 §2's extension) ----------------------------
+
+# A notification carrying the <mood/> node $node from $from.
+proc mood_push_node {from node} {
+    j message -from $from {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node http://jabber.org/protocol/mood {
+                j item -id current { j #as-is $node }
+            }
+        }
+    }
+}
+
+proc mood_wait {ms} {
+    after $ms {set ::mood_tick 1}
+    vwait ::mood_tick
+}
+
+# The last iq that reads our own mood node's items.
+proc mood_last_fetch {} {
+    foreach iq [lreverse [c.conn get_written]] {
+        if {[xsearch $iq pubsub items -get @node] eq "http://jabber.org/protocol/mood"
+                && [xsearch $iq -get @type] eq "get"} {
+            return $iq
+        }
+    }
+    return ""
+}
+
+test mood-set-specific-is-the-xeps-example {a specific mood goes out as the XEP's example: a namespaced child of the value, then the text} \
+    {*}$mood_common -body {
+        c mood set -mood happy -specific ecstatic -specific_ns https://example.org/ \
+            -text "Yay, the mood spec has been approved!"
+        set iq [mood_last_publish]
+        set m [lindex [xsearch $iq pubsub publish item mood -ns $::NS_MOOD] 0]
+        mood_answer $iq result
+        list [::tacky::core::xml::write $m] \
+            [dict get [c mood get -jid user@test.example.com] specific] \
+            [dict get [c mood get -jid user@test.example.com] specific_ns]
+    } -result {{<mood xmlns='http://jabber.org/protocol/mood'><happy><ecstatic xmlns='https://example.org/'/></happy><text>Yay, the mood spec has been approved!</text></mood>} ecstatic https://example.org/}
+
+test mood-set-refuses-a-bad-specific {a specific mood needs an XML name and a namespace other than the mood's; nothing is written} \
+    {*}$mood_common -body {
+        set n [llength [c.conn get_written]]
+        set r {}
+        lappend r [catch {c mood set -mood happy -specific ecstatic}]
+        lappend r [catch {c mood set -mood happy -specific ecstatic -specific_ns $::NS_MOOD}]
+        lappend r [catch {c mood set -mood happy -specific "two words" -specific_ns urn:x}]
+        lappend r [catch {c mood set -mood happy -specific_ns urn:x}]
+        lappend r [catch {c mood set -mood happy -specific [string repeat a 300] -specific_ns urn:x}]
+        lappend r [expr {[llength [c.conn get_written]] - $n}]
+    } -result {1 1 1 1 1 0}
+
+test mood-specific-is-read-from-a-contact {a contact's specific mood is kept with its namespace and announced} \
+    {*}$mood_common -body {
+        set ::spec_ev {}
+        tacky listen mood <Changed> {apply {{ev} {
+            lappend ::spec_ev [list [dict get $ev -specific] [dict get $ev -specific_ns]]
+        }}}
+        c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j happy { j ecstatic -ns https://example.org/ }
+        }]]
+        set g [c mood get -jid alice@example.com]
+        list [dict get $g mood] [dict get $g specific] [dict get $g specific_ns] $::spec_ev
+    } -result {happy ecstatic https://example.org/ {{ecstatic https://example.org/}}}
+
+test mood-malformed-specific-is-left-out {a specific in the mood's own namespace, two of them, or an oversized namespace is dropped; the general mood kept} \
+    {*}$mood_common -body {
+        c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j happy { j ecstatic }
+        }]]
+        c.conn feed [mood_push_node bob@example.com [j mood -ns $::NS_MOOD {
+            j sad { j a -ns urn:a; j b -ns urn:b }
+        }]]
+        set a [c mood get -jid alice@example.com]
+        set b [c mood get -jid bob@example.com]
+        c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j calm { j x -ns urn:[string repeat y 400] }
+        }]]
+        set a2 [c mood get -jid alice@example.com]
+        list [dict get $a mood] [dict get $a specific] [dict get $b mood] [dict get $b specific] \
+            [dict get $a2 mood] [dict get $a2 specific_ns]
+    } -result {happy {} sad {} calm {}}
+
+test mood-oversized-text-is-cut {a peer's text past 1024 characters is cut there} \
+    {*}$mood_common -body {
+        c.conn feed [mood_push alice@example.com happy [string repeat x 5000]]
+        string length [dict get [c mood get -jid alice@example.com] text]
+    } -result 1024
+
+test mood-foreign-first-child-is-not-the-value {a child of another namespace before the value is not taken as the mood} \
+    {*}$mood_common -body {
+        c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j junk -ns urn:other
+            j calm
+        }]]
+        dict get [c mood get -jid alice@example.com] mood
+    } -result calm
+
+test mood-old-stored-form-still-reads {a mood kept by 1.0 ({mood text}) reads with no specific and no expiry} \
+    {*}$mood_common -body {
+        [c store] commit [list [::tacky::core::storage::op_pep_put [c account_id] \
+            alice@example.com $::NS_MOOD current [encoding convertto utf-8 [list happy hi]] \
+            [clock milliseconds]]]
+        set g [c mood get -jid alice@example.com]
+        list [dict get $g mood] [dict get $g text] [dict get $g expires] [llength [c mood list]]
+    } -result {happy hi 0 1}
+
+# -- expiry (urn:tacky:pep-expiry:0) ---------------------------------------
+
+test mood-expires-goes-out-in-the-payload {-expires adds <expires xmlns='urn:tacky:pep-expiry:0' at=.../> after the value and text; get answers it} \
+    {*}$mood_common -body {
+        set secs [expr {[clock seconds] + 3600}]
+        set at [expr {$secs * 1000000}]
+        c mood set -mood tired -text "back in an hour" -expires $at
+        set iq [mood_last_publish]
+        set m [lindex [xsearch $iq pubsub publish item mood -ns $::NS_MOOD] 0]
+        mood_answer $iq result
+        list [expr {[::tacky::core::xml::write $m] eq "<mood xmlns='http://jabber.org/protocol/mood'><tired/><text>back in an hour</text><expires xmlns='urn:tacky:pep-expiry:0' at='[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1]Z'/></mood>"}] \
+            [expr {[dict get [c mood get -jid user@test.example.com] expires] == $at}] \
+            [expr {[c setting get -key mood_expiry_pending] == $at}]
+    } -result {1 1 1}
+
+test mood-expires-in-the-past-is-refused {an -expires already past, or not a number, is an error and nothing is written} \
+    {*}$mood_common -body {
+        set n [llength [c.conn get_written]]
+        list [catch {c mood set -mood happy -expires [expr {[clock microseconds] - 1000}]}] \
+            [catch {c mood set -mood happy -expires soon}] \
+            [expr {[llength [c.conn get_written]] - $n}]
+    } -result {1 1 0}
+
+test mood-arriving-expired-is-no-mood {a contact's mood whose expiry has passed is no mood: nothing kept, nothing announced} \
+    {*}$mood_common -body {
+        c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j happy
+            j expires -ns urn:tacky:pep-expiry:0 -at 2001-01-01T00:00:00Z
+        }]]
+        list [dict get [c mood get -jid alice@example.com] mood] [c mood list] $::mood_events
+    } -result {{} {} {}}
+
+test mood-malformed-expiry-is-no-expiry {an <expires/> whose at is no DateTime is read as no expiry} \
+    {*}$mood_common -body {
+        c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j happy
+            j expires -ns urn:tacky:pep-expiry:0 -at tomorrow
+        }]]
+        set g [c mood get -jid alice@example.com]
+        list [dict get $g mood] [dict get $g expires]
+    } -result {happy 0}
+
+test mood-contact-expiry-fires-changed {a contact's mood with an expiry reads as none once past, and <Changed> says so at that moment} \
+    {*}$mood_common -body {
+        set at [FormatTimestampISO [expr {[clock microseconds] + 300000}]]
+        c.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j happy
+            j text -body "for a moment"
+            j expires -ns urn:tacky:pep-expiry:0 -at $at
+        }]]
+        set before [dict get [c mood get -jid alice@example.com] mood]
+        mood_wait 500
+        list $before [dict get [c mood get -jid alice@example.com] mood] $::mood_events
+    } -result {happy {} {{alice@example.com happy {for a moment}} {alice@example.com {} {}}}}
+
+test mood-expired-while-down-reads-as-none {a kept mood whose expiry passed while the client was down reads as none after a restart} \
+    {*}[tacky_env -mock conn \
+        -extra-setup {tacky_store create xstore} \
+        -extra-cleanup {catch {x2 destroy}; catch {x1 destroy}; xstore destroy}] \
+    -body {
+        tacky_client create x1 -store xstore -host test.example.com -port 5222 \
+            -username user -password pass -resource res
+        x1 roster StoreItem [j item -jid alice@example.com -subscription both]
+        x1 configure -jid user@test.example.com/res
+        set at [FormatTimestampISO [expr {[clock microseconds] + 200000}]]
+        x1.conn feed [mood_push_node alice@example.com [j mood -ns $::NS_MOOD {
+            j happy
+            j expires -ns urn:tacky:pep-expiry:0 -at $at
+        }]]
+        set kept [dict get [x1 mood get -jid alice@example.com] mood]
+        x1 destroy
+        after 300 {set ::mood_tick 1}; vwait ::mood_tick
+        tacky_client create x2 -store xstore -host test.example.com -port 5222 \
+            -username user -password pass -resource res
+        x2 configure -jid user@test.example.com/res
+        set read [dict get [x2 mood get -jid alice@example.com] mood]
+        update
+        list $kept $read [x2 mood list] \
+            [llength [[x2 store] pep_node_items [x2 account_id] $::NS_MOOD current]]
+    } -result {happy {} {} 0}
+
+test mood-own-expiry-clears-the-server-copy-online {at the expiry the publishing device, online, reads its node and publishes the empty mood; our status follows} \
+    {*}$mood_common -body {
+        c.conn fire_state connected
+        c presence set -show away -follow_mood 1
+        set at [expr {([clock microseconds] + 300000) / 1000 * 1000}]
+        c mood set -mood hungry -text "lunch" -expires $at
+        mood_answer [mood_last_publish] result
+        set status [xsearch [mood_last_presence] status -get body]
+        mood_wait 500
+        set fetch [mood_last_fetch]
+        mood_answer $fetch result [list j pubsub -ns http://jabber.org/protocol/pubsub [list \
+            j items -node $::NS_MOOD [list j item -id current [list j #as-is \
+                [j mood -ns $::NS_MOOD {
+                    j hungry
+                    j text -body lunch
+                    j #as-is [pep_expiry_node $at]
+                }]]]]]
+        set clear [mood_last_publish]
+        set m [lindex [xsearch $clear pubsub publish item mood -ns $::NS_MOOD] 0]
+        mood_answer $clear result
+        list $status [expr {$fetch ne ""}] [xsearch $fetch -get @to] \
+            [llength [dict get $m children]] \
+            [llength [xsearch [mood_last_presence] status]] \
+            [lindex $::mood_events end] [c setting get -key mood_expiry_pending]
+    } -result {lunch 1 user@test.example.com 0 0 {user@test.example.com {} {}} {}}
+
+test mood-own-expiry-leaves-a-newer-mood {at the expiry a node holding another device's newer mood is not cleared} \
+    {*}$mood_common -body {
+        c.conn fire_state connected
+        set at [expr {([clock microseconds] + 300000) / 1000 * 1000}]
+        c mood set -mood hungry -expires $at
+        mood_answer [mood_last_publish] result
+        set pub [mood_last_publish]
+        mood_wait 500
+        mood_answer [mood_last_fetch] result [list j pubsub -ns http://jabber.org/protocol/pubsub [list \
+            j items -node $::NS_MOOD [list j item -id current [list j #as-is \
+                [j mood -ns $::NS_MOOD { j happy }]]]]]
+        list [expr {[mood_last_publish] eq $pub}] [c setting get -key mood_expiry_pending]
+    } -result {1 {}}
+
+test mood-own-expiry-offline-clears-at-next-sign-in {an expiry that passed while offline is cleared on the server at the next sign-in} \
+    {*}$mood_common -body {
+        c.conn fire_state disconnected
+        set at [expr {([clock microseconds] + 200000) / 1000 * 1000}]
+        c mood set -mood sleepy -expires $at
+        mood_answer [mood_last_publish] result
+        mood_wait 350
+        set none [mood_last_fetch]
+        c.conn fire_state connected
+        c bus publish pubsub:<OwnInfo> -pep supported -features {}
+        set fetch [mood_last_fetch]
+        mood_answer $fetch result [list j pubsub -ns http://jabber.org/protocol/pubsub [list \
+            j items -node $::NS_MOOD [list j item -id current [list j #as-is \
+                [j mood -ns $::NS_MOOD { j sleepy; j #as-is [pep_expiry_node $at] }]]]]]
+        set clear [mood_last_publish]
+        list $none [expr {$fetch ne ""}] \
+            [llength [dict get [lindex [xsearch $clear pubsub publish item mood] 0] children]] \
+            [dict get [c mood get -jid user@test.example.com] mood]
+    } -result {{} 1 0 {}}
+
+test mood-clear-ends-the-pending-expiry {a clear published before the expiry drops the pending server clear} \
+    {*}$mood_common -body {
+        c mood set -mood happy -expires [expr {[clock microseconds] + 60000000}]
+        mood_answer [mood_last_publish] result
+        set pending [expr {[c setting get -key mood_expiry_pending] > 0}]
+        c mood clear
+        mood_answer [mood_last_publish] result
+        list $pending [c setting get -key mood_expiry_pending]
+    } -result {1 {}}
