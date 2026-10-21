@@ -1862,10 +1862,11 @@ snit::type tacky_messagestore {
 
     # Whether a send of ours waits for the server in $chatJid: a probe of
     # the pending-sends index (PENDING_INDEX), which holds a handful of rows
-    # at most.
+    # at most. The unary + keeps SQLite off the primary key, whose
+    # (account, chat) prefix it would otherwise take and walk the chat.
     method hasPendingIn {chatJid} {
         Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
-            AND server_status='pending' AND chat_jid=$chatJid LIMIT 1}
+            AND server_status='pending' AND +chat_jid=$chatJid LIMIT 1}
     }
 
     method rowByOwnId {chatJid ownId} {
