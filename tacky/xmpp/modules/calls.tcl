@@ -2047,7 +2047,7 @@ snit::type tacky_calls {
     # that being in the store that is shut, and reads the muc#user <x/> the
     # room puts on an occupant's private message (XEP-0045 §7.5), as
     # message.tcl's PeerChat also does; a room that leaves it off is not
-    # told from an account there.
+    # told from an account there. jinglefile.tcl asks it of a file offer.
     method FromRoomOccupant {from stanza} {
         if {![$client has message]} {
             return [expr {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]] > 0}]

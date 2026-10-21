@@ -1541,6 +1541,45 @@ test jinglefile-strangers-offer-is-refused-when-strangers-are-off \
     lappend res [llength [::ftt::rows d $::ftt::JBARE]] [llength [::ftt::sids d]]
 } -result [list error/service-unavailable 0 0 0 {-from juliet@capulet.lit -reason stranger} 1 1]
 
+test jinglefile-offer-from-a-room-occupant-is-refused \
+    {an offer from room/nick of a room we are in is refused as unhandled, as a call from one is, with no row, no session and no thumbnail asked, even with autofetch always; the room's bare JID being admitted by the stranger rule changes nothing} \
+    {*}$::ftt::common -body {
+    tacky setting set -key attachment_autofetch -value always
+    set room chat@conference.capulet.lit
+    d muc join -jid $room -nick romeo
+    d conn feed [j presence -from $room/romeo {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation none
+            j status -code 110
+        }
+    }]
+    d conn clear
+    set cid [::tacky::bob::cid [binary decode base64 $::ftt::THUMB_B64]]
+    d conn feed [j iq -type set -from $room/mallory -to $::ftt::RFULL -id i-occ {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid ft-occ -initiator $room/mallory {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file {
+                        j name -body pic.png
+                        j size -body 10
+                        j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/webp
+                    }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-ft-occ
+            }
+        }
+    }]
+    update
+    set err ""
+    foreach st [d conn get_written] {
+        if {[xsearch $st -get @id] eq "i-occ"} {
+            set err [xsearch $st -get @type]/[xsearch $st error service-unavailable -get tag]
+        }
+    }
+    list $err [llength [::ftt::rows d $room]] [llength [::ftt::rows d $room?join]] \
+        [llength [::ftt::sids d]] [::ftt::bob_asked $cid]
+} -result {error/service-unavailable 0 0 0 0}
+
 # ---- asking again (XEP-0234 §5) and resuming (§6) ------------------------------
 
 # juliet offers romeo a file over IBB and romeo declines it: the row a

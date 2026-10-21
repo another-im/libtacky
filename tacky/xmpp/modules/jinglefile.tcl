@@ -525,6 +525,19 @@ snit::type tacky_jinglefile {
         # anyone cares to send one. It is refused as an IQ nobody handles
         # is, which says no more than that. Our own devices are never
         # strangers.
+        # A room's occupant (room/nick of a room we are in, joining,
+        # bookmarked or subscribed to) is refused as calls.tcl refuses its
+        # call (FromRoomOccupant there, asked here: every initiate comes
+        # through calls.tcl): a direct transfer is between accounts, and
+        # the room's bare JID, which the stranger rule admits for the
+        # room's sake, would let anyone in a public room file an offer
+        # under the room's chat as if posted there and, with autofetch
+        # `always`, have a data channel give our addresses to them.
+        if {![catch {$client calls FromRoomOccupant $from $stanza} occupant] && $occupant} {
+            jlog debug "direct transfer $sid from $from refused: an occupant of a room, not an account"
+            $self IqError $stanza service-unavailable
+            return
+        }
         if {![jid matches-bare $from [$client cget -jid]]
                 && ![catch {$client message StrangerBlocked $bare $stanza} blocked] && $blocked} {
             jlog debug "direct transfer $sid from $bare refused: no subscription and messages_from_strangers is off"
