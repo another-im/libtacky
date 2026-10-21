@@ -99,3 +99,34 @@ impl From<std::io::Error> for Error {
         Self::Io(kind_of(&e), e.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error as IoError, ErrorKind as K};
+
+    #[test]
+    fn every_error_says_what_it_is() {
+        assert_eq!(Error::Xml("bad".into()).to_string(), "xml error: bad");
+        assert_eq!(Error::Io(Kind::Refused, "no".into()).to_string(), "io: no");
+        assert_eq!(Error::Timeout.to_string(), "timed out");
+        assert_eq!(Error::Closed.to_string(), "stream closed");
+        assert_eq!((Error::Timeout.kind(), Error::Closed.kind()), (Kind::TimedOut, Kind::Io));
+    }
+
+    #[test]
+    fn an_os_error_has_the_kind_of_its_failure() {
+        assert_eq!(kind_of(&IoError::from(K::ConnectionRefused)), Kind::Refused);
+        assert_eq!(kind_of(&IoError::from(K::TimedOut)), Kind::TimedOut);
+        assert_eq!(kind_of(&IoError::from(K::WouldBlock)), Kind::TimedOut);
+        assert_eq!(kind_of(&IoError::from(K::BrokenPipe)), Kind::Io);
+    }
+
+    #[test]
+    fn an_interrupted_or_timed_out_call_is_a_timeout_and_never_a_failure() {
+        for k in [K::TimedOut, K::WouldBlock, K::Interrupted] {
+            assert!(matches!(Error::from(IoError::from(k)), Error::Timeout), "{k:?}");
+        }
+        assert!(matches!(Error::from(IoError::from(K::ConnectionRefused)), Error::Io(Kind::Refused, _)));
+    }
+}
