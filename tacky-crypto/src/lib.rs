@@ -19,7 +19,9 @@
 //!
 //! Each module is a thin, documented face over one RustCrypto crate; [`ffi`]
 //! is the same face for C, declared in include/tacky_crypto.h. Nothing here
-//! implements a primitive itself.
+//! implements a primitive itself but [`otr`], OTR version 3's DSA and SMP
+//! over crypto-bigint's constant-time arithmetic, every secret of it behind
+//! an object (its C face is [`otr::ffi`]).
 
 // Unsafe code is for the C boundary alone: `ffi` allows it on itself, and
 // every raw pointer it takes is checked there before it becomes a slice.
@@ -29,6 +31,7 @@ pub mod aes;
 pub mod curve;
 pub mod ffi;
 pub mod hash;
+pub mod otr;
 pub mod random;
 
 /// What can go wrong. Primitives do not fail for other reasons: a wrong

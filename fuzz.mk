@@ -61,7 +61,7 @@ FUZZ_RUST_TARGETS := \
     omemo_protobuf omemo_wire omemo_store omemo_session_record omemo_decrypt \
     core_xml_reader core_xml_element core_hostmeta core_srv \
     keyring_file keyring_envelope \
-    crypto_ffi
+    crypto_ffi crypto_otr
 # C: tacky-media/fuzz/fuzz_<target>.c, all of them against tacky-media's
 # build tree (the `tacky-media` goal's: libdatachannel, Opus, libvpx).
 FUZZ_C_TARGETS := rtcmv_rtp rtcmv_frame_reader rtcma_sdp rtcma_recv tacky_media_sdp

@@ -63,7 +63,7 @@ pub const TACKY_CRYPTO_AES_CTR: c_int = 3;
 #[derive(Debug)]
 pub struct Stream<T>(Result<T, c_int>);
 
-fn code(error: Error) -> c_int {
+pub(crate) fn code(error: Error) -> c_int {
     match error {
         Error::Random => TACKY_CRYPTO_E_RANDOM,
         Error::Length => TACKY_CRYPTO_E_LENGTH,
@@ -94,12 +94,12 @@ fn mode_of(mode: c_int) -> Result<Mode, c_int> {
 /// `f`'s answer, or `on_panic` when it panics. Unwind safety is asserted
 /// because nothing a panic interrupts is seen again: the closures own their
 /// state, and a streaming context is replaced whole (see [`feed`]).
-fn guarded<T>(on_panic: T, f: impl FnOnce() -> T) -> T {
+pub(crate) fn guarded<T>(on_panic: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(on_panic)
 }
 
 /// The status of a function body, as the header's codes.
-fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
+pub(crate) fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
     guarded(TACKY_CRYPTO_E_INTERNAL, || f().map_or_else(|code| code, |()| 0))
 }
 
@@ -107,7 +107,7 @@ fn run(f: impl FnOnce() -> Result<(), c_int>) -> c_int {
 ///
 /// # Safety
 /// A non-null `ptr` must be readable for `len` bytes for the call.
-unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
+pub(crate) unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
     match (ptr.is_null(), len) {
         (_, 0) => Ok(&[]),
         (true, _) => Err(TACKY_CRYPTO_E_NULL),
@@ -121,7 +121,7 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], c_int> {
 /// # Safety
 /// A non-null `ptr` must be writable for `len` bytes and not otherwise
 /// borrowed for the call.
-unsafe fn bytes_mut<'a>(ptr: *mut u8, len: usize) -> Result<&'a mut [u8], c_int> {
+pub(crate) unsafe fn bytes_mut<'a>(ptr: *mut u8, len: usize) -> Result<&'a mut [u8], c_int> {
     match (ptr.is_null(), len) {
         (_, 0) => Ok(&mut []),
         (true, _) => Err(TACKY_CRYPTO_E_NULL),
@@ -134,7 +134,7 @@ unsafe fn bytes_mut<'a>(ptr: *mut u8, len: usize) -> Result<&'a mut [u8], c_int>
 ///
 /// # Safety
 /// A non-null `ptr` must be readable for `N` bytes for the call.
-unsafe fn array<'a, const N: usize>(ptr: *const u8) -> Result<&'a [u8; N], c_int> {
+pub(crate) unsafe fn array<'a, const N: usize>(ptr: *const u8) -> Result<&'a [u8; N], c_int> {
     // SAFETY: by this function's contract; `[u8; N]` has the alignment of `u8`.
     unsafe { ptr.cast::<[u8; N]>().as_ref() }.ok_or(TACKY_CRYPTO_E_NULL)
 }
@@ -145,7 +145,7 @@ unsafe fn array<'a, const N: usize>(ptr: *const u8) -> Result<&'a [u8; N], c_int
 ///
 /// # Safety
 /// As [`bytes_mut`] for `out` and `out_len`.
-unsafe fn exact(result: Vec<u8>, out: *mut u8, out_len: usize) -> Result<(), c_int> {
+pub(crate) unsafe fn exact(result: Vec<u8>, out: *mut u8, out_len: usize) -> Result<(), c_int> {
     let result = Zeroizing::new(result);
     if result.len() != out_len {
         return Err(TACKY_CRYPTO_E_LENGTH);
@@ -165,7 +165,7 @@ unsafe fn exact(result: Vec<u8>, out: *mut u8, out_len: usize) -> Result<(), c_i
 /// # Safety
 /// As [`bytes_mut`] for `out` and `out_cap`; a non-null `out_len` must be
 /// writable.
-unsafe fn deliver(result: Result<Vec<u8>, Error>, out: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
+pub(crate) unsafe fn deliver(result: Result<Vec<u8>, Error>, out: *mut u8, out_cap: usize, out_len: *mut usize) -> Result<(), c_int> {
     // SAFETY: a writable size_t when not null, by this function's contract.
     let out_len = unsafe { out_len.as_mut() }.ok_or(TACKY_CRYPTO_E_NULL)?;
     let result = Zeroizing::new(result.map_err(code)?);
