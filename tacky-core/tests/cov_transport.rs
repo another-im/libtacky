@@ -15,6 +15,10 @@ use tacky_core::stream::error::Error;
 use tacky_core::stream::error::Kind;
 use tacky_core::stream::transport::{Candidate, TlsTrust, Transport};
 
+#[path = "../examples/stream_relay.rs"]
+#[allow(dead_code)]
+mod relay;
+
 fn starttls(port: u16) -> Candidate {
     Candidate::StartTls { host: "127.0.0.1".into(), port }
 }
@@ -126,4 +130,69 @@ fn a_dead_first_address_does_not_cost_the_whole_step() {
     let e = dial_addresses("example.test", 9, &dead, Duration::from_millis(800), &|| false, &|_| ()).unwrap_err();
     assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
     assert!(matches!(&e, Error::Io(Kind::TimedOut | Kind::Refused, _)), "{e:?}");
+}
+
+/// One address that fails at once with an error other than a refusal
+/// (a multicast group takes no TCP connection) and one that refuses: the
+/// walk is not "every address refused" and says the plain I/O failure.
+#[test]
+fn a_walk_whose_failures_are_not_all_refusals_is_not_refused() {
+    use tacky_core::stream::transport::dial_addresses;
+    let refused = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let unreachable: std::net::SocketAddr = "224.0.0.1:9".parse().unwrap();
+    let step = std::time::Duration::from_secs(3);
+    let e = dial_addresses("example.test", 9, &[unreachable], step, &|| false, &|_| ()).unwrap_err();
+    assert!(matches!(&e, Error::Io(k, _) if *k != Kind::Refused && *k != Kind::TimedOut), "{e:?}");
+    let both = [unreachable, format!("127.0.0.1:{refused}").parse().unwrap()];
+    let e = dial_addresses("example.test", refused, &both, step, &|| false, &|_| ()).unwrap_err();
+    assert!(matches!(&e, Error::Io(Kind::Io, _)), "{e:?}");
+}
+
+#[test]
+fn fresh_rejections_keep_the_roots_and_overrides_but_not_the_slot() {
+    let mut t = TlsTrust::native();
+    assert!(t.is_native_only());
+    t.extra_roots.push(vec![1, 2, 3]);
+    t.overrides.push(tacky_core::stream::certtrust::CertOverride { host: "h".into(), sha256: None, ignore_until: Some(1) });
+    let f = t.with_fresh_rejections();
+    assert!(!f.is_native_only());
+    assert_eq!((f.extra_roots, f.overrides.len()), (t.extra_roots.clone(), 1));
+    assert!(f.rejected.take().is_none());
+}
+
+#[test]
+fn host_meta_for_a_domain_that_does_not_resolve_is_a_resolve_error() {
+    let e = tacky_core::stream::transport::discover_websocket("no-such-host.invalid", &TlsTrust::native(), &|_| ()).unwrap_err();
+    assert!(matches!(&e, Error::Io(Kind::Resolve | Kind::TimedOut, _)), "{e:?}");
+}
+
+/// The host-meta fetch asks `stop` before its handshake and between reads:
+/// a stop raised once the socket is up, or once the request is out, ends it
+/// as given up.
+#[test]
+fn a_host_meta_fetch_stopped_before_or_during_the_exchange_is_given_up() {
+    use std::cell::Cell;
+    use std::time::Duration;
+    use tacky_core::stream::transport::discover_websocket_bounded;
+    let r = relay::spawn(relay::RelayConfig::echo(relay::Mode::Direct));
+    let trust = TlsTrust::from_pem(&r.cert_pem).unwrap();
+    // asked: how many times stop() was asked since the socket was handed over;
+    // the stop is raised from the `at`th question on.
+    for at in [1u32, 2] {
+        let asked = Cell::new(None::<u32>);
+        let stop = || match asked.get() {
+            None => false,
+            Some(n) => {
+                asked.set(Some(n + 1));
+                n + 1 >= at
+            }
+        };
+        let e = discover_websocket_bounded("127.0.0.1", r.port, "localhost", &trust, Duration::from_secs(5), &stop, &|_| asked.set(Some(0)), &|_| ())
+            .unwrap_err();
+        assert!(e.to_string().contains("given up"), "{at}: {e}");
+        assert_eq!(asked.get(), Some(at), "{e}");
+    }
 }
