@@ -90,6 +90,7 @@ snit::type tacky_jinglefile {
     typevariable NS_ICE     urn:xmpp:jingle:transports:ice-udp:1
     typevariable NS_IBB     urn:xmpp:jingle:transports:ibb:1
     typevariable NS_IBB_XEP http://jabber.org/protocol/ibb
+    typevariable NS_S5B     urn:xmpp:jingle:transports:s5b:1
     typevariable NS_JET     urn:xmpp:jingle:jet:0
     typevariable NS_JET_OMEMO urn:xmpp:jingle:jet-omemo:0
     typevariable NS_HASHES  urn:xmpp:hashes:2
@@ -130,12 +131,23 @@ snit::type tacky_jinglefile {
     typevariable OFFER_MAX    128
     typevariable PARTIALS_MAX 8
     typevariable SCTP_PORT 5000
+    # XEP-0260 §2.5's type preferences, the high half of a priority.
+    typevariable S5B_TYPE_PREF {direct 126 assisted 120 tunnel 110 proxy 10}
+    # A peer's candidates past this many are not tried.
+    typevariable S5B_MAX_CANDIDATES 8
+    # How long the candidates (the addresses, the proxies) may take to
+    # gather: what has come by then is offered.
+    typevariable S5B_GATHER_MS 12000
+    # The transports a transfer may use, best first, as `set_transports`
+    # orders them when the account has said nothing.
+    typevariable TRANSPORT_ORDER {datachannel socks5 ibb}
 
     variable client
     variable Sessions   ;# sid -> dict (see NewSession)
     variable RowBySid   ;# sid -> {chat ts}: rows this device made for an offer,
                         ;# kept ROW_MEMORY_MS past the end for the announcement's merge
     variable Fd         ;# array: sid -> open channel (the file being sent or received)
+    variable s5b        ;# the XEP-0065 mechanics (s5b.tcl), "" in a build without sockets
 
     constructor args {
         $self configurelist $args
@@ -146,6 +158,15 @@ snit::type tacky_jinglefile {
         $client caps addFeature $NS_FT
         $client caps addFeature $NS_IBB
         $self AdvertiseDataChannel
+        # XEP-0260 wherever there are sockets: through a proxy too, where
+        # the candidates are the server's proxy, reached through it.
+        set s5b [tacky_s5b ${selfns}::s5b -client $client]
+        if {[$s5b available]} {
+            $client caps addFeature $NS_S5B
+        } else {
+            $s5b destroy
+            set s5b ""
+        }
         # Claimed only with a ratchet and the key-transport primitive behind
         # it, as calls.tcl claims its draft.
         if {[$self HaveJet]} {
@@ -164,6 +185,7 @@ snit::type tacky_jinglefile {
         # connect clocks of sessions it did not reach would fire too: all
         # into a command gone with this instance (calls.tcl has the proc).
         cancel_instance_timers $selfns
+        if {$s5b ne ""} { catch {$s5b destroy} }
     }
 
     # =========================================================================
@@ -212,16 +234,31 @@ snit::type tacky_jinglefile {
     }
 
     # Which transports a transfer of $size bytes to $full may use, best
-    # first: `datachannel` when both ends have it, `ibb` when the peer
-    # speaks it and the file is small enough. {} means no direct transfer.
+    # first in the account's order (`set_transports`, by default
+    # TRANSPORT_ORDER): `datachannel` when both ends have it, `socks5`
+    # (XEP-0260) when both ends have it, `ibb` when the peer speaks it and
+    # the file is small enough. {} means no direct transfer.
     method Transports {full size} {
         set feats [$self PeerFeatures $full]
         if {$NS_FT ni $feats} { return {} }
         set out {}
-        if {[$self HaveDataChannel] && $NS_DC in $feats} { lappend out datachannel }
-        if {$NS_IBB in $feats && $size <= $IBB_MAX} { lappend out ibb }
+        foreach t [$self TransportOrder] {
+            switch -- $t {
+                datachannel {
+                    if {[$self HaveDataChannel] && $NS_DC in $feats} { lappend out datachannel }
+                }
+                socks5 {
+                    if {[$self HaveS5b] && $NS_S5B in $feats} { lappend out socks5 }
+                }
+                ibb {
+                    if {$NS_IBB in $feats && $size <= $IBB_MAX} { lappend out ibb }
+                }
+            }
+        }
         return $out
     }
+
+    method HaveS5b {} { return [expr {$s5b ne ""}] }
 
     # The full JID a direct transfer of $size bytes to $bare would go to, or
     # "": the highest-priority resource whose caps hold XEP-0234 and a
@@ -340,14 +377,22 @@ snit::type tacky_jinglefile {
             -transport [$self TransportName [dict get $Sessions $sid transport]] \
             -peer $full -total $size -path $path -sid $sid -message $opts(-id)
         $self ArmConnectTimer $sid
-        if {[dict get $Sessions $sid transport] eq "datachannel"} {
-            dict set Sessions $sid state offering
-            $client extdisco fetch -command [mymethod StartOffer $sid]
-        } else {
-            dict set Sessions $sid ibb_sid [$self NewSid]
-            dict set Sessions $sid content_name file
-            dict set Sessions $sid state offering
-            $self ShipInitiate $sid [$self IbbTransportNode $sid]
+        switch -- [dict get $Sessions $sid transport] {
+            datachannel {
+                dict set Sessions $sid state offering
+                $client extdisco fetch -command [mymethod StartOffer $sid]
+            }
+            socks5 {
+                dict set Sessions $sid content_name file
+                dict set Sessions $sid state offering
+                $self S5bOffer $sid initiate
+            }
+            default {
+                dict set Sessions $sid ibb_sid [$self NewSid]
+                dict set Sessions $sid content_name file
+                dict set Sessions $sid state offering
+                $self ShipInitiate $sid [$self IbbTransportNode $sid]
+            }
         }
         return 1
     }
@@ -447,6 +492,11 @@ snit::type tacky_jinglefile {
                 # The sender opens the stream: we for an offer; for our
                 # request the responder, whose <open/> the handler awaits.
                 if {[dict get $s direction] eq "send"} { $self IbbStartSending $sid }
+            }
+            socks5 {
+                dict set Sessions $sid state connecting
+                $self S5bTakeCandidates $sid $jingle
+                $self S5bDialAll $sid
             }
         }
     }
@@ -599,10 +649,15 @@ snit::type tacky_jinglefile {
         # The transport: the wrapper when we have a channel, else IBB.
         set wrapped [xsearch $content transport -ns $NS_DC -get node]
         set ibb [xsearch $content transport -ns $NS_IBB -get node]
+        set s5bNode [xsearch $content transport -ns $NS_S5B -get node]
         if {$wrapped ne "" && [$self HaveDataChannel]
                 && [::jinglesdp::unwrap_transport $wrapped] ne ""} {
             dict set s transport datachannel
             dict set s offer $jingle
+        } elseif {[$self S5bUsable $s5bNode]} {
+            dict set s transport socks5
+            dict set s s5b_sid [xsearch $s5bNode -get @sid]
+            dict set s s5b_remote [$self S5bParseCandidates $s5bNode]
         } elseif {$ibb ne "" && [xsearch $ibb -get @sid] ne ""} {
             dict set s transport ibb
             dict set s ibb_sid [xsearch $ibb -get @sid]
@@ -763,6 +818,10 @@ snit::type tacky_jinglefile {
                 $self ShipAccept $sid [j transport -ns $NS_IBB \
                     -block-size [dict get $s ibb_block] -sid [dict get $s ibb_sid]]
             }
+            socks5 {
+                # Our candidates in the accept, then the peer's tried.
+                $self S5bOffer $sid accept
+            }
         }
     }
 
@@ -816,7 +875,11 @@ snit::type tacky_jinglefile {
     # stays, and its accept asks for IBB (ReplaceWithIbb).
     method EndDataChannels {why} {
         dict for {sid s} $Sessions {
-            if {[dict get $s transport] ne "datachannel"} continue
+            # A SOCKS5 transport set up without the proxy dials and listens
+            # around it as ICE would; one set up through it stays.
+            if {[dict get $s transport] eq "socks5"} {
+                if {[dict get $s s5b_route] ne "" || [dict get $s state] eq "offered"} continue
+            } elseif {[dict get $s transport] ne "datachannel"} continue
             if {[dict get $s direction] eq "recv" && ![dict get $s initiator]
                     && [dict get $s state] eq "offered"} continue
             $self Fail $sid $why connectivity-error [expr {[dict get $s direction] eq "send"}]
@@ -977,6 +1040,9 @@ snit::type tacky_jinglefile {
         dict set Sessions $sid state offering
         if {[dict get $s transport] eq "datachannel"} {
             $client extdisco fetch -command [mymethod StartOffer $sid]
+        } elseif {[dict get $s transport] eq "socks5"} {
+            dict set Sessions $sid content_name file
+            $self S5bOffer $sid initiate
         } else {
             dict set Sessions $sid ibb_sid [$self NewSid]
             dict set Sessions $sid content_name file
@@ -1029,10 +1095,15 @@ snit::type tacky_jinglefile {
         dict set s wire_hash $want
         set wrapped [xsearch $content transport -ns $NS_DC -get node]
         set ibb [xsearch $content transport -ns $NS_IBB -get node]
+        set s5bNode [xsearch $content transport -ns $NS_S5B -get node]
         if {$wrapped ne "" && [$self HaveDataChannel]
                 && [::jinglesdp::unwrap_transport $wrapped] ne ""} {
             dict set s transport datachannel
             dict set s offer $jingle
+        } elseif {[$self S5bUsable $s5bNode]} {
+            dict set s transport socks5
+            dict set s s5b_sid [xsearch $s5bNode -get @sid]
+            dict set s s5b_remote [$self S5bParseCandidates $s5bNode]
         } elseif {$ibb ne "" && [xsearch $ibb -get @sid] ne "" && [$self HaveIbb]} {
             dict set s transport ibb
             dict set s ibb_sid [xsearch $ibb -get @sid]
@@ -1055,6 +1126,7 @@ snit::type tacky_jinglefile {
         $self ArmConnectTimer $sid
         switch -- [dict get $s transport] {
             datachannel { $client extdisco fetch -command [mymethod StartAnswer $sid] }
+            socks5 { $self S5bOffer $sid accept }
             ibb {
                 # The accept first; its ack opens our stream (OnAcceptAck).
                 $self ShipAccept $sid [j transport -ns $NS_IBB \
@@ -1301,6 +1373,10 @@ snit::type tacky_jinglefile {
     # them so); buffered until the pc exists.
     method HandleTransportInfo {stanza jingle sid from} {
         $self AckIq $stanza
+        if {[dict get $Sessions $sid transport] eq "socks5"} {
+            $self HandleS5bInfo $sid $jingle
+            return
+        }
         set pc [dict get $Sessions $sid pc]
         xsearch $jingle content -script content {
             set name [xsearch $content -get @name]
@@ -1445,6 +1521,30 @@ snit::type tacky_jinglefile {
             $client extdisco fetch -command [mymethod StartAnswer $sid]
             return
         }
+        # SOCKS5 from the initiator (its data channel failed): our
+        # candidates in the transport-accept, then the initiator's tried.
+        set s5bNode [xsearch $content transport -ns $NS_S5B -get node]
+        if {$s5bNode ne "" && [dict get $s state] ne "offered"} {
+            if {![$self S5bUsable $s5bNode]} {
+                $self SendTransportVerdict $sid transport-reject ""
+                return
+            }
+            jlog inform "direct transfer $sid: the peer replaces its transport with SOCKS5"
+            $self DropPc $sid
+            dict unset Sessions $sid pending_candidates
+            if {[catch {$self RestartPart $sid} err]} {
+                $self Fail $sid "cannot rewrite: $err" failed-application 0
+                return
+            }
+            dict set Sessions $sid transport socks5
+            dict set Sessions $sid s5b_sid [xsearch $s5bNode -get @sid]
+            dict set Sessions $sid s5b_remote [$self S5bParseCandidates $s5bNode]
+            dict set Sessions $sid state connecting
+            $self ArmConnectTimer $sid
+            $client file p2pTransport [dict get $s transfer_id] socks5
+            $self S5bOffer $sid transport-accept
+            return
+        }
         set ibb [xsearch $content transport -ns $NS_IBB -get node]
         if {$ibb eq "" || [xsearch $ibb -get @sid] eq "" || [dict get $s state] eq "offered"} {
             $self SendTransportVerdict $sid transport-reject $ibb
@@ -1503,6 +1603,11 @@ snit::type tacky_jinglefile {
             $self DrainCandidates $sid
             return
         }
+        if {[dict get $s transport] eq "socks5"} {
+            $self S5bTakeCandidates $sid $jingle
+            $self S5bDialAll $sid
+            return
+        }
         $self TakeIbbBlockSize $sid $jingle
         $self IbbStartSending $sid
     }
@@ -1553,6 +1658,8 @@ snit::type tacky_jinglefile {
         if {$pc ne ""} { catch {::tacky::media closePeer $pc} }
         dict set Sessions $sid pc ""
         dict set Sessions $sid channel_open 0
+        # And the SOCKS5 transport's sockets, whichever is going away.
+        $self S5bClose $sid
     }
 
     method OnMediaEvent {sid ev} {
@@ -2067,6 +2174,629 @@ snit::type tacky_jinglefile {
     }
 
     # =========================================================================
+    # SOCKS5 Bytestreams (XEP-0260 over XEP-0065; the mechanics in s5b.tcl)
+    # =========================================================================
+    #
+    # The transport `socks5`, between the data channel and IBB in the
+    # default order. Each side offers candidates in its transport (the
+    # initiator in the initiate or its transport-replace, the responder in
+    # its session-accept or transport-accept):
+    #
+    #   direct  this device's address on the route to its server (s5b.tcl
+    #           local_addresses) with a listener of ours on it, while the
+    #           session wants it; only when the account goes direct and
+    #           `file_transfer_p2p` is not "0"; priority 126<<16 + pref
+    #   proxy   the server's XEP-0065 proxy (`set_proxy`'s, else the first
+    #           `proxies` finds), its streamhost; priority 10<<16 + pref
+    #
+    # and tries the other's in priority order, at most S5B_MAX_CANDIDATES,
+    # one at a time: a TCP connect and a SOCKS5 CONNECT for the DST.ADDR of
+    # XEP-0260 §2.2, SHA1(SID + offerer + other) -- the transport's sid, the
+    # full JIDs. The first that answers success is reported in a
+    # transport-info <candidate-used cid/>, none <candidate-error/>. With
+    # both reports in, the higher priority wins, a tie going to the one the
+    # initiator used (§2.4); a proxy candidate is then activated by the side
+    # that offered it (it connects to its own proxy as well and sends the
+    # XEP-0065 <activate/> naming the other side, then <activated cid/>, or
+    # <proxy-error/>), and the bytes cross: the side that holds the file
+    # writes them, the other reads, and the session ends as over any
+    # transport (checksum, received, terminate). Both reports errors, a
+    # proxy error, or a stream that breaks: the initiator replaces the
+    # transport with IBB when the peer speaks it and the file is small
+    # enough, else the transfer fails and the sender uploads.
+    #
+    # Through a proxy (the account's proxy, Tor or I2P) nothing is direct:
+    # no listener and no direct candidate of ours, and of the peer's only
+    # the proxy candidates are tried, every connection -- to theirs and to
+    # ours -- made through the account's proxy, so the peer and its server
+    # learn no address of ours. A peer's candidate naming an unusable
+    # address (unspecified, multicast, broadcast) is never tried, nor, on a
+    # direct route, one on the loopback unless our own route to the server
+    # is (a peer or a proxy on the same host, the rigs): a loopback
+    # candidate would otherwise have us probe our own ports for whoever
+    # offers it. With `file_transfer_p2p` "0" the address is still learnt
+    # (for that rule) but no listener is opened and no direct candidate
+    # offered.
+
+    # A peer's <transport/> of XEP-0260 that we can take: a sid, TCP.
+    method S5bUsable {node} {
+        if {$node eq "" || ![$self HaveS5b]} { return 0 }
+        if {[xsearch $node -get @sid] eq ""} { return 0 }
+        set mode [xsearch $node -get @mode]
+        return [expr {$mode in {"" tcp}}]
+    }
+
+    # The candidates of a peer's <transport/>, checked, best first.
+    method S5bParseCandidates {node} {
+        set out {}
+        set seen {}
+        foreach c [xsearch $node candidate] {
+            lassign [xsearch $c -get {@cid @host @jid @port @priority @type}] cid host cj port prio type
+            if {$type eq ""} { set type direct }
+            if {$cid eq "" || $cid in $seen || $host eq "" || [s5b_ip_is_unusable $host]
+                    || ![string is integer -strict $port] || $port < 1 || $port > 65535
+                    || ![string is entier -strict $prio] || $prio < 0
+                    || ![dict exists $S5B_TYPE_PREF $type] || ![jid valid $cj]} continue
+            lappend seen $cid
+            lappend out [dict create cid $cid host $host jid $cj port [scan $port %d] \
+                priority $prio type $type]
+        }
+        return [lrange [lsort -command s5b_by_priority $out] 0 [expr {$S5B_MAX_CANDIDATES - 1}]]
+    }
+
+    method S5bTakeCandidates {sid jingle} {
+        set node [xsearch $jingle content transport -ns $NS_S5B -get node]
+        if {$node eq ""} return
+        dict set Sessions $sid s5b_remote [$self S5bParseCandidates $node]
+    }
+
+    # The account's route: "" direct, else the proxy dict its connections take.
+    method Route {} {
+        if {[catch {$client cget -proxy} route]} { return "" }
+        return $route
+    }
+
+    # Gather our candidates, then $action with our <transport/>: initiate,
+    # accept (and try the peer's), replace, or transport-accept (and try
+    # the peer's).
+    method S5bOffer {sid action} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s s5b_sid] eq ""} { dict set Sessions $sid s5b_sid [$self NewSid] }
+        set ssid [dict get $Sessions $sid s5b_sid]
+        set me [$client cget -jid]
+        set peer [dict get $s peer]
+        set route [$self Route]
+        set gen [$self S5bNewGen $sid]
+        dict set Sessions $sid s5b_route $route
+        dict set Sessions $sid s5b_local {}
+        dict set Sessions $sid s5b_dst_ours [::tacky_s5b::dstaddr $ssid $me $peer]
+        dict set Sessions $sid s5b_dst_theirs [::tacky_s5b::dstaddr $ssid $peer $me]
+        dict set Sessions $sid s5b_gather [dict create addrs 0 proxies 0 action $action \
+            timer [after $S5B_GATHER_MS [mymethod S5bGathered $sid $gen 1]]]
+        if {$route eq ""} {
+            $s5b local_addresses [mymethod S5bOnAddrs $sid $gen]
+        } else {
+            $self S5bOnAddrs $sid $gen {}
+        }
+        $s5b proxies [mymethod S5bOnProxies $sid $gen]
+    }
+
+    # A new generation of the session's SOCKS5 state: the answers to an
+    # older one (a gather, a dial, a listener of a transport replaced since)
+    # are dropped.
+    method S5bNewGen {sid} {
+        set gen [incr S5bGenCounter]
+        dict set Sessions $sid s5b_gen $gen
+        return $gen
+    }
+    variable S5bGenCounter 0
+
+    method S5bCurrent {sid gen} {
+        return [expr {[dict exists $Sessions $sid] && [dict get $Sessions $sid s5b_gen] == $gen}]
+    }
+
+    method S5bOnAddrs {sid gen addrs} {
+        if {![$self S5bCurrent $sid $gen]} return
+        # Our route to the server on the loopback: a peer's loopback
+        # candidate may then be one beside us (S5bDialAll).
+        set lo 0
+        foreach a $addrs { if {[s5b_ip_is_loopback $a]} { set lo 1 } }
+        dict set Sessions $sid s5b_loopback $lo
+        set direct {}
+        if {[llength $addrs] && [tacky_setting_get $client file_transfer_p2p 1] ne "0"} {
+            set port [$s5b listen $addrs [dict get $Sessions $sid s5b_dst_ours] \
+                [mymethod S5bInbound $sid $gen]]
+            if {$port > 0} {
+                set me [$client cget -jid]
+                set i 0
+                foreach a $addrs {
+                    lappend direct [dict create cid [$self S5bCid] host $a jid $me port $port \
+                        type direct priority [expr {(126 << 16) + 65535 - $i}]]
+                    incr i
+                }
+            }
+        }
+        dict set Sessions $sid s5b_local [list {*}$direct {*}[dict get $Sessions $sid s5b_local]]
+        dict set Sessions $sid s5b_gather addrs 1
+        $self S5bGathered $sid $gen 0
+    }
+
+    method S5bOnProxies {sid gen proxies} {
+        if {![$self S5bCurrent $sid $gen]} return
+        set pick [$self PickProxy $proxies]
+        if {$pick ne ""} {
+            set local [dict get $Sessions $sid s5b_local]
+            lappend local [dict create cid [$self S5bCid] \
+                host [dict get $pick host] jid [dict get $pick jid] port [dict get $pick port] \
+                type proxy priority [expr {(10 << 16) + 65535}]]
+            dict set Sessions $sid s5b_local $local
+        }
+        dict set Sessions $sid s5b_gather proxies 1
+        $self S5bGathered $sid $gen 0
+    }
+
+    # The proxy our candidates name: `set_proxy`'s when the server lists
+    # it, else the first; "" for none.
+    method PickProxy {proxies} {
+        set want [$self StateGet jinglefile_prefs proxy]
+        foreach p $proxies {
+            if {$want ne "" && [string equal -nocase [dict get $p jid] $want]} { return $p }
+        }
+        return [lindex $proxies 0]
+    }
+
+    method S5bGathered {sid gen force} {
+        if {![$self S5bCurrent $sid $gen]} return
+        set g [dict get $Sessions $sid s5b_gather]
+        if {$g eq ""} return
+        if {!$force && !([dict get $g addrs] && [dict get $g proxies])} return
+        catch {after cancel [dict get $g timer]}
+        dict set Sessions $sid s5b_gather ""
+        set s [dict get $Sessions $sid]
+        set node [$self S5bTransportNode $sid]
+        jlog debug "direct transfer $sid: SOCKS5 candidates [lmap c [dict get $s s5b_local] {
+            format %s:%s/%s [dict get $c host] [dict get $c port] [dict get $c type]}]"
+        switch -- [dict get $g action] {
+            initiate { $self ShipInitiate $sid $node }
+            accept {
+                $self ShipAccept $sid $node
+                $self S5bDialAll $sid
+            }
+            replace {
+                set jingle [j jingle -ns $NS_JINGLE -action transport-replace -sid $sid \
+                        -initiator [$client cget -jid] {
+                    j content -creator initiator -name [dict get $s content_name] {
+                        j #as-is $node
+                    }
+                }]
+                $client iq request -type set -to [dict get $s peer] -payload $jingle
+            }
+            transport-accept {
+                $self SendTransportVerdict $sid transport-accept $node
+                $self S5bDialAll $sid
+            }
+        }
+    }
+
+    # Our <transport/>: the sid, our DST.ADDR, the mode (the initiator's
+    # to give, XEP-0260 §2.2), our candidates.
+    method S5bTransportNode {sid} {
+        set s [dict get $Sessions $sid]
+        set attrs [list -sid [dict get $s s5b_sid] -dstaddr [dict get $s s5b_dst_ours]]
+        if {[dict get $s initiator]} { lappend attrs -mode tcp }
+        set cands [dict get $s s5b_local]
+        return [j transport -ns $NS_S5B {*}$attrs {
+            foreach c $cands {
+                j candidate -ns $NS_S5B -cid [dict get $c cid] -host [dict get $c host] \
+                    -jid [dict get $c jid] -port [dict get $c port] \
+                    -priority [dict get $c priority] -type [dict get $c type]
+            }
+        }]
+    }
+
+    method S5bCid {} {
+        binary scan [tacky::omemo::random 6] H* hex
+        return $hex
+    }
+
+    # Try the peer's candidates, best first, one at a time.
+    method S5bDialAll {sid} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        set route [dict get $s s5b_route]
+        set ownLoopback [dict get $s s5b_loopback]
+        set queue {}
+        foreach c [dict get $s s5b_remote] {
+            if {$route ne ""} {
+                if {[dict get $c type] ne "proxy"} continue
+            } elseif {[s5b_ip_is_loopback [dict get $c host]] && !$ownLoopback} {
+                continue
+            }
+            lappend queue $c
+        }
+        dict set Sessions $sid s5b_queue $queue
+        $self S5bDialNext $sid [dict get $s s5b_gen]
+    }
+
+    method S5bDialNext {sid gen} {
+        if {![$self S5bCurrent $sid $gen]} return
+        set queue [dict get $Sessions $sid s5b_queue]
+        if {[llength $queue] == 0} {
+            dict set Sessions $sid s5b_dial ""
+            dict set Sessions $sid s5b_used error
+            $self S5bInfo $sid [j candidate-error -ns $NS_S5B]
+            $self S5bDecide $sid
+            return
+        }
+        set c [lindex $queue 0]
+        dict set Sessions $sid s5b_queue [lrange $queue 1 end]
+        set route [dict get $Sessions $sid s5b_route]
+        dict set Sessions $sid s5b_dial [$s5b dial [dict get $c host] [dict get $c port] \
+            [dict get $Sessions $sid s5b_dst_theirs] [mymethod S5bOnDial $sid $gen [dict get $c cid]] \
+            -proxy $route]
+    }
+
+    method S5bOnDial {sid gen cid result {chan ""}} {
+        if {![$self S5bCurrent $sid $gen]} {
+            if {$result eq "ok"} { catch {close $chan} }
+            return
+        }
+        dict set Sessions $sid s5b_dial ""
+        if {$result ne "ok"} {
+            jlog debug "direct transfer $sid: SOCKS5 candidate $cid: $chan"
+            $self S5bDialNext $sid $gen
+            return
+        }
+        dict set Sessions $sid s5b_dialed $chan
+        dict set Sessions $sid s5b_used $cid
+        $self S5bInfo $sid [j candidate-used -ns $NS_S5B -cid $cid]
+        $self S5bDecide $sid
+    }
+
+    # The peer connected to our listener with this session's DST.ADDR.
+    method S5bInbound {sid gen chan} {
+        if {![$self S5bCurrent $sid $gen] || [dict get $Sessions $sid s5b_inbound] ne ""} {
+            catch {close $chan}
+            return
+        }
+        dict set Sessions $sid s5b_inbound $chan
+    }
+
+    # A transport-info of the SOCKS5 transport: the peer's report, its
+    # activation, its proxy's failure.
+    method HandleS5bInfo {sid jingle} {
+        set s [dict get $Sessions $sid]
+        set node [xsearch $jingle content transport -ns $NS_S5B -get node]
+        if {$node eq "" || [xsearch $node -get @sid] ne [dict get $s s5b_sid]} return
+        set used [xsearch $node candidate-used -get @cid]
+        if {[llength [xsearch $node candidate-used]] > 0} {
+            if {[dict get $s s5b_peer_used] ne ""} return
+            # Only a candidate we offered counts; anything else is no use.
+            set known 0
+            foreach c [dict get $s s5b_local] { if {[dict get $c cid] eq $used} { set known 1 } }
+            dict set Sessions $sid s5b_peer_used [expr {$known ? $used : "error"}]
+            $self S5bDecide $sid
+        } elseif {[llength [xsearch $node candidate-error]] > 0} {
+            if {[dict get $s s5b_peer_used] ne ""} return
+            dict set Sessions $sid s5b_peer_used error
+            $self S5bDecide $sid
+        } elseif {[llength [xsearch $node activated]] > 0} {
+            if {[dict get $s s5b_wait] ne "" && [xsearch $node activated -get @cid] eq [dict get $s s5b_wait]} {
+                dict set Sessions $sid s5b_wait ""
+                $self S5bReady $sid [dict get $s s5b_dialed]
+            }
+        } elseif {[llength [xsearch $node proxy-error]] > 0} {
+            if {[dict get $s s5b_wait] ne ""} {
+                $self S5bFailed $sid "the peer's proxy failed"
+            }
+        }
+    }
+
+    # Both reports in: the candidate nominated (XEP-0260 §2.4), and the
+    # stream it gives.
+    method S5bDecide {sid} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        set ours [dict get $s s5b_used]
+        set theirs [dict get $s s5b_peer_used]
+        if {$ours eq "" || $theirs eq "" || [dict get $s s5b_decided]} return
+        dict set Sessions $sid s5b_decided 1
+        if {$ours eq "error" && $theirs eq "error"} {
+            $self S5bFailed $sid "no SOCKS5 candidate connected either way"
+            return
+        }
+        set remote [s5b_find [dict get $s s5b_remote] $ours]
+        set local [s5b_find [dict get $s s5b_local] $theirs]
+        if {$remote eq ""} {
+            set pick local
+        } elseif {$local eq ""} {
+            set pick remote
+        } elseif {[dict get $remote priority] != [dict get $local priority]} {
+            set pick [expr {[dict get $remote priority] > [dict get $local priority] ? "remote" : "local"}]
+        } else {
+            # A tie: the candidate the initiator used.
+            set pick [expr {[dict get $s initiator] ? "remote" : "local"}]
+        }
+        if {$pick eq "remote"} {
+            # The peer's candidate, which we dialled: ours to keep; a proxy
+            # of theirs waits for their <activated/>.
+            catch {close [dict get $s s5b_inbound]}
+            dict set Sessions $sid s5b_inbound ""
+            jlog debug "direct transfer $sid: SOCKS5 over the peer's [dict get $remote type] candidate [dict get $remote cid]"
+            if {[dict get $remote type] eq "proxy"} {
+                dict set Sessions $sid s5b_wait [dict get $remote cid]
+                return
+            }
+            $self S5bReady $sid [dict get $s s5b_dialed]
+            return
+        }
+        catch {close [dict get $s s5b_dialed]}
+        dict set Sessions $sid s5b_dialed ""
+        jlog debug "direct transfer $sid: SOCKS5 over our [dict get $local type] candidate [dict get $local cid]"
+        if {[dict get $local type] eq "proxy"} {
+            $self S5bActivate $sid $local
+            return
+        }
+        set chan [dict get $s s5b_inbound]
+        dict set Sessions $sid s5b_inbound ""
+        if {$chan eq ""} {
+            $self S5bFailed $sid "the peer used our candidate, but nothing connected to it"
+            return
+        }
+        $self S5bReady $sid $chan
+    }
+
+    # Our proxy was nominated: we connect to it too, as the requester, and
+    # activate the stream for the peer (XEP-0065 §6.3).
+    method S5bActivate {sid cand} {
+        set s [dict get $Sessions $sid]
+        set gen [dict get $s s5b_gen]
+        dict set Sessions $sid s5b_dial [$s5b dial [dict get $cand host] [dict get $cand port] \
+            [dict get $s s5b_dst_ours] [mymethod S5bOnOwnProxy $sid $gen $cand] \
+            -proxy [dict get $s s5b_route]]
+    }
+
+    method S5bOnOwnProxy {sid gen cand result {chan ""}} {
+        if {![$self S5bCurrent $sid $gen]} {
+            if {$result eq "ok"} { catch {close $chan} }
+            return
+        }
+        dict set Sessions $sid s5b_dial ""
+        if {$result ne "ok"} {
+            $self S5bInfo $sid [j proxy-error -ns $NS_S5B]
+            $self S5bFailed $sid "our proxy: $chan"
+            return
+        }
+        dict set Sessions $sid s5b_dialed $chan
+        $s5b activate [dict get $cand jid] [dict get $Sessions $sid s5b_sid] \
+            [dict get $Sessions $sid peer] [mymethod S5bOnActivated $sid $gen [dict get $cand cid]]
+    }
+
+    method S5bOnActivated {sid gen cid result {why ""}} {
+        if {![$self S5bCurrent $sid $gen]} return
+        if {$result ne "ok"} {
+            $self S5bInfo $sid [j proxy-error -ns $NS_S5B]
+            $self S5bFailed $sid $why
+            return
+        }
+        $self S5bInfo $sid [j activated -ns $NS_S5B -cid $cid]
+        $self S5bReady $sid [dict get $Sessions $sid s5b_dialed]
+    }
+
+    # A transport-info of ours carrying $child.
+    method S5bInfo {sid child} {
+        set s [dict get $Sessions $sid]
+        set jingle [j jingle -ns $NS_JINGLE -action transport-info -sid $sid {
+            j content -creator initiator -name [dict get $s content_name] {
+                j transport -ns $NS_S5B -sid [dict get $s s5b_sid] {
+                    j #as-is $child
+                }
+            }
+        }]
+        $client iq request -type set -to [dict get $s peer] -payload $jingle
+    }
+
+    # The SOCKS5 transport did not come up. The initiator moves on (IBB,
+    # or the sender's upload); the responder waits for its word (a
+    # transport-replace or a terminate), which the connect timer bounds.
+    method S5bFailed {sid why} {
+        if {![dict exists $Sessions $sid]} return
+        if {[dict get $Sessions $sid initiator]} {
+            $self OnTransportFailed $sid "SOCKS5: $why"
+            return
+        }
+        jlog inform "direct transfer $sid: SOCKS5: $why; waiting for the initiator"
+    }
+
+    # The nominated stream: the side holding the file writes it, the
+    # other reads.
+    method S5bReady {sid chan} {
+        if {![dict exists $Sessions $sid]} return
+        if {$chan eq ""} {
+            $self S5bFailed $sid "no stream"
+            return
+        }
+        dict set Sessions $sid s5b_chan $chan
+        dict set Sessions $sid s5b_dialed ""
+        fconfigure $chan -blocking 0 -translation binary -buffering full -buffersize 65536
+        dict set Sessions $sid state active
+        $self ArmStallTimer $sid
+        fileevent $chan readable [mymethod S5bReadable $sid $chan]
+        if {[dict get $Sessions $sid direction] eq "send"} {
+            if {[catch {$self OpenWire $sid} err]} {
+                $self Fail $sid "cannot read the file: $err" failed-application 1
+                return
+            }
+            fileevent $chan writable [mymethod S5bPump $sid $chan]
+        }
+    }
+
+    # One chunk per writable event, with no more than S5B_BUFFERED waiting
+    # in the channel's own buffer.
+    typevariable S5B_CHUNK 65536
+    typevariable S5B_BUFFERED 262144
+    method S5bPump {sid chan} {
+        if {![dict exists $Sessions $sid] || ![info exists Fd($sid)]
+                || [dict get $Sessions $sid state] ne "active"} {
+            catch {fileevent $chan writable {}}
+            return
+        }
+        if {[chan pending output $chan] > $S5B_BUFFERED} return
+        set chunk [read $Fd($sid) $S5B_CHUNK]
+        if {$chunk eq ""} {
+            if {[eof $Fd($sid)]} {
+                fileevent $chan writable {}
+                $self SentEverything $sid
+            }
+            return
+        }
+        if {[catch {puts -nonewline $chan $chunk; flush $chan} err]} {
+            fileevent $chan writable {}
+            $self OnTransportFailed $sid "SOCKS5: $err"
+            return
+        }
+        dict set Sessions $sid sent [expr {[dict get $Sessions $sid sent] + [string length $chunk]}]
+        $self Progress $sid
+        if {[dict get $Sessions $sid sent] >= [dict get $Sessions $sid wiresize]} {
+            fileevent $chan writable {}
+            $self SentEverything $sid
+        }
+    }
+
+    method S5bReadable {sid chan} {
+        if {![dict exists $Sessions $sid] || [dict get $Sessions $sid s5b_chan] ne $chan} {
+            catch {fileevent $chan readable {}}
+            return
+        }
+        if {[catch {read $chan} data]} {
+            fileevent $chan readable {}
+            $self OnTransportFailed $sid "SOCKS5: $data"
+            return
+        }
+        if {$data ne "" && [dict get $Sessions $sid direction] eq "recv"} {
+            $self OnBytes $sid $data
+            if {![dict exists $Sessions $sid]} return
+        }
+        if {[eof $chan]} {
+            fileevent $chan readable {}
+            set state [dict get $Sessions $sid state]
+            if {$state in {active connecting}} {
+                $self OnTransportFailed $sid "the SOCKS5 stream closed early"
+            }
+        }
+    }
+
+    # Every socket of the session's SOCKS5 transport, closed; whatever is
+    # still on its way for it, dropped.
+    method S5bClose {sid} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s s5b_gen] == 0 && [dict get $s s5b_chan] eq ""} return
+        set g [dict get $s s5b_gather]
+        if {$g ne ""} { catch {after cancel [dict get $g timer]} }
+        if {$s5b ne ""} {
+            if {[dict get $s s5b_dial] ne ""} { $s5b cancel [dict get $s s5b_dial] }
+            if {[dict get $s s5b_dst_ours] ne ""} { $s5b unlisten [dict get $s s5b_dst_ours] }
+        }
+        foreach k {s5b_dialed s5b_inbound s5b_chan} {
+            if {[dict get $s $k] ne ""} { catch {close [dict get $s $k]} }
+        }
+        foreach {k v} {s5b_gen 0 s5b_gather "" s5b_dial "" s5b_dialed "" s5b_inbound ""
+                s5b_chan "" s5b_used "" s5b_peer_used "" s5b_decided 0 s5b_wait ""
+                s5b_queue {} s5b_local {} s5b_dst_ours "" s5b_dst_theirs ""} {
+            dict set Sessions $sid $k $v
+        }
+    }
+
+    # The transport after the session's own in its order that both ends
+    # can use, "" for none: what a failed one is replaced by.
+    method NextTransport {sid} {
+        set s [dict get $Sessions $sid]
+        set list [dict get $s transports]
+        set i [lsearch -exact $list [dict get $s transport]]
+        foreach t [lrange $list [expr {$i + 1}] end] {
+            switch -- $t {
+                socks5 { if {[$self HaveS5b]} { return socks5 } }
+                ibb    { if {[$self HaveIbb]} { return ibb } }
+            }
+        }
+        return ""
+    }
+
+    # =========================================================================
+    # The account's proxies and transport order (the wire's)
+    # =========================================================================
+
+    # proxies -acc A -command CB ?-onerror E? ?-refresh 1?: the server's
+    # XEP-0065 proxies, {{jid J host H port N} ...}; {} in a build without
+    # sockets or when the server lists none.
+    method proxies {args} {
+        array set opts {-command "" -onerror "" -refresh 0}
+        array set opts $args
+        if {$opts(-command) eq ""} { error "jinglefile proxies: -command required" }
+        if {$s5b eq ""} {
+            {*}$opts(-command) {}
+            return
+        }
+        $s5b proxies $opts(-command) [string is true -strict $opts(-refresh)]
+    }
+
+    # proxy -acc A -command CB: the proxy our candidates name, '' for none.
+    method proxy {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        if {$opts(-command) eq ""} { error "jinglefile proxy: -command required" }
+        if {$s5b eq ""} {
+            {*}$opts(-command) ""
+            return
+        }
+        $s5b proxies [list apply {{self cmd proxies} {
+            set p [$self PickProxy $proxies]
+            {*}$cmd [expr {$p eq "" ? "" : [dict get $p jid]}]
+        }} $self $opts(-command)]
+    }
+
+    tackymethod set_proxy {args} {
+        set want [string trim [dict getdef $args -jid ""]]
+        if {$want eq ""} {
+            $self StateDrop jinglefile_prefs proxy
+            return ""
+        }
+        if {![jid valid $want]} { error "set_proxy: not a JID: $want" }
+        $self StatePut jinglefile_prefs proxy $want
+        return ""
+    }
+
+    tackymethod set_transports {args} {
+        set list [dict getdef $args -transports {}]
+        set seen {}
+        foreach t $list {
+            if {$t ni {datachannel socks5 ibb}} {
+                error "set_transports: $t is not a transport of this build (datachannel, socks5, ibb)"
+            }
+            if {$t in $seen} { error "set_transports: $t named twice" }
+            lappend seen $t
+        }
+        if {[llength $list] == 0} {
+            $self StateDrop jinglefile_prefs transports
+        } else {
+            $self StatePut jinglefile_prefs transports $list
+        }
+        return ""
+    }
+
+    tackymethod transports {args} {
+        return [$self TransportOrder]
+    }
+
+    method TransportOrder {} {
+        set v [$self StateGet jinglefile_prefs transports]
+        if {$v eq "" || [catch {llength $v}]} { return $TRANSPORT_ORDER }
+        return $v
+    }
+
+    # =========================================================================
     # Failure, the fallback and the end
     # =========================================================================
 
@@ -2095,10 +2825,29 @@ snit::type tacky_jinglefile {
             $client extdisco fetch -command [mymethod StartOffer $sid]
             return
         }
+        # Then the next transport of the session's order: SOCKS5 after the
+        # data channel, IBB after either.
+        set next [$self NextTransport $sid]
         if {[dict get $s initiator] && [dict get $s senders] eq "initiator"
-                && [dict get $s transport] eq "datachannel"
-                && "ibb" in [dict get $s transports] && [$self HaveIbb]
-                && [dict get $s state] ni {replacing}} {
+                && [dict get $s transport] in {datachannel socks5}
+                && $next eq "socks5" && [dict get $s state] ni {replacing}} {
+            jlog inform "direct transfer $sid: $why; trying SOCKS5"
+            $self DropPc $sid
+            catch {close $Fd($sid)}
+            unset -nocomplain Fd($sid)
+            dict set Sessions $sid sent 0
+            dict set Sessions $sid transport socks5
+            dict set Sessions $sid s5b_sid ""
+            dict set Sessions $sid s5b_remote {}
+            dict set Sessions $sid state replacing
+            $self ArmConnectTimer $sid
+            $client file p2pTransport [dict get $s transfer_id] socks5
+            $self S5bOffer $sid replace
+            return
+        }
+        if {[dict get $s initiator] && [dict get $s senders] eq "initiator"
+                && [dict get $s transport] in {datachannel socks5}
+                && $next eq "ibb" && [dict get $s state] ni {replacing}} {
             jlog inform "direct transfer $sid: $why; trying IBB"
             $self DropPc $sid
             catch {close $Fd($sid)}
@@ -2247,7 +2996,11 @@ snit::type tacky_jinglefile {
             wire_hash "" verify_timer "" content_creator initiator \
             senders initiator range_offset 0 keep_part 0 resume_key "" \
             timer "" offer_timer "" done_timer "" peer_ended 0 cmd "" \
-            dc_retried 0 replacing_dc 0]
+            dc_retried 0 replacing_dc 0 \
+            s5b_sid "" s5b_route "" s5b_local {} s5b_remote {} s5b_dst_ours "" \
+            s5b_dst_theirs "" s5b_used "" s5b_peer_used "" s5b_dial "" s5b_queue {} \
+            s5b_dialed "" s5b_inbound "" s5b_chan "" s5b_gen 0 s5b_gather "" \
+            s5b_wait "" s5b_decided 0 s5b_loopback 0]
     }
 
     method NewSid {} {
@@ -2430,44 +3183,8 @@ snit::type tacky_jinglefile {
     # The live sessions, for the suites: sid -> dict.
     method sessions {} { return $Sessions }
 
-    # -- reserved: XEP-0065 / XEP-0260 SOCKS5 Bytestreams (0.9.9-alpha6) --
-    #
-    # Reserved in the wire API, not implemented (reserved.tcl): each answers
-    # "not implemented: jinglefile <method> (XEP-0065 or XEP-0260; ...)",
-    # sends nothing, stores nothing and advertises nothing (no
-    # http://jabber.org/protocol/bytestreams, no
-    # urn:xmpp:jingle:transports:s5b:1 in our caps). What they will do: the
-    # proxy-assisted path for a direct transfer whose data channel never
-    # connects (ICE fails both ways behind symmetric NATs), before IBB's
-    # slow floor. `proxies` answers the XEP-0065 streamhost proxies the
-    # account's server lists in its disco items, each {jid host port};
-    # `set_proxy` picks the one our s5b candidates name ('' for the first
-    # found) and `proxy` answers it; `set_transports` orders the
-    # transports an offer tries (a list over datachannel, ice-udp, socks5
-    # and ibb, the account's own, kept in its store) and `transports`
-    # answers the order. Which transport carried a file is already the
-    # `transport` of `file <Update>` (p2p or ibb; socks5 once it exists),
-    # and resuming is already `file request_direct` and the receiver's
-    # <range/> (XEP-0234 §6).
-    tackymethod proxies {args} {
-        tacky_not_implemented "jinglefile proxies" XEP-0065
-    }
-
-    tackymethod set_proxy {args} {
-        tacky_not_implemented "jinglefile set_proxy" XEP-0065
-    }
-
-    tackymethod proxy {args} {
-        tacky_not_implemented "jinglefile proxy" XEP-0065
-    }
-
-    tackymethod set_transports {args} {
-        tacky_not_implemented "jinglefile set_transports" XEP-0260
-    }
-
-    tackymethod transports {args} {
-        tacky_not_implemented "jinglefile transports" XEP-0260
-    }
+    # The XEP-0065 object (s5b.tcl), for the suites; "" without sockets.
+    method S5bObject {} { return $s5b }
 }
 
 # The url a directly transferred file is filed under: the sha-256 of its
@@ -2484,6 +3201,19 @@ proc p2p_url {hashB64 name} {
 proc ibb_answer_block {offered default} {
     if {![string is integer -strict $offered] || $offered < 1} { return $default }
     return [expr {min($offered, 65535)}]
+}
+
+# lsort -command: the higher XEP-0260 priority first.
+proc s5b_by_priority {a b} {
+    return [expr {[dict get $b priority] - [dict get $a priority]}]
+}
+
+# The candidate of $list with cid $cid, "" for none (or `error`).
+proc s5b_find {list cid} {
+    foreach c $list {
+        if {[dict get $c cid] eq $cid} { return $c }
+    }
+    return ""
 }
 
 proc is_p2p_url {url} {
