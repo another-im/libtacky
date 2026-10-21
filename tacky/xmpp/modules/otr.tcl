@@ -50,7 +50,8 @@
 #   resources  -jid BARE           the contact's online full JIDs, best first
 #   pull       -event State -jid FULL
 # Events: otr <Request> -jid -name, <State> -jid -state -fingerprint -emoji
-# -trust -ssid -ssid_bold -by, <Smp> -jid -phase -question, <Error> -jid -text.
+# -trust -ssid -ssid_bold -by -fingerprint_changed, <Smp> -jid -phase -question,
+# <Error> -jid -text.
 #
 # Internal (message.tcl, chatlist.tcl, chatsync.tcl, notify.tcl, backup.tcl,
 # client.tcl's message chain):
@@ -98,6 +99,14 @@
 #      over manual; manual is written only over untrusted; -value 0 writes
 #      untrusted from either. A row from before the two were told apart
 #      says `verified`, read as manual.
+#   4. A key exchange on a chat that brings another fingerprint than the one
+#      the chat last saw (a re-key while encrypted is answered as the spec
+#      says) sets fingerprint_changed on <State> and holds the chat: a send
+#      stores its row failed (fail_reason otr_fingerprint_changed), an edit
+#      or retraction or a retry is refused, until the user `verify`s the new
+#      fingerprint (either value) or an SMP run with it succeeds. Our own
+#      rows carry in sender_fp the fingerprint they were encrypted to, as
+#      the peer's carry the one they came from.
 
 package require tacky::xmpp::otr
 
@@ -188,6 +197,9 @@ snit::type tacky_otr {
     #            while it is 0 is -accept 0, so an offer of any framing (a
     #            query, a tag, a D-H Commit whole or in fragments) is held
     #            and becomes a request, judged on the reassembled message
+    #   fpchanged a key exchange brought another fingerprint than `fp`: the
+    #            chat holds every send until the user acknowledges it
+    #            (`verify` of the new one, or an SMP success)
     variable Chats
     variable Seq 0
 
@@ -212,7 +224,7 @@ snit::type tacky_otr {
     # =====================================================================
 
     method Fresh {} {
-        dict create s "" pending 0 awaiting 0 ended "" fp "" known 0 armed 0
+        dict create s "" pending 0 awaiting 0 ended "" fp "" known 0 armed 0 fpchanged 0
     }
 
     method LoadChats {} {
@@ -366,7 +378,12 @@ snit::type tacky_otr {
         dict create state $state \
             fingerprint [::tacky::xmpp::client::otr::format_fingerprint $fp] \
             emoji [::tacky::xmpp::client::otr::emoji_of $fp] \
-            trust [$self TrustOf $jid $fp] ssid $ssid ssid_bold $bold by $by
+            trust [$self TrustOf $jid $fp] ssid $ssid ssid_bold $bold by $by \
+            fingerprint_changed [$self FpChanged $jid]
+    }
+
+    method FpChanged {jid} {
+        expr {[dict exists $Chats $jid] && [dict get $Chats $jid fpchanged]}
     }
 
     method EmitState {jid} {
@@ -374,7 +391,8 @@ snit::type tacky_otr {
         $client emit otr <State> -jid $jid -state [dict get $r state] \
             -fingerprint [dict get $r fingerprint] -emoji [dict get $r emoji] \
             -trust [dict get $r trust] -ssid [dict get $r ssid] \
-            -ssid_bold [dict get $r ssid_bold] -by [dict get $r by]
+            -ssid_bold [dict get $r ssid_bold] -by [dict get $r by] \
+            -fingerprint_changed [dict get $r fingerprint_changed]
         $client chatlist EmitEntry $jid
     }
 
@@ -537,7 +555,16 @@ snit::type tacky_otr {
         if {[dict get $r state] eq "encrypted"} {
             dict set Chats $jid awaiting 0
             dict set Chats $jid ended ""
-            $self RecordFingerprint $jid [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
+            # Another key than the one this chat last saw: no trust carries
+            # over (rule 3), and nothing more goes to it until the user
+            # has seen the change (FpChanged).
+            set fp [dict get [::tacky::xmpp::otr::describe $s] fingerprint]
+            set was [dict get $Chats $jid fp]
+            if {$was ne "" && $fp ne "" && $fp ne $was} {
+                dict set Chats $jid fpchanged 1
+                jlog warn "OTR: the fingerprint of $jid changed"
+            }
+            $self RecordFingerprint $jid $fp
         } elseif {[llength [dict get $r send]] && [dict get $r status] ne "error"
                 && [dict get $Chats $jid armed]} {
             dict set Chats $jid awaiting 1
@@ -603,6 +630,7 @@ snit::type tacky_otr {
         set phase [dict get $smp event]
         if {$phase eq "succeeded"} {
             $self RecordFingerprint $jid [$self PeerFp $jid] smp
+            dict set Chats $jid fpchanged 0
         }
         $client emit otr <Smp> -jid $jid -phase $phase -question [dict get $smp question]
         if {$phase eq "succeeded"} { $self EmitState $jid }
@@ -709,7 +737,13 @@ snit::type tacky_otr {
         set state [$self StateOf $jid]
         set bodies {}
         set err ""
-        if {$state eq "encrypted"} {
+        set reason otr
+        set code {OTR NOT_ENCRYPTED}
+        if {[$self FpChanged $jid]} {
+            set err "the fingerprint of $jid changed: verify it first"
+            set reason otr_fingerprint_changed
+            set code {OTR FINGERPRINT_CHANGED}
+        } elseif {$state eq "encrypted"} {
             if {[catch {::tacky::xmpp::otr::send [$self Session $jid] $body} bodies]} {
                 set err $bodies
                 set bodies {}
@@ -730,11 +764,12 @@ snit::type tacky_otr {
             raw_xml "" \
             server_status [expr {$ok ? "pending" : "failed"}] \
             encryption otr \
-            fail_reason [expr {$ok ? "" : "otr"}]]
+            sender_fp [expr {$ok ? [$self PeerFp $jid] : ""}] \
+            fail_reason [expr {$ok ? "" : $reason}]]
         set result [$client message messagestore store [list $msg]]
         $client message HandleInsertion $jid [dict get $result inserted]
         if {!$ok} {
-            return -code error -errorcode {OTR NOT_ENCRYPTED} $err
+            return -code error -errorcode $code $err
         }
         $self WireBodies $jid $oid $bodies
         return $ts
@@ -772,6 +807,15 @@ snit::type tacky_otr {
         return [$self Session $jid]
     }
 
+    # A correction or retraction waits, as a send does, for the user to
+    # see a changed fingerprint.
+    method RequireSame {jid} {
+        if {[$self FpChanged $jid]} {
+            return -code error -errorcode {OTR FINGERPRINT_CHANGED} \
+                "the fingerprint of $jid changed: verify it first"
+        }
+    }
+
     # edit -chat JID -timestamp TS -body T: the new text through the session
     # with <replace id/> beside it (XEP-0308), then the row.
     method Edit {args} {
@@ -781,11 +825,12 @@ snit::type tacky_otr {
         set targetId [$self OwnRowId $jid $opts(-timestamp)]
         if {$targetId eq ""} return
         set s [$self RequireEncrypted $jid]
+        $self RequireSame $jid
         set bodies [::tacky::xmpp::otr::send $s $opts(-body)]
         $self WireBodies $jid [clock microseconds] $bodies \
             [list [j replace -ns urn:xmpp:message-correct:0 -id $targetId]]
         set ts [$client message messagestore applyEdit $jid $targetId $opts(-body) "" \
-            [clock microseconds] [dict create encryption otr sender_fp ""]]
+            [clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
         if {$ts ne ""} { $client message EmitMessagePatch $jid $ts }
     }
 
@@ -798,6 +843,7 @@ snit::type tacky_otr {
         set targetId [$self OwnRowId $jid $opts(-timestamp)]
         if {$targetId eq ""} return
         set s [$self RequireEncrypted $jid]
+        $self RequireSame $jid
         set bodies [::tacky::xmpp::otr::send $s "This message was retracted."]
         $self WireBodies $jid [clock microseconds] $bodies \
             [list [j retract -ns urn:xmpp:message-retract:1 -id $targetId] \
@@ -811,6 +857,10 @@ snit::type tacky_otr {
     method Resend {msg} {
         set jid [dict get $msg chat_jid]
         set oid [dict get $msg own_id]
+        if {[$self FpChanged $jid]} {
+            $client message MarkOutgoingFailed $jid $oid otr_fingerprint_changed
+            return
+        }
         if {![dict exists $Chats $jid] || [$self StateOf $jid] ne "encrypted"
                 || [catch {::tacky::xmpp::otr::send [$self Session $jid] [dict get $msg body]} bodies]} {
             $client message MarkOutgoingFailed $jid $oid otr
@@ -867,7 +917,8 @@ snit::type tacky_otr {
         }
         set fresh [expr {![dict exists $Chats $jid]}]
         if {!$fresh} { $self DropSession $jid }
-        dict set Chats $jid [dict merge [$self Fresh] [dict create fp [$self PeerFp $jid]]]
+        set changed [$self FpChanged $jid]
+        dict set Chats $jid [dict merge [$self Fresh] [dict create fp [$self PeerFp $jid] fpchanged $changed]]
         dict set Chats $jid awaiting 1
         dict set Chats $jid known 1
         dict set Chats $jid armed 1
@@ -970,6 +1021,8 @@ snit::type tacky_otr {
         }
         set v [expr {!![string is true -strict [dict get $args -value]]}]
         $self RecordFingerprint $jid $fp [expr {$v ? "manual" : "untrusted"}]
+        # The user has seen this fingerprint: a change is acknowledged.
+        dict set Chats $jid fpchanged 0
         $self EmitState $jid
         return [$self TrustOf $jid $fp]
     }

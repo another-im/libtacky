@@ -688,3 +688,56 @@ test otr-verify-marks-only-the-fingerprint-compared \
         lappend out [c otr verify -jid $::otrt::RFULL -fingerprint [string tolower $fp] -value 1] \
             [c otr verify -jid $::otrt::RFULL -fingerprint [string map {" " ""} $fp] -value 0]
     } -result {{OTR FINGERPRINT_MISMATCH} untrusted manual untrusted}
+
+# ---- a changed fingerprint (AUDIT-2026-10-22 item 5) -------------------------------
+
+# A device with another key at romeo's full JID (whoever sits on the path):
+# it runs a key exchange with c over the wire, as a re-key while encrypted.
+# -> {session key}, the caller's to free.
+proc ::otrt::mitm {} {
+    set k [::tacky::crypto::otr::dsa_generate]
+    set m [::tacky::xmpp::otr::new -key $k]
+    set out [::tacky::xmpp::otr::start $m]
+    for {set i 0} {$i < 10 && [llength $out]} {incr i} {
+        c conn clear
+        foreach b $out { c conn feed [::otrt::chat $::otrt::RFULL $b] }
+        update
+        set out {}
+        foreach s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            lappend out {*}[dict get [::tacky::xmpp::otr::receive $m [xsearch $s body -get body]] send]
+        }
+    }
+    c conn clear
+    return [list $m $k]
+}
+
+test otr-a-changed-fingerprint-holds-the-chat-until-seen \
+    {a re-key with another key: <State> fingerprint_changed, a send stored failed (otr_fingerprint_changed) and nothing written, an edit refused; verify of the new fingerprint releases it, and the row sent then carries the fingerprint it went to} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ts0 [c message send -chat $::otrt::RFULL -body "before"]
+        ::otrt::pump
+        set before [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] sender_fp]
+        set ::_emitted {}
+        lassign [::otrt::mitm] m k
+        set newFp [c otr fingerprint -jid $::otrt::RFULL]
+        set out [list [expr {$before eq [string map {" " ""} [d otr fingerprint]]}] \
+            [dict get [::otrt::last $::otrt::JBARE otr <State>] -fingerprint_changed] \
+            [dict get [c otr state -jid $::otrt::RFULL] fingerprint_changed] \
+            [::otrt::state c $::otrt::RFULL] [expr {$newFp ne [d otr fingerprint]}]]
+        lappend out [::otrt::code {c message send -chat $::otrt::RFULL -body "held"}]
+        set row [lindex [c message messagestore rows $::otrt::RFULL] end]
+        lappend out [dict get $row server_status] [dict get $row fail_reason] \
+            [::otrt::code {c message edit -chat $::otrt::RFULL -timestamp $ts0 -body "x"}] \
+            [llength [c conn get_written]]
+        c otr verify -jid $::otrt::RFULL -fingerprint $newFp -value 0
+        lappend out [dict get [::otrt::last $::otrt::JBARE otr <State>] -fingerprint_changed]
+        c message send -chat $::otrt::RFULL -body "after"
+        set row [lindex [c message messagestore rows $::otrt::RFULL] end]
+        lappend out [dict get $row body] [expr {[dict get $row sender_fp] eq [string map {" " ""} $newFp]}] \
+            [llength [c conn get_written]]
+        ::tacky::xmpp::otr::close $m
+        ::tacky::crypto::otr::dsa_free $k
+        set out
+    } -result {1 1 1 encrypted 1 {OTR FINGERPRINT_CHANGED} failed otr_fingerprint_changed {OTR FINGERPRINT_CHANGED} 0 0 after 1 1}
