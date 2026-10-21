@@ -15,7 +15,14 @@
  * a space-separated list of NAME=CODE; a named function returns CODE without
  * calling the real one -- or, for one that returns a pointer, NULL; for
  * flock, -1 with errno CODE; for tacky_keyring_seal with CODE 0, success and
- * no buffer. A suite sets and unsets ::env(TACKY_FAULT) around the one
+ * no buffer. Three answer what no code alone can say: tacky_stream_poll
+ * with a CODE of 100 or more answers, every other call, OK and an event of
+ * kind CODE, which the core never sends (the real poll between);
+ * tacky_net_socket_poll with CODE 100 answers OK and not done (a wake with
+ * nothing), with a CODE above 100 OK and done, failed, of kind CODE - 100;
+ * tacky_stream_binding with CODE N answers TACKY_STREAM_E_LENGTH and N to a
+ * buffer shorter than N bytes, and to one long enough N bytes of 0x5a.
+ * A suite sets and unsets ::env(TACKY_FAULT) around the one
  * command it drives (Tcl's env array is the process environment, so the
  * change is seen at once). What it reaches is what no real input reaches: a
  * panic caught at the boundary, a code the binding does not know, an
@@ -104,8 +111,17 @@ int
 tacky_stream_poll(tacky_stream_t *s, tacky_stream_event_t *ev)
 {
     int code;
+    static int flip;
     REAL(tacky_stream_poll);
-    if (fault(__func__, &code)) return code;
+    if (fault(__func__, &code)) {
+        if (code < 100) return code;
+        flip = !flip;
+        if (flip) {
+            memset(ev, 0, sizeof *ev);
+            ev->kind = code;
+            return TACKY_STREAM_OK;
+        }
+    }
     return real(s, ev);
 }
 
@@ -148,8 +164,29 @@ tacky_net_socket_poll(tacky_net_socket_t *h, tacky_net_socket_event_t *ev)
 {
     int code;
     REAL(tacky_net_socket_poll);
-    if (fault(__func__, &code)) return code;
+    if (fault(__func__, &code)) {
+        if (code < 100) return code;
+        memset(ev, 0, sizeof *ev);
+        ev->fd = -1;
+        ev->done = code > 100;
+        ev->kind = code - 100;
+        return TACKY_NET_OK;
+    }
     return real(h, ev);
+}
+
+int
+tacky_stream_binding(tacky_stream_t *s, int type, uint8_t *out, size_t out_cap, size_t *out_len)
+{
+    int code;
+    REAL(tacky_stream_binding);
+    if (fault(__func__, &code)) {
+        *out_len = (size_t) code;
+        if (out_cap < (size_t) code) return TACKY_STREAM_E_LENGTH;
+        memset(out, 0x5a, (size_t) code);
+        return TACKY_STREAM_OK;
+    }
+    return real(s, type, out, out_cap, out_len);
 }
 
 int
@@ -178,6 +215,15 @@ tacky_keyring_seal(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
     REAL(tacky_keyring_seal);
     if (fault(__func__, &code)) return code;
     return real(key, nonce, aad, aad_len, plain, plain_len, out, out_len);
+}
+
+int
+tacky_keyring_random(uint8_t *out, size_t n)
+{
+    int code;
+    REAL(tacky_keyring_random);
+    if (fault(__func__, &code)) return code;
+    return real(out, n);
 }
 
 int

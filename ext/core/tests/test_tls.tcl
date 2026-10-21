@@ -262,15 +262,19 @@ puts "-- a channel below that stalls or fails"
 # answer EAGAIN while it is not (blockstall). Its next `readeintr` reads and
 # `writeeintr` writes, in any mode, answer EINTR, a signal interrupting the
 # socket (a reflected channel's error -4 is errno 4). It records the
-# interest the layer asks of it, and the blocking mode it is given.
-namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} budget 0 armed 0 blocking 1 posted 0 readeintr 0 writeeintr 0 }
+# interest the layer asks of it, and the blocking mode it is given, or,
+# with `refuse` set, refuses to be given one.
+namespace eval relay { variable mode pass until 0 sent 0 watch {} sock {} budget 0 armed 0 blocking 1 posted 0 readeintr 0 writeeintr 0 refuse 0 }
 proc relay::cmd {op chan args} {
     variable mode; variable until; variable sent; variable watch; variable sock; variable budget; variable armed
-    variable blocking; variable posted; variable readeintr; variable writeeintr
+    variable blocking; variable posted; variable readeintr; variable writeeintr; variable refuse
     switch -- $op {
         initialize { return {initialize finalize watch read write blocking} }
         finalize { catch {close $sock} }
-        blocking { set blocking [lindex $args 0] }
+        blocking {
+            if {$refuse} { error "the relay has one mode" }
+            set blocking [lindex $args 0]
+        }
         watch { set watch [lindex $args 0] }
         read {
             if {$readeintr > 0} { incr readeintr -1; return -code error -4 }
@@ -318,6 +322,7 @@ proc relay_open {args} {
     set relay::sent 0
     set relay::watch {}
     set relay::posted 0
+    set relay::refuse 0
     set r [chan create {read write} relay::cmd]
     tacky::core::net::tls::import $r -servername localhost -cafile $::pem {*}$args
     return $r
@@ -468,6 +473,31 @@ wait_for {[catch {collect $r}] || [info exists ::got(eof)] || [info exists ::got
 check "and so does a non-blocking one" {[info exists ::got(eof)] && [string match "HTTP/1.1 200*hello over tls" $::got(data)] && $relay::readeintr == 0}
 catch {close $r}
 
+# A channel below whose blocking mode cannot be set: a blocking handshake
+# reads it as it is, to the end, and a readable event on a blocking stack
+# reads it once.
+set r [relay_open]
+set relay::refuse 1
+check "a blocking handshake over a channel below with one mode completes" {[tacky::core::net::tls::handshake $r] == 1}
+catch {close $r}
+set r [relay_open]
+set relay::refuse 1
+set ::rdy 0
+fileevent $r readable {set ::rdy 1}
+chan postevent $r read
+update
+check "a readable event mid-handshake there sends the ClientHello and waits for more" {$relay::sent > 0 && [dict get [tacky::core::net::tls::status $r] handshake] eq "pending"}
+wait_for {[dict get [tacky::core::net::tls::status $r] handshake] eq "done" || [catch {chan postevent $r read}]} 5000
+check "and the events that follow finish the handshake" {[dict get [tacky::core::net::tls::status $r] handshake] eq "done"}
+catch {close $r}
+# A blocking read that meets the handshake and a channel below that fails:
+# the read raises the failure below, not a TLS error.
+set r [relay_open]
+set relay::mode readfail
+check "a blocking read meeting the handshake raises a failure below, not as TLS" {[catch {read $r 1} m o] && [lindex [dict get $o -errorcode] 0] ne "TACKY" && [errname {tacky::core::net::tls::status $r}] eq "OK"}
+catch {close $r}
+set relay::mode pass
+
 # The stack refuses to go on a channel whose own pending output cannot be
 # flushed: import fails and leaves the channel as it was.
 set relay::sock [socket localhost $::port]
@@ -613,6 +643,24 @@ set t0 [clock milliseconds]
 close $p
 set waited [expr {[clock milliseconds] - $t0}]
 check "a close waits on the pipe for what it holds, at most its bound (200 ms here)" {$waited >= 200 && $waited < 2000}
+# A pipe to a child that never reads, already full: the ClientHello waits
+# in the layer, and a blocking handshake waits on both of the pipeline's
+# descriptors, the one it reads and the one it writes, until its bound.
+set p [open "|sleep 3" r+]
+fconfigure $p -blocking 0 -translation binary
+# 16 writes of 4096 bytes, each atomic, fill a 64 KiB pipe to the byte.
+puts -nonewline $p [string repeat x 65536]
+flush $p
+# A non-blocking flush finishes in the background.
+check "the pipe below is full and nothing waits above it" {[wait_for {[chan pending output $p] == 0} 2000]}
+fconfigure $p -blocking 1
+tacky::core::net::tls::import $p -servername localhost -cafile $pem -handshake-wait-ms 200 -close-wait-ms 100
+set t0 [clock milliseconds]
+set rc [catch {tacky::core::net::tls::handshake $p} msg]
+set ms [expr {[clock milliseconds] - $t0}]
+check "a handshake whose ClientHello the pipe will not take ends at its bound ($ms ms)" {$rc == 1 && [string match {*did not finish within 200 ms*} $msg] && $ms >= 180 && $ms < 2000}
+fconfigure $p -blocking 0
+catch {close $p}
 check "-close-wait-ms wants milliseconds" {[errname {tacky::core::net::tls::import stdin -servername x -close-wait-ms soon}] eq "ARG" && [errname {tacky::core::net::tls::socket -close-wait-ms -1 localhost $port}] eq "ARG" && [errname {tacky::core::net::tls::socket -close-wait-ms 600001 localhost $port}] eq "ARG"}
 
 puts "-- peers that are not TLS"
@@ -765,6 +813,17 @@ puts $f {
         puts [list $::nested $rc $m]
         exit 0
     }
+    if {$what eq "event"} {
+        # The close comes from the read below that a readable event on the
+        # stack drives, mid-handshake.
+        set ::nestedScript {close $::r}
+        fileevent $::r readable {set ::x 1}
+        chan postevent $::r read
+        after 300 {set ::done 1}
+        vwait ::done
+        puts [list $::nested [catch {fconfigure $::r}]]
+        exit 0
+    }
     if {$what eq "blocking"} {
         # The close comes from the blocking-mode proc below, which a
         # blocking handshake calls to bound its wait.
@@ -776,6 +835,7 @@ puts $f {
             write {puts -nonewline $::r x; flush $::r}
             read {read $::r 1}
             close {close $::r}
+            handshake {tacky::core::net::tls::handshake $::r}
         } $what]
     }
     set t0 [clock milliseconds]
@@ -808,6 +868,10 @@ set out [reenter read]
 check "so is a read from there: $out" {[string match {*invalid argument*} [lindex $out 0 1]] && [lindex $out 0 0] == 1 && [lrange $out 1 2] eq {0 1}}
 set out [reenter close]
 check "a close from there frees nothing under the read, and the handshake ends as IO: $out" {[lindex $out 0 0] == 0 && [lindex $out 1] == 1 && [string match {*bad file*} [lindex $out 2]] && [lindex $out 3] < 1500}
+set out [reenter handshake]
+check "so is a handshake from there: $out" {[string match {*invalid argument*} [lindex $out 0 1]] && [lindex $out 0 0] == 1 && [lrange $out 1 2] eq {0 1}}
+set out [reenter event]
+check "a close from the read a readable event drives ends the handler, nothing touched after it: $out" {[lindex $out 0 0] == 0 && [lindex $out 1] == 1}
 set out [reenter blocking]
 check "so does a close from the blocking-mode proc below: $out" {[lindex $out 0 0] == 0 && [lindex $out 1] == 1 && [string match {*bad file*} [lindex $out 2]] && [lindex $out 3] < 1500}
 set out [reenter watch]

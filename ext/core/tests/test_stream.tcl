@@ -211,6 +211,14 @@ check "an override that is not a dict is Tcl's error" {[errname {tacky::core::st
 check "ignore_until is whole seconds" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x ignore_until soon}}}}] eq "TCL"}
 check "the core refuses a fingerprint that is not 32 bytes of hex" {[errname {tacky::core::stream connect $h1 {domain x overrides {{host x sha256 AB:CD}}}}] eq "ARG"}
 check "and an override without a host" {[errname {tacky::core::stream connect $h1 {domain x overrides {{sha256_hex 00}}}}] eq "ARG"}
+check "overrides that are no list are Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x overrides "\{"}}] eq "TCL"}
+check "a proxy that is no dict is Tcl's error" {[errname {tacky::core::stream connect $h1 {domain x proxy {host}}}] eq "TCL"}
+check "a proxy without a host, or with an empty one, is ARG" {[errmsg {tacky::core::stream connect $h1 {domain x proxy {port 1080}}}] eq "proxy takes a dict with a host and a port" && [errname {tacky::core::stream connect $h1 {domain x proxy {host {} port 1080}}}] eq "ARG"}
+check "a proxy's port is 1 to 65535, and required" {[errmsg {tacky::core::stream connect $h1 {domain x proxy {host h port 0}}}] eq "proxy's port must be 1 to 65535" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h port 65536}}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h}}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x proxy {host h port p}}}] eq "ARG"}
+# Every key well formed, the domain missing: the binding takes them all and
+# the core refuses the config.
+set full {endpoint tcp host 127.0.0.1 port 1 tls none step_timeout_ms 500 direct_tls 0 discover_websocket 0 proxy {host 127.0.0.1 port 1080 username u password p}}
+check "a full config with a proxy and its login gets past the binding to the core" {[errname {tacky::core::stream connect $h1 $full}] eq "ARG" && [string match {*domain*} [errmsg {tacky::core::stream connect $h1 $full}]] && [errname {tacky::core::stream connect $h1 [dict replace $full proxy {}]}] eq "ARG"}
 check "and a config with no domain" {[errname {tacky::core::stream connect $h1 {endpoint tcp host 127.0.0.1 port 1 tls none}}] eq "ARG"}
 check "and a TCP endpoint without a host, a WebSocket without a url" {[errname {tacky::core::stream connect $h1 {domain x endpoint tcp}}] eq "ARG" && [errname {tacky::core::stream connect $h1 {domain x endpoint websocket}}] eq "ARG"}
 check "the message is the core's" {[errmsg {tacky::core::stream connect $h1 {endpoint tcp host 127.0.0.1 port 1 tls none}}] ne ""}

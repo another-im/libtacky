@@ -40,6 +40,7 @@ check "a code the binding does not know is OTHER, with its number" {[lindex [fau
 set r [faulted tacky_keyring_seal=0 {tacky::core::keyring::native::seal $key $nonce "" plain}]
 check "OK with no buffer is a PANIC, never an empty answer" {[lindex $r 0] eq {TACKY tacky::core::keyring::native 5 PANIC} && [string match {*returned OK and no buffer*} [lindex $r 1]]}
 check "and the call answers again once nothing is faulted" {[string length [tacky::core::keyring::native::seal $key $nonce "" plain]] == 21}
+check "random that the library refuses is its code, no bytes" {[lindex [faulted tacky_keyring_random=5 {tacky::core::keyring::native::random 16}] 0] eq {TACKY tacky::core::keyring::native 5 PANIC} && [string length [tacky::core::keyring::native::random 16]] == 16}
 
 puts "-- the profile lock"
 set r [faulted flock=5 {tacky::core::keyring::native::lock_profile $dir}]

@@ -74,8 +74,12 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_keyring_faults.tcl $(COV_DIR)/ext/core && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_xml.tcl $(COV_DIR)/ext/core && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_xml_faults.tcl $(COV_DIR)/ext/core && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_json.tcl $(COV_DIR)/ext/core && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_json_faults.tcl $(COV_DIR)/ext/core && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_tls.tcl $(COV_DIR)/ext/core $(abspath $(TLS_TEST_SERVER)) && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_tls_faults.tcl $(COV_DIR)/ext/core $(abspath $(TLS_TEST_SERVER)) && \
+	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_net.tcl $(COV_DIR)/ext/core $(abspath $(TLS_TEST_SERVER)) && \
+	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_net_faults.tcl $(COV_DIR)/ext/core && \
 	$(TCLSH9) $(abspath $(EXT_SRC))/core/tests/test_stream.tcl $(COV_DIR)/ext/core $(abspath $(STREAM_RELAY)) && \
 	$(FAULT_RUN) $(abspath $(EXT_SRC))/core/tests/test_stream_faults.tcl $(COV_DIR)/ext/core && \
 	$(MAKE) -C $(abspath $(TACKY_DIR)) -f $(abspath $(firstword $(MAKEFILE_LIST))) EXT_DIR=$(COV_DIR)/ext \
