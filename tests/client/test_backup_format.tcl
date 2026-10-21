@@ -1136,7 +1136,7 @@ test backup-format-every-facet-of-a-stored-row-survives \
     } -result [list quoted=1 client-throughout=0 password=1 {facets=5 1 1 hi} raw=1 1 {thread=t1 p0} built=1 1 1 label=Romeo \
         {invite=link {{begin 0 end 5 uri xmpp:juliet@capulet.lit}} {kind call room call@muc.lit id inv1 inviter romeo@montague.lit video 1} call@muc.lit inv1 missed}]
 
-test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them} \
+test backup-format-stickers-travel {a sticker row's flag and pack, and the account's XEP-0449 packs -- a restricted one, which is on no node, included -- are in the document and back after a restore, the packs' stickers with them, and whether the server took each and the pack it replaces} \
     -setup {
         lassign [bf_dirs] root cfg data
         set files [bf_small_installation $root pw]
@@ -1147,6 +1147,12 @@ test backup-format-stickers-travel {a sticker row's flag and pack, and the accou
                         '{url https://ebala.net/sticker.webp type image name sticker.webp}', 1, 'EpRv28DHHzFrE4zd+xaNpVb4')}
             $db eval {INSERT INTO sticker_pack(account_id, id, hash, name, summary, restricted, position, xml)
                 VALUES (1, 'EpRv28DHHzFrE4zd+xaNpVb4', 'EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=', 'Cats', '', 1, 3, $pack)}
+            set open [string map {<restricted/> {} EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= ZZcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=} $pack]
+            set open2 [string map {ZZcdefghijklmnopqrstuvwxyz0123456789ABCDEFE= Abcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=} $open]
+            $db eval {INSERT INTO sticker_pack(account_id, id, hash, name, summary, restricted, position, xml, published, replaces)
+                VALUES (1, 'ZZcdefghijklmnopqrstuvwx', 'ZZcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=', 'Cats', '', 0, 4, $open, 0, 'Abcdefghijklmnopqrstuvwx'),
+                       (1, 'Abcdefghijklmnopqrstuvwx', 'Abcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=', 'Cats', '', 0, 5,
+                        $open2, 1, '')}
         }
     } -cleanup {
         file delete -force $root
@@ -1158,10 +1164,11 @@ test backup-format-stickers-travel {a sticker row's flag and pack, and the accou
         set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
         bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
             list [$db eval {SELECT sticker, sticker_pack FROM chat_message WHERE server_id = 's-1'}] \
-                [$db eval {SELECT id, name, restricted, position, xml = $pack FROM sticker_pack}] \
-                [$db eval {SELECT pack_id, id, mime, name, size, width, urls FROM sticker}]
+                [$db eval {SELECT id, name, restricted, position, xml = $pack FROM sticker_pack WHERE restricted = 1}] \
+                [$db eval {SELECT pack_id, id, mime, name, size, width, urls FROM sticker WHERE pack_id = 'EpRv28DHHzFrE4zd+xaNpVb4'}] \
+                [$db eval {SELECT id, published, replaces FROM sticker_pack WHERE restricted = 0 ORDER BY position}]
         }
-    } -result {{1 EpRv28DHHzFrE4zd+xaNpVb4} {EpRv28DHHzFrE4zd+xaNpVb4 Cats 1 3 1} {EpRv28DHHzFrE4zd+xaNpVb4 rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= image/webp 😺 7996 512 https://ebala.net/sticker.webp}}
+    } -result {{1 EpRv28DHHzFrE4zd+xaNpVb4} {EpRv28DHHzFrE4zd+xaNpVb4 Cats 1 3 1} {EpRv28DHHzFrE4zd+xaNpVb4 rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= image/webp 😺 7996 512 https://ebala.net/sticker.webp} {ZZcdefghijklmnopqrstuvwx 0 Abcdefghijklmnopqrstuvwx Abcdefghijklmnopqrstuvwx 1 {}}}
 
 test backup-format-bookmarks-travel-as-conferences-and-an-unreadable-one-verbatim \
     {bookmarks are Tcl dicts in the store and XEP-0402 conferences in the document, every field and the extensions subtree included; a value that is not a dict this build reads travels verbatim instead of being dropped} \

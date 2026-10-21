@@ -591,7 +591,9 @@ set ::tacky::core::storage::REVISION_SQL {
 # own node), and one row per sticker of it in the pack's order. A sticker's
 # id is the base64 of its file's sha-256 (its first hash's when it has no
 # sha-256); `hash` is that hash as `algo:base64`, `urls` and `suggest` Tcl
-# lists.
+# lists. `published` and `replaces` (STICKER_PACK_COLUMNS, 1.0.9): whether
+# the server has taken the pack on the account's own node, and the id of
+# the pack it took the place of (stickers.tcl add) while it has not.
 set ::tacky::core::storage::STICKER_SQL {
     CREATE TABLE IF NOT EXISTS sticker_pack (
         account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -602,6 +604,8 @@ set ::tacky::core::storage::STICKER_SQL {
         restricted  INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0,1)),
         position    INTEGER NOT NULL,
         xml         TEXT    NOT NULL,
+        published   INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0,1)),
+        replaces    TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, id)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS sticker (
@@ -620,6 +624,14 @@ set ::tacky::core::storage::STICKER_SQL {
         PRIMARY KEY (account_id, pack_id, position),
         FOREIGN KEY (account_id, pack_id) REFERENCES sticker_pack(account_id, id) ON DELETE CASCADE
     ) STRICT;
+}
+# sticker_pack's columns since 1.0.9, added in place to a table an older
+# build made (Migrate). A pack held before them counts as not published:
+# the first read of the node marks every one it holds, and republishes the
+# rest rather than forgetting them (stickers.tcl OnOwnItems).
+set ::tacky::core::storage::STICKER_PACK_COLUMNS {
+    published {INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0,1))}
+    replaces  {TEXT NOT NULL DEFAULT ''}
 }
 set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_PATCH_SQL@ $::tacky::core::storage::MESSAGE_PATCH_SQL \
@@ -772,7 +784,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
-        variable STICKER_COLUMNS; variable STICKER_SQL
+        variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
                                    $STICKER_COLUMNS] {
@@ -783,6 +795,12 @@ proc ::tacky::core::storage::Migrate {db path} {
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
             $db eval $STICKER_SQL
+            set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
+            foreach {col def} $STICKER_PACK_COLUMNS {
+                if {$col ni $packHas} {
+                    $db eval "ALTER TABLE sticker_pack ADD COLUMN $col $def"
+                }
+            }
         }
         return
     }

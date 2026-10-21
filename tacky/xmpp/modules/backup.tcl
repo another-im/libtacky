@@ -718,11 +718,15 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
         lappend client [Node module-state $NS_AIM [dict create module $r(module) key $r(key)] [B64 $r(value)]]
     }
     # The XEP-0449 packs (1.0.6), restricted ones included, which are on no
-    # node: each as its <pack/> as kept, with its id, hash and place.
-    $db eval {SELECT id, hash, restricted, position, xml FROM sticker_pack
+    # node: each as its <pack/> as kept, with its id, hash and place, and
+    # (1.0.9) whether the server took it on the account's node and the pack
+    # it is to replace there (stickers.tcl OnOwnItems).
+    $db eval {SELECT id, hash, restricted, position, xml, published, replaces FROM sticker_pack
               WHERE account_id = $acc ORDER BY position} r {
-        lappend client [Node sticker-pack $NS_AIM [dict create id $r(id) hash $r(hash) \
-            restricted $r(restricted) position $r(position)] $r(xml)]
+        set attrs [dict create id $r(id) hash $r(hash) restricted $r(restricted) \
+            position $r(position) published $r(published)]
+        if {$r(replaces) ne ""} { dict set attrs replaces $r(replaces) }
+        lappend client [Node sticker-pack $NS_AIM $attrs $r(xml)]
     }
     append out [ClientText $client] "    </user>\n"
     return $out
@@ -1846,9 +1850,15 @@ proc ::tacky_backup::ImportClientChild {el} {
             set summary [dict get $info summary]
             set restricted [expr {[Attr $el restricted] eq "1" || [dict get $info restricted] ? 1 : 0}]
             set position [IntAttr $el position 0]
+            # A document from before 1.0.9 says nothing of the node: the pack
+            # counts as not published, so the next login publishes it again
+            # rather than forgetting it when the node lacks it.
+            set published [expr {[Attr $el published] eq "1" ? 1 : 0}]
+            set replaces [Attr $el replaces]
             $db eval {INSERT OR REPLACE INTO sticker_pack(account_id, id, hash, name, summary,
-                          restricted, position, xml)
-                      VALUES ($acc, $id, $hash, $name, $summary, $restricted, $position, $xml)}
+                          restricted, position, xml, published, replaces)
+                      VALUES ($acc, $id, $hash, $name, $summary, $restricted, $position, $xml,
+                          $published, $replaces)}
             $db eval {DELETE FROM sticker WHERE account_id = $acc AND pack_id = $id}
             set n 0
             foreach stk [dict get $info stickers] {
