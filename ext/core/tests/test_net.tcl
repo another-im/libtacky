@@ -111,6 +111,14 @@ check "an empty host is ARG" {[errname {tacky::core::net::socket::connect {} 1 -
 check "a host with a NUL in it is ARG" {[errname {tacky::core::net::socket::connect "local\0host" 1 -command cb}] eq "ARG"}
 check "a host with a lone surrogate is ARG" {[errname {tacky::core::net::socket::connect "a\ud800b" 1 -command cb}] eq "ARG"}
 check "the errorcode is {TACKY tacky::core::net::socket 1 ARG}" {[errcode {tacky::core::net::socket::connect localhost 0 -command cb}] eq {TACKY tacky::core::net::socket 1 ARG}}
+check "a -proxy that is no dict is ARG" {[errname {tacky::core::net::socket::connect localhost 1 -proxy "a \{" -command cb}] eq "ARG" && [errmsg {tacky::core::net::socket::connect localhost 1 -proxy "a \{" -command cb}] eq "-proxy takes a dict with a host and a port"}
+check "a -proxy without a host, or with an empty one, is ARG" {[errname {tacky::core::net::socket::connect localhost 1 -proxy {port 1080} -command cb}] eq "ARG" && [errname {tacky::core::net::socket::connect localhost 1 -proxy {host {} port 1080} -command cb}] eq "ARG"}
+check "a -proxy host with a NUL in it is ARG" {[errname {tacky::core::net::socket::connect localhost 1 -proxy [list host "a\0b" port 1080] -command cb}] eq "ARG"}
+foreach p {{} 0 65536 x} {
+    check "a -proxy port of \"$p\" is ARG" {[errmsg {tacky::core::net::socket::connect localhost 1 -proxy [list host 127.0.0.1 {*}[expr {$p eq "" ? "" : [list port $p]}]] -command cb}] eq "-proxy's port must be 1 to 65535"}
+}
+check "a -proxy username that is not text is ARG" {[errmsg {tacky::core::net::socket::connect localhost 1 -proxy [list host 127.0.0.1 port 1080 username "u\ud800"] -command cb}] eq "-proxy's username must be text"}
+check "a -proxy password that is not text is ARG" {[errmsg {tacky::core::net::socket::connect localhost 1 -proxy [list host 127.0.0.1 port 1080 username u password "p\0w"] -command cb}] eq "-proxy's password must be text"}
 check "cancel wants one token" {[string match {wrong # args*} [errmsg {tacky::core::net::socket::cancel}]] && [string match {wrong # args*} [errmsg {tacky::core::net::socket::cancel a b}]]}
 check "cancel of a token that never was is nothing" {[errname {tacky::core::net::socket::cancel tackysocket999999}] eq "OK"}
 check "no CB came of any refused call" {[array size got] == 0}
@@ -202,6 +210,22 @@ after 300
 tacky::core::net::socket::cancel $t
 check "a cancel after the socket connected and before CB is cancelled" {[wait_for {[info exists ::got($t)]}] && [dict get [lindex $got($t) 0] kind] eq "cancelled" && ![dict exists [lindex $got($t) 0] channel]}
 
+puts "-- a SOCKS5 proxy"
+# A proxy that reads the client's greeting and hangs up: the proxy is what
+# is dialled, the host never looked up here.
+set ::greeting ""
+proc socks_accept {c a p} {
+    fconfigure $c -blocking 0 -translation binary
+    fileevent $c readable [list apply {{c} { append ::greeting [read $c]; close $c }} $c]
+}
+set sl [socket -server socks_accept -myaddr 127.0.0.1 0]
+set sport [lindex [fconfigure $sl -sockname] 2]
+set t [tacky::core::net::socket::connect never.invalid 80 -proxy [list host 127.0.0.1 port $sport username u password p] -command {cb socks}]
+check "a connect through a proxy that hangs up fails, after the proxy heard the greeting" {[wait_for {[info exists ::got($t)]}] && [dict get [lindex $got($t) 0] ok] == 0 && [string index $::greeting 0] eq "\x05"}
+close $sl
+set t [tacky::core::net::socket::connect 127.0.0.1 $dead -proxy "" -command {cb noproxy}]
+check "an empty -proxy is none: the host itself is dialled" {[wait_for {[info exists ::got($t)]}] && [dict get [lindex $got($t) 0] kind] eq "refused"}
+
 puts "-- CB's own behaviour"
 proc cb_cancels {token d} { set ::inner [catch {tacky::core::net::socket::cancel $token}]; lappend ::got($token) $d }
 set t [tacky::core::net::socket::connect 127.0.0.1 $p4 -command cb_cancels]
@@ -229,6 +253,18 @@ $child eval {tacky::core::net::socket::connect {*}$t2 -command {set ::x}}
 interp delete $child
 after 300 {set ::tick 0}; vwait ::tick
 check "is deleted cleanly, and this one goes on" {[dict get [dial 127.0.0.1 $p4] ok] == 1}
+# Deleted by the first of two CBs whose deliveries are both queued: the
+# second finds its connect gone and calls nothing.
+set child [interp create]
+$child eval [list lappend auto_path $extdir]
+$child eval {package require tacky::core}
+set ::kidcbs 0
+interp alias $child cb {} apply {{child t d} { incr ::kidcbs; interp delete $child }} $child
+$child eval [list tacky::core::net::socket::connect 127.0.0.1 $p4 -command cb]
+$child eval [list tacky::core::net::socket::connect 127.0.0.1 $p4 -command cb]
+after 300
+after 300 {set ::tick 0}; vwait ::tick
+check "deleted from a CB with another delivery queued: that one calls nothing" {$::kidcbs == 1 && ![interp exists $child]}
 
 puts "-- TLS stacked on the channel"
 set pem [file join $tmpd cert.pem]

@@ -57,8 +57,30 @@ unset ::env(TACKY_FAULT)
 after 200 {set ::tick 0}; vwait ::tick
 check "and only once" {[llength $got($t)] == 1}
 
+puts "-- a poll that says what the library never says"
+set ::env(TACKY_FAULT) tacky_net_socket_poll=142
+set t [tacky::core::net::socket::connect 127.0.0.1 $port -command cb]
+check "a failure of a kind the binding does not know is kind io" {[wait_for {[info exists ::got($t)]}] && [dict get [lindex $got($t) 0] ok] == 0 && [dict get [lindex $got($t) 0] kind] eq "io"}
+unset ::env(TACKY_FAULT)
+# A wake whose poll answers not done: nothing is delivered, and the connect
+# waits for the next wake, which this one never has. Deleting its
+# interpreter frees it.
+set kid [interp create]
+$kid eval [list lappend auto_path $extdir]
+$kid eval {package require tacky::core}
+set ::kidgot {}
+interp alias $kid cb {} lappend ::kidgot
+set ::env(TACKY_FAULT) tacky_net_socket_poll=100
+set t [$kid eval [list tacky::core::net::socket::connect 127.0.0.1 $port -command cb]]
+after 300 {set ::tick 0}; vwait ::tick
+unset ::env(TACKY_FAULT)
+check "a poll that is not done delivers nothing" {$::kidgot eq {}}
+interp delete $kid
+after 100 {set ::tick 0}; vwait ::tick
+check "and its interpreter goes cleanly, with no CB" {$::kidgot eq {}}
+
 puts "-- a cancel the library refuses"
-foreach {code name} {2 STATE 4 PANIC 77 OTHER} {
+foreach {code name} {1 ARG 2 STATE 3 IO 4 PANIC 77 OTHER} {
     set t [tacky::core::net::socket::connect 10.255.255.1 9 -timeout 10000 -command cb]
     set r [faulted tacky_net_socket_cancel=$code {tacky::core::net::socket::cancel $t}]
     check "tacky_net_socket_cancel's $code is $name" {[lindex $r 0] eq [list TACKY tacky::core::net::socket $code $name]}

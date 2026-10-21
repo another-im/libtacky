@@ -63,6 +63,10 @@ check "a slot name it does not know is ARG at the native command" {[errname {tac
 check "a dek of the wrong length is ARG at the native command" {[errname {tacky::core::keyring::native::set_autolock $keys 1 short}] eq "ARG"}
 check "bytes that are not bytes are a Tcl error" {[errname {tacky::core::keyring::native::seal [string repeat \u2603 32] [string repeat n 24] "" ""}] in {TCL ARG}}
 check "the raw exists answers a boolean" {[tacky::core::keyring::native::exists $keys] == 0}
+check "new's pending_rekey that is not a boolean is ARG at the native command" {[errname {tacky::core::keyring::native::new $keys {kind passphrase secret x} maybe}] eq "ARG" && [string match {pending_rekey: *} [errmsg {tacky::core::keyring::native::new $keys {kind passphrase secret x} maybe}]] && ![file exists $keys]}
+check "set_slot with a secret that is not a dict is ARG at the native command" {[errname {tacky::core::keyring::native::set_slot $keys "\{" [string repeat d 32]}] eq "ARG" && [string match {secret: *} [errmsg {tacky::core::keyring::native::set_slot $keys "\{" [string repeat d 32]}]]}
+check "set_pending_rekey's flag that is not a boolean is ARG at the native command" {[errname {tacky::core::keyring::native::set_pending_rekey $keys maybe}] eq "ARG" && [string match {pending: *} [errmsg {tacky::core::keyring::native::set_pending_rekey $keys maybe}]]}
+check "argon2id's counts that are not counts are ARG at the native command, named" {[errname {tacky::core::keyring::native::argon2id x [string repeat s 16] -1 2 1}] eq "ARG" && [errmsg {tacky::core::keyring::native::argon2id x [string repeat s 16] 64 4294967296 1}] eq "t: expected a count" && [errmsg {tacky::core::keyring::native::argon2id x [string repeat s 16] 64 2 many}] eq "p: expected a count"}
 
 # =============================================================================
 puts "-- the keyring file: passphrase"

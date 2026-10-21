@@ -23,6 +23,12 @@ proc faulted {spec script} {
     return [expr {$rc ? [dict get $opts -errorcode] : ""}]
 }
 
+# What a script answered under TACKY_FAULT=SPEC.
+proc faulted_value {spec script} {
+    set ::env(TACKY_FAULT) $spec
+    try { uplevel 1 $script } finally { unset ::env(TACKY_FAULT) }
+}
+
 puts "-- new"
 check "a stream that cannot be made is PANIC" {[faulted tacky_stream_new=1 {tacky::core::stream new -command list}] eq {TACKY tacky::core -6 PANIC}}
 set h [tacky::core::stream new -command list]
@@ -61,6 +67,30 @@ vwait ::tick
 check "the failed poll is a background error, PANIC, with the core's words" {[lindex $::bg 0] eq {TACKY tacky::core -6 PANIC} && [lindex $::bg 1] ne ""}
 check "nothing more from that handle: its real CLOSED is not polled" {[llength $::evs] == 1}
 check "and the handle still answers" {[dict exists [tacky::core::stream stats $h] bytes_in]}
+tacky::core::stream destroy $h
+
+puts "-- an event of a kind the binding does not know"
+# Every other poll answers kind 200, which no core sends: it is skipped, and
+# the real events between arrive as they would.
+set ::evs {}
+set ::bg {}
+set h [tacky::core::stream new -command on_ev]
+set ::env(TACKY_FAULT) tacky_stream_poll=200
+tacky::core::stream connect $h [list domain example.test endpoint tcp host 127.0.0.1 port $deadport tls none]
+set tid [after 5000 {set ::tick timeout}]
+while {"closed" ni [lmap e $::evs {lindex $e 0}] && $::tick ne "timeout"} { vwait ::tick }
+after cancel $tid
+unset ::env(TACKY_FAULT)
+check "the unknown kind is skipped: closed arrives, and only known kinds" {[lindex $::evs end 0] eq "closed" && [llength [lmap e $::evs {expr {[lindex $e 0] in {log trace closed} ? [continue] : 1}}]] == 0}
+check "and no background error came of it" {$::bg eq {}}
+tacky::core::stream destroy $h
+
+puts "-- a binding longer than the buffer"
+set h [tacky::core::stream new -command list]
+set b [faulted_value tacky_stream_binding=80 {tacky::core::stream binding $h end-point}]
+check "is asked for again with room, and comes back whole" {$b eq [string repeat Z 80]}
+set b [faulted_value tacky_stream_binding=32 {tacky::core::stream binding $h exporter}]
+check "and one that fits needs no second call" {$b eq [string repeat Z 32]}
 tacky::core::stream destroy $h
 
 puts ""
