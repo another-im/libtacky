@@ -190,7 +190,8 @@ namespace eval ::tacky::core::wire {
             create join leave list
         }
         stickers {
-            add import_pack packs remove_pack send
+            add catalogue create_pack fetch_pack import_pack packs remove_pack
+            send
         }
         storage {
             cancel_pending clear_device_key clear_pin decrypt destroy encrypt
@@ -587,7 +588,10 @@ namespace eval ::tacky::core::wire {
         spaces/join {acc jid}
         spaces/leave {acc jid}
         spaces/list {acc}
-        stickers/add {acc url}
+        stickers/add {acc}
+        stickers/catalogue {acc}
+        stickers/create_pack {acc files name}
+        stickers/fetch_pack {acc uri}
         stickers/import_pack {acc uri}
         stickers/packs {acc}
         stickers/remove_pack {acc id}
@@ -739,6 +743,8 @@ namespace eval ::tacky::core::wire {
         roster/item {groups list}
         search/services {refresh bool}
         search/submit {form dict values dict}
+        stickers/catalogue {refresh bool}
+        stickers/create_pack {files list_dict}
         storage/export {passwords bool}
         storage/set_autolock {seconds int}
         stories/publish {expires int}

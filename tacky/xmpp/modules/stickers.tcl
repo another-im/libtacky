@@ -2,7 +2,23 @@
 # kept in its store and on its own PEP node, and a sticker sent as a message.
 #
 # tacky stickers packs -acc $acc                 -> list of StickerPack
-#     The packs the account holds, in the order they came.
+#     The packs the account holds, in the order they came, each with `held`
+#     1 and `uri` its import URI on the account's own node ('' for a
+#     restricted one, which is never published there).
+# tacky stickers fetch_pack -acc $acc -uri $uri   -> StickerPack
+#     The pack at $uri (as import_pack takes it), read and checked as
+#     import_pack does, but neither kept nor published: a preview. `uri` is
+#     $uri, `held` whether the account holds a pack of that id.
+# tacky stickers catalogue -acc $acc ?-jid $service? ?-refresh 0|1?
+#                                                -> list of StickerPack
+#     The public packs: the items of node urn:xmpp:stickers:0 on $service,
+#     by default pubsub.<the account's domain>, each read as a pack (one
+#     that does not read, or is served under an item id its hash does not
+#     make, is left out), with `uri` its URI there and `held`. A service or
+#     node that is not there is the empty list; another refusal the error.
+#     Nothing is cached: each call reads the node (-refresh changes
+#     nothing). An admin publishes to it with `tackyd stickers publish`
+#     (tacky/programs/stickers.tcl).
 # tacky stickers import_pack -acc $acc -uri $uri -> the pack's id
 #     $uri is the XEP's pubsub item URI,
 #     xmpp:JID?pubsub;action=retrieve;node=NODE;item=ID (the item fetched
@@ -15,9 +31,11 @@
 #     It is kept, published to the account's own node under the same item
 #     id unless it carries <restricted/>, and <PacksChanged> goes out.
 #     Answered once kept; the publish follows.
-# tacky stickers add -acc $acc -url $url ?-name $text? ?-pack_id $id?
+# tacky stickers add -acc $acc -url $url|-path $path ?-name $text? ?-pack_id $id?
 #                                                -> the sticker's id
-#     One image at an https: URL, fetched (at most MaxStickerBytes), its
+#     One image at an https: URL, fetched (at most MaxStickerBytes), or a
+#     file on this machine, uploaded (XEP-0363, as message send_file
+#     uploads) for its URL; its
 #     sha-256 taken and its media type and size in pixels read off its
 #     first bytes (PNG, WebP, GIF, JPEG; AVIF by type alone), added as an
 #     item to the pack $pack_id names, or to the account's "My stickers"
@@ -27,6 +45,17 @@
 #     a new id: the new item is published and the old one retracted, and
 #     <PacksChanged> goes out. The same file already in the pack changes
 #     nothing and answers its id.
+# tacky stickers create_pack -acc $acc -name $name ?-summary $text?
+#                            -files {{path P ?name N?} ...}  -> the pack's id
+#     A new pack of the images at those paths (1 to MaxCreateFiles, each
+#     at most MaxStickerBytes, read as add reads one): each uploaded in
+#     turn (XEP-0363), its <desc/> its name or else its file's name without
+#     the extension, the pack hashed (PackHash), kept, published to the
+#     account's own node as import_pack publishes, and <PacksChanged>. The
+#     same file twice is one sticker. Internal: -catalogue JID publishes it
+#     as item <id> of urn:xmpp:stickers:0 on that pubsub service instead
+#     (the node created first, with CatalogueConfig, when it is not there),
+#     and keeps nothing: what `tackyd stickers publish` does.
 # tacky stickers remove_pack -acc $acc -id $id
 #     Forget a pack and retract it from the account's own node; answered
 #     once the server has (its refusal is the error; the pack is gone here
@@ -72,9 +101,19 @@ snit::type tacky_stickers {
     typevariable MaxPackBytes 1048576
     typevariable MaxStickerBytes 4194304
     typevariable MaxStickers 512
+    # The most files one create_pack takes.
+    typevariable MaxCreateFiles 120
     typevariable FetchTimeoutMs 30000
     typevariable PublishOptions {pubsub#persist_items true pubsub#max_items max
                                  pubsub#access_model open}
+    # A catalogue node's configuration (create_pack -catalogue): anyone
+    # reads it, its publishers alone write it, and it keeps every pack.
+    typevariable CatalogueConfig {pubsub#access_model open pubsub#persist_items true
+                                  pubsub#max_items max pubsub#publish_model publishers}
+    typevariable NS_PUBSUB_OWNER http://jabber.org/protocol/pubsub#owner
+    # A catalogue that is not there: these answers are the empty list.
+    typevariable Absent {item-not-found service-unavailable remote-server-not-found
+                         feature-not-implemented recipient-unavailable}
 
     variable client
     option -client -readonly yes
@@ -98,6 +137,7 @@ snit::type tacky_stickers {
     tackymethod packs {args} {
         set db [$self Db]
         set acc [$client account_id]
+        set own [jid bare [$client cget -jid]]
         set out {}
         foreach {id hash name summary restricted} [$db eval {
                 SELECT id, hash, name, summary, restricted FROM sticker_pack
@@ -110,19 +150,49 @@ snit::type tacky_stickers {
                     size $size width $width height $height \
                     url [lindex $urls 0] suggest $suggest]
             }
+            set uri [expr {$restricted ? "" : [StickerPackUri $own $NS $id]}]
             lappend out [dict create id $id hash $hash name $name summary $summary \
-                restricted $restricted stickers $stickers]
+                restricted $restricted held 1 uri $uri stickers $stickers]
         }
         return $out
     }
 
     method import_pack {args} {
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        $self Retrieve import_pack [dict get $args -uri] \
+            [mymethod Import] $command $onerror
+    }
+
+    method fetch_pack {args} {
         set uri [string trim [dict get $args -uri]]
         set command [dict getdef $args -command ""]
         set onerror [dict getdef $args -onerror ""]
+        $self Retrieve fetch_pack $uri [mymethod Preview $uri] $command $onerror
+    }
+
+    # The pack fetch_pack was asked for, read as Import reads it.
+    method Preview {uri pack itemId command onerror} {
+        if {[catch {ParsePack $pack} info]} {
+            Fail $onerror "The sticker pack cannot be read: $info"
+            return
+        }
+        if {$itemId ne "" && $itemId ne [dict get $info id]} {
+            Fail $onerror "The sticker pack is served as item $itemId, but its <hash/> makes its id [dict get $info id]"
+            return
+        }
+        Answer $command [PackView $info $uri [$self Has [dict get $info id]]]
+    }
+
+    # The <pack/> at $uri, an xmpp: pubsub item URI or an https: URL, handed
+    # to $then as `{*}$then PACK ITEMID $command $onerror` (ITEMID "" for a
+    # document that names none); a fetch that fails goes to $onerror. A URI
+    # that is neither is the error, raised now, named for $who.
+    method Retrieve {who uri then command onerror} {
+        set uri [string trim $uri]
         if {[regexp -nocase {^xmpp:} $uri]} {
             if {[catch {::tacky::XmppUri $uri} parsed]} {
-                error "stickers import_pack: $parsed"
+                error "stickers $who: $parsed"
             }
             set from [dict get $parsed jid]
             set params [dict get $parsed params]
@@ -130,23 +200,23 @@ snit::type tacky_stickers {
             set item [dict getdef $params item ""]
             if {[dict get $parsed action] ne "pubsub" || ![jid valid $from]
                     || $node eq "" || $item eq ""} {
-                error "stickers import_pack: not a pubsub item URI (xmpp:JID?pubsub;action=retrieve;node=...;item=...): $uri"
+                error "stickers $who: not a pubsub item URI (xmpp:JID?pubsub;action=retrieve;node=...;item=...): $uri"
             }
             $client iq request -type get -to $from \
                 -payload [j pubsub -ns $NS_PUBSUB {
                     j items -node $node { j item -id $item }
                 }] \
-                -command [mymethod OnItemFetched $from $node $item $command $onerror]
+                -command [mymethod OnItemFetched $from $node $item $then $command $onerror]
             return
         }
         if {[regexp -nocase {^https?://} $uri]} {
-            $self Fetch $uri "" $MaxPackBytes [mymethod OnDocumentFetched $uri $command $onerror]
+            $self Fetch $uri "" $MaxPackBytes [mymethod OnDocumentFetched $uri $then $command $onerror]
             return
         }
-        error "stickers import_pack: give an xmpp: pubsub item URI or an https: URL, not \"$uri\""
+        error "stickers $who: give an xmpp: pubsub item URI or an https: URL, not \"$uri\""
     }
 
-    method OnItemFetched {from node itemId command onerror stanza} {
+    method OnItemFetched {from node itemId then command onerror stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             Fail $onerror "Could not fetch the sticker pack $itemId from $from: [stanza_error_text $stanza]"
             return
@@ -157,10 +227,10 @@ snit::type tacky_stickers {
             Fail $onerror "$from has no sticker pack $itemId on $node"
             return
         }
-        $self Import $pack $itemId $command $onerror
+        {*}$then $pack $itemId $command $onerror
     }
 
-    method OnDocumentFetched {uri command onerror result} {
+    method OnDocumentFetched {uri then command onerror result} {
         if {[dict get $result status] ne "ok" || [dict get $result code] < 200
                 || [dict get $result code] > 299} {
             Fail $onerror "Could not fetch the sticker pack at $uri: [FetchError $result]"
@@ -182,7 +252,49 @@ snit::type tacky_stickers {
             Fail $onerror "The document at $uri holds no <pack xmlns='$NS'/>"
             return
         }
-        $self Import $pack $itemId $command $onerror
+        {*}$then $pack $itemId $command $onerror
+    }
+
+    # -- the catalogue -------------------------------------------------------
+
+    method catalogue {args} {
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        set service [string trim [dict getdef $args -jid ""]]
+        if {$service eq ""} {
+            set service pubsub.[jid domain [$client cget -jid]]
+        }
+        if {![jid valid $service]} {
+            error "stickers catalogue: not a JID: \"$service\""
+        }
+        $client iq request -type get -to $service \
+            -payload [j pubsub -ns $NS_PUBSUB { j items -node $::tacky_stickers::NS }] \
+            -command [mymethod OnCatalogue $service $command $onerror]
+    }
+
+    method OnCatalogue {service command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            if {[dict get [stanza_error $stanza] condition] in $Absent} {
+                Answer $command {}
+                return
+            }
+            Fail $onerror "Could not read the sticker packs of $service: [stanza_error_text $stanza]"
+            return
+        }
+        set out {}
+        set seen {}
+        foreach item [xsearch $stanza pubsub items item] {
+            set itemId [xsearch $item -get @id]
+            set pack [lindex [xsearch $item pack -ns $NS] 0]
+            if {$pack eq "" || [catch {ParsePack $pack} info]
+                    || [dict get $info id] ne $itemId || $itemId in $seen} {
+                jlog debug "stickers: the catalogue $service's item $itemId is no pack; left out"
+                continue
+            }
+            lappend seen $itemId
+            lappend out [PackView $info [StickerPackUri $service $NS $itemId] [$self Has $itemId]]
+        }
+        Answer $command $out
     }
 
     # Verify, keep, publish (unless restricted) and announce a pack fetched
@@ -238,18 +350,15 @@ snit::type tacky_stickers {
     }
 
     method add {args} {
-        set url [string trim [dict get $args -url]]
+        set url [string trim [dict getdef $args -url ""]]
+        set path [dict getdef $args -path ""]
         set command [dict getdef $args -command ""]
         set onerror [dict getdef $args -onerror ""]
-        if {![regexp -nocase {^https?://[^/?#]+} $url]} {
-            error "stickers add: -url must be an https: URL (plain http only to this machine), not \"$url\""
+        if {($url eq "") == ($path eq "")} {
+            error "stickers add: give -url or -path, one of them"
         }
-        # The image's bytes land in a file: a memory answer is text (UTF-8,
-        # tacky::http Complete) and would not be the image. A backend that
-        # writes no file (the browser worker's `memory`, `none`) cannot add.
-        set backend [[$client cget -owner] transfer cget -backend]
-        if {$backend ni {builtin host}} {
-            error "stickers add: the transfer backend `$backend` writes no files; the image cannot be fetched here"
+        if {$url ne "" && ![regexp -nocase {^https?://[^/?#]+} $url]} {
+            error "stickers add: -url must be an https: URL (plain http only to this machine), not \"$url\""
         }
         set packId [dict getdef $args -pack_id ""]
         if {$packId ne ""} {
@@ -261,10 +370,28 @@ snit::type tacky_stickers {
             }
         }
         set name [string trim [dict getdef $args -name ""]]
-        set tmp [file tempfile path tackysticker-]
+        if {$path ne ""} {
+            # A file here: read and checked now, uploaded for its URL.
+            set img [ReadImage $path "stickers add"]
+            if {$name eq ""} { set name [dict get $img desc] }
+            $self Upload $path [mymethod OnStickerUploaded $img $name $packId $command $onerror] $onerror
+            return
+        }
+        # The image's bytes land in a file: a memory answer is text (UTF-8,
+        # tacky::http Complete) and would not be the image. A backend that
+        # writes no file (the browser worker's `memory`, `none`) cannot add.
+        set backend [[$client cget -owner] transfer cget -backend]
+        if {$backend ni {builtin host}} {
+            error "stickers add: the transfer backend `$backend` writes no files; the image cannot be fetched here"
+        }
+        set tmp [file tempfile tmpPath tackysticker-]
         close $tmp
-        $self Fetch $url $path $MaxStickerBytes \
-            [mymethod OnStickerFetched $url $path $name $packId $command $onerror]
+        $self Fetch $url $tmpPath $MaxStickerBytes \
+            [mymethod OnStickerFetched $url $tmpPath $name $packId $command $onerror]
+    }
+
+    method OnStickerUploaded {img name packId command onerror url} {
+        $self AddImage $url [dict get $img bytes] $name $packId $command $onerror
     }
 
     method OnStickerFetched {url path name packId command onerror result} {
@@ -284,8 +411,7 @@ snit::type tacky_stickers {
             Fail $onerror "The sticker at $url is empty"
             return
         }
-        lassign [ImageInfo $bytes] mime width height
-        if {$mime eq ""} {
+        if {[ImageInfo $bytes] eq ""} {
             Fail $onerror "The file at $url is not an image a sticker can be (PNG, WebP, GIF, JPEG or AVIF)"
             return
         }
@@ -293,6 +419,13 @@ snit::type tacky_stickers {
             set name [file rootname [attachment_display_name $url]]
             if {$name eq ""} { set name sticker }
         }
+        $self AddImage $url $bytes $name $packId $command $onerror
+    }
+
+    # Add the image $bytes, fetched from $url, as sticker $name of pack
+    # $packId ("" for our own): add's second half.
+    method AddImage {url bytes name packId command onerror} {
+        lassign [ImageInfo $bytes] mime width height
         set hash [binary encode base64 [::tacky::crypto::digest sha-256 $bytes]]
         # The pack it goes to: the one named, else ours by its name.
         if {$packId eq ""} {
@@ -315,18 +448,7 @@ snit::type tacky_stickers {
         } else {
             set old [j pack -ns $NS { j name -ns $::tacky_stickers::NS -body $::tacky_stickers::OwnPackName }]
         }
-        set item [j item -ns $NS {
-            j file -ns $::tacky_stickers::NS_META {
-                j media-type -body $mime
-                j desc -body $name
-                j size -body [string length $bytes]
-                if {$width > 0 && $height > 0} { j dimensions -body ${width}x$height }
-                j hash -ns $::tacky_stickers::NS_HASHES -algo sha-256 -body $hash
-            }
-            j sources -ns $::tacky_stickers::NS_SFS {
-                j url-data -ns $::tacky_stickers::NS_URLDATA -target $url
-            }
-        }]
+        set item [NewItem $mime $name [string length $bytes] $width $height $hash $url]
         if {[llength [xsearch $old item -ns $NS]] >= $MaxStickers} {
             Fail $onerror "The sticker pack is full ($MaxStickers stickers)"
             return
@@ -350,6 +472,152 @@ snit::type tacky_stickers {
         $self Publish $newId $pack "" $then
         $client emit stickers <PacksChanged>
         Answer $command $hash
+    }
+
+    # -- making a pack ---------------------------------------------------------
+
+    method create_pack {args} {
+        set command [dict getdef $args -command ""]
+        set onerror [dict getdef $args -onerror ""]
+        set name [string trim [dict get $args -name]]
+        set summary [string trim [dict getdef $args -summary ""]]
+        set catalogue [string trim [dict getdef $args -catalogue ""]]
+        if {$name eq ""} { error "stickers create_pack: the pack needs a name" }
+        if {$catalogue ne "" && ![jid valid $catalogue]} {
+            error "stickers create_pack: not a JID: \"$catalogue\""
+        }
+        set files [dict get $args -files]
+        if {[llength $files] == 0} { error "stickers create_pack: no files" }
+        if {[llength $files] > $MaxCreateFiles} {
+            error "stickers create_pack: [llength $files] files, at most $MaxCreateFiles"
+        }
+        # Every file read and checked before anything is uploaded; the same
+        # image twice is one sticker.
+        set imgs {}
+        set hashes {}
+        foreach f $files {
+            if {[catch {dict get $f path} path] || $path eq ""} {
+                error "stickers create_pack: each file is {path P ?name N?}"
+            }
+            set img [ReadImage $path "stickers create_pack"]
+            set desc [string trim [dict getdef $f name ""]]
+            if {$desc ne ""} { dict set img desc $desc }
+            if {[dict get $img hash] in $hashes} continue
+            lappend hashes [dict get $img hash]
+            dict set img path $path
+            lappend imgs $img
+        }
+        $self CreateNext $name $summary $catalogue $imgs {} $command $onerror
+    }
+
+    # Upload the first of $imgs, then the rest; $items the pack's items so
+    # far. With none left, the pack is made.
+    method CreateNext {name summary catalogue imgs items command onerror} {
+        if {[llength $imgs] == 0} {
+            $self CreateDone $name $summary $catalogue $items $command $onerror
+            return
+        }
+        set img [lindex $imgs 0]
+        $self Upload [dict get $img path] \
+            [mymethod OnCreateUploaded $name $summary $catalogue $imgs $items $command $onerror] \
+            $onerror
+    }
+
+    method OnCreateUploaded {name summary catalogue imgs items command onerror url} {
+        set img [lindex $imgs 0]
+        lassign [ImageInfo [dict get $img bytes]] mime width height
+        lappend items [NewItem $mime [dict get $img desc] [string length [dict get $img bytes]] \
+            $width $height [dict get $img hash] $url]
+        $self CreateNext $name $summary $catalogue [lrange $imgs 1 end] $items $command $onerror
+    }
+
+    method CreateDone {name summary catalogue items command onerror} {
+        set pack [MakePack $name $summary $items]
+        if {[catch {ParsePack $pack} info]} {
+            Fail $onerror "The sticker pack cannot be made: $info"
+            return
+        }
+        set id [dict get $info id]
+        if {$catalogue ne ""} {
+            $self PublishCatalogue $catalogue $id $pack $command $onerror
+            return
+        }
+        if {[catch {$self Keep $info} err]} {
+            Fail $onerror "The sticker pack cannot be kept: $err"
+            return
+        }
+        $self Publish $id $pack
+        $client emit stickers <PacksChanged>
+        Answer $command $id
+    }
+
+    # Upload the file at $path (XEP-0363, as `message send_file` uploads):
+    # $then hears its URL, $onerror why it failed.
+    method Upload {path then onerror} {
+        $client file upload -path $path -command [list apply {{then onerror path url} {
+            if {$url eq ""} {
+                ::tacky_stickers::Fail $onerror "Could not upload [file tail $path]"
+                return
+            }
+            {*}$then $url
+        }} $then $onerror $path]
+    }
+
+    # -- a catalogue's node ------------------------------------------------------
+
+    # Publish $pack as item $id of the catalogue node on $service: the node
+    # made first with CatalogueConfig (one that is there already is a
+    # conflict, and taken as it is; a server that refuses max_items=max is
+    # asked again without it), then the item. $command hears the id.
+    method PublishCatalogue {service id pack command onerror} {
+        $self CreateCatalogue $service $CatalogueConfig \
+            [mymethod OnCatalogueNode $service $id $pack $command $onerror 1]
+    }
+
+    method CreateCatalogue {service config then} {
+        $client iq request -type set -to $service -command $then \
+            -payload [j pubsub -ns $NS_PUBSUB {
+                j create -node $::tacky_stickers::NS
+                j configure {
+                    j x -ns jabber:x:data -type submit {
+                        j field -var FORM_TYPE -type hidden {
+                            j value -body http://jabber.org/protocol/pubsub#node_config
+                        }
+                        foreach {var value} $config {
+                            j field -var $var { j value -body $value }
+                        }
+                    }
+                }
+            }]
+    }
+
+    method OnCatalogueNode {service id pack command onerror first stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            set cond [dict get [stanza_error $stanza] condition]
+            if {$cond ne "conflict" && $first} {
+                jlog inform "stickers: $service would not make the catalogue node ($cond); again without max_items"
+                set config [dict remove $CatalogueConfig pubsub#max_items]
+                $self CreateCatalogue $service $config \
+                    [mymethod OnCatalogueNode $service $id $pack $command $onerror 0]
+                return
+            }
+            if {$cond ne "conflict"} {
+                jlog warn "stickers: $service would not make the catalogue node: [stanza_error_text $stanza]; publishing all the same"
+            }
+        }
+        $client iq request -type set -to $service \
+            -payload [j pubsub -ns $NS_PUBSUB {
+                j publish -node $::tacky_stickers::NS {
+                    j item -id $id { j #as-is $pack }
+                }
+            }] \
+            -command [list apply {{service id command onerror stanza} {
+                if {[xsearch $stanza -get @type] eq "error"} {
+                    ::tacky_stickers::Fail $onerror "$service would not take the sticker pack: [stanza_error_text $stanza]"
+                    return
+                }
+                ::tacky_stickers::Answer $command $id
+            }} $service $id $command $onerror]
     }
 
     tackymethod send {args} {
@@ -807,6 +1075,75 @@ snit::type tacky_stickers {
         set h [binary encode base64 [PackHash $pack sha-256]]
         dict lappend pack children [j hash -ns $NS_HASHES -algo sha-256 -body $h]
         return $pack
+    }
+
+    # A new pack named $name (with $summary unless "") of $items, its
+    # <hash/> (sha-256) last; written and read back, as one off the wire.
+    proc MakePack {name summary items} {
+        set pack [j pack -ns $NS {
+            j name -ns $::tacky_stickers::NS -body $name
+            if {$summary ne ""} { j summary -ns $::tacky_stickers::NS -body $summary }
+        }]
+        foreach item $items { dict lappend pack children $item }
+        set h [binary encode base64 [PackHash \
+            [::tacky::core::xml::parse [::tacky::core::xml::write $pack]] sha-256]]
+        dict lappend pack children [j hash -ns $NS_HASHES -algo sha-256 -body $h]
+        ::tacky::core::xml::parse [::tacky::core::xml::write $pack]
+    }
+
+    # One pack item: the XEP-0446 <file/> (media type, desc, size,
+    # dimensions when known, the sha-256) and $url as its one source.
+    proc NewItem {mime desc size width height hash url} {
+        j item -ns $NS {
+            j file -ns $::tacky_stickers::NS_META {
+                j media-type -body $mime
+                j desc -body $desc
+                j size -body $size
+                if {$width > 0 && $height > 0} { j dimensions -body ${width}x$height }
+                j hash -ns $::tacky_stickers::NS_HASHES -algo sha-256 -body $hash
+            }
+            j sources -ns $::tacky_stickers::NS_SFS {
+                j url-data -ns $::tacky_stickers::NS_URLDATA -target $url
+            }
+        }
+    }
+
+    # The image file at $path, read for a sticker: {bytes hash desc}, its
+    # sha-256 in base64 and its name without the extension. An error, named
+    # for $who, when it is not readable, empty, past MaxStickerBytes or no
+    # image ImageInfo takes.
+    proc ReadImage {path who} {
+        if {![file isfile $path] || ![file readable $path]} {
+            error "$who: cannot read \"$path\""
+        }
+        set size [file size $path]
+        if {$size == 0} { error "$who: \"$path\" is empty" }
+        if {$size > $MaxStickerBytes} {
+            error "$who: \"$path\" is $size bytes, a sticker at most $MaxStickerBytes"
+        }
+        set f [open $path rb]
+        try { set bytes [read $f] } finally { close $f }
+        if {[ImageInfo $bytes] eq ""} {
+            error "$who: \"$path\" is not an image a sticker can be (PNG, WebP, GIF, JPEG or AVIF)"
+        }
+        set desc [file rootname [file tail $path]]
+        if {$desc eq ""} { set desc sticker }
+        dict create bytes $bytes desc $desc \
+            hash [binary encode base64 [::tacky::crypto::digest sha-256 $bytes]]
+    }
+
+    # A pack read by ParsePack as the host sees it (StickerPack), with its
+    # `uri` and whether the account holds it.
+    proc PackView {info uri held} {
+        set stickers [lmap st [dict get $info stickers] {
+            dict create id [dict get $st id] hash [dict get $st hash] mime [dict get $st mime] \
+                name [dict get $st name] size [dict get $st size] width [dict get $st width] \
+                height [dict get $st height] url [lindex [dict get $st urls] 0] \
+                suggest [dict get $st suggest]
+        }]
+        dict create id [dict get $info id] hash [dict get $info hash] name [dict get $info name] \
+            summary [dict get $info summary] restricted [dict get $info restricted] \
+            held [expr {$held ? 1 : 0}] uri $uri stickers $stickers
     }
 
     # {mime width height} of an image read off its first bytes, the size 0

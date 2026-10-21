@@ -244,7 +244,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         room_info   {fetched bool features list members_only bool non_anonymous bool moderated bool password_protected bool persistent bool public bool occupant_id bool moderation bool archived bool occupants int contacts list form form}
         roster_item {approved bool groups list last_seen int}
         bookmark    {autojoin bool pinned bool}
-        sticker_pack {restricted bool stickers {list sticker}}
+        sticker_pack {restricted bool held bool stickers {list sticker}}
         sticker     {size int width int height int suggest list}
         story       {published int expires int viewed bool}
         pinned_message {at int timestamp int}
@@ -336,6 +336,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         bookmarks/default_nick  string
         bookmarks/get_notification string
         stickers/packs          {list sticker_pack}
+        stickers/catalogue      {list sticker_pack}
+        stickers/fetch_pack     sticker_pack
         stickers/send           int
         stories/list            {list story}
         otr/state               {dict {}}

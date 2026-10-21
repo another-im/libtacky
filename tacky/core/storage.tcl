@@ -301,9 +301,11 @@ set ::tacky::core::storage::HISTORY_SQL {
         location       TEXT   NOT NULL DEFAULT '',
         -- A XEP-0449 sticker (STICKER_COLUMNS, since 1.0.6): 1 on a row
         -- whose <file-sharing/> came (or went) beside a <sticker/>, with
-        -- the pack id its pack attribute named ('' for none).
+        -- the pack id its pack attribute named ('' for none), and
+        -- (since 1.0.8) the pack's import URI ('' for none known).
         sticker        INTEGER NOT NULL DEFAULT 0 CHECK (sticker IN (0,1)),
         sticker_pack   TEXT   NOT NULL DEFAULT '',
+        sticker_pack_uri TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 
@@ -517,10 +519,12 @@ set ::tacky::core::storage::LOCATION_COLUMNS {
 }
 # chat_message's sticker and sticker_pack (HISTORY_SQL), added in place the
 # same way (1.0.6): a received or sent XEP-0449 sticker (message.tcl,
-# stickers.tcl).
+# stickers.tcl); sticker_pack_uri (1.0.8) the same way: the import URI of
+# the sticker's pack (message.tcl StickerPackUri).
 set ::tacky::core::storage::STICKER_COLUMNS {
     sticker      {INTEGER NOT NULL DEFAULT 0 CHECK (sticker IN (0,1))}
     sticker_pack {TEXT NOT NULL DEFAULT ''}
+    sticker_pack_uri {TEXT NOT NULL DEFAULT ''}
 }
 set ::tacky::core::storage::INVITE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_invite_room

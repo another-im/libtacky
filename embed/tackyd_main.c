@@ -27,8 +27,10 @@
  * hyphens) with no file of that name beside it runs the image's
  * //zipfs:/libtacky/lib/programs/NAME.tcl (tacky/programs/NAME.tcl in the
  * checkout) with the rest as its $argv, when there is one: `tackyd
- * directory run ...` is the people directory (tacky/xmpp/directory). A
- * file of that name wins, so a script called `directory` is still run.
+ * directory run ...` is the people directory (tacky/xmpp/directory) and
+ * `tackyd stickers publish ...` publishes a public sticker pack
+ * (tacky/programs/stickers.tcl). A file of that name wins, so a script
+ * called `directory` or `stickers` is still run.
  */
 #include <stdio.h>
 #include <string.h>
@@ -119,7 +121,7 @@ main(int argc, char **argv)
     }
     if (!program && (argc < 2 || argv[1][0] == '-')) {
         fprintf(stderr, "usage: %s SCRIPT ?ARG ...?\n"
-                "       %s PROGRAM ?ARG ...?   a program of the image: directory\n"
+                "       %s PROGRAM ?ARG ...?   a program of the image: directory, stickers\n"
                 "  or a copy with a zip attached whose main.tcl is the program\n", argv[0], argv[0]);
         return 2;
     }

@@ -1,0 +1,170 @@
+# XEP-0449 sticker packs against a real server (the ejabberd rig, which has
+# a pubsub service at pubsub.<domain> and an XEP-0363 service whose slots
+# are https on the loopback): the public catalogue as `tackyd stickers
+# publish` fills it, read and imported by another account, and a pack made
+# on one account's own node, sent as a sticker whose row names the pack's
+# URI, which the receiver previews from there.
+#
+# The tool runs as itself: tacky/programs/stickers.tcl under this tclsh,
+# with the tree and the extensions on TCLLIBPATH, as dist/tackyd runs it
+# from its image.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::stickers_int {
+
+    variable HOST "example.local"
+    variable TIMEOUT 20000
+    variable ROMEO "romeo@example.local"
+    variable JULIET "juliet@example.local"
+    variable ROOT [file dirname [file dirname [file dirname [file normalize [info script]]]]]
+    variable NS urn:xmpp:stickers:0
+
+    proc setup {} {
+        variable ROMEO
+        variable JULIET
+        variable HOST
+        server_tacky
+        # The uploads' https (the rig's own CA) trusts what the sessions do.
+        tacky setting set -key tls_ca_file -value [server_tls_ca]
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
+        wait_events [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }]
+    }
+
+    proc cleanup {} {
+        catch {tacky destroy}
+    }
+
+    # A call's answer: {ok RESULT} or {error MESSAGE}.
+    proc call {args} {
+        variable TIMEOUT
+        set var [namespace current]::r[incr [namespace current]::n]
+        set $var ""
+        tacky {*}$args \
+            -command [list apply {{var r} { set $var [list ok $r] }} $var] \
+            -onerror [list apply {{var m} { set $var [list error $m] }} $var]
+        wait_var $var $TIMEOUT
+        return [set $var]
+    }
+    variable n 0
+
+    # A directory of $count small PNGs, each its own picture.
+    proc images {name count} {
+        set dir [file join [::tcltest::temporaryDirectory] stickers-int-$name-[pid]]
+        file delete -force $dir
+        file mkdir $dir
+        for {set i 1} {$i <= $count} {incr i} {
+            set ihdr [string cat IHDR [binary format IuIucucucucu [expr {8 * $i}] 8 8 6 0 0 0]]
+            set png [string cat "\x89PNG\r\n\x1a\n" [binary format Iu 13] $ihdr \
+                [binary format Iu 0] "rest of picture $name $i"]
+            set f [open [file join $dir s$i.png] wb]
+            puts -nonewline $f $png
+            close $f
+        }
+        return $dir
+    }
+
+    # Run the tool: {status stdout+stderr}.
+    proc tool {args} {
+        variable ROOT
+        set env [array get ::env]
+        set ::env(TCLLIBPATH) [list [file join $ROOT tacky] \
+            {*}[split [expr {[info exists ::env(TACKY_AUTOPATH)] ? $::env(TACKY_AUTOPATH) : ""}] "\n"]]
+        set extra {}
+        foreach {k v} [server_args backend] { lappend extra $k $v }
+        try {
+            set rc [catch {exec [info nameofexecutable] [file join $ROOT tacky programs stickers.tcl] \
+                publish {*}$args {*}$extra 2>@1} out opts]
+        } finally {
+            array unset ::env
+            array set ::env $env
+        }
+        set status 0
+        if {$rc} {
+            set code [dict get $opts -errorcode]
+            set status [expr {[lindex $code 0] eq "CHILDSTATUS" ? [lindex $code 2] : -1}]
+        }
+        list $status $out
+    }
+
+    proc sha {bytes} { binary encode base64 [::tacky::crypto::digest sha-256 $bytes] }
+
+    set common {
+        -constraints withServer
+        -setup { ::test::stickers_int::setup }
+        -cleanup { ::test::stickers_int::cleanup }
+    }
+
+    test stickers-int-catalogue-publish-list-fetch-import {tackyd stickers publish uploads a directory's images through romeo's upload service and publishes the pack on pubsub.<domain>, printing its URI; juliet's catalogue lists it, fetch_pack previews it, the files are there under their hashes, and import_pack takes it and publishes it to her own node} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable HOST
+            variable NS
+            set dir [images cat 3]
+            lassign [tool -acc $ROMEO -password romeopass -dir $dir -name "Rig cats" \
+                -summary "Three of them"] status out
+            set uri [lindex [split [string trim $out] \n] end]
+            if {$status != 0} { error "the tool failed ($status): $out" }
+            set parsed [::tacky::XmppUri $uri]
+            set id [dict get $parsed params item]
+            # Listed by the catalogue, not held.
+            lassign [call stickers catalogue -acc $JULIET] ok packs
+            set p ""
+            foreach q $packs { if {[dict get $q id] eq $id} { set p $q } }
+            # Previewed from the URI the tool printed.
+            lassign [call stickers fetch_pack -acc $JULIET -uri $uri] fok preview
+            # The first sticker's file is what its id says.
+            set url [dict get [lindex [dict get $preview stickers] 0] url]
+            lassign [call file download -acc $JULIET -url $url] dok local
+            set f [open $local rb]; set bytes [read $f]; close $f
+            set fileOk [expr {[sha $bytes] eq [dict get [lindex [dict get $preview stickers] 0] id]}]
+            # Imported: held now, on her own node too.
+            lassign [call stickers import_pack -acc $JULIET -uri $uri] iok iid
+            lassign [call stickers catalogue -acc $JULIET -refresh 1] - again
+            set held {}
+            foreach q $again { if {[dict get $q id] eq $id} { set held [dict get $q held] } }
+            set mine [lmap q [tacky stickers packs -acc $JULIET] { dict get $q id }]
+            list [dict get $parsed jid] [dict get $parsed params node] $ok \
+                [dict get $p name] [dict get $p summary] [dict get $p held] [expr {[dict get $p uri] eq $uri}] \
+                $fok [dict get $preview held] [llength [dict get $preview stickers]] \
+                [lmap s [dict get $preview stickers] { dict get $s name }] \
+                [string match "https://127.0.0.1:*/upload/*" $url] $fileOk \
+                $iok [expr {$iid eq $id}] $held [expr {$id in $mine}]
+        } -result {pubsub.example.local urn:xmpp:stickers:0 ok {Rig cats} {Three of them} 0 1 ok 0 3 {s1 s2 s3} 1 1 ok 1 1 1}
+
+    test stickers-int-sent-sticker-names-its-pack {a pack romeo makes with create_pack is on his own node; the sticker he sends juliet arrives naming the pack's URI there, which she previews} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set dir [images own 2]
+            lassign [call stickers create_pack -acc $ROMEO -name "Romeo's" \
+                -files [list [dict create path [file join $dir s1.png] name rose] \
+                             [dict create path [file join $dir s2.png]]]] cok id
+            if {$cok ne "ok"} { error "create_pack: $id" }
+            set p [lindex [lmap q [tacky stickers packs -acc $ROMEO] {
+                if {[dict get $q id] ne $id} continue; set q }] 0]
+            set var [namespace current]::arrived
+            set $var ""
+            set tag [tacky listen message <New> -acc $JULIET -jid $ROMEO [list apply {{var ev} {
+                set m [dict get $ev -message]
+                if {[dict getdef $m sticker 0]} { set $var $m }
+            }} $var]]
+            # In the clear: juliet has no OMEMO devices for him to encrypt to.
+            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
+            tacky stickers send -acc $ROMEO -jid $JULIET -pack_id $id \
+                -sticker_id [dict get [lindex [dict get $p stickers] 0] id]
+            wait_var $var $::test::stickers_int::TIMEOUT
+            tacky unlisten $tag
+            set m [set $var]
+            lassign [call stickers fetch_pack -acc $JULIET -uri [dict get $m sticker_pack_uri]] fok preview
+            list $cok [dict get $m sticker_pack] [expr {[dict get $m sticker_pack_uri] eq [dict get $p uri]}] \
+                [string match "xmpp:romeo@example.local?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=*" [dict get $p uri]] \
+                $fok [expr {[dict get $preview id] eq $id}] [lmap s [dict get $preview stickers] { dict get $s name }]
+        } -result {ok * 1 1 ok 1 {rose s2}} -match glob
+}

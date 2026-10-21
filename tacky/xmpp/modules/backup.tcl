@@ -186,7 +186,7 @@ namespace eval ::tacky_backup {
         occupant_id edited_ts retracted reply_id reply_to raw_xml kind server_status
         remote_status encryption sender_fp fail_reason mentions_me attachments call
         forward thread thread_parent media mentions invite invite_room invite_id
-        invite_state sticker sticker_pack
+        invite_state sticker sticker_pack sticker_pack_uri
     }
     # The entry name of the installation-wide store.
     variable AccountsEntry "accounts.db"
@@ -478,6 +478,10 @@ proc ::tacky_backup::RowExtension {row} {
     if {[dict get $row sticker] != 0} {
         dict set attrs sticker 1
         if {[dict get $row sticker_pack] ne ""} { dict set attrs sticker-pack [dict get $row sticker_pack] }
+        # And (1.0.8) where the pack is.
+        if {[dict get $row sticker_pack_uri] ne ""} {
+            dict set attrs sticker-pack-uri [dict get $row sticker_pack_uri]
+        }
     }
     set children {}
     if {[dict get $row attachments] ne ""} {
@@ -1959,12 +1963,12 @@ proc ::tacky_backup::InsertRow {row} {
             server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
             forward, thread, thread_parent, media, mentions, invite, invite_room,
-            invite_id, invite_state, sticker, sticker_pack)
+            invite_id, invite_state, sticker, sticker_pack, sticker_pack_uri)
             VALUES ($acc, $chat_jid, $timestamp, $from_jid, $from_resource, $body, $server_id, $own_id,
             $origin_id, $occupant_id, $edited_ts, $retracted, $reply_id, $reply_to, $raw_xml, $kind,
             $server_status, $remote_status, $encryption, $sender_fp, $fail_reason, $mentions_me, $attachments,
             $call, $forward, $thread, $thread_parent, $media, $mentions, $invite,
-            $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack)}
+            $invite_room, $invite_id, $invite_state, $sticker, $sticker_pack, $sticker_pack_uri)}
     }
 }
 
@@ -2023,6 +2027,7 @@ proc ::tacky_backup::RowFromResult {result me} {
         dict set row mentions_me [expr {[Attr $ext mentions-me] eq "1" ? 1 : 0}]
         dict set row sticker [expr {[Attr $ext sticker] eq "1" ? 1 : 0}]
         dict set row sticker_pack [expr {[dict get $row sticker] ? [Attr $ext sticker-pack] : ""}]
+        dict set row sticker_pack_uri [expr {[dict get $row sticker] ? [Attr $ext sticker-pack-uri] : ""}]
         set remote [Attr $ext remote-status]
         dict set row remote_status [expr {$remote eq "" ? "none" : $remote}]
         set atts [Child $ext $NS_AIM attachments]

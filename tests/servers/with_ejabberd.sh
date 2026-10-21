@@ -53,6 +53,11 @@ TEST_DIR="/tmp/ejabberd-test-$$"
 # The Erlang distribution port (see ERL_DIST_PORT below), derived from the
 # client port so two ejabberd rigs side by side do not share it.
 ERL_DIST_PORT=$((PORT_HOST - 12))
+# The XEP-0363 upload listener (https, loopback): XMPP_UPLOAD_PORT, else
+# the HTTP port plus 163 (5443 beside 5280, ejabberd's usual pair), so rigs
+# side by side with their own XMPP_HTTP_PORT do not share it either.
+UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
+export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 
 export XMPP_SERVER="ejabberd"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
@@ -71,7 +76,8 @@ _check_ready() {
   status=$(timeout 20 "$CTR" exec "${CONTAINER_NAME}" ejabberdctl status 2>/dev/null) || return 1
   [[ $status == *"is running in that node"* ]] \
     && lib_port_open "${PORT_HOST}" \
-    && lib_port_open "${COMPONENT_PORT_HOST}"
+    && lib_port_open "${COMPONENT_PORT_HOST}" \
+    && lib_port_open "${UPLOAD_PORT_HOST}"
 }
 
 _register_user() {
@@ -84,6 +90,11 @@ _register_user() {
 
 lib_cleanup_stale "$TEST_DIR" "$CONTAINER_NAME"
 trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM HUP
+
+if lib_port_open "${UPLOAD_PORT_HOST}"; then
+  echo "ERROR: 127.0.0.1:${UPLOAD_PORT_HOST} is already taken (another rig?); set XMPP_UPLOAD_PORT to a free port." >&2
+  exit 1
+fi
 
 lib_generate_certs "$TEST_DIR"
 
@@ -159,6 +170,15 @@ listen:
       /bosh: mod_bosh
       /oauth: ejabberd_oauth
       /captcha: ejabberd_captcha
+  -
+    # XEP-0363's slots (mod_http_upload below), https on the loopback:
+    # a client takes no plain http slot. The certificate names 127.0.0.1.
+    port: ${UPLOAD_PORT_HOST}
+    ip: "127.0.0.1"
+    module: ejabberd_http
+    tls: true
+    request_handlers:
+      /upload: mod_http_upload
   -
     # XEP-0114 external components (tacky/xmpp/component's integration suite),
     # on the loopback only: the one component the rig accepts, with the
@@ -278,6 +298,13 @@ ${PRIVILEGE_YAML}
       public: true
       persistent: false
       allow_subscription: true
+  # XEP-0363 on upload.${DOMAIN} (test_stickers.tcl: a pack's images are
+  # uploaded through it), on its https listener above.
+  mod_http_upload:
+    put_url: "https://127.0.0.1:${UPLOAD_PORT_HOST}/upload"
+    get_url: "https://127.0.0.1:${UPLOAD_PORT_HOST}/upload"
+    docroot: "@HOME@/upload"
+    max_size: 10485760
   mod_ping: {}
   mod_private: {}
   # XEP-0357: a real server to confirm

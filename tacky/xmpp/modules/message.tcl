@@ -3265,11 +3265,19 @@ snit::type tacky_message {
         # stickers send's sticker (internal: no host sends -sticker), a dict
         # {pack ID attachment ATT}: its <sticker/> and XEP-0447 share are
         # content, inside an OMEMO envelope with the body (StickerNodes).
+        # In a room the <sticker/> names our bare JID (StickerJid): the
+        # room's occupants cannot tell whose node the pack is on.
         set sticker [expr {[info exists opts(-sticker)] ? $opts(-sticker) : ""}]
         set stickerAtts ""
+        set stickerUri ""
         if {$sticker ne ""} {
             set stickerAtts [list [dict get $sticker attachment]]
-            lappend extra {*}[StickerNodes [dict get $sticker pack] [dict get $sticker attachment]]
+            set ownBare [jid bare [$client cget -jid]]
+            lappend extra {*}[StickerNodes [dict get $sticker pack] [dict get $sticker attachment] \
+                [StickerJid $opts(-chat) $ownBare]]
+            if {[dict get $sticker pack] ne ""} {
+                set stickerUri [StickerPackUri $ownBare urn:xmpp:stickers:0 [dict get $sticker pack]]
+            }
         }
         set stanza ""
         set status "pending"
@@ -3312,7 +3320,8 @@ snit::type tacky_message {
             location $location \
             attachments $stickerAtts \
             sticker [expr {$sticker ne ""}] \
-            sticker_pack [expr {$sticker ne "" ? [dict get $sticker pack] : ""}]]
+            sticker_pack [expr {$sticker ne "" ? [dict get $sticker pack] : ""}] \
+            sticker_pack_uri $stickerUri]
 
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
@@ -4373,7 +4382,8 @@ snit::type tacky_message {
             # A sticker's <sticker/> and share (stickers send).
             if {$isSticker && [llength [dict get $dbRow attachments]] > 0} {
                 lappend extra {*}[StickerNodes [dict get $dbRow sticker_pack] \
-                    [lindex [dict get $dbRow attachments] 0]]
+                    [lindex [dict get $dbRow attachments] 0] \
+                    [StickerJid $chatJid [jid bare [$client cget -jid]]]]
             }
         }
 
@@ -7171,7 +7181,19 @@ snit::type tacky_message {
         set location [ParseLocation $msgNode $body]
         if {$location ne "" && $body eq ""} { set body [GeoUri $location] }
         # XEP-0449: a share with a <sticker/> beside it is a sticker.
-        lassign [ParseSticker $msgNode $body $attachments] sticker stickerPack
+        lassign [ParseSticker $msgNode $body $attachments] sticker stickerPack stickerJid stickerNode
+        set stickerUri ""
+        if {$sticker && $stickerPack ne ""} {
+            # Where the pack is: the <sticker/>'s jid, else the sender's
+            # bare JID as CallInviter reads it (the chat's in a 1:1, the
+            # real JID a room vouches for, else none).
+            if {$stickerJid eq ""} {
+                set stickerJid [$self CallInviter $chatJid [xsearch $msgNode -get @from]]
+            }
+            if {$stickerJid ne ""} {
+                set stickerUri [StickerPackUri $stickerJid $stickerNode $stickerPack]
+            }
+        }
         if {([ClassifyMessage $msgNode $body] ne "message" || $quoteOnly && $body eq "")
                 && [llength $attachments] == 0} {
             return ""
@@ -7268,6 +7290,7 @@ snit::type tacky_message {
             location   $location \
             sticker    $sticker \
             sticker_pack $stickerPack \
+            sticker_pack_uri $stickerUri \
             unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}]
     }
 
@@ -8135,11 +8158,14 @@ proc GeoUri {loc} {
 # description (the sticker's name), size, <dimensions/> WxH as the XEP's
 # examples write them, and the hashes; one <url-data/> source. $att is
 # the row's attachment: url, mime, desc, size, width, height and `hashes`,
-# a list of {algo base64}.
-proc StickerNodes {pack att} {
+# a list of {algo base64}. $jid, when not "", is the <sticker/>'s jid
+# attribute: where the pack is, when not on the sender's own node as its
+# readers would find it (StickerJid).
+proc StickerNodes {pack att {jid ""}} {
     set sticker [expr {$pack ne ""
         ? [j sticker -ns urn:xmpp:stickers:0 -pack $pack]
         : [j sticker -ns urn:xmpp:stickers:0]}]
+    if {$pack ne "" && $jid ne ""} { dict set sticker attrs jid $jid }
     set share [j file-sharing -ns urn:xmpp:sfs:0 {
         j file -ns urn:xmpp:file:metadata:0 {
             if {[dict getdef $att mime ""] ne ""} { j media-type -body [dict get $att mime] }
@@ -8166,22 +8192,60 @@ proc StickerNodes {pack att} {
 # A received message is a XEP-0449 sticker when a <sticker/> rides beside a
 # <file-sharing/> that itself made the row's attachment (not a sourceless
 # share beside an OOB or SIMS link, which would make a sticker of that
-# file): {1 pack} then, the pack the sticker's pack attribute names ("" for
-# none), else {0 ""}. Our own reader takes the nodes where the message
+# file): {1 pack jid node} then, the pack the sticker's pack attribute
+# names ("" for none), the JID its jid attribute names ("" for none or one
+# that is no JID) and its node attribute (urn:xmpp:stickers:0 for none),
+# else {0 "" "" ""}. Our own reader takes the nodes where the message
 # module takes every share's: the message, or the OMEMO 2 envelope
 # synthesised onto it.
 proc ParseSticker {msgNode body attachments} {
     set node [lindex [xsearch $msgNode sticker -ns urn:xmpp:stickers:0] 0]
-    if {$node eq "" || [llength $attachments] == 0} { return {0 ""} }
+    if {$node eq "" || [llength $attachments] == 0} { return {0 "" "" ""} }
     set sfs [lmap a [ExtractSfsAttachments $msgNode $body] { dict get $a url }]
     if {[lsearch -exact $sfs [dict get [lindex $attachments 0] url]] < 0
             || [dict get [lindex $attachments 0] url] eq ""} {
-        return {0 ""}
+        return {0 "" "" ""}
     }
     set pack [string trim [xsearch $node -get @pack]]
     # An item id is base64; anything else is not one we could look up.
     if {[string length $pack] > 128 || ![regexp {^[A-Za-z0-9+/=_-]*$} $pack]} { set pack "" }
-    list 1 $pack
+    set jid [string trim [xsearch $node -get @jid]]
+    if {$jid ne "" && ([string length $jid] > 3071 || ![jid valid $jid])} { set jid "" }
+    set pnode [string trim [xsearch $node -get @node]]
+    if {[string length $pnode] > 256 || [regexp {[\x00-\x20\x7f]} $pnode]} { set pnode "" }
+    if {$pnode eq ""} { set pnode urn:xmpp:stickers:0 }
+    list 1 $pack $jid $pnode
+}
+
+# The jid attribute our own <sticker/> carries in $chatJid: our bare JID
+# $own in a room's groupchat, whose occupants cannot tell whose node the
+# pack is on; "" everywhere else, where the sender is who we are.
+proc StickerJid {chatJid own} {
+    expr {[IsRoomChatJid $chatJid] ? $own : ""}
+}
+
+# The XEP-0449 import URI of pack $item on node $node of $jid:
+# xmpp:JID?pubsub;action=retrieve;node=NODE;item=ID, the id percent-encoded
+# as the XEP's example has it (+ as %2B), the JID and the node with every
+# character an IRI query or path does not take as it is escaped too.
+proc StickerPackUri {jid node item} {
+    if {$node eq ""} { set node urn:xmpp:stickers:0 }
+    return "xmpp:[StickerUriPart $jid {@}]?pubsub;action=retrieve;node=[StickerUriPart $node {:/@}];item=[::tacky::UriEncode $item]"
+}
+
+# $s percent-encoded but for RFC 3986's unreserved characters and those in
+# $keep.
+proc StickerUriPart {s keep} {
+    set out ""
+    foreach byte [split [encoding convertto utf-8 $s] ""] {
+        if {[regexp {^[A-Za-z0-9._~-]$} $byte] || [string first $byte $keep] >= 0} {
+            append out $byte
+        } else {
+            binary scan $byte cu n
+            append out [format %%%02X $n]
+        }
+    }
+    return $out
 }
 
 # A location's <geoloc/> (XEP-0080), its children in the schema's order.
