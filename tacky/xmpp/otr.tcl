@@ -339,10 +339,11 @@ proc ::tacky::xmpp::otr::With {s body} {
 # ---------------------------------------------------------------------------
 
 # The header proper: SHORT version, BYTE type, INT sender, INT receiver.
-proc ::tacky::xmpp::otr::Head {stVar type} {
+proc ::tacky::xmpp::otr::Head {stVar type {receiver ""}} {
     upvar 1 $stVar st
     variable VERSION
-    return [binary format ScII $VERSION $type [dict get $st tag] [dict get $st their_tag]]
+    if {$receiver eq ""} { set receiver [dict get $st their_tag] }
+    return [binary format ScII $VERSION $type [dict get $st tag] $receiver]
 }
 
 proc ::tacky::xmpp::otr::Encode {bin} {
@@ -351,9 +352,10 @@ proc ::tacky::xmpp::otr::Encode {bin} {
 
 # A body as it goes out: whole, or as the spec's fragments
 # ("?OTR|%x|%x,%hu,%hu,%s," with libotr's zero-padded fields).
-proc ::tacky::xmpp::otr::Emit {stVar body} {
+proc ::tacky::xmpp::otr::Emit {stVar body {receiver ""}} {
     upvar 1 $stVar st
     variable FRAGMENTS_MAX
+    if {$receiver eq ""} { set receiver [dict get $st their_tag] }
     set max [dict get $st max]
     set len [string length $body]
     if {$max == 0 || $len <= $max} { return [list $body] }
@@ -364,7 +366,7 @@ proc ::tacky::xmpp::otr::Emit {stVar body} {
     set out {}
     for {set k 1} {$k <= $n} {incr k} {
         set from [expr {($k - 1) * $piece}]
-        lappend out [format "?OTR|%08x|%08x,%05u,%05u,%s," [dict get $st tag] [dict get $st their_tag] \
+        lappend out [format "?OTR|%08x|%08x,%05u,%05u,%s," [dict get $st tag] $receiver \
             $k $n [string range $body $from [expr {$from + $piece - 1}]]]
     }
     return $out
@@ -381,15 +383,19 @@ proc ::tacky::xmpp::otr::SendCommit {stVar} {
     ClearAke st
     # The receiver tag of a commit is 0: a query has none, and a peer that
     # restarted since an earlier session has a new one ("Instance Tags").
-    dict set st their_tag 0
+    # The session's own their_tag stays: while the AKE runs on an
+    # encrypted session its Data Messages still go to the instance we
+    # have, and a receiver tag of 0 on one of those is dropped by the
+    # peer (ReceiveEncoded here does the same; AUDIT-2026-10-22 item 8).
+    # The D-H Key that answers sets their_tag from its sender.
     set dh [dh_new]
     dict set st ake_dh $dh
     lassign [dh_commit $dh] encgx hashgx
     dict set st our_hashgx $hashgx
-    set msg [Encode [Head st $T_COMMIT][Data $encgx][Data $hashgx]]
+    set msg [Encode [Head st $T_COMMIT 0][Data $encgx][Data $hashgx]]
     dict set st commit_msg $msg
     dict set st auth awaiting_dhkey
-    return [Emit st $msg]
+    return [Emit st $msg 0]
 }
 
 # Alice: the commit's fields kept, a fresh pair, the D-H Key; AWAITING_REVEALSIG.
@@ -564,7 +570,7 @@ proc ::tacky::xmpp::otr::AnswerCommit {stVar sender encgx hashgx resVar} {
         # Both sent a commit: the one with the greater hash stands.
         if {[string compare [dict get $st our_hashgx] $hashgx] > 0} {
             dict set st their_tag $sender
-            dict lappend res send {*}[Emit st [dict get $st commit_msg]]
+            dict lappend res send {*}[Emit st [dict get $st commit_msg] 0]
             return
         }
     }

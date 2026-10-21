@@ -511,3 +511,20 @@ test otr-protocol-whitespace-tag-helper \
         [::tacky::xmpp::otr::whitespace_tag "x${base}${v3}y"] \
         [::tacky::xmpp::otr::is_otr "?OTRv3?"] [::tacky::xmpp::otr::is_otr "(OTR = off)"]
 } -result {{} {offers3 1 text xy} 1 0}
+
+test otr-protocol-a-query-while-encrypted-keeps-the-peer-instance-tag \
+    {a query from the peer on an encrypted session starts a new AKE: the D-H Commit's receiver tag is 0, but a Data Message sent before that AKE completes still names the peer's instance and is read, and the AKE then completes (AUDIT-2026-10-22 item 8: the tag was zeroed and the peer dropped the message)} -body {
+    lassign [::t::encrypted] a b
+    set tagb [dict get [::tacky::xmpp::otr::describe $b] tag]
+    set r [::tacky::xmpp::otr::receive $a [::tacky::xmpp::otr::query $b]]
+    set commit [lindex [dict get $r send] 0]
+    binary scan [::t::decode $commit] SucuIuIu - type - receiver
+    set data [::tacky::xmpp::otr::send $a "still here"]
+    binary scan [::t::decode [lindex $data 0]] SucuIuIu - - - receiver2
+    set got [::t::texts [::t::pump $a $b $data] $b]
+    ::t::pump $a $b [list $commit]
+    set states [list [::tacky::xmpp::otr::state $a] [::tacky::xmpp::otr::state $b]]
+    set da [::tacky::xmpp::otr::describe $a]
+    ::t::close $a $b
+    list $type $receiver [expr {$receiver2 == $tagb}] $got $states [expr {[dict get $da their_tag] == $tagb}]
+} -result {2 0 1 {{still here}} {encrypted encrypted} 1}
