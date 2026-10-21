@@ -119,10 +119,11 @@ fn a_dead_first_address_does_not_cost_the_whole_step() {
     let tcp = dial_addresses("example.test", port, &addrs, Duration::from_secs(10), &|| false, &trace).unwrap();
     assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
     assert_eq!(tcp.peer_addr().unwrap().port(), port);
-    // The whole walk still ends within the step when nothing answers.
+    // The whole walk still ends within the step when nothing answers. A
+    // network whose router rejects TEST-NET-1 answers refused at once.
     let dead: Vec<std::net::SocketAddr> = vec!["192.0.2.1:9".parse().unwrap(), "192.0.2.2:9".parse().unwrap()];
     let t0 = Instant::now();
     let e = dial_addresses("example.test", 9, &dead, Duration::from_millis(800), &|| false, &|_| ()).unwrap_err();
     assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
-    assert!(matches!(&e, Error::Io(Kind::TimedOut, _)), "{e:?}");
+    assert!(matches!(&e, Error::Io(Kind::TimedOut | Kind::Refused, _)), "{e:?}");
 }
