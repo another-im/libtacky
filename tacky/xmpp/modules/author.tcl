@@ -10,7 +10,16 @@
 #
 #   tacky listen author <Changed> -acc $acc -chat $chatJid $cmd
 #       Fires whenever a name in the cache for $chatJid changes, or
-#       a new author appears. Args: -chat -from -name.
+#       a new author appears. Args: -chat -from -name; when several
+#       entries change at once (a MAM page, a catch-up, a fresh
+#       session), one event for the chat carries them all as
+#       -authors {from_jid name ...} instead of -from and -name.
+#
+# A tracked chat learns its authors from the store as rows land
+# (messagestore:<Inserted>), not only when built: a room message from
+# someone not present enters the map. What one turn of the event loop
+# stores is told once per chat (FlushPending). A fresh session (<Ready>,
+# not a resumed one) rebuilds every tracked chat, telling what is new.
 #
 # Resolution rules:
 #   MUC chat (chat_jid `room@muc?join` or `room@muc/nick`):
@@ -34,11 +43,19 @@ snit::type tacky_author {
     # audit of 2026-10-08, S32).
     variable PresenceOnly
 
+    # dict chatJid -> dict from_jid -> name: entries made since the last
+    # FlushPending, told by it as one <Changed> per chat.
+    variable Pending
+    variable FlushTimer ""
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
         set State [dict create]
         set PresenceOnly [dict create]
+        set Pending [dict create]
+        $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
+        $client bus subscribe $self <Ready>           [mymethod OnFreshSession]
         $client bus subscribe $self roster:<Changed>  [mymethod OnRosterChanged]
         $client bus subscribe $self nick:<Changed>    [mymethod OnNickChanged]
         $client bus subscribe $self muc:<Presence>    [mymethod OnMucPresence]
@@ -49,6 +66,7 @@ snit::type tacky_author {
 
     destructor {
         catch {$client bus unsubscribe $self}
+        after cancel $FlushTimer
     }
 
     tackymethod get {args} {
@@ -63,11 +81,7 @@ snit::type tacky_author {
         set d [dict create]
         if {[IsMucChatJid $chatJid]} {
             # Strip ?join (groupchat) or /nick (PM) to get the room JID
-            if {[string match {*\?join} $chatJid]} {
-                regsub {\?join$} $chatJid {} roomJid
-            } else {
-                set roomJid [jid bare $chatJid]
-            }
+            set roomJid [$self RoomOf $chatJid]
             # Currently-joined occupants
             set present [dict create]
             foreach occ [$client muc occupants -jid $roomJid] {
@@ -204,6 +218,76 @@ snit::type tacky_author {
                 dict unset PresenceOnly $chatJid $f
                 if {$f in $authors} continue
                 if {[dict exists $State $chatJid]} { dict unset State $chatJid $f }
+            }
+        }
+    }
+
+    # Rows stored in a chat (messagestore:<Inserted>): a sender of a message
+    # row the tracked chat has no entry for enters it (a room's under its
+    # nick), told at the end of the turn; a presence-only entry that wrote
+    # is one the store now holds. An untracked chat is left to its Build.
+    method OnInserted {args} {
+        set chatJid [dict get $args -jid]
+        if {![dict exists $State $chatJid]} return
+        set muc [IsMucChatJid $chatJid]
+        foreach ts [dict get $args -timestamps] {
+            set row [$client message messagestore rowAt $chatJid $ts]
+            if {$row eq "" || [dict get $row kind] ne "message"} continue
+            set fromJid [dict get $row from_jid]
+            if {$fromJid eq ""} continue
+            if {[dict exists $PresenceOnly $chatJid $fromJid]} {
+                dict unset PresenceOnly $chatJid $fromJid
+            }
+            if {[dict exists $State $chatJid $fromJid]} continue
+            if {$muc} {
+                set name [jid resource $fromJid]
+                if {$name eq ""} continue
+            } else {
+                set name [$self ResolveBareName $fromJid]
+            }
+            dict set State $chatJid $fromJid $name
+            $self Tell $chatJid $fromJid $name
+        }
+    }
+
+    # A fresh session: the rooms, their occupants and what the store got in
+    # between are the new session's, so every tracked chat is built again;
+    # the entries new or renamed by it are told. One the rebuild no longer
+    # has (a presence-only nick of the old session) is simply gone.
+    method OnFreshSession {args} {
+        set PresenceOnly [dict create]
+        dict for {chatJid old} $State {
+            set new [$self Build $chatJid]
+            dict set State $chatJid $new
+            dict for {fromJid name} $new {
+                if {[dict exists $old $fromJid] && [dict get $old $fromJid] eq $name} continue
+                $self Tell $chatJid $fromJid $name
+            }
+        }
+    }
+
+    # Queue an entry for the turn's <Changed> of $chatJid.
+    method Tell {chatJid fromJid name} {
+        dict set Pending $chatJid $fromJid $name
+        if {$FlushTimer eq ""} {
+            set FlushTimer [after idle [mymethod FlushPending]]
+        }
+    }
+
+    # One <Changed> per chat for what the turn queued: -from and -name for a
+    # single entry, as ever; -authors for several.
+    method FlushPending {} {
+        set FlushTimer ""
+        set pending $Pending
+        set Pending [dict create]
+        dict for {chatJid entries} $pending {
+            if {![dict exists $State $chatJid]} continue
+            if {[dict size $entries] == 1} {
+                lassign $entries fromJid name
+                $client emit author <Changed> \
+                    -chat $chatJid -from $fromJid -name $name
+            } else {
+                $client emit author <Changed> -chat $chatJid -authors $entries
             }
         }
     }
