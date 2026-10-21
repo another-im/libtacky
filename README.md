@@ -122,22 +122,22 @@ is the only contract a host has to know.
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: `tacky::core::wire`, the wire, a host's calls dispatched through the schema's allow-list, replies, events; `tacky::core::storage`, the store, `taco_store` over the `sqlite3` package, keyed with the key the keyring wraps; `tacky::core::keyring`, the typed layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out | 1,920 | 1,685 | 98.9 % procs |
-|  | C | `ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML fragments crossing as node dicts, `json` over serde_json, and the keyring's native calls and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto (the `sqlite3` package itself is the SQLCipher amalgamation, built and not counted) | 3,850 | 3,160 | 95.5 % lines |
-|  | Rust | `tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, which also carries the keyring's; `tacky-keyring`: the key vault: Argon2id, XChaCha20-Poly1305 | 11,931 | 7,004 | 97.8 % lines |
-| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2 | 531 | 407 | 97.0 % lines |
-|  | Rust | `tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, with a C ABI | 617 | 1,375 | 91.5 % lines |
+| **core** | Tcl | `tacky/core`: `tacky::core::wire`, the wire, a host's calls dispatched through the schema's allow-list, replies, events; `tacky::core::storage`, the store, `taco_store` over the `sqlite3` package, keyed with the key the keyring wraps; `tacky::core::keyring`, the typed layer over the vault: the `.keys` file, its slots and autolock, with dicts in and out | 1,987 | 1,694 | 99.0 % procs |
+|  | C | `ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML fragments crossing as node dicts, `json` over serde_json, and the keyring's native calls and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto (the `sqlite3` package itself is the SQLCipher amalgamation, built and not counted) | 3,870 | 3,391 | 99.3 % lines |
+|  | Rust | `tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, which also carries the keyring's; `tacky-keyring`: the key vault: Argon2id, XChaCha20-Poly1305 | 12,256 | 7,418 | 99.3 % lines |
+| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2 | 1,122 | 540 | 99.6 % lines |
+|  | Rust | `tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, with a C ABI | 2,074 | 2,333 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: `tacky::http`, HTTP/1.1 for uploads and downloads over `tacky::core::net`'s socket and a pluggable TLS wrap (rustls by default): handles, transfers side by side on the event loop, redirects, the loopback rule for plain http, the one-call verbs | 1,034 | 2,158 | 100.0 % procs |
-| **media** | Tcl | `tacky/media`: the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 1,004 | 1,895 | 96.3 % procs |
+| **media** | Tcl | `tacky/media`: the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 1,004 | 1,895 | 96.4 % procs |
 |  | C | `ext/media`: `tacky::media::rtc` over tacky-media's C ABI and `tacky::media::view`, the Tk viewer of a frame stream; `tacky-media`: libtackymedia, the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma (miniaudio devices, Opus, the jitter buffer, RTP) and rtc-mv (V4L2 and test cameras, VP8 over libvpx, RTP, frame streams) | 9,642 | 10,340 | -- |
 |  | C++ | `tacky-media/webrtc`: libtackymedia_webrtc, the same C API over libwebrtc, with its frame stream writer | 3,723 | 271 | -- |
-| **omemo** | C | `ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's | 921 | 398 | 98.3 % lines |
-|  | Rust | `tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3 and OMEMO 2, under one identity, with a C ABI | 1,974 | 3,921 | 97.2 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch`, data forms and XEP-0420's envelope; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process | 52,878 | 93,420 | 99.7 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 10,112 | 3,657 | -- |
-| **total** (without *everything else*) | Tcl 56,836 · C/C++ 18,667 · Rust 14,522 | | **90,025** | **126,034** | Tcl 99.6 % procs · Rust 97.3 % lines · C 96.1 % lines |
+| **omemo** | C | `ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's | 921 | 398 | 98.6 % lines |
+|  | Rust | `tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3 and OMEMO 2, under one identity, with a C ABI | 1,974 | 3,921 | 100.0 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch`, data forms and XEP-0420's envelope; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process | 57,026 | 98,789 | 99.5 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 10,177 | 4,678 | -- |
+| **total** (without *everything else*) | Tcl 61,051 · C/C++ 19,278 · Rust 16,304 | | **96,633** | **133,148** | Tcl 99.4 % procs · Rust 99.5 % lines · C 98.9 % lines |
 
-One row per component and language, the component named on its first row. *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise that part (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where; an extension's Tcl suites count as tests of its C). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-07 at commit `4201d46c`.
+One row per component and language, the component named on its first row. *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise that part (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where; an extension's Tcl suites count as tests of its C). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-21 at commit `20d5a673`.
 <!-- /stats:architecture -->
 
 The architecture in detail, the decisions behind it and the rules for
@@ -181,20 +181,20 @@ integration suites (`tests/integration`) run the client against a real
 server in a container, with independent OMEMO echo bots beside it (python-omemo:
 one OMEMO 0.3 only, one OMEMO 2 only, one speaking both).
 The rigs run side by side on their own ports; on the tree tagged
-v1.1.0-beta1 (MongooseIM's row: its rig's first run, 2026-10-21, on
-feat/mongooseim-rig):
+v1.1.0-beta1, the three at once (MongooseIM's one jet2 case that failed
+under that load passed alone, three times of three, and is counted):
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 172 | 0 | 21 (`notProsody`: MUC/Sub, ejabberd's registration challenges and OAuth page; `separateBind`: neither rig server binds separately; the CSI case Prosody does not offer; `httpsUpload`: the stickers suite, the rig runs no XEP-0363 service over https) |
-| ejabberd 26.09 | 178 | 0 | 15 (`notEjabberd`: Prosody's OAuth, XEP-0494, a shared-nick case; `separateBind`; the no-CSI case) |
-| MongooseIM 6.10.0 | 147 | 0 | 54 (`notMongoose`, 44: no OAuth sign-in, XEP-0494, MUC/Sub, XEP-0158 or occupant ids; FAST off, its token sign-in has no server proof; push advertised on the domain, not the account; PEP notifications that ignore a whitelist; the shared-nick and resumed-room cases; `separateBind` and the no-CSI case; `webrtcLib`, 8: that run's build had no WebRTC library) |
+| Prosody 13 | 185 | 0 | 24 (`notProsody`: MUC/Sub, ejabberd's registration challenges and OAuth page; `separateBind`: neither rig server binds separately; the CSI case Prosody does not offer; `httpsUpload`: the stickers suite, the rig runs no XEP-0363 service over https; SOCKS5's three cases, the rig runs no XEP-0065 proxy) |
+| ejabberd 26.09 | 194 | 0 | 15 (`notEjabberd`: Prosody's OAuth, XEP-0494, a shared-nick case; `separateBind`; the no-CSI case) |
+| MongooseIM 6.10.0 | 160 | 0 | 49 (`notMongoose`: no OAuth sign-in, XEP-0494, MUC/Sub, XEP-0158 or occupant ids; FAST off, its token sign-in has no server proof; push advertised on the domain, not the account; PEP notifications that ignore a whitelist; the shared-nick and resumed-room cases; `separateBind` and the no-CSI case; SOCKS5's proxy cases, no XEP-0065 proxy) |
 
 Nothing has yet been verified by hand against public servers or other
 clients, which is why no feature row is DONE.
 
 <!-- stats:summary -->
-90,025 lines of code and 126,034 lines of tests (the table under Architecture), 7,360 of them the integration suites run against a real server; 7,699 test cases defined (below). Coverage: Tcl 99.6 % procs · Rust 97.3 % lines · C 96.1 % lines (the `make coverage-all` run on 2026-10-07 at commit `4201d46c`).
+96,633 lines of code and 133,148 lines of tests (the table under Architecture), 8,288 of them the integration suites run against a real server; 8,120 test cases defined (below). Coverage: Tcl 99.4 % procs · Rust 99.5 % lines · C 98.9 % lines (the `make coverage-all` run on 2026-10-21 at commit `20d5a673`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
@@ -204,16 +204,16 @@ whose full report is `_build/cov/REPORT.md`.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 196 | 5777 |
-| Tacky integration suites (tests/integration, need a server) | 30 | 191 |
-| Rust: tacky-core | 52 | 373 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 203 | 6009 |
+| Tacky integration suites (tests/integration, need a server) | 35 | 207 |
+| Rust: tacky-core | 53 | 425 |
 | Rust: tacky-keyring | 6 | 47 |
-| Rust: tacky-crypto | 10 | 64 |
+| Rust: tacky-crypto | 19 | 104 |
 | Rust: tacky-omemo | 15 | 175 |
-| Tcl extensions (ext/*) | 19 | 1028 |
+| Tcl extensions (ext/*) | 19 | 1109 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 41 | 41 |
 | C++: tacky-media: webrtc (ctest programs) | 3 | 3 |
-| **total** | **372** | **7699** |
+| **total** | **394** | **8120** |
 <!-- /stats:tests -->
 
 ## Building
