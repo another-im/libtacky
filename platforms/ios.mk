@@ -253,7 +253,7 @@ endef
 RUST_SRCS := $(shell find $(TACKY_DIR)/tacky-core $(TACKY_DIR)/tacky-keyring \
                  -name '*.rs' -o -name 'Cargo.toml' 2>/dev/null) \
              $(CARGO_MANIFEST) $(TACKY_DIR)/tacky-core/Cargo.lock
-CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs) \
+CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*/*.rs) \
                $(TACKY_DIR)/tacky-crypto/Cargo.toml $(TACKY_DIR)/tacky-crypto/Cargo.lock
 TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
                 $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml

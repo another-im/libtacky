@@ -313,6 +313,13 @@ int tacky_otr_dh_verify(const tacky_otr_dh_t *dh, int which,
 int tacky_otr_dh_crypt(const tacky_otr_dh_t *dh, int which,
                        const uint8_t *in, size_t in_len,
                        uint8_t *out, size_t out_cap, size_t *out_len);
+/* The other side's commitment opened once it revealed r: AES128-CTR of
+ * `in` under r (zero IV), refused (TACKY_CRYPTO_E_INVALID, nothing
+ * written) unless it hashes to `hash` (SHA-256, compared in constant time);
+ * the result is their MPI(g^x). */
+int tacky_otr_open_commit(const uint8_t r[16], const uint8_t *in, size_t in_len,
+                          const uint8_t hash[32],
+                          uint8_t *out, size_t out_cap, size_t *out_len);
 /* Forget r and the AKE's keys, keeping the pair (keyid 1 of the data phase). */
 int tacky_otr_dh_forget(tacky_otr_dh_t *dh);
 void tacky_otr_dh_free(tacky_otr_dh_t *dh);

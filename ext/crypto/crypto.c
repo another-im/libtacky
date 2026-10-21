@@ -99,6 +99,8 @@
  *   tacky::crypto::otr::dh_mac H m1|m2|m1p|m2p DATA      -> HMAC-SHA256 (32)
  *   tacky::crypto::otr::dh_verify H m1|m2|m1p|m2p DATA MAC -> 1 or 0
  *   tacky::crypto::otr::dh_crypt H c|cp DATA             -> AES128-CTR, zero IV
+ *   tacky::crypto::otr::open_commit R ENC HASH           -> their MPI(g^x), or CRYPTO
+ *       when ENC under R does not hash to HASH
  *   tacky::crypto::otr::dh_forget H                      (r and the AKE keys go)
  *   tacky::crypto::otr::dh_check MPI                     -> 1 for a legal D-H key
  *   tacky::crypto::otr::keys_new DH MPI                  -> otrkeysN
@@ -957,6 +959,26 @@ OtrDhCryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
 }
 
 static int
+OtrOpenCommitCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    const unsigned char *r, *enc, *hash;
+    Tcl_Size len;
+    unsigned char *out;
+    size_t outLen = 0;
+    int rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "r encrypted hash");
+    if ((r = otr_fixed(interp, objv[1], 16, "r")) == NULL) return TCL_ERROR;
+    if ((enc = atcl_bytes(interp, objv[2], &len)) == NULL) return TCL_ERROR;
+    if ((hash = otr_fixed(interp, objv[3], 32, "the hash")) == NULL) return TCL_ERROR;
+    out = scratch((size_t) len);
+    rc = tacky_otr_open_commit(r, enc, (size_t) len, hash, out, (size_t) len, &outLen);
+    if (rc == 0) Tcl_SetObjResult(interp, atcl_new_bytes(out, outLen));
+    scratch_free(out, (size_t) len);
+    return otr_status(interp, rc, "opening the commitment");
+}
+
+static int
 OtrDhForgetCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
     tacky_otr_dh_t *dh;
@@ -1159,6 +1181,7 @@ otr_init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::otr::dh_mac", OtrDhMacCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::otr::dh_verify", OtrDhVerifyCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::otr::dh_crypt", OtrDhCryptCmd, NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::crypto::otr::open_commit", OtrOpenCommitCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::otr::dh_forget", OtrDhForgetCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::otr::dh_check", OtrDhCheckCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::crypto::otr::dh_free", OtrFreeCmd, (void *) (intptr_t) OTR_DH, NULL);

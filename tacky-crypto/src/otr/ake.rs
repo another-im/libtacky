@@ -212,6 +212,15 @@ impl Dh {
     }
 }
 
+/// The other side's commitment opened, once its r is revealed: AES128-CTR
+/// of `encrypted` under r (zero IV), which must hash (SHA-256) to `hash`,
+/// compared in constant time; [`Error::Invalid`] otherwise. What comes out
+/// is their MPI(g^x), public from then on.
+pub fn open_commitment(r: &[u8; 16], encrypted: &[u8], hash: &[u8; 32]) -> Result<Vec<u8>, Error> {
+    let opened = crate::aes::decrypt(crate::aes::Mode::Ctr, r, &[0; 16], encrypted)?;
+    if crate::ct_eq(&hash::digest(Hash::Sha256, &opened), hash) { Ok(opened) } else { Err(Error::Invalid) }
+}
+
 /// Whether `mpi` is exactly an MPI of a legal D-H public key.
 pub fn check_public(mpi: &[u8]) -> bool {
     group::element_from_mpi(mpi).is_some()
@@ -271,6 +280,20 @@ pub(crate) mod tests {
         for (which, b) in [(AkeMac::M1, 2), (AkeMac::M2, 3), (AkeMac::M1Prime, 4), (AkeMac::M2Prime, 5)] {
             assert_eq!(a.mac(which, b"d").unwrap().to_vec(), hash::hmac(Hash::Sha256, &h(b), b"d"), "{which:?}");
         }
+    }
+
+    #[test]
+    fn a_commitment_opens_with_its_r_only() {
+        let mut a = Dh::generate().unwrap();
+        let (enc, hashed) = a.commit().unwrap();
+        let r = a.reveal().unwrap();
+        assert_eq!(open_commitment(&r, &enc, &hashed).unwrap(), a.public_mpi());
+        let mut wrong = r;
+        wrong[0] ^= 1;
+        assert_eq!(open_commitment(&wrong, &enc, &hashed), Err(Error::Invalid));
+        let mut other = hashed;
+        other[31] ^= 1;
+        assert_eq!(open_commitment(&r, &enc, &other), Err(Error::Invalid));
     }
 
     #[test]

@@ -24,3 +24,7 @@ package ifneeded tacky::xmpp::directory 0.1 \
 # Its own package because it reads and writes XML (tacky::core) and draws
 # randomness (tacky::crypto), which tacky::xmpp's files do not.
 package ifneeded tacky::xmpp::sce 0.1 [list source [file join $dir sce.tcl]]
+# OTR version 3 (otr.tcl): the protocol of the secret chats, over
+# tacky::crypto's OTR objects; no XMPP in it, so a test or an interop harness
+# drives it with no client.
+package ifneeded tacky::xmpp::otr 0.1 [list source [file join $dir otr.tcl]]

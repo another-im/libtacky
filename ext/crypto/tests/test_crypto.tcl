@@ -442,6 +442,9 @@ check "1 is no D-H public key" {[tacky::crypto::otr::dh_check [binary format Ic 
 set ssidB [tacky::crypto::otr::dh_agree $dhB $gy]
 set r [tacky::crypto::otr::dh_reveal $dhB]
 check "the commitment's hash is SHA-256 of MPI(gx)" {[tacky::crypto::digest sha-256 $gx] eq $hashgx}
+check "r opens the commitment to MPI(gx)" {[tacky::crypto::otr::open_commit $r $encgx $hashgx] eq $gx}
+set rc [catch {tacky::crypto::otr::open_commit $r $encgx [flip_last_byte $hashgx]} msg]
+check "a commitment that does not hash is refused" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO"}
 check "r is 16 bytes" {[string length $r] == 16}
 set revealB [otrt::encsig $otrB $dhB $gx $gy c m1 m2]
 set ssidA [tacky::crypto::otr::dh_agree $dhA $gx]

@@ -371,6 +371,24 @@ pub unsafe extern "C" fn tacky_otr_dh_forget(dh: *mut TackyOtrDh) -> c_int {
     run(|| unsafe { obj_mut(dh) }.map(Dh::forget_ake))
 }
 
+/// The other side's commitment opened with its revealed r.
+///
+/// # Safety
+/// As the header states for `tacky_otr_open_commit`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_otr_open_commit(
+    r: *const u8,
+    encrypted: *const u8,
+    len: usize,
+    hash: *const u8,
+    out: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> c_int {
+    // SAFETY: as the header states.
+    run(|| unsafe { deliver(ake::open_commitment(array::<16>(r)?, bytes(encrypted, len)?, array::<32>(hash)?), out, out_cap, out_len) })
+}
+
 /// Free a pair.
 ///
 /// # Safety

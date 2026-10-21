@@ -194,16 +194,14 @@ fn ake_data_and_smp_through_the_c_abi() {
         assert_eq!(tacky_otr_dh_reveal(bob.dh, r.as_mut_ptr()), 0);
         let reveal = encsig(&bob, &gx, &gy, TACKY_OTR_C, TACKY_OTR_M1, TACKY_OTR_M2);
         // Alice: r opens the commitment, the hash checks, then the signature.
-        let mut opened = vec![0u8; enc.len()];
+        let mut opened = vec![0u8; TACKY_OTR_MPI_MAX];
         let mut opened_len = 0;
-        assert_eq!(
-            tacky_crypto_aes_decrypt(TACKY_CRYPTO_AES_CTR, r.as_ptr(), 16, [0u8; 16].as_ptr(), enc.as_ptr(), enc.len(), opened.as_mut_ptr(), opened.len(), &mut opened_len),
-            0
-        );
+        assert_eq!(tacky_otr_open_commit(r.as_ptr(), enc.as_ptr(), enc.len(), hashgx.as_ptr(), opened.as_mut_ptr(), opened.len(), &mut opened_len), 0);
+        opened.truncate(opened_len);
         assert_eq!(opened, gx);
-        let mut h = [0u8; 32];
-        assert_eq!(tacky_crypto_digest(TACKY_CRYPTO_SHA256, opened.as_ptr(), opened.len(), h.as_mut_ptr(), 32), 0);
-        assert_eq!(h, hashgx);
+        let mut bad = hashgx;
+        bad[0] ^= 1;
+        assert_eq!(tacky_otr_open_commit(r.as_ptr(), enc.as_ptr(), enc.len(), bad.as_ptr(), opened.as_mut_ptr(), 196, &mut opened_len), TACKY_CRYPTO_E_INVALID);
         let mut ssid_a = [0u8; 8];
         assert_eq!(tacky_otr_dh_agree(alice.dh, opened.as_ptr(), opened.len(), ssid_a.as_mut_ptr()), 0);
         assert_eq!(ssid_a, ssid_b);
@@ -359,7 +357,7 @@ fn header_and_source_name_the_same_otr_functions() {
     let header = include_str!("../include/tacky_crypto.h");
     let code: String = header.split("/*").map(|s| s.split_once("*/").map_or(s, |(_, code)| code)).collect();
     let declared: BTreeSet<&str> = code.split('(').filter_map(|s| s.rsplit(ident).next()).filter(|name| name.starts_with("tacky_otr_")).collect();
-    assert_eq!(defined.len(), 36, "{defined:?}");
+    assert_eq!(defined.len(), 37, "{defined:?}");
     assert_eq!(defined, declared);
     for (name, value) in [
         ("TACKY_OTR_C ", TACKY_OTR_C as i64),
