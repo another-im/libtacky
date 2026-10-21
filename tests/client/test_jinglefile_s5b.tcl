@@ -28,6 +28,11 @@ namespace eval ::s5t {
     # Whether the servers list a proxy, and the relay's port.
     variable ProxyOn 0
     variable RelayPort 0
+    # The host a domain's streamhost names, %d its domain.
+    variable StreamhostHost 127.0.0.1
+    # A host every s5b candidate carried between the two is rewritten to,
+    # "" none.
+    variable CandHost ""
 }
 
 set ::s5t::root [file join [temporaryDirectory] s5t]
@@ -58,6 +63,8 @@ set ::s5t::common [tacky_env -mock conn -capture-emit 1 \
         catch {tacky setting set -key file_transfer_ports -value ""}
         set ::tacky_s5b::LocalAddressesForTest {* 127.0.0.1}
         set ::s5t::ProxyOn 0
+        set ::s5t::StreamhostHost 127.0.0.1
+        set ::s5t::CandHost ""
         set ::s5t::Activations {}
         ::s5t::relay_start
         c omemo set_enabled -jid $::s5t::RBARE -value 0
@@ -165,6 +172,7 @@ proc ::s5t::pump {{rounds 20}} {
                 }
                 if {[jid bare $to] ne $dstBare} continue
                 dict set s attrs from [$src cget -jid]
+                if {$::s5t::CandHost ne ""} { set s [::s5t::rehost $s $::s5t::CandHost] }
                 lappend Wire($src) $s
                 $dst conn feed $s
                 set moved 1
@@ -172,6 +180,17 @@ proc ::s5t::pump {{rounds 20}} {
         }
         update
     }
+}
+
+# $node with the host of every s5b candidate in it made $host.
+proc ::s5t::rehost {node host} {
+    if {[dict get $node tag] eq "candidate" && [dict exists $node attrs host]} {
+        dict set node attrs host $host
+    }
+    if {[dict exists $node children]} {
+        dict set node children [lmap k [dict get $node children] { ::s5t::rehost $k $host }]
+    }
+    return $node
 }
 
 # What a server answers: extdisco (nothing), the domain's items (its proxy
@@ -218,7 +237,7 @@ proc ::s5t::answer_server {src st} {
             if {[jid bare $to] ne "proxy.$domain"} { return 0 }
             if {[xsearch $st -get @type] eq "get"} {
                 set payload [j query -ns $::s5t::NS_BS {
-                    j streamhost -ns $::s5t::NS_BS -jid [expr {$::s5t::ProxyOn eq "foreign" ? "proxy.elsewhere.lit" : "proxy.$domain/7"}] -host 127.0.0.1 -port $::s5t::RelayPort
+                    j streamhost -ns $::s5t::NS_BS -jid [expr {$::s5t::ProxyOn eq "foreign" ? "proxy.elsewhere.lit" : "proxy.$domain/7"}] -host [string map [list %d $domain] $::s5t::StreamhostHost] -port $::s5t::RelayPort
                 }]
             } else {
                 set sid [xsearch $child -get @sid]
@@ -816,13 +835,17 @@ proc ::s5t::aproxy_accept {chan addr port} {
 test s5b-proxied-account-reaches-the-proxy-through-its-own {through the account's proxy the server's proxy is still used, reached through it; nothing direct is offered} \
     {*}$::s5t::common -body {
     set ::s5t::ProxyOn 1
+    # The streamhosts by name, which the account's proxy resolves (to the
+    # relay): one on the loopback by its text is not dialled through a
+    # proxy (the next case).
+    set ::s5t::StreamhostHost relay.%d
     set aport [::s5t::account_proxy_start]
     ::s5t::contacts
     ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
-    # Juliet behind Tor: her candidates are her server's proxy only, and
-    # every connection of hers goes through the account's proxy.
+    # Both behind Tor: their candidates are their servers' proxies only,
+    # and every connection goes through the account's proxy.
     c configure -proxy [list host 127.0.0.1 port $aport username {} password {}]
-    set ::tacky_s5b::LocalAddressesForTest [list $::s5t::RBARE {}]
+    d configure -proxy [list host 127.0.0.1 port $aport username {} password {}]
     set path [::s5t::write_file pic.png 50000]
     try {
         c message send_file -chat $::s5t::RBARE -path $path
@@ -831,10 +854,29 @@ test s5b-proxied-account-reaches-the-proxy-through-its-own {through the account'
         catch {close $::s5t::aproxy}
     }
     set init [lindex [::s5t::jingles c session-initiate] 0]
+    set relays [list relay.capulet.lit:$::s5t::RelayPort relay.montague.lit:$::s5t::RelayPort]
     list [lmap c [::s5t::cands $init] { lindex $c 1 }] \
-        [expr {[lsort -unique $::s5t::asked] eq [list 127.0.0.1:$::s5t::RelayPort]}] \
+        [expr {[llength $::s5t::asked] > 0 && [llength [lmap a $::s5t::asked { expr {$a in $relays ? [continue] : $a} }]] == 0}] \
         [::s5t::delivered $path] [::s5t::ends]
 } -result {proxy 1 1 {socks5/done socks5/done}}
+
+test s5b-proxied-account-dials-no-loopback-candidate {through the account's proxy a peer's candidate on the loopback by its text is not dialled: the proxy may be on this device} \
+    {*}$::s5t::common -body {
+    set ::s5t::ProxyOn 1
+    set aport [::s5t::account_proxy_start]
+    ::s5t::contacts
+    ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+    c configure -proxy [list host 127.0.0.1 port $aport username {} password {}]
+    set ::tacky_s5b::LocalAddressesForTest [list $::s5t::RBARE {}]
+    set path [::s5t::write_file pic.png 3000]
+    try {
+        c message send_file -chat $::s5t::RBARE -path $path
+        ::s5t::until {[::s5t::both_idle]} 20000
+    } finally {
+        catch {close $::s5t::aproxy}
+    }
+    list [::s5t::reports c] [lsearch -all -inline $::s5t::asked 127.0.0.1:*] [::s5t::delivered $path] [::s5t::ends]
+} -result {candidate-error {} 1 {ibb/done ibb/done}}
 
 test s5b-loopback-candidate-not-dialled-off-the-loopback {a peer's candidate on the loopback is not dialled when our own addresses are not on it} \
     {*}$::s5t::common -body {
@@ -850,6 +892,66 @@ test s5b-loopback-candidate-not-dialled-off-the-loopback {a peer's candidate on 
     list [::s5t::reports d] [::s5t::delivered $path] [::s5t::ends]
 } -result {candidate-error 1 {ibb/done ibb/done}}
 
+test s5b-loopback-spelt-otherwise-is-not-dialled-off-the-loopback {a peer's candidate naming the loopback in any spelling (inet_aton's, IPv6's long or mapped forms, a name) is not dialled when our own addresses are not on it} \
+    {*}$::s5t::common -body {
+    set out {}
+    set n 0
+    foreach h {0 2130706433 0x7f.1 0:0:0:0:0:0:0:1 0::1 ::ffff:7f00:1 localhost} {
+        ::s5t::contacts
+        ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+        # Juliet's listener is on 127.0.0.1 and her candidate reaches romeo
+        # spelt $h; romeo's own address is not on the loopback.
+        set ::tacky_s5b::LocalAddressesForTest [list $::s5t::RBARE 192.0.2.1 * 127.0.0.1]
+        set ::s5t::CandHost $h
+        set path [::s5t::write_file pic-[incr n].png 3000]
+        c message send_file -chat $::s5t::RBARE -path $path
+        ::s5t::until {[::s5t::both_idle]}
+        lappend out [list $h [::s5t::reports d] [::s5t::delivered $path]]
+        foreach who {c d} { $who conn clear }
+        array set ::s5t::Wire {c {} d {}}
+    }
+    join $out \n
+} -result {0 candidate-error 1
+2130706433 candidate-error 1
+0x7f.1 candidate-error 1
+0:0:0:0:0:0:0:1 candidate-error 1
+0::1 candidate-error 1
+::ffff:7f00:1 candidate-error 1
+localhost candidate-error 1}
+
+test s5b-loopback-by-text {s5b_ip_is_loopback takes every spelling of the loopback and the unspecified address, and no other address} -body {
+    list [lmap a {0 0.0.0.0 127.0.0.1 127.1 2130706433 0x7f.1 0x7f000001 0177.0.0.1 ::1 [::1] 0:0:0:0:0:0:0:1 0::1 :: ::ffff:7f00:1 ::ffff:127.0.0.1 ::ffff:0.0.0.0 ::127.0.0.1 localhost LOCALHOST a.localhost} {
+        expr {[s5b_ip_is_loopback $a] ? [continue] : $a}
+    }] [lmap a {10.0.0.1 192.0.2.1 1.2.3.4.5 256.1.1.1 08.1.1.1 4294967296 2001:db8::1 fe80::1 ::ffff:192.0.2.1 ::2:1 1::2::3 example.org localhost.example.org} {
+        expr {[s5b_ip_is_loopback $a] ? $a : [continue]}
+    }]
+} -result {{} {}}
+
+test s5b-dial-remote-reaches-no-address-of-this-device {dial -remote 1 refuses, after resolving, every address of this device, a name for it included, and connects nothing; -remote 0 connects} \
+    {*}$::s5t::common -body {
+    set ::heard 0
+    set l [socket -server {apply {{ch a p} { incr ::heard; close $ch }}} -myaddr 127.0.0.1 0]
+    set port [lindex [fconfigure $l -sockname] 2]
+    set x [tacky_s5b %AUTO% -client c]
+    set out {}
+    try {
+        foreach h {127.0.0.1 0 2130706433 0x7f.1 0:0:0:0:0:0:0:1 0::1 ::ffff:7f00:1 localhost} {
+            unset -nocomplain ::dialed
+            $x dial $h $port [string repeat a 40] {apply {{args} { set ::dialed $args }}} -remote 1
+            ::s5t::until {[info exists ::dialed]}
+            lappend out [lindex $::dialed 0]
+        }
+        ::s5t::settle
+        set before $::heard
+        $x dial 127.0.0.1 $port [string repeat a 40] {apply {{args} {}}} -remote 0
+        ::s5t::until {$::heard > 0}
+    } finally {
+        $x destroy
+        close $l
+    }
+    list [lsort -unique $out] $before $::heard
+} -result {error 0 1}
+
 test s5b-unusable-candidates-are-dropped {a candidate on an unspecified, multicast or broadcast address, a bad port or a foreign type is never taken} \
     {*}$::s5t::common -body {
     set node [j transport -ns $::s5t::NS_S5B -sid s1 {
@@ -864,6 +966,81 @@ test s5b-unusable-candidates-are-dropped {a candidate on an unspecified, multica
     }]
     lmap c [c jinglefile S5bParseCandidates $node] { dict get $c cid }
 } -result {g f}
+
+test s5b-priority-is-32-bit {a candidate priority above 0xFFFFFFFF is dropped and the rest still sort, best first, by a comparison that holds for any two priorities} \
+    {*}$::s5t::common -body {
+    set node [j transport -ns $::s5t::NS_S5B -sid s1 {
+        j candidate -cid a -host 10.0.0.1 -jid x@y/z -port 1 -priority 99999999999 -type direct
+        j candidate -cid b -host 10.0.0.2 -jid x@y/z -port 2 -priority 4294967296 -type direct
+        j candidate -cid c -host 10.0.0.3 -jid x@y/z -port 3 -priority 1 -type direct
+        j candidate -cid d -host 10.0.0.4 -jid x@y/z -port 4 -priority 4294967295 -type direct
+        j candidate -cid e -host 10.0.0.5 -jid x@y/z -port 5 -priority 0 -type proxy
+    }]
+    list [lmap c [c jinglefile S5bParseCandidates $node] { dict get $c cid }] \
+        [s5b_by_priority {priority 99999999999} {priority 0}] \
+        [s5b_by_priority {priority 0} {priority 99999999999}] \
+        [s5b_by_priority {priority 7} {priority 7}]
+} -result {{d c e} -1 1 0}
+
+# Connections to the listener at $port from $from that say nothing.
+proc ::s5t::silent {port from n} {
+    set out {}
+    for {set i 0} {$i < $n} {incr i} {
+        set ch [socket -myaddr [lindex $from [expr {$i % [llength $from]}]] 127.0.0.1 $port]
+        fconfigure $ch -blocking 0 -translation binary
+        lappend out $ch
+    }
+    ::s5t::settle 100
+    return $out
+}
+# Those of $chans the listener has closed.
+proc ::s5t::closed {chans} {
+    lmap ch $chans {
+        expr {[catch {read $ch} d] || ($d eq "" && [eof $ch]) ? $ch : [continue]}
+    }
+}
+# A whole handshake for $dst from $from; 1 when the listener handed it over.
+proc ::s5t::handshake {x port dst from} {
+    unset -nocomplain ::s5t::handed
+    set ch [socket -myaddr $from 127.0.0.1 $port]
+    fconfigure $ch -blocking 0 -translation binary -buffering none
+    puts -nonewline $ch [binary format ccc 5 1 0]
+    ::s5t::settle 50
+    ::s5t::read_n $ch 2
+    puts -nonewline $ch [binary format ccccc 5 1 0 3 40]$dst[binary format S 0]
+    ::s5t::until {[info exists ::s5t::handed]} 3000
+    catch {close $ch}
+    return [info exists ::s5t::handed]
+}
+
+test s5b-handshake-slots-per-address {a listener gives one address two handshake slots of its sixteen: a third connection from it closes its oldest, and silent connections from one address or from many keep the real peer out of none} \
+    {*}$::s5t::common -body {
+    set x [tacky_s5b %AUTO% -client c]
+    set out {}
+    try {
+        set dst [string repeat b 40]
+        set port [$x listen 127.0.0.1 $dst {apply {{ch} { set ::s5t::handed 1; close $ch }}}]
+        # Three from one address: the first is closed, the two after kept.
+        set three [::s5t::silent $port 127.0.0.1 3]
+        lappend out [expr {[::s5t::closed $three] eq [lrange $three 0 0]}]
+        # Twenty more from it: the real peer, on the same address, still gets in.
+        set more [::s5t::silent $port 127.0.0.1 20]
+        lappend out [::s5t::handshake $x $port $dst 127.0.0.1]
+        foreach ch [concat $three $more] { catch {close $ch} }
+        # Sixteen addresses, one silent connection each, fill the slots; the
+        # seventeenth address closes the oldest, and the peer still gets in.
+        $x listen 127.0.0.1 $dst {apply {{ch} { set ::s5t::handed 1; close $ch }}}
+        set many {}
+        for {set i 2} {$i <= 18} {incr i} { lappend many 127.0.0.$i }
+        set wide [::s5t::silent $port $many 17]
+        lappend out [expr {[::s5t::closed $wide] eq [lrange $wide 0 0]}]
+        lappend out [::s5t::handshake $x $port $dst 127.0.0.30]
+        foreach ch $wide { catch {close $ch} }
+    } finally {
+        $x destroy
+    }
+    set out
+} -result {1 1 1 1}
 
 test s5b-udp-mode-is-not-taken {an offer whose s5b transport is udp is unsupported-transports} \
     {*}$::s5t::common -body {

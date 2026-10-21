@@ -192,6 +192,24 @@ if {$d ne "" && [dict get $d kind] in {io refused} && [regexp -nocase {unreachab
     check "an address nothing answers is timeout, within -timeout" {$d ne "" && [dict get $d ok] == 0 && [dict get $d kind] eq "timeout" && $took >= 250 && $took < 3000}
 }
 
+puts "-- -remote: a peer's address, judged after it resolves"
+check "-remote takes a boolean" {[errmsg {tacky::core::net::socket::connect localhost 1 -remote maybe -command cb}] eq "-remote takes a boolean"}
+check "-remote takes no -proxy" {[errname {tacky::core::net::socket::connect localhost 1 -remote 1 -proxy {host 127.0.0.1 port 1080} -command cb}] eq "ARG"}
+set ::rheard 0
+set rl [socket -server {apply {{c a p} { incr ::rheard; close $c }}} -myaddr 127.0.0.1 0]
+set rport [lindex [fconfigure $rl -sockname] 2]
+set rkinds {}
+foreach h {127.0.0.1 0 0.0.0.0 2130706433 0x7f.1 ::1 0:0:0:0:0:0:0:1 0::1 :: ::ffff:7f00:1 ::ffff:127.0.0.1 localhost} {
+    set d [dial $h $rport -remote 1]
+    lappend rkinds [expr {$d eq "" ? "none" : [dict get $d kind]}]
+}
+after 200 {set ::tick 0}; vwait ::tick
+check "no spelling of this device is connected to: each is resolve" {[lsort -unique $rkinds] eq "resolve" && $::rheard == 0}
+set d [dial 127.0.0.1 $rport -remote 0]
+check "-remote 0 is the ordinary connect" {$d ne "" && [dict get $d ok] == 1}
+catch {close [dict get $d channel]}
+close $rl
+
 puts "-- cancel"
 set t [tacky::core::net::socket::connect 10.255.255.1 9 -timeout 10000 -command {cb cancel}]
 check "cancel of a connect in flight returns at once" {[errname {tacky::core::net::socket::cancel $t}] eq "OK" && ![info exists got($t)]}

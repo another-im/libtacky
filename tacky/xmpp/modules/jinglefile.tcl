@@ -2698,13 +2698,18 @@ snit::type tacky_jinglefile {
     # the proxy candidates are tried, every connection -- to theirs and to
     # ours -- made through the account's proxy, so the peer and its server
     # learn no address of ours. A peer's candidate naming an unusable
-    # address (unspecified, multicast, broadcast) is never tried, nor, on a
-    # direct route, one on the loopback unless our own route to the server
-    # is (a peer or a proxy on the same host, the rigs): a loopback
+    # address (unspecified, multicast, broadcast) is never tried, nor one
+    # on the loopback unless our own route to the server is (a peer or a
+    # proxy on the same host, the rigs; never through a proxy): a loopback
     # candidate would otherwise have us probe our own ports for whoever
-    # offers it. With `file_transfer_p2p` "0" the address is still learnt
-    # (for that rule) but no listener is opened and no direct candidate
-    # offered.
+    # offers it. The loopback is judged on the text first (every spelling
+    # of an address literal, s5b_ip_is_loopback) and, on a direct route, on
+    # the addresses the host resolves to (`$s5b dial -remote`), so neither
+    # `2130706433` nor a name for 127.0.0.1 gets through. Through a proxy
+    # the proxy resolves the host: a name it takes to its own loopback
+    # reaches the proxy's host, which is that host's business. With
+    # `file_transfer_p2p` "0" the address is still learnt (for that rule)
+    # but no listener is opened and no direct candidate offered.
 
     # A peer's <transport/> of XEP-0260 that we can take: a sid, TCP.
     method S5bUsable {node} {
@@ -2714,7 +2719,8 @@ snit::type tacky_jinglefile {
         return [expr {$mode in {"" tcp}}]
     }
 
-    # The candidates of a peer's <transport/>, checked, best first.
+    # The candidates of a peer's <transport/>, checked (a priority is
+    # XEP-0260's 32-bit one), best first.
     method S5bParseCandidates {node} {
         set out {}
         set seen {}
@@ -2723,7 +2729,7 @@ snit::type tacky_jinglefile {
             if {$type eq ""} { set type direct }
             if {$cid eq "" || $cid in $seen || $host eq "" || [s5b_ip_is_unusable $host]
                     || ![string is integer -strict $port] || $port < 1 || $port > 65535
-                    || ![string is entier -strict $prio] || $prio < 0
+                    || ![string is entier -strict $prio] || $prio < 0 || $prio > 0xFFFFFFFF
                     || ![dict exists $S5B_TYPE_PREF $type] || ![jid valid $cj]} continue
             lappend seen $cid
             lappend out [dict create cid $cid host $host jid $cj port [scan $port %d] \
@@ -2897,11 +2903,8 @@ snit::type tacky_jinglefile {
         set ownLoopback [dict get $s s5b_loopback]
         set queue {}
         foreach c [dict get $s s5b_remote] {
-            if {$route ne ""} {
-                if {[dict get $c type] ne "proxy"} continue
-            } elseif {[s5b_ip_is_loopback [dict get $c host]] && !$ownLoopback} {
-                continue
-            }
+            if {$route ne "" && [dict get $c type] ne "proxy"} continue
+            if {[s5b_ip_is_loopback [dict get $c host]] && !$ownLoopback} continue
             lappend queue $c
         }
         dict set Sessions $sid s5b_queue $queue
@@ -2923,7 +2926,7 @@ snit::type tacky_jinglefile {
         set route [dict get $Sessions $sid s5b_route]
         dict set Sessions $sid s5b_dial [$s5b dial [dict get $c host] [dict get $c port] \
             [dict get $Sessions $sid s5b_dst_theirs] [mymethod S5bOnDial $sid $gen [dict get $c cid]] \
-            -proxy $route]
+            -proxy $route -remote [expr {![dict get $Sessions $sid s5b_loopback]}]]
     }
 
     method S5bOnDial {sid gen cid result {chan ""}} {
@@ -3721,7 +3724,9 @@ proc ibb_answer_block {offered default} {
 
 # lsort -command: the higher XEP-0260 priority first.
 proc s5b_by_priority {a b} {
-    return [expr {[dict get $b priority] - [dict get $a priority]}]
+    set pa [dict get $a priority]
+    set pb [dict get $b priority]
+    return [expr {$pa > $pb ? -1 : $pa < $pb ? 1 : 0}]
 }
 
 # The candidate of $list with cid $cid, "" for none (or `error`).

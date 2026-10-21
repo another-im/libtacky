@@ -20,9 +20,12 @@
 #       that connects asking for DSTADDR is answered success and handed over:
 #       {*}CB CHAN. Any other DST.ADDR is refused. One CB per DSTADDR.
 #   $s5b unlisten DSTADDR                the listener closes with its last
-#   $s5b dial HOST PORT DSTADDR CB ?-proxy ROUTE? ?-timeout MS?   -> TOKEN
-#       connect (through ROUTE, the account's SOCKS5 proxy, when given) and
-#       ask the streamhost for DSTADDR; {*}CB ok CHAN, or {*}CB error TEXT
+#   $s5b dial HOST PORT DSTADDR CB ?-proxy ROUTE? ?-timeout MS? ?-remote BOOL?
+#       -> TOKEN: connect (through ROUTE, the account's SOCKS5 proxy, when
+#       given) and ask the streamhost for DSTADDR; {*}CB ok CHAN, or {*}CB
+#       error TEXT. -remote 1 (a direct connect only) dials no address of
+#       this device that HOST resolves to: a peer's candidate never has us
+#       probe our own ports, however its address is spelt
 #   $s5b cancel TOKEN                    a dial still running ends, CB unheard
 #   $s5b activate PROXY SID TARGET CB    XEP-0065 §6.3's <activate/>: {*}CB ok
 #       or {*}CB error TEXT
@@ -34,7 +37,11 @@
 # The listener (the direct candidates' far end) is never on 0.0.0.0: it
 # binds the addresses jinglefile hands it, the ones local_addresses found,
 # and only while a session wants it; a connection that has not finished its
-# handshake within HANDSHAKE_MS, or past MAX_HANDSHAKES at once, is closed.
+# handshake within HANDSHAKE_MS is closed. At most MAX_HANDSHAKES are in
+# handshake at once, MAX_HANDSHAKES_PER_ADDR of them from one address: a
+# connection past either cap closes the oldest one in handshake (of that
+# address, or of all), so silent connections hold no slot the real peer
+# needs, from one address or from many.
 # Only the no-authentication method is offered and accepted (XEP-0065 §5.3:
 # the hash is the stream's whole authentication); CONNECT with an ATYP 3
 # DST.ADDR of forty hex characters and port 0 is the one request answered.
@@ -50,6 +57,7 @@ snit::type tacky_s5b {
     typevariable DIAL_TIMEOUT_MS 5000
     typevariable HANDSHAKE_MS 10000
     typevariable MAX_HANDSHAKES 16
+    typevariable MAX_HANDSHAKES_PER_ADDR 2
     typevariable PROBE_TIMEOUT_MS 5000
     # The addresses local_addresses answers, for the suites (a mock conn has
     # no route to probe): a dict of an account's bare JID, or `*` for any,
@@ -66,7 +74,8 @@ snit::type tacky_s5b {
     variable Probing 0
     variable Servers           ;# addr -> server channel
     variable Expect            ;# dstaddr -> CB
-    variable Hands             ;# chan -> dict buf state timer
+    variable Hands             ;# chan -> dict buf state timer addr seq
+    variable HandSeq 0
     variable Dials             ;# token -> dict
     variable DialCount 0
 
@@ -341,14 +350,32 @@ snit::type tacky_s5b {
     }
 
     method OnAccept {chan addr port} {
-        if {[array size Hands] >= $MAX_HANDSHAKES || [array size Expect] == 0} {
+        if {[array size Expect] == 0} {
             catch {close $chan}
             return
         }
+        set addr [s5b_normalize_ip $addr]
+        set same [lmap c [array names Hands] {
+            expr {[dict get $Hands($c) addr] eq $addr ? $c : [continue]}
+        }]
+        if {[llength $same] >= $MAX_HANDSHAKES_PER_ADDR} {
+            $self DropHand [$self OldestHand $same]
+        } elseif {[array size Hands] >= $MAX_HANDSHAKES} {
+            $self DropHand [$self OldestHand [array names Hands]]
+        }
         fconfigure $chan -blocking 0 -translation binary -buffering none
-        set Hands($chan) [dict create buf "" state greet \
+        set Hands($chan) [dict create buf "" state greet addr $addr seq [incr HandSeq] \
             timer [after $HANDSHAKE_MS [mymethod DropHand $chan]]]
         fileevent $chan readable [mymethod OnHandReadable $chan]
+    }
+
+    # Of the connections $chans in handshake, the one accepted first.
+    method OldestHand {chans} {
+        set oldest ""
+        foreach c $chans {
+            if {$oldest eq "" || [dict get $Hands($c) seq] < [dict get $Hands($oldest) seq]} { set oldest $c }
+        }
+        return $oldest
     }
 
     method DropHand {chan} {
@@ -428,14 +455,18 @@ snit::type tacky_s5b {
     # =====================================================================
 
     method dial {host port dstaddr cb args} {
-        array set opts [list -proxy "" -timeout $DIAL_TIMEOUT_MS]
+        array set opts [list -proxy "" -timeout $DIAL_TIMEOUT_MS -remote 0]
         array set opts $args
         set token s5b[incr DialCount]
         set Dials($token) [dict create cb $cb dstaddr $dstaddr chan "" buf "" state connect \
             conn "" timer [after $opts(-timeout) [mymethod DialFailed $token "no answer within [expr {$opts(-timeout) / 1000}] s"]]]
         set h [string trim $host {[]}]
+        # Through a proxy the proxy resolves HOST, and what it reaches is its
+        # own host's: -remote is the direct connect's alone.
+        set how [expr {$opts(-proxy) ne "" ? [list -proxy $opts(-proxy)]
+            : [list -remote [expr {$opts(-remote) ? 1 : 0}]]}]
         if {[catch {::tacky::core::net::socket::connect $h $port -timeout $opts(-timeout) \
-                -proxy $opts(-proxy) -command [mymethod OnDialed $token]} conn]} {
+                {*}$how -command [mymethod OnDialed $token]} conn]} {
             after 0 [mymethod DialFailed $token $conn]
             return $token
         }
@@ -570,9 +601,97 @@ proc s5b_ip_is_unspecified {a} {
     return [expr {$a in {0.0.0.0 :: 0:0:0:0:0:0:0:0}}]
 }
 
+# Whether $a, as text, names this device: the name localhost (or one
+# under it), or an address literal of the loopback or the unspecified
+# address in any spelling a resolver takes (inet_aton's `0`, `2130706433`,
+# `0x7f.1`; `0:0:0:0:0:0:0:1`, `0::1`; IPv4-mapped `::ffff:7f00:1`,
+# IPv4-compatible `::127.0.0.1`). The
+# fast path: a name that resolves to the loopback is the dial's to refuse
+# (`dial -remote`).
 proc s5b_ip_is_loopback {a} {
-    set a [s5b_normalize_ip [string trim $a {[]}]]
-    return [expr {[string match 127.* $a] || $a eq "::1" || [string equal -nocase $a localhost]}]
+    set a [string tolower [string trim $a {[]}]]
+    regsub {%.*$} $a {} a
+    if {$a eq "localhost" || [string match *.localhost $a] || [string match *.localhost. $a]
+            || $a eq "localhost."} { return 1 }
+    set v4 [s5b_ipv4_value $a]
+    if {$v4 eq "" && [set w [s5b_ipv6_words $a]] ne ""} {
+        if {[lrange $w 0 6] eq {0 0 0 0 0 0 0} && [lindex $w 7] in {0 1}} { return 1 }
+        set low [expr {([lindex $w 6] << 16) | [lindex $w 7]}]
+        if {[lrange $w 0 5] eq {0 0 0 0 0 65535}} { set v4 $low }
+        # IPv4-compatible (deprecated), the loopback only.
+        if {[lrange $w 0 5] eq {0 0 0 0 0 0} && ($low >> 24) == 127} { return 1 }
+    }
+    if {$v4 eq ""} { return 0 }
+    return [expr {($v4 >> 24) in {0 127}}]
+}
+
+# An IPv4 literal as inet_aton reads it (one to four parts, each decimal,
+# 0x hexadecimal or 0 octal), its 32-bit value; "" for anything else.
+proc s5b_ipv4_value {a} {
+    set parts [split $a .]
+    set n [llength $parts]
+    if {$n < 1 || $n > 4} { return "" }
+    set vals {}
+    foreach p $parts {
+        if {[string length $p] > 12} { return "" }
+        if {[regexp {^0x([0-9a-f]*)$} $p -> hex]} {
+            set v [expr {$hex eq "" ? 0 : [scan $hex %llx]}]
+        } elseif {[regexp {^0[0-7]*$} $p]} {
+            set v [scan $p %llo]
+        } elseif {[regexp {^[1-9][0-9]*$} $p]} {
+            set v [scan $p %lld]
+        } else {
+            return ""
+        }
+        lappend vals $v
+    }
+    set last [lindex $vals end]
+    set lead [lrange $vals 0 end-1]
+    foreach v $lead { if {$v > 255} { return "" } }
+    if {$last >= (1 << (8 * (4 - [llength $lead])))} { return "" }
+    set out 0
+    set shift 24
+    foreach v $lead {
+        set out [expr {$out | ($v << $shift)}]
+        incr shift -8
+    }
+    return [expr {$out | $last}]
+}
+
+# An IPv6 literal's eight 16-bit words (a dotted IPv4 tail taken as two),
+# "" when $a is none.
+proc s5b_ipv6_words {a} {
+    if {[string first : $a] < 0 || ![regexp {^[0-9a-f:.]+$} $a]} { return "" }
+    set tail {}
+    if {[regexp {^(.*:)(\d+\.\d+\.\d+\.\d+)$} $a -> head quad]} {
+        set q [split $quad .]
+        foreach o $q { if {[string length $o] > 3 || $o > 255} { return "" } }
+        lassign [lmap o $q {scan $o %d}] o1 o2 o3 o4
+        set tail [list [expr {($o1 << 8) | $o2}] [expr {($o3 << 8) | $o4}]]
+        set a [expr {[string match *:: $head] ? $head : [string range $head 0 end-1]}]
+    }
+    set dbl [regexp -all {::} $a]
+    if {$dbl > 1} { return "" }
+    set groups {}
+    foreach side [expr {$dbl ? [split [string map {:: |} $a] |] : [list $a]}] {
+        set g {}
+        if {$side ne ""} {
+            foreach h [split $side :] {
+                if {![regexp {^[0-9a-f]{1,4}$} $h]} { return "" }
+                lappend g [scan $h %x]
+            }
+        }
+        lappend groups $g
+    }
+    if {$dbl} {
+        lassign $groups l r
+        set fill [expr {8 - [llength $l] - [llength $r] - [llength $tail]}]
+        if {$fill < 1} { return "" }
+        set w [list {*}$l {*}[lrepeat $fill 0] {*}$r {*}$tail]
+    } else {
+        set w [list {*}[lindex $groups 0] {*}$tail]
+    }
+    return [expr {[llength $w] == 8 ? $w : ""}]
 }
 
 # An address a candidate must never name: unspecified, multicast or

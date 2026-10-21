@@ -429,6 +429,44 @@ pub(crate) fn dial_via(
     open(host, port, proxy, step, stop, trace)
 }
 
+/// Whether a connect to `ip` reaches this device itself: the loopback
+/// (127.0.0.0/8, ::1), the unspecified address (0.0.0.0/8 and ::, which a
+/// connect takes to the loopback), either as an IPv4-mapped IPv6 address
+/// (::ffff:127.0.0.1, ::ffff:0.0.0.0), or the loopback as an
+/// IPv4-compatible one (::127.0.0.1).
+pub(crate) fn is_this_device(ip: std::net::IpAddr) -> bool {
+    let v4 = |a: std::net::Ipv4Addr| a.is_loopback() || a.octets()[0] == 0;
+    match ip {
+        std::net::IpAddr::V4(a) => v4(a),
+        std::net::IpAddr::V6(a) => a.is_loopback()
+            || a.is_unspecified()
+            || a.to_ipv4_mapped().is_some_and(v4)
+            || a.to_ipv4().is_some_and(|b| b.is_loopback()),
+    }
+}
+
+/// [`dial_bounded`] toward another device, never through a proxy: of the
+/// addresses `host` resolves to, this device's own ([`is_this_device`])
+/// are dropped before any connect is made, so a name or a spelling of the
+/// loopback (`0`, `2130706433`, `0x7f.1`, `0::1`, `::ffff:7f00:1`,
+/// `localhost`) dials nothing; a host left with no other address fails
+/// as a resolve.
+pub(crate) fn dial_remote(
+    host: &str,
+    port: u16,
+    step: Duration,
+    stop: &dyn Fn() -> bool,
+    trace: &dyn Fn(String),
+) -> Result<TcpStream, Error> {
+    let deadline = std::time::Instant::now() + step;
+    let addrs: Vec<_> = resolve(host, port, step, stop, trace)?.into_iter().filter(|a| !is_this_device(a.ip())).collect();
+    if addrs.is_empty() {
+        return Err(Error::Io(Kind::Resolve, format!("{host} names this device")));
+    }
+    let left = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(1));
+    try_each(host, port, &addrs, left, stop, trace)
+}
+
 /// A name whose resolution takes five seconds in the tests (and then fails:
 /// `.invalid` names nothing, RFC 2606).
 #[cfg(test)]
