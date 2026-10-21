@@ -116,7 +116,13 @@ build carries one native backend, webrtc or datachannel, never both
 (deps.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who
-calls whom.
+calls whom. A direct file (jinglefile.tcl) tries the data channel, then
+SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
+on the address of the route to the server and only while a session wants
+it, none with `file_transfer_p2p` "0"), then IBB, each failure a
+transport-replace to the next and the last an upload; through an
+account's proxy nothing is direct (no listener, no direct candidate, only
+the peer's proxy candidates, every connection through the account's proxy).
 
 **Builds.** The native archive is `dist/libtacky.a` (Tcl, the extensions
 and the Rust core, statically linked); the browser build is
