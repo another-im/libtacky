@@ -2349,13 +2349,14 @@
       },
       "events": {
         "Changed": {
-          "doc": "An author's display name in a chat changed.",
+          "doc": "An author's display name in a chat changed, or a new author appeared: an occupant coming in, a message stored from someone the chat had no name for (a room's absent member, live or from the archive). What one turn stores is told once per chat; a fresh session (not a resumed one) builds each chat `get` was asked for again and tells what is new or renamed.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "authors": {"type": "dict", "doc": "Several entries changed at once (an archive page, a catch-up, a fresh session): from_jid to display name, in place of from and name (since 1.1.0)."},
             "chat": {"type": "jid"},
-            "from": {"type": "jid"},
-            "name": {"type": "string"}
+            "from": {"type": "jid", "doc": "The author, when one entry changed; absent with authors."},
+            "name": {"type": "string", "doc": "Its display name, when one entry changed; absent with authors."}
           }
         }
       }
