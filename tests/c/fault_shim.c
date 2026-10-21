@@ -145,7 +145,7 @@ tacky_net_socket_new(tacky_str_t host, uint16_t port, uint32_t timeout_ms,
 }
 
 /* What the core extension dials with since the proxy came (ext/core/net.c):
- * every connect, a proxy named or not. */
+ * every connect, a proxy named or not, but a -remote one. */
 tacky_net_socket_t *
 tacky_net_socket_new_via(tacky_str_t host, uint16_t port, tacky_str_t proxy_host,
                           uint16_t proxy_port, tacky_str_t proxy_username,
@@ -157,6 +157,17 @@ tacky_net_socket_new_via(tacky_str_t host, uint16_t port, tacky_str_t proxy_host
     if (fault(__func__, &code)) return NULL;
     return real(host, port, proxy_host, proxy_port, proxy_username, proxy_password,
                 timeout_ms, wake, ud);
+}
+
+/* ext/core/net.c's connect -remote 1. */
+tacky_net_socket_t *
+tacky_net_socket_new_remote(tacky_str_t host, uint16_t port, uint32_t timeout_ms,
+                             tacky_stream_wake_fn wake, void *ud)
+{
+    int code;
+    REAL(tacky_net_socket_new_remote);
+    if (fault(__func__, &code)) return NULL;
+    return real(host, port, timeout_ms, wake, ud);
 }
 
 int

@@ -214,7 +214,29 @@ pub unsafe extern "C" fn tacky_net_socket_new(
     ud: *mut c_void,
 ) -> *mut tacky_net_socket_t {
     // SAFETY: per contract.
-    unsafe { start(host, port, None, timeout_ms, wake, ud) }
+    unsafe { start(host, port, Route::Direct, timeout_ms, wake, ud) }
+}
+
+/// [`tacky_net_socket_new`] to another device: an address `host` resolves
+/// to that is this device's own (the loopback or the unspecified address,
+/// however spelt, IPv4-mapped included) is never connected to, and a host
+/// with no other address is DONE with `TACKY_NET_K_RESOLVE`. For an
+/// address a peer names. There is no proxied form: through a proxy the
+/// proxy resolves, and what it reaches is its own host's.
+///
+/// # Safety
+///
+/// As [`tacky_net_socket_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_net_socket_new_remote(
+    host: tacky_str_t,
+    port: u16,
+    timeout_ms: u32,
+    wake: tacky_stream_wake_fn,
+    ud: *mut c_void,
+) -> *mut tacky_net_socket_t {
+    // SAFETY: per contract.
+    unsafe { start(host, port, Route::Remote, timeout_ms, wake, ud) }
 }
 
 /// [`tacky_net_socket_new`] through a SOCKS5 proxy at `proxy_host`
@@ -246,7 +268,7 @@ pub unsafe extern "C" fn tacky_net_socket_new_via(
         let h = unsafe { proxy_host.as_str("proxy_host") }.map_err(|e| format!("connect: {e}"))?;
         if engine::bare_host(h).is_empty() {
             // SAFETY: per contract.
-            return Ok(unsafe { start(host, port, None, timeout_ms, wake, ud) });
+            return Ok(unsafe { start(host, port, Route::Direct, timeout_ms, wake, ud) });
         }
         if proxy_port == 0 {
             return Err("connect: a proxy without a port".to_owned());
@@ -257,11 +279,19 @@ pub unsafe extern "C" fn tacky_net_socket_new_via(
         // SAFETY: per contract.
         p.password = unsafe { proxy_password.as_str("proxy_password") }.map_err(|e| format!("connect: {e}"))?.to_owned();
         // SAFETY: per contract.
-        Ok(unsafe { start(host, port, Some(p), timeout_ms, wake, ud) })
+        Ok(unsafe { start(host, port, Route::Via(p), timeout_ms, wake, ud) })
     })
 }
 
-/// The two constructors' one body.
+/// How a connect goes: straight to the host, through a proxy, or straight
+/// to another device ([`engine::connect_remote`]).
+enum Route {
+    Direct,
+    Via(engine::Proxy),
+    Remote,
+}
+
+/// The constructors' one body.
 ///
 /// # Safety
 ///
@@ -269,7 +299,7 @@ pub unsafe extern "C" fn tacky_net_socket_new_via(
 unsafe fn start(
     host: tacky_str_t,
     port: u16,
-    proxy: Option<engine::Proxy>,
+    route: Route,
     timeout_ms: u32,
     wake: tacky_stream_wake_fn,
     ud: *mut c_void,
@@ -300,7 +330,11 @@ unsafe fn start(
             .name("tacky-connect".into())
             .spawn(move || {
                 let o = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    engine::connect_via(&host, port, proxy.as_ref(), timeout, &c2)
+                    match &route {
+                        Route::Direct => engine::connect_via(&host, port, None, timeout, &c2),
+                        Route::Via(p) => engine::connect_via(&host, port, Some(p), timeout, &c2),
+                        Route::Remote => engine::connect_remote(&host, port, timeout, &c2),
+                    }
                 }));
                 s2.finish(match o {
                     Ok(Ok((tcp, peer))) => Outcome::Connected(tcp, peer),

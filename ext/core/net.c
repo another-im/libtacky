@@ -7,7 +7,7 @@
  * the Tcl library tacky::http (tacky/http/), which dials with
  * socket::connect and wraps the socket with tls::import for https.
  *
- *   tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? -command CB  -> TOKEN
+ *   tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? ?-remote BOOL? -command CB  -> TOKEN
  *   tacky::core::net::socket::cancel TOKEN                       (no-op when done)
  *
  * `connect` starts resolving HOST (a name or a literal IPv4 or IPv6
@@ -19,7 +19,12 @@
  * puts a SOCKS5 proxy in front: H is dialled and asked for HOST, which it
  * resolves itself and which is never looked up here, the login RFC
  * 1929's; nothing falls back to a direct connect, and the peer reported
- * is the proxy's.
+ * is the proxy's. -remote 1 is for an address a peer names: of the
+ * addresses HOST resolves to, this device's own (the loopback or the
+ * unspecified address, however spelt, IPv4-mapped included) are never
+ * connected to, and a HOST with no other address fails as kind resolve
+ * (tacky_net_socket_new_remote). It takes no -proxy: through a proxy the
+ * proxy resolves, and what it reaches is its own host's.
  * CB is a command prefix, called exactly once, from the event loop and
  * never inside `connect`:
  *
@@ -42,7 +47,7 @@
  *
  * Errors (argument errors only; a connect's own failure is its CB's):
  * {TACKY tacky::core::net::socket <code> <NAME>}, ARG for a bad host,
- * port, -timeout, -proxy or -command, IO when the library cannot start the connect
+ * port, -timeout, -proxy, -remote or -command, IO when the library cannot start the connect
  * (no thread), and STATE, PANIC or OTHER (a code this file does not know)
  * from a cancel the library refuses.
  *
@@ -353,7 +358,7 @@ ds_str(Tcl_DString *ds)
     return r;
 }
 
-/* tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? -command CB */
+/* tacky::core::net::socket::connect HOST PORT ?-timeout MS? ?-proxy P? ?-remote BOOL? -command CB */
 static int
 ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -366,11 +371,11 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     Tcl_Size len, i, n;
     tacky_str_t h;
     tn_conn *c;
-    int bad;
+    int bad, remote = 0;
     (void) cd;
 
     if (objc < 5 || (objc - 3) % 2 != 0) {
-        return atcl_wrong_args(interp, 1, objv, "host port ?-timeout ms? ?-proxy proxy? -command cb");
+        return atcl_wrong_args(interp, 1, objv, "host port ?-timeout ms? ?-proxy proxy? ?-remote bool? -command cb");
     }
     for (i = 3; i < objc; i += 2) {
         const char *opt = Tcl_GetString(objv[i]);
@@ -383,13 +388,20 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             }
         } else if (strcmp(opt, "-proxy") == 0) {
             proxy = objv[i + 1];
+        } else if (strcmp(opt, "-remote") == 0) {
+            if (Tcl_GetBooleanFromObj(NULL, objv[i + 1], &remote) != TCL_OK) {
+                return net_arg(interp, "-remote takes a boolean");
+            }
         } else {
             char msg[160];
-            snprintf(msg, sizeof msg, "unknown option \"%.80s\": must be -timeout, -proxy or -command", opt);
+            snprintf(msg, sizeof msg, "unknown option \"%.80s\": must be -timeout, -proxy, -remote or -command", opt);
             return net_arg(interp, msg);
         }
     }
     if (command == NULL) return net_arg(interp, "-command is required");
+    if (remote && proxy != NULL && Tcl_GetCharLength(proxy) > 0) {
+        return net_arg(interp, "-remote takes no -proxy: the proxy resolves the host");
+    }
     if (Tcl_ListObjLength(NULL, command, &n) != TCL_OK || n == 0) {
         return net_arg(interp, "-command takes a command prefix");
     }
@@ -454,8 +466,10 @@ ConnectCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 
     h.p = Tcl_DStringValue(&host);
     h.len = (size_t) Tcl_DStringLength(&host);
-    c->s = tacky_net_socket_new_via(h, (uint16_t) port, ds_str(&phost), (uint16_t) pport, ds_str(&puser),
-                                    ds_str(&ppass), (uint32_t) timeout, tn_wake, (void *) c->id);
+    c->s = remote
+        ? tacky_net_socket_new_remote(h, (uint16_t) port, (uint32_t) timeout, tn_wake, (void *) c->id)
+        : tacky_net_socket_new_via(h, (uint16_t) port, ds_str(&phost), (uint16_t) pport, ds_str(&puser),
+                                   ds_str(&ppass), (uint32_t) timeout, tn_wake, (void *) c->id);
     Tcl_DStringFree(&host);
     Tcl_DStringFree(&phost);
     /* The login is a secret: gone from memory with the call. */

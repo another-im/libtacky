@@ -151,3 +151,53 @@ fn a_dead_proxy_is_named_in_the_failure_not_taken_for_the_server() {
     assert_eq!(f.kind, Kind::Refused);
     assert_eq!(f.error, format!("socks5 127.0.0.1:{port}: connection refused"));
 }
+
+/// A peer's address is judged after it resolves: every spelling of the
+/// loopback or the unspecified address, a name for it included, is
+/// refused as `resolve` and no connect reaches the listener.
+#[test]
+fn connect_remote_dials_no_spelling_of_this_device() {
+    let l4 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l4.local_addr().unwrap().port();
+    l4.set_nonblocking(true).unwrap();
+    let l6 = TcpListener::bind(("::1", port)).ok();
+    for host in [
+        "127.0.0.1",
+        "127.1.2.3",
+        "0",
+        "0.0.0.0",
+        "2130706433",
+        "0x7f.1",
+        "0x7f000001",
+        "::1",
+        "[::1]",
+        "0:0:0:0:0:0:0:1",
+        "0::1",
+        "::",
+        "::ffff:7f00:1",
+        "::ffff:127.0.0.1",
+        "::127.0.0.1",
+        "localhost",
+    ] {
+        let f = connect_remote(host, port, T, &Control::new()).unwrap_err();
+        assert_eq!(f.kind, Kind::Resolve, "{host}: {f:?}");
+    }
+    assert_eq!(l4.accept().map_err(|e| e.kind()).unwrap_err(), std::io::ErrorKind::WouldBlock);
+    if let Some(l6) = l6 {
+        l6.set_nonblocking(true).unwrap();
+        assert_eq!(l6.accept().map_err(|e| e.kind()).unwrap_err(), std::io::ErrorKind::WouldBlock);
+    }
+    // The ordinary connect still reaches it.
+    assert!(connect("127.0.0.1", port, T, &Control::new()).is_ok());
+}
+
+#[test]
+fn this_device_is_the_loopback_and_the_unspecified_address_only() {
+    use crate::stream::transport::is_this_device;
+    for a in ["127.0.0.1", "127.255.0.9", "0.0.0.0", "0.1.2.3", "::1", "::", "::ffff:127.0.0.1", "::ffff:0.0.0.0", "::127.0.0.1"] {
+        assert!(is_this_device(a.parse().unwrap()), "{a}");
+    }
+    for a in ["192.0.2.1", "10.0.0.1", "169.254.1.1", "2001:db8::1", "fe80::1", "::ffff:192.0.2.1", "::2:1"] {
+        assert!(!is_this_device(a.parse().unwrap()), "{a}");
+    }
+}

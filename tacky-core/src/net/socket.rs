@@ -159,12 +159,29 @@ pub fn connect_via(
     timeout: Duration,
     ctl: &Control,
 ) -> Result<(TcpStream, SocketAddr), Failure> {
+    finish(ctl, |stop| transport::dial_via(bare_host(host), port, proxy, timeout, stop, &|_| {}))
+}
+
+/// [`connect`] to another device: an address `host` resolves to that is
+/// this device's own (the loopback or the unspecified address, however
+/// spelt, IPv4-mapped included) is never dialled, and a host with no
+/// other address fails as `resolve`. For an address a peer names, which
+/// must not have us probe our own ports. Never through a proxy: there the
+/// proxy resolves, and what it reaches is its own host's.
+pub fn connect_remote(host: &str, port: u16, timeout: Duration, ctl: &Control) -> Result<(TcpStream, SocketAddr), Failure> {
+    finish(ctl, |stop| transport::dial_remote(bare_host(host), port, timeout, stop, &|_| {}))
+}
+
+/// A dial run under `ctl`, its socket and peer address or its failure.
+fn finish(
+    ctl: &Control,
+    dial: impl FnOnce(&dyn Fn() -> bool) -> Result<TcpStream, Error>,
+) -> Result<(TcpStream, SocketAddr), Failure> {
     if ctl.cancelled() {
         return Err(Failure { kind: Kind::Cancelled, error: "cancelled".into() });
     }
     let stop = || ctl.cancelled();
-    let tcp =
-        transport::dial_via(bare_host(host), port, proxy, timeout, &stop, &|_| {}).map_err(|e| failure(&e, ctl))?;
+    let tcp = dial(&stop).map_err(|e| failure(&e, ctl))?;
     if ctl.cancelled() {
         return Err(Failure { kind: Kind::Cancelled, error: "cancelled".into() });
     }
