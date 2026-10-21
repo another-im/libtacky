@@ -116,7 +116,7 @@ catch {package require tacky::crypto}
 #       [-width W -height H]          ;# keep a thumbnail the host drew (see below)
 #   $client file get_thumbnail -url U | -path P  ;# -> {data mime width height}
 #
-# Two slot services (STORAGE.md 6.1). The domain's disco items are all
+# Two slot services (docs/protocol/storage-0.md). The domain's disco items are all
 # probed: the one advertising urn:tacky:storage:0 beside XEP-0363 is the
 # personal storage (storage.<domain>: quota-bound, never expiring), the first
 # other XEP-0363 item is the transient upload service (media.<domain>:
@@ -1877,7 +1877,7 @@ snit::type tacky_file {
             headers $headers max_file_size $max]
     }
 
-    # --- Keep (STORAGE.md 4.6) ------------------------------------------
+    # --- Keep (docs/protocol/storage-0.md) -------------------------------
 
     # One of our transient URLs copied into the personal storage by the
     # storage service's `keep` command; the callback gets the new URL. An

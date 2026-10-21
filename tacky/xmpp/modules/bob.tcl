@@ -7,7 +7,7 @@
 #
 #   $E bob put TYPE BYTES ?-max-age S?   -> cid, served from now on (this
 #       session): a client's thumbnail (jinglefile.tcl), a component's QR
-#       code (tackygram's STORAGE.md stage). An <iq type='get'><data cid=../></iq>
+#       code (a gateway's sign-in). An <iq type='get'><data cid=../></iq>
 #       for it is answered from the store from the start (any other cid is
 #       item-not-found); the feature itself is announced only once something
 #       is actually served (see below), never from an entity that would only

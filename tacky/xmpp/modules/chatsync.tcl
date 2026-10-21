@@ -1,10 +1,11 @@
 # tacky_chatsync - what a chat's other devices should know: the mute policy,
 # the pinned messages and the draft, synced through private PEP nodes
-# (NOTIFY.md 1-3), each item sealed under our PTE mechanism
+# (docs/protocol/mute-0.md, pins-0.md, drafts-0.md), each item sealed under
+# our PTE mechanism
 # urn:tacky:sealed:1 (pte_seal.tcl, whose header says how an item is sealed,
 # signed and read, and why).
 #
-# None has a XEP, so the namespaces are ours and said so (ROBOTS.md 7).
+# None has a XEP, so the namespaces are ours and said so (ROBOTS.md rule 8).
 #
 # A device without an OMEMO identity (or a build without OMEMO) cannot seal:
 # its drafts stay on it and nothing of them is published; its mute list and
@@ -112,7 +113,7 @@
 # Events:
 #   chats <Draft> -jid J -text T -ts TS   (T "" and TS 0 when the draft went)
 #   chats <PinnedMessages> -jid J -pins L  (L as pinned_messages answers)
-#   (mute changes arrive as notify <Settings>, NOTIFY.md 2)
+#   (mute changes arrive as notify <Settings>, notify.tcl)
 
 snit::type tacky_chatsync {
     option -client -readonly yes
@@ -916,9 +917,9 @@ snit::type tacky_chatsync {
     }
 
     # A remote draft wins when it is newer than the local one (last writer
-    # wins across devices, NOTIFY.md 3), once it proves to be one of our
-    # own devices' and opens here (pte_seal openSealed). Nothing is
-    # read in clear: the plaintext item older clients wrote is ignored.
+    # wins across devices, docs/protocol/drafts-0.md), once it proves to be
+    # one of our own devices' and opens here (pte_seal openSealed). Nothing
+    # is read in clear: the plaintext item older clients wrote is ignored.
     method ApplyDraftItem {itemNode} {
         set jid [xsearch $itemNode -get @id]
         if {![IsChatJid $jid]} {

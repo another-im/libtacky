@@ -5,7 +5,7 @@
 # account is kept in step with its other devices.
 #
 # None of these nodes has a XEP, so the namespaces are ours and said so
-# (ROBOTS.md 7). What each node's items carry is a PTE item (pte.tcl) under
+# (ROBOTS.md rule 8). What each node's items carry is a PTE item (pte.tcl) under
 # our mechanism:
 #
 #   <encrypted xmlns='urn:xmpp:pte:0' by='<account bare JID>'
@@ -126,8 +126,10 @@
 #     (::xmpp::client::pte_seal::keyMessage), so the server cannot slip a key
 #     of its own in: a key is sealed to only when that signature verifies
 #     under the identity OMEMO holds for that device of ours and OMEMO would
-#     encrypt to that device. Read once on <Ready>; this device's key is
-#     published after the node answers, or when OMEMO makes its identity
+#     encrypt to that device. Read on <Ready>, and kept in step by the
+#     node's PEP events after (a key in, a key retracted, the node purged or
+#     deleted: OnKeysEvent); this device's key is published after the node
+#     answers, or when OMEMO makes its identity
 #     (omemo <IdentityReady>). The node is published XEP-0223 style
 #     (whitelist, persistent) and its namespace is in our caps with +notify,
 #     beside urn:xmpp:pte:0 and urn:tacky:sealed:1 (XEP-0477 §5: the wrapper

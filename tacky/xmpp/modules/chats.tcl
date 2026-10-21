@@ -98,7 +98,7 @@ snit::type tacky_chats {
     }
 
     # The mute policy and the draft of a chat, synced to the account's
-    # other devices over PEP (chatsync.tcl, NOTIFY.md 2-3):
+    # other devices over PEP (chatsync.tcl; docs/protocol/mute-0.md, drafts-0.md):
     #   chats mute   -acc A -jid J ?-until never|<seconds>|<RFC3339>? ?-mentions 0|1?
     #                (-mentions 1: a room's mentions still alert; ignored on a 1:1)
     #   chats unmute -acc A -jid J
