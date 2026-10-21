@@ -74,6 +74,7 @@ snit::type omemo_test_client {
 
     destructor {
         catch {$self.omemo destroy}
+        catch {$self.pubsub destroy}
         catch {$self.setting destroy}
         catch {$self.iq destroy}
         catch {$self.bus destroy}
@@ -88,12 +89,23 @@ snit::type omemo_test_client {
         $bus publish ${module}:${event} {*}$args
         lappend Emitted [list $module $event {*}$args]
     }
+    # Handlers are kept here (feed dispatches to them); a publish goes
+    # through the real pubsub module's (publishItem, publishPrivate), made
+    # on first use so its <Ready> disco#info is never written.
     method pubsub {cmd node args} {
         switch -- $cmd {
             handler   { set PubsubHandlers($node) [lindex $args end] }
             unhandler { unset -nocomplain PubsubHandlers($node) }
+            publishItem - publishPrivate {
+                if {[info commands $self.pubsub] eq ""} {
+                    tacky_pubsub $self.pubsub -client $self
+                }
+                $self.pubsub $cmd $node {*}$args
+            }
         }
     }
+    # What tacky_pubsub asks of its client: no roster here.
+    method kind {} { return component }
     method caps {cmd feat} { lappend Features $feat }
     method message {cmd stanza} { lappend Delivered $stanza }
 
@@ -183,6 +195,18 @@ snit::type omemo_fake_server {
     method removals {} { return $Removals }
     variable Refused {}
     variable Removals {}
+    # mongoose 1: the server behaves as MongooseIM 6.10's mod_pubsub_old
+    # does -- a publish with publish-options to a node that exists is
+    # refused precondition-not-met whatever its configuration, and a fetch
+    # of a node's configuration answers undefined-condition -- and every
+    # publish ({jid node itemId withOptions}) and configuration submitted
+    # ({jid node {var value ...}}) is kept for assertions.
+    method mongoose {on} { set Mongoose $on }
+    method publish_log {} { return $PublishLog }
+    method configured {} { return $Configured }
+    variable Mongoose 0
+    variable PublishLog {}
+    variable Configured {}
 
     # Answer every IQ the client has written and not yet been answered.
     # Returns how many. $own is the client's bare JID, for IQs with no @to.
@@ -284,14 +308,45 @@ snit::type omemo_fake_server {
         }
         if {$type_ eq "set" && $publish ne ""} {
             set node [xsearch $publish -get @node]
+            set withOptions [llength [xsearch $s pubsub publish-options]]
+            set itemId [xsearch $publish item -get @id]
+            if {$Mongoose} {
+                lappend PublishLog [list $jid $node $itemId $withOptions]
+                if {$withOptions && [dict exists $Nodes [list $jid $node]]} {
+                    return [j iq {*}$from -type error -id $id {
+                        j error -type cancel {
+                            j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                            j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+                        }
+                    }]
+                }
+            }
             set item [lindex [xsearch $publish item] 0]
             set itemId [xsearch $item -get @id]
             $self put $jid $node $itemId [lindex [dict get $item children] 0]
             lappend Publishes [list $jid $node $itemId]
             return [j iq {*}$from -type result -id $id]
         }
+        if {$configure ne "" && $Mongoose} {
+            if {$type_ eq "get"} {
+                return [j iq {*}$from -type error -id $id {
+                    j error -type wait {
+                        j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                        j text -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    }
+                }]
+            }
+            set fields {}
+            foreach f [xsearch $configure x field] {
+                set var [xsearch $f -get @var]
+                if {$var eq "FORM_TYPE"} continue
+                lappend fields $var [xsearch $f value -get body]
+            }
+            lappend Configured [list $jid [xsearch $configure -get @node] $fields]
+            return [j iq {*}$from -type result -id $id]
+        }
         if {$configure ne ""} {
-            # A node already open: MakeNodeOpen has nothing to do.
+            # A node's form, already open.
             return [j iq {*}$from -type result -id $id {
                 j pubsub -ns http://jabber.org/protocol/pubsub#owner {
                     j configure -node [xsearch $configure -get @node] {

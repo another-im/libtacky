@@ -57,6 +57,9 @@
 #     $client pubsub publishItem $node $itemNode $fields $command
 #         An item with publish-options $fields ({var value ...}, "" for none).
 #         Refused without a wire write once the server is known to lack PEP.
+#         A precondition-not-met is recovered as below; a node asking
+#         access_model open (OMEMO's keys, stickers) goes out without
+#         options even when the server will not take our configuration.
 #     $client pubsub publishPrivate $node $itemNode $fields $command
 #         XEP-0223 private storage: $fields must carry access_model whitelist
 #         and persist_items. Refused once the server is known to lack PEP or
@@ -64,11 +67,14 @@
 #         precondition-not-met (a node that exists with another
 #         configuration, or a server that does not take max_items=max) is
 #         recovered by configuring the node to $fields -- max_items falling
-#         back to a number the server takes -- and publishing again with the
+#         back to a number the server takes, our fields alone when the
+#         node's form cannot be read -- and publishing again with the
 #         configuration the node now has; bare only when that is refused
 #         too, after the server took our configuration (MongooseIM refuses
 #         publish-options on every existing node), never before, so the
 #         node never goes out at the server's default access model.
+#     Every publish of ours with publish-options goes through one of the
+#     two (see "publishing" below).
 #
 # Encrypted items (XEP-0477 Pubsub Targeted Encryption, pte.tcl), for a
 # module that keeps an item no one but its readers should see; internal,
@@ -375,6 +381,31 @@ snit::type tacky_pubsub {
     }
 
     # -- publishing ----------------------------------------------------------
+    #
+    # Every publish of ours with publish-options goes through here
+    # (XEP-0060 §7.1.5, XEP-0223 §4): publishItem for a node anyone may
+    # read or one at the server's default, publishPrivate for a whitelist
+    # one. The recovery of a refusal is the same for both but for its last
+    # step:
+    #   1. the publish with the options;
+    #   2. precondition-not-met (a node that exists with another
+    #      configuration; MongooseIM's mod_pubsub_old answers it on every
+    #      node that exists, matching or not): the node's form is fetched
+    #      and submitted with $fields put in. A fetch the server refuses
+    #      (MongooseIM answers undefined-condition at times) or a form
+    #      without one of our fields gets a form of our fields alone, which
+    #      a service merges with the node's configuration (§8.2.4);
+    #   3. configured: the publish again with the options the node now has,
+    #      and when that is refused once more, without them, since the
+    #      server has just taken the configuration they ask for;
+    #   4. a configuration refused: a private item is not stored (never bare
+    #      to a node whose access model is not confirmed); one asking
+    #      access_model open (or none: OMEMO's keys, stickers) goes out
+    #      without options all the same, as the node can be no wider than
+    #      what was asked, and keys left stale are worse than keys at the
+    #      node's default.
+    # A non-private publish refused otherwise by a service known not to take
+    # publish-options at all takes the same way from step 2.
 
     method publishItem {node item fields command} {
         if {$Pep eq "unsupported"} {
@@ -382,7 +413,12 @@ snit::type tacky_pubsub {
                 "The server offers no PEP service"
             return
         }
-        $self SendPublish $node $item $fields [list {*}$command]
+        if {![llength $fields]} {
+            $self SendPublish $node $item {} [list {*}$command]
+            return
+        }
+        $self SendPublish $node $item $fields \
+            [mymethod OnOptionsPublished $node $item $fields 0 $command]
     }
 
     method publishPrivate {node item fields command} {
@@ -397,7 +433,7 @@ snit::type tacky_pubsub {
             return
         }
         $self SendPublish $node $item $fields \
-            [mymethod OnPrivatePublished $node $item $fields $command]
+            [mymethod OnOptionsPublished $node $item $fields 1 $command]
     }
 
     # A refusal answers after the caller's own call has returned, as an iq
@@ -441,31 +477,54 @@ snit::type tacky_pubsub {
             && [llength [xsearch $stanza error precondition-not-met -ns $NS_ERRORS]]}
     }
 
-    method OnPrivatePublished {node item fields command stanza} {
-        if {![IsPrecondition $stanza]} {
+    # A refusal for the log: its condition, and the server's text if any.
+    proc ErrorWords {stanza} {
+        set err [stanza_error $stanza]
+        set words [dict get $err condition]
+        if {[dict get $err text] ne ""} { append words ": " [dict get $err text] }
+        return $words
+    }
+
+    # $fields ask for a node anyone may read (or say nothing of who may).
+    proc AsksOpen {fields} {
+        expr {[dict getdef $fields pubsub#access_model open] eq "open"}
+    }
+
+    # Step 1's answer.
+    method OnOptionsPublished {node item fields private command stanza} {
+        set recover [IsPrecondition $stanza]
+        if {!$recover && !$private && [xsearch $stanza -get @type] eq "error"
+                && [$self ownFeature $PUBLISH_OPTIONS] eq "unsupported"} {
+            set recover 1
+        }
+        if {!$recover} {
             if {$command ne ""} { {*}$command $stanza }
             return
         }
         jlog inform "pubsub: $node refused its publish-options; configuring the node"
         $client iq request -type get \
             -payload [j pubsub -ns $NS_OWNER { j configure -node $node }] \
-            -command [mymethod OnConfigForm $node $item $fields $command $stanza]
+            -command [mymethod OnConfigForm $node $item $fields $private $command $stanza]
     }
 
     # The node's form, with $fields put in. A max_items the form's options do
-    # not offer becomes the largest it does, or the fallback number.
-    method OnConfigForm {node item fields command refusal stanza} {
+    # not offer becomes the largest it does, or the fallback number. No form,
+    # or one lacking a field of ours: our fields alone ($form "").
+    method OnConfigForm {node item fields private command refusal stanza} {
         set formNode [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
+        set form ""
         if {[xsearch $stanza -get @type] eq "error" || $formNode eq ""} {
-            if {$command ne ""} { {*}$command $refusal }
-            return
+            jlog inform "pubsub: $node configuration fetch refused\
+                ([ErrorWords $stanza]); submitting our fields alone"
+        } else {
+            set form [::tacky::forms::parse $formNode]
         }
-        set form [::tacky::forms::parse $formNode]
         set values {}
         foreach {var value} $fields {
-            set field [FormField $form $var]
-            if {$field eq ""} continue
-            if {$var eq "pubsub#max_items" && $value eq "max"
+            set field [expr {$form eq "" ? "" : [FormField $form $var]}]
+            if {$field eq ""} {
+                set form ""
+            } elseif {$var eq "pubsub#max_items" && $value eq "max"
                     && [dict exists $field options] && [llength [dict get $field options]]} {
                 set offered [lmap o [dict get $field options] { dict get $o value }]
                 if {"max" ni $offered} {
@@ -481,7 +540,7 @@ snit::type tacky_pubsub {
             }
             dict set values $var $value
         }
-        $self Configure $node $item $fields $command $refusal $form $values 1
+        $self Configure $node $item $fields $private $command $refusal $form $values 1
     }
 
     proc FormField {form var} {
@@ -491,28 +550,45 @@ snit::type tacky_pubsub {
         return ""
     }
 
-    method Configure {node item fields command refusal form values firstTry} {
+    method Configure {node item fields private command refusal form values firstTry} {
+        if {$form ne ""} {
+            set x [::tacky::forms::serialize [::tacky::forms::apply $form $values]]
+        } else {
+            set x [j x -ns jabber:x:data -type submit {
+                j field -var FORM_TYPE -type hidden {
+                    j value -body $NS#node_config
+                }
+                foreach {var value} $values {
+                    j field -var $var { j value -body $value }
+                }
+            }]
+        }
         $client iq request -type set -payload [j pubsub -ns $NS_OWNER {
-            j configure -node $node {
-                j #as-is [::tacky::forms::serialize [::tacky::forms::apply $form $values]]
-            }
-        }] -command [mymethod OnConfigured $node $item $fields $command $refusal \
+            j configure -node $node { j #as-is $x }
+        }] -command [mymethod OnConfigured $node $item $fields $private $command $refusal \
             $form $values $firstTry]
     }
 
     # Configured: publish again, with the options the node now has. A server
-    # that would not take max_items=max in its form is asked once more with
-    # a number; one that refuses the form otherwise leaves the data unstored.
-    method OnConfigured {node item fields command refusal form values firstTry stanza} {
+    # that would not take max_items=max is asked once more with a number;
+    # one that refuses the configuration otherwise leaves a private item
+    # unstored, and has an open one published without options.
+    method OnConfigured {node item fields private command refusal form values firstTry stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$firstTry && [dict exists $values pubsub#max_items]
                     && [dict get $values pubsub#max_items] eq "max"} {
                 dict set values pubsub#max_items $MaxItemsFallback
-                $self Configure $node $item $fields $command $refusal $form $values 0
+                $self Configure $node $item $fields $private $command $refusal $form $values 0
+                return
+            }
+            if {!$private && [AsksOpen $fields]} {
+                jlog warn "pubsub: $node configuration refused\
+                    ([ErrorWords $stanza]); publishing to the node as it is"
+                $self SendPublish $node $item {} [list {*}$command]
                 return
             }
             jlog warn "pubsub: $node configuration refused\
-                ([xsearch $stanza error * -gather tag]); not stored"
+                ([ErrorWords $stanza]); not stored"
             if {$command ne ""} { {*}$command $refusal }
             return
         }
@@ -530,9 +606,11 @@ snit::type tacky_pubsub {
     # already exists, the configuration it now has or not (node_call's
     # check_publish_options, defined for push nodes alone): there the node
     # is as $fields asked, since the server took our configuration a moment
-    # ago, so the item goes out without options. Never before that.
+    # ago, so the item goes out without options. Never before that. A
+    # service without publish-options refusing them again is the same.
     method OnReconfiguredPublished {node item command stanza} {
-        if {[IsPrecondition $stanza]} {
+        if {[IsPrecondition $stanza] || ([xsearch $stanza -get @type] eq "error"
+                && [$self ownFeature $PUBLISH_OPTIONS] eq "unsupported")} {
             jlog inform "pubsub: $node refused publish-options again after its configuration; publishing to the node as configured"
             $self SendPublish $node $item {} [list {*}$command]
             return

@@ -4759,16 +4759,19 @@ snit::type tacky_message {
     # Those options ride as XEP-0060 publish-options, which only a service
     # advertising pubsub#publish-options enforces: one known not to (our
     # account's disco, OwnFeatures) gets nothing, since its default node
-    # would show every contact what we read. A node already configured
-    # otherwise answers precondition-not-met; it is then configured to the
-    # options once and the item published again (OnMdsPublished).
+    # would show every contact what we read. The publish is pubsub
+    # publishPrivate's (XEP-0223): a node already configured otherwise
+    # (precondition-not-met) is configured to the options and the item
+    # published again, never without options before the server took them;
+    # a refusal is only logged, as the next displayed message publishes
+    # again.
     typevariable MdsOptions {
         pubsub#persist_items true
         pubsub#max_items max
         pubsub#send_last_published_item never
         pubsub#access_model whitelist
     }
-    method PublishDisplayed {chatJid serverId {retried 0}} {
+    method PublishDisplayed {chatJid serverId} {
         $self NeedOwnFeatures
         if {[llength $OwnFeatures] && "http://jabber.org/protocol/pubsub#publish-options" ni $OwnFeatures} {
             jlog debug "XEP-0490: not publishing $chatJid's read point: our PEP service has no publish-options"
@@ -4781,62 +4784,16 @@ snit::type tacky_message {
         } else {
             set by [jid bare [$client cget -jid]]
         }
-        set mdsOpts $MdsOptions
-        $client iq request -type set -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-            j publish -node urn:xmpp:mds:displayed:0 {
-                j item -id $item {
-                    j displayed -ns urn:xmpp:mds:displayed:0 {
-                        j stanza-id -ns urn:xmpp:sid:0 -by $by -id $serverId
-                    }
-                }
+        $client pubsub publishPrivate urn:xmpp:mds:displayed:0 [j item -id $item {
+            j displayed -ns urn:xmpp:mds:displayed:0 {
+                j stanza-id -ns urn:xmpp:sid:0 -by $by -id $serverId
             }
-            j publish-options {
-                j x -ns jabber:x:data -type submit {
-                    j field -var FORM_TYPE -type hidden {
-                        j value -body "http://jabber.org/protocol/pubsub#publish-options"
-                    }
-                    foreach {var value} $mdsOpts {
-                        j field -var $var { j value -body $value }
-                    }
-                }
-            }
-        }] -command [mymethod OnMdsPublished $chatJid $serverId $retried]
+        }] $MdsOptions [mymethod OnMdsPublished $chatJid]
     }
 
-    # The publish's answer. precondition-not-met (XEP-0060 §7.1.5): the node
-    # exists with another configuration -- an older client's, or the
-    # service's default -- so it is configured to MdsOptions and the item
-    # published once more; any other refusal is only logged, as the next
-    # displayed message publishes again.
-    method OnMdsPublished {chatJid serverId retried stanza} {
+    method OnMdsPublished {chatJid stanza} {
         if {[xsearch $stanza -get @type] ne "error"} return
-        set pre [llength [xsearch $stanza error precondition-not-met \
-            -ns http://jabber.org/protocol/pubsub#errors]]
-        if {!$pre || $retried} {
-            jlog debug "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
-            return
-        }
-        set mdsOpts $MdsOptions
-        $client iq request -type set -payload [j pubsub -ns http://jabber.org/protocol/pubsub#owner {
-            j configure -node urn:xmpp:mds:displayed:0 {
-                j x -ns jabber:x:data -type submit {
-                    j field -var FORM_TYPE -type hidden {
-                        j value -body "http://jabber.org/protocol/pubsub#node_config"
-                    }
-                    foreach {var value} $mdsOpts {
-                        j field -var $var { j value -body $value }
-                    }
-                }
-            }
-        }] -command [mymethod OnMdsConfigured $chatJid $serverId]
-    }
-
-    method OnMdsConfigured {chatJid serverId stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} {
-            jlog debug "XEP-0490: configuring the node refused: [dict get [stanza_error $stanza] condition]"
-            return
-        }
-        $self PublishDisplayed $chatJid $serverId 1
+        jlog debug "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
     }
 
     # Our account's own disco#info (its bare JID, where the PEP service and

@@ -1765,7 +1765,7 @@ snit::type tacky_omemo {
         }
     }
 
-    method PublishDevicelist {p devices {withOptions 1}} {
+    method PublishDevicelist {p devices} {
         # What a wipe in flight takes off stays off, whatever list this was
         # built from.
         set devices [lmap d $devices {
@@ -1774,7 +1774,7 @@ snit::type tacky_omemo {
         }]
         set labels [expr {[prof $p labels] ? [$self ListLabels $devices] : {}}]
         set item [deviceListToNode $p $devices $labels]
-        $self Publish [devicesNode $p] current $item $withOptions 0 \
+        $self Publish [devicesNode $p] current $item 0 \
             [mymethod OnDevicelistPublished $p $devices $labels]
     }
 
@@ -1850,17 +1850,14 @@ snit::type tacky_omemo {
 
     # Recorded only on the ack, so a publish that failed is made again at the
     # next +notify or connect.
-    method OnDevicelistPublished {p devices labels withOptions stanza} {
-        set node [devicesNode $p]
+    method OnDevicelistPublished {p devices labels stanza} {
         if {[xsearch $stanza -get @type] ne "error"} {
             dict set Lists [list $accountJid $p] $devices
             if {[prof $p labels]} { dict set Labels $accountJid $labels }
-            if {!$withOptions} { $self MakeNodeOpen $node }
             return
         }
         jlog warn "OMEMO $p device list publish rejected\
             ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
-        if {$withOptions} { $self PublishDevicelist $p $devices 0 }
     }
 
     # =====================================================================
@@ -1868,82 +1865,23 @@ snit::type tacky_omemo {
     # =====================================================================
 
     # Publish $item under $node with an open access model, so peers not
-    # subscribed to our presence can read our keys. A server that refuses
-    # publish-options gets a bare publish and then a node configuration
-    # (MakeNodeOpen). $maxItems asks for max_items=max, which :2's one bundles
-    # node needs.
-    method Publish {node itemId item withOptions maxItems onDone} {
-        $client iq request -type set -payload [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-            j publish -node $node {
-                j item -id $itemId { j #as-is $item }
-            }
-            if {$withOptions} {
-                j publish-options {
-                    j x -ns jabber:x:data -type submit {
-                        j field -var FORM_TYPE -type hidden {
-                            j value -body "http://jabber.org/protocol/pubsub#publish-options"
-                        }
-                        j field -var pubsub#access_model { j value -body open }
-                        if {$maxItems} {
-                            j field -var pubsub#max_items { j value -body max }
-                        }
-                    }
-                }
-            }
-        }] -command [mymethod OnPublished $Generation $onDone $withOptions $node]
+    # subscribed to our presence can read our keys, through pubsub
+    # publishItem: a node that refuses the options (one made otherwise, or
+    # MongooseIM's, which refuses them on every node that exists) is
+    # configured to them and published again, and goes out without options
+    # when the server will not have them. $maxItems asks for max_items=max,
+    # which :2's one bundles node needs.
+    method Publish {node itemId item maxItems onDone} {
+        set fields {pubsub#access_model open}
+        if {$maxItems} { lappend fields pubsub#max_items max }
+        $client pubsub publishItem $node [j item -id $itemId { j #as-is $item }] $fields \
+            [mymethod OnPublished $Generation $onDone $node]
     }
 
     # A publish's ack, to $onDone unless the connection it belongs to is gone.
-    method OnPublished {gen onDone withOptions node stanza} {
+    method OnPublished {gen onDone node stanza} {
         if {[$self Stale $gen "publish of $node"]} return
-        {*}$onDone $withOptions $stanza
-    }
-
-    # Widen a node published bare: at the default access model only our
-    # presence subscribers could read it.
-    method MakeNodeOpen {node} {
-        $client iq request -type get -payload \
-            [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER { j configure -node $node }] \
-            -command [mymethod OnNodeConfigForm $node]
-    }
-
-    method OnNodeConfigForm {node stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} {
-            jlog warn "$node config fetch rejected ([xsearch $stanza error * -gather tag])"
-            return
-        }
-        set formNode [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
-        if {$formNode eq ""} {
-            jlog warn "$node config carries no form; access model left alone"
-            return
-        }
-        set form [::tacky::forms::parse $formNode]
-        set access ""
-        foreach f [dict get $form fields] {
-            if {[dict get $f var] eq "pubsub#access_model"} {
-                set access [lindex [dict get $f value] 0]
-            }
-        }
-        if {$access eq "open"} return
-        if {$access eq ""} {
-            jlog warn "$node config offers no access_model field"
-            return
-        }
-        $client iq request -type set -payload \
-            [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER {
-                j configure -node $node {
-                    j #as-is [::tacky::forms::serialize \
-                        [::tacky::forms::apply $form {pubsub#access_model open}]]
-                }
-            }] -command [mymethod OnNodeOpened $node]
-    }
-
-    method OnNodeOpened {node stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} {
-            jlog debug "$node widened to access_model=open"
-            return
-        }
-        jlog warn "$node access_model=open rejected ([xsearch $stanza error * -gather tag])"
+        {*}$onDone $stanza
     }
 
     # =====================================================================
@@ -1973,7 +1911,7 @@ snit::type tacky_omemo {
                 if {$holdList} { $self ReleaseOwnList $p }
                 return
             }
-            $self DoPublishBundle $p $local 1 $holdList
+            $self DoPublishBundle $p $local $holdList
             return
         }
         set server [$self FindBundle $stanza $p $Device]
@@ -1982,7 +1920,7 @@ snit::type tacky_omemo {
             if {$holdList} { $self ReleaseOwnList $p }
             return
         }
-        $self DoPublishBundle $p $local 1 $holdList
+        $self DoPublishBundle $p $local $holdList
     }
 
     # Our bundle as bundleFromNode reads one: the ratchet's keys, each in
@@ -2003,31 +1941,21 @@ snit::type tacky_omemo {
             }]
     }
 
-    # The element is built once per attempt, so a retry without options
-    # republishes the same.
-    method DoPublishBundle {p bundle {withOptions 1} {holdList 0}} {
+    method DoPublishBundle {p bundle {holdList 0}} {
         set perDevice [prof $p perDevice]
         $self Publish [bundlesNode $p $Device] [expr {$perDevice ? "current" : $Device}] \
-            [bundleToNode $bundle] $withOptions [expr {!$perDevice}] \
-            [mymethod OnBundlePublished $p $bundle $holdList]
+            [bundleToNode $bundle] [expr {!$perDevice}] \
+            [mymethod OnBundlePublished $p $holdList]
     }
 
-    method OnBundlePublished {p bundle holdList withOptions stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} {
-            if {$Keys eq ""} return
-            if {!$withOptions} {
-                $self MakeNodeOpen [bundlesNode $p $Device]
-            }
-            if {$holdList} { $self ReleaseOwnList $p }
+    method OnBundlePublished {p holdList stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            jlog warn "OMEMO $p bundle publish rejected\
+                ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
+        } elseif {$Keys eq ""} {
             return
         }
-        jlog warn "OMEMO $p bundle publish rejected\
-            ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
-        if {$withOptions} {
-            $self DoPublishBundle $p $bundle 0 $holdList
-            return
-        }
-        # Refused twice: the list goes out all the same rather than leave this
+        # Refused: the list goes out all the same rather than leave this
         # device off it.
         if {$holdList} { $self ReleaseOwnList $p }
     }
@@ -5344,25 +5272,8 @@ snit::type tacky_omemo {
         }
         # Every other entry and label as published: only the wiped go.
         set labels [dict filter $labels script {dev entry} { expr {$dev in $left} }]
-        $self Publish $node current [deviceListToNode $p $left $labels] 1 0 \
-            [mymethod OnWipeOwnListPublished $p $left $off $labels]
-    }
-
-    method OnWipeOwnListPublished {p left off labels withOptions stanza} {
-        if {$withOptions && [xsearch $stanza -get @type] eq "error"} {
-            # As PublishDevicelist: refused with options, published bare and
-            # the node opened.
-            jlog warn "OMEMO $p device list publish (wipe) rejected with options\
-                ([xsearch $stanza error * -gather tag]); publishing bare"
-            $self Publish [devicesNode $p] current \
-                [deviceListToNode $p $left $labels] 0 0 \
-                [mymethod OnWipeOwnListPublished $p $left $off $labels]
-            return
-        }
-        if {!$withOptions && [xsearch $stanza -get @type] ne "error"} {
-            $self MakeNodeOpen [devicesNode $p]
-        }
-        $self OnWipeOwnList $p $left $off $stanza
+        $self Publish $node current [deviceListToNode $p $left $labels] 0 \
+            [mymethod OnWipeOwnList $p $left $off]
     }
 
     method OnWipeOwnList {p left off stanza} {
