@@ -473,6 +473,17 @@ snit::type tacky_otr {
         if {![dict exists $Chats $jid]} {
             $self Request $jid
             set fresh 1
+        } elseif {[$self StateOf $jid] in {plaintext finished}
+                && [::tacky::xmpp::client::otr::opens_session $body]} {
+            # A chat with no session (ended, or after a restart) starts
+            # again only as the user says: the peer's offer is a request,
+            # as the first one was. A re-keying while encrypted, or the
+            # answer to our own start, goes to the session.
+            $self DropSession $jid
+            set fp [dict get $Chats $jid fp]
+            $self Request $jid
+            dict set Chats $jid fp $fp
+            set fresh 1
         }
         set before [$self StateOf $jid]
         set fpBefore [$self PeerFp $jid]

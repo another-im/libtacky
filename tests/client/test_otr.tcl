@@ -406,7 +406,7 @@ test otr-trust-ranks-smp-over-manual \
 # ---- ending ------------------------------------------------------------------
 
 test otr-end-finishes-both-sides \
-    {end: TLV 1 to the peer, finished on both (by us / by peer), sending refused, start begins again} \
+    {end: TLV 1 to the peer, finished on both (by us / by peer), sending refused; a new start is a request the peer accepts again} \
     {*}$::otrt::common -body {
         ::otrt::ake
         set ::_emitted {}
@@ -418,8 +418,11 @@ test otr-end-finishes-both-sides \
             [::otrt::code {d message send -chat $::otrt::JFULL -body x}]]
         c otr start -jid $::otrt::RFULL
         ::otrt::pump
+        lappend out [::otrt::state d $::otrt::JFULL]
+        d otr accept -jid $::otrt::JFULL
+        ::otrt::pump
         lappend out [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL]
-    } -result {finished finished us peer {OTR NOT_ENCRYPTED} encrypted encrypted}
+    } -result {finished finished us peer {OTR NOT_ENCRYPTED} pending encrypted encrypted}
 
 test otr-forget-wipes-the-chat \
     {forget: the session ended, every row and the row in the chat list gone, the fingerprint's trust kept} \
