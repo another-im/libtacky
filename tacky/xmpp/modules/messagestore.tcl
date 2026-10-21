@@ -902,12 +902,21 @@ snit::type tacky_messagestore {
                     ORDER BY +timestamp LIMIT 1}]
             }
             if {$targetTs eq ""} { return {} }
-            set from [expr {$status eq "read" ? 0 : $targetTs}]
             set rank [RemoteRank $status]
-            foreach {ts current} [$db eval {SELECT timestamp, remote_status FROM chat_message
+            if {$status eq "read"} {
+                # Every send of ours up to the target, through the index of
+                # those not read yet (OWN_UNREAD_INDEX, whose condition the
+                # statement has to spell for SQLite to take it).
+                set moved [$db eval {SELECT timestamp, remote_status FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
-                      AND timestamp BETWEEN $from AND $targetTs AND remote_status != $status
-                    ORDER BY timestamp}] {
+                      AND remote_status != 'read' AND timestamp BETWEEN 0 AND $targetTs
+                    ORDER BY timestamp}]
+            } else {
+                set moved [$db eval {SELECT timestamp, remote_status FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
+                      AND timestamp = $targetTs AND remote_status != $status}]
+            }
+            foreach {ts current} $moved {
                 if {$rank > [RemoteRank $current]} {
                     $db eval {UPDATE chat_message SET remote_status=$status
                         WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
@@ -1370,6 +1379,14 @@ snit::type tacky_messagestore {
             }
         }
         lmap p [lsort -integer -index 0 $out] { lrange $p 1 end }
+    }
+
+    # Whether any patch waits in a chat: one indexed probe, which spares a
+    # chat with none (nearly every one, nearly always) the row read and the
+    # lookups by each of a stored row's ids (message.tcl OnInserted).
+    method hasPendingPatches {chatJid} {
+        Exists $db {SELECT 1 FROM message_patch WHERE account_id=$account
+            AND chat_jid=$chatJid LIMIT 1}
     }
 
     # Tests and diagnostics: how many patches wait in a chat.
@@ -1841,6 +1858,15 @@ snit::type tacky_messagestore {
     method aliasOf {chatJid id} {
         One $db {SELECT target_id FROM message_alias
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$id}
+    }
+
+    # Whether a send of ours waits for the server in $chatJid: a probe of
+    # the pending-sends index (PENDING_INDEX), which holds a handful of rows
+    # at most. The unary + keeps SQLite off the primary key, whose
+    # (account, chat) prefix it would otherwise take and walk the chat.
+    method hasPendingIn {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND server_status='pending' AND +chat_jid=$chatJid LIMIT 1}
     }
 
     method rowByOwnId {chatJid ownId} {

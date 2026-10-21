@@ -70,6 +70,55 @@ namespace eval ::jid {
         lappend SPACES [format %c 0x$c] " "
     }
     unset c
+    # What the pure subcommands answered, by the string asked about: the
+    # parse (Parse), `valid`, `norm` and `compared`. Every stanza asks them
+    # of the same few JIDs again and again (a catch-up walk some 25 times a
+    # result), and the parse's regexp alone costs microseconds; a JID's
+    # answers never change. Bounded: once MEMO_MAX strings are in, it is
+    # emptied and fills again, so a flood of distinct JIDs costs a reset,
+    # never memory.
+    variable MEMO_MAX 4096
+    variable MemoN 0
+    variable Parsed
+    variable Valid
+    variable Norm
+    variable Comp
+    array set Parsed {}
+    array set Valid {}
+    array set Norm {}
+    array set Comp {}
+}
+
+# {local domain resource query} of a JID, "" when it does not parse.
+proc ::jid::Parse {jid} {
+    variable Parsed
+    if {[info exists Parsed($jid)]} { return $Parsed($jid) }
+    variable pattern
+    if {[regexp $pattern $jid -> local domain resource query]} {
+        set v [list $local $domain $resource $query]
+    } else {
+        set v ""
+    }
+    Memo Parsed $jid $v
+}
+
+# Remember $value under $key in the memo array $arr; returns $value.
+proc ::jid::Memo {arr key value} {
+    variable MemoN
+    variable MEMO_MAX
+    if {[incr MemoN] > $MEMO_MAX} {
+        variable Parsed
+        variable Valid
+        variable Norm
+        variable Comp
+        array unset Parsed
+        array unset Valid
+        array unset Norm
+        array unset Comp
+        set MemoN 1
+    }
+    variable $arr
+    set ${arr}($key) $value
 }
 
 # The localpart as compared: width-mapped, lower case (UsernameCaseMapped
@@ -105,6 +154,8 @@ proc ::jid::PrepDomain {s {decode 1}} {
 
 # A JID as the comparisons read it: norm, with A-labels decoded.
 proc ::jid::Compared {j} {
+    variable Comp
+    if {[info exists Comp($j)]} { return $Comp($j) }
     jid explode $j e
     set e(username) [PrepLocal $e(username)]
     if {[catch {PrepDomain $e(domain) 1} domain]} {
@@ -112,7 +163,7 @@ proc ::jid::Compared {j} {
     }
     set e(domain) $domain
     set e(resource) [PrepResource $e(resource)]
-    jid assemble e
+    Memo Comp $j [jid assemble e]
 }
 
 # The resource as compared: OpaqueString's one mapping.
@@ -210,9 +261,11 @@ proc jid {cmd args} {
             upvar $varName e
             # A domain needs no dot (RFC 7622 §3.2): localhost and a LAN
             # host name are servers too.
-            if {![regexp $pattern $jid -> e(username) e(domain) e(resource) e(query)]} {
+            set p [::jid::Parse $jid]
+            if {$p eq ""} {
                 error "Invalid JID: $jid"
             }
+            lassign $p e(username) e(domain) e(resource) e(query)
         }
 
         assemble {lassign $args varName
@@ -232,14 +285,19 @@ proc jid {cmd args} {
         }
 
         bare {lassign $args jid
-            jid explode $jid e
-            if {$e(username) ne ""} {
-                return $e(username)@$e(domain)
+            set p [::jid::Parse $jid]
+            if {$p eq ""} {
+                error "Invalid JID: $jid"
             }
-            return $e(domain)
+            lassign $p username domain
+            if {$username ne ""} {
+                return $username@$domain
+            }
+            return $domain
         }
 
         norm {lassign $args jid
+            if {[info exists ::jid::Norm($jid)]} { return $::jid::Norm($jid) }
             jid explode $jid e
             set e(username) [::jid::PrepLocal $e(username)]
             if {[catch {::jid::PrepDomain $e(domain) 0} domain]} {
@@ -247,7 +305,7 @@ proc jid {cmd args} {
             }
             set e(domain) $domain
             set e(resource) [::jid::PrepResource $e(resource)]
-            jid assemble e
+            ::jid::Memo Norm $jid [jid assemble e]
         }
 
         compared {lassign $args jid
@@ -302,10 +360,13 @@ proc jid {cmd args} {
         }
 
         valid {lassign $args jid
-            if {![regexp $pattern $jid -> local domain resource]} {
-                return 0
+            if {[info exists ::jid::Valid($jid)]} { return $::jid::Valid($jid) }
+            set p [::jid::Parse $jid]
+            if {$p eq ""} {
+                return [::jid::Memo Valid $jid 0]
             }
-            expr {[::jid::Problem $local $domain $resource] eq ""}
+            lassign $p local domain resource
+            ::jid::Memo Valid $jid [expr {[::jid::Problem $local $domain $resource] eq ""}]
         }
 
         why {lassign $args jid
@@ -332,11 +393,15 @@ proc jid {cmd args} {
         }
 
         default {lassign $args jid
-            if {$cmd ni {username domain resource query}} {
+            set i [lsearch -exact {username domain resource query} $cmd]
+            if {$i < 0} {
                 error "Unknown jid subcommand: $cmd"
             }
-            jid explode $jid arr
-            return $arr($cmd)
+            set p [::jid::Parse $jid]
+            if {$p eq ""} {
+                error "Invalid JID: $jid"
+            }
+            return [lindex $p $i]
         }
     }
 }

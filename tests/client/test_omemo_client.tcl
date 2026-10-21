@@ -366,6 +366,41 @@ test omemo-client-otr-data-without-a-hint-is-a-notice {an OTR data message or fr
             {*}[::test::omemoclient::unreadableRow [list [j body -body "?OTR,1,3,?OTR:AAMD,"]]]
     } -result {{[OTR] This message is encrypted with OTR, which this client cannot read.} unreadable:urn:xmpp:otr:0 {[OTR] This message is encrypted with OTR, which this client cannot read.} unreadable:urn:xmpp:otr:0}
 
+# decryptForwarded takes a message with no part of an encryption (no
+# <encrypted/>, hint, payload or OTR body) as its own plaintext without
+# searching it: hasSealParts is 1 wherever FindEncrypted or
+# ForeignEncryption would find something (and on a hint with nothing to
+# read, which the searches then answer as before), 0 on plain messages.
+test omemo-client-seal-parts-cover-the-searches {hasSealParts is 1 wherever FindEncrypted or ForeignEncryption has an answer, 0 on a plain message} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set shapes [list \
+            [list [j body -body hello]] \
+            [list [j body -body hi] [j x -ns jabber:x:oob { j url -body http://x }]] \
+            [list [j body -body hi] [j x -ns http://jabber.org/protocol/muc#user]] \
+            [list [j reactions -ns urn:xmpp:reactions:0 -id m1 { j reaction -body x }]] \
+            [list [j received -ns urn:xmpp:receipts -id m1]] \
+            [list [j body -body "?OTR?v3?"]] \
+            [list [j body -body "?OTR:AAMD"]] \
+            [list [j body -body "?OTR,1,3,?OTR:AAMD,"]] \
+            [list [j openpgp -ns urn:xmpp:openpgp:0 -body aGVsbG8=]] \
+            [list [j x -ns jabber:x:encrypted -body hQEMA] [j body -body e]] \
+            [list [j encrypted -ns urn:xmpp:omemo:1]] \
+            [list [j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1 }]] \
+            [list [j encrypted -ns eu.siacs.conversations.axolotl { j header -sid 1 }]] \
+            [list [j encryption -ns urn:xmpp:eme:0 -namespace urn:example:x] [j body -body b]] \
+            [list [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2]] \
+            [list [j openpgp -ns urn:example:other]]]
+        lmap kids $shapes {
+            set m [j message -from $::test::omemoclient::ROMEO/garden -type chat {
+                foreach n $kids { j #as-is $n }
+            }]
+            set found [expr {[c omemo FindEncrypted $m] ne "" || [c omemo ForeignEncryption $m] ne ""}]
+            set seal [::xmpp::client::omemo::hasSealParts $m]
+            if {$found && !$seal} { string cat missed } else { string cat $found $seal }
+        }
+    } -result {00 00 00 00 00 00 11 11 11 11 11 11 11 11 01 00}
+
 # XEP-0280 carbons through the real client: the unwrap in client.tcl, then
 # OMEMO on the inner message. No test sent one through before 2026-09-30.
 # A received carbon is romeo's message to another of our resources; a sent

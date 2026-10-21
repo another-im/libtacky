@@ -106,6 +106,9 @@ proc ::drafts_h::event {client from node itemId payload} {
             }
         }
     }]
+    # The burst the stanza opened settles at idle, as the event loop has it
+    # (client.tcl Durable): a draft is applied then (chatsync DraftQueue).
+    update idletasks
 }
 
 # This client's own device: {dev D priv P pub Q}.

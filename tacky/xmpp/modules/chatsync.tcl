@@ -178,6 +178,15 @@ snit::type tacky_chatsync {
     variable DraftsUnread 0
     # The pending re-read of what was not readable (after idle); "" for none.
     variable RereadToken ""
+    # chat_jid -> {item NODE} or {retract}: the drafts a burst of inbound
+    # stanzas brought, the last of each chat alone, applied as the burst
+    # settles (OnSettling). A suspended session's replay brings our other
+    # devices' every edit of a draft, each a notification of the node, and
+    # each was opened, stored and told in turn though every one but the
+    # last is gone at once (the user, 2026-10-21: "even drafts being
+    # synced, however we interested only in last drafts"): 123 opened for
+    # 5 chats in the reconnect benchmark's resume.
+    variable DraftQueue {}
 
     constructor args {
         $self configurelist $args
@@ -191,6 +200,7 @@ snit::type tacky_chatsync {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self notify:<Settings> [mymethod OnSettings]
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
+        $client bus subscribe $self <Settling> [mymethod OnSettling]
         # pte_seal seals their items again for an own device that joins.
         $client pte_seal resealable $NS_MUTE 1
         $client pte_seal resealable $NS_PINS 1
@@ -917,16 +927,46 @@ snit::type tacky_chatsync {
         set eventNode [lindex $eventNodes 0]
         # The node emptied or gone: no chat has a draft on the server now.
         if {[llength [xsearch $eventNode purge]] || [llength [xsearch $eventNode delete]]} {
+            set DraftQueue {}
             foreach jid [dict keys $Drafts] { $self ClearDraft $jid 0 }
             return
         }
+        set gather [$self Gathering]
         xsearch $eventNode items item -script itemNode {
+            if {$gather} {
+                dict set DraftQueue [xsearch $itemNode -get @id] [list item $itemNode]
+                continue
+            }
             $self ApplyDraftItem $itemNode
         }
         xsearch $eventNode items retract -script retractNode {
             set jid [xsearch $retractNode -get @id]
             if {$jid eq ""} continue
+            if {$gather} {
+                dict set DraftQueue $jid [list retract]
+                continue
+            }
             $self ClearDraft $jid 0
+        }
+    }
+
+    # Whether a burst of inbound stanzas is open (tacky_store hold): its
+    # drafts wait for it to settle.
+    method Gathering {} {
+        expr {![catch {[$client store] holding} h] && $h}
+    }
+
+    # The burst is about to commit (client.tcl Durable): its drafts, the
+    # last of each chat, go in with it.
+    method OnSettling {args} {
+        set queue $DraftQueue
+        set DraftQueue {}
+        dict for {jid entry} $queue {
+            if {[lindex $entry 0] eq "item"} {
+                $self ApplyDraftItem [lindex $entry 1]
+            } else {
+                $self ClearDraft $jid 0
+            }
         }
     }
 

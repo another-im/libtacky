@@ -78,6 +78,8 @@ proc draft_remote_retract {jid} {
             }
         }
     }]
+    # The burst settles at idle, as drafts_h::event's does.
+    update idletasks
 }
 
 proc draft_texts {} {
@@ -343,3 +345,43 @@ test draft-item-not-a-chat-jid-is-ignored \
         draft_remote room@conference.example.com?join "for the room"
         draft_texts
     } -result {room@conference.example.com?join {for the room}}
+
+# A suspended session's replay brings every edit our other device made of a
+# draft, each a notification of the node, in one burst of inbound stanzas:
+# only the last of each chat is opened, stored and told, as the burst settles
+# (chatsync DraftQueue; the user, 2026-10-21: "even drafts being synced,
+# however we interested only in last drafts").
+test draft-burst-applies-the-last-of-each-chat \
+    {a burst carrying three drafts of one chat and one of another applies only the last of each, once, when it settles} \
+    {*}$drafts_env -body {
+        set secs [expr {[clock seconds] + 5}]
+        set feed {}
+        foreach {jid text n} {alice@example.com one 0 alice@example.com two 1
+                bob@example.com other 1 alice@example.com three 2} {
+            $::_client conn feed [j message -from $::acc -type headline {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node $::NS_DRAFT {
+                        j item -id $jid { j #as-is [draft_from_phone $jid $text [expr {$secs + $n}] 0] }
+                    }
+                }
+            }]
+        }
+        set during [list $::draft_events [draft_texts]]
+        update idletasks
+        list $during [lsort $::draft_events] [lsort -stride 2 [draft_texts]]
+    } -result {{{} {}} {{alice@example.com three 1} {bob@example.com other 1}} {alice@example.com three bob@example.com other}}
+
+test draft-burst-retraction-last-wins \
+    {a draft then its retraction in one burst leaves no draft and tells nothing of the one retracted} \
+    {*}$drafts_env -body {
+        set secs [expr {[clock seconds] + 5}]
+        $::_client conn feed [j message -from $::acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $::NS_DRAFT {
+                    j item -id carol@example.com { j #as-is [draft_from_phone carol@example.com gone $secs 0] }
+                }
+            }
+        }]
+        draft_remote_retract carol@example.com
+        list $::draft_events [draft_texts]
+    } -result {{} {}}

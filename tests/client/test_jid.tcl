@@ -94,3 +94,22 @@ test jid-account-shape {valid-account wants a localpart, no resource and a domai
     }
 } -result {1 0 0 0 1}
 
+
+# -- the memo of the pure answers ------------------------------------------------
+
+test jid-memo-answers-as-the-parse-does {a JID asked again is answered from the memo as the first time, invalid ones and errors included} -body {
+    set out {}
+    foreach round {1 2} {
+        lappend out [list [jid valid a@b/c] [jid valid "a b@c"] [jid bare A@B/r] \
+            [jid norm A@B/r] [jid compared a@xn--mnchen-3ya.de] [jid resource a@b/x?y] \
+            [jid query a@b?join] [catch {jid bare a@b@c} e] $e [catch {jid norm a@xn--99999999999999.de} e] $e]
+    }
+    expr {[lindex $out 0] eq [lindex $out 1] ? [lindex $out 0] : $out}
+} -result {1 0 A@B a@b/r a@münchen.de x?y join 1 {Invalid JID: a@b@c} 1 {Invalid JID: a@xn--99999999999999.de}}
+
+test jid-memo-is-bounded {the memo empties once it holds MEMO_MAX strings, and answers the same after} -body {
+    set max $::jid::MEMO_MAX
+    for {set i 0} {$i < $max + 10} {incr i} { jid valid user$i@example.com }
+    list [expr {[array size ::jid::Valid] + [array size ::jid::Parsed] <= $max}] \
+        [jid valid user1@example.com] [jid valid "user 1@example.com"]
+} -result {1 1 0}

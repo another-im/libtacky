@@ -404,6 +404,21 @@ check "a store without the pending-sends index gains it on opening" \
         WHERE type = 'index' AND name = 'chat_message_server_pending'}] == 1}
 F destroy
 
+# ---- a store from before the index of unread sends gains it in place ----------------
+
+set vu [file join $dir v5-own-unread-index.db]
+file delete -force $vu
+tacky_store create F -path $vu
+F destroy
+sqlite3 mk $vu
+mk eval {DROP INDEX IF EXISTS chat_message_own_unread}
+mk close
+tacky_store create F -path $vu
+check "a store without the index of unread sends gains it on opening" \
+    {[[F db] onecolumn {SELECT count(*) FROM sqlite_master
+        WHERE type = 'index' AND name = 'chat_message_own_unread'}] == 1}
+F destroy
+
 # ---- omemo_profiles: added after the version steps, whatever the file came from ----
 
 # A v3 file from before omemo_profiles: the v3 -> v4 step, then the column.

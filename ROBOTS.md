@@ -1122,7 +1122,13 @@ table. `tests/run.tcl -skips` names every skipped test. The peers are
 `xmlpeer.tcl` and `mock_rtc.tcl`. `tests/integration/bench_catchup.tcl` is
 a benchmark, not a suite (run by name on the ejabberd rig; its header has
 the command and the BENCH_* knobs): a catch-up of some 5,000 archived
-stanzas with a phone's mix, timed stage by stage. Integration suites
+stanzas with a phone's mix, timed stage by stage. `bench_reconnect.tcl`
+beside it times a reconnect from `account enable` to the account's and
+every room's `<CatchupDone>`, with nothing missed and with a backlog over
+ten chats and a few rooms, as a timeline of events and IQ round trips; and
+`tests/client/bench_catchup_page.tcl` is the walk's CPU per archived result
+through mock_conn, no server, quick enough to run after every change (each
+header has its command and knobs). Integration suites
 (`tests/integration/`) are opt-in; `make test-integration` runs them
 against a server already up (`XMPP_SERVER`, `SPOOF_SSL_CERT`, `XMPP_PORT`);
 two rigs run side by side with their own `XMPP_PORT` and `XMPP_HTTP_PORT`

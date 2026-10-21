@@ -330,6 +330,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         ON chat_message (account_id, chat_jid, timestamp) WHERE media != '';
     @INVITE_INDEX@
     @PENDING_INDEX@
+    @OWN_UNREAD_INDEX@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -529,6 +530,17 @@ set ::tacky::core::storage::PENDING_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_server_pending
         ON chat_message (account_id, timestamp) WHERE server_status = 'pending';
 }
+# Our sends a peer has not read yet, by chat and stamp (messagestore
+# markRemoteStatus): a read marker covers every send of ours up to the one
+# it names, and without it each marker walked the chat's whole history row
+# by row, the rows read long ago included -- milliseconds a marker in a chat
+# of tens of thousands of rows, and a catch-up brings a peer's every one.
+# Made in place in an older store, as the pending index is.
+set ::tacky::core::storage::OWN_UNREAD_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_own_unread
+        ON chat_message (account_id, chat_jid, timestamp)
+        WHERE own_id != '' AND remote_status != 'read';
+}
 # Schema v4's table, in HISTORY_SQL for a fresh file and in the v3 -> v4
 # step for an old one, where the step also adds chat_message's unreadable
 # columns. The OMEMO messages a chat's run row counts (messagestore.tcl
@@ -655,6 +667,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
+    @OWN_UNREAD_INDEX@ $::tacky::core::storage::OWN_UNREAD_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -799,6 +812,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
+        variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
@@ -809,6 +823,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
+            $db eval $OWN_UNREAD_INDEX
             $db eval $STICKER_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
@@ -909,6 +924,7 @@ snit::type tacky_store {
     destructor { $self Close }
 
     method Close {} {
+        catch {$self settle}
         if {$db ne ""} {
             catch {$db close}
             set db ""
@@ -945,6 +961,7 @@ snit::type tacky_store {
     # (the browser build) a plaintext copy is VACUUM INTO.
     method export_to {path args} {
         $self db
+        $self settle
         if {[file exists $path]} { ::tacky::core::storage::fail OPEN "$path already exists" }
         set rawkey [expr {[dict exists $args -rawkey] ? [dict get $args -rawkey] : ""}]
         set passphrase [expr {[dict exists $args -passphrase] ? [dict get $args -passphrase] : ""}]
@@ -981,6 +998,47 @@ snit::type tacky_store {
         }
         return
     }
+
+    # ---- bursts ------------------------------------------------------------
+
+    # One commit for a run of writes: `hold` opens a transaction that stays
+    # open until `settle` commits it, so every write in between -- each
+    # `submit`, each `$db transaction` of a module, which nest in it as
+    # savepoints -- costs a savepoint, not a commit. The store runs WAL with
+    # synchronous=FULL, so a commit is an fsync: a server's replay of a
+    # suspended session's backlog (a laptop's sleep) stored a thousand
+    # stanzas one commit each, 1.7 s of a resume's 6 on the rig's disk and
+    # far more on a filesystem whose fsync is slow (the user, 2026-10-21:
+    # the desktop a minute behind the phone after a sleep). The client
+    # holds for the stanzas of a burst and settles before it acks them
+    # (client.tcl DurableSoon, Durable), so nothing is acked before it is
+    # on disk.
+    #
+    # The transaction is a `$db transaction` left open in a coroutine at a
+    # yield: sqlite3's Tcl command counts its own nesting, so a raw BEGIN
+    # would be committed or rolled back by the first module transaction to
+    # end, where one it counts makes theirs savepoints, a failed one rolled
+    # back to its own savepoint alone. What cannot run inside a transaction
+    # (export_to's ATTACH and VACUUM INTO) and closing settle first.
+    variable Burst ""
+
+    method hold {} {
+        if {$Burst ne "" || $db eq ""} return
+        set Burst ${selfns}::burst
+        coroutine $Burst apply {{db} { $db transaction { yield } }} $db
+    }
+
+    # Commit what the hold gathered; nothing when none is open. A failed
+    # commit raises (the writes are rolled back), so the caller acks nothing.
+    method settle {} {
+        if {$Burst eq ""} return
+        set co $Burst
+        set Burst ""
+        $co
+        return
+    }
+
+    method holding {} { expr {$Burst ne ""} }
 
     # ---- writes ------------------------------------------------------------
 

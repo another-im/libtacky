@@ -443,7 +443,27 @@ snit::type tacky_client {
     # answering failAll).
     method write {stanza} {
         if {!$options(-enabled)} return
+        # What we say ourselves is on disk before it leaves, a burst's
+        # writes with it: the pending row a retry is judged by, and an
+        # OMEMO send's ratchet step, which a crash must not roll back under
+        # a message the peer already has (the same key twice). A receipt, a
+        # marker or a chat state stays in the burst.
+        if {[$store holding] && [CarriesContent $stanza]} {
+            if {[catch {$store settle} err]} {
+                jlog error "write: the burst's commit failed: $err"
+            }
+        }
         $conn write $stanza
+    }
+
+    # A message with a body or a payload of an encryption (OMEMO's, JET's
+    # key transport): one whose writes must precede it.
+    proc CarriesContent {stanza} {
+        if {[dict get $stanza tag] ne "message"} { return 0 }
+        foreach child [dict get $stanza children] {
+            if {[dict get $child tag] in {body encrypted}} { return 1 }
+        }
+        return 0
     }
 
     method emit {module event args} {
@@ -863,6 +883,9 @@ snit::type tacky_client {
         if {[info exists ::tacky::durable_by_host] && $::tacky::durable_by_host} return
         if {$DurableCount >= $DURABLE_EVERY} { $self Durable }
         incr DurableCount
+        # The burst's writes share one commit, made before the durable that
+        # acks them (tacky_store hold).
+        $store hold
         if {$DurableAfter eq ""} {
             set DurableAfter [after idle [mymethod Durable]]
         }
@@ -875,7 +898,20 @@ snit::type tacky_client {
         if {$DurableAfter ne ""} { after cancel $DurableAfter; set DurableAfter "" }
         if {$DurableTimer ne ""} { after cancel $DurableTimer; set DurableTimer "" }
         set DurableCount 0
-        # Every module's writes are committed (see DurableAfter).
+        # Every module's writes are committed (see DurableAfter) once the
+        # burst's one commit is made; a commit that failed rolled them back,
+        # and nothing is acked: the server keeps them for the next stream.
+        # What a module gathered over the burst to do once (chatsync's
+        # drafts, the last of each chat) is done first, inside it.
+        # (Said whether a hold is still open or not: a send of ours may have
+        # settled the burst already, with the drafts still waiting.)
+        if {[catch {$bus publish <Settling>} err]} {
+            jlog error "durable: <Settling>: $err"
+        }
+        if {[catch {$store settle} err]} {
+            jlog error "durable: the burst's commit failed, nothing acked: $err"
+            return
+        }
         if {[catch {$conn durable} err]} {
             jlog warn "durable: $err"
         }

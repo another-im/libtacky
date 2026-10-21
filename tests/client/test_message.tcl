@@ -2315,6 +2315,32 @@ test message-room-walk-confirms-a-send-pending-at-close \
             status [dict get [msg_row {own_id oid-room}] server_status]
     } -result {start 2024-06-01T11:30:00Z after 0 early 0 sent 0 status {}}
 
+test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
+    {a room's walk with no send of ours pending in the room reads no row by its results' ids, and one with a send pending does} \
+    {*}$msg_common \
+    -body {
+        set ::_byOwn 0
+        set probe {apply {{cmd op} { incr ::_byOwn }}}
+        trace add execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe
+        try {
+            msg_ready
+            msg_catchup_finish {}
+            msg_muc_join quiet@conf.example.com me
+            msg_archive_answer [mam_iq_to quiet@conf.example.com] [list \
+                [mam_result id q1 from quiet@conf.example.com/bob type groupchat \
+                    origin_id o-q1 body "one" stamp 2024-06-01T12:01:00Z]]
+            set quiet $::_byOwn
+            msg_room_pending_then_newer oid-room-probe
+            msg_muc_join room@conf.example.com me
+            msg_archive_answer [mam_iq_to room@conf.example.com] [list \
+                [mam_result id r-x from room@conf.example.com/bob type groupchat \
+                    origin_id o-x body "two" stamp 2024-06-01T12:01:30Z]]
+        } finally {
+            trace remove execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe
+        }
+        list $quiet [expr {$::_byOwn > 0}] [llength [msg_store_latest quiet@conf.example.com?join]]
+    } -result {0 1 1}
+
 test message-room-walk-resends-a-send-pending-at-close-the-room-lacks-once \
     {a room send pending at close that the room never got goes out once its walk settles} \
     {*}$msg_common \
@@ -6293,6 +6319,30 @@ test message-edit-before-its-target-waits-for-it \
         list $before [llength $rows] [dict get [lindex $rows 0] content body] \
             [dict get [lindex $rows 0] edited] [$::_client message messagestore pendingPatchCount alice@example.com]
     } -result {{0 1} 1 {hello world} 1 0}
+
+test message-stored-row-skips-the-patch-lookup-when-none-waits \
+    {a row stored in a chat where no patch waits is not read back nor looked up by its ids, and one in a chat where one waits still is} \
+    {*}$msg_common -body {
+        set ::_taken {}
+        set probe {apply {{cmd op} { lappend ::_taken [lindex $cmd 4] }}}
+        trace add execution ::tacky_messagestore::Snit_methodtakePendingPatches enter $probe
+        try {
+            msg_catchup [dict create complete 1 first "" last "" messages [list \
+                [mam_result_with s1 2024-01-01T10:00:00Z [j message -from alice@example.com/phone -type chat -id m1 {
+                    j body -body "hello"
+                }]]]]
+            set quiet [llength $::_taken]
+            $::_client message messagestore addPendingPatch bob@example.com b1 edit 1 {new_body x}
+            msg_catchup [dict create complete 1 first "" last "" messages [list \
+                [mam_result_with s2 2024-01-01T10:01:00Z [j message -from bob@example.com/phone -type chat -id b2 {
+                    j body -body "hi"
+                }]]]]
+        } finally {
+            trace remove execution ::tacky_messagestore::Snit_methodtakePendingPatches enter $probe
+        }
+        list $quiet [llength $::_taken] [$::_client message messagestore count alice@example.com message] \
+            [$::_client message messagestore pendingPatchCount bob@example.com]
+    } -result {0 1 1 1}
 
 test message-retract-before-its-target-tombstones-it \
     {a retraction that arrives before its target tombstones the target when it lands} \

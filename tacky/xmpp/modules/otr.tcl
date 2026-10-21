@@ -620,8 +620,10 @@ snit::type tacky_otr {
     # An archived message (message.tcl Classify): an OTR body is a secret
     # chat's, whose keys are gone, and is never stored in the ordinary chat.
     method claimsArchived {node} {
-        if {![$self Enabled]} { return 0 }
-        ::tacky::xmpp::client::otr::is_otr_body [xsearch $node body -get body]
+        # The body first: the setting is a store read, and nearly no body
+        # is OTR's.
+        if {![::tacky::xmpp::client::otr::is_otr_body [xsearch $node body -get body]]} { return 0 }
+        $self Enabled
     }
 
     # =====================================================================

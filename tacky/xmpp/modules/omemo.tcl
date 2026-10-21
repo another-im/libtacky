@@ -828,6 +828,32 @@ namespace eval ::xmpp::client::omemo {
         urn:xmpp:omemo:1                encrypted
     }
 
+    # Whether a message has anything decryptForwarded would act on: an
+    # <encrypted/> of any profile, an XEP-0380 hint, a payload of
+    # ENCRYPTED_PAYLOADS, or an OTR body (ForeignEncryption). One pass over
+    # its children; a message with none of them is its own plaintext, which
+    # nearly every one a catch-up reads in the clear is, and it is spared
+    # the half dozen searches of the two.
+    proc hasSealParts {stanza} {
+        variable ENCRYPTED_PAYLOADS
+        foreach c [dict get $stanza children] {
+            switch -- [dict get $c tag] {
+                encrypted - encryption { return 1 }
+                body {
+                    set b [dict get $c body]
+                    if {[string match {\?OTR:*} $b] || [string match {\?OTR,*} $b]} { return 1 }
+                }
+                default {
+                    set tag [dict get $c tag]
+                    dict for {pns ptag} $ENCRYPTED_PAYLOADS {
+                        if {$tag eq $ptag && [dict exists $c ns] && [dict get $c ns] eq $pns} { return 1 }
+                    }
+                }
+            }
+        }
+        return 0
+    }
+
     proc inTable {table node} {
         return [expr {[dict get $node tag] in [dict getdef $table [dict get $node ns] {}]}]
     }
@@ -4293,6 +4319,7 @@ snit::type tacky_omemo {
         set mam [expr {$skipUnreadable ? 2 : 1}]
         # An archived bounce is still a bounce (OnMessage).
         if {[xsearch $msgNode -get @type] eq "error"} { return $msgNode }
+        if {![::xmpp::client::omemo::hasSealParts $msgNode]} { return $msgNode }
         set encNode [$self FindEncrypted $msgNode]
         if {$encNode eq ""} {
             set foreign [$self ForeignEncryption $msgNode]

@@ -1312,6 +1312,36 @@ test messagestore-mark-remote-status-advances {markers advance none->delivered->
              [ms_remote alice@example.com]
     } -result {delivered read read}
 
+test messagestore-read-marker-walks-only-unread-sends \
+    {a read marker moves every unread send of ours up to its target, through the index of sends not read yet, and leaves the later ones} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 own_id o1 body a] [ms_msg timestamp 200 own_id o2 body b] \
+            [ms_msg timestamp 300 body theirs] [ms_msg timestamp 400 own_id o4 body c] \
+            [ms_msg timestamp 500 own_id o5 body d]]
+        store markRemoteStatus alice@example.com o1 read
+        set moved [lmap r [store markRemoteStatus alice@example.com o4 read] { dict get $r timestamp }]
+        foreach v [store info vars db] { set db [set $v] }
+        set plan [$db eval {EXPLAIN QUERY PLAN SELECT timestamp, remote_status FROM chat_message
+            WHERE account_id=1 AND chat_jid='alice@example.com' AND kind='message' AND own_id != ''
+              AND remote_status != 'read' AND timestamp BETWEEN 0 AND 400 ORDER BY timestamp}]
+        list $moved [lmap m [ms_msgs [store get latest alice@example.com]] { dict get $m remote_status }] \
+            [string match *chat_message_own_unread* $plan]
+    } -result {{200 400} {read read none read none} 1}
+
+test messagestore-has-pending-in-probes-the-pending-index \
+    {hasPendingIn answers for a chat through the index of pending sends, not by walking the chat} \
+    {*}$ms_common \
+    -body {
+        ms_batch [list [ms_msg timestamp 100 body a] [ms_msg timestamp 200 own_id o2 body b server_status pending]]
+        ms_batch [list [ms_msg chat_jid bob@example.com timestamp 300 body c]] bob@example.com
+        foreach v [store info vars db] { set db [set $v] }
+        set plan [$db eval {EXPLAIN QUERY PLAN SELECT 1 FROM chat_message WHERE account_id=1
+            AND server_status='pending' AND +chat_jid='alice@example.com' LIMIT 1}]
+        list [store hasPendingIn alice@example.com] [store hasPendingIn bob@example.com] \
+            [string match *chat_message_server_pending* $plan]
+    } -result {1 0 1}
+
 test messagestore-mark-remote-status-forward-only {a lower-rank marker after a higher one is a no-op} \
     {*}$ms_common \
     -body {
