@@ -92,7 +92,8 @@
 #      message from a device with no secret chat, go on as before secret
 #      chats (the stranger rule, the foreign-encryption notice). With the installation
 #      setting otr_enabled at 0 the module claims nothing: an OTR message is
-#      the foreign-encryption notice (omemo.tcl), as before.
+#      the foreign-encryption notice (omemo.tcl), as before. Turning it to 0
+#      ends every live session (OnSetting), and nothing is sent while it is.
 #   3. Trust is per fingerprint: untrusted, smp (an SMP run succeeded) or
 #      manual (`verify -value 1`), smp > manual > untrusted (the user,
 #      2026-10-01: "SMP is better than manual"): an SMP success writes smp
@@ -285,6 +286,31 @@ snit::type tacky_otr {
         set v ""
         catch {set v [tacky_setting_get $client otr_enabled 1]}
         expr {$v ne "0"}
+    }
+
+    # The installation setting changed (client.tcl SettingChanged):
+    # otr_enabled turned to 0 ends every live session as `end` does (TLV 1
+    # to an encrypted peer), so none goes on sending while the peer's
+    # replies, no longer claimed (OnMessage), become the ordinary chat's
+    # foreign-encryption notice. Send, edit, retract, SMP and `accept` are
+    # refused while it is 0 ({OTR REFUSED disabled}).
+    method OnSetting {key value} {
+        if {$key ne "otr_enabled" || [$self Enabled]} return
+        set live {}
+        dict for {jid c} $Chats {
+            if {[dict get $c armed] || [$self StateOf $jid] eq "encrypted"} { lappend live $jid }
+        }
+        foreach jid $live {
+            set s [dict get $Chats $jid s]
+            if {$s ne "" && [$self StateOf $jid] eq "encrypted"} {
+                $self WireAll $jid [::tacky::xmpp::otr::disconnect $s]
+            }
+            $self DropSession $jid
+            dict set Chats $jid ended us
+            dict set Chats $jid awaiting 0
+            dict set Chats $jid armed 0
+            $self EmitState $jid
+        }
     }
 
     method EnsureKey {} {
@@ -833,7 +859,10 @@ snit::type tacky_otr {
         set err ""
         set reason otr
         set code {OTR NOT_ENCRYPTED}
-        if {[$self FpChanged $jid]} {
+        if {![$self Enabled]} {
+            set err "secret chats are turned off (otr_enabled 0)"
+            set code {OTR REFUSED disabled}
+        } elseif {[$self FpChanged $jid]} {
             set err "the fingerprint of $jid changed: verify it first"
             set reason otr_fingerprint_changed
             set code {OTR FINGERPRINT_CHANGED}
@@ -899,6 +928,7 @@ snit::type tacky_otr {
 
     method RequireEncrypted {jid} {
         $self Known $jid
+        if {![$self Enabled]} { $self Refuse disabled $jid }
         set st [$self StateOf $jid]
         if {$st ne "encrypted"} {
             return -code error -errorcode {OTR NOT_ENCRYPTED} \
@@ -974,7 +1004,7 @@ snit::type tacky_otr {
             $client message MarkOutgoingFailed $jid $oid otr_fingerprint_changed
             return
         }
-        if {![dict exists $Chats $jid] || [$self StateOf $jid] ne "encrypted"
+        if {![$self Enabled] || ![dict exists $Chats $jid] || [$self StateOf $jid] ne "encrypted"
                 || [catch {::tacky::xmpp::otr::send [$self Session $jid] [dict get $msg body] \
                     [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_ID $oid]]} bodies]} {
             $client message MarkOutgoingFailed $jid $oid otr
@@ -1047,6 +1077,7 @@ snit::type tacky_otr {
         if {![dict exists $Chats $jid] || ![dict get $Chats $jid pending]} {
             return -code error -errorcode {OTR NO_REQUEST} "no secret chat request from $jid is pending"
         }
+        if {![$self Enabled]} { $self Refuse disabled $jid }
         dict set Chats $jid pending 0
         dict set Chats $jid awaiting 1
         dict set Chats $jid ended ""

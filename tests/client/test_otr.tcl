@@ -882,3 +882,40 @@ test otr-a-previous-runs-pending-row-fails \
         set row [lindex [c message messagestore rows $::otrt::RFULL] 0]
         list [llength [::otrt::messages c]] [dict get $row server_status] [dict get $row fail_reason]
     } -result {0 failed otr}
+
+# ---- otr_enabled 0 (AUDIT-2026-10-22 item 12) --------------------------------------
+
+test otr-turning-otr-off-ends-every-live-session \
+    {otr_enabled 0: the encrypted session ends with TLV 1 (the peer finished), ours finished by us, and a send, an edit and SMP are refused with nothing written} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ts [c message send -chat $::otrt::RFULL -body "x"]
+        ::otrt::pump
+        [c cget -owner] setting set -key otr_enabled -value 0
+        c otr OnSetting otr_enabled 0
+        # The peer, a client of the same installation here, reads with it on.
+        [c cget -owner] setting set -key otr_enabled -value ""
+        ::otrt::pump
+        [c cget -owner] setting set -key otr_enabled -value 0
+        set out [list [::otrt::state c $::otrt::RFULL] [dict get [c otr state -jid $::otrt::RFULL] by] \
+            [::otrt::state d $::otrt::JFULL] [dict get [d otr state -jid $::otrt::JFULL] by]]
+        c conn clear
+        lappend out [::otrt::code {c message send -chat $::otrt::RFULL -body "y"}] \
+            [::otrt::code {c message edit -chat $::otrt::RFULL -timestamp $ts -body "z"}] \
+            [::otrt::code {c otr smp_start -jid $::otrt::RFULL -secret s}] \
+            [llength [::otrt::messages c]]
+    } -result {finished us finished peer {OTR REFUSED disabled} {OTR REFUSED disabled} {OTR REFUSED disabled} 0}
+
+test otr-off-refuses-a-send-on-a-session-still-up \
+    {with otr_enabled 0 a send in a chat whose session is still encrypted is refused, its row failed, nothing written; accept is refused too} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c conn feed [::otrt::chat $::otrt::RBARE/other ?OTRv3?]
+        update
+        [c cget -owner] setting set -key otr_enabled -value 0
+        c conn clear
+        list [::otrt::code {c message send -chat $::otrt::RFULL -body "y"}] \
+            [dict get [lindex [c message messagestore rows $::otrt::RFULL] end] server_status] \
+            [::otrt::code {c otr accept -jid $::otrt::RBARE/other}] \
+            [llength [::otrt::messages c]] [::otrt::state c $::otrt::RFULL]
+    } -result {{OTR REFUSED disabled} failed {OTR REFUSED disabled} 0 encrypted}

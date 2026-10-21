@@ -1004,7 +1004,8 @@ snit::type tacky_type {
     # one that names a file this process holds open state for is re-read,
     # the file modules react to `keep_attachments_decrypted` by sweeping
     # their files (modules/file.tcl), `preserve_history` turned off deletes
-    # the messages' kept forms, and the sessions take a new
+    # the messages' kept forms, `otr_enabled` turned to 0 ends the secret
+    # chats' sessions, and the sessions take a new
     # `xml_console_backlog` -- the clients that exist; one built later
     # reads the setting itself.
     method SettingChanged {key value} {
@@ -1015,6 +1016,12 @@ snit::type tacky_type {
         }
         # The XML console's backlog (serverinfo.tcl): every client's session
         # keeps the new count from now on.
+        # `otr_enabled` 0: every secret chat's live session ends (otr.tcl).
+        if {$key eq "otr_enabled"} {
+            foreach client [info commands "$self.client(*)"] {
+                catch {$client otr OnSetting $key $value}
+            }
+        }
         if {$key eq "xml_console_backlog"} {
             foreach client [info commands "$self.client(*)"] {
                 catch {$client serverinfo backlog $value}
