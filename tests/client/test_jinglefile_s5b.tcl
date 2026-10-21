@@ -56,7 +56,6 @@ set ::s5t::common [tacky_env -mock conn -capture-emit 1 \
         mockrtc::reset
         catch {tacky setting set -key file_transfer_p2p -value ""}
         catch {tacky setting set -key file_transfer_ports -value ""}
-        set ::tacky_message::DirectEverywhereForTest 1
         set ::tacky_s5b::LocalAddressesForTest {* 127.0.0.1}
         set ::s5t::ProxyOn 0
         set ::s5t::Activations {}
@@ -198,7 +197,7 @@ proc ::s5t::answer_server {src st} {
             if {$to ne $domain} { return 0 }
             set payload [j query -ns http://jabber.org/protocol/disco#items {
                 j item -jid conference.$domain
-                if {$::s5t::ProxyOn} { j item -jid proxy.$domain }
+                if {$::s5t::ProxyOn ne "0"} { j item -jid proxy.$domain }
             }]
         }
         query/http://jabber.org/protocol/disco#info {
@@ -216,10 +215,10 @@ proc ::s5t::answer_server {src st} {
             }
         }
         query/http://jabber.org/protocol/bytestreams {
-            if {$to ne "proxy.$domain"} { return 0 }
+            if {[jid bare $to] ne "proxy.$domain"} { return 0 }
             if {[xsearch $st -get @type] eq "get"} {
                 set payload [j query -ns $::s5t::NS_BS {
-                    j streamhost -ns $::s5t::NS_BS -jid proxy.$domain -host 127.0.0.1 -port $::s5t::RelayPort
+                    j streamhost -ns $::s5t::NS_BS -jid [expr {$::s5t::ProxyOn eq "foreign" ? "proxy.elsewhere.lit" : "proxy.$domain/7"}] -host 127.0.0.1 -port $::s5t::RelayPort
                 }]
             } else {
                 set sid [xsearch $child -get @sid]
@@ -425,11 +424,11 @@ test s5b-proxies-are-discovered {proxies walks the domain's items for proxy/byte
     set ::s5t::p ""
     c jinglefile proxy -command {apply {{p} { set ::s5t::p $p }}}
     update
-    list [expr {$::s5t::got eq [list [list jid proxy.capulet.lit host 127.0.0.1 port $::s5t::RelayPort]]}] \
+    list [expr {$::s5t::got eq [list [list jid proxy.capulet.lit/7 host 127.0.0.1 port $::s5t::RelayPort]]}] \
         $first $::s5t::p \
         [catch {c jinglefile set_proxy -jid "not a jid@@"}] \
         [c jinglefile set_proxy -jid ""]
-} -result {1 proxy.capulet.lit proxy.capulet.lit 1 {}}
+} -result {1 proxy.capulet.lit/7 proxy.capulet.lit/7 1 {}}
 
 test s5b-no-proxy-listed {a server that lists no proxy answers an empty list, and proxy ''} \
     {*}$::s5t::common -body {
@@ -441,6 +440,22 @@ test s5b-no-proxy-listed {a server that lists no proxy answers an empty list, an
     update
     list $::s5t::got $::s5t::p
 } -result {{} {}}
+
+test s5b-streamhost-of-another-jid-is-not-taken {a streamhost naming a JID other than the proxy's own (ejabberd's resource aside) is not a proxy we use} \
+    {*}$::s5t::common -body {
+    set ::s5t::ProxyOn foreign
+    set ::s5t::got none
+    c jinglefile proxies -command {apply {{l} { set ::s5t::got $l }}}
+    ::s5t::until {$::s5t::got ne "none"}
+    set ::s5t::got
+} -result {}
+
+test s5b-set-proxy-picks-by-the-service {set_proxy naming the proxy's service JID picks it when its streamhost carries a resource} \
+    {*}$::s5t::common -body {
+    set ::s5t::ProxyOn 1
+    c jinglefile set_proxy -jid proxy.capulet.lit
+    c jinglefile PickProxy [list {jid other.capulet.lit host h port 1} {jid proxy.capulet.lit/7 host 127.0.0.1 port 2}]
+} -result {jid proxy.capulet.lit/7 host 127.0.0.1 port 2}
 
 test s5b-dstaddr-is-the-xeps {the hash is SHA1(SID + requester + target), lower-case hex (XEP-0065 §5.3.2)} -body {
     ::tacky_s5b::dstaddr vj3hs98y requester@example.com/foo target@example.org/bar
@@ -579,7 +594,7 @@ test s5b-through-the-servers-proxy {with no direct candidate, both sides use the
     lassign [lindex [::s5t::cands $init] 0] ccid ctype chost cport cprio cjid
     lassign [lindex [::s5t::cands $acc] 0] dcid dtype dhost dport dprio djid
     set ssid [xsearch $init content transport -ns $::s5t::NS_S5B -get @sid]
-    list $ctype $cjid $dtype $djid [expr {$cprio == (10 << 16) + 65535}] \
+    list $ctype [jid bare $cjid] $dtype [jid bare $djid] [expr {$cprio == (10 << 16) + 65535}] \
         [expr {[::s5t::reports c] eq "candidate-used/$dcid"}] \
         [expr {[::s5t::reports d] eq "candidate-used/$ccid activated/$dcid"}] \
         [expr {$::s5t::Activations eq [list [list $::s5t::RFULL $ssid $::s5t::JFULL]]}] \

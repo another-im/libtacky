@@ -58,6 +58,11 @@ ERL_DIST_PORT=$((PORT_HOST - 12))
 # side by side with their own XMPP_HTTP_PORT do not share it either.
 UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
 export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+# The XEP-0065 streamhost of mod_proxy65 (proxy.${DOMAIN}, loopback):
+# XMPP_PROXY65_PORT, else the client port plus 555 (5777 beside 5222,
+# ejabberd's 7777 moved off the other rigs' ports).
+PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555))}"
+export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 
 export XMPP_SERVER="ejabberd"
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
@@ -77,7 +82,8 @@ _check_ready() {
   [[ $status == *"is running in that node"* ]] \
     && lib_port_open "${PORT_HOST}" \
     && lib_port_open "${COMPONENT_PORT_HOST}" \
-    && lib_port_open "${UPLOAD_PORT_HOST}"
+    && lib_port_open "${UPLOAD_PORT_HOST}" \
+    && lib_port_open "${PROXY65_PORT_HOST}"
 }
 
 _register_user() {
@@ -93,6 +99,10 @@ trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM H
 
 if lib_port_open "${UPLOAD_PORT_HOST}"; then
   echo "ERROR: 127.0.0.1:${UPLOAD_PORT_HOST} is already taken (another rig?); set XMPP_UPLOAD_PORT to a free port." >&2
+  exit 1
+fi
+if lib_port_open "${PROXY65_PORT_HOST}"; then
+  echo "ERROR: 127.0.0.1:${PROXY65_PORT_HOST} is already taken (another rig?); set XMPP_PROXY65_PORT to a free port." >&2
   exit 1
 fi
 
@@ -307,6 +317,13 @@ ${PRIVILEGE_YAML}
     max_size: 10485760
   mod_ping: {}
   mod_private: {}
+  # XEP-0065 on proxy.${DOMAIN} (test_jinglefile_s5b.tcl: the proxy
+  # candidates of the Jingle SOCKS5 transport, XEP-0260), its streamhost
+  # on the loopback, which it also names in its answer.
+  mod_proxy65:
+    ip: "127.0.0.1"
+    hostname: "127.0.0.1"
+    port: ${PROXY65_PORT_HOST}
   # XEP-0357: a real server to confirm
   # tacky_push's disco#info + enable/disable against, not just fakepeer.
   mod_push: {}

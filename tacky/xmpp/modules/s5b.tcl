@@ -183,10 +183,11 @@ snit::type tacky_s5b {
                 set shj [xsearch $sh -get @jid]
                 if {$shj eq ""} { set shj $ij }
                 if {$host eq "" || ![string is integer -strict $port] || $port < 1 || $port > 65535} continue
-                # A streamhost is the proxy itself: one naming another JID
-                # would have us activate somewhere else.
-                if {![string equal -nocase $shj $ij]} continue
-                dict set ProxyState($gen) found $idx [dict create jid $ij host $host port [scan $port %d]]
+                # A streamhost is the proxy itself (ejabberd names it with
+                # a resource of its own, proxy.example.org/123): one of
+                # another JID would have us activate somewhere else.
+                if {![jid valid $shj] || ![string equal -nocase [jid bare $shj] [jid bare $ij]]} continue
+                dict set ProxyState($gen) found $idx [dict create jid $shj host $host port [scan $port %d]]
                 break
             }
         } else {

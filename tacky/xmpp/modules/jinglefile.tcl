@@ -1,6 +1,10 @@
 # Peer-to-peer file transfer: XEP-0234 Jingle File Transfer over a WebRTC
-# data channel (XEP-0343 as Conversations speaks it) with in-band bytestreams
-# (XEP-0261 over XEP-0047) as the floor. JINGLE-FT.md is the contract.
+# data channel (XEP-0343 as Conversations speaks it), then SOCKS5
+# bytestreams (XEP-0260 over XEP-0065: direct candidates and the server's
+# proxy; the section "SOCKS5 Bytestreams" below, the mechanics in s5b.tcl),
+# with in-band bytestreams (XEP-0261 over XEP-0047) as the floor; the
+# account's order of the three is `set_transports`'. JINGLE-FT.md is the
+# contract.
 #
 # Hosts never talk to this module: `message send_file` decides when a file
 # goes direct (message.tcl, DirectTarget: a one-to-one chat with a contact,
@@ -9,7 +13,7 @@
 # stranger; off from 2026-09-28 until 1.1.0) and calls `send` here; an offer that
 # arrives becomes a message row (message.tcl, insert_p2p_offer) and a transfer
 # of the file module, whose `file <Update>` events, `file accept` and `file
-# decline` are the host's whole view of it. `-transport p2p|ibb`, `-peer`
+# decline` are the host's whole view of it. `-transport p2p|socks5|ibb`, `-peer`
 # and `-message` (the row's timestamp) on those events say which row a
 # transfer belongs to.
 #
@@ -40,8 +44,12 @@
 #                       </transport>
 #                     (the <fingerprint xmlns=dtls:0/> sealed, <fingerprint xmlns=NS_OMEMO_DTLS>
 #                      <encrypted/></fingerprint>, with a device advertising NS_DTLS_SEAL)
+#                     | <transport xmlns=s5b:1 sid dstaddr=SHA1(sid+us+peer) mode=tcp>
+#                         <candidate cid host jid port priority type=direct|proxy/>...</transport>
 #                     | <transport xmlns=ibb:1 block-size sid/>
-#   transport-info    candidates, inside the same wrapper
+#   transport-info    candidates, inside the same wrapper; for s5b
+#                     <candidate-used cid/> | <candidate-error/>, then from the
+#                     offerer of a nominated proxy <activated cid/> | <proxy-error/>
 #   <- session-accept the peer's transport (the answer SDP) with the description echoed
 #   dataChannel open  -> the file, DATA_CHUNK at a time, DATA_WINDOW in flight
 #   session-info      <checksum name=MID><file><hash algo=sha-256/></file></checksum>  (of the wire bytes)
@@ -50,9 +58,12 @@
 #   may hold the file); <- session-terminate <media-error/> -> the receiver
 #   refused bytes that did not verify, and the file goes by upload
 #
-#   ICE failed as the initiator, the peer speaks IBB and the file is small
-#   enough: transport-replace with an ibb transport; transport-accept
-#   restarts the pump over `ibb`. Anything else that ends the session
+#   ICE failed as the initiator (after one retry with a fresh pc): the next
+#   transport of the session's order both ends have, by transport-replace
+#   -- s5b with our candidates (the peer's come in its transport-accept),
+#   or ibb when the peer speaks IBB and the file is small enough -- and
+#   SOCKS5 that comes to nothing goes on to ibb the same way;
+#   transport-accept restarts the bytes over the new transport. Anything else that ends the session
 #   before the last byte ends it `failed`, and the caller falls back to
 #   HTTP unless the peer said `decline` or `cancel`.
 #
@@ -2754,7 +2765,8 @@ snit::type tacky_jinglefile {
     method PickProxy {proxies} {
         set want [$self StateGet jinglefile_prefs proxy]
         foreach p $proxies {
-            if {$want ne "" && [string equal -nocase [dict get $p jid] $want]} { return $p }
+            if {$want ne "" && ([string equal -nocase [dict get $p jid] $want]
+                    || [string equal -nocase [jid bare [dict get $p jid]] $want])} { return $p }
         }
         return [lindex $proxies 0]
     }

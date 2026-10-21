@@ -1519,7 +1519,7 @@
       }
     },
     "Socks5Proxy": {
-      "doc": "A XEP-0065 SOCKS5 bytestream proxy (streamhost) on the account's server (jinglefile proxies). Reserved at 0.9.9-alpha6; nothing returns it yet.",
+      "doc": "A XEP-0065 SOCKS5 bytestream proxy (streamhost) on the account's server (jinglefile proxies). Reserved at 0.9.9-alpha6; returned since 1.1.0.",
       "kind": "object",
       "fields": {
         "host": {"type": "string", "required": true, "doc": "The host its streamhost answer names."},
@@ -4393,7 +4393,7 @@
             "peer": {"type": "string"},
             "state": {"type": "string"},
             "total": {"type": "int"},
-            "transport": {"type": "string", "doc": "Which transport carries a direct transfer: p2p (the XEP-0343 data channel) or ibb (XEP-0261); socks5 (XEP-0260) is reserved for when that transport exists, and is never set yet. '' for a download or upload."},
+            "transport": {"type": "string", "doc": "Which transport carries a direct transfer: p2p (the XEP-0343 data channel), socks5 (XEP-0260 over XEP-0065, since 1.1.0) or ibb (XEP-0261); it changes when a transport-replace moves the transfer. '' for a download or upload."},
             "url": {"type": "string"},
             "verified": {"type": "bool", "doc": "On a download or direct receive that ended `done`: whether its bytes were checked, as `Attachment.verified` defines it. A direct file with no hash Tacky computes in its offer waits after its last byte up to ten seconds, or until the sender ends the session, for the sender's <checksum/>; with none it is kept and this is false. False on every other update and on an upload."}
           }
@@ -5011,7 +5011,7 @@
       "events": {}
     },
     "jinglefile": {
-      "doc": "XEP-0234 file transfer sessions behind `file accept/decline/cancel`; with the reserved XEP-0065/XEP-0260 SOCKS5 proxy and transport-order methods (`proxies`, `set_proxy`, `proxy`, `set_transports`, `transports`), which answer \"not implemented: jinglefile <method> (XEP-0065 or XEP-0260; reserved in the API at 0.9.9-alpha6)\", send nothing and advertise no bytestreams or s5b feature.",
+      "doc": "XEP-0234 file transfer sessions behind `file accept/decline/cancel`, over the XEP-0343 data channel, XEP-0260 SOCKS5 bytestreams (direct candidates and the server's XEP-0065 proxy) and XEP-0261 IBB; with the account's SOCKS5 proxy and transport order (`proxies`, `set_proxy`, `proxy`, `set_transports`, `transports`), reserved at 0.9.9-alpha6 and live since 1.1.0.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/jinglefile.tcl"],
       "methods": {
@@ -5047,23 +5047,21 @@
         },
         "proxies": {
           "kind": "request",
-          "doc": "The XEP-0065 SOCKS5 bytestream proxies (streamhosts) the account's server lists in its disco items, asked of each for its host and port: the relays a XEP-0260 transfer uses when no direct or data-channel transport connects.",
+          "doc": "The XEP-0065 SOCKS5 bytestream proxies (streamhosts) the account's server lists in its disco items (identity proxy/bytestreams), asked of each for its host and port: the relays a XEP-0260 transfer offers beside its direct candidates. Kept for the stream; [] when the server lists none or the build has no sockets. Live since 1.1.0.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
-          "reply": "list<Socks5Proxy>",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile proxies (XEP-0065; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "list<Socks5Proxy>"
         },
         "proxy": {
           "kind": "request",
-          "doc": "The proxy the account's SOCKS5 candidates name: the one `set_proxy` picked, else the first `proxies` finds, '' when the server lists none.",
+          "doc": "The proxy the account's SOCKS5 candidates name: the one `set_proxy` picked when the server lists it, else the first `proxies` finds, '' when the server lists none. Live since 1.1.0.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile proxy (XEP-0065; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         },
         "send": {
           "kind": "request",
@@ -5084,35 +5082,32 @@
         },
         "set_proxy": {
           "kind": "request",
-          "doc": "Pick the proxy the account's SOCKS5 candidates name (kept in its store); '' goes back to the first one `proxies` finds.",
+          "doc": "Pick the proxy the account's SOCKS5 candidates name (kept in its store); '' goes back to the first one `proxies` finds. A JID that is not one is refused. Live since 1.1.0.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The proxy's JID, as `proxies` lists it, or '' for the first found."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile set_proxy (XEP-0065; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         },
         "set_transports": {
           "kind": "request",
-          "doc": "Order the transports the account's direct transfers try (kept in its store): an offer names the first the peer supports, and one that fails is replaced (transport-replace) by the next. A name left out is not used; an empty list goes back to the default order.",
+          "doc": "Order the transports the account's direct transfers try (kept in its store): an offer names the first both ends support, and one that fails is replaced (transport-replace) by the next. A name left out is not used; an empty list goes back to the default order, datachannel socks5 ibb. A name this build does not speak (ice-udp among them) or one named twice is refused. Live since 1.1.0.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "transports": {"type": "list<string>", "required": true, "doc": "The transports a direct transfer tries, best first, over datachannel (XEP-0343), ice-udp (XEP-0176 without the data channel), socks5 (XEP-0260 over XEP-0065) and ibb (XEP-0261)."}
+            "transports": {"type": "list<string>", "required": true, "doc": "The transports a direct transfer tries, best first, over datachannel (XEP-0343), socks5 (XEP-0260 over XEP-0065) and ibb (XEP-0261)."}
           },
-          "reply": "string",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile set_transports (XEP-0260; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "string"
         },
         "transports": {
           "kind": "request",
-          "doc": "The account's transport order for direct transfers, as `set_transports` takes it.",
+          "doc": "The account's transport order for direct transfers, as `set_transports` takes it (datachannel socks5 ibb when it has set none). Live since 1.1.0.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
-          "reply": "list<string>",
-          "notes": "Reserved in the API at 0.9.9-alpha6 and not implemented: every call answers the error \"not implemented: jinglefile transports (XEP-0260; reserved in the API at 0.9.9-alpha6)\" and sends nothing."
+          "reply": "list<string>"
         }
       },
       "events": {}
