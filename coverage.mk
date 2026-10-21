@@ -93,7 +93,12 @@ coverage-all-run: tls-test-server stream-relay $(FAULT_SHIM)
 # Two profiles, not one: the test binaries and the library are compiled
 # apart, and merging their profiles drops a function either side counted
 # differently (tools/cov-union.py says why). Each is exported over its own
-# binaries and the two are unioned by line.
+# binaries and the two are unioned by line. And each test binary is exported
+# alone: given several objects llvm-cov loads a function name once, from the
+# first object that has it, and a #[no_mangle] function has the same name in
+# every binary of its crate, so the C ABI read as whatever the crate's unit
+# test binary (first in objects.txt) did with it: tacky-crypto's src/ffi.rs,
+# which tests/ffi.rs runs line by line, counted 64.3 % (2026-10-21).
 COV_ALL_IGNORE := '--ignore-filename-regex=(/\.cargo/|/rustc[-/]|/tests/|/target/)'
 
 # The cargo test profiles are the ones without a lane's prefix: deps.mk's
@@ -106,14 +111,14 @@ coverage-all-report:
 	$(LLVM_PROFDATA) merge -sparse $(COV_ALL_CARGO_PROF) -o $(COV_DIR)/rust/tests.profdata
 	$(LLVM_PROFDATA) merge -sparse $(wildcard $(COV_ALL_PROF)/ext-*.profraw) $(wildcard $(COV_ALL_PROF)/tcl-*.profraw) \
 	    -o $(COV_DIR)/rust/suites.profdata
-	$(LLVM_COV) export -instr-profile=$(COV_DIR)/rust/tests.profdata $(COV_ALL_IGNORE) \
-	    $$(sed -n '1p' $(COV_DIR)/rust/objects.txt) \
-	    $$(sed -n '2,$$s/^/-object=/p' $(COV_DIR)/rust/objects.txt) \
-	    > $(COV_DIR)/rust/tests.json
+	n=0; for o in $$(cat $(COV_DIR)/rust/objects.txt); do n=$$((n + 1)); \
+	    $(LLVM_COV) export -instr-profile=$(COV_DIR)/rust/tests.profdata $(COV_ALL_IGNORE) \
+	        $$o > $(COV_DIR)/rust/tests-$$n.json || exit 1; \
+	done
 	$(LLVM_COV) export -instr-profile=$(COV_DIR)/rust/suites.profdata $(COV_ALL_IGNORE) \
 	    $(COV_ALL_FFI_SO) > $(COV_DIR)/rust/suites.json
 	python3 $(TACKY_DIR)/tools/cov-union.py $(COV_DIR)/rust/summary.json $(COV_DIR)/rust/missed.txt \
-	    $(COV_DIR)/rust/tests.json $(COV_DIR)/rust/suites.json
+	    $(COV_DIR)/rust/tests-*.json $(COV_DIR)/rust/suites.json
 	printf 'date %s\ncommit %s\n' "$$(date -u +%Y-%m-%d)" "$(COV_COMMIT)" > $(COV_DIR)/RUN
 	@# Every extension's .gcov line files stay beside the objects.
 	for e in $(COV_EXTS); do \
