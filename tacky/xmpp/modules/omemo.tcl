@@ -3630,10 +3630,12 @@ snit::type tacky_omemo {
     # The inverse, on an OMEMO 2 element from $peerJid outside a message,
     # opened with a message's rules (DoDecrypt: the same sessions, trust and
     # heal) and its envelope's affixes checked (<from/> the peer, <to/> us).
-    # Returns {status ok content L body B device D fingerprint F trust T}, the
-    # envelope's <content/> children but its <body/> in L and that body's text
-    # in B, or {status S reason R device D ...}: not_ready, refused (not an
-    # OMEMO 2 element, or refused unread), or the decrypt_error's word.
+    # Returns {status ok content L body B device D fingerprint F trust T
+    # envelope E}, the envelope's <content/> children but its <body/> in L,
+    # that body's text in B, and E {time T to J has_body 0|1} (OpenEnvelope:
+    # T and J "" when the envelope had no <time/> or <to/>), or {status S
+    # reason R device D ...}: not_ready, refused (not an OMEMO 2 element, or
+    # refused unread), or the decrypt_error's word.
     method decrypt_content {encNode peerJid} {
         set peer [jid bare $peerJid]
         if {[profileOf $encNode] ne "v2"} {
@@ -3655,7 +3657,8 @@ snit::type tacky_omemo {
                 fingerprint [dict get $r fp]]
         }
         return [dict create status ok content [dict get $r content] body [dict get $r body] \
-            device $dev fingerprint [dict get $r fp] trust [$self trustOf $peer $dev]]
+            device $dev fingerprint [dict get $r fp] trust [$self trustOf $peer $dev] \
+            envelope [dict getdef $r envelope {time "" to "" has_body 0}]]
     }
 
     # -- XEP-0477: OMEMO 2 as a PTE mechanism ---------------------------------
@@ -4189,16 +4192,24 @@ snit::type tacky_omemo {
             return [Failed malformed $fp v2 $dev]
         }
         set body ""
+        set hasBody 0
         set content {}
         foreach c [dict get $env content] {
             if {[dict get $c tag] eq "body"
                     && [dict get $c ns] in [list $::xmpp::client::omemo::NS_CLIENT ""]} {
                 set body [dict get $c body]
+                set hasBody 1
                 continue
             }
             lappend content $c
         }
-        return [Result plaintext $body $fp v2 $dev "" $content]
+        # What decrypt_content's callers check beyond the affixes: the
+        # envelope's <time/> (epoch seconds, "" for none), its <to/> ("" for
+        # none, which unwrap allows a 1:1 message) and whether <content/>
+        # held a <body/> at all, empty or not.
+        return [dict merge [Result plaintext $body $fp v2 $dev "" $content] \
+            [dict create envelope [dict create time [dict get $env time] \
+                to [dict get $env to] has_body $hasBody]]]
     }
 
     # The bare JID a 1:1 message's envelope must be addressed to: ours, or,
