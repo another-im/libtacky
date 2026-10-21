@@ -8354,24 +8354,85 @@ test message-plain-sims-without-sources-is-not-an-attachment {a SIMS with no <so
         llength [ExtractAttachments $node "hello"]
     } -result 0
 
-test message-legacy-omemo-p2p-announcement-rides-outside {under the legacy profile a direct file's announcement carries the share and the <p2p/> beside the ciphertext, and the reader gets a p2p row} \
+set p2p_thumb "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC"
+
+proc msg_p2p_share {} {
+    dict create url p2p:abc/plan.pdf path "" type file name plan.pdf size 99 \
+        mime application/pdf kind "" duration 0 p2p 1 p2p_sid ft-77 \
+        p2p_to bob@example.com/phone p2p_from user@test.example.com/res \
+        thumb $::p2p_thumb thumb_width 8 thumb_height 8
+}
+
+test message-legacy-omemo-p2p-announcement-is-body-only {under the legacy profile a direct file's announcement carries its text alone: nothing of the file beside the ciphertext but the bare XEP-0358 <jinglepub/>, which the reader keeps and which makes no attachment} \
     {*}$msg_common -body {
-        set share [dict create url "" path "" type file name plan.pdf size 99 mime application/pdf \
-            kind "" duration 0 p2p 1 p2p_sid ft-77 p2p_to bob@example.com/phone]
         msg_with_legacy_encrypt legacy {
             set stanza [$::_client message BuildMessageStanza wire bob@example.com \
-                [p2p_fallback_body plan.pdf] o2 chat bob@example.com omemo "" "" 0 "" "" $share]
+                [p2p_fallback_body plan.pdf] o2 chat bob@example.com omemo "" "" 0 "" "" [msg_p2p_share]]
         }
-        set fs [lindex [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0] 0]
-        set seen [$::_client omemo SynthesisePlain $stanza [p2p_fallback_body plan.pdf] fp legacy]
-        set att [lindex [ExtractAttachments $seen [p2p_fallback_body plan.pdf]] 0]
-        list [llength [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0]] [xsearch $fs file name -get body] \
-             [llength [xsearch $fs sources]] \
-             [xsearch $stanza p2p -ns urn:tacky:p2p:0 -get @sid] \
-             [xsearch $stanza p2p -ns urn:tacky:p2p:0 -get @to] \
+        lassign $::_enc_seen plain
+        set pub [xsearch $stanza jinglepub -ns urn:xmpp:jinglepub:1 -get node]
+        set seen [$::_client omemo SynthesisePlain $stanza $plain fp legacy]
+        set xml [::tacky::core::xml::write $stanza]
+        list $plain [llength [xsearch $stanza file-sharing]] [llength [xsearch $stanza reference]] \
+             [llength [xsearch $stanza fallback]] [llength [xsearch $stanza data]] \
+             [llength [xsearch $stanza p2p]] [string first plan.pdf $xml] \
+             [xsearch $pub -get @id] [xsearch $pub -get @from] \
+             [llength [xsearch $pub description -ns urn:xmpp:jingle:apps:file-transfer:5]] \
+             [lindex [jinglepub_of $seen] 0] [llength [ExtractAttachments $seen $plain]]
+    } -result [list "📎 plan.pdf (file offered directly)" 0 0 0 0 0 -1 ft-77 user@test.example.com/res 1 ft-77 0]
+
+test message-v2-omemo-p2p-announcement-stays-inside {under OMEMO 2 a direct file's share, its <jinglepub/> source and its thumbnail ride in the envelope, and nothing of them beside it} \
+    {*}$msg_common -body {
+        msg_with_legacy_encrypt v2 {
+            set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+                [p2p_fallback_body plan.pdf] o4 chat bob@example.com omemo "" "" 0 "" "" [msg_p2p_share]]
+        }
+        lassign $::_enc_seen plain extra
+        set fs [lindex $extra 0]
+        set pub [xsearch $fs sources jinglepub -ns urn:xmpp:jinglepub:1 -get node]
+        list [lmap n $extra {dict get $n tag}] \
+             [llength [xsearch $stanza file-sharing]] [llength [xsearch $stanza jinglepub]] \
+             [llength [xsearch $stanza data]] [xsearch $fs file name -get body] \
+             [xsearch $pub -get @id] [xsearch $pub -get @from] \
+             [string match cid:* [xsearch $fs file thumbnail -get @uri]]
+    } -result {{file-sharing data} 0 0 0 plan.pdf ft-77 user@test.example.com/res 1}
+
+test message-plain-p2p-announcement-shape {in a plain chat a direct file's announcement is XEP-0447 with the <jinglepub/> source, the thumbnail's bytes, the fallback body: no OOB, no SIMS, no url} \
+    {*}$msg_common -body {
+        set stanza [$::_client message BuildMessageStanza wire bob@example.com \
+            [p2p_fallback_body plan.pdf] o5 chat bob@example.com "" "" "" 0 "" "" [msg_p2p_share]]
+        set fs [xsearch $stanza file-sharing -ns urn:xmpp:sfs:0 -get node]
+        set pub [xsearch $fs sources jinglepub -ns urn:xmpp:jinglepub:1 -get node]
+        set att [lindex [ExtractAttachments [dict set stanza attrs from user@test.example.com/res] \
+            [xsearch $stanza body -get body]] 0]
+        list [llength [xsearch $fs sources *]] [xsearch $pub -get @id] [xsearch $pub -get @from] \
+             [llength [xsearch $stanza data -ns urn:xmpp:bob]] \
              [xsearch $stanza fallback -ns urn:xmpp:fallback:0 -get @for] \
-             [dict get $att p2p] [dict get $att p2p_sid] [dict get $att name]
-    } -result {1 plan.pdf 0 ft-77 bob@example.com/phone urn:xmpp:sfs:0 1 ft-77 plan.pdf}
+             [llength [xsearch $stanza x -ns jabber:x:oob]] [llength [xsearch $stanza reference]] \
+             [string first p2p: [::tacky::core::xml::write $stanza]] \
+             [dict get $att p2p] [dict get $att p2p_sid] [dict get $att p2p_from] [dict get $att url] \
+             [string match data:image/png* [dict get $att thumb]]
+    } -result {1 ft-77 user@test.example.com/res 1 urn:xmpp:sfs:0 0 0 -1 1 ft-77 user@test.example.com/res {} 1}
+
+proc msg_p2p_offer_from {author pubFrom} {
+    j message -type chat -from $author {
+        j body -body [p2p_fallback_body x.pdf]
+        j file-sharing -ns urn:xmpp:sfs:0 {
+            j file -ns urn:xmpp:file:metadata:0 { j name -body x.pdf; j size -body 5 }
+            j sources {
+                j jinglepub -ns urn:xmpp:jinglepub:1 -from $pubFrom -id ft-9 {
+                    j description -ns urn:xmpp:jingle:apps:file-transfer:5
+                }
+            }
+        }
+    }
+}
+
+test message-p2p-share-of-another-account-is-no-attachment {a share whose <jinglepub/> names another account's device makes no attachment (the body stays text); one naming another device of its author's does} \
+    {*}$msg_common -body {
+        list [llength [ExtractAttachments [msg_p2p_offer_from bob@example.com/phone mallory@evil.example/x] ""]] \
+             [dict get [lindex [ExtractAttachments [msg_p2p_offer_from bob@example.com/phone bob@example.com/tablet] ""] 0] p2p_sid]
+    } -result {0 ft-9}
 
 test message-v2-omemo-share-stays-inside {under :2 the share rides in the envelope alone: nothing of it beside the ciphertext} \
     {*}$msg_common -body {

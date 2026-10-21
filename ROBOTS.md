@@ -116,7 +116,13 @@ build carries one native backend, webrtc or datachannel, never both
 (deps.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who
-calls whom.
+calls whom. A direct file (jinglefile.tcl) tries the data channel, then
+SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
+on the address of the route to the server and only while a session wants
+it, none with `file_transfer_p2p` "0"), then IBB, each failure a
+transport-replace to the next and the last an upload; through an
+account's proxy nothing is direct (no listener, no direct candidate, only
+the peer's proxy candidates, every connection through the account's proxy).
 
 **Builds.** The native archive is `dist/libtacky.a` (Tcl, the extensions
 and the Rust core, statically linked); the browser build is
@@ -219,6 +225,10 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   generators; the handbook (the signatures from the schema, the prose from
   `docs/`) comes from it, written by `make handbook` to `dist/HANDBOOK.md`,
   not tracked.
+- `docs/protocol/`: the specifications of our own `urn:tacky:*` extensions,
+  one file each, indexed in `docs/protocol/README.md`; `docs/proposals/`:
+  the ones written up for the XSF. Neither is part of the handbook, so
+  unlike the rest of `docs/` they link each other.
 - `tests/client/`: the Tcl suites (`mock_conn.tcl`, `fakepeer.tcl` and
   `xmlpeer.tcl` are the peers). The Rust tests are in each crate's
   `tests/`.
@@ -251,6 +261,12 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
    except through the pin or the 7-day exception. Never run peer data
    through `eval`, `subst` or a command prefix.
 7. **XMPP only.** No Telegram, Matrix or mail code comes back.
+8. **Our own extensions.** Every protocol extension of libtacky's own lives
+   under `urn:tacky:<name>:<version>` (never `urn:libtacky:`). A new
+   `urn:tacky` namespace, or a new version of one, ships with its
+   specification in `docs/protocol/` and its row in
+   `docs/protocol/README.md` in the same commit; a change to what one sends
+   or accepts updates its spec in that commit too.
 
 ## Adding a XEP, in short
 
@@ -394,8 +410,15 @@ unread, notified, a preview, a chat's recency or backed up. Suites that read
 a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
 `::t::rows`, the integration listeners).
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
-A call's sealed DTLS fingerprint (`encrypt`) and JET key transports
-(`keyTransport`) stay 0.3, which carries an `<iv/>`. The unit suites run
+A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
+(`keyTransport`) stay 0.3, which carries an `<iv/>`. JET-OMEMO 2
+(`urn:tacky:jingle:jet-omemo:2`, docs/proposals/jet-omemo-2.md) carries
+the file's key and IV as a `<secret sid name cipher/>` in a full OMEMO 2
+message's envelope (`encrypt_content` / `decrypt_content`, never the empty
+message), bound to the Jingle session, content and cipher; jinglefile
+seals a data channel's DTLS fingerprint (`urn:tacky:jingle:dtls-omemo:0`)
+under OMEMO 2 the same way (its envelope's `<body/>`) to a device that
+advertises JET-OMEMO 2 in a chat that writes OMEMO 2, else with `encrypt`. The unit suites run
 OMEMO 2 over `tests/client/omemo_v2_standin.tcl` when the loaded binding
 or SCE package lacks those forms (a test-only stand-in over the 0.3
 ratchet; it installs nothing once the real ones are there). The reserved `autotrust` module

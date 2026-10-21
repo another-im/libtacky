@@ -57,7 +57,9 @@ if 0 {
     a mood is account-wide while presence is per resource, so each client
     puts the mood's text (or its value in words) in its own <status/> for
     the contacts whose clients read no mood, and an empty one when there is
-    no mood. Our mood changing -- published here or by another of our
+    no mood. With no mood (or one with neither text nor a named value) the
+    activity's text or its words follow instead (XEP-0108, activity.tcl).
+    Our mood or activity changing -- published here or by another of our
     devices -- sends our presence again (moodChanged); <show/> and the
     priority stay as they are. `set -status TEXT` makes the status explicit
     and stops the following (follow_mood 0) unless -follow_mood 1 comes
@@ -75,7 +77,7 @@ if 0 {
         $client presence is_online -jid $bareJid   - 1/0
         $client presence own                      - {show status priority ...}
         $client presence set -show S ?-status T? ?-priority N? ?-follow_mood B?
-        $client presence moodChanged              - our mood moved (mood.tcl)
+        $client presence moodChanged              - our mood or activity moved
         $client presence ownStanza                - the <presence/> to send
 
     Events (via $client emit presence ...):
@@ -324,11 +326,13 @@ snit::type tacky_presence {
     }
 
     # The <status/> we send: the mood's text while the status follows the
-    # mood, the explicit one otherwise.
+    # mood (with no mood, the activity's: activity.tcl), the explicit one
+    # otherwise.
     method StatusSent {} {
         if {[dict get $Own follow_mood]} {
             set text ""
             catch {set text [$client mood ownStatus]}
+            if {$text eq ""} { catch {set text [$client activity ownStatus]} }
             return $text
         }
         return [dict get $Own status]

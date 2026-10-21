@@ -260,7 +260,9 @@ snit::type ::tacky::core::wire::jsonify_type {
         chat_entry  {groupchat bool autojoin bool callable bool encrypted_possible bool last_activity int last_message message unread int unread_mentions int pinned int closed bool invited bool pm bool approved bool groups list idle_since int}
         avatar_meta {bytes int width int height int}
         presence    {priority int idle_since int client {dict {features list}}}
-        mood        {received int}
+        mood        {received int expires int}
+        activity    {received int expires int}
+        tune        {active bool length int rating int received int}
         location    {active bool lat double lon double accuracy double timestamp int received int}
         omemo_trust {device int active bool profiles list downgrade bool last_active int verified bool}
         omemo_room_status {eligible bool enabled bool offered bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}}}
@@ -434,6 +436,10 @@ snit::type ::tacky::core::wire::jsonify_type {
         nick/get                string
         mood/get                mood
         mood/list               {list mood}
+        activity/get            activity
+        activity/list           {list activity}
+        tune/get                tune
+        tune/list               {list tune}
         geoloc/get              location
         geoloc/list             {list location}
         geoloc/fetch            location
@@ -512,6 +518,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         setting/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool}}
         presence/<Own>          {dict {priority int idle_since int follow_mood bool}}
         mood/<Changed>          mood
+        activity/<Changed>      activity
+        tune/<Changed>          tune
         geoloc/<Changed>        location
         presence/<Changed>      {dict {idle_since int}}
         message/<New>           {dict {message message}}

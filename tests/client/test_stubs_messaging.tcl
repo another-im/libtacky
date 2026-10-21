@@ -1,10 +1,11 @@
 # The messaging features reserved in the wire API at 0.9.9-alpha6 and not
 # implemented yet (tacky/xmpp/modules/reserved.tcl): ephemeral messages
 # (XEP-0466), spam reporting (XEP-0377), contact cards,
-# polls, WebXDC (XEP-0491), the SOCKS5 path of direct
-# file transfer (XEP-0065 proxies and the XEP-0260 transport order, in
-# jinglefile) and XEP-0518 Payment Required (module payment). Each such method answers one
-# error and does nothing else. (The XEP-0513 mention fields of `message
+# polls, WebXDC (XEP-0491) and XEP-0518 Payment Required (module payment). Each such method answers one
+# error and does nothing else. (jinglefile's XEP-0065 proxies and XEP-0260
+# transport order, reserved here once, are live since 1.1.0:
+# test_jinglefile_s5b.tcl; OTR v3 secret chats, module otr, since 1.1.0:
+# test_otr.tcl.) (The XEP-0513 mention fields of `message
 # send`, reserved here once, are live since 1.0.5: test_message_mentions.tcl.)
 package require tcltest
 namespace import ::tcltest::*
@@ -30,11 +31,6 @@ set ::sm_calls [list \
     {webxdc send_app} {-jid alice@example.com -path /tmp/app.xdc} [sm_reserved "webxdc send_app" XEP-0491] \
     {webxdc send_update} {-jid alice@example.com -app_id m1 -payload {{"a":1}}} [sm_reserved "webxdc send_update" XEP-0491] \
     {webxdc updates} {-jid alice@example.com -app_id m1 -since 0} [sm_reserved "webxdc updates" XEP-0491] \
-    {jinglefile proxies} {} [sm_reserved "jinglefile proxies" XEP-0065] \
-    {jinglefile set_proxy} {-jid proxy.test.example.com} [sm_reserved "jinglefile set_proxy" XEP-0065] \
-    {jinglefile proxy} {} [sm_reserved "jinglefile proxy" XEP-0065] \
-    {jinglefile set_transports} {-transports {datachannel socks5 ibb}} [sm_reserved "jinglefile set_transports" XEP-0260] \
-    {jinglefile transports} {} [sm_reserved "jinglefile transports" XEP-0260] \
     {payment invoices} {} [sm_reserved "payment invoices" XEP-0518] \
     {payment get_invoice} {-jid bot@example.com -service chat -target bot@example.com} [sm_reserved "payment get_invoice" XEP-0518] \
     {payment pay} {-session inv1 -proof_type lightning-preimage -proof abc} [sm_reserved "payment pay" XEP-0518] \
@@ -53,7 +49,7 @@ test stubs-every-reserved-method-raises-the-reserved-error \
             if {$code != 1 || $err ne $want} { lappend bad [list $call $code $err] }
         }
         list [expr {[llength $::sm_calls] / 3}] $bad
-    } -result {19 {}}
+    } -result {14 {}}
 
 test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
     {with -command and -onerror, as tacky::core::wire calls a request, the error reaches -onerror and -command never runs} \
@@ -65,7 +61,7 @@ test stubs-a-tokened-call-answers-the-error-on-onerror-and-never-the-command \
                 -onerror [list apply {{w m} { lappend ::sm_got [expr {$m eq $w}] }} $want]
         }
         list [llength $::sm_got] [lsort -unique $::sm_got]
-    } -result {19 1}
+    } -result {14 1}
 
 test stubs-reserved-calls-send-store-and-advertise-nothing \
     {the reserved calls write no stanza, store no row (a secret chat's full JID included), and leave what caps advertises unchanged} \
@@ -84,13 +80,13 @@ test stubs-reserved-calls-send-store-and-advertise-nothing \
     } -result {0 0 0 1}
 
 test stubs-no-reserved-feature-is-advertised \
-    {our disco features name none of the reserved protocols: ephemeral, room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC, Tacky's own poll and contact namespaces (pins are implemented, chatsync's urn:tacky:pins:0+notify), OTR, SOCKS5 bytestreams and their Jingle transport, payment} \
+    {our disco features name none of the reserved protocols: ephemeral, room mention notifications (XEP-0452; XEP-0513's explicit mentions are implemented), link metadata, reporting, WebXDC, Tacky's own poll and contact namespaces (pins are implemented, chatsync's urn:tacky:pins:0+notify), OTR, XEP-0065's bytestreams (only their Jingle transport is spoken), payment} \
     {*}$common -body {
         set hits {}
         foreach f [dict get [$::_client caps own] features] {
             foreach pat {*ephemeral* *mmn* *link-metadata*
                          *reporting* *webxdc* urn:tacky:poll*
-                         urn:tacky:contact* *otr* *bytestreams* *s5b*
+                         urn:tacky:contact* *otr* *bytestreams*
                          *payment*} {
                 if {[string match $pat $f]} { lappend hits $f }
             }
@@ -116,8 +112,6 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         ::tacky::core::wire::dispatch {["polls","send",{"acc":"u@example.com","jid":"a@example.com","question":"q","options":["x","y"],"multiple":false},"t1"]}
         ::tacky::core::wire::dispatch {["webxdc","updates",{"acc":"u@example.com","jid":"a@example.com","app_id":"m1"},"t2"]}
         ::tacky::core::wire::dispatch {["blocking","report",{"acc":"u@example.com","jid":"s@example.com","reason":"abuse"},"t3"]}
-        ::tacky::core::wire::dispatch {["jinglefile","set_transports",{"acc":"u@example.com","transports":["socks5","ibb"]},"t6"]}
-        ::tacky::core::wire::dispatch {["jinglefile","proxies",{"acc":"u@example.com"},"t7"]}
         ::tacky::core::wire::dispatch {["payment","pay",{"acc":"u@example.com","session":"inv1","proof_type":"lightning-preimage","proof":"abc"},"t8"]}
         ::tacky::core::wire::dispatch {["payment","invoices",{"acc":"u@example.com"},"t9"]}
         update
@@ -130,7 +124,5 @@ test stubs-a-wire-frame-gets-the-reserved-error-on-its-token \
         [list error t1 [sm_reserved "polls send" urn:tacky:poll:0]] \
         [list error t2 [sm_reserved "webxdc updates" XEP-0491]] \
         [list error t3 [sm_reserved "blocking report" XEP-0377]] \
-        [list error t6 [sm_reserved "jinglefile set_transports" XEP-0260]] \
-        [list error t7 [sm_reserved "jinglefile proxies" XEP-0065]] \
         [list error t8 [sm_reserved "payment pay" XEP-0518]] \
         [list error t9 [sm_reserved "payment invoices" XEP-0518]]]
