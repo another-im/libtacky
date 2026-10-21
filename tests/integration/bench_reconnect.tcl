@@ -15,7 +15,7 @@
 # each, BENCH_HISTORY (0) older rows put in the store first, BENCH_DISK=1 a
 # store on disk in BENCH_DIR (/src/_build/bench-reconnect; the default is a transient
 # one in the image's /tmp), BENCH_PROF=1 the CPU by procedure (exclusive,
-# with the wrapping's own cost in it), BENCH_DEBUG=1 the debug log to a file.
+# with the wrapping's own cost in it) and the account store's statements, BENCH_DEBUG=1 the debug log to a file.
 # The figures go to stderr as `bench: ...` lines; the one test passes when
 # every catch-up completes, timing is never asserted (ROBOTS.md).
 #
@@ -26,8 +26,12 @@
 # answers what it sees with a receipt and a <received/> marker and now and
 # then a <displayed/> and a reply; the tacky peers now and then correct and
 # react. The rooms get groupchat messages from romeo and juliet. Phases:
-# a reconnect with nothing missed, one with the backlog, and one with
-# nothing missed again.
+# a reconnect with nothing missed, one with the backlog, one with nothing
+# missed again, and (BENCH_RESUME, on by default) a resume: the account
+# suspended as a laptop's sleep leaves it, the backlog written meanwhile
+# and our other device (a phone, a second client of the account) editing
+# BENCH_DRAFTS drafts (200) over BENCH_DRAFT_CHATS chats (5), then resumed,
+# the server replaying what it queued for the session.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -294,6 +298,50 @@ namespace eval ::bench::rc {
         set ::bench::rc::seen {}
     }
 
+    proc waitUntil {body {timeout 60000}} {
+        set deadline [expr {[clock milliseconds] + $timeout}]
+        while {![uplevel 1 [list expr $body]]} {
+            if {[clock milliseconds] > $deadline} { error "waitUntil timeout: $body" }
+            settle 50
+        }
+    }
+    proc settle {ms} {
+        after $ms [list set ::bench::rc::_settled 1]
+        vwait ::bench::rc::_settled
+    }
+
+    # Our other device, a phone: a second client of the account, outside
+    # the account table, with a store and an OMEMO device of its own, which
+    # writes the drafts (chatsync) the account's devices share.
+    proc twin {} {
+        variable HOST
+        variable ME
+        set c [tacky_client ::bench::rc::twinc -username search6a \
+            -password [pass search6a] -host $HOST -resource phone -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $c connect
+        waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
+        set ::bench::rc::twin $c
+        return $c
+    }
+
+    # BENCH_DRAFTS draft edits on the phone over BENCH_DRAFT_CHATS chats, as
+    # typing publishes them, while the account here is suspended.
+    proc drafts {} {
+        variable HOST
+        variable TACKY
+        variable BARE
+        set n [env BENCH_DRAFTS 200]
+        set chats [lrange [concat $TACKY $BARE] 0 [expr {[env BENCH_DRAFT_CHATS 5] - 1}]]
+        set t0 [clock milliseconds]
+        for {set i 0} {$i < $n} {incr i} {
+            set chat [lindex $chats [expr {$i % [llength $chats]}]]@$HOST
+            $::bench::rc::twin chatsync draft -jid $chat -text "draft $i [string repeat d [expr {$i % 40}]]"
+            if {$i % 20 == 19} { settle 20 }
+        }
+        say "drafts: $n edits over [llength $chats] chats in [expr {[clock milliseconds] - $t0}] ms"
+    }
+
     # ---- what is recorded while a reconnect runs -------------------------
 
     # The host events the account's client tells, with their time.
@@ -368,6 +416,27 @@ namespace eval ::bench::rc {
             }
         }
         say "profiler: $n methods wrapped"
+        # The account store's statements, by text, their time also taken off
+        # the method that ran them.
+        foreach v [[tacky client $::bench::rc::ME] message messagestore info vars db] {
+            set db [set $v]
+        }
+        set cmd [namespace which -command $db]
+        rename $cmd ${cmd}__prof
+        proc $cmd {sub args} [string map [list @O@ [list ${cmd}__prof]] {
+            if {!$::bench::rc::rec || $sub ni {eval onecolumn exists}} { tailcall @O@ $sub {*}$args }
+            set t0 [clock microseconds]
+            set c [catch {uplevel 1 [list @O@ $sub {*}$args]} r o]
+            set el [expr {[clock microseconds] - $t0}]
+            set k [string range [regsub -all {\s+} [string trim [lindex $args 0]] " "] 0 110]
+            incr ::bench::rc::sql($k) $el
+            incr ::bench::rc::sqln($k)
+            if {[llength $::bench::rc::stack]} {
+                lset ::bench::rc::stack end [expr {[lindex $::bench::rc::stack end] + $el}]
+            }
+            dict incr o -level
+            return -options $o $r
+        }]
     }
 
     # xsearch's calls and time, apart.
@@ -402,6 +471,8 @@ namespace eval ::bench::rc {
         array unset ::bench::rc::self
         array unset ::bench::rc::incl
         array unset ::bench::rc::calls
+        array unset ::bench::rc::sql
+        array unset ::bench::rc::sqln
         set ::bench::rc::stack {}
         set ::bench::rc::xs 0
         set ::bench::rc::xsn 0
@@ -436,6 +507,59 @@ namespace eval ::bench::rc {
         }
         set c2 [cpu]
         report $label $tEnd [expr {$c1 - $c0}] [expr {$c2 - $c0}]
+    }
+
+    # The account suspended (the socket dropped without a footer, the
+    # session kept on the server, as a laptop's sleep leaves it), the
+    # backlog written meanwhile, then resumed: the server replays what it
+    # queued for the session and the account walks its archive
+    # (OnResumed). Timed from `conn resume` to the account's <CatchupDone>
+    # and the end of the replay (no host event for a second).
+    proc resumePhase {label} {
+        variable ME
+        variable TIMEOUT
+        set me [tacky client $ME]
+        $me conn suspend
+        settle 500
+        fill
+        if {[info exists ::bench::rc::twin]} { drafts }
+        settle 1000
+        set ::bench::rc::evs {}
+        array unset ::bench::rc::iqs
+        array unset ::bench::rc::self
+        array unset ::bench::rc::incl
+        array unset ::bench::rc::calls
+        array unset ::bench::rc::sql
+        array unset ::bench::rc::sqln
+        set ::bench::rc::stack {}
+        set ::bench::rc::xs 0
+        set ::bench::rc::xsn 0
+        set ::bench::rc::done ""
+        set ::bench::rc::rdone [dict create]
+        set l [tacky listen message <CatchupDone> -acc $ME -jid "" \
+            {apply {{ev} { set ::bench::rc::done [list [clock microseconds] [dict get $ev -count]] }}}]
+        set c0 [cpu]
+        set ::bench::rc::t0 [clock microseconds]
+        set ::bench::rc::rec 1
+        $me conn resume
+        try {
+            wait_var ::bench::rc::done $TIMEOUT
+            set tA [clock microseconds]
+            # The replay's end: a second with no host event.
+            while 1 {
+                set n [llength $::bench::rc::evs]
+                settle 1000
+                if {[llength $::bench::rc::evs] == $n} break
+            }
+            set last [lindex $::bench::rc::evs end 0]
+            set tEnd [expr {$::bench::rc::t0 + ($last eq "" ? 0 : $last)}]
+            if {$tEnd < $tA} { set tEnd $tA }
+            set c1 [cpu]
+        } finally {
+            set ::bench::rc::rec 0
+            tacky unlisten $l
+        }
+        report $label $tEnd [expr {$c1 - $c0}] [expr {$c1 - $c0}]
     }
 
     proc ms {us} { format %.1f [expr {$us / 1000.0}] }
@@ -478,6 +602,16 @@ namespace eval ::bench::rc {
         say "  [array size ::bench::rc::iqs] iq requests"
         if {$::bench::rc::xsn} { say "  xsearch: $::bench::rc::xsn calls, [ms $::bench::rc::xs] ms" }
         if {[array size ::bench::rc::self]} {
+            if {[array size ::bench::rc::sql]} {
+                set tot 0
+                foreach k [array names ::bench::rc::sql] { incr tot $::bench::rc::sql($k) }
+                say "  -- sql, [ms $tot] ms in all, by text (top 25)"
+                set i 0
+                foreach k [lsort -command {apply {{a b} { expr {$::bench::rc::sql($b) - $::bench::rc::sql($a)}}}} [array names ::bench::rc::sql]] {
+                    if {[incr i] > 25} break
+                    say [format "  %9s ms %7d  %s" [ms $::bench::rc::sql($k)] $::bench::rc::sqln($k) $k]
+                }
+            }
             set top [env BENCH_TOP 40]
             foreach {by what} {self exclusive incl inclusive} {
                 say "  -- cpu by method, $what (top $top)"
@@ -515,6 +649,18 @@ namespace eval ::bench::rc {
             tacky account disable -acc $ME
             after 1000 {set ::bench::rc::w 1}; vwait ::bench::rc::w
             reconnect "reconnect, nothing missed again"
+            if {[env BENCH_RESUME 1]} {
+                twin
+                # The phone's first draft, read here live, so both devices
+                # know each other's keys before the account goes away.
+                set ::bench::rc::draftSeen 0
+                set l [tacky listen chats <Draft> -acc $ME {apply {args { set ::bench::rc::draftSeen 1 }}}]
+                $::bench::rc::twin chatsync draft -jid romeo@example.local -text "hello"
+                catch {waitUntil {$::bench::rc::draftSeen} 20000}
+                tacky unlisten $l
+                say "the phone's first draft read here: $::bench::rc::draftSeen"
+                resumePhase "resume after a suspend, backlog and the phone's drafts"
+            }
             expr {1}
         } -result 1
 }
