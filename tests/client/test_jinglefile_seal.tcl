@@ -554,6 +554,45 @@ test jinglefile-jet2-xep0396-in-a-legacy-chat {a chat set to OMEMO 0.3 keys the 
         [lmap e [xsearch $sec encrypted -gather node] { dict get $e ns }] [lmap d $::fs_done { lindex $d 0 }]
 } -result [list $::fs::NS_LEGACY $::fs::AES128 [list $::fs::NS_LEGACY] {ok}]
 
+# Graft onto every message $who writes the children $kids (a server
+# adding them beside the OMEMO 0.3 ciphertext, where nothing covers them).
+proc fs_graft {who kids} {
+    set ::fs_tamper [list apply {{who kids src st} {
+        if {$src ne $who || [dict get $st tag] ne "message"} { return $st }
+        dict set st children [concat [dict get $st children] $kids]
+        return $st
+    }} $who $kids]
+}
+
+test jinglefile-legacy-announcement-merges-only-its-fallback-body {under OMEMO 0.3 an announcement (its fallback body, the bare <jinglepub/> beside the ciphertext) lands on the session's row; any other message of the peer's with the marker grafted beside it is stored as itself, the marker dropped} \
+    {*}$fs_env -body {
+    c omemo set_mode -jid $::fs::RBARE -mode legacy
+    set sid [fs_offer [fs_write_file pic.bin 3000] 1]
+    fs_answer_and_stream $sid
+    fs_settle
+    set pub [j jinglepub -ns urn:xmpp:jinglepub:1 -from $::fs::JFULL -id $sid {
+        j description -ns urn:xmpp:jingle:apps:file-transfer:5
+    }]
+    fs_graft c [list $pub]
+    c message send -chat $::fs::RBARE -body "hello"
+    fs_settle
+    c message send -chat $::fs::RBARE -body [p2p_fallback_body pic.bin]
+    fs_settle
+    fs_graft c [list [j p2p -ns urn:tacky:p2p:0 -sid $sid] \
+        [j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
+            j file -ns urn:xmpp:file:metadata:0 { j name -body pic.bin; j size -body 3000 }
+        }] \
+        [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]
+    c message send -chat $::fs::RBARE -body "again"
+    fs_settle
+    set ::fs_tamper ""
+    lmap r [c2 message messagestore rows $::fs::JBARE] {
+        list [expr {[string match p2p:* [dict get $r body]] ? "file" : [dict get $r body]}] \
+            [expr {[dict get $r origin_id] ne ""}] [llength [dict get $r attachments]] \
+            [dict get $r encryption]
+    }
+} -result {{file 1 1 omemo} {hello 1 0 omemo} {again 1 0 omemo}}
+
 test jinglefile-jet2-secret-bound-to-the-session {a JET-OMEMO 2 secret moved into another session is refused security-error} \
     {*}$fs_env -body {
     fs_tamper_with c session-initiate {

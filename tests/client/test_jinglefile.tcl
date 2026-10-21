@@ -542,7 +542,7 @@ set ::ftt::png8 [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED7
 test jinglefile-announcement-legacy-form-merges {a legacy OMEMO announcement -- its text and the bare <jinglepub/> beside it -- lands on the row the session-initiate made} \
     {*}$::ftt::common -body {
     set sid [::ftt::transferred]
-    d conn feed [::ftt::announcement $::ftt::JFULL $sid leg-1 -legacy 1]
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid leg-1 -legacy 1 -body [p2p_fallback_body pic.png]]
     set rows [::ftt::rows d $::ftt::JBARE]
     list [llength $rows] [dict get [lindex $rows 0] origin_id] \
         [string range [dict get [lindex [dict get [lindex $rows 0] attachments] 0] url] 0 3]
@@ -570,6 +570,67 @@ test jinglefile-announcement-brings-the-thumbnail {the announcement's thumbnail 
     list $had [llength $rows] [dict get [lindex $rows 0] origin_id] \
         [string match data:image/png* [dict get $att thumb]] [dict get $att thumb_width]
 } -result {{} 1 th-1 1 8}
+
+test jinglefile-announcement-from-the-archive-merges {an announcement read from the archive's catch-up rather than live lands on the session's row, as a live one does} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set ann [::ftt::announcement $::ftt::JFULL $sid arch-1]
+    d message CatchupPage [dict create complete 1 messages [list [j result -ns urn:xmpp:mam:2 -id a-1 {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            j #as-is $ann
+        }
+    }]]] ""
+    set rows [::ftt::rows d $::ftt::JBARE]
+    list [llength $rows] [dict get [lindex $rows 0] origin_id] [dict get [lindex $rows 0] server_id] \
+        [string range [dict get [lindex [dict get [lindex $rows 0] attachments] 0] url] 0 3]
+} -result {1 arch-1 a-1 p2p:}
+
+test jinglefile-initiate-replayed-is-refused {a session-initiate this device has read (its sid, from the same full JID) is refused conflict when it comes again, and makes no session and no row} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set init ""
+    foreach st $::ftt::Wire(c) {
+        if {[xsearch $st jingle -ns $::ftt::NS_JINGLE -get @action] eq "session-initiate"} { set init $st }
+    }
+    d conn clear
+    dict set init attrs id replayed-1
+    d conn feed $init
+    set err ""
+    foreach st [d conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @id] eq "replayed-1"} { set err $st }
+    }
+    list [xsearch $err -get @type] [llength [xsearch $err error conflict]] \
+        [llength [::ftt::sids d]] [llength [::ftt::rows d $::ftt::JBARE]]
+} -result {error 1 0 1}
+
+# Files a crash left under attachments/p2p, as $who's cache holds them.
+proc ::ftt::p2p_litter {who names} {
+    set dir [file join [$who file Root -cache-dir] attachments p2p]
+    file mkdir $dir
+    foreach n $names {
+        set f [open [file join $dir $n] wb]
+        puts -nonewline $f litter
+        close $f
+    }
+    return $dir
+}
+
+test jinglefile-crash-litter-swept-at-start {at the first <Ready> attachments/p2p loses the .part and .enc files no session holds; a start kept for a resume and anything else stay} \
+    {*}$::ftt::common -body {
+    set dir [::ftt::p2p_litter d {orphan.part staged.enc staged.enc.part kept.part other.bin}]
+    # The process ends without a Teardown, and starts again; its store
+    # names one start kept for a resume.
+    d destroy
+    tacky_client d -host montague.lit -port 5222 -username romeo -password pass \
+        -resource garden -owner ::tacky \
+        -data-dir [lindex $::ftt::Dirs(d) 0] -cache-dir [lindex $::ftt::Dirs(d) 1]
+    d conn configure -bound-jid $::ftt::RFULL
+    d jinglefile StatePut p2p_partial [jid norm $::ftt::JBARE]|sha-256|abc|100 [file join $dir kept.part]
+    set before [lsort [glob -nocomplain -tails -directory $dir *]]
+    d conn fire_ready 0
+    list $before [lsort [glob -nocomplain -tails -directory $dir *]]
+} -result {{kept.part orphan.part other.bin staged.enc staged.enc.part} {kept.part other.bin}}
 
 test jinglefile-other-device-row-jinglepub {a XEP-0447 announcement with a Jingle source for a file sent to another device is a row with no bytes} \
     {*}$::ftt::common -body {

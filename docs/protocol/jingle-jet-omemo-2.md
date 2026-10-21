@@ -117,6 +117,16 @@ the hash of the ciphertext, and the ICE candidates; the data channel's DTLS
 fingerprint is protected separately by
 [urn:tacky:jingle:dtls-omemo:0](jingle-dtls-omemo-0.md).
 
+Replay: the secret is bound to our bare JID and to a five-minute window, not
+to a device, so the server can replay a session-initiate to another of our
+devices within the window, and that device takes it as a new offer (a
+duplicate of the file from the same sender). The device that took the
+original cannot stop this; it refuses an initiate whose `sid` and sender's
+full JID it has read in the last ten minutes (`jinglefile.tcl:SeenInitiate`,
+`SEEN_INITIATE_MS`, at most `SEEN_INITIATES_MAX` remembered) with
+`<conflict/>`. XEP-0396 (OMEMO 0.3) carries no time at all, so its replay to
+another device has no time bound.
+
 ## 8. Interoperability
 
 No other implementation exists. A peer without the feature is offered
