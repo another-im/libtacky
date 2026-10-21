@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:autofetch:0` (node and payload) |
-| **Status** | Implemented (no row in docs/features.md yet; the schema's `autofetch` module documents it) |
+| **Status** | Implemented, 🔵 MOSTLY in docs/features.md (its own row) |
 | **Since** | libtacky v1.0.0-beta3 |
 | **Code** | `tacky/xmpp/modules/autofetch.tcl` (the list), `tacky/xmpp/modules/file.tcl` (declares the sync), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
 | **Disco feature** | `urn:tacky:autofetch:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |

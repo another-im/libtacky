@@ -19,13 +19,17 @@
 # is held, and goes up over the account's list once that list is read here,
 # its other chats kept.
 #
-# Read for one release, never written (so a device of v0.9.9-alpha3 or alpha4
-# and this one interoperate as far as they can): the sealed <draft
-# xmlns='urn:tacky:drafts:1'/> drafts (pte_seal.tcl), and a mute list or pins
-# in clear (while no sealed one has been read or written here). An older device reads none of the PTE items: it keeps its own
-# drafts, and it takes a mute list or pins it cannot read as an empty one, so
-# it shows every chat with the default policy and no pins until it upgrades
-# (or the next change from a device without OMEMO).
+# Read, never written: a mute list or pins in clear (a device without OMEMO;
+# while no sealed one has been read or written here), and the sealed <draft
+# xmlns='urn:tacky:drafts:1'/> drafts (pte_seal.tcl) -- a reader that in
+# practice finds nothing: no tagged release wrote that name, and the drafts
+# of v0.9.9-alpha3 to v1.0.0-alpha4, written under older prefixes that are
+# in their associated data and signature, do not open under it
+# (docs/protocol/drafts-1.md). A device older than v1.0.0-alpha5 reads none
+# of the PTE items: it keeps its own drafts, and it takes a mute list or
+# pins it cannot read as an empty one, so it shows every chat with the
+# default policy and no pins until it upgrades (or the next change from a
+# device without OMEMO).
 #
 # The nodes:
 #
@@ -930,9 +934,9 @@ snit::type tacky_chatsync {
             }
             return
         }
-        # The PTE envelope (this release on), else the sealed <draft/> of
-        # urn:tacky:drafts:1 (v0.9.9-alpha3 and alpha4), read for one
-        # release: the context is {node chat} for the one, the chat for
+        # The PTE envelope, else the sealed <draft/> of urn:tacky:drafts:1
+        # (docs/protocol/drafts-1.md: still opened, though no release wrote
+        # that name): the context is {node chat} for the one, the chat for
         # the other.
         set enc [::xmpp::client::pte::find $itemNode]
         if {$enc ne ""} {

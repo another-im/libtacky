@@ -101,11 +101,13 @@
 #   Once the user has verified a device of ours, blind trust no longer
 #   covers the others: a new device is then sealed to only once trusted.
 #
-#   urn:tacky:drafts:1, the <draft/> envelope of v0.9.9-alpha3 and alpha4
-#   (the same cipher, "urn:tacky:drafts:1" in the associated data, the
-#   signature and the key label, the chat JID as the context, the body text
-#   as the plaintext), is still opened for chatsync.tcl's drafts, never
-#   written.
+#   urn:tacky:drafts:1, the first <draft/> envelope (the same cipher,
+#   "urn:tacky:drafts:1" in the associated data, the signature and the key
+#   label, the chat JID as the context, the body text as the plaintext), is
+#   still opened for chatsync.tcl's drafts, never written. In practice it
+#   finds nothing: v0.9.9-alpha3 to v1.0.0-alpha4 wrote it under older
+#   prefixes, which are in what it binds, and no tagged release wrote this
+#   name (docs/protocol/drafts-1.md).
 #
 # The keys node:
 #
@@ -1024,8 +1026,8 @@ snit::type tacky_pte_list {
 # The cipher, apart from the module so a test can play another device of the
 # account with it. One cipher, two envelopes, told apart by the element's
 # namespace:
-#   urn:tacky:drafts:1  <draft/>, the context a chat JID (drafts as
-#       v0.9.9-alpha3 and alpha4 published them); read, never written.
+#   urn:tacky:drafts:1  <draft/>, the context a chat JID (the first sealed
+#       drafts' envelope, docs/protocol/drafts-1.md); read, never written.
 #   urn:tacky:sealed:1  <sealed/>, the PTE mechanism (pte.tcl): the
 #       context {node itemId}, so an item opens only in the node and under
 #       the id it was sealed for.

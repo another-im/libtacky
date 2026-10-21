@@ -33,7 +33,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `urn:tacky:drafts:1` | The first sealed-draft envelope, before `sealed:1` | Legacy | v0.9.9-alpha3 | [drafts-1.md](drafts-1.md) |
 | `urn:tacky:chatpins:0` | The chats pinned to the top of the chat list, in pin order | Implemented (MOSTLY) | v1.0.0-beta1 | [chatpins-0.md](chatpins-0.md) |
 | `urn:tacky:tags:0` | The installation's custom chat-list tags (display filters), on every account's node | Implemented (MOSTLY) | v0.9.9-alpha6 | [tags-0.md](tags-0.md) |
-| `urn:tacky:autofetch:0` | The hosts whose files are fetched without asking, on every account's node | Implemented (no row) | v1.0.0-beta3 | [autofetch-0.md](autofetch-0.md) |
+| `urn:tacky:autofetch:0` | The hosts whose files are fetched without asking, on every account's node | Implemented (MOSTLY) | v1.0.0-beta3 | [autofetch-0.md](autofetch-0.md) |
 | `urn:tacky:omemo-chats:0` | The per-chat OMEMO switch and mode; a newer list replaces all choices | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-chats-0.md](omemo-chats-0.md) |
 | `urn:tacky:omemo-trust:0` | The user's OMEMO trust decisions, bound to fingerprints, merged per device | Implemented (MOSTLY) | v1.0.0-beta4 | [omemo-trust-0.md](omemo-trust-0.md) |
 
@@ -52,15 +52,15 @@ All private PEP nodes of the account, sealed to its own devices.
 |---|---|---|---|---|
 | `urn:tacky:pep-expiry:0` | `<expires at/>` inside a XEP-0107 mood or XEP-0108 activity: a status that ends by itself | Implemented (MOSTLY) | v1.1.0-beta1 | [pep-expiry-0.md](pep-expiry-0.md) |
 | `urn:tacky:directory:0` | Listing oneself in a people directory (name, phone, personal code); the search is XEP-0055 | Implemented (MOSTLY, under XEP-0055) | v1.1.0-beta1 | [directory-0.md](directory-0.md) |
-| `urn:tacky:storage:0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (no row) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
-| `urn:tacky:pie:0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (under XEP-0227) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
+| `urn:tacky:storage:0` | Marks a XEP-0363 service as the personal storage (quota-bound, never expiring), with its `keep` command | Implemented, client side (MOSTLY) | v0.9.9-alpha3 | [storage-0.md](storage-0.md) |
+| `urn:tacky:pie:0` | Client data inside a XEP-0227 portable backup, and the sealed backup file | Implemented (MOSTLY) | v0.9.9-alpha3 | [pie-0.md](pie-0.md) |
 
 ## Reserved and test-only
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
 | `urn:tacky:poll:0` | Polls | Reserved (TODO) | v0.9.9-alpha6 | [poll-0.md](poll-0.md) |
-| `urn:tacky:contact:0` | Contact cards | Reserved (TODO, under the poll row) | v0.9.9-alpha6 | [contact-0.md](contact-0.md) |
+| `urn:tacky:contact:0` | Contact cards | Reserved (TODO, named in the poll row) | v0.9.9-alpha6 | [contact-0.md](contact-0.md) |
 | `urn:tacky:relay:0` | Commands to the stream core's test relay on loopback | Test-only | v1.0.0-alpha6 | [relay-0.md](relay-0.md) |
 
 `urn:tacky:test:*` names exist only inside test suites and have no spec.

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:pie:0`, inside a XEP-0227 document (`urn:xmpp:pie:0`) |
-| **Status** | Implemented. A file format, not on the XMPP wire. features.md: the XEP-0227 row, 🔵 MOSTLY |
+| **Status** | Implemented. A file format, not on the XMPP wire. features.md: its own row and the XEP-0227 row, 🔵 MOSTLY |
 | **Since** | libtacky v0.9.9-alpha3 under an older prefix (urn:tacky: name since v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/backup.tcl` (`export`, `WriteDocument`, `WriteUser`, `RowExtension`, `import`, `ImportClientChild`, `ImportArchived`, `RowFromResult`) |
 | **Disco feature** | none |
