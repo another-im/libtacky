@@ -220,7 +220,17 @@ fn a_proxy_that_accepts_no_method_is_a_refusal() {
 
 #[test]
 fn the_reply_codes_become_the_dials_kinds() {
-    for (code, kind) in [(1, Kind::Io), (2, Kind::Refused), (4, Kind::Resolve), (5, Kind::Refused), (6, Kind::TimedOut)] {
+    for (code, kind) in [
+        (1, Kind::Io),
+        (2, Kind::Refused),
+        (3, Kind::Io),
+        (4, Kind::Resolve),
+        (5, Kind::Refused),
+        (6, Kind::TimedOut),
+        (7, Kind::Io),
+        (8, Kind::Io),
+        (9, Kind::Io),
+    ] {
         let (p, _seen) = proxy(Script { reply: code, ..Script::default() });
         let e = go(&p, "example.org", 5222).unwrap_err();
         assert_eq!(e.kind(), kind, "reply {code}: {e}");
@@ -283,4 +293,166 @@ fn the_login_is_never_in_the_debug_form() {
     p.password = "hunter2".into();
     let s = format!("{p:?} {p}");
     assert!(!s.contains("user-x") && !s.contains("hunter2"), "{s}");
+}
+
+/// A proxy that runs `answer` on the one connection it takes.
+fn raw(answer: impl FnOnce(TcpStream) + Send + 'static) -> Proxy {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    thread::spawn(move || {
+        if let Ok((s, _)) = l.accept() {
+            answer(s);
+        }
+    });
+    Proxy::new("127.0.0.1", port)
+}
+
+/// Reads the greeting, answers `reply`, then `then`.
+fn greeted(reply: &'static [u8], then: impl FnOnce(TcpStream) + Send + 'static) -> Proxy {
+    raw(move |mut s| {
+        let mut head = [0u8; 2];
+        s.read_exact(&mut head).unwrap();
+        let mut methods = vec![0; usize::from(head[1])];
+        s.read_exact(&mut methods).unwrap();
+        s.write_all(reply).unwrap();
+        then(s);
+    })
+}
+
+/// Reads whatever comes until the client goes.
+fn drain(mut s: TcpStream) {
+    let _ = std::io::copy(&mut s, &mut std::io::sink());
+}
+
+fn failure(p: &Proxy, host: &str) -> (Kind, String) {
+    let e = go(p, host, 5222).unwrap_err();
+    (e.kind(), e.to_string())
+}
+
+#[test]
+fn a_proxy_on_an_ipv6_address_is_named_in_brackets() {
+    assert_eq!(Proxy::new("::1", 9050).to_string(), "socks5 [::1]:9050");
+}
+
+#[test]
+fn a_dial_that_runs_out_of_time_is_handed_on_as_it_is() {
+    let late = |_: &str, _: u16, _: Duration| Err(Error::Timeout);
+    let e = connect(&Proxy::new("127.0.0.1", 9), "example.org", 5222, T, &|| false, &|_| {}, &late).unwrap_err();
+    assert!(matches!(e, Error::Timeout), "{e}");
+}
+
+#[test]
+fn a_greeting_answered_by_another_version_is_no_socks5_proxy() {
+    let (kind, e) = failure(&greeted(&[4, METHOD_NONE], drain), "example.org");
+    assert_eq!(kind, Kind::Io);
+    assert!(e.contains("not a SOCKS5 proxy (version 4)"), "{e}");
+}
+
+#[test]
+fn a_method_we_did_not_offer_is_refused_by_its_number() {
+    let (kind, e) = failure(&greeted(&[VERSION, 1], drain), "example.org");
+    assert_eq!(kind, Kind::Io);
+    assert!(e.contains("a method we did not offer (1)"), "{e}");
+}
+
+#[test]
+fn a_proxy_that_hangs_up_mid_answer_says_it_closed() {
+    let (kind, e) = failure(&greeted(&[VERSION], |_| {}), "example.org");
+    assert_eq!(kind, Kind::Io);
+    assert!(e.contains("the proxy closed the connection"), "{e}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_proxy_that_resets_the_connection_is_an_io_failure_naming_it() {
+    use std::os::fd::AsRawFd;
+    let p = greeted(&[], |s| {
+        let off = libc::linger { l_onoff: 1, l_linger: 0 };
+        // SAFETY: setsockopt on a socket we own, with a linger of its size.
+        let r = unsafe {
+            libc::setsockopt(
+                s.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_LINGER,
+                (&off as *const libc::linger).cast(),
+                core::mem::size_of::<libc::linger>() as libc::socklen_t,
+            )
+        };
+        assert_eq!(r, 0);
+    });
+    let (kind, e) = failure(&p, "example.org");
+    assert_eq!(kind, Kind::Io);
+    assert!(e.starts_with(&format!("io: {p}: ")) && !e.contains("closed the connection"), "{e}");
+}
+
+#[test]
+fn a_login_longer_than_rfc_1929_carries_is_refused_before_it_is_sent() {
+    let mut p = greeted(&[VERSION, METHOD_PASSWORD], drain);
+    p.username = "u".repeat(256);
+    p.password = "pw".into();
+    let (kind, e) = failure(&p, "example.org");
+    assert_eq!(kind, Kind::Io);
+    assert!(e.contains("at most 255 bytes each"), "{e}");
+}
+
+#[test]
+fn a_host_name_that_socks5_cannot_carry_is_a_resolve_failure() {
+    for (host, why) in [("h".repeat(256), "longer than 255 bytes"), (String::new(), "no host to connect to")] {
+        let (kind, e) = failure(&greeted(&[VERSION, METHOD_NONE], drain), &host);
+        assert_eq!(kind, Kind::Resolve, "{e}");
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+#[test]
+fn a_connect_reply_of_another_version_or_address_type_is_no_answer() {
+    for (reply, why) in [
+        (&[4u8, 0, 0, ATYP_V4][..], "not a SOCKS5 reply (version 4)"),
+        (&[VERSION, 0, 0, 9][..], "a reply with an unknown address type (9)"),
+    ] {
+        let p = greeted(&[VERSION, METHOD_NONE], move |mut s| {
+            let mut req = [0u8; 4 + 1 + 11 + 2];
+            s.read_exact(&mut req).unwrap();
+            s.write_all(reply).unwrap();
+            drain(s);
+        });
+        let (kind, e) = failure(&p, "example.org");
+        assert_eq!(kind, Kind::Io);
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+/// A dial whose socket's send buffer the proxy, never reading, has let fill.
+#[test]
+fn a_proxy_that_stops_reading_times_out_the_send() {
+    let p = raw(|s| {
+        thread::sleep(Duration::from_secs(3));
+        drop(s);
+    });
+    let full = |host: &str, port: u16, step: Duration| {
+        let tcp = dial(host, port, step)?;
+        tcp.set_nonblocking(true).unwrap();
+        let chunk = [0u8; 65536];
+        while (&tcp).write(&chunk).is_ok() {}
+        tcp.set_nonblocking(false).unwrap();
+        Ok(tcp)
+    };
+    let t0 = Instant::now();
+    let e = connect(&p, "example.org", 5222, Duration::from_millis(300), &|| false, &|_| {}, &full).unwrap_err();
+    assert_eq!(e.kind(), Kind::TimedOut, "{e}");
+    assert!(e.to_string().contains("the proxy stopped reading"), "{e}");
+    assert!(t0.elapsed() < Duration::from_secs(2), "took {:?}", t0.elapsed());
+}
+
+#[test]
+fn a_send_on_a_socket_that_cannot_write_is_an_io_failure_naming_the_proxy() {
+    let p = raw(drain);
+    let shut = |host: &str, port: u16, step: Duration| {
+        let tcp = dial(host, port, step)?;
+        tcp.shutdown(std::net::Shutdown::Write).unwrap();
+        Ok(tcp)
+    };
+    let e = connect(&p, "example.org", 5222, T, &|| false, &|_| {}, &shut).unwrap_err();
+    assert_eq!(e.kind(), Kind::Io, "{e}");
+    assert!(e.to_string().starts_with(&format!("io: {p}: ")), "{e}");
 }

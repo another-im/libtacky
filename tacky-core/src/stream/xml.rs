@@ -931,6 +931,68 @@ mod tests {
         assert_eq!(el.get_child("body", "jabber:client").map(|b| b.text()), Some("hi".into()));
         assert!(matches!(r.next(), Ok(None)), "trailing whitespace is not a stanza");
     }
+
+    /// What rxml's writer refuses, by an error or by a panic, is an error
+    /// here; nothing of what was written is handed back.
+    #[test]
+    fn an_element_the_writer_refuses_is_an_error_and_never_a_panic() {
+        let not_a_name = Element::bare("a b", "urn:x");
+        let e = write_element(&not_a_name).unwrap_err();
+        assert!(!e.is_empty());
+        let control = Element::builder("a", "urn:x").append("\u{1}").build();
+        let e = write_element(&control).unwrap_err();
+        assert_eq!(e, "the writer refused <a/> in \"urn:x\"");
+        assert!(Writer::new(Framing::Open).stanza(&not_a_name).is_err());
+    }
+
+    /// Declarations deeper than the writer goes are left where they are:
+    /// the walk stops at [`MAX_DEPTH`].
+    #[test]
+    fn declarations_past_the_depth_bound_are_not_walked() {
+        let mut el = Element::bare("a", "urn:x");
+        el.prefixes = parse_element("<a xmlns='urn:x' xmlns:p='urn:p'/>").unwrap().prefixes;
+        for _ in 0..MAX_DEPTH + 2 {
+            el = Element::builder("a", "urn:x").append(el).build();
+        }
+        assert!(!declares_prefixes(&el, 1));
+        drop_prefixes(&mut el, 1);
+        let mut cur = &el;
+        while let Some(c) = cur.children().next() {
+            cur = c;
+        }
+        assert!(!cur.prefixes.declared_prefixes().is_empty());
+    }
+
+    /// A prefix an inner element redeclares stays bound to the outer
+    /// namespace when that element ends.
+    #[test]
+    fn a_prefix_redeclared_inside_is_the_outer_one_again_after() {
+        let mut r = opened();
+        feed_str(&mut r, "<message xmlns:p='urn:p'><x xmlns:p='urn:q'/><y p:a='1'/></message>");
+        let next = r.next();
+        let Ok(Some(Incoming::Stanza(el))) = &next else { panic!("{next:?}") };
+        assert_eq!(el.get_child("y", "jabber:client").and_then(|y| y.attr_ns("urn:p", "a")), Some("1"));
+    }
+
+    /// `xml:` is bound without a declaration, and an attribute in it is
+    /// told apart from one of the same local name under another prefix.
+    #[test]
+    fn the_xml_prefix_resolves_undeclared_beside_declared_ones() {
+        let mut r = opened();
+        feed_str(&mut r, "<message xmlns:p='urn:p' xml:lang='en' p:lang='de'/>");
+        let next = r.next();
+        let Ok(Some(Incoming::Stanza(el))) = &next else { panic!("{next:?}") };
+        assert_eq!((el.attr_ns(NS_XML, "lang"), el.attr_ns("urn:p", "lang")), (Some("en"), Some("de")));
+    }
+
+    #[test]
+    fn a_framed_close_naming_another_uri_is_a_redirect_and_ends_the_stream() {
+        let mut r = Reader::new(Framing::Framed);
+        let close = format!("<close xmlns='{NS_FRAMING}' see-other-uri='wss://b.example/ws'/>");
+        r.feed(format!("{close}<message xmlns='jabber:client'/>").as_bytes());
+        assert!(matches!(r.next(), Ok(Some(Incoming::Redirect(u))) if u == "wss://b.example/ws"));
+        assert!(matches!(r.next(), Ok(None)), "nothing after the close");
+    }
 }
 
 /// Serialises the outbound side of a stream.

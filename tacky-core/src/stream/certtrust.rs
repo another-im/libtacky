@@ -1057,4 +1057,12 @@ mod tests {
         assert_eq!(string_of(0x1e, &[0, b'h', 0]), "h\u{fffd}");
         assert_eq!(string_of(0x0c, "Zürich".as_bytes()), "Zürich");
     }
+
+    #[test]
+    fn a_leaf_that_is_not_der_is_described_by_its_fingerprint_alone() {
+        let r = describe("chat.example", b"not a certificate");
+        assert_eq!((r.host.as_str(), r.reason, r.detail.as_str()), ("chat.example", "", ""));
+        assert_eq!(r.sha256, fingerprint(b"not a certificate"));
+        assert_eq!((r.subject.as_str(), r.issuer.as_str(), r.not_before, r.not_after), ("", "", None, None));
+    }
 }
