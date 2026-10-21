@@ -31,6 +31,10 @@
 #   filterByField NODES FIELD VALUE     -> the NODES whose FIELD (body ns tag tail) is VALUE
 #   extractFields NODE FIELDS           -> FIELDS' values, a list (one field: its value)
 #   extractSingleField NODE FIELD       -> one field's value, {} when absent
+#   xsearch_general NODE ?FILTER ..? ?-gather FIELDS? ?-get FIELDS? ?-script VAR BODY?
+#       -> what xsearch answers, by the general walk alone: xsearch answers
+#          the shapes nearly every call has (-get FIELD, TAG, TAG -ns NS)
+#          itself and hands every other call to this
 
 # Tcl 9 only (ROBOTS.md 2.1).
 
