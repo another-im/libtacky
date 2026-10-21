@@ -23,6 +23,11 @@ namespace eval ::test::stickers_int {
     variable ROOT [file dirname [file dirname [file dirname [file normalize [info script]]]]]
     variable NS urn:xmpp:stickers:0
 
+    # The rig's XEP-0363 service, https on the loopback: with_ejabberd.sh
+    # says its port; the Prosody rig runs none, and a client refuses a slot
+    # over plain http, so there the two cases are skipped, not failed.
+    ::tcltest::testConstraint httpsUpload [info exists ::env(XMPP_UPLOAD_PORT)]
+
     proc setup {} {
         variable ROMEO
         variable JULIET
@@ -95,7 +100,7 @@ namespace eval ::test::stickers_int {
     proc sha {bytes} { binary encode base64 [::tacky::crypto::digest sha-256 $bytes] }
 
     set common {
-        -constraints withServer
+        -constraints {withServer httpsUpload}
         -setup { ::test::stickers_int::setup }
         -cleanup { ::test::stickers_int::cleanup }
     }
