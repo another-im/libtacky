@@ -37,8 +37,7 @@ Requirements:
 - Additions under `:0` without a namespace bump (an older reader ignores
   them): `sticker`, `sticker-pack` attributes on `<row/>` and the
   `<sticker-pack/>` child (v1.0.6), `sticker-pack-uri` (v1.0.8), `published`
-  and `replaces` on `<sticker-pack/>` (v1.1.0-beta1; the code's comments call
-  it 1.0.9). A document without `published` imports the pack as not
+  and `replaces` on `<sticker-pack/>` (v1.1.0-beta1). A document without `published` imports the pack as not
   published, so the next sign-in publishes it again.
 - The sealed container is version 2 (`AIMBAK2`); version 1 (`AIMBAK1`, a
   SQLCipher-page backup) is refused.

@@ -719,7 +719,7 @@ proc ::tacky_backup::WriteUser {store settings passwords} {
     }
     # The XEP-0449 packs (1.0.6), restricted ones included, which are on no
     # node: each as its <pack/> as kept, with its id, hash and place, and
-    # (1.0.9) whether the server took it on the account's node and the pack
+    # (1.1.0-beta1) whether the server took it on the account's node and the pack
     # it is to replace there (stickers.tcl OnOwnItems).
     $db eval {SELECT id, hash, restricted, position, xml, published, replaces FROM sticker_pack
               WHERE account_id = $acc ORDER BY position} r {
@@ -1850,7 +1850,7 @@ proc ::tacky_backup::ImportClientChild {el} {
             set summary [dict get $info summary]
             set restricted [expr {[Attr $el restricted] eq "1" || [dict get $info restricted] ? 1 : 0}]
             set position [IntAttr $el position 0]
-            # A document from before 1.0.9 says nothing of the node: the pack
+            # A document from before 1.1.0-beta1 says nothing of the node: the pack
             # counts as not published, so the next login publishes it again
             # rather than forgetting it when the node lacks it.
             set published [expr {[Attr $el published] eq "1" ? 1 : 0}]

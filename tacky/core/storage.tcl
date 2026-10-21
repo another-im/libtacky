@@ -591,7 +591,7 @@ set ::tacky::core::storage::REVISION_SQL {
 # own node), and one row per sticker of it in the pack's order. A sticker's
 # id is the base64 of its file's sha-256 (its first hash's when it has no
 # sha-256); `hash` is that hash as `algo:base64`, `urls` and `suggest` Tcl
-# lists. `published` and `replaces` (STICKER_PACK_COLUMNS, 1.0.9): whether
+# lists. `published` and `replaces` (STICKER_PACK_COLUMNS, 1.1.0-beta1): whether
 # the server has taken the pack on the account's own node, and the id of
 # the pack it took the place of (stickers.tcl add) while it has not.
 set ::tacky::core::storage::STICKER_SQL {
@@ -625,7 +625,7 @@ set ::tacky::core::storage::STICKER_SQL {
         FOREIGN KEY (account_id, pack_id) REFERENCES sticker_pack(account_id, id) ON DELETE CASCADE
     ) STRICT;
 }
-# sticker_pack's columns since 1.0.9, added in place to a table an older
+# sticker_pack's columns since 1.1.0-beta1, added in place to a table an older
 # build made (Migrate). A pack held before them counts as not published:
 # the first read of the node marks every one it holds, and republishes the
 # rest rather than forgetting them (stickers.tcl OnOwnItems).
