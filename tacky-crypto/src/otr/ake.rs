@@ -254,7 +254,9 @@ pub(crate) mod tests {
             assert_ne!(&ct[..], b"signature");
             assert_eq!(b.crypt(which, &ct).unwrap(), b"signature");
         }
-        assert_ne!(a.crypt(AkeCipher::C, b"x").unwrap(), a.crypt(AkeCipher::CPrime, b"x").unwrap());
+        // 32 bytes: one byte under the two keys matched by chance one run in 256.
+        let block = [0x78u8; 32];
+        assert_ne!(a.crypt(AkeCipher::C, &block).unwrap(), a.crypt(AkeCipher::CPrime, &block).unwrap());
     }
 
     /// Against an independent derivation: s = 2^(x y), the keys as the
