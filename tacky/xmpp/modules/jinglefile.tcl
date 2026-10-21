@@ -109,9 +109,13 @@
 #     `decrypt_content`), bound to the session, the content and the cipher
 #     (Jet2Security, OpenJet2). OMEMO 2's payload-less message is its empty
 #     one and its header has no <iv/>, so XEP-0396 cannot be carried in it.
+#     The receiver takes the envelope as the proposal says: <to/> us,
+#     <time/> within five minutes of its clock (JET2_TIME_SKEW), no <body/>.
 #   - XEP-0396 under OMEMO 0.3 otherwise: a fresh 16-byte key wrapped in an
 #     OMEMO key-transport message, the IV its header IV (omemo `keyTransport`
-#     / `openKeyTransport`), AES-128-GCM only.
+#     / `openKeyTransport`), AES-128-GCM only; never to a device advertising
+#     JET-OMEMO 2 in a chat that writes OMEMO 2 (the downgrade rule:
+#     JET-OMEMO 2 or an upload there).
 # The wire carries AES-GCM(key, iv, file) with the 16-byte tag appended, so
 # the wire size is the size plus sixteen and the <size> stays the file's
 # (::tacky::omemo::media_encrypt_with). Both cipher identifiers are
@@ -144,6 +148,10 @@ snit::type tacky_jinglefile {
     # JET-OMEMO 2, libtacky's own profile (docs/proposals/jet-omemo-2.md):
     # the transport secret in an OMEMO 2 envelope.
     typevariable NS_JET_OMEMO2 urn:tacky:jingle:jet-omemo:2
+    # How far, in seconds, a JET-OMEMO 2 envelope's <time/> may be from the
+    # clock here either way (the proposal's section 5.2): a session-initiate
+    # is answered as it arrives, so its secret was sealed just before.
+    typevariable JET2_TIME_SKEW 300
     # A data-channel session's DTLS fingerprint sealed with OMEMO, as a
     # call's is (calls.tcl, "OMEMO-verified DTLS"): advertised by a device
     # that seals its own and wants the peer's sealed.
@@ -332,13 +340,19 @@ snit::type tacky_jinglefile {
     # OMEMO 2 profile (ours) when the device advertises it and the chat
     # writes OMEMO 2 (omemo ChatProfiles), with AES-256-GCM when the device
     # advertises that cipher; else XEP-0396 under OMEMO 0.3, with
-    # AES-128-GCM, when the device advertises XEP-0396.
+    # AES-128-GCM, when the device advertises XEP-0396 -- but never to a
+    # device that advertises JET-OMEMO 2 in a chat that writes OMEMO 2 (or
+    # whose profiles cannot be told): JET-OMEMO 2 or nothing there (the
+    # proposal's downgrade rule), so a file that cannot go under it is
+    # uploaded instead. XEP-0396 stays for a device that advertises it
+    # alone, and for a chat set to OMEMO 0.3.
     method JetProfile {full} {
         set feats [$self PeerFeatures $full]
         if {$NS_JET ni $feats} { return "" }
-        if {[$self HaveJet2] && $NS_JET_OMEMO2 in $feats
-                && ![catch {$client omemo ChatProfiles [jid bare $full]} cp]
-                && "v2" in [dict get $cp profiles]} {
+        if {$NS_JET_OMEMO2 in $feats
+                && ([catch {$client omemo ChatProfiles [jid bare $full]} cp]
+                    || "v2" in [dict get $cp profiles])} {
+            if {![$self HaveJet2]} { return "" }
             set cipher [expr {$JET_CIPHER_256 in $feats ? $JET_CIPHER_256 : $JET_CIPHER}]
             return [list v2 $cipher]
         }
@@ -611,11 +625,27 @@ snit::type tacky_jinglefile {
     }
 
     # A JET-OMEMO 2 <security/>'s secret opened (HandleSessionInitiate):
-    # {ok key K iv V device D trust T} or {failed WHY}.
+    # {ok key K iv V device D trust T} or {failed WHY}. The envelope as the
+    # proposal's section 5.2 has it: <from/> the sender (decrypt_content),
+    # <to/> present and us (a 1:1 message may leave it out; a secret may
+    # not), its <time/> present and within JET2_TIME_SKEW of the clock here,
+    # no <body/> in its <content/> (section 6, rule 6), and exactly one
+    # <secret/> bound to this session, content and cipher.
     method OpenJet2 {sid cname cipher encNode from} {
         set kt [$client omemo decrypt_content $encNode [jid bare $from]]
         if {[dict get $kt status] ne "ok"} {
             return [list failed "[dict get $kt status] [dict getdef $kt reason {}]"]
+        }
+        set env [dict get $kt envelope]
+        if {[dict get $env to] eq ""} {
+            return [list failed "the envelope names no recipient"]
+        }
+        if {[dict get $env has_body]} {
+            return [list failed "the envelope carries a body"]
+        }
+        set t [dict get $env time]
+        if {$t eq "" || abs($t - [clock seconds]) > $JET2_TIME_SKEW} {
+            return [list failed "the envelope's time is not within [expr {$JET2_TIME_SKEW / 60}] minutes of now"]
         }
         set secrets [lmap c [dict get $kt content] {
             if {[dict get $c tag] ne "secret" || [dict get $c ns] ne $NS_JET_OMEMO2} continue

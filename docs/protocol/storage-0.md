@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:storage:0` (disco feature only) |
-| **Status** | Implemented, client side (no service in this repository). No features.md row |
+| **Status** | Implemented, client side (no service in this repository); 🔵 MOSTLY in docs/features.md |
 | **Since** | libtacky v0.9.9-alpha3 (urn:tacky: name since v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/file.tcl` (`OnDiscoInfo`, `PickService`, `keep`, `services`) |
 | **Disco feature** | `urn:tacky:storage:0`, advertised by the server's storage component beside `urn:xmpp:http:upload:0`; never by a client |

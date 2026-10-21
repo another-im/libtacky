@@ -5,7 +5,7 @@
 # account is kept in step with its other devices.
 #
 # None of these nodes has a XEP, so the namespaces are ours and said so
-# (ROBOTS.md 7). What each node's items carry is a PTE item (pte.tcl) under
+# (ROBOTS.md rule 8). What each node's items carry is a PTE item (pte.tcl) under
 # our mechanism:
 #
 #   <encrypted xmlns='urn:xmpp:pte:0' by='<account bare JID>'
@@ -67,9 +67,9 @@
 #   a signature is refused as well.
 #
 #   The server can still hand back an older item this device itself sealed
-#   (a replay of the node's past): a synced list or a draft older than the
-#   one here is never applied (their stamps); chatsync.tcl's mute list and
-#   pins carry no ordering a device keeps.
+#   (a replay of the node's past): a synced list, a draft, or chatsync.tcl's
+#   mute list or pins no newer than the one here is never applied (their
+#   stamps, which the signature covers).
 #
 #   A device without an OMEMO identity (or a build without OMEMO) cannot
 #   seal: sealFor says so once a connection, by its caller's name, and
@@ -101,11 +101,13 @@
 #   Once the user has verified a device of ours, blind trust no longer
 #   covers the others: a new device is then sealed to only once trusted.
 #
-#   urn:tacky:drafts:1, the <draft/> envelope of v0.9.9-alpha3 and alpha4
-#   (the same cipher, "urn:tacky:drafts:1" in the associated data, the
-#   signature and the key label, the chat JID as the context, the body text
-#   as the plaintext), is still opened for chatsync.tcl's drafts, never
-#   written.
+#   urn:tacky:drafts:1, the first <draft/> envelope (the same cipher,
+#   "urn:tacky:drafts:1" in the associated data, the signature and the key
+#   label, the chat JID as the context, the body text as the plaintext), is
+#   still opened for chatsync.tcl's drafts, never written. In practice it
+#   finds nothing: v0.9.9-alpha3 to v1.0.0-alpha4 wrote it under older
+#   prefixes, which are in what it binds, and no tagged release wrote this
+#   name (docs/protocol/drafts-1.md).
 #
 # The keys node:
 #
@@ -126,8 +128,10 @@
 #     (::xmpp::client::pte_seal::keyMessage), so the server cannot slip a key
 #     of its own in: a key is sealed to only when that signature verifies
 #     under the identity OMEMO holds for that device of ours and OMEMO would
-#     encrypt to that device. Read once on <Ready>; this device's key is
-#     published after the node answers, or when OMEMO makes its identity
+#     encrypt to that device. Read on <Ready>, and kept in step by the
+#     node's PEP events after (a key in, a key retracted, the node purged or
+#     deleted: OnKeysEvent); this device's key is published after the node
+#     answers, or when OMEMO makes its identity
 #     (omemo <IdentityReady>). The node is published XEP-0223 style
 #     (whitelist, persistent) and its namespace is in our caps with +notify,
 #     beside urn:xmpp:pte:0 and urn:tacky:sealed:1 (XEP-0477 §5: the wrapper
@@ -147,6 +151,12 @@
 #   urn:tacky:omemo-chats:0   the per-chat OMEMO switch and mode (omemo.tcl)
 #   urn:tacky:omemo-trust:0   the user's OMEMO trust decisions (omemo.tcl),
 #                             merged per device rather than replaced
+#
+# Each is read under -signer verified: an item counts only when this device
+# or another of ours the user verified signed it, never one blind trust
+# alone takes (a device the server added to our list would be one). The
+# auto-fetch hosts most of all: a host planted there is one every device
+# fetches from without asking.
 #
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
 #   $client pte_seal sealFor $what $node $itemId $ts $text -> PTE node or ""
@@ -1016,8 +1026,8 @@ snit::type tacky_pte_list {
 # The cipher, apart from the module so a test can play another device of the
 # account with it. One cipher, two envelopes, told apart by the element's
 # namespace:
-#   urn:tacky:drafts:1  <draft/>, the context a chat JID (drafts as
-#       v0.9.9-alpha3 and alpha4 published them); read, never written.
+#   urn:tacky:drafts:1  <draft/>, the context a chat JID (the first sealed
+#       drafts' envelope, docs/protocol/drafts-1.md); read, never written.
 #   urn:tacky:sealed:1  <sealed/>, the PTE mechanism (pte.tcl): the
 #       context {node itemId}, so an item opens only in the node and under
 #       the id it was sealed for.

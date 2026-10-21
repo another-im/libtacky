@@ -32,6 +32,9 @@ other devices through each account's node.
   `<draft/>` of the drafts:1 seal until v1.0.0-alpha5, which made it a
   XEP-0477 item under `sealed:1`; the old envelope was read for a while and
   is no longer read (since v1.0.0-rc1, where `tacky_pte_list` took over).
+- Since 1.1.0-beta1 a list is read only when signed by this device or one
+  the user verified; before, any own device OMEMO would encrypt to. The
+  wire is unchanged.
 
 ## 3. Wire format
 
@@ -89,7 +92,7 @@ only in the node name.
 
 Declared by `tacky/xmpp/modules/chatlist.tcl` (constructor), on every
 account whose client has a backend holding the tags, as `pte_seal sync
-tags` with: `-signer usable`, `-stamp {tags ts}`, `-snapshot {tags
+tags` with: `-signer verified`, `-stamp {tags ts}`, `-snapshot {tags
 snapshot}`, `-apply {tags applyRemote}`; no `-merge`, no `-ahead` (the
 default: publish when the stamp here is newer than the node's).
 
@@ -107,9 +110,11 @@ Writer:
 Reader (`pte_seal.tcl:tacky_pte_list Apply`, then `tags.tcl:applyRemote`
 and `tags.tcl:Parse`):
 
-1. Sealed, by this account, stamped, signed by a device of ours OMEMO would
-   encrypt to, opened (see [sealed-1.md](sealed-1.md)); otherwise refused
-   with a fixed reason.
+1. Sealed, by this account, stamped, signed by this device or another of ours the user verified (`-signer verified`;
+   one blind trust alone takes is ignored, `UNVERIFIED`, and read again once
+   verified),
+   opened (see [sealed-1.md](sealed-1.md)); otherwise refused with a fixed
+   reason.
 2. A stamp no newer than `tags_ts` is ignored (an equal one is ours).
 3. The plaintext must be `<tags xmlns='urn:tacky:tags:0'/>`. A `<tag/>`
    with no `id`, no `name`, a built-in's id or an id seen before is left
@@ -135,7 +140,10 @@ and `tags.tcl:Parse`):
   not the tags' names or filters (which may carry contact JIDs and group
   names).
 - It cannot plant, alter or move a list between nodes (signature and
-  associated data, [sealed-1.md](sealed-1.md)).
+  associated data, [sealed-1.md](sealed-1.md)), nor have a device it added
+  to our OMEMO device list sign one: the signer must be this device or one
+  the user verified (since 1.1.0-beta1; 1.0.x took any own device OMEMO
+  would encrypt to).
 - It can withhold the item or replay an older one of ours; an older stamp
   than the one kept is never applied. With several accounts, any one
   account's server can hold back only its own copy: the newest list from

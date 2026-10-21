@@ -81,8 +81,11 @@ identifiers.
 advertising `urn:xmpp:jingle:jet:0`, JET-OMEMO 2 when this build has it, the
 device advertises `urn:tacky:jingle:jet-omemo:2` and the chat's OMEMO
 profiles include OMEMO 2; AES-256-GCM when the device advertises it, else
-AES-128-GCM. Otherwise XEP-0396 (AES-128-GCM) when the device advertises
-`urn:xmpp:jingle:jet-omemo:0`. A seal that cannot be made fails the session
+AES-128-GCM. To such a device in such a chat (or one whose profiles cannot
+be told) it is JET-OMEMO 2 or no JET: never XEP-0396, the file going by
+upload instead. Otherwise XEP-0396 (AES-128-GCM) when the device advertises
+`urn:xmpp:jingle:jet-omemo:0`: a chat set to OMEMO 0.3, or a device that
+advertises XEP-0396 alone. A seal that cannot be made fails the session
 and the file goes by upload (`ShipInitiate`).
 
 **Receiving** (`jinglefile.tcl:HandleSessionInitiate`, `OpenJet2`): a
@@ -91,7 +94,10 @@ and the file goes by upload (`ShipInitiate`).
 cipher of known length, and `name` equal to the content's name. The element
 is opened with `omemo decrypt_content` (a message's sessions, trust and
 healing; envelope `<from/>` the sender's bare JID, `<to/>` ours when present,
-`tacky/xmpp/modules/omemo.tcl:OpenEnvelope`). Exactly one `<secret/>` of this
+`tacky/xmpp/modules/omemo.tcl:OpenEnvelope`), and then (`OpenJet2`, since
+1.1.0-beta1) `<to/>` must be present, `<time/>` present and within five
+minutes of the clock here either way (`JET2_TIME_SKEW`, 300 s), and the
+content must hold no `<body/>`. Exactly one `<secret/>` of this
 namespace must be in the content; its `sid`, `name` and `cipher` must equal
 the session's, the content's and the `<security/>`'s; its text must decode
 (strict Base64) to key length plus 12 bytes. A device marked `untrusted` or

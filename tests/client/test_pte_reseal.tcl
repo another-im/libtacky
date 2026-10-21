@@ -100,6 +100,8 @@ test pte-reseal-new-key-reseals-every-item-with-its-stamp {a new own device's se
         set tablet [::drafts_h::other $acc 888]
         ::drafts_h::publishKey $acc $phone
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $phone
+        ::drafts_h::verify $::_client $acc $tablet
         set me [::drafts_h::self $::_client]
         set ts [expr {[clock microseconds] - 60000000}]
         rs_seed $phone [list $me $phone] $ts
@@ -205,6 +207,8 @@ test pte-reseal-heals-at-ready {a key that arrived while this device was offline
         set tablet [::drafts_h::other $acc 888]
         ::drafts_h::publishKey $acc $phone
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $phone
+        ::drafts_h::verify $::_client $acc $tablet
         set me [::drafts_h::self $::_client]
         rs_seed $phone [list $me $phone] [expr {[clock microseconds] - 60000000}]
         ::drafts_h::publishKey $acc $tablet

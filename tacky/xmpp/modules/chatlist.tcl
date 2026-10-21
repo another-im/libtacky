@@ -30,7 +30,8 @@
 # XEP carries a pin for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only):
 #   <chats xmlns='urn:tacky:chatpins:0'><chat jid='J'/>...</chats>
 # in pin order, first pinned first, sealed and stamped with the list's
-# stamp. Each change here
+# stamp, and read only when signed by this device or another of ours the
+# user verified (pte_seal -signer verified). Each change here
 # stamps the list past both the clock and the stamp it had, so it is newer
 # than a list read from a device whose clock runs ahead; a newer list from
 # another device replaces this one whole. That list may name a chat this
@@ -56,9 +57,9 @@
 # `kind` is muc for a groupchat and chat for the rest; `encrypted_possible`
 # is 1 (the front ends' own groupchat rule decides the rest).
 #
-# `self` is 1 for the chat with one's own bare JID -- Saved messages
-# (STORAGE.md 6.2): a front end labels it so and draws no presence for it,
-# without comparing JIDs itself. It is a `free` entry like any chat that is
+# `self` is 1 for the chat with one's own bare JID -- Saved messages: a
+# front end labels it so and draws no presence for it, without comparing
+# JIDs itself. It is a `free` entry like any chat that is
 # in neither roster nor bookmarks, so it appears once it has a message;
 # a front end opens it by the account's bare JID before that, as it opens
 # any chat with no history yet.
@@ -66,8 +67,8 @@
 # `muted` and `muted_until` are the chat's notification policy with its
 # expiry applied (notify.tcl), `draft` and `draft_ts` its unsent text and
 # the stamp it was typed at (chatsync.tcl); both are synced to the account's
-# other devices over private PEP nodes (NOTIFY.md 2-3), and a change to
-# either re-emits the entry.
+# other devices over private PEP nodes (docs/protocol/mute-0.md,
+# drafts-0.md), and a change to either re-emits the entry.
 #
 # `callable` is 1 when the peer can take the audio call the calls module
 # places: one of its online resources resolved (XEP-0115) to caps holding
@@ -114,7 +115,8 @@ snit::type tacky_chatlist {
         $client bus subscribe $self bookmarks:<RoomState> [mymethod OnRoomState]
         # A new message, either way, brings a closed chat back.
         $client bus subscribe $self chats:<Updated> [mymethod OnNewMessage]
-        # A mute or a draft changes the row (NOTIFY.md 2-3); both carry -jid.
+        # A mute or a draft changes the row (docs/protocol/mute-0.md,
+        # drafts-0.md); both carry -jid.
         $client bus subscribe $self notify:<Settings> [mymethod OnChatUpdated]
         $client bus subscribe $self chats:<Draft> [mymethod OnChatUpdated]
         $client bus subscribe $self message:<OwnRead> [mymethod OnOwnRead]
@@ -139,13 +141,13 @@ snit::type tacky_chatlist {
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
-            -list "a pinned chats list" -stamp [mymethod pinsTs] \
+            -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
             -ahead [mymethod PinsAhead]
         set backend [$client cget -owner]
         if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
             set TagsList [$client pte_seal sync tags -node urn:tacky:tags:0 \
-                -what tags -list "a tags list" -stamp [list $backend tags ts] \
+                -what tags -list "a tags list" -signer verified -stamp [list $backend tags ts] \
                 -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote]]
             $backend tags attach $TagsList
             set Backend $backend
@@ -520,8 +522,9 @@ snit::type tacky_chatlist {
         }
         # The mute policy (notify.tcl, expiry applied) and the draft
         # (chatsync.tcl), both synced across the account's devices
-        # (NOTIFY.md 2-3): muted 0|1, muted_until "" | never | RFC 3339,
-        # draft the text ("" for none), draft_ts its microsecond stamp (0).
+        # (docs/protocol/mute-0.md, drafts-0.md): muted 0|1, muted_until
+        # "" | never | RFC 3339, draft the text ("" for none), draft_ts its
+        # microsecond stamp (0).
         set policy [$client notify get -chat $chatJid]
         dict set entry muted [dict get $policy muted]
         dict set entry muted_until [dict get $policy until]

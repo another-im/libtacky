@@ -202,6 +202,8 @@ test chatpins-newer-list-from-another-device-is-applied {a newer list another ow
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com bob@example.com cy@example.com
         $::_client chatlist pin -jid alice@example.com
         $::_client conn clear
@@ -216,6 +218,8 @@ test chatpins-remote-list-re-emits-the-rows-it-moves {a remote list re-emits eve
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com bob@example.com cy@example.com dan@example.com
         $::_client chatlist pin -jid alice@example.com
         $::_client chatlist pin -jid bob@example.com
@@ -224,6 +228,25 @@ test chatpins-remote-list-re-emits-the-rows-it-moves {a remote list re-emits eve
         chatpins_event [chatpins_from_other $other $ts {cy@example.com bob@example.com}]
         set ::chatpins_events
     } -result {alice@example.com 0 bob@example.com 2 cy@example.com 1}
+
+test chatpins-list-from-an-own-device-not-verified-is-ignored {a newer list signed by an own device that blind trust alone takes (one the server may have added to our device list) is ignored, said at debug, and changes nothing; once the user verified that device, the same list applies} \
+    {*}$chatpins_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        chatpins_roster alice@example.com bob@example.com
+        $::_client chatlist pin -jid alice@example.com
+        set before [chatpins_ts]
+        set ::chatpins_events {}
+        set item [::drafts_h::pteFromOther $::_client $other $NS_PINS current [expr {$before + 5000000}] \
+            [::tacky::core::xml::write [j chats -ns $NS_PINS { j chat -jid bob@example.com }]]]
+        chatpins_event $item
+        set ignored [list [$::_client setting get -key chatlist_pinned] $::chatpins_events \
+            [expr {[chatpins_ts] == $before}] \
+            [chatpins_logged "pte_seal: a pinned chats list on the server was ignored: signed by a device of ours the user has not verified"]]
+        ::drafts_h::verify $::_client $acc $other
+        chatpins_event $item
+        list $ignored [$::_client setting get -key chatlist_pinned]
+    } -result {{alice@example.com {} 1 1} bob@example.com}
 
 test chatpins-older-list-from-another-device-is-ignored {a list stamped no newer than ours changes nothing} \
     {*}$chatpins_env -body {
@@ -269,6 +292,8 @@ test chatpins-malformed-remote-list-is-not-read {a signed, newer item whose text
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com
         $::_client chatlist pin -jid alice@example.com
         set ::chatpins_events {}
@@ -284,6 +309,8 @@ test chatpins-remote-list-junk-is-left-out {from another device: an entry whose 
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set ts [expr {[clock microseconds] + 60000000}]
         chatpins_event [chatpins_from_other $other $ts {
             alice@example.com {} urn:tacky:tags:0 room@muc.example.com?join
@@ -297,6 +324,8 @@ test chatpins-pinned-chat-without-a-row-is-kept {a chat the remote list names th
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com bob@example.com
         set ::chatpins_events {}
         set ts [expr {[clock microseconds] + 60000000}]
@@ -312,6 +341,8 @@ test chatpins-row-appearing-later-takes-its-place {a chat pinned elsewhere whose
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com
         set ts [expr {[clock microseconds] + 60000000}]
         chatpins_event [chatpins_from_other $other $ts {ghost@example.com alice@example.com}]
@@ -323,6 +354,8 @@ test chatpins-server-list-is-read-on-ready {connecting reads the node, and a new
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com bob@example.com
         set ts [expr {[clock microseconds] + 60000000}]
         ::drafts_srv put $acc $NS_PINS current [chatpins_from_other $other $ts {bob@example.com alice@example.com}]
@@ -365,6 +398,8 @@ test chatpins-local-change-after-a-future-stamp-stays-newer {a list from a devic
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com bob@example.com
         set ts [expr {[clock microseconds] + 3600 * 1000000}]
         chatpins_event [chatpins_from_other $other $ts {alice@example.com}]
@@ -392,6 +427,8 @@ test chatpins-unstamped-pins-give-way-to-the-node-list {pins kept without a stam
     {*}$chatpins_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com bob@example.com
         $::_client setting set -key chatlist_pinned -value {alice@example.com}
         ::drafts_srv put $acc $NS_PINS current [chatpins_from_other $other 1000000 {bob@example.com}]
@@ -414,6 +451,8 @@ test chatpins-newer-list-sealed-to-other-devices-is-not-overwritten {a newer lis
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         chatpins_roster alice@example.com bob@example.com
         $::_client chatlist pin -jid alice@example.com
         ::drafts_h::settle $acc

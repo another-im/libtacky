@@ -4,7 +4,7 @@
 |---|---|
 | **Namespace** | `urn:tacky:mute:0` (PEP node and payload) |
 | **Status** | Implemented; listed under XEP-0223 in docs/features.md (no row of its own) |
-| **Since** | v0.9.9-alpha3 (under an older prefix); `urn:tacky:mute:0` since v1.0.0-alpha7; sealed since v1.0.0-alpha5; `back` since v1.0.5 |
+| **Since** | v0.9.9-alpha3 (under an older prefix); `urn:tacky:mute:0` since v1.0.0-alpha7; sealed since v1.0.0-alpha5; `back` since v1.0.5; stamp order since 1.1.0-beta1 |
 | **Code** | `tacky/xmpp/modules/chatsync.tcl` (`mute`, `unmute`, `OnSettings`, `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/modules/notify.tcl` (the policy), `tacky/xmpp/modules/push.tcl` (push mute lists) |
 | **Disco feature** | `urn:tacky:mute:0+notify` (`chatsync.tcl:constructor`) |
 | **Depends on** | XEP-0163, XEP-0223, [sealed-1.md](sealed-1.md) |
@@ -21,8 +21,12 @@ The whole list is one item; the last writer wins.
   from v0.9.9-alpha6; sealed under `sealed:1` since v1.0.0-alpha5;
   `urn:tacky:mute:0` since v1.0.0-alpha7. Old names are not read.
 - `back` added in v1.0.5; a list without it is read as before (§5).
-- An item in clear is still read and, from a device without an OMEMO
-  identity, still written.
+- An item in clear is still read (while no stamp is kept here, §5) and,
+  from a device without an OMEMO identity, still written.
+- Since 1.1.0-beta1 a sealed list is applied only when newer than the one
+  here (§5). The wire is unchanged: every sealed list ever written carries
+  its stamp on `<sealed/>`, covered by the signature, so the lists of
+  v1.0.0-alpha5 to 1.0.x are ordered the same way.
 
 ## 3. Wire format
 
@@ -65,7 +69,10 @@ Writer:
 - A mute whose end has passed is published as what the lapse made of it
   (the default, or `back`), never as the mute with its end cut off.
 - `StatePayloadOut`: sealed when this device has an OMEMO identity, else the
-  `<chats/>` in clear (logged once a connection).
+  `<chats/>` in clear (logged once a connection). Sealed, the stamp is the
+  later of the clock and one past the stamp here (a list from a device whose
+  clock runs ahead), and becomes the stamp here (the account setting
+  `chatsync_mutes_ts`, microseconds).
 - Nothing is published over a list not yet known (`Known`): until the
   node's read answers, or while its item is not readable here, a change is
   held (`HeldMutes`) and goes up over the account's list once it is read,
@@ -73,11 +80,19 @@ Writer:
 
 Reader (`StatePayloadIn`, `ApplyMuteItem`):
 
-- No PTE element: the `<chats/>` in clear is applied; an item with neither
-  empties the list.
-- A PTE element: `openPte` (signer `usable`); `UNREADABLE` marks the node
-  unreadable and it is read again on `omemo <TrustList>`; any other failure
-  changes nothing. The plaintext must be a `<chats/>` of this namespace.
+- No PTE element, so no stamp: the `<chats/>` in clear is applied, and an
+  item with neither (or a purge or delete event) empties the list, only
+  while no stamp is kept here (`chatsync_mutes_ts` 0: nothing sealed was
+  read or written on this device). Otherwise it is ignored and logged
+  ("not stamped, and a newer list was read here").
+- A PTE element: well formed and by this account (`pteEnvelope`), with a
+  stamp (else refused). A stamp no newer than the one here is ignored: an
+  older one is a replay, an equal one this device's own publish or the
+  same list sealed again for a new device. Then `openPte` (signer
+  `usable`); `UNREADABLE` marks the node unreadable and it is read again on
+  `omemo <TrustList>`; any other failure changes nothing. The plaintext
+  must be a `<chats/>` of this namespace. Applied, its stamp becomes the
+  one here.
 - The remote list is the truth: each listed chat takes its policy; an entry
   whose `jid` is no chat key is dropped; a chat no longer listed returns to
   its kind's default (`notify.tcl:DefaultPolicy`: a room muted with mentions
@@ -85,8 +100,8 @@ Reader (`StatePayloadIn`, `ApplyMuteItem`):
 - `back` is taken only on a room's entry with a numeric end. An entry
   without `back` that otherwise equals this device's keeps this device's
   `back` (an older device republishing the list).
-- A purge or delete event empties the list.
-- No stamp is compared: the mute list has no ordering a device keeps.
+- A purge or delete event empties the list, under the rule for what
+  carries no stamp.
 
 ## 6. Business rules
 
@@ -100,9 +115,12 @@ Reader (`StatePayloadIn`, `ApplyMuteItem`):
 
 - Sealed, the server sees only that the list changed and its size. In clear
   (a device without OMEMO), it reads the list.
-- Last writer wins with no stamp check, so the server can replay an older
-  list the account signed, or empty the node; the effect is notification
-  policy only.
+- The server cannot replay an older list the account signed once a device
+  holds a stamp (since 1.1.0-beta1). A device that holds none yet (a fresh
+  install, a device upgraded from 1.0.x before it reads or seals a list)
+  takes the newest it is shown, or a list in clear, which the server could
+  have written. It can withhold the item or empty the node; a device holding
+  a stamp keeps its list.
 
 ## 8. Interoperability
 

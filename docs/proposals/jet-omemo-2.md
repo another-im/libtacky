@@ -3,12 +3,12 @@
 | | |
 |---|---|
 | **Abstract** | This specification defines how to transport the secret of a Jingle Encrypted Transports (XEP-0391) session in an OMEMO 2 (XEP-0384) message, so that a file sent over Jingle is end-to-end encrypted between devices that speak OMEMO 2. |
-| **Status** | ProtoXEP, not submitted. Implemented by libtacky 1.1.0. |
+| **Status** | ProtoXEP, not submitted. Implemented by libtacky 1.1.0-beta1. |
 | **Type** | Standards Track |
 | **Namespace** | `urn:tacky:jingle:jet-omemo:2` (to be replaced by a `urn:xmpp:` namespace if the XSF accepts the document) |
 | **Dependencies** | XMPP Core, XEP-0030, XEP-0166, XEP-0234, XEP-0384 (0.9 or later), XEP-0391, XEP-0420 |
 | **Supersedes** | None. XEP-0396 stays the profile for OMEMO 0.3 (`eu.siacs.conversations.axolotl`). |
-| **Version** | 0.0.1 (2026-10-21) |
+| **Version** | 0.0.2 (2026-10-21) |
 
 ## 1. Introduction
 
@@ -186,9 +186,13 @@ and:
    one it supports;
 2. decrypts the OMEMO 2 message as it would a message from Juliet, including
    the XEP-0420 checks: `<from/>` names the bare JID the session-initiate came
-   from, `<to/>` names Romeo's bare JID, and the time is acceptable;
-3. finds exactly one `<secret/>` of this namespace in the envelope's
-   `<content/>`, and checks that its `sid` is the Jingle session's id, its
+   from, `<to/>` is present and names Romeo's bare JID, and `<time/>` is
+   present and no more than five minutes before or after Romeo's clock (a
+   session-initiate is processed as it arrives, so its secret was sealed
+   moments before; the window allows for clock skew and slow delivery, and
+   bounds how long a captured envelope stays usable);
+3. checks that the envelope's `<content/>` holds no `<body/>`, finds exactly
+   one `<secret/>` of this namespace in it, and checks that its `sid` is the Jingle session's id, its
    `name` the content's name and its `cipher` the `<security/>` element's
    cipher;
 4. decodes the secret and checks that it is as long as the cipher's key plus
@@ -228,12 +232,16 @@ terminate the session with the reason `<security-error/>`:
    that names XEP-0396 or OMEMO 0.3.
 6. The OMEMO 2 message MUST be a full OMEMO 2 message with a payload (never
    an empty OMEMO message) whose XEP-0420 envelope carries `<from/>`, `<to/>`
-   and `<rpad/>` as XEP-0384 requires, and SHOULD carry `<time/>`. Its
-   `<content/>` MUST NOT carry a `<body/>`; a receiver ignores elements of
-   other namespaces in it.
+   and `<rpad/>` as XEP-0384 requires, and `<time/>` stamped when the
+   secret is sealed. Its `<content/>` MUST NOT carry a `<body/>`, and a
+   receiver MUST refuse an envelope whose `<content/>` does; a receiver
+   ignores elements of other namespaces in it.
 7. The receiver MUST check the envelope's affixes as XEP-0384 and XEP-0420
-   require for a one-to-one message, and MUST refuse a secret whose `sid`,
-   `name` or `cipher` does not match the session, the content and the
+   require for a one-to-one message, and more: `<to/>` MUST be present (a
+   one-to-one message may leave it out; a secret may not) and name the
+   receiver's bare JID, and `<time/>` MUST be present and within five
+   minutes of the receiver's clock either way. It MUST refuse a secret whose
+   `sid`, `name` or `cipher` does not match the session, the content and the
    `<security/>` element.
 8. The receiver SHOULD apply its OMEMO trust policy to the sending device as
    it would to a message: a secret from a device the user has distrusted
@@ -242,11 +250,15 @@ terminate the session with the reason `<security-error/>`:
    receiving device, and a repeated session-initiate with the same element
    will not open again. An initiator that needs a new session sends a new
    secret.
-10. An entity that speaks both OMEMO versions SHOULD use this profile when
+10. An entity that speaks both OMEMO versions MUST use this profile when
     the chat with the responder is encrypted with OMEMO 2 and the responder
-    advertises `urn:tacky:jingle:jet-omemo:2`, and XEP-0396 when the chat
-    is encrypted with OMEMO 0.3 and the responder advertises
-    `urn:xmpp:jingle:jet-omemo:0`. XEP-0396 is used with AES-128-GCM.
+    advertises `urn:tacky:jingle:jet-omemo:2`, and MUST NOT fall back to
+    XEP-0396 there: if it cannot produce this profile's envelope, rule 11
+    applies. It uses XEP-0396 when the chat is encrypted with OMEMO 0.3 and
+    the responder advertises `urn:xmpp:jingle:jet-omemo:0`, and MAY use it
+    in a chat encrypted with OMEMO 2 toward a responder that advertises
+    `urn:xmpp:jingle:jet-omemo:0` but not this profile (see Downgrade).
+    XEP-0396 is used with AES-128-GCM.
 11. A sender that cannot produce the envelope element (no OMEMO 2 session can
     be built with any of the responder's devices, the user's trust settings
     exclude them all) MUST NOT send the file unencrypted under JET's
@@ -311,7 +323,11 @@ profile, and the profile names the OMEMO version.
   SHOULD apply the protection against OMEMO version downgrade it applies to
   messages (for example, not writing OMEMO 0.3 to a device proven to speak
   OMEMO 2), and SHOULD NOT fall back to an unencrypted transfer in a chat
-  encrypted with OMEMO.
+  encrypted with OMEMO. A sender never steps down to XEP-0396 on its own
+  account toward a device that advertises this profile in a chat encrypted
+  with OMEMO 2 (rule 10); toward a device that advertises XEP-0396 alone it
+  may, which is the downgrade an attacker who edits capabilities can still
+  cause, and the file then stays end-to-end encrypted under OMEMO 0.3.
 - **Trust.** The trust the user placed in the sending device is the trust
   the received file deserves; clients SHOULD show it as they show it for a
   message.

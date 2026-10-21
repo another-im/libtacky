@@ -145,6 +145,8 @@ test autofetch-newer-list-from-another-device-is-applied {a newer list another o
     {*}$af_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         tacky autofetch add -host mine.example
         set ::af_events {}
         set ts [expr {[tacky setting get -key autofetch_hosts_ts] + 5000000}]
@@ -153,6 +155,25 @@ test autofetch-newer-list-from-another-device-is-applied {a newer list another o
         list [tacky autofetch hosts] $::af_events \
             [expr {[tacky setting get -key autofetch_hosts_ts] == $ts}]
     } -result {{phone.example upload.example.net} {{phone.example upload.example.net}} 1}
+
+test autofetch-list-from-an-own-device-not-verified-is-ignored {a newer list signed by an own device that blind trust alone takes (one the server may have added to our device list) is ignored, said at debug, and changes nothing; once the user verified that device, the same list applies} \
+    {*}$af_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        tacky autofetch add -host mine.example
+        set before [tacky setting get -key autofetch_hosts_ts]
+        set ::af_events {}
+        set ts [expr {$before + 5000000}]
+        set item [::drafts_h::pteFromOther $::_client $other $NS_AF current $ts \
+            [::tacky::core::xml::write [j hosts -ns $NS_AF { j host -name planted.example }]]]
+        ::drafts_h::event $::_client $acc $NS_AF current $item
+        set ignored [list [tacky autofetch hosts] $::af_events \
+            [expr {[tacky setting get -key autofetch_hosts_ts] == $before}] \
+            [llength [lsearch -all -glob $::af_log "pte_seal: a host list on the server was ignored: signed by a device of ours the user has not verified"]]]
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::event $::_client $acc $NS_AF current $item
+        list $ignored [tacky autofetch hosts]
+    } -result {{mine.example {} 1 1} planted.example}
 
 test autofetch-older-list-from-another-device-is-ignored {a list stamped no newer than ours changes nothing} \
     {*}$af_env -body {
@@ -190,6 +211,8 @@ test autofetch-remote-junk-is-left-out {from another device: a name that is no h
     {*}$af_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_AF current \
             [af_from_other $other $ts {good.example "bad host" https://x.example good.example GOOD.example. {}}]
@@ -200,6 +223,8 @@ test autofetch-server-list-is-read-on-ready {connecting reads the node, and a ne
     {*}$af_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_srv put $acc $NS_AF current [af_from_other $other $ts {phone.example}]
         $::_client conn fire_ready 0

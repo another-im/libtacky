@@ -4,7 +4,7 @@
 |---|---|
 | **Namespace** | `urn:tacky:pins:0` (PEP node and payload) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
-| **Since** | v0.9.9-alpha6 (as `urn:libtacky:pins:0`); `urn:tacky:pins:0` since v1.0.0-alpha7; sealed since v1.0.0-alpha5 |
+| **Since** | v0.9.9-alpha6 (as `urn:libtacky:pins:0`); `urn:tacky:pins:0` since v1.0.0-alpha7; sealed since v1.0.0-alpha5; stamp order since 1.1.0-beta1 |
 | **Code** | `tacky/xmpp/modules/chatsync.tcl` (`pin_message`, `unpin_message`, `pinned_messages`, `PinId`, `PublishPins`, `ApplyPinsItem`) |
 | **Disco feature** | `urn:tacky:pins:0+notify` (`chatsync.tcl:constructor`) |
 | **Depends on** | XEP-0163, XEP-0223, XEP-0359 (message ids), [sealed-1.md](sealed-1.md) |
@@ -18,8 +18,10 @@ Pins are the account's own: nothing is sent to the chat's peer.
 
 `urn:libtacky:pins:0` from v0.9.9-alpha6; sealed since v1.0.0-alpha5;
 `urn:tacky:pins:0` since v1.0.0-alpha7. The old name is not read. An item in
-clear is still read and, from a device without an OMEMO identity, still
-written.
+clear is still read (while no stamp is kept here) and, from a device without
+an OMEMO identity, still written. Since 1.1.0-beta1 a sealed list is applied
+only when newer than the one here; the wire is unchanged (the stamp on
+`<sealed/>`, which every sealed list carries).
 
 ## 3. Wire format
 
@@ -59,16 +61,18 @@ Writer: `pin_message` appends `{id, at}` unless the id is pinned already;
 `unpin_message` removes every pin naming the message by any of its ids (or
 resolving to its timestamp). The list is kept in the account's settings
 (`chatsync_pins`), published whole (`PublishPins`), sealed or in clear
-(`StatePayloadOut`), and `chats <PinnedMessages>` is emitted per chat. As
+(`StatePayloadOut`: sealed, stamped past the clock and the stamp here,
+which it becomes, the account setting `chatsync_pins_ts`), and
+`chats <PinnedMessages>` is emitted per chat. As
 with the mute list, a change made before the node's list is known is held
 (`HeldPins`) and goes up over it once known.
 
 Reader (`StatePayloadIn`, `ApplyPinsItem`): the same rules as the
-[mute list](mute-0.md#5-processing). The remote list replaces the local one,
+[mute list](mute-0.md#5-processing), stamp order included (`chatsync_pins_ts`). The remote list replaces the local one,
 held chats excepted; entries whose `jid` is no chat key, and `<message/>`s
 without an `id`, are dropped; an unparseable `at` reads as 0. Every chat
 whose pins moved is told (`<PinnedMessages>`). A purge or delete empties
-the list.
+the list while no stamp is kept here.
 
 ## 6. Business rules
 
@@ -79,8 +83,10 @@ the list.
 ## 7. Security considerations
 
 Sealed, the server sees the list's size and changes only; in clear, it
-reads which messages are pinned. No stamp is compared, so an older list the
-account signed can be replayed. See [sealed-1.md §7](sealed-1.md#7-security-considerations).
+reads which messages are pinned. A sealed list no newer than the one here
+is never applied, so the server cannot replay an older one the account
+signed to a device that holds a stamp; one that holds none yet takes the
+newest it is shown. See [sealed-1.md §7](sealed-1.md#7-security-considerations).
 
 ## 8. Interoperability
 

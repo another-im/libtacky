@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Namespace** | `urn:tacky:pie:0`, inside a XEP-0227 document (`urn:xmpp:pie:0`) |
-| **Status** | Implemented. A file format, not on the XMPP wire. features.md: the XEP-0227 row, 🔵 MOSTLY |
+| **Status** | Implemented. A file format, not on the XMPP wire. features.md: its own row and the XEP-0227 row, 🔵 MOSTLY |
 | **Since** | libtacky v0.9.9-alpha3 under an older prefix (urn:tacky: name since v1.0.0-alpha7) |
 | **Code** | `tacky/xmpp/modules/backup.tcl` (`export`, `WriteDocument`, `WriteUser`, `RowExtension`, `import`, `ImportClientChild`, `ImportArchived`, `RowFromResult`) |
 | **Disco feature** | none |
@@ -37,8 +37,7 @@ Requirements:
 - Additions under `:0` without a namespace bump (an older reader ignores
   them): `sticker`, `sticker-pack` attributes on `<row/>` and the
   `<sticker-pack/>` child (v1.0.6), `sticker-pack-uri` (v1.0.8), `published`
-  and `replaces` on `<sticker-pack/>` (v1.1.0-beta1; the code's comments call
-  it 1.0.9). A document without `published` imports the pack as not
+  and `replaces` on `<sticker-pack/>` (v1.1.0-beta1). A document without `published` imports the pack as not
   published, so the next sign-in publishes it again.
 - The sealed container is version 2 (`AIMBAK2`); version 1 (`AIMBAK1`, a
   SQLCipher-page backup) is refused.

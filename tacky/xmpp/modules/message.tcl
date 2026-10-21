@@ -3168,7 +3168,7 @@ snit::type tacky_message {
     # room's groupchat with OMEMO on for the room (omemo.tcl: a
     # members-only, non-anonymous room, on unless switched off), else ''
     # (plaintext). The omemo module owns the per-chat toggle.
-    # The chat with oneself (Saved messages, STORAGE.md 6.2) is no
+    # The chat with oneself (Saved messages) is no
     # exception: the omemo module seals every message for the sending
     # device too (its session with itself), so a device with no other
     # still encrypts a note to itself, and a send that cannot be sealed
@@ -3351,8 +3351,8 @@ snit::type tacky_message {
         $client emit message <New> \
             -jid $opts(-chat) -message $dbMsg
         $self EmitTail $opts(-chat)
-        # The draft went with the message (NOTIFY.md 3): the chat's other
-        # devices learn it through the drafts node's retraction.
+        # The draft went with the message (docs/protocol/drafts-0.md): the
+        # chat's other devices learn it through the drafts node's retraction.
         catch {$client chatsync clearDraft $opts(-chat)}
         # Writing here means we have read what was above.
         $self AdvanceOwnRead $opts(-chat) [dict get $dbMsg timestamp]
