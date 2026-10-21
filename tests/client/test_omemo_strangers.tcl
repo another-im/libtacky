@@ -260,6 +260,38 @@ test omemo-strangers-a-contacts-prekey-message-is-read-and-answered \
             [::os::devices $::os::ROMEO] [::os::count omemo <DecryptFailed>]
     } -result {psst {} {{iq 0} {message 1}} 4242 0}
 
+# A transport's users (message.tcl StrangerBlocked, allow_transports):
+# romeo is no roster item, but his domain is a gateway we are subscribed to.
+test omemo-strangers-a-subscribed-transports-user-is-read \
+    {with the rule closed a sealed message from a user of a gateway in the roster at both is read and answered as a contact's} \
+    {*}$::os::common -body {
+        ::os::up
+        ::os::romeoOffers
+        ::os::romeoLearnsJuliet
+        $::_client roster StoreItem [j item -jid montague.lit -subscription both]
+        $::_client conn clear
+        set ::_emitted {}
+        $::_client conn feed [::os::romeoSends "psst"]
+        ::os::settle
+        list [::os::rows $::os::ROMEO] [::os::blocked] [::os::sentTo $::os::ROMEO] \
+            [::os::devices $::os::ROMEO] [::os::count omemo <DecryptFailed>]
+    } -result {psst {} {{iq 0} {message 1}} 4242 0}
+
+test omemo-strangers-a-transport-subscribed-only-from-vouches-for-nobody \
+    {a gateway in the roster at from does not admit its users: the sealed message is not read and is told as <Blocked>} \
+    {*}$::os::common -body {
+        ::os::up
+        ::os::romeoOffers
+        ::os::romeoLearnsJuliet
+        $::_client roster StoreItem [j item -jid montague.lit -subscription from]
+        $::_client conn clear
+        set ::_emitted {}
+        $::_client conn feed [::os::romeoSends "psst"]
+        ::os::settle
+        list [::os::blocked] [::os::sentTo $::os::ROMEO] [::os::devices $::os::ROMEO] \
+            [::os::rows $::os::ROMEO]
+    } -result {{{-from romeo@montague.lit -reason stranger}} {} {} {}}
+
 test omemo-strangers-a-stranger-admitted-later-is-read-from-then-on \
     {what a stranger sent before the subscription is gone, as a plaintext would be; the first message after it is read and answered, and the contact's device list asked for} \
     {*}$::os::common -body {
