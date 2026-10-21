@@ -314,7 +314,7 @@ rust:
 ##   (TACKY_OMEMO_A below), so it does not depend on this one.
 tacky-crypto: $(TACKY_CRYPTO_A)
 
-$(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
+$(TACKY_CRYPTO_A): $(wildcard $(TACKY_CRYPTO_DIR)/src/*.rs $(TACKY_CRYPTO_DIR)/src/*/*.rs) $(TACKY_CRYPTO_DIR)/Cargo.toml $(TACKY_CRYPTO_DIR)/Cargo.lock
 	$(CARGO) build $(TACKY_CRYPTO_CARGO) --release --lib
 
 ## tls-test-server: the HTTPS peer of the tacky::core::net::tls and tacky::http suites (the
@@ -849,6 +849,30 @@ test-crypto: crypto
 	$(call tackycrypto-link,$(TACKYCRYPTO_FAULTS)/tackycrypto.so,-I$(TACKY_CRYPTO_DIR)/include \
 	    $(EXT_SRC)/crypto/tests/crypto_faults.c $(TACKYCRYPTO_FAULT_WRAP))
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto_faults.tcl $(abspath $(TACKYCRYPTO_FAULTS))
+
+## test-otr-interop: the OTR v3 engine (tacky/xmpp/otr.tcl over tacky::crypto)
+##   against independent implementations, tests/otr-interop/interop.py: libotr
+##   4.1.1 (C, the reference; libotr_peer.c, built here) and AG Projects'
+##   python3-otr 2.1 (pure Python) through the AKE from either side,
+##   fingerprints and the ssid, data both ways, a re-key across many messages,
+##   fragments both ways, SMP from either side with and without a question,
+##   failing on a wrong secret, aborted, and the session ended from either
+##   side; python-potr 1.0.2, which speaks OTR v2 only, for the refusal both
+##   ways. Runs in the otr image, after `make crypto` in the build image:
+##       docker/run.sh make crypto && docker/run.sh otr make test-otr-interop
+##   Not part of the gate (its peers are not in the build image).
+OTR_INTEROP_DIR := $(TACKY_DIR)/_build/otr-interop
+.PHONY: test-otr-interop
+test-otr-interop:
+	mkdir -p $(OTR_INTEROP_DIR)
+	$(CC) -O1 -g -Wall -Werror -o $(OTR_INTEROP_DIR)/libotr_peer $(TACKY_DIR)/tests/otr-interop/libotr_peer.c \
+	    $$(pkg-config --cflags --libs libotr)
+	python3 $(TACKY_DIR)/tests/otr-interop/interop.py --root $(abspath $(TACKY_DIR)) --peer libotr \
+	    --cmd $(OTR_INTEROP_DIR)/libotr_peer
+	python3 $(TACKY_DIR)/tests/otr-interop/interop.py --root $(abspath $(TACKY_DIR)) --peer pyotr \
+	    --cmd 'python3 $(abspath $(TACKY_DIR))/tests/otr-interop/pyotr_peer.py'
+	python3 $(TACKY_DIR)/tests/otr-interop/interop.py --root $(abspath $(TACKY_DIR)) --peer potr \
+	    --cmd 'python3 $(abspath $(TACKY_DIR))/tests/otr-interop/potr_peer.py'
 
 # ---------------------------------------------------------------------------
 # The one native media backend MEDIA_BACKEND names (tacky-media's

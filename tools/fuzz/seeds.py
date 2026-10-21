@@ -211,6 +211,26 @@ def keyring_crypto():
     put("tacky-crypto", "crypto_ffi", "ed-to-x", op(4, 0, b"", b"", b"", 0, bytes(range(32))))
     put("tacky-crypto", "crypto_ffi", "x25519", op(5, 0, k32, b"", b"", 0, b"\x09" + bytes(31)))
 
+    # crypto_otr: [op] data -- a D-H key, a PUBKEY and signature, an AKE MAC,
+    # SMP messages 1 to 4 (shaped right, their proofs wrong).
+    p = int("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DD"
+            "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
+            "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F"
+            "83655D23DCA3AD961C62F356208552BB9ED529077096966D670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF", 16)
+
+    def mpi(n):
+        b = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+        return struct.pack(">I", len(b)) + b
+
+    gx = pow(2, 0x1234567890ABCDEF, p)
+    put("tacky-crypto", "crypto_otr", "dh-key", b"\x00" + mpi(gx))
+    pubkey = b"\x00\x00" + mpi(gx) + mpi((1 << 159) + 7) + mpi(2) + mpi(gx - 5)
+    put("tacky-crypto", "crypto_otr", "dsa-verify", b"\x01" + struct.pack(">H", len(pubkey)) + pubkey + bytes(32) + bytes(range(40)))
+    put("tacky-crypto", "crypto_otr", "ake-mac", b"\x02\x02" + bytes(20) + b"data")
+    put("tacky-crypto", "crypto_otr", "open-commit", b"\x07" + bytes(range(16)) + bytes(32) + mpi(gx))
+    for step, count in ((3, 6), (4, 11), (5, 8), (6, 3)):
+        put("tacky-crypto", "crypto_otr", f"smp-{step - 2}", bytes([step]) + struct.pack(">I", count) + b"".join(mpi(gx + i) for i in range(count)))
+
 
 # ---- tacky-media --------------------------------------------------------------
 

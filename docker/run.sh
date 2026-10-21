@@ -27,10 +27,10 @@ set -euo pipefail
 
 profile=linux
 case ${1-} in
-    linux|windows) profile=$1; shift ;;
+    linux|windows|otr) profile=$1; shift ;;
 esac
 if [ "$#" -lt 1 ]; then
-    echo "usage: docker/run.sh [linux|windows] <command...>" >&2
+    echo "usage: docker/run.sh [linux|windows|otr] <command...>" >&2
     exit 2
 fi
 

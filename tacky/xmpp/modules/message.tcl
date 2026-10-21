@@ -1518,6 +1518,7 @@ snit::type tacky_message {
         }
         if {![$self ChatStatesEnabled]} return
         if {$opts(-chat) eq ""} return
+        if {[$self SecretChat $opts(-chat)]} return
         set state $opts(-state)
         if {[IsRoomChatJid $opts(-chat)]} {
             regsub {\?join$} $opts(-chat) {} roomJid
@@ -3245,6 +3246,7 @@ snit::type tacky_message {
     tackymethod send {args} {
         array set opts {-mentions {}}
         array set opts $args
+        if {[$self SecretChat $opts(-chat)]} { return [$client otr Send {*}[array get opts]] }
         set opts(-body) [XmlText $opts(-body)]
         set mentions [$self ResolveMentions $opts(-chat) \
             [CheckMentions $opts(-body) $opts(-mentions)]]
@@ -3445,6 +3447,7 @@ snit::type tacky_message {
             -thread "" -thread_parent ""}
         array set opts $args
         set chatJid $opts(-chat)
+        $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
         # lost the bytes on the way (Android's file_put once handed over an
         # empty file) would otherwise send an empty attachment for good.
@@ -3517,6 +3520,7 @@ snit::type tacky_message {
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent ""}
         array set opts $args
         set chatJid $opts(-chat)
+        $self RefuseSecret $chatJid "an album"
         set files $opts(-files)
         if {[llength $files] < 2} {
             error "send_album: an album is two files or more"
@@ -4105,6 +4109,7 @@ snit::type tacky_message {
     tackymethod retry_upload {args} {
         array set opts $args
         set chatJid $opts(-chat)
+        $self RefuseSecret $chatJid "a file"
         set ts $opts(-timestamp)
         set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
         if {$row eq "" || ![dict exists $row content] \
@@ -4359,6 +4364,7 @@ snit::type tacky_message {
     # even if the per-chat toggle was flipped off in the meantime.
     method RetrySend {msg} {
         set chatJid [dict get $msg chat_jid]
+        if {[$self SecretChat $chatJid]} { return [$client otr Resend $msg] }
         set body    [dict get $msg body]
         set oid     [dict get $msg own_id]
         # double check encryption desire
@@ -4697,6 +4703,7 @@ snit::type tacky_message {
     # marker, only the read point.
     tackymethod mark_displayed {args} {
         array set opts $args
+        if {[$self SecretChat $opts(-chat)]} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
         if {[IsRoomChatJid $opts(-chat)]} {
@@ -5002,6 +5009,7 @@ snit::type tacky_message {
     # a delta); toggling off the last emoji sends an empty <reactions/>.
     tackymethod react {args} {
         array set opts $args
+        $self RefuseSecret $opts(-chat) "a reaction"
         if {![reaction_is_one_emoji $opts(-emoji)]} {
             error "react: \"$opts(-emoji)\" is not one emoji"
         }
@@ -5022,6 +5030,7 @@ snit::type tacky_message {
     # clear_reactions -chat $chatJid -timestamp $targetTs — drop all our reactions.
     tackymethod clear_reactions {args} {
         array set opts $args
+        $self RefuseSecret $opts(-chat) "a reaction"
         $self SetReactions $opts(-chat) $opts(-timestamp) {}
     }
 
@@ -5033,6 +5042,7 @@ snit::type tacky_message {
     tackymethod edit {args} {
         array set opts $args
         set chatJid $opts(-chat)
+        if {[$self SecretChat $chatJid]} { return [$client otr Edit {*}$args] }
         set targetId [$self CorrectionAnchorId $chatJid $opts(-timestamp)]
         if {$targetId eq ""} return
         set newBody [XmlText $opts(-body)]
@@ -5097,6 +5107,8 @@ snit::type tacky_message {
     # copy is refused rather than sent without its picture.
     tackymethod forward {args} {
         array set opts $args
+        $self RefuseSecret $opts(-chat) "forwarding"
+        $self RefuseSecret $opts(-to) "forwarding"
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq ""} { error "no such message" }
         set target   $opts(-to)
@@ -5358,6 +5370,7 @@ snit::type tacky_message {
     tackymethod retract {args} {
         array set opts $args
         set chatJid $opts(-chat)
+        if {[$self SecretChat $chatJid]} { return [$client otr Retract {*}$args] }
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
         # groupchat; the origin-id until the room's echo brings one, which
@@ -6509,6 +6522,9 @@ snit::type tacky_message {
         if {[xsearch $msgNode -get @type] eq "error"} {
             return [dict create verdict drop timestamp $ts]
         }
+        if {[$self SecretArchived $msgNode]} {
+            return [dict create verdict drop timestamp $ts]
+        }
         # A room relaying that someone declined our invite: live, muc claims
         # it first (<Decline>); the archive's copy would otherwise be filed
         # under the room's bare JID as a 1:1 chat with the room.
@@ -7092,6 +7108,33 @@ snit::type tacky_message {
     # in place (edited body, the "(edited)" marker). Reserved for genuine
     # content changes; send-status and upload transitions go through <Status>,
     # retractions through <Retracted>.
+    # -- Secret chats (OTR v3, otr.tcl) ----------------------------------
+    #
+    # A secret chat's JID is the peer's full JID, and every write to one is
+    # otr.tcl's: `send`, `edit` and `retract` go through its session, a
+    # retry too (RetrySend), and what OTR cannot carry -- a file, an album,
+    # a reaction, a forward in or out -- is refused with {OTR REFUSED
+    # secret}, never sent in clear. No marker, MDS read point or chat state
+    # goes out for one (the read point stays on this device), and an OTR
+    # body in the archive is a secret chat's, never stored here (Classify).
+
+    method SecretChat {chatJid} {
+        expr {![catch {$client otr isSecretChat $chatJid} s] && $s}
+    }
+
+    method RefuseSecret {chatJid what} {
+        if {[$self SecretChat $chatJid]} { $client otr RefuseWrite $what }
+    }
+
+    method SecretArchived {msgNode} {
+        expr {![catch {$client otr claimsArchived $msgNode} s] && $s}
+    }
+
+    method SecretRead {chatJid ts} {
+        $self AdvanceOwnRead $chatJid $ts
+        return
+    }
+
     method EmitMessagePatch {chatJid targetTs} {
         set dbMsg [lindex [$messagestore get ids $chatJid [list $targetTs]] 0]
         if {$dbMsg eq ""} return

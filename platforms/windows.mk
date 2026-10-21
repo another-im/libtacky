@@ -301,7 +301,7 @@ $(W_RUST_FFI): $(W_RUST_SRCS) | check-mingw
 # tacky-crypto: a workspace of its own (tacky-crypto/Cargo.toml), so
 # its manifest is named; pure Rust, so the linker is all it needs.
 W_TACKY_CRYPTO_DIR := $(TACKY_DIR)/tacky-crypto
-$(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs) $(W_TACKY_CRYPTO_DIR)/Cargo.toml $(W_TACKY_CRYPTO_DIR)/Cargo.lock | check-mingw
+$(W_TACKY_CRYPTO): $(wildcard $(W_TACKY_CRYPTO_DIR)/src/*.rs $(W_TACKY_CRYPTO_DIR)/src/*/*.rs) $(W_TACKY_CRYPTO_DIR)/Cargo.toml $(W_TACKY_CRYPTO_DIR)/Cargo.lock | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) --manifest-path $(W_TACKY_CRYPTO_DIR)/Cargo.toml \

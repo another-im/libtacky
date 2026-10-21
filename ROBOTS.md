@@ -171,7 +171,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   client), the element view, the C ABI (`ffi/`, headers
   `include/tacky_core.h` and `tacky_ffi.h`). `tacky-keyring`: the vault.
   `tacky-crypto`: the primitives (digests, HMAC, HKDF, PBKDF2, AES,
-  X25519) the tacky::crypto package, SQLCipher and the ratchet run on.
+  X25519) the tacky::crypto package, SQLCipher and the ratchet run on, and
+  OTR's keys, DSA and SMP (`src/otr/`) the secret chats run on.
   `tacky-omemo`: OMEMO 0.3's and OMEMO 2's X3DH, Double Ratchet and XEdDSA,
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
 - `ext/*`: four stubs-linked Tcl extensions over one shared header layer
@@ -466,6 +467,37 @@ SQLCipher's provider and the ratchet. LibreSSL stays only for
 libdatachannel's DTLS, built and patched privately inside
 `tacky-media`; rustls has no DTLS. New crypto goes on tacky-crypto,
 never on libcrypto calls. The bar for crypto code is 100 % line coverage.
+
+**OTR secret chats (2026-10-21, since 1.1.0).** The user: "OTR and OMEMO are
+separate features ... we start OTRv3 secret chat with verification with SMP
+protocol and this chat is truly off the record and won't sync between
+devices"; "rewrite OTR in TCL using crypto primitives in rust". Three layers:
+`tacky-crypto/src/otr/` holds every key and secret behind four objects
+(`tacky_otr_dsa_t`: DSA-1024, domain parameters by crypto-primes, signatures
+over a MAC taken mod q with RFC 6979's nonce; `tacky_otr_dh_t`: a 1536-bit
+MODP pair with the AKE's commitment r and derived keys used by name;
+`tacky_otr_keys_t`: a data-phase pairing; `tacky_otr_smp_t`: SMP's four
+steps), all on crypto-bigint's constant-time arithmetic and wiped on drop,
+`tacky::crypto::otr::*` binding them; `tacky/xmpp/otr.tcl`
+(`tacky::xmpp::otr`) speaks the protocol (AKE, data messages, re-keying,
+MAC reveal, fragments, TLVs, SMP's state machine, heartbeat, instance tags;
+version 3 only) with no XMPP, so the interop harness drives it bare; and
+`tacky/xmpp/modules/otr.tcl` is the secret chat: a chat of its own keyed by
+the peer's full JID (so chatlist, author, chatsync, notify, backup and
+message.tcl ask `otr isSecretChat` wherever a JID with a resource would read
+as a room PM), every stanza off the record on the wire (XEP-0334 hints,
+`<private/>`, XEP-0380, no receipts, markers or chat states), its rows
+`encryption otr` kept out of the full-text index (storage.tcl's
+FTS_TRIGGERS), backups, the chat sync and notification text, an incoming
+offer a pending request (`-accept 0` holds it in the engine) the user
+accepts, never started alone. Sessions live in memory; the accepted chats
+and the DSA key are kept (module_state `otr`, otr_key). Interop is the gate:
+`docker/run.sh otr make test-otr-interop` (docker/otr.Dockerfile, a test-only
+image) runs libotr 4.1.1 and AG Projects' python3-otr 2.1 against
+`tests/otr-interop/tacky_peer.tcl` both ways; python-potr 1.0.2 speaks
+version 2 only and is the refusal check. python3-otr 2.1.0 cannot reassemble
+fragments under Python 3 (it matches a str pattern against bytes); its peer
+converts at that seam.
 
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,

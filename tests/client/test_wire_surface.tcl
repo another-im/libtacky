@@ -230,12 +230,14 @@ proc isArgs {module method} {
         omemo/set_auto_trust        { return [list acc $A enabled 1] }
         omemo/set_mode              { return [list acc $A jid $P mode auto] }
         omemo/trust_list            { return [list acc $A jid $P] }
+        otr/accept                  { return [list acc $A jid $P/phone] }
+        otr/decline                 { return [list acc $A jid $P/phone] }
         otr/end                     { return [list acc $A jid $P/phone] }
         otr/fingerprint             { return [list acc $A] }
         otr/forget                  { return [list acc $A jid $P/phone] }
         otr/resources               { return [list acc $A jid $P] }
         otr/smp_abort               { return [list acc $A jid $P/phone] }
-        otr/smp_answer              { return [list acc $A jid $P/phone secret s3cret] }
+        otr/smp_respond             { return [list acc $A jid $P/phone secret s3cret] }
         otr/smp_start               { return [list acc $A jid $P/phone secret s3cret question {Our first city?}] }
         otr/start                   { return [list acc $A jid $P/phone] }
         otr/state                   { return [list acc $A jid $P/phone] }
@@ -483,7 +485,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 404 answered}
+    } -result {all 406 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

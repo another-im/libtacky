@@ -1,0 +1,565 @@
+# tacky_otr (tacky/xmpp/modules/otr.tcl): OTR v3 secret chats between two
+# clients, juliet (c) and romeo (d), each on a mock connection, with this
+# file playing the servers in between: what one writes is stamped with its
+# full JID and fed to the other. Every message is built by one real engine
+# (tacky::xmpp::otr over tacky-crypto) and read by the other, and every row,
+# event, chat-list entry and wire stanza asserted on is the one a user meets.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+namespace eval ::otrt {
+    variable JBARE juliet@capulet.lit
+    variable JFULL juliet@capulet.lit/balcony
+    variable RBARE romeo@montague.lit
+    variable RFULL romeo@montague.lit/garden
+    # Every <message/> that crossed the wire, per sender, in order.
+    variable Wire
+}
+
+set ::otrt::common [tacky_env -mock conn -capture-emit 1 \
+    -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony} \
+    -extra-setup {
+        tacky_client d -host montague.lit -port 5222 -username romeo -password pass -resource garden
+        foreach {cl full} [list c $::otrt::JFULL d $::otrt::RFULL] {
+            $cl conn configure -bound-jid $full
+            $cl conn fire_ready 0
+            $cl conn clear
+        }
+        # Contacts of each other: a stranger's query opens nothing (rule 2).
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] $::otrt::RBARE \
+            -subscription both -name Romeo]]
+        [d store] commit [list [::tacky::core::storage::op_roster_put [d account_id] $::otrt::JBARE \
+            -subscription both -name Juliet]]
+        array unset ::otrt::Wire
+        array set ::otrt::Wire {c {} d {}}
+        # The clients' owner, which the installation settings (otr_enabled,
+        # notify_delay_ms) are read through, is this fixture's backend.
+        if {[info commands ::tacky::backend] eq ""} { interp alias {} ::tacky::backend {} tacky }
+        set ::_emitted {}
+    } -extra-cleanup {
+        catch {d destroy}
+        catch {[c cget -owner] setting set -key otr_enabled -value ""}
+        catch {[c cget -owner] setting set -key notify_delay_ms -value ""}
+        catch {interp alias {} ::tacky::backend {}}
+    }]
+
+# The servers: every <message/> either client wrote goes to the other with
+# the sender's full JID stamped on, until a round carries nothing.
+proc ::otrt::pump {{rounds 40}} {
+    variable Wire
+    set moved 1
+    for {set i 0} {$i < $rounds && $moved} {incr i} {
+        update
+        set moved 0
+        foreach {src dst} {c d d c} {
+            set stanzas [$src conn get_written]
+            $src conn clear
+            foreach s $stanzas {
+                if {[dict get $s tag] ne "message"} continue
+                dict set s attrs from [$src cget -jid]
+                lappend Wire($src) $s
+                $dst conn feed $s
+                set moved 1
+            }
+        }
+        update
+    }
+}
+
+proc ::otrt::events {acc module event} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lindex $e 0] ne $module || [lindex $e 1] ne $event} continue
+        set d [lrange $e 2 end]
+        if {[dict exists $d -acc] && [dict get $d -acc] ne $acc} continue
+        lappend out $d
+    }
+    return $out
+}
+proc ::otrt::last {acc module event} { lindex [events $acc $module $event] end }
+
+# juliet asks, romeo accepts, the AKE runs.
+proc ::otrt::ake {} {
+    variable RFULL
+    variable JFULL
+    c otr start -jid $RFULL
+    pump
+    d otr accept -jid $JFULL
+    pump
+}
+
+proc ::otrt::state {cl jid} { dict get [$cl otr state -jid $jid] state }
+
+proc ::otrt::entry {cl jid} {
+    foreach e [$cl chatlist get] {
+        if {[dict get $e jid] eq $jid} { return $e }
+    }
+    return ""
+}
+
+proc ::otrt::bodies {cl chat} {
+    lmap r [$cl message messagestore rows $chat] {dict get $r body}
+}
+
+# A wire stanza's XEP-0364 shape: {type to no-copy no-store
+# no-permanent-store private eme body-is-otr}.
+proc ::otrt::shape {s} {
+    list [xsearch $s -get @type] [xsearch $s -get @to] \
+        [expr {[xsearch $s no-copy -ns urn:xmpp:hints -get node] ne ""}] \
+        [expr {[xsearch $s no-store -ns urn:xmpp:hints -get node] ne ""}] \
+        [expr {[xsearch $s no-permanent-store -ns urn:xmpp:hints -get node] ne ""}] \
+        [expr {[xsearch $s private -ns urn:xmpp:carbons:2 -get node] ne ""}] \
+        [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] \
+        [string equal -length 4 [xsearch $s body -get body] {?OTR}]
+}
+
+proc ::otrt::code {script} {
+    if {![catch {uplevel 1 $script} msg opts]} { return "no error: $msg" }
+    return [dict get $opts -errorcode]
+}
+
+# A stanza as the server would deliver it to c.
+proc ::otrt::chat {from body args} {
+    j message -from $from -to $::otrt::JFULL -type chat -id m[clock microseconds] {
+        j body -body $body
+        foreach node $args { j #as-is $node }
+    }
+}
+
+# ---- start, request, accept ----------------------------------------------
+
+test otr-start-opens-the-entry-and-queries \
+    {start: a kind secret row under the full JID, state awaiting, and ?OTRv3? to that device off the record} \
+    {*}$::otrt::common -body {
+        set jid [c otr start -jid $::otrt::RFULL]
+        set e [::otrt::entry c $::otrt::RFULL]
+        set w [c conn get_written]
+        set st [::otrt::last $::otrt::JBARE otr <State>]
+        list $jid [dict get $e kind] [dict get $e otr_state] [dict get $e otr_trust] [dict get $e peer] \
+            [dict get $e resource] [dict get $e name] [dict get $e pm] [dict get $e groupchat] \
+            [llength $w] [::otrt::shape [lindex $w 0]] [xsearch [lindex $w 0] body -get body] \
+            [dict get $st -state]
+    } -result {romeo@montague.lit/garden secret awaiting untrusted romeo@montague.lit garden Romeo 0 0 1 {chat romeo@montague.lit/garden 1 1 1 1 urn:xmpp:otr:0 1} ?OTRv3? awaiting}
+
+test otr-a-query-is-a-request-never-answered-alone \
+    {the peer's query opens a pending row and otr <Request> with the contact's name; nothing goes back until accept} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        ::otrt::pump
+        set req [::otrt::last $::otrt::RBARE otr <Request>]
+        set e [::otrt::entry d $::otrt::JFULL]
+        list [dict get $req -jid] [dict get $req -name] [dict get $e kind] [dict get $e otr_state] \
+            [llength $::otrt::Wire(d)] [::otrt::state d $::otrt::JFULL] [::otrt::state c $::otrt::RFULL]
+    } -result {juliet@capulet.lit/balcony Juliet secret pending 0 pending awaiting}
+
+test otr-accept-runs-the-ake-to-encrypted-on-both-sides \
+    {accept answers the held offer; both encrypted, each holding the other's fingerprint untrusted, one ssid} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set cs [c otr state -jid $::otrt::RFULL]
+        set ds [d otr state -jid $::otrt::JFULL]
+        list [dict get $cs state] [dict get $ds state] \
+            [expr {[dict get $cs fingerprint] eq [d otr fingerprint]}] \
+            [expr {[dict get $ds fingerprint] eq [c otr fingerprint]}] \
+            [expr {[c otr fingerprint -jid $::otrt::RFULL] eq [d otr fingerprint]}] \
+            [dict get $cs trust] [expr {[dict get $cs ssid] ne "" && [dict get $cs ssid] eq [dict get $ds ssid]}] \
+            [lsort [list [dict get $cs ssid_bold] [dict get $ds ssid_bold]]] \
+            [llength [dict get $cs emoji]] \
+            [dict get [::otrt::entry c $::otrt::RFULL] otr_state] [dict get [::otrt::entry d $::otrt::JFULL] otr_state] \
+            [dict get [lindex [[c store] otr_fingerprints [c account_id] $::otrt::RBARE] 0] trust]
+    } -result {encrypted encrypted 1 1 1 untrusted 1 {first second} 7 encrypted encrypted untrusted}
+
+test otr-decline-sends-nothing-and-drops-the-row \
+    {decline: no stanza, the pending row removed (chatlist <Remove>), the asker stays awaiting} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        ::otrt::pump
+        set ::_emitted {}
+        d otr decline -jid $::otrt::JFULL
+        set w [d conn get_written]
+        list [llength $w] [::otrt::entry d $::otrt::JFULL] \
+            [dict get [::otrt::last $::otrt::RBARE chatlist <Remove>] -jid] \
+            [::otrt::code {d otr accept -jid $::otrt::JFULL}]
+    } -result {0 {} juliet@capulet.lit/balcony {OTR NO_REQUEST}}
+
+test otr-start-on-a-pending-request-accepts-it \
+    {start on a device that already asked us is accept} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        ::otrt::pump
+        d otr start -jid $::otrt::JFULL
+        ::otrt::pump
+        list [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL]
+    } -result {encrypted encrypted}
+
+test otr-start-with-a-bare-jid-picks-the-best-resource \
+    {a bare JID: the online resource with the best show, then priority; none online is refused} \
+    {*}$::otrt::common -body {
+        set none [::otrt::code {c otr start -jid $::otrt::RBARE}]
+        foreach {res show pri} {phone away 5 garden "" 1 tablet "" 0} {
+            c conn feed [j presence -from $::otrt::RBARE/$res -to $::otrt::JFULL {
+                if {$show ne ""} { j show -body $show }
+                j priority -body $pri
+            }]
+        }
+        update
+        list $none [c otr resources -jid $::otrt::RBARE] [c otr start -jid $::otrt::RBARE]
+    } -result {{OTR REFUSED offline} {romeo@montague.lit/garden romeo@montague.lit/tablet romeo@montague.lit/phone} romeo@montague.lit/garden}
+
+test otr-start-refuses-what-cannot-have-a-secret-chat \
+    {a room, ourselves, a stranger, and everything while otr_enabled is 0} \
+    {*}$::otrt::common -body {
+        set out {}
+        lappend out [::otrt::code {c otr start -jid room@conference.capulet.lit?join}]
+        lappend out [::otrt::code {c otr start -jid juliet@capulet.lit/other}]
+        lappend out [::otrt::code {c otr start -jid nobody@else.example/x}]
+        [c cget -owner] setting set -key otr_enabled -value 0
+        lappend out [::otrt::code {c otr start -jid $::otrt::RFULL}]
+    } -result {{OTR REFUSED muc} {OTR REFUSED self} {OTR REFUSED stranger} {OTR REFUSED disabled}}
+
+# ---- messages ----------------------------------------------------------------
+
+test otr-messages-both-ways-are-rows-of-the-secret-chat \
+    {plaintext lands under the full JID with encryption otr; the wire carries OTR only; the ordinary chat is untouched} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ::otrt::Wire(c) {}
+        set ts [c message send -chat $::otrt::RFULL -body "meet me at the balcony"]
+        ::otrt::pump
+        d message send -chat $::otrt::JFULL -body "at midnight ✓"
+        ::otrt::pump
+        set crow [lindex [c message messagestore rows $::otrt::RFULL] 0]
+        set drow [lindex [d message messagestore rows $::otrt::JFULL] 0]
+        set wire [lindex $::otrt::Wire(c) 0]
+        list [string is entier -strict $ts] [::otrt::bodies c $::otrt::RFULL] [::otrt::bodies d $::otrt::JFULL] \
+            [dict get $crow encryption] [dict get $crow from_jid] \
+            [dict get $drow encryption] [dict get $drow from_jid] [dict get $drow from_resource] \
+            [::otrt::shape $wire] [string match {*meet me*} [::tacky::core::xml::write $wire]] \
+            [llength [c message messagestore rows $::otrt::RBARE]] \
+            [llength [d message messagestore rows $::otrt::JBARE]]
+    } -result {1 {{meet me at the balcony} {at midnight ✓}} {{meet me at the balcony} {at midnight ✓}} otr juliet@capulet.lit otr juliet@capulet.lit balcony {chat romeo@montague.lit/garden 1 1 1 1 urn:xmpp:otr:0 1} 0 0 0}
+
+test otr-the-chat-list-row-carries-its-own-last-message-and-unread \
+    {the secret row's last message and unread count are its own; the contact's ordinary row has neither} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        d message send -chat $::otrt::JFULL -body "one"
+        d message send -chat $::otrt::JFULL -body "two"
+        ::otrt::pump
+        set e [::otrt::entry c $::otrt::RFULL]
+        set plain [::otrt::entry c $::otrt::RBARE]
+        list [dict get $e unread] [dict get [dict get $e last_message] content body] \
+            [dict get $plain unread] [dict exists $plain last_message] [dict get $plain kind]
+    } -result {2 two 0 0 chat}
+
+test otr-send-before-encrypted-stores-a-failed-row \
+    {a send while awaiting stores the row failed (fail_reason otr) and sends nothing} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        c conn clear
+        set code [::otrt::code {c message send -chat $::otrt::RFULL -body "too soon"}]
+        set row [lindex [c message messagestore rows $::otrt::RFULL] 0]
+        list $code [dict get $row server_status] [dict get $row fail_reason] [dict get $row encryption] \
+            [llength [c conn get_written]]
+    } -result {{OTR NOT_ENCRYPTED} failed otr otr 0}
+
+test otr-edit-and-retract-go-through-the-session \
+    {a correction and a retraction reach the peer's row through OTR, with <replace/> and <retract/> beside the body} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ts [c message send -chat $::otrt::RFULL -body "helo"]
+        ::otrt::pump
+        set ::otrt::Wire(c) {}
+        c message edit -chat $::otrt::RFULL -timestamp $ts -body "hello"
+        ::otrt::pump
+        set edited [::otrt::bodies d $::otrt::JFULL]
+        set replace [xsearch [lindex $::otrt::Wire(c) 0] replace -ns urn:xmpp:message-correct:0 -get @id]
+        c message retract -chat $::otrt::RFULL -timestamp $ts
+        ::otrt::pump
+        set row [lindex [d message messagestore rows $::otrt::JFULL] 0]
+        list $edited [expr {$replace ne ""}] [dict get $row retracted] [::otrt::bodies c $::otrt::RFULL]
+    } -result {hello 1 1 {{}}}
+
+test otr-what-otr-cannot-carry-is-refused \
+    {a file, an album, a reaction, a location, a forward in or out: {OTR REFUSED secret}, nothing sent} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ts [c message send -chat $::otrt::RFULL -body "x"]
+        ::otrt::pump
+        c message send -chat $::otrt::RBARE -body "plain"
+        set plainTs [dict get [lindex [c message messagestore rows $::otrt::RBARE] 0] timestamp]
+        c conn clear
+        set out {}
+        lappend out [::otrt::code {c message send_file -chat $::otrt::RFULL -url https://capulet.lit/a.png -name a.png -size 5 -mime image/png}]
+        lappend out [::otrt::code {c message react -chat $::otrt::RFULL -timestamp $ts -emoji 👍}]
+        lappend out [::otrt::code {c message send_location -acc $::otrt::JBARE -jid $::otrt::RFULL -lat 45.4 -lon 10.9}]
+        lappend out [::otrt::code {c message forward -chat $::otrt::RFULL -timestamp $ts -to $::otrt::RBARE}]
+        lappend out [::otrt::code {c message forward -chat $::otrt::RBARE -timestamp $plainTs -to $::otrt::RFULL}]
+        lappend out [llength [c conn get_written]]
+    } -result {{OTR REFUSED secret} {OTR REFUSED secret} {OTR REFUSED secret} {OTR REFUSED secret} {OTR REFUSED secret} 0}
+
+test otr-no-chat-state-marker-or-read-point-leaves \
+    {chat_state and mark_displayed in a secret chat write nothing; the read point moves here only} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        d message send -chat $::otrt::JFULL -body "read me"
+        ::otrt::pump
+        c conn clear
+        set ts [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] timestamp]
+        c message chat_state -chat $::otrt::RFULL -state composing
+        c message mark_displayed -chat $::otrt::RFULL -timestamp $ts
+        update
+        list [llength [c conn get_written]] [dict get [c message own_read -chat $::otrt::RFULL] unread]
+    } -result {0 0}
+
+test otr-a-notification-says-secret-message \
+    {notify <Notify> for a secret chat's message carries "Secret message", never the text} \
+    {*}$::otrt::common -body {
+        [c cget -owner] setting set -key notify_delay_ms -value 0
+        ::otrt::ake
+        set ::_emitted {}
+        d message send -chat $::otrt::JFULL -body "the secret itself"
+        ::otrt::pump
+        after 50; update
+        set n [::otrt::last $::otrt::JBARE notify <Notify>]
+        list [dict get $n -jid] [dict get $n -body] [dict get $n -nick]
+    } -result {romeo@montague.lit/garden {Secret message} Romeo}
+
+test otr-search-never-finds-a-secret-chats-text \
+    {message search over every chat and over the secret chat finds nothing of it, and still finds the ordinary chat} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        d message send -chat $::otrt::JFULL -body "zebracorn whisper"
+        ::otrt::pump
+        c message send -chat $::otrt::RBARE -body "zebracorn aloud"
+        set all [c message messagestore search "" zebracorn]
+        set secret [c message messagestore search $::otrt::RFULL zebracorn]
+        list [llength $all] [dict get [lindex $all 0] content body] [llength $secret]
+    } -result {1 {zebracorn aloud} 0}
+
+# ---- SMP and trust -----------------------------------------------------------
+
+test otr-smp-with-a-question-makes-trust-smp \
+    {SMP: the peer is asked with the question, both succeed, both trust smp, the row and <State> say so} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ::_emitted {}
+        c otr smp_start -jid $::otrt::RFULL -secret capulet -question "whose house?"
+        ::otrt::pump
+        set asked [lindex [::otrt::events $::otrt::RBARE otr <Smp>] end]
+        d otr smp_respond -jid $::otrt::JFULL -secret capulet
+        ::otrt::pump
+        list [dict get $asked -phase] [dict get $asked -question] \
+            [dict get [::otrt::last $::otrt::JBARE otr <Smp>] -phase] \
+            [dict get [::otrt::last $::otrt::RBARE otr <Smp>] -phase] \
+            [dict get [c otr state -jid $::otrt::RFULL] trust] [dict get [d otr state -jid $::otrt::JFULL] trust] \
+            [dict get [::otrt::entry c $::otrt::RFULL] otr_trust] \
+            [dict get [::otrt::last $::otrt::JBARE otr <State>] -trust]
+    } -result {asked {whose house?} succeeded succeeded smp smp smp smp}
+
+test otr-smp-with-different-secrets-fails \
+    {different secrets: failed on both sides, trust stays untrusted} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ::_emitted {}
+        d otr smp_start -jid $::otrt::JFULL -secret verona
+        ::otrt::pump
+        c otr smp_respond -jid $::otrt::RFULL -secret mantua
+        ::otrt::pump
+        list [dict get [::otrt::last $::otrt::JBARE otr <Smp>] -phase] \
+            [dict get [::otrt::last $::otrt::RBARE otr <Smp>] -phase] \
+            [dict get [c otr state -jid $::otrt::RFULL] trust]
+    } -result {failed failed untrusted}
+
+test otr-smp-abort-and-errors \
+    {an abort reaches the peer; respond with nothing asked and SMP before encryption are refused} \
+    {*}$::otrt::common -body {
+        set early [::otrt::code {c otr smp_start -jid $::otrt::RFULL -secret s}]
+        ::otrt::ake
+        set ::_emitted {}
+        set none [::otrt::code {c otr smp_respond -jid $::otrt::RFULL -secret s}]
+        c otr smp_start -jid $::otrt::RFULL -secret s
+        ::otrt::pump
+        d otr smp_abort -jid $::otrt::JFULL
+        ::otrt::pump
+        list $early $none [dict get [::otrt::last $::otrt::JBARE otr <Smp>] -phase]
+    } -result {{OTR NO_CHAT} {OTR NO_SMP} aborted}
+
+test otr-trust-ranks-smp-over-manual \
+    {verify 1 writes manual over untrusted, leaves smp smp; verify 0 writes untrusted; no fingerprint yet is refused} \
+    {*}$::otrt::common -body {
+        c otr start -jid $::otrt::RFULL
+        set early [::otrt::code {c otr verify -jid $::otrt::RFULL -value 1}]
+        ::otrt::pump
+        d otr accept -jid $::otrt::JFULL
+        ::otrt::pump
+        set out [list $early [c otr verify -jid $::otrt::RFULL -value 1]]
+        c otr smp_start -jid $::otrt::RFULL -secret s
+        ::otrt::pump
+        d otr smp_respond -jid $::otrt::JFULL -secret s
+        ::otrt::pump
+        lappend out [dict get [c otr state -jid $::otrt::RFULL] trust] \
+            [c otr verify -jid $::otrt::RFULL -value 1] [c otr verify -jid $::otrt::RFULL -value 0]
+    } -result {{OTR NO_FINGERPRINT} manual smp smp untrusted}
+
+# ---- ending ------------------------------------------------------------------
+
+test otr-end-finishes-both-sides \
+    {end: TLV 1 to the peer, finished on both (by us / by peer), sending refused; a new start is a request the peer accepts again} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ::_emitted {}
+        c otr end -jid $::otrt::RFULL
+        ::otrt::pump
+        set out [list [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL] \
+            [dict get [::otrt::last $::otrt::JBARE otr <State>] -by] \
+            [dict get [::otrt::last $::otrt::RBARE otr <State>] -by] \
+            [::otrt::code {d message send -chat $::otrt::JFULL -body x}]]
+        c otr start -jid $::otrt::RFULL
+        ::otrt::pump
+        lappend out [::otrt::state d $::otrt::JFULL]
+        d otr accept -jid $::otrt::JFULL
+        ::otrt::pump
+        lappend out [::otrt::state c $::otrt::RFULL] [::otrt::state d $::otrt::JFULL]
+    } -result {finished finished us peer {OTR NOT_ENCRYPTED} pending encrypted encrypted}
+
+test otr-forget-wipes-the-chat \
+    {forget: the session ended, every row and the row in the chat list gone, the fingerprint's trust kept} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c message send -chat $::otrt::RFULL -body "erase me"
+        c chatsync draft -jid $::otrt::RFULL -text "half"
+        ::otrt::pump
+        set ::_emitted {}
+        c otr forget -jid $::otrt::RFULL
+        ::otrt::pump
+        list [llength [c message messagestore rows $::otrt::RFULL]] [::otrt::entry c $::otrt::RFULL] \
+            [dict get [::otrt::last $::otrt::JBARE chatlist <Remove>] -jid] \
+            [dict get [::otrt::last $::otrt::JBARE message <Cleared>] -jid] \
+            [c otr isSecretChat $::otrt::RFULL] [c chatsync draftFor $::otrt::RFULL] \
+            [::otrt::state d $::otrt::JFULL] \
+            [llength [[c store] otr_fingerprints [c account_id] $::otrt::RBARE]]
+    } -result {0 {} romeo@montague.lit/garden romeo@montague.lit/garden 0 {} finished 1}
+
+# ---- what is dropped -----------------------------------------------------------
+
+test otr-a-strangers-query-opens-nothing \
+    {an OTR query from someone with no subscription and no history: no secret chat, no request, no answer} \
+    {*}$::otrt::common -body {
+        set ::_emitted {}
+        c conn feed [::otrt::chat stranger@else.example/x ?OTRv3?]
+        update
+        list [c otr isSecretChat stranger@else.example/x] [llength [::otrt::events $::otrt::JBARE otr <Request>]] \
+            [llength [c conn get_written]]
+    } -result {0 0 0}
+
+test otr-a-data-message-from-an-unknown-device-is-the-notice \
+    {a contact's OTR data message from a device we have no secret chat with opens no entry and is the ordinary chat's foreign-encryption notice} \
+    {*}$::otrt::common -body {
+        c conn feed [::otrt::chat $::otrt::RBARE/other "?OTR:AAMDcGxhaW4=."]
+        update
+        set row [lindex [c message messagestore rows $::otrt::RBARE] 0]
+        list [c otr isSecretChat $::otrt::RBARE/other] [dict get $row encryption] [llength [c conn get_written]]
+    } -result {0 unreadable:urn:xmpp:otr:0 0}
+
+test otr-a-data-message-in-a-chat-with-no-session-is-answered \
+    {a known secret chat whose session is gone (a restart): a data message is answered with OTR's error and raises otr <Error>, nothing stored} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c otr DropSession $::otrt::RFULL
+        set ::_emitted {}
+        d message send -chat $::otrt::JFULL -body "lost"
+        ::otrt::pump
+        list [llength [c message messagestore rows $::otrt::RFULL]] \
+            [string match "?OTR Error:*" [xsearch [lindex $::otrt::Wire(c) end] body -get body]] \
+            [llength [::otrt::events $::otrt::JBARE otr <Error>]] \
+            [llength [::otrt::events $::otrt::RBARE otr <Error>]]
+    } -result {0 1 1 1}
+
+test otr-a-carbon-with-an-otr-body-is-dropped \
+    {an OTR body in a carbon (another device's session) is claimed and goes nowhere} \
+    {*}$::otrt::common -body {
+        set inner [j message -from $::otrt::RFULL -to $::otrt::JBARE/phone -type chat -id x1 { j body -body ?OTRv3? }]
+        c conn feed [j message -from $::otrt::JBARE -to $::otrt::JFULL {
+            j received -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 { j #as-is $inner }
+            }
+        }]
+        update
+        list [c otr isSecretChat $::otrt::RFULL] [llength [c message messagestore rows $::otrt::RBARE]]
+    } -result {0 0}
+
+test otr-off-by-setting-is-the-foreign-encryption-notice \
+    {otr_enabled 0: an OTR data message is the ordinary chat's foreign-encryption notice, as before; a query is text} \
+    {*}$::otrt::common -body {
+        [c cget -owner] setting set -key otr_enabled -value 0
+        c conn feed [::otrt::chat $::otrt::RFULL "?OTR:AAMDcGxhaW4=." [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:otr:0 -name OTR]]
+        update
+        set row [lindex [c message messagestore rows $::otrt::RBARE] 0]
+        list [c otr isSecretChat $::otrt::RFULL] [dict get $row encryption] [string match {*OTR*} [dict get $row body]]
+    } -result {0 unreadable:urn:xmpp:otr:0 1}
+
+test otr-an-archived-otr-body-is-dropped \
+    {claimsArchived: an OTR body from the archive is the secret chat's, dropped; plain text is not; off by setting, nothing is} \
+    {*}$::otrt::common -body {
+        set n [::otrt::chat $::otrt::RFULL "?OTR:AAMDcGxhaW4=."]
+        set plain [::otrt::chat $::otrt::RFULL "hello"]
+        set out [list [c otr claimsArchived $n] [c otr claimsArchived $plain]]
+        [c cget -owner] setting set -key otr_enabled -value 0
+        lappend out [c otr claimsArchived $n]
+    } -result {1 0 0}
+
+test otr-a-whitespace-tag-is-a-request \
+    {a contact's plaintext with the v3 whitespace tag: the message stays in the ordinary chat, and the device's request is pending} \
+    {*}$::otrt::common -body {
+        set tag "\x20\x09\x20\x20\x09\x09\x09\x09\x20\x09\x20\x09\x20\x09\x20\x20\x20\x20\x09\x09\x20\x20\x09\x09"
+        c conn feed [::otrt::chat $::otrt::RFULL "hi there$tag"]
+        update
+        list [::otrt::state c $::otrt::RFULL] [llength [c message messagestore rows $::otrt::RBARE]] \
+            [llength [c conn get_written]]
+    } -result {pending 1 0}
+
+# ---- this device's alone ---------------------------------------------------------
+
+test otr-secret-chats-are-kept-out-of-every-sync \
+    {a secret chat's draft is not published, its mute not in the mute list, its pin not in the synced pins} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c conn clear
+        c chatsync draft -jid $::otrt::RFULL -text "secret draft"
+        c chatsync mute -jid $::otrt::RFULL -muted 1
+        c chatlist pin -jid $::otrt::RFULL
+        set written [::tacky::core::xml::write [j all {
+            foreach s [c conn get_written] { j #as-is $s }
+        }]]
+        lassign [c chatlist PinsItem] ts xml
+        list [string match "*$::otrt::RFULL*" $written] [string match "*$::otrt::RFULL*" $xml] \
+            [dict get [::otrt::entry c $::otrt::RFULL] pinned] [dict get [::otrt::entry c $::otrt::RFULL] draft] \
+            [dict get [::otrt::entry c $::otrt::RFULL] muted]
+    } -result {0 0 1 {secret draft} 1}
+
+test otr-a-backup-leaves-every-trace-of-a-secret-chat-out \
+    {the export's setting filter drops a secret chat's draft and takes it out of the pins, closed chats, mutes and pinned messages} \
+    {*}$::otrt::common -body {
+        set s [list $::otrt::RFULL]
+        set u {x 1}
+        list [::tacky_backup::WithoutSecret setting draft:$::otrt::RFULL [encoding convertto utf-8 hi] $s] \
+            [::tacky_backup::WithoutSecret setting draft:$::otrt::RBARE ok $s] \
+            [encoding convertfrom utf-8 [::tacky_backup::WithoutSecret setting chatlist_pinned \
+                [encoding convertto utf-8 [list a@b $::otrt::RFULL c@d]] $s]] \
+            [encoding convertfrom utf-8 [::tacky_backup::WithoutSecret setting chatsync_mutes \
+                [encoding convertto utf-8 [dict create $::otrt::RFULL $u a@b $u]] $s]] \
+            [::tacky_backup::WithoutSecret roster x [encoding convertto utf-8 y] $s]
+    } -result {- ok {a@b c@d} {a@b {x 1}} y}
+
+test otr-chats-survive-a-restart-in-plaintext \
+    {the accepted secret chats are remembered; a new client lists them as plaintext with no session, and a send is refused} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        # A fresh module over the same store: what a restart builds.
+        set fresh [tacky_otr %AUTO% -client c]
+        set out [list [$fresh chats] [$fresh StateOf $::otrt::RFULL]]
+        $fresh destroy
+        set out
+    } -result {romeo@montague.lit/garden plaintext}
