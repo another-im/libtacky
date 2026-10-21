@@ -251,8 +251,29 @@ namespace eval ::test::omemo2_int {
         if {![waitFor {[$c omemo device_id] ne "" && [$c omemo device_id] != 0}]} {
             error "our OMEMO identity never came up"
         }
+        # Our device on our own lists of every profile, as the server has
+        # them: each list goes out only once that profile's bundle is up, so
+        # a peer told of the device finds its bundles. Talking to a bot
+        # before that raced it: a dual bot that learnt the device from one
+        # list and fetched the other profile's bundle too early held a key
+        # that was not ours (MongooseIM, 2026-10-21, once every earlier
+        # session of the account had closed for good rather than linger).
+        if {![waitFor {[ownProfiles $c] == [llength $::xmpp::client::omemo::PROFILES]}]} {
+            error "our device never reached our own lists of every profile"
+        }
         tacky account xml_console -acc $ME -enabled 1
         set ConsoleTag [tacky listen account <XmlConsole> -acc $ME ::test::omemo2_int::OnConsole]
+    }
+
+    # How many profiles' lists, as the server sent them back, carry our own
+    # device.
+    proc ownProfiles {c} {
+        variable ME
+        set dev [$c omemo device_id]
+        foreach row [$c omemo trust_list -jid $ME] {
+            if {[dict get $row device] == $dev} { return [llength [dict get $row profiles]] }
+        }
+        return 0
     }
 
     proc cleanup {} {
