@@ -924,6 +924,7 @@ snit::type tacky_store {
     destructor { $self Close }
 
     method Close {} {
+        catch {$self settle}
         if {$db ne ""} {
             catch {$db close}
             set db ""
@@ -960,6 +961,7 @@ snit::type tacky_store {
     # (the browser build) a plaintext copy is VACUUM INTO.
     method export_to {path args} {
         $self db
+        $self settle
         if {[file exists $path]} { ::tacky::core::storage::fail OPEN "$path already exists" }
         set rawkey [expr {[dict exists $args -rawkey] ? [dict get $args -rawkey] : ""}]
         set passphrase [expr {[dict exists $args -passphrase] ? [dict get $args -passphrase] : ""}]
@@ -996,6 +998,47 @@ snit::type tacky_store {
         }
         return
     }
+
+    # ---- bursts ------------------------------------------------------------
+
+    # One commit for a run of writes: `hold` opens a transaction that stays
+    # open until `settle` commits it, so every write in between -- each
+    # `submit`, each `$db transaction` of a module, which nest in it as
+    # savepoints -- costs a savepoint, not a commit. The store runs WAL with
+    # synchronous=FULL, so a commit is an fsync: a server's replay of a
+    # suspended session's backlog (a laptop's sleep) stored a thousand
+    # stanzas one commit each, 1.7 s of a resume's 6 on the rig's disk and
+    # far more on a filesystem whose fsync is slow (the user, 2026-10-21:
+    # the desktop a minute behind the phone after a sleep). The client
+    # holds for the stanzas of a burst and settles before it acks them
+    # (client.tcl DurableSoon, Durable), so nothing is acked before it is
+    # on disk.
+    #
+    # The transaction is a `$db transaction` left open in a coroutine at a
+    # yield: sqlite3's Tcl command counts its own nesting, so a raw BEGIN
+    # would be committed or rolled back by the first module transaction to
+    # end, where one it counts makes theirs savepoints, a failed one rolled
+    # back to its own savepoint alone. What cannot run inside a transaction
+    # (export_to's ATTACH and VACUUM INTO) and closing settle first.
+    variable Burst ""
+
+    method hold {} {
+        if {$Burst ne "" || $db eq ""} return
+        set Burst ${selfns}::burst
+        coroutine $Burst apply {{db} { $db transaction { yield } }} $db
+    }
+
+    # Commit what the hold gathered; nothing when none is open. A failed
+    # commit raises (the writes are rolled back), so the caller acks nothing.
+    method settle {} {
+        if {$Burst eq ""} return
+        set co $Burst
+        set Burst ""
+        $co
+        return
+    }
+
+    method holding {} { expr {$Burst ne ""} }
 
     # ---- writes ------------------------------------------------------------
 

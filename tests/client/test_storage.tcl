@@ -56,6 +56,78 @@ test storage-store-has-codec {a store says whether its package carries the SQLCi
         list [::_codec has_codec] [expr {[[::_codec db] eval {PRAGMA cipher_version}] ne ""}]
     } -result {1 1}
 
+# -- bursts: one commit for a run of writes ---------------------------------
+
+test storage-burst-one-commit {a hold gathers the writes of every transaction until settle commits them once; another connection sees none before, all after} \
+    -setup {
+        set path [file tempfile _ tacky-burst].db
+        tacky_store ::_burst -path $path
+        set db [::_burst db]
+        $db eval {CREATE TABLE burst_t(x)}
+        sqlite3 ::_burst_other $path
+    } -cleanup {
+        ::_burst_other close
+        ::_burst destroy
+        file delete -force $path $path-wal $path-shm
+    } -body {
+        $db commit_hook {expr {[incr ::commits] * 0}}
+        set ::commits 0
+        ::_burst hold
+        set held [::_burst holding]
+        $db transaction { $db eval {INSERT INTO burst_t VALUES (1)} }
+        ::_burst submit {}
+        $db transaction { $db eval {INSERT INTO burst_t VALUES (2)} }
+        set before [::_burst_other eval {SELECT count(*) FROM burst_t}]
+        set mine [$db eval {SELECT x FROM burst_t ORDER BY x}]
+        set during $::commits
+        ::_burst settle
+        $db commit_hook {}
+        list $held $during $before $mine $::commits [::_burst holding] \
+            [::_burst_other eval {SELECT x FROM burst_t ORDER BY x}]
+    } -result {1 0 0 {1 2} 1 0 {1 2}}
+
+test storage-burst-failed-transaction-alone {a module transaction that fails inside a hold rolls back its own writes alone; the burst's others commit} \
+    -setup {
+        set path [file tempfile _ tacky-burst].db
+        tacky_store ::_burst -path $path
+        set db [::_burst db]
+        $db eval {CREATE TABLE burst_t(x)}
+    } -cleanup {
+        ::_burst destroy
+        file delete -force $path $path-wal $path-shm
+    } -body {
+        ::_burst hold
+        $db transaction { $db eval {INSERT INTO burst_t VALUES (1)} }
+        catch { $db transaction { $db eval {INSERT INTO burst_t VALUES (2)}; error boom } }
+        $db transaction { $db eval {INSERT INTO burst_t VALUES (3)} }
+        ::_burst settle
+        ::_burst destroy
+        tacky_store ::_burst -path $path
+        [::_burst db] eval {SELECT x FROM burst_t ORDER BY x}
+    } -result {1 3}
+
+test storage-burst-close-settles {closing a store with a hold open commits it, as does an export} \
+    -setup {
+        set path [file tempfile _ tacky-burst].db
+        set copy [file tempfile _ tacky-burst-copy].db
+        file delete $copy
+        tacky_store ::_burst -path $path
+        [::_burst db] eval {CREATE TABLE burst_t(x)}
+    } -cleanup {
+        catch {::_burst destroy}
+        file delete -force $path $path-wal $path-shm $copy
+    } -body {
+        ::_burst hold
+        [::_burst db] eval {INSERT INTO burst_t VALUES (1)}
+        ::_burst export_to $copy
+        set exported [::_burst holding]
+        ::_burst hold
+        [::_burst db] eval {INSERT INTO burst_t VALUES (2)}
+        ::_burst destroy
+        tacky_store ::_burst -path $path
+        list $exported [[::_burst db] eval {SELECT x FROM burst_t ORDER BY x}]
+    } -result {0 {1 2}}
+
 # -- the per-account files' old name ----------------------------------------
 
 test storage-legacy-axst-files-are-renamed {an install from before the rename finds its .axst stores as .aps on the first start} \

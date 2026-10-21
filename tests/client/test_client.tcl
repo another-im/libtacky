@@ -434,6 +434,37 @@ test client-durable-once-per-batch {a batch of inbound stanzas is followed by on
         list $before [c.conn get_durables]
     } -result {0 1}
 
+# A burst's writes share one commit, made before the durable that acks them
+# (tacky_store hold; the user, 2026-10-21: a resume after a sleep a minute
+# behind the phone, a commit an fsync and 8.7 ms on a btrfs home).
+test client-durable-one-commit-per-batch {the writes of a batch of inbound messages are committed once, when the idle callback says durable, and not before} \
+    -setup [dict get $common -setup] -cleanup [dict get $common -cleanup] \
+    -body {
+        set db [[c store] db]
+        set ::commits 0
+        $db commit_hook {expr {[incr ::commits] * 0}}
+        c.conn feed [j message -from a@example.org/x -type chat -id m1 {j body -body one}]
+        c.conn feed [j message -from b@example.org/x -type chat -id m2 {j body -body two}]
+        set before [list $::commits [[c store] holding] [c.conn get_durables]]
+        update idletasks
+        $db commit_hook {}
+        list $before $::commits [[c store] holding] [c.conn get_durables]
+    } -result {{0 1 0} 1 0 1}
+
+test client-burst-settles-before-a-send {a message of ours with a body settles the open burst before it is written; a receipt leaves it open} \
+    -setup [dict get $common -setup] -cleanup [dict get $common -cleanup] \
+    -body {
+        c.conn feed [j message -from a@example.org/x -type chat -id m1 {j body -body one}]
+        c write [j message -to a@example.org/x -type chat {
+            j received -ns urn:xmpp:receipts -id m1
+        }]
+        set afterReceipt [[c store] holding]
+        c write [j message -to a@example.org/x -type chat {j body -body reply}]
+        set afterBody [[c store] holding]
+        update idletasks
+        list $afterReceipt $afterBody [c.conn get_durables]
+    } -result {1 0 1}
+
 test client-durable-stands-down-for-the-host {with ::tacky::durable_by_host set the client says nothing: the host's sync loop owns the receipt} \
     -setup [dict get $common -setup] -cleanup [concat [dict get $common -cleanup] {; unset -nocomplain ::tacky::durable_by_host}] \
     -body {
