@@ -6,8 +6,8 @@
  * in for it at run time. deps.mk's test-crypto links the same
  * tackycrypto.o a second time, into _build/fault/tackycrypto/, with this file
  * and -Wl,--wrap for the calls no input makes fail -- the generator
- * (tacky_crypto_random), the key derivation, GCM both ways, the digest, HMAC
- * and PBKDF2 -- and each wrapper answers a tacky-crypto error code while the
+ * (tacky_crypto_random), the key derivation, GCM both ways, the digest (in one
+ * call and streamed), HMAC and PBKDF2 -- and each wrapper answers a tacky-crypto error code while the
  * environment variable TACKYCRYPTO_FAULT names its function (a space-separated
  * list; Tcl's env array is the process environment), and otherwise calls
  * the real one. tacky-crypto's own tests prove the codes; this proves the
@@ -70,3 +70,25 @@ WRAP(tacky_crypto_pbkdf2, TACKY_CRYPTO_E_INVALID,
      (int hash, const uint8_t *password, size_t password_len, const uint8_t *salt, size_t salt_len,
       uint32_t rounds, uint8_t *out, size_t out_len),
      (hash, password, password_len, salt, salt_len, rounds, out, out_len))
+
+/* The streamed digest digest_file runs: no context, or a finish that fails
+ * (the context is freed all the same, as the real finish frees it). */
+tacky_crypto_digest_t *__real_tacky_crypto_digest_new(int hash);
+tacky_crypto_digest_t *__wrap_tacky_crypto_digest_new(int hash);
+tacky_crypto_digest_t *
+__wrap_tacky_crypto_digest_new(int hash)
+{
+    return failing("tacky_crypto_digest_new") ? NULL : __real_tacky_crypto_digest_new(hash);
+}
+
+int __real_tacky_crypto_digest_finish(tacky_crypto_digest_t *ctx, uint8_t *out, size_t out_len);
+int __wrap_tacky_crypto_digest_finish(tacky_crypto_digest_t *ctx, uint8_t *out, size_t out_len);
+int
+__wrap_tacky_crypto_digest_finish(tacky_crypto_digest_t *ctx, uint8_t *out, size_t out_len)
+{
+    if (failing("tacky_crypto_digest_finish")) {
+        tacky_crypto_digest_free(ctx);
+        return TACKY_CRYPTO_E_INVALID;
+    }
+    return __real_tacky_crypto_digest_finish(ctx, out, out_len);
+}

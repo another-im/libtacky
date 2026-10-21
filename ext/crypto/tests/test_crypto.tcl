@@ -161,6 +161,8 @@ set rc [catch {tacky::crypto::digest_file sha-256 $dfPath} msg]
 check "digest_file of a missing file is an error naming it" {$rc == 1 && [string match "*digest_file_*" $msg]}
 set rc [catch {tacky::crypto::digest_file md5 [info script]} msg]
 check "digest_file of an unknown hash function is an ARG error" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+set rc [catch {tacky::crypto::digest_file sha-256 [file dirname [info script]]} msg]
+check "digest_file of a directory opens but fails reading it, naming it" {$rc == 1 && [string match "reading \"*tests\": *" $msg]}
 
 # -- box_seal / box_open: the envelope under a caller's label ----------------
 set FPUSH_LABEL anotherim-fpush-encrypted-v1
