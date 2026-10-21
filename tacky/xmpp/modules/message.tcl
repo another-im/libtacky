@@ -2797,10 +2797,9 @@ snit::type tacky_message {
             set pointersInside [expr {"v2" in $profiles}]
             set pointersOutside [expr {"legacy" in $profiles}]
         }
-        # The legacy profile has no envelope, so a share's metadata and a
-        # direct file's <p2p/> (JINGLE-FT.md §3.7) would never reach the
-        # peer: a voice note arrived as a bare file, a direct send as text
-        # (reviews/2026-09-28/tacky.md M1). They ride beside the ciphertext
+        # The legacy profile has no envelope, so a share's metadata would
+        # never reach the peer: a voice note arrived as a bare file
+        # (reviews/2026-09-28/tacky.md M1). It rides beside the ciphertext
         # as the pointers do -- the metadata alone: no thumbnail (its bytes
         # would be the picture in clear), no hash (a fingerprint of the
         # plaintext), and no source, since the source is the aesgcm:// body
@@ -2816,9 +2815,16 @@ snit::type tacky_message {
         # it with the body as text. So an uploaded share's metadata rides as
         # XEP-0385 SIMS (`LegacySimsNode`), which the legacy readers we
         # know ignore in favour of the aesgcm:// body, and our own reader
-        # takes with the body as its source (ExtractSimsAttachments). A
-        # direct file keeps XEP-0447 beside its <p2p/>: it has no url, and a
-        # foreign reader should see its fallback text and nothing else.
+        # takes with the body as its source (ExtractSimsAttachments).
+        #
+        # A direct file's announcement under the legacy profile carries
+        # its body alone, the text saying a file was offered: the receiver's
+        # row is the one its session-initiate made, as Conversations makes
+        # it, and nothing of the file stands beside the ciphertext. Only
+        # the bare XEP-0358 <jinglepub/> does (no name, no size, no type:
+        # the session id the initiate already showed the server), so the
+        # device the session went to puts the message's ids on that row
+        # rather than showing the text beside it (MergeP2pAnnouncement).
         set legacyOutside [expr {$encWire && [dict size $share] > 0 && $pointersOutside}]
         return [j message -to $toJid -type $msgType -id $oid {
             # XEP-0359: the id a room or an archive keeps for us is its own
@@ -2882,20 +2888,18 @@ snit::type tacky_message {
             if {!$encWire} {
                 foreach node $extra { j #as-is $node }
             }
-            # A file sent directly (JINGLE-FT.md §3.7): XEP-0447 with no
-            # source, the session id, and the body as the fallback -- no OOB,
-            # no SIMS, since there is nothing to fetch.
+            # A file sent directly (XEP-0447 with a Jingle source): the
+            # share whose one source is the session, as XEP-0358's
+            # <jinglepub/>, the thumbnail's bytes beside it as an upload's
+            # are, and the body as the fallback -- no OOB, no SIMS, since
+            # there is no url to fetch.
             if {[dict size $share] > 0 && [dict getdef $share p2p 0] && !$encWire} {
-                j #as-is [$self SfsNode $share]
-                j #as-is [p2p_node $share]
+                foreach node [$self P2pShareNodes $share] { j #as-is $node }
                 j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
             }
             if {$legacyOutside} {
                 if {[dict getdef $share p2p 0]} {
-                    j #as-is [$self SfsNode [dict replace $share thumb "" path "" \
-                        desc "" date 0 width 0 height 0] "" 0]
-                    j #as-is [p2p_node $share]
-                    j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+                    j #as-is [jinglepub_node $share]
                 } else {
                     j #as-is [$self LegacySimsNode $share]
                 }
@@ -3090,9 +3094,11 @@ snit::type tacky_message {
                         -media-type $tMime {*}$dims
                 }
             }
-            # A directly sent file has no source: its bytes went to one
-            # device over Jingle (JINGLE-FT.md §3.7).
-            if {$withSources && ![dict getdef $share p2p 0]} {
+            # A directly sent file's one source is its Jingle session
+            # (XEP-0447 §2.1's <jinglepub/>): its bytes went to one device.
+            if {$withSources && [dict getdef $share p2p 0]} {
+                j sources { j #as-is [jinglepub_node $share] }
+            } elseif {$withSources} {
                 j sources {
                     if {$encrypted ne ""} {
                         j #as-is $encrypted
@@ -3123,6 +3129,21 @@ snit::type tacky_message {
         }]
     }
 
+    # A direct file's share (XEP-0447 with its <jinglepub/> source) and,
+    # when it has a thumbnail, the XEP-0231 <data/> with its bytes, as an
+    # uploaded share's stanza carries them: in the clear in a plain chat,
+    # inside the OMEMO 2 envelope in an encrypted one, where they are the
+    # only way the picture reaches a JET receiver (whose session-initiate
+    # names no thumbnail, the description crossing the server in clear).
+    method P2pShareNodes {share} {
+        set nodes [list [$self SfsNode $share]]
+        lassign [$self ThumbParts $share] cid tMime tData
+        if {$cid ne ""} {
+            lappend nodes [j data -ns urn:xmpp:bob -cid $cid -type $tMime -body $tData]
+        }
+        return $nodes
+    }
+
     # What rides inside the OMEMO 2 envelope beside the aesgcm:// body: the
     # XEP-0447 share with its XEP-0448 source, and the thumbnail's bytes --
     # encrypted with the rest, so nothing of the picture is in the clear.
@@ -3130,7 +3151,7 @@ snit::type tacky_message {
     # (a forward of one into an OMEMO chat describes it itself: ForwardWire).
     method EncryptedShareNodes {share} {
         if {[dict getdef $share p2p 0]} {
-            return [list [$self SfsNode $share] [p2p_node $share]]
+            return [$self P2pShareNodes $share]
         }
         set enc [$self EsfsSource [dict get $share url]]
         if {$enc eq ""} { return {} }
@@ -3666,23 +3687,33 @@ snit::type tacky_message {
         return [$self DirectTarget $opts(-chat) $size]
     }
 
-    # The policy (JINGLE-FT.md §0.1, §3.2). Since 2026-09-28 every chat
-    # uploads. The setting `file_transfer_p2p` stays the master switch
-    # ("0" = nothing direct anywhere).
+    # The policy. A file goes direct only in a one-to-one chat with a
+    # contact (a roster subscription either way: never a room, a room's
+    # occupant, oneself or a stranger), to the contact's device that
+    # advertises XEP-0234 and a transport we share (jinglefile `target`).
+    # An OMEMO chat goes direct only over an encrypting transport, JET
+    # (XEP-0391), with a profile both ends speak: never plaintext p2p in an
+    # encrypted chat; without one it uploads, under its own aesgcm. The
+    # setting `file_transfer_p2p` is the master switch ("0" = nothing
+    # direct anywhere). Any failure on the way falls back to the upload
+    # (OnP2pOutcome).
     #
-    # The earlier policy -- a contact's best resource holding XEP-0234 and
-    # a transport, `jinglefile target` -- is kept behind
-    # DirectEverywhereForTest for the suites that exercise the plain-chat
-    # path (the announcement, JET, the IBB floor, the HTTP fallback), which
-    # is code that stays and is meant to come back once the announcement
-    # reaches an OMEMO peer's row (§0.1's note of 2026-09-28).
-    typevariable DirectEverywhereForTest 0
+    # Off from 2026-09-28 until 1.1.0, while the announcement of a direct
+    # file reached no OMEMO peer's row; the session-initiate now makes the
+    # receiver's row under either profile, and the announcement is a
+    # XEP-0447 share with a Jingle source (SendAnnouncement).
     method DirectTarget {chatJid size} {
         if {[tacky_setting_get $client file_transfer_p2p 1] eq "0"} { return "" }
-        if {!$DirectEverywhereForTest} { return "" }
         if {[IsMucChatJid $chatJid] || [$self IsSelfChat $chatJid]} { return "" }
-        if {[string first @ $chatJid] < 0} { return "" }
-        return [$client jinglefile target [jid bare $chatJid] $size]
+        if {[string first @ $chatJid] < 0 || [string first / $chatJid] >= 0} { return "" }
+        set bare [jid bare $chatJid]
+        if {[catch {$client roster subscription -jid $bare} sub]
+                || $sub ni {to from both}} {
+            return ""
+        }
+        lassign [$self DeriveAddressing $chatJid] msgType
+        set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
+        return [$client jinglefile target $bare $size $encrypt]
     }
 
     # Whether this build can PUT a file itself: the backend's transfer backend
@@ -3756,14 +3787,19 @@ snit::type tacky_message {
         return
     }
 
-    # The announcement of a file sent directly (§3.7): the row's own
-    # stanza, so history, carbons and the archive know a file was sent;
-    # XEP-0447 metadata with no source, the session id in <p2p/>, a
-    # fallback body naming the file. Inside OMEMO in an OMEMO chat.
+    # The announcement of a file sent directly: the row's own stanza, so
+    # history, carbons, the archive and the peer's other devices know a
+    # file was sent. XEP-0447 with XEP-0446 metadata and the session as
+    # its source (<jinglepub from=our full JID id=SID/>, XEP-0358), the
+    # thumbnail's bytes, and a fallback body saying a file was offered
+    # directly; inside the OMEMO 2 envelope in an OMEMO chat. A legacy
+    # OMEMO peer's element carries the body alone (BuildMessageStanza):
+    # the row on the device that took the file is its session-initiate's.
     method SendAnnouncement {chatJid oid ts att encMode url sid peer} {
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread [$messagestore rowByOwnId $chatJid $oid]] thread threadParent
-        set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer]
+        set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
+            p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
         if {$encMode eq "omemo"} {
             $messagestore markUploaded $chatJid $oid $url \
@@ -3878,27 +3914,65 @@ snit::type tacky_message {
         $self EmitMessagePatch $opts(-chat) $opts(-timestamp)
     }
 
-    # The announcement of a file this device received directly (§3.7):
-    # the row the offer made takes the message's ids and its stanza rather
-    # than a second row being inserted. 1 when merged.
+    # The announcement of a file this device received directly: the row
+    # the offer made takes the message's ids, its stanza and, when the row
+    # has none, the share's thumbnail (a JET offer names none; the
+    # announcement brings it inside the OMEMO 2 envelope) rather than a
+    # second row being inserted. The session is the share's <jinglepub/>
+    # (or an older build's <p2p/>), or under the legacy OMEMO profile,
+    # whose element carries the body alone, the bare <jinglepub/> beside
+    # it (BuildMessageStanza). Only from the device the session was with:
+    # anyone else naming its sid merges nothing. 1 when merged.
     method MergeP2pAnnouncement {chatJid msg} {
         set sid ""
+        set pubFrom ""
+        set share {}
         foreach att [dict getdef $msg attachments {}] {
             if {[catch {dict size $att}]} continue
             if {[dict getdef $att p2p 0] && [dict getdef $att url ""] eq ""} {
                 set sid [dict getdef $att p2p_sid ""]
+                set pubFrom [dict getdef $att p2p_from ""]
+                set share $att
                 break
             }
+        }
+        if {$sid eq "" && [llength [dict getdef $msg attachments {}]] == 0} {
+            lassign [dict getdef $msg jinglepub {}] sid pubFrom
         }
         if {$sid eq ""} { return 0 }
         set where [$client jinglefile RowForSid $sid]
         if {$where eq ""} { return 0 }
-        lassign $where rowChat ts
+        lassign $where rowChat ts peer
         if {$rowChat ne $chatJid} { return 0 }
+        set author [dict getdef $msg from_jid ""]
+        if {[dict getdef $msg from_resource ""] ne ""} {
+            append author /[dict get $msg from_resource]
+        }
+        if {$peer ne "" && [jid norm $author] ne [jid norm $peer]} { return 0 }
+        if {$pubFrom ne "" && $peer ne "" && [jid norm $pubFrom] ne [jid norm $peer]} { return 0 }
+        # A JET file's row takes only an encrypted announcement: one in the
+        # clear (which anyone the peer's server lets speak as the peer could
+        # write) would put its ids and its picture on an encrypted file.
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row ne "" && [dict getdef $row encryption ""] eq "omemo"
+                && [dict getdef $msg encryption ""] ne "omemo"} {
+            return 0
+        }
+        set attOpts {}
+        if {[dict getdef $share thumb ""] ne ""} {
+            set atts [expr {$row eq "" ? {} : [dict get $row attachments]}]
+            set att [lindex $atts 0]
+            if {$att ne "" && [dict getdef $att thumb ""] eq ""} {
+                foreach k {thumb thumb_width thumb_height} {
+                    if {[dict exists $share $k]} { dict set att $k [dict get $share $k] }
+                }
+                set attOpts [list -attachments [lreplace $atts 0 0 $att]]
+            }
+        }
         $messagestore setP2pRow $chatJid $ts \
             -server_id [dict getdef $msg server_id ""] \
             -origin_id [dict getdef $msg origin_id ""] \
-            -raw_xml [dict getdef $msg raw_xml ""]
+            -raw_xml [dict getdef $msg raw_xml ""] {*}$attOpts
         $self EmitMessagePatch $chatJid $ts
         return 1
     }
@@ -7291,7 +7365,8 @@ snit::type tacky_message {
             sticker    $sticker \
             sticker_pack $stickerPack \
             sticker_pack_uri $stickerUri \
-            unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}]
+            unstyled   [expr {[llength [xsearch $msgNode unstyled -ns urn:xmpp:styling:0]] > 0}] \
+            {*}[ParsedJinglepub $msgNode]
     }
 
     # The hashes a share advertised for its file (XEP-0300 in its XEP-0446
@@ -8349,12 +8424,27 @@ proc ExtractAttachments {msgNode body} {
 # covered, is its source (BuildMessageStanza's `legacyOutside`).
 proc ExtractSfsAttachments {msgNode {body ""}} {
     set atts {}
-    # A file sent directly to one device (JINGLE-FT.md §3.7): a share with
-    # no source beside a <p2p sid/>. It is an attachment with no url --
-    # the bytes are on the device the session went to, or nowhere here.
-    set p2pSid [xsearch $msgNode p2p -ns urn:tacky:p2p:0 -get @sid]
+    # A file sent directly to one device: a share whose source is its
+    # Jingle session (XEP-0447 §2.1, XEP-0358's <jinglepub/>), or, as a
+    # build before 1.1.0 sent it, a share with no source beside a
+    # <p2p xmlns='urn:tacky:p2p:0' sid/>. It is an attachment with no url
+    # -- the bytes are on the device the session went to, or nowhere here.
+    set oldP2pSid [xsearch $msgNode p2p -ns urn:tacky:p2p:0 -get @sid]
+    set author [xsearch $msgNode -get @from]
+    if {$author ne "" && [jid valid $author]} { set author [jid bare $author] } else { set author "" }
     set body [string trim $body]
     xsearch $msgNode file-sharing -ns urn:xmpp:sfs:0 -script fs {
+        set p2pSid $oldP2pSid
+        set p2pFrom ""
+        lassign [jinglepub_of [xsearch $fs sources -get node]] pubSid pubFrom
+        # A session is offered by the share's own author, or by none: a
+        # <jinglepub/> naming another account's device would have our
+        # file land under this message from whoever that is.
+        if {$pubSid ne "" && ($author eq "" || $pubFrom eq ""
+                || [jid norm [jid bare $pubFrom]] eq [jid norm $author])} {
+            set p2pSid $pubSid
+            set p2pFrom $pubFrom
+        }
         set url ""
         foreach target [xsearch $fs sources url-data -gather @target] {
             if {[is_remote_attachment_url $target]} {
@@ -8368,7 +8458,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
                 if {$url ne ""} break
             }
         }
-        if {$url eq "" && $p2pSid eq "" && [llength [xsearch $fs sources]] == 0
+        if {$url eq "" && $oldP2pSid eq "" && [llength [xsearch $fs sources]] == 0
                 && ([is_aesgcm_url $body] || [is_remote_attachment_url $body])} {
             set url $body
         }
@@ -8387,6 +8477,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
             dict set att url ""
             dict set att p2p 1
             dict set att p2p_sid $p2pSid
+            if {$p2pFrom ne ""} { dict set att p2p_from $p2pFrom }
         } else {
             set att [attachment_dict $url]
         }
@@ -8926,16 +9017,46 @@ proc IsRoomChatJid {chatJid} {
     string match {*\?join} $chatJid
 }
 
-# The <p2p/> element of a directly sent file's announcement (JINGLE-FT.md
-# §3.7): the session id and the device it went to.
-proc p2p_node {share} {
-    return [j p2p -ns urn:tacky:p2p:0 -sid [dict getdef $share p2p_sid ""] \
-        -to [dict getdef $share p2p_to ""]]
+# The source of a directly sent file's announcement: XEP-0358's
+# <jinglepub/> as XEP-0447 §2.1 names it, `from` the full JID that
+# initiated the session and `id` the session's sid, with the XEP-0234
+# description it is a session of. Inside the share's <sources/> in a plain
+# chat or the OMEMO 2 envelope; alone beside a legacy ciphertext.
+proc jinglepub_node {share} {
+    return [j jinglepub -ns urn:xmpp:jinglepub:1 -from [dict getdef $share p2p_from ""] \
+            -id [dict getdef $share p2p_sid ""] {
+        j description -ns urn:xmpp:jingle:apps:file-transfer:5
+    }]
 }
 
-# The fallback body of the announcement: what a reader without XEP-0447 sees.
+# {sid from} of a XEP-0447 share's or a message's own <jinglepub/> for a
+# XEP-0234 session, or {}: one with no id, or for another application.
+proc jinglepub_of {node} {
+    if {$node eq ""} { return {} }
+    foreach pub [xsearch $node jinglepub -ns urn:xmpp:jinglepub:1] {
+        if {[llength [xsearch $pub description -ns urn:xmpp:jingle:apps:file-transfer:5]] == 0} continue
+        set sid [xsearch $pub -get @id]
+        if {$sid eq ""} continue
+        return [list $sid [xsearch $pub -get @from]]
+    }
+    return {}
+}
+
+# A message's own <jinglepub/> (XEP-0358 §2.1, beside a legacy OMEMO
+# ciphertext: a direct file's announcement) as the `jinglepub {sid from}`
+# its parsed dict carries for MergeP2pAnnouncement, or nothing.
+proc ParsedJinglepub {msgNode} {
+    set pub [jinglepub_of $msgNode]
+    if {![llength $pub]} { return {} }
+    return [list jinglepub $pub]
+}
+
+# The fallback body of the announcement: what a reader without XEP-0447
+# (or, under the legacy OMEMO profile, every reader) sees. Nothing beyond
+# what the share says (XEP-0447 §2.1): the name, and that the file is
+# offered over a direct session rather than at a url.
 proc p2p_fallback_body {name} {
-    return "📎 $name"
+    return "📎 $name (file offered directly)"
 }
 
 # The sender's XEP-0421 <occupant-id/> off a message node, or "": the one key

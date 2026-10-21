@@ -65,9 +65,6 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
         lappend ::frt_rtclog "[clock format [clock seconds] -format %T] $level $msg"
     }}}
     catch {tacky setting set -key file_transfer_p2p -value ""}
-    # The plain-chat direct path, kept behind the switch (2026-09-28): this
-    # suite is what exercises it.
-    set ::tacky_message::DirectEverywhereForTest 1
     catch {tacky setting set -key attachment_autofetch_max -value ""}
     # Contacts of each other, so an offer is accepted by itself.
     c roster StoreItem [j item -jid $::frt::RBARE -subscription both]
@@ -294,16 +291,22 @@ test jinglefile-rtc-plain-3mib {3 MiB crosses a real data channel in a plaintext
         lappend r [list c2 [dict get $du -state] [dict get $du -transport] [dict get $du -loaded]]
         lappend r [list initiate [llength [frt_jingles c session-initiate]] \
             security [llength [xsearch [lindex [frt_jingles c session-initiate] 0] content security]]]
+        # Sealed all the same: both devices have OMEMO and advertise the seal.
+        lappend r [list sealed [llength [xsearch [lindex [frt_jingles c session-initiate] 0] content \
+            transport transport fingerprint -ns http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification]]]
         lappend r [list received [llength [frt_jingles c2 session-info]] \
             terminated [frt_reason c2]]
         set crow [lindex [frt_rows c $::frt::RBARE] 0]
         lappend r [list sender-row [dict get $crow server_status] [string range [dict get $crow body] 0 3]]
         if {!$ok} { lappend r [frt_diag] }
         set r
-    } -result {{waited 1} {url p2p: big.bin} {same 1} {c done p2p p2p:} {c2 done p2p 3145728} {initiate 1 security 0} {received 1 terminated success} {sender-row pending p2p:}}
+    } -result {{waited 1} {url p2p: big.bin} {same 1} {c done p2p p2p:} {c2 done p2p 3145728} {initiate 1 security 0} {sealed 1} {received 1 terminated success} {sender-row pending p2p:}}
 
-test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and stays ciphertext at rest with its key row} \
+test jinglefile-rtc-jet-at-rest {an OMEMO 0.3 chat's file is sealed with JET (XEP-0396) and stays ciphertext at rest with its key row} \
     -constraints nativeMedia {*}$frt_env -body {
+        # A chat set to OMEMO 0.3: JET-OMEMO 2 is for a chat that writes
+        # OMEMO 2 (jinglefile-rtc-jet2-sealed).
+        c omemo set_mode -jid $::frt::RBARE -mode legacy
         set warm [frt_warm_jet]
         set path [frt_write_file secret.png 100000]
         set ok [frt_transfer $path]
@@ -316,8 +319,8 @@ test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and sta
             security [llength [xsearch [lindex [frt_jingles c session-initiate] 0] content security]]]
         set init [lindex [frt_jingles c session-initiate] 0]
         set sec [xsearch $init content security -ns $::frt::NS_JET -get node]
-        # Under OMEMO 0.3 whatever else is spoken: a JET key transport
-        # carries an <iv/>, which OMEMO 2 has not (omemo.tcl keyTransport).
+        # XEP-0396: the key transport is OMEMO 0.3's, whose header carries
+        # the <iv/> (omemo.tcl keyTransport).
         lappend r [list cipher [xsearch $sec -get @cipher] \
             [llength [xsearch $sec encrypted -ns [::xmpp::client::omemo::ns legacy]]]]
         lappend r [list at-rest [dict get $stored encrypted] [dict get $stored localpath]]
@@ -329,6 +332,82 @@ test jinglefile-rtc-jet-at-rest {an OMEMO chat's file is sealed with JET and sta
         if {!$ok} { lappend r [frt_diag] }
         set r
     } -result {{waited 1 warm 1 security 1} {cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 1} {at-rest 1 {}} {on-disk-differs 1} {key-row 1} {read-same 1} {c2 done 1}}
+
+test jinglefile-rtc-jet-announcement-merges {an OMEMO chat's direct file is announced encrypted, nothing of the share in the clear, and the announcement lands on the receiver's one row} \
+    -constraints nativeMedia {*}$frt_env -body {
+        set warm [frt_warm_jet]
+        set path [frt_write_file shot.png 50000]
+        set ok [frt_transfer $path]
+        set crow [lindex [frt_rows c $::frt::RBARE] 0]
+        set merged [frt_wait {[llength [frt_rows c2 $::frt::JBARE]] == 1
+            && [dict get [lindex [frt_rows c2 $::frt::JBARE] 0] origin_id] eq [dict get $crow own_id]} 20000]
+        frt_check jet-ann c2
+        set ann ""
+        foreach entry $::frt_wire {
+            lassign $entry src st
+            if {$src eq "c" && [dict get $st tag] eq "message" && [llength [xsearch $st encrypted]]} {
+                set ann $st
+            }
+        }
+        set xml [::tacky::core::xml::write $ann]
+        # The same announcement in the clear, with a picture, as a forger
+        # would write it: not taken onto the encrypted row.
+        set sid [xsearch [lindex [frt_jingles c session-initiate] 0] -get @sid]
+        set png [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC]
+        set cid [::tacky::bob::cid $png]
+        c2.conn feed [j message -from $::frt::JFULL -to $::frt::RFULL -type chat -id forged-1 {
+            j origin-id -ns urn:xmpp:sid:0 -id forged-1
+            j body -body [p2p_fallback_body shot.png]
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j name -body shot.png
+                    j size -body 50000
+                    j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/png
+                }
+                j sources {
+                    j jinglepub -ns urn:xmpp:jinglepub:1 -from $::frt::JFULL -id $sid {
+                        j description -ns urn:xmpp:jingle:apps:file-transfer:5
+                    }
+                }
+            }
+            j data -ns urn:xmpp:bob -cid $cid -type image/png -body [binary encode base64 $png]
+        }]
+        frt_settle
+        set drow [lindex [frt_rows c2 $::frt::JBARE] 0]
+        set datt [lindex [dict get $drow attachments] 0]
+        list waited $ok warm $warm merged $merged \
+            clear [string first shot.png $xml] [llength [xsearch $ann file-sharing]] \
+            row [string range [dict get $datt url] 0 3] [dict get $drow encryption] \
+            forged [expr {[dict get $drow origin_id] eq [dict get $crow own_id]}] [dict getdef $datt thumb ""]
+    } -result {waited 1 warm 1 merged 1 clear -1 0 row p2p: omemo forged 1 {}}
+
+test jinglefile-rtc-jet2-sealed {an OMEMO 2 chat's file goes under JET-OMEMO 2 (AES-256-GCM) over a real data channel whose DTLS fingerprints crossed sealed} \
+    -constraints nativeMedia {*}$frt_env -body {
+        set warm [frt_wait {![catch {c omemo PlanWith $::frt::RBARE v2}]
+            && ![catch {c2 omemo PlanWith $::frt::JBARE v2}]} 20000]
+        set path [frt_write_file secret2.bin 200000]
+        set ok [frt_transfer $path]
+        frt_check jet2 c2
+        set r {}
+        set init [lindex [frt_jingles c session-initiate] 0]
+        set acc [lindex [frt_jingles c2 session-accept] 0]
+        set sec [xsearch $init content security -ns $::frt::NS_JET -get node]
+        lappend r [list waited $ok warm $warm]
+        lappend r [list jet [xsearch $sec -get @type] [xsearch $sec -get @cipher] \
+            [llength [xsearch $sec encrypted -ns urn:xmpp:omemo:2]]]
+        set sealed http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
+        foreach {what jg} [list initiate $init accept $acc] {
+            set ice [xsearch $jg content transport -ns urn:xmpp:jingle:transports:webrtc-datachannel:1 \
+                transport -ns urn:xmpp:jingle:transports:ice-udp:1 -get node]
+            lappend r [list $what plain [llength [xsearch $ice fingerprint -ns urn:xmpp:jingle:apps:dtls:0]] \
+                sealed [llength [xsearch $ice fingerprint -ns $sealed encrypted]]]
+        }
+        set url [dict get [lindex [dict get [lindex [frt_rows c2 $::frt::JBARE] 0] attachments] 0] url]
+        lappend r [list read-same [expr {[c2 file read -url $url] eq [frt_read_file $path]}]]
+        lappend r [list c2 [dict get [frt_last_update c2] -state] [dict get [frt_last_update c2] -encrypted]]
+        if {!$ok} { lappend r [frt_diag] }
+        set r
+    } -result {{waited 1 warm 1} {jet urn:tacky:jingle:jet-omemo:2 urn:xmpp:ciphers:aes-256-gcm-nopadding:0 1} {initiate plain 0 sealed 1} {accept plain 0 sealed 1} {read-same 1} {c2 done 1}}
 
 test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates and fails the sender's row} \
     -constraints nativeMedia {*}$frt_env -body {
