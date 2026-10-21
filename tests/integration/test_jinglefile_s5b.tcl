@@ -199,5 +199,3 @@ namespace eval ::test::s5b_int {
                 activations=$::test::s5b_int::activations [ends]
         } -result {outcome=ok same=1 activations=1 {socks5/done socks5/done}}
 }
-
-cleanupTests

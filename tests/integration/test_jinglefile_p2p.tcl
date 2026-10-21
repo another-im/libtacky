@@ -178,5 +178,3 @@ namespace eval ::test::p2p_int {
                 sender=[string range [dict get [lindex [dict get $rrow attachments] 0] url] 0 3]
         } -result {rows=1 enc=omemo at-rest=1 same=1 sender=p2p:}
 }
-
-cleanupTests

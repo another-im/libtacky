@@ -164,11 +164,28 @@ puts $f {
     }
     # Procedure coverage (tests/cov.tcl), when TACKY_COVER names a directory.
     if {$::env(TACKY_COVER_SCRIPT) ne ""} { source $::env(TACKY_COVER_SCRIPT) }
+    # A suite that ends in tcltest's cleanupTests has its counts zeroed
+    # before @@DONE reads them (2026-10-21: test_jinglefile_p2p.tcl's two
+    # failures showed as "0 tests" and never reached the totals); what the
+    # counters held at each such call is kept and added in when the call
+    # zeroed them.
+    array set ::_tackyCounted {Total 0 Passed 0 Failed 0 Skipped 0}
+    trace add execution ::tcltest::cleanupTests enter [list apply {{args} {
+        set ::_tackyHeld [array get ::tcltest::numTests]
+    }}]
+    trace add execution ::tcltest::cleanupTests leave [list apply {{args} {
+        if {$::tcltest::numTests(Total) != 0} return
+        foreach k {Total Passed Failed Skipped} {
+            incr ::_tackyCounted($k) [dict get $::_tackyHeld $k]
+        }
+    }}]
     if {[catch {source $::env(TACKY_SUITE)} e]} {
         puts "@@LOAD $::env(TACKY_SUITE) [string map [list \n { }] [string range $e 0 120]]"
         exit 2
     }
-    puts "@@DONE $::tcltest::numTests(Total) $::tcltest::numTests(Passed) $::tcltest::numTests(Failed) $::tcltest::numTests(Skipped)"
+    puts "@@DONE [lmap k {Total Passed Failed Skipped} {
+        expr {$::_tackyCounted($k) + $::tcltest::numTests($k)}
+    }]"
     if {$::env(TACKY_COVER_SCRIPT) ne ""} { ::tacky_cov::dump }
 }
 close $f
