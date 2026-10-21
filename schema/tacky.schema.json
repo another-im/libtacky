@@ -8499,7 +8499,7 @@
         },
         "listing": {
           "kind": "request",
-          "doc": "List the account in a people directory (a service whose disco#info has the feature urn:another-im:directory:0): what others may find it by. A field left out or empty is not listed, and the listing replaces the last. A personal code another account holds is refused (conflict), and so is a change to a field the directory's registry set; the error is the service's text.",
+          "doc": "List the account in a people directory (a service whose disco#info has the feature urn:tacky:directory:0): what others may find it by. A field left out or empty is not listed, and the listing replaces the last. A personal code another account holds is refused (conflict), and so is a change to a field the directory's registry set; the error is the service's text.",
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8545,7 +8545,7 @@
         },
         "unlist": {
           "kind": "request",
-          "doc": "Remove the account's listing from a people directory (urn:another-im:directory:0). Nothing listed is no error; an entry the directory's registry made is refused.",
+          "doc": "Remove the account's listing from a people directory (urn:tacky:directory:0). Nothing listed is no error; an entry the directory's registry made is refused.",
           "since": "1.0.8",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

@@ -19,7 +19,7 @@ package's command contract; this file is the wire and the operations.
 
 The service is `people.<domain>`. disco#info: identity `directory`/`user`
 named "People" (`-name`), features `jabber:iq:search`, `jabber:x:data`,
-`urn:another-im:directory:0` and `http://jabber.org/protocol/commands`.
+`urn:tacky:directory:0` and `http://jabber.org/protocol/commands`.
 
 Search (XEP-0055). `<query xmlns='jabber:iq:search'/>` in an iq get
 answers the form: FORM_TYPE `jabber:iq:search`, fields `name`, `phone`
@@ -71,7 +71,7 @@ domains are then bounded by `-domain-rate` alone.
 Listing, by the person themself:
 
     <iq type='set' to='people.example.com' id='l1'>
-      <listing xmlns='urn:another-im:directory:0'>
+      <listing xmlns='urn:tacky:directory:0'>
         <name>Riho Moisaar</name>
         <phone>+37251234567</phone>
         <code>38001011234</code>
@@ -79,7 +79,7 @@ Listing, by the person themself:
     </iq>
 
     <iq type='set' to='people.example.com' id='u1'>
-      <unlist xmlns='urn:another-im:directory:0'/>
+      <unlist xmlns='urn:tacky:directory:0'/>
     </iq>
 
 The identity is the `from` the server stamps: only a local user of the

@@ -142,7 +142,7 @@ namespace eval ::test::people_int {
             }
             list [dict get $found category] [dict get $found type] [dict get $found name] \
                 [expr {"jabber:iq:search" in [dict get $found features]}] \
-                [expr {"urn:another-im:directory:0" in [dict get $found features]}]
+                [expr {"urn:tacky:directory:0" in [dict get $found features]}]
         } -result {directory user People 1 1}
 
     test people-int-list-search-refuse-unlist \
@@ -165,7 +165,7 @@ namespace eval ::test::people_int {
             # A listing that names someone else, sent raw.
             set raw [ask {
                 [tacky client $JULIET] iq request -type set -to [dir] -payload [j listing \
-                    -ns urn:another-im:directory:0 -jid $ROMEO { j name -body "Romeo M" }] \
+                    -ns urn:tacky:directory:0 -jid $ROMEO { j name -body "Romeo M" }] \
                     -command %OK
             }]
             set rawErr [::tacky::xmpp::stanza_error [lindex $raw 1]]
