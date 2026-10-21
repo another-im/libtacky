@@ -805,6 +805,7 @@
         "server_status": {"type": "string", "doc": "Not in the typed table, so a string: `sent`, `delivered`, ..."},
         "sticker": {"type": "bool", "required": true, "doc": "Since 1.0.6. The row is a XEP-0449 sticker: a <sticker xmlns='urn:xmpp:stickers:0'/> came (or went, stickers send) beside the XEP-0447 share that is its attachment. Draw the attachment inline as the sticker, not as a file to download; the body (content caption) is its text, an emoji most often, for a reader without the image. 0 on every other row and on a tombstone."},
         "sticker_pack": {"type": "string", "doc": "Since 1.0.6. On a sticker row only: the pack id its <sticker/> named (an item of the sender's urn:xmpp:stickers:0 node, xmpp:<sender>?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=<id> to import it), '' when it named none. Absent on every other row."},
+        "sticker_pack_uri": {"type": "string", "doc": "Since 1.0.8. On a sticker row only: the import URI of the sticker's pack, what stickers fetch_pack and import_pack take: xmpp:<JID>?pubsub;action=retrieve;node=<NODE>;item=<ID>, from the <sticker/>'s pack, its jid (else the sender's bare JID: the contact's in a 1:1, in a room the real JID the room shows for the sender, else none) and its node (else urn:xmpp:stickers:0), the id percent-encoded (+ as %2B). Our own sticker's names our own node. '' when the sticker named no pack or there is no JID to ask (a room that hides real JIDs, and the sender gave none). Absent on every other row."},
         "styled": {"type": "list<StyledBlock>", "doc": "XEP-0393 message styling, parsed once by tacky (`styling.tcl`): present only when the shown text has a directive character and the sender did not send the `<unstyled/>` hint."},
         "thread": {"type": "string", "doc": "XEP-0201: the thread this row is in, `\"\"` (or absent) on the chat's timeline, and the thread that one branched from. A row whose thread has no root here (`thread_root_ts` absent) is on the timeline as well."},
         "thread_parent": {"type": "string"},
@@ -1552,17 +1553,28 @@
         "width": {"type": "int", "doc": "Since 1.0.6. Its width in pixels as the pack states it, 0 when it does not."}
       }
     },
+    "StickerFile": {
+      "doc": "One image of a new pack (stickers create_pack).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "name": {"type": "string", "doc": "The sticker's text, its <desc/> (an emoji, say); by default the file's name without its extension."},
+        "path": {"type": "string", "required": true, "doc": "The image file on the host running Tacky (PNG, WebP, GIF, JPEG or AVIF, 4 MiB at most); uploaded by Tacky."}
+      }
+    },
     "StickerPack": {
       "doc": "A XEP-0449 sticker pack the account holds (stickers packs): one item of its own PEP node urn:xmpp:stickers:0, or a restricted one kept here only. Returned since 1.0.6 (reserved at 0.9.9-alpha6).",
       "kind": "object",
       "open": true,
       "fields": {
         "hash": {"type": "string", "doc": "Since 1.0.6. The pack's hash in base64 as its publisher declares it (XEP-0449 §4.3.2); `id` is its first 24 characters."},
+        "held": {"type": "bool", "doc": "Since 1.0.8. The account holds the pack (stickers packs lists it): always true from packs, and from catalogue and fetch_pack whether a pack of this id is held."},
         "id": {"type": "string", "required": true, "doc": "The pack's id: the pubsub item id it is published under (the first 144 bits of its hash in base64), what remove_pack, add and send take. A pack that changes (stickers add) has a new one."},
         "name": {"type": "string", "required": true, "doc": "The pack's name (its <name/> with no xml:lang, else its first)."},
         "restricted": {"type": "bool", "doc": "Since 1.0.6. The pack says <restricted/>: not to be used or imported by others. Kept here but never published to the account's node, and add does not change it."},
         "stickers": {"type": "list<Sticker>", "required": true, "doc": "Its stickers, in the pack's order."},
-        "summary": {"type": "string", "doc": "A line describing it, empty when the pack has none."}
+        "summary": {"type": "string", "doc": "A line describing it, empty when the pack has none."},
+        "uri": {"type": "string", "doc": "Since 1.0.8. The pack's import URI as this client knows it (xmpp:JID?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=ID): from packs its item on the account's own node ('' for a restricted pack, which is never published there), from catalogue its item on the catalogue's service, from fetch_pack the URI it was asked for."}
       }
     },
     "StorageInfoReply": {
@@ -8718,7 +8730,7 @@
       }
     },
     "stickers": {
-      "doc": "XEP-0449 Stickers (0.2.0) over XEP-0447 Stateless File Sharing: the account's sticker packs, kept in its store and on its own PEP node urn:xmpp:stickers:0 so its other devices have them (read at every sign-in and followed by its events), imported from another's node or an https document, made from images at https URLs (add), and sent as a message whose XEP-0447 share has a <sticker/> beside it. Disco: urn:xmpp:stickers:0 and its +notify. A received sticker is a Message with `sticker` 1. Reserved at 0.9.9-alpha6; implemented since 1.0.6.",
+      "doc": "XEP-0449 Stickers (0.2.0) over XEP-0447 Stateless File Sharing: the account's sticker packs, kept in its store and on its own PEP node urn:xmpp:stickers:0 so its other devices have them (read at every sign-in and followed by its events), imported from another's node or an https document, made from images at https URLs or files on the host (add, create_pack), and sent as a message whose XEP-0447 share has a <sticker/> beside it. Disco: urn:xmpp:stickers:0 and its +notify. A received sticker is a Message with `sticker` 1 and, since 1.0.8, `sticker_pack_uri`, which fetch_pack previews and import_pack takes. Public packs (since 1.0.8) are a catalogue: the items of node urn:xmpp:stickers:0 on the server's pubsub service (pubsub.<domain>, access_model open), which catalogue lists; an admin publishes one with `tackyd stickers publish -acc JID -password PASSWORD -dir DIR -name NAME [-summary TEXT] [-jid pubsub.<domain>]`, which uploads DIR's images through that account's upload service, makes the node when it is not there and prints the pack's URI. Reserved at 0.9.9-alpha6; implemented since 1.0.6.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/stickers.tcl"],
       "notes": "custom_emoji (reserved): XEP-0514 Emoji Markup will use these packs for custom emoji -- a shortcode in a body (Sticker.name) marked up with the sticker's hash, shown inline by a client that has the pack and as the shortcode by one that does not; the message content will carry the markup when it is written. No method or field exists for it yet.",
@@ -8731,9 +8743,43 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "name": {"type": "string", "required": false, "doc": "The sticker's text, its <desc/>: the body it is sent with and what a client without stickers shows (an emoji, say). By default the file's name without its extension."},
             "pack_id": {"type": "string", "required": false, "doc": "The pack to add it to (StickerPack.id), one the account holds that is not restricted; by default \"My stickers\"."},
-            "url": {"type": "string", "required": true, "doc": "The image's URL, which others fetch it from too."}
+            "path": {"type": "string", "required": false, "doc": "Since 1.0.8. In place of url: the image as a file on the host running Tacky (as message send_file's path), read and checked as a fetched one is and uploaded (XEP-0363) for its URL. An upload that fails is the error."},
+            "url": {"type": "string", "required": false, "doc": "The image's URL, which others fetch it from too. One of url and path is required (required until 1.0.8)."}
           },
           "reply": "string"
+        },
+        "catalogue": {
+          "kind": "request",
+          "doc": "The public sticker packs: the items of node urn:xmpp:stickers:0 on a pubsub service, by default pubsub.<the account's domain>, each read as import_pack reads a pack (one that does not read, or that is served under an item id its hash does not make, is left out), with `uri` its item's URI there and `held` whether the account holds it. A service or node that is not there (item-not-found, service-unavailable, remote-server-not-found, feature-not-implemented) is the empty list; any other refusal is the error. Nothing is cached: every call reads the node.",
+          "since": "1.0.8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": false, "doc": "The pubsub service; by default pubsub.<the account's domain>."},
+            "refresh": {"type": "bool", "required": false, "doc": "Accepted and without effect: there is no cache, every call reads the node."}
+          },
+          "reply": "list<StickerPack>"
+        },
+        "create_pack": {
+          "kind": "request",
+          "doc": "Make a new sticker pack of image files on the host: each file read and checked as add reads one (a file that is not an image, empty or past 4 MiB is the error before anything is uploaded; the same image twice is one sticker), uploaded in turn by XEP-0363 as message send_file uploads, its <desc/> its name or else the file's name without the extension; the pack hashed (XEP-0449 §4.3.2, sha-256), kept, published to the account's own node as import_pack publishes, and <PacksChanged> follows. Answers the pack's id (StickerPack.id). A failed upload is the error and nothing is kept.",
+          "since": "1.0.8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "files": {"type": "list<StickerFile>", "required": true, "doc": "The images, 1 to 120, in the pack's order."},
+            "name": {"type": "string", "required": true, "doc": "The pack's name."},
+            "summary": {"type": "string", "required": false, "doc": "A line describing it; none when empty."}
+          },
+          "reply": "string"
+        },
+        "fetch_pack": {
+          "kind": "request",
+          "doc": "Preview a sticker pack: the pack at a URI import_pack takes (an xmpp: pubsub item URI such as a Message's sticker_pack_uri, or an https: document), fetched, read and checked as import_pack does, but neither kept nor published, and no sticker file fetched. `uri` is the URI asked, `held` whether the account holds a pack of that id. Errors as import_pack's.",
+          "since": "1.0.8",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "uri": {"type": "string", "required": true, "doc": "The pack's URI or URL."}
+          },
+          "reply": "StickerPack"
         },
         "import_pack": {
           "kind": "request",
@@ -8748,7 +8794,7 @@
         },
         "packs": {
           "kind": "request",
-          "doc": "The sticker packs the account holds, in the order they came (a pack changed by add keeps its place).",
+          "doc": "The sticker packs the account holds, in the order they came (a pack changed by add keeps its place); `held` true and, since 1.0.8, `uri` their item on the account's own node.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -8769,7 +8815,7 @@
         },
         "send": {
           "kind": "request",
-          "doc": "Send a sticker to a chat or room: a message whose body is the sticker's name, with <sticker xmlns='urn:xmpp:stickers:0' pack='PACK_ID'/> and a XEP-0447 <file-sharing/> built from the pack's item (XEP-0446 media type, desc, size, dimensions and hashes; its https source as <url-data/>). It goes the way `message send` does: stored first as a row with `sticker` 1 and the sticker as its attachment, sent, retried and confirmed as any message; in an OMEMO chat the <sticker/> and the share ride inside the OMEMO 2 envelope with the body (a device reading OMEMO 0.3 alone gets the body). Answers the stored row's timestamp, as `message send` does. A pack or sticker the account does not hold, or a sticker with no source, is the error.",
+          "doc": "Send a sticker to a chat or room: a message whose body is the sticker's name, with <sticker xmlns='urn:xmpp:stickers:0' pack='PACK_ID'/> (in a room with jid='<our bare JID>' too, since 1.0.8: the room's occupants cannot tell whose node the pack is on) and a XEP-0447 <file-sharing/> built from the pack's item (XEP-0446 media type, desc, size, dimensions and hashes; its https source as <url-data/>). It goes the way `message send` does: stored first as a row with `sticker` 1 and the sticker as its attachment, sent, retried and confirmed as any message; in an OMEMO chat the <sticker/> and the share ride inside the OMEMO 2 envelope with the body (a device reading OMEMO 0.3 alone gets the body). Answers the stored row's timestamp, as `message send` does. A pack or sticker the account does not hold, or a sticker with no source, is the error.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

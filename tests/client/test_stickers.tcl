@@ -568,4 +568,315 @@ test stickers-a-sourceless-share-beside-oob-is-no-sticker {a <sticker/> beside a
         list [dict get $r content type] [dict get $r sticker]
     } -result {media 0}
 
+
+# -- pack URIs, previews, the catalogue and new packs (1.0.8) -------------------
+
+# A sticker message as a peer sends it: the body, the <sticker/> with
+# $attrs ({pack P jid J node N}, each optional) and the XEP-0447 share.
+proc st_sticker_msg {from id attrs {type chat} {extra {}}} {
+    set sticker [j sticker -ns urn:xmpp:stickers:0]
+    dict for {k v} $attrs { dict set sticker attrs $k $v }
+    # Each its own file: the same share twice from one sender is one row.
+    set h [binary encode base64 [::tacky::crypto::digest sha-256 $id]]
+    j message -type $type -from $from -id $id {
+        j body -body 😘
+        j #as-is $sticker
+        j #as-is [::tacky::core::xml::parse "<file-sharing xmlns='urn:xmpp:sfs:0'><file xmlns='urn:xmpp:file:metadata:0'><media-type>image/png</media-type><hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>$h</hash></file><sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://download.montague.lit/$id.png'/></sources></file-sharing>"]
+        uplevel 1 $extra
+    }
+}
+proc st_uri {jid item {node urn:xmpp:stickers:0}} {
+    StickerPackUri $jid $node $item
+}
+
+# The file module's uploads, recorded: each answers https://up.example/NAME
+# once the event loop runs, or "" (a failed upload) for a path in
+# ::st_upload_fails.
+proc st_stub_uploads {} {
+    set ::st_uploads {}
+    set ::st_upload_fails {}
+    rename ::tacky_file::Snit_methodupload ::tacky_file::Snit_methodupload.real
+    proc ::tacky_file::Snit_methodupload {type selfns win self args} {
+        set path [dict get $args -path]
+        lappend ::st_uploads [file tail $path]
+        set url [expr {$path in $::st_upload_fails ? "" : "https://up.example/[file tail $path]"}]
+        after 0 [list {*}[dict get $args -command] $url]
+    }
+}
+proc st_unstub_uploads {} {
+    rename ::tacky_file::Snit_methodupload {}
+    rename ::tacky_file::Snit_methodupload.real ::tacky_file::Snit_methodupload
+}
+# An image file of the suite's own: a WebP of $size bytes, its first byte
+# after the header $salt so each one hashes apart.
+proc st_image {name {size 4000} {salt 1}} {
+    set dir [file join [::tcltest::temporaryDirectory] st-images]
+    file mkdir $dir
+    set path [file join $dir $name]
+    set b [webp_bytes $size]
+    set b [string replace $b 40 40 [format %c $salt]]
+    set f [open $path wb]; puts -nonewline $f $b; close $f
+    return $path
+}
+proc st_sha {path} {
+    set f [open $path rb]; set b [read $f]; close $f
+    binary encode base64 [::tacky::crypto::digest sha-256 $b]
+}
+
+test stickers-pack-uri-is-the-xeps {the import URI is the XEP's example, the id's + as %2B; a node with reserved characters is escaped, and the URI reads back to what it was made of} -body {
+    set a [StickerPackUri romeo@montague.lit urn:xmpp:stickers:0 EpRv28DHHzFrE4zd+xaNpVb4]
+    set b [StickerPackUri pubsub.example.org {pack;s=1} ab/c=]
+    set p [::tacky::XmppUri $b]
+    list $a $b [dict get $p jid] [dict get $p action] [dict get $p params]
+} -result [list {xmpp:romeo@montague.lit?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=EpRv28DHHzFrE4zd%2BxaNpVb4} \
+    {xmpp:pubsub.example.org?pubsub;action=retrieve;node=pack%3Bs%3D1;item=ab%2Fc%3D} pubsub.example.org pubsub \
+    [list action retrieve node {pack;s=1} item ab/c=]]
+
+test stickers-received-sticker-names-its-pack-uri {a 1:1 sticker's pack URI is on the sender's node; a <sticker/> naming a jid and node is on that one; none without a pack, and the URI crosses the wire} \
+    {*}$common -body {
+        $::_client conn feed [st_sticker_msg alice@example.com/phone u1 {pack EpRv28DHHzFrE4zd+xaNpVb4}]
+        $::_client conn feed [st_sticker_msg alice@example.com/phone u2 \
+            {pack ABCDEFGHIJKLMNOPQRSTUVWX jid pubsub.example.com node urn:xmpp:stickers:0}]
+        $::_client conn feed [st_sticker_msg alice@example.com/phone u3 {pack P1 jid {not a jid@@} node other:node}]
+        $::_client conn feed [st_sticker_msg alice@example.com/phone u4 {}]
+        set rows [st_latest alice@example.com]
+        set json [::tacky::core::wire::jsonify convert message/<New> [dict create jid a@b message [lindex $rows 0]]]
+        list [lmap r $rows { dict get $r sticker_pack_uri }] \
+            [string match {*"sticker_pack_uri":"xmpp:alice@example.com?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=EpRv28DHHzFrE4zd%2BxaNpVb4"*} $json]
+    } -result [list [list [st_uri alice@example.com EpRv28DHHzFrE4zd+xaNpVb4] \
+        [st_uri pubsub.example.com ABCDEFGHIJKLMNOPQRSTUVWX] \
+        [st_uri alice@example.com P1 other:node] {}] 1]
+
+test stickers-room-sticker-uri-is-the-real-jid-the-room-shows {in a room the pack is on the real JID the room shows for the sender, none when it shows none, and the <sticker/>'s own jid when it names one} \
+    {*}$common -body {
+        set room room@muc.example.com
+        $::_client muc join -jid $room -nick me
+        $::_client conn feed [j presence -from $room/romeo {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-romeo
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member -jid romeo@montague.lit/phone
+            }
+        }]
+        $::_client conn feed [j presence -from $room/mercutio {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-merc
+            j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member }
+        }]
+        $::_client conn feed [j presence -from $room/me {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        set occ {romeo occ-romeo mercutio occ-merc}
+        set n 0
+        foreach {nick attrs} [list romeo {pack PA} mercutio {pack PB} mercutio {pack PC jid mercutio@verona.lit}] {
+            set o [dict get $occ $nick]
+            $::_client conn feed [st_sticker_msg $room/$nick g[incr n] $attrs groupchat {
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id $o
+            }]
+        }
+        lmap r [st_latest $room?join] { if {![dict get $r sticker]} continue; dict get $r sticker_pack_uri }
+    } -result [list [st_uri romeo@montague.lit PA] {} [st_uri mercutio@verona.lit PC]]
+
+test stickers-our-room-sticker-names-our-jid {our sticker in a room carries jid='our bare JID' (in a 1:1 it does not), and our row's pack URI is on our own node} \
+    {*}$common -body {
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
+        set sid gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY=
+        tacky stickers send -acc $acc -jid alice@example.com -pack_id $XEP_ID -sticker_id $sid
+        set one [lindex [$::_client conn get_written] end]
+        tacky stickers send -acc $acc -jid room@muc.example.com?join -pack_id $XEP_ID -sticker_id $sid
+        set room [lindex [$::_client conn get_written] end]
+        list [xsearch $one sticker -get @jid] [xsearch $room sticker -get @jid] [xsearch $room sticker -get @pack] \
+            [dict get [lindex [st_latest alice@example.com] 0] sticker_pack_uri] \
+            [dict get [lindex [st_latest room@muc.example.com?join] 0] sticker_pack_uri]
+    } -result [list {} user@test.example.com $XEP_ID [st_uri user@test.example.com $XEP_ID] [st_uri user@test.example.com $XEP_ID]]
+
+test stickers-packs-say-held-and-their-uri {packs lists each pack held, with its URI on our own node; a restricted one has none} \
+    {*}$common -body {
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0= "  <restricted/>\n"]]
+        set json [::tacky::core::wire::jsonify convert stickers/packs [tacky stickers packs -acc $acc]]
+        list [lmap p [tacky stickers packs -acc $acc] { list [dict get $p held] [dict get $p uri] }] \
+            [string match {*"held":true*} $json]
+    } -result [list [list [list 1 [st_uri user@test.example.com $XEP_ID]] {1 {}}] 1]
+
+test stickers-fetch-pack-previews-without-keeping {fetch_pack reads the item the URI names and answers the pack with that URI, not held; nothing is kept or published, and once the pack is held it says so} \
+    {*}$common -body {
+        set uri [st_uri romeo@montague.lit $XEP_ID]
+        set out {}
+        foreach round {1 2} {
+            st_call $::_client stickers fetch_pack -acc $acc -uri $uri
+            set get [st_last_iq items]
+            st_answer $get result {
+                j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:stickers:0 { j item -id $::XEP_ID { j #as-is [xep_pack] } }
+                }
+            }
+            lassign $::st_r ok p
+            lappend out $ok [dict get $p id] [dict get $p name] [dict get $p uri] [dict get $p held] \
+                [llength [dict get $p stickers]] [dict get [lindex [dict get $p stickers] 0] url]
+            if {$round == 1} {
+                lappend out [llength [tacky stickers packs -acc $acc]] [st_last_iq publish] [st_changed]
+                $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
+            }
+        }
+        list [xsearch $get -get @to] $out
+    } -result [list romeo@montague.lit [list ok $XEP_ID {Marsey the Cat} [st_uri romeo@montague.lit $XEP_ID] 0 2 \
+        https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_thumbs_up.png 0 {} 0 \
+        ok $XEP_ID {Marsey the Cat} [st_uri romeo@montague.lit $XEP_ID] 1 2 \
+        https://download.montague.lit/51078299-d071-46e1-b6d3-3de4a8ab67d6/sticker_marsey_thumbs_up.png]]
+
+test stickers-fetch-pack-errors-as-import {fetch_pack refuses a URI that names no item at once, and a pack served under an id its hash does not make, or an error answer, is the error} \
+    {*}$common -body {
+        set bad [catch {$::_client stickers fetch_pack -acc $acc -uri xmpp:romeo@montague.lit} e]
+        st_call $::_client stickers fetch_pack -acc $acc -uri [st_uri romeo@montague.lit WRONGWRONGWRONGWRONGWRON]
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id WRONGWRONGWRONGWRONGWRON { j #as-is [xep_pack] } }
+            }
+        }
+        set wrong $::st_r
+        st_call $::_client stickers fetch_pack -acc $acc -uri [st_uri romeo@montague.lit $XEP_ID]
+        st_answer [st_last_iq items] error {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        list $bad [string match "stickers fetch_pack:*" $e] [lindex $wrong 0] \
+            [string match "*served as item WRONG*" [lindex $wrong 1]] [lindex $::st_r 0]
+    } -result {1 1 error 1 error}
+
+test stickers-catalogue-lists-the-services-packs {catalogue reads urn:xmpp:stickers:0 on pubsub.<our domain>, leaves out an item that is no pack or not under its hash's id, and gives each its URI there and whether it is held} \
+    {*}$common -body {
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]
+        st_call $::_client stickers catalogue -acc $acc
+        set get [st_last_iq items]
+        st_answer $get result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 {
+                    j item -id $::XEP_ID { j #as-is [xep_pack] }
+                    j item -id junk { j something -ns urn:example }
+                    j item -id NOTITSIDNOTITSIDNOTITSID { j #as-is [xep_pack] }
+                    j item -id EpRv28DHHzFrE4zd+xaNpVb4 { j #as-is [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=] }
+                }
+            }
+        }
+        lassign $::st_r ok packs
+        set json [::tacky::core::wire::jsonify convert stickers/catalogue $packs]
+        list [xsearch $get -get @to] [xsearch $get pubsub items -get @node] $ok \
+            [lmap p $packs { list [dict get $p id] [dict get $p held] [dict get $p uri] }] \
+            [string match {*"held":false*"held":true*} $json]
+    } -result [list pubsub.test.example.com urn:xmpp:stickers:0 ok \
+        [list [list $XEP_ID 0 [st_uri pubsub.test.example.com $XEP_ID]] \
+              [list EpRv28DHHzFrE4zd+xaNpVb4 1 [st_uri pubsub.test.example.com EpRv28DHHzFrE4zd+xaNpVb4]]] 1]
+
+test stickers-catalogue-absent-is-empty-refused-is-the-error {a service or node that is not there is the empty list, a refusal the error; -jid names another service} \
+    {*}$common -body {
+        set out {}
+        foreach cond {item-not-found service-unavailable remote-server-not-found forbidden} {
+            st_call $::_client stickers catalogue -acc $acc -jid stickers.example.org -refresh 1
+            set get [st_last_iq items]
+            st_answer $get error { j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+            lappend out [lindex $::st_r 0] [expr {[lindex $::st_r 0] eq "ok" ? [llength [lindex $::st_r 1]]
+                : [string match "*sticker packs of stickers.example.org*" [lindex $::st_r 1]]}]
+        }
+        list [xsearch $get -get @to] $out
+    } -result {stickers.example.org {ok 0 ok 0 ok 0 error 1}}
+
+test stickers-make-pack-hashes-the-xeps-example {a pack made of the XEP's example name, summary and two items (create_pack's MakePack) carries the hash the suite's independent reading pins (the XEP's own id EpRv28DHHzFrE4zd+xaNpVb4 is over items its example leaves out), so its id, and is verified} -body {
+    set made [::tacky_stickers::MakePack "Marsey the Cat" \
+        "Be cute or be cynical, this little kitten works both ways." \
+        [xsearch [xep_pack] item -ns urn:xmpp:stickers:0]]
+    set info [::tacky_stickers::ParsePack $made]
+    list [xsearch $made hash -get body] [xsearch $made hash -get @algo] [dict get $info id] [dict get $info verified]
+} -result [list $XEP_HASH sha-256 $XEP_ID 1]
+
+test stickers-create-pack-uploads-hashes-keeps-and-publishes {create_pack uploads each file in turn, names each sticker by its name or its file, keeps one sticker of a file given twice, and keeps and publishes the pack under its hash's id, saying PacksChanged} \
+    {*}$common -body {
+        set a [st_image wave.webp 4000 1]
+        set b [st_image heart.webp 5000 2]
+        st_stub_uploads
+        try {
+            st_call $::_client stickers create_pack -acc $acc -name Hello -summary "Two of them" \
+                -files [list [dict create path $a] [dict create path $b name ❤] [dict create path $a name again]]
+            set r [st_wait]
+        } finally { st_unstub_uploads }
+        set p [lindex [tacky stickers packs -acc $acc] 0]
+        set pub [st_last_iq publish]
+        set item [lindex [xsearch $pub pubsub publish item] 0]
+        set pack [lindex [xsearch $item pack -ns urn:xmpp:stickers:0] 0]
+        set made [binary encode base64 [::tacky_stickers::PackHash $pack sha-256]]
+        list [lindex $r 0] [expr {[lindex $r 1] eq [dict get $p id]}] $::st_uploads \
+            [dict get $p name] [dict get $p summary] \
+            [lmap s [dict get $p stickers] { list [dict get $s name] [dict get $s url] [dict get $s mime] \
+                [dict get $s width] [expr {[dict get $s id] eq [st_sha [expr {[dict get $s name] eq "wave" ? $a : $b}]]}] }] \
+            [expr {[xsearch $item -get @id] eq [dict get $p id]}] \
+            [expr {$made eq [dict get $p hash] && [string range $made 0 23] eq [dict get $p id]}] \
+            [st_changed] [expr {"pubsub#access_model" in [xsearch $pub pubsub publish-options x field -gather @var]}]
+    } -result {ok 1 {wave.webp heart.webp} Hello {Two of them} {{wave https://up.example/wave.webp image/webp 512 1} {❤ https://up.example/heart.webp image/webp 512 1}} 1 1 1 1}
+
+test stickers-create-pack-refuses-before-uploading {no files, more than 120, a file that is no image or not there, or no name, is the error before anything is uploaded; a failed upload is the error and nothing is kept} \
+    {*}$common -body {
+        set txt [file join [::tcltest::temporaryDirectory] st-images notes.txt]
+        file mkdir [file dirname $txt]
+        set f [open $txt w]; puts $f "not an image"; close $f
+        set a [st_image one.webp]
+        st_stub_uploads
+        try {
+            set out {}
+            foreach files [list {} [lrepeat 121 [dict create path $a]] [list [dict create path $txt]] \
+                               [list [dict create path /no/such/file.webp]]] {
+                lappend out [catch {$::_client stickers create_pack -acc $acc -name N -files $files} e]
+            }
+            lappend out [catch {$::_client stickers create_pack -acc $acc -name "  " -files [list [dict create path $a]]}]
+            lappend out [llength $::st_uploads]
+            lappend ::st_upload_fails $a
+            st_call $::_client stickers create_pack -acc $acc -name N -files [list [dict create path $a]]
+            set r [st_wait]
+        } finally { st_unstub_uploads }
+        list $out [lindex $r 0] [string match "*upload one.webp*" [lindex $r 1]] [tacky stickers packs -acc $acc]
+    } -result {{1 1 1 1 1 0} error 1 {}}
+
+test stickers-create-pack-to-a-catalogue {create_pack -catalogue makes the node there with an open, persistent, publishers-only configuration, publishes the pack as item <id> and keeps nothing; a node already there (conflict) is taken, a refused configuration is asked again without max_items} \
+    {*}$common -body {
+        set a [st_image cat.webp]
+        st_stub_uploads
+        set out {}
+        try {
+            foreach answer {conflict not-acceptable} {
+                st_call $::_client stickers create_pack -acc $acc -name Cats -files [list [dict create path $a]] \
+                    -catalogue pubsub.test.example.com
+                for {set i 0} {$i < 100 && [st_last_iq create] eq ""} {incr i} { after 10 {set ::st_tick 1}; vwait ::st_tick }
+                set create [st_last_iq create]
+                set fields [xsearch $create pubsub configure x field -gather @var]
+                st_answer $create error { j error -type cancel { j $answer -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+                if {$answer eq "not-acceptable"} {
+                    set again [st_last_iq create]
+                    lappend out [expr {"pubsub#max_items" in [xsearch $again pubsub configure x field -gather @var]}]
+                    st_answer $again
+                }
+                set pub [st_last_iq publish]
+                st_answer $pub
+                lappend out [xsearch $create -get @to] [lsort $fields] [xsearch $pub -get @to] \
+                    [lindex $::st_r 0] [expr {[xsearch $pub pubsub publish item -get @id] eq [lindex $::st_r 1]}] \
+                    [llength [xsearch $pub pubsub publish-options]]
+                $::_client conn clear
+            }
+        } finally { st_unstub_uploads }
+        list $out [tacky stickers packs -acc $acc] [st_changed]
+    } -result {{pubsub.test.example.com {FORM_TYPE pubsub#access_model pubsub#max_items pubsub#persist_items pubsub#publish_model} pubsub.test.example.com ok 1 0 0 pubsub.test.example.com {FORM_TYPE pubsub#access_model pubsub#max_items pubsub#persist_items pubsub#publish_model} pubsub.test.example.com ok 1 0} {} 0}
+
+test stickers-add-from-a-path-uploads-it {add -path reads the file, uploads it and adds it to "My stickers" with the uploaded URL; -url and -path together, or neither, is the error} \
+    {*}$common -body {
+        set a [st_image smile.webp]
+        st_stub_uploads
+        try {
+            st_call $::_client stickers add -acc $acc -path $a -name 🙂
+            set r [st_wait]
+        } finally { st_unstub_uploads }
+        set s [lindex [dict get [lindex [tacky stickers packs -acc $acc] 0] stickers] 0]
+        list [expr {$r eq [list ok [st_sha $a]]}] [dict get $s name] [dict get $s url] [dict get $s width] \
+            [catch {$::_client stickers add -acc $acc}] \
+            [catch {$::_client stickers add -acc $acc -path $a -url https://h.example/x.webp}]
+    } -result {1 🙂 https://up.example/smile.webp 512 1 1}
+
 st_stop

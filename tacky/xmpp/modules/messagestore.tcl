@@ -128,7 +128,8 @@ snit::type tacky_messagestore {
                 kind server_status remote_status encryption sender_fp fail_reason
                 mentions_me attachments call forward thread thread_parent media mentions
                 invite invite_room invite_id invite_state omemo_profiles
-                unreadable unreadable_run notice location sticker sticker_pack}
+                unreadable unreadable_run notice location sticker sticker_pack
+                sticker_pack_uri}
     }
     proc Sql {text} {
         string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
@@ -341,7 +342,8 @@ snit::type tacky_messagestore {
                             encryption, sender_fp, fail_reason, mentions_me, attachments,
                             call, forward, thread, thread_parent, media, mentions,
                             invite, invite_room, invite_id, invite_state, omemo_profiles,
-                            unreadable, notice, location, sticker, sticker_pack)
+                            unreadable, notice, location, sticker, sticker_pack,
+                            sticker_pack_uri)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -349,7 +351,7 @@ snit::type tacky_messagestore {
                             $thread, $thread_parent, $media, $mentions,
                             $invite, $invite_room, $invite_id, $invite_state,
                             $omemo_profiles, $unreadable, $notice, $location,
-                            $sticker, $sticker_pack)}
+                            $sticker, $sticker_pack, $sticker_pack_uri)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -376,7 +378,7 @@ snit::type tacky_messagestore {
                    reply_id reply_to raw_xml server_status encryption sender_fp
                    fail_reason attachments call forward thread thread_parent media mentions
                    invite invite_state omemo_profiles unreadable notice location
-                   sticker_pack} {
+                   sticker_pack sticker_pack_uri} {
             dict set row $k [dict getdef $m $k ""]
         }
         # A XEP-0449 sticker (message.tcl, stickers.tcl): 0 or 1.
@@ -1766,7 +1768,7 @@ snit::type tacky_messagestore {
         set d $row
         foreach k {body attachments kind call forward invite invite_room
                    invite_id invite_state unreadable_run mentions notice location
-                   sticker_pack} { dict unset d $k }
+                   sticker_pack sticker_pack_uri} { dict unset d $k }
         dict set d mentions_me 0
         dict set d sticker 0
         dict set d is_outgoing 0
@@ -2372,7 +2374,12 @@ snit::type tacky_messagestore {
         # tombstone's.
         set st [dict getdef $d sticker 0]
         dict set d sticker [expr {[string is true -strict $st] && ![dict get $d retracted] ? 1 : 0}]
-        if {![dict get $d sticker]} { dict unset d sticker_pack }
+        if {![dict get $d sticker]} {
+            dict unset d sticker_pack
+            dict unset d sticker_pack_uri
+        } elseif {![dict exists $d sticker_pack_uri]} {
+            dict set d sticker_pack_uri ""
+        }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
