@@ -530,10 +530,15 @@ int tacky_stream_set_max_bytes(tacky_stream_t *s, size_t max_bytes);
  * code TACKY_STREAM_CLOSED_EOF and the text "closed by the host". */
 int tacky_stream_close(tacky_stream_t *s, int polite);
 
-/* Let a polite close under way finish before the handle goes: the
- * server's footer is no longer waited for, and this blocks, `wait_ms` at
- * most, until what was queued, the footer and the TLS close_notify are
- * written and the connection is ended. `*finished` (when not NULL) is 1
+/* Let a polite close under way finish before the handle goes: this
+ * blocks, `wait_ms` at most, until what was queued and the footer are
+ * written, the server's footer (or its hang-up) read, the TLS close_notify
+ * written and the connection ended; the wait for the server's footer is
+ * cut short of `wait_ms` (by a quarter, 100 ms at most) rather than the
+ * whole grace, so the close_notify still goes out. Reading up to the
+ * server's footer means it has read ours: a hang-up right behind our
+ * footer, with the server's last stanzas unread (a reset), can reach a
+ * busy server before the footer does. `*finished` (when not NULL) is 1
  * when it has, or when no polite close is under way (never closed, cut,
  * already over), 0 at the bound, the close still under way (the destroy
  * that follows cuts it). Call it right before tacky_stream_destroy, which

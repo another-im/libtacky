@@ -4,10 +4,13 @@
 # pins a chat, writes a draft and pins a message; device B, a fresh store of
 # the same account, comes up and can read none of them, since they were
 # sealed before its key was published; A, back up, finds B's key and seals
-# every item again to it with the stamp it had; B, back up, reads all three.
-# The second case has a device of ours verified on A, so blind trust no
-# longer covers B there: nothing is sealed to B until the user verifies it
-# on A, and then everything is. Each case has an account of its own that no
+# every item again to it with the stamp it had; B, back up, reads the draft
+# and the message pin (signer rule `usable`) but not the pinned chats list,
+# read only when signed by a device of ours the user verified (chatpins-0);
+# once the user verifies A on B, B reads that too. The second case has a
+# device of ours verified on A, so blind trust no longer covers B there:
+# nothing is sealed to B until the user verifies it on A, and then
+# everything is. Each case has an account of its own that no
 # other suite signs in to (search1a, search2a); the chat is with its
 # partner account, which stays offline.
 package require tcltest
@@ -110,8 +113,27 @@ namespace eval ::test::pte_reseal_int {
         pause 2000
     }
 
+    # On B, which has not verified A: the draft and the message pin come in,
+    # the pinned chats list (signed by A) is still not applied a while after;
+    # the user verifies A on B and it is. That state, then the one after.
+    proc unverified {acc chat devA} {
+        until {
+            set s [state $acc $chat]
+            expr {[lrange $s 1 2] eq {{draft from A} 1} ? $s : ""}
+        }
+        pause 3000
+        set s [state $acc $chat]
+        until {keyIn $acc $devA} 0
+        wait_call tacky omemo trust -acc $acc -jid $acc -device $devA -state trusted
+        set after [until {
+            set v [state $acc $chat]
+            expr {$v eq {1 {draft from A} 1} ? $v : ""}
+        }]
+        list $s $after
+    }
+
     test pte-reseal-int-new-device-gets-pins-and-drafts \
-        {a chat pinned, a draft and a message pinned on device A before device B existed reach B once A has been online after B: A seals them again to B} \
+        {a chat pinned, a draft and a message pinned on device A before device B existed reach B once A has been online after B: A seals them again to B; the pinned chat only once the user verifies A on B} \
         -constraints withServer \
         -setup {
             set ::test::pte_reseal_int::A [file tempdir tacky-reseal-a]
@@ -124,7 +146,7 @@ namespace eval ::test::pte_reseal_int {
             variable B
             set acc search1a@example.local
             set chat search1b@example.local
-            up $A $acc search1a
+            set devA [up $A $acc search1a]
             changes $acc $chat
             set onA [state $acc $chat]
             cleanup
@@ -138,15 +160,12 @@ namespace eval ::test::pte_reseal_int {
             cleanup
 
             up $B $acc search1a 0
-            set after [until {
-                set s [state $acc $chat]
-                expr {$s eq {1 {draft from A} 1} ? $s : ""}
-            }]
-            list $onA $before $sealed $after
-        } -result {{1 {draft from A} 1} {0 {} 0} 1 {1 {draft from A} 1}}
+            lassign [unverified $acc $chat $devA] unverified after
+            list $onA $before $sealed $unverified $after
+        } -result {{1 {draft from A} 1} {0 {} 0} 1 {0 {draft from A} 1} {1 {draft from A} 1}}
 
     test pte-reseal-int-verified-account-waits-for-the-new-device \
-        {with a device of ours verified on A, nothing is sealed to the new device B until the user verifies B on A; then the pins and the draft reach B} \
+        {with a device of ours verified on A, nothing is sealed to the new device B until the user verifies B on A; then the pins and the draft reach B, the pinned chat once the user verifies A on B} \
         -constraints withServer \
         -setup {
             set ::test::pte_reseal_int::A [file tempdir tacky-reseal-a]
@@ -165,7 +184,7 @@ namespace eval ::test::pte_reseal_int {
             set devC [up $C $acc search2a]
             cleanup
 
-            up $A $acc search2a
+            set devA [up $A $acc search2a]
             until {keyIn $acc $devC} 0
             wait_call tacky omemo trust -acc $acc -jid $acc -device $devC -state trusted
             changes $acc $chat
@@ -184,10 +203,7 @@ namespace eval ::test::pte_reseal_int {
             cleanup
 
             up $B $acc search2a 0
-            set after [until {
-                set s [state $acc $chat]
-                expr {$s eq {1 {draft from A} 1} ? $s : ""}
-            }]
-            list $before $unverified $sealed $after
-        } -result {{0 {} 0} 0 1 {1 {draft from A} 1}}
+            lassign [unverified $acc $chat $devA] unverifiedA after
+            list $before $unverified $sealed $unverifiedA $after
+        } -result {{0 {} 0} 0 1 {0 {draft from A} 1} {1 {draft from A} 1}}
 }

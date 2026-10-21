@@ -648,8 +648,9 @@ pub unsafe extern "C" fn tacky_stream_close(s: *mut tacky_stream, polite: c_int)
 }
 
 /// Let a polite close under way finish before the handle goes, `wait_ms`
-/// at most: what was queued, the footer and the TLS close_notify written,
-/// the server's footer no longer waited for. `*finished` (when not NULL)
+/// at most: what was queued and the footer written, the server's footer
+/// waited for until shortly before the bound, the TLS close_notify
+/// written (the stream's `finish`). `*finished` (when not NULL)
 /// is 1 when it has finished or none was under way, 0 at the bound.
 ///
 /// # Safety

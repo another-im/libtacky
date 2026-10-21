@@ -54,8 +54,8 @@ namespace eval ::tacky::xmpp::session {
     variable FLUSH_LOW_WATER [expr {1024 * 1024}]
     variable FLUSH_RECHECK_MS 50
     # How long `destroy` lets a polite close already under way finish (what
-    # was queued, the footer and the TLS close_notify written: the core's
-    # `finish`) before it cuts the stream: a close cut short leaves the
+    # was queued and the footer written, the server's footer read, the TLS
+    # close_notify written: the core's `finish`) before it cuts the stream: a close cut short leaves the
     # server a dropped connection, which it keeps as a session to resume
     # (XEP-0198; 300 s under ejabberd), delivering to nobody and showing the
     # account online meanwhile (2026-10-21). A host may set it; 0 cuts at

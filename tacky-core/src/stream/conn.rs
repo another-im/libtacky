@@ -58,8 +58,13 @@ pub use super::common::{
 use super::common::{escape, header_event, header_text, nc, output_cap_reason};
 
 /// How often a thread waiting for the server's footer looks whether the
-/// host has stopped waiting for it ([`Stream::finish`]).
+/// host has set it a sooner end ([`Stream::finish`]).
 const HURRY_LOOK: Duration = Duration::from_millis(20);
+
+/// What [`Stream::finish`] keeps of its bound for the close_notify and the
+/// hang-up after the wait for the server's footer: a quarter of it, this
+/// much at most.
+const FINISH_MARGIN: Duration = Duration::from_millis(100);
 
 /// Unparsed input the queue holds before the thread stops reading.
 pub const INPUT_CAP: usize = 1 << 20;
@@ -254,9 +259,9 @@ struct Shared {
     /// A polite close's end: its call plus [`CLOSE_GRACE`].
     close_by: Option<Instant>,
     /// The host is about to let go of a polite close under way
-    /// ([`Stream::finish`]): the server's footer is no longer waited for,
-    /// the close_notify goes out and the thread ends.
-    hurry: bool,
+    /// ([`Stream::finish`]): the server's footer is waited for until then
+    /// at most, not the whole grace, and the close_notify goes out after.
+    finish_by: Option<Instant>,
 }
 
 type WakeFn = Box<dyn Fn() + Send + Sync>;
@@ -704,16 +709,24 @@ impl Stream {
         Ok(())
     }
 
-    /// Let a polite close under way finish before the handle goes: the
-    /// server's footer is no longer waited for, and this blocks, `within`
-    /// at most, until the thread has written what was queued, the footer
-    /// and the TLS close_notify and ended the connection. True when it
-    /// has, or when no polite close is under way (never closed, cut,
-    /// already over); false at the bound, the close still under way (the
-    /// drop that follows cuts it). The host calls it right before letting
-    /// go: a drop alone cuts at once, and a footer still queued behind
-    /// the host's last stanzas never reaches the server, which then keeps
-    /// the session for a resumption that will not come.
+    /// Let a polite close under way finish before the handle goes: this
+    /// blocks, `within` at most, until the thread has written what was
+    /// queued and the footer, read up to the server's footer (or its
+    /// hang-up), written the TLS close_notify and ended the connection.
+    /// The wait for the server's footer is cut to `within` less a margin
+    /// ([`FINISH_MARGIN`]) instead of the whole grace, so the close_notify
+    /// still goes out inside the bound. True when it has ended, or when no
+    /// polite close is under way (never closed, cut, already over); false
+    /// at the bound, the close still under way (the drop that follows cuts
+    /// it). The host calls it right before letting go: a drop alone cuts
+    /// at once, and a footer still queued behind the host's last stanzas
+    /// never reaches the server, which then keeps the session for a
+    /// resumption that will not come. Nor is the footer merely written:
+    /// a hang-up right behind it, with the server's last stanzas unread
+    /// here (a reset), let ejabberd see the connection drop before it read
+    /// the footer, and keep the session all the same (2026-10-21, a hosted
+    /// group call's starter quitting); reading up to the server's footer
+    /// means it has read ours.
     pub fn finish(&self, within: Duration) -> bool {
         if self.state != State::Closing {
             return true;
@@ -723,7 +736,8 @@ impl Stream {
         if g.cut || g.ended || g.close_by.is_none() {
             return true;
         }
-        g.hurry = true;
+        let margin = (within / 4).min(FINISH_MARGIN);
+        g.finish_by = Some(by.checked_sub(margin).unwrap_or(by));
         if let Some(w) = &g.io_wake {
             w.signal();
         }
@@ -1436,9 +1450,10 @@ fn fail(ctx: &Ctx, t: &Transport, code: ClosedCode, reason: String) {
 }
 
 /// After our footer: the server's, its hang-up, `deadline` (the polite
-/// close's call plus [`CLOSE_GRACE`]) or the host's hurry
+/// close's call plus [`CLOSE_GRACE`]) or the sooner end the host set
 /// ([`Stream::finish`], looked at every [`HURRY_LOOK`]), whichever comes
-/// first (the runner's `await_footer`).
+/// first (the runner's `await_footer`). What the server sends meanwhile is
+/// read and dropped, so the socket ends with nothing unread (a reset).
 fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instant) {
     let footer: &[u8] = match framing {
         Framing::Open => b"</stream:stream>",
@@ -1450,10 +1465,11 @@ fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instan
     let mut seen: Vec<u8> = Vec::new();
     let mut buf = Vec::new();
     loop {
-        if lock(&ctx.inner.shared).hurry {
-            return;
-        }
-        let left = deadline.saturating_duration_since(Instant::now()).min(HURRY_LOOK);
+        let by = match lock(&ctx.inner.shared).finish_by {
+            Some(f) if f < deadline => f,
+            _ => deadline,
+        };
+        let left = by.saturating_duration_since(Instant::now()).min(HURRY_LOOK);
         if left.is_zero() || t.set_read_timeout(Some(left)).is_err() {
             return;
         }

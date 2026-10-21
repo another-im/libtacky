@@ -431,8 +431,20 @@ set t0 [clock milliseconds]
 set r [tacky::core::stream finish $h 1500]
 set took [expr {[clock milliseconds] - $t0}]
 tacky::core::stream destroy $h
-check "finish right behind a polite close answers 1, without waiting out the core's 2 s grace for the server's footer" {$r == 1 && $took < 1000}
+check "finish right behind a polite close waits for the server's footer until shortly before its bound (1500 ms less 100), not the core's 2 s grace, and answers 1 ($took ms)" {$r == 1 && $took >= 1300 && $took < 1500}
 check "and everything sent before the close and the footer reached the server, in order, before the destroy cut it" {[wait_for [format {[info exists ::srv_eof(%d)]} $n]] && [string first "id='f199'" $::srv_in($n)] > 0 && [string match "*</stream:stream>" $::srv_in($n)] && [string first "id='f199'" $::srv_in($n)] < [string first </stream:stream> $::srv_in($n)]}
+# The server's footer already on its way: finish ends as soon as it is
+# read, so the server has read ours before the connection goes.
+lassign [plain_stream f4] h n
+tacky::core::stream send $h {tag presence ns jabber:client}
+tacky::core::stream close $h
+srv_send $n "<presence xmlns='jabber:client' from='x@example.test'/></stream:stream>"
+set t0 [clock milliseconds]
+set r [tacky::core::stream finish $h 1500]
+set took [expr {[clock milliseconds] - $t0}]
+tacky::core::stream destroy $h
+check "finish ends at the server's footer, well inside its bound ($took ms)" {$r == 1 && $took < 500}
+check "and the server read our footer and then the end" {[wait_for [format {[info exists ::srv_eof(%d)]} $n]] && [string match "*</stream:stream>" $::srv_in($n)]}
 # A server that reads nothing more: the outbox stays full, the footer
 # cannot go, and finish gives up at its bound.
 lassign [plain_stream f3] h n
