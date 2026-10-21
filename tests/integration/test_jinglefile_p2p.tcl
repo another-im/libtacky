@@ -53,14 +53,20 @@ namespace eval ::test::p2p_int {
         tacky roster approve -acc $ROMEO -jid $JULIET
         tacky roster approve -acc $JULIET -jid $ROMEO
         wait_expected $seen
+        # The policy's own inputs, as the suite expects them whatever ran
+        # before: the switch on, the default transport order, and juliet's
+        # one live device known to romeo by its caps (and romeo's to her).
         catch {tacky setting set -key file_transfer_p2p -value ""}
+        [tacky client $ROMEO] jinglefile set_transports -transports {}
+        await_sole_device $ROMEO $JULIET
+        await_sole_device $JULIET $ROMEO
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value $omemo
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value $omemo
     }
 
     proc cleanup {} {
         catch {tacky unlisten p2p_int}
-        catch {tacky destroy}
+        server_tacky_destroy
         foreach f {p2p-plain.bin p2p-jet.bin} { file delete -force [file join [temporaryDirectory] $f] }
     }
 
@@ -104,6 +110,21 @@ namespace eval ::test::p2p_int {
         return $out
     }
 
+    # The rows of $chat at $acc that are this transfer's: the file's row
+    # (its p2p: url ends in the file's name, which each test's file has
+    # its own of) and any row carrying romeo's message id $oid. Never "the
+    # first row": a fresh device catches up the server's archive (XEP-0313),
+    # so the rows an earlier test or suite exchanged between the two come
+    # back beside this one's, in no fixed order.
+    proc file_rows {acc chat name {oid ""}} {
+        lmap row [rows $acc $chat] {
+            set url [dict getdef [lindex [dict getdef $row attachments {}] 0] url ""]
+            if {![string match p2p:*/$name $url]
+                    && ($oid eq "" || [dict get $row origin_id] ne $oid)} continue
+            set row
+        }
+    }
+
     # Send $path from romeo to juliet once romeo's policy names juliet's
     # device, wait for juliet's row to hold the file and for the
     # announcement to land on it. Returns {target romeoRow julietRows}.
@@ -112,14 +133,18 @@ namespace eval ::test::p2p_int {
         variable JULIET
         set rc [tacky client $ROMEO]
         set size [file size $path]
+        set name [file tail $path]
         waitUntil {[$rc message p2p_target -chat $JULIET -size $size] ne ""}
         set target [$rc message p2p_target -chat $JULIET -size $size]
         $rc message send_file -chat $JULIET -path $path
-        waitUntil {[llength [rows $JULIET $ROMEO]] > 0
-            && [string match p2p:* [dict getdef [lindex [dict get [lindex [rows $JULIET $ROMEO] 0] attachments] 0] url ""]]} 60000
-        set rrow [lindex [rows $ROMEO $JULIET] 0]
-        waitUntil {[dict get [lindex [rows $JULIET $ROMEO] 0] origin_id] eq [dict get $rrow own_id]} 20000
-        return [list $target [lindex [rows $ROMEO $JULIET] 0] [rows $JULIET $ROMEO]]
+        waitUntil {[llength [file_rows $JULIET $ROMEO $name]] > 0} 60000
+        waitUntil {[llength [file_rows $ROMEO $JULIET $name]] > 0}
+        set oid [dict get [lindex [file_rows $ROMEO $JULIET $name] 0] own_id]
+        waitUntil {[dict get [lindex [file_rows $JULIET $ROMEO $name] 0] origin_id] eq $oid} 20000
+        # The offer's row has its p2p: url from the session-initiate on, so
+        # the bytes are there only once it is marked received.
+        waitUntil {[dict getdef [lindex [dict get [lindex [file_rows $JULIET $ROMEO $name] 0] attachments] 0] p2p_state ""] eq "received"} 60000
+        return [list $target [lindex [file_rows $ROMEO $JULIET $name] 0] [file_rows $JULIET $ROMEO $name $oid]]
     }
 
     proc capture {} {
@@ -178,5 +203,3 @@ namespace eval ::test::p2p_int {
                 sender=[string range [dict get [lindex [dict get $rrow attachments] 0] url] 0 3]
         } -result {rows=1 enc=omemo at-rest=1 same=1 sender=p2p:}
 }
-
-cleanupTests

@@ -53,6 +53,20 @@ namespace eval ::tacky::xmpp::session {
     # stream as one the server is not reading.
     variable FLUSH_LOW_WATER [expr {1024 * 1024}]
     variable FLUSH_RECHECK_MS 50
+    # How long `destroy` lets a polite close already under way finish (what
+    # was queued, the footer and the TLS close_notify written: the core's
+    # `finish`) before it cuts the stream: a close cut short leaves the
+    # server a dropped connection, which it keeps as a session to resume
+    # (XEP-0198; 300 s under ejabberd), delivering to nobody and showing the
+    # account online meanwhile (2026-10-21). A host may set it; 0 cuts at
+    # once, as before. Under the embed API's own bound (tacky_destroy's
+    # TACKY_REAP_MS, 2 s), which the stores' close must fit in as well.
+    variable CLOSE_WAIT_MS 1000
+    # When set (the core's monotonic ms, `tacky::core::stream now`), the one
+    # deadline every `destroy` until it is cleared shares, so a host
+    # quitting with several accounts waits CLOSE_WAIT_MS in all, not once
+    # each (tacky_type's destructor, `finishing`).
+    variable FinishBy ""
 }
 
 namespace eval ::tacky::xmpp::session::session {
@@ -427,13 +441,45 @@ proc ::tacky::xmpp::session::destroy {S} {
     variable State
     Check $S
     session::Abandon $S
-    foreach h [Get $S dying] { catch {tacky::core::stream destroy $h} }
+    # A polite close under way finishes first, within the bound; the live
+    # stream Abandon just gave up was not closing and is cut at once.
+    set by [FinishDeadline]
+    foreach h [Get $S dying] {
+        catch {tacky::core::stream finish $h [expr {max(0, $by - [tacky::core::stream now])}]}
+        catch {tacky::core::stream destroy $h}
+    }
     dict for {h id} [Get $S bury] { after cancel $id }
     liveness::Cancel $S
     set d [Get $S deliver]
     if {$d ne ""} { after cancel $d }
     unset State($S)
     return
+}
+
+# The deadline `destroy` gives the closes under way: CLOSE_WAIT_MS from
+# now, or the shared one `finishing` set when that is sooner.
+proc ::tacky::xmpp::session::FinishDeadline {} {
+    variable CLOSE_WAIT_MS
+    variable FinishBy
+    set by [expr {[tacky::core::stream now] + $CLOSE_WAIT_MS}]
+    if {$FinishBy ne "" && $FinishBy < $by} { set by $FinishBy }
+    return $by
+}
+
+# finishing SCRIPT: run SCRIPT (at the caller's level) with one deadline,
+# CLOSE_WAIT_MS from now, for every session it destroys: a host quitting
+# with several accounts closes them all first and destroys them inside,
+# waiting CLOSE_WAIT_MS at most in all. Nested calls keep the outer one's.
+proc ::tacky::xmpp::session::finishing {script} {
+    variable CLOSE_WAIT_MS
+    variable FinishBy
+    if {$FinishBy ne ""} { return [uplevel 1 $script] }
+    set FinishBy [expr {[tacky::core::stream now] + $CLOSE_WAIT_MS}]
+    try {
+        return [uplevel 1 $script]
+    } finally {
+        set FinishBy ""
+    }
 }
 
 # -- events ----------------------------------------------------------------------

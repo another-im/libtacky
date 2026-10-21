@@ -61,6 +61,10 @@ namespace eval ::test::s5b_int {
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
         # SOCKS5 or nothing: no data channel, no IBB to fall to.
         [tacky client $ROMEO] jinglefile set_transports -transports socks5
+        # Juliet's one live device known to romeo by its caps, and romeo's
+        # to her, whatever an earlier suite left on the server.
+        await_sole_device $ROMEO $JULIET
+        await_sole_device $JULIET $ROMEO
         set ::_emitted {}
         tacky listen -tag s5b_int file <Update> {apply {{ev} { lappend ::_emitted [list file <Update> {*}$ev] }}}
         set ::test::s5b_int::activations 0
@@ -75,7 +79,7 @@ namespace eval ::test::s5b_int {
         catch {[tacky client $ROMEO] jinglefile set_transports -transports {}}
         catch {tacky setting set -key file_transfer_p2p -value ""}
         catch {tacky unlisten s5b_int}
-        catch {tacky destroy}
+        server_tacky_destroy
         foreach f {s5b-direct.bin s5b-proxy.bin} { file delete -force [file join [temporaryDirectory] $f] }
     }
 
@@ -117,14 +121,21 @@ namespace eval ::test::s5b_int {
         return $out
     }
 
-    # Juliet's row for romeo's file, once it holds the bytes: its url.
-    proc received_url {} {
+    # Juliet's row for romeo's file $name, once it holds the bytes: its url.
+    # Found by the name its p2p: url ends in, and only once marked received
+    # (the offer's row has the url from the session-initiate on): a fresh
+    # device catches up the server's archive (XEP-0313), which brings back
+    # the files an earlier test or suite sent beside this one's.
+    proc received_url {name} {
         variable ROMEO
         variable JULIET
         set url ""
         foreach row [rows $JULIET $ROMEO] {
             foreach att [dict getdef $row attachments {}] {
-                if {[string match p2p:* [dict getdef $att url ""]]} { set url [dict get $att url] }
+                if {[string match p2p:*/$name [dict getdef $att url ""]]
+                        && [dict getdef $att p2p_state ""] eq "received"} {
+                    set url [dict get $att url]
+                }
             }
         }
         return $url
@@ -174,8 +185,8 @@ namespace eval ::test::s5b_int {
             set path [file_of s5b-direct.bin 400000]
             target [file size $path]
             [tacky client $ROMEO] message send_file -chat $JULIET -path $path
-            waitUntil {[received_url] ne ""} 60000
-            set same [expr {[[tacky client $JULIET] file read -url [received_url]] eq [read_file $path]}]
+            waitUntil {[received_url [file tail $path]] ne ""} 60000
+            set same [expr {[[tacky client $JULIET] file read -url [received_url [file tail $path]]] eq [read_file $path]}]
             waitUntil {[dict getdef [last_update $ROMEO] -state ""] eq "done"}
             list same=$same activations=$::test::s5b_int::activations [ends]
         } -result {same=1 activations=0 {socks5/done socks5/done}}
@@ -193,11 +204,9 @@ namespace eval ::test::s5b_int {
             [tacky client $ROMEO] jinglefile send -id [clock microseconds] -chat $JULIET -to $to \
                 -path $path -encrypt 0 -command {apply {{args} { set ::test::s5b_int::outcome $args }}}
             waitUntil {$::test::s5b_int::outcome ne ""} 60000
-            waitUntil {[received_url] ne ""} 20000
-            set same [expr {[[tacky client $JULIET] file read -url [received_url]] eq [read_file $path]}]
+            waitUntil {[received_url [file tail $path]] ne ""} 20000
+            set same [expr {[[tacky client $JULIET] file read -url [received_url [file tail $path]]] eq [read_file $path]}]
             list outcome=[lindex $::test::s5b_int::outcome 0] same=$same \
                 activations=$::test::s5b_int::activations [ends]
         } -result {outcome=ok same=1 activations=1 {socks5/done socks5/done}}
 }
-
-cleanupTests

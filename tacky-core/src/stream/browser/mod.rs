@@ -912,6 +912,15 @@ impl Stream {
         Ok(())
     }
 
+    /// As the native stream's `finish`, which lets a polite close under way
+    /// finish before the handle goes. Here the `<close/>` went to the
+    /// page's WebSocket when close was called, and the page sends what it
+    /// was given whatever becomes of the handle; one thread cannot wait for
+    /// more. Always true.
+    pub fn finish(&self, _within: std::time::Duration) -> bool {
+        true
+    }
+
     /// The connection ends on the host's side, at once: the socket goes,
     /// and with it whatever the browser had posted for it; CLOSED `code`
     /// with `reason` is the one event left to poll.

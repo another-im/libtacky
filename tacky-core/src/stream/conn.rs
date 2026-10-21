@@ -41,7 +41,7 @@
 use std::collections::VecDeque;
 use std::net::TcpStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use minidom::Element;
@@ -56,6 +56,10 @@ pub use super::common::{
     CLOSE_GRACE, ClosedCode, Endpoint, Header, LogLevel, OUTPUT_CAP, Stats, StreamError, TlsPolicy, TraceDir, now_ms,
 };
 use super::common::{escape, header_event, header_text, nc, output_cap_reason};
+
+/// How often a thread waiting for the server's footer looks whether the
+/// host has stopped waiting for it ([`Stream::finish`]).
+const HURRY_LOOK: Duration = Duration::from_millis(20);
 
 /// Unparsed input the queue holds before the thread stops reading.
 pub const INPUT_CAP: usize = 1 << 20;
@@ -249,6 +253,10 @@ struct Shared {
     last_read_ms: u64,
     /// A polite close's end: its call plus [`CLOSE_GRACE`].
     close_by: Option<Instant>,
+    /// The host is about to let go of a polite close under way
+    /// ([`Stream::finish`]): the server's footer is no longer waited for,
+    /// the close_notify goes out and the thread ends.
+    hurry: bool,
 }
 
 type WakeFn = Box<dyn Fn() + Send + Sync>;
@@ -258,6 +266,9 @@ struct Inner {
     /// The host's wake, only ever called with this lock held; emptied by
     /// the handle's drop, which waits for a call in flight.
     gate: Mutex<Option<WakeFn>>,
+    /// Notified with `shared` held whenever `ended` or `cut` is set, for
+    /// [`Stream::finish`].
+    over: Condvar,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -281,6 +292,9 @@ impl Inner {
                     _ => {}
                 }
                 g.items.push_back(it);
+            }
+            if g.ended {
+                self.over.notify_all();
             }
             std::mem::take(&mut g.armed)
         };
@@ -309,6 +323,7 @@ impl Inner {
         if let Some(w) = &g.io_wake {
             w.signal();
         }
+        self.over.notify_all();
     }
 }
 
@@ -369,6 +384,7 @@ impl Stream {
             inner: Arc::new(Inner {
                 shared: Mutex::new(Shared { armed: true, ..Shared::default() }),
                 gate: Mutex::new(wake),
+                over: Condvar::new(),
             }),
             state: State::Idle,
             reader: None,
@@ -686,6 +702,39 @@ impl Stream {
         }
         self.end_here(ClosedCode::Eof, "closed by the host".into());
         Ok(())
+    }
+
+    /// Let a polite close under way finish before the handle goes: the
+    /// server's footer is no longer waited for, and this blocks, `within`
+    /// at most, until the thread has written what was queued, the footer
+    /// and the TLS close_notify and ended the connection. True when it
+    /// has, or when no polite close is under way (never closed, cut,
+    /// already over); false at the bound, the close still under way (the
+    /// drop that follows cuts it). The host calls it right before letting
+    /// go: a drop alone cuts at once, and a footer still queued behind
+    /// the host's last stanzas never reaches the server, which then keeps
+    /// the session for a resumption that will not come.
+    pub fn finish(&self, within: Duration) -> bool {
+        if self.state != State::Closing {
+            return true;
+        }
+        let by = Instant::now() + within;
+        let mut g = lock(&self.inner.shared);
+        if g.cut || g.ended || g.close_by.is_none() {
+            return true;
+        }
+        g.hurry = true;
+        if let Some(w) = &g.io_wake {
+            w.signal();
+        }
+        while !(g.ended || g.cut) {
+            let left = by.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            g = self.inner.over.wait_timeout(g, left).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+        true
     }
 
     /// The channel binding `kind` (`TACKY_STREAM_CB_*`: 1 exporter, 2 the
@@ -1234,7 +1283,7 @@ fn serve(ctx: &Ctx) {
                         };
                         if write_counted(ctx, &mut t, f).is_ok() {
                             let deadline = lock(&ctx.inner.shared).close_by.unwrap_or_else(|| Instant::now() + CLOSE_GRACE);
-                            await_footer(&mut t, framing, deadline);
+                            await_footer(ctx, &mut t, framing, deadline);
                         }
                     }
                     // RFC 8446 §6.1: the TLS ends with close_notify, not a
@@ -1386,10 +1435,11 @@ fn fail(ctx: &Ctx, t: &Transport, code: ClosedCode, reason: String) {
     }
 }
 
-/// After our footer: the server's, its hang-up, or `deadline` (the polite
-/// close's call plus [`CLOSE_GRACE`]), whichever comes first (the runner's
-/// `await_footer`).
-fn await_footer(t: &mut Transport, framing: Framing, deadline: Instant) {
+/// After our footer: the server's, its hang-up, `deadline` (the polite
+/// close's call plus [`CLOSE_GRACE`]) or the host's hurry
+/// ([`Stream::finish`], looked at every [`HURRY_LOOK`]), whichever comes
+/// first (the runner's `await_footer`).
+fn await_footer(ctx: &Ctx, t: &mut Transport, framing: Framing, deadline: Instant) {
     let footer: &[u8] = match framing {
         Framing::Open => b"</stream:stream>",
         Framing::Framed => b"<close",
@@ -1400,7 +1450,10 @@ fn await_footer(t: &mut Transport, framing: Framing, deadline: Instant) {
     let mut seen: Vec<u8> = Vec::new();
     let mut buf = Vec::new();
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+        if lock(&ctx.inner.shared).hurry {
+            return;
+        }
+        let left = deadline.saturating_duration_since(Instant::now()).min(HURRY_LOOK);
         if left.is_zero() || t.set_read_timeout(Some(left)).is_err() {
             return;
         }

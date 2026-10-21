@@ -647,6 +647,31 @@ pub unsafe extern "C" fn tacky_stream_close(s: *mut tacky_stream, polite: c_int)
     })
 }
 
+/// Let a polite close under way finish before the handle goes, `wait_ms`
+/// at most: what was queued, the footer and the TLS close_notify written,
+/// the server's footer no longer waited for. `*finished` (when not NULL)
+/// is 1 when it has finished or none was under way, 0 at the bound.
+///
+/// # Safety
+///
+/// `s` a live handle; `finished` NULL or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_stream_finish(s: *mut tacky_stream, wait_ms: u32, finished: *mut c_int) -> c_int {
+    err::guard(|| {
+        // SAFETY: per contract.
+        let h = match unsafe { handle(s) } {
+            Ok(h) => h,
+            Err(rc) => return rc,
+        };
+        let done = h.stream.finish(Duration::from_millis(u64::from(wait_ms)));
+        // SAFETY: per contract.
+        if let Some(out) = unsafe { finished.as_mut() } {
+            *out = c_int::from(done);
+        }
+        TACKY_STREAM_OK
+    })
+}
+
 /// The channel binding `type` by the out/out_cap/out_len convention.
 ///
 /// # Safety

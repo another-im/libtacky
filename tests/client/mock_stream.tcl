@@ -49,6 +49,13 @@
 #   mockstream::closing H auto|manual  auto (the default): `close` is
 #                                    answered with `closed` from the event
 #                                    loop, as the core does after its grace
+#   mockstream::stalled H ?0|1?      1: the server reads nothing more, so a
+#                                    polite close never finishes and
+#                                    `finish` answers 0 (its bound hit,
+#                                    the virtual clock moved by it);
+#                                    alone, what it is
+#   mockstream::finishes             the MS of every `finish` called since
+#                                    the last look, in order; forgets them
 #
 # The server's side, each delivered at once through the handle's -command
 # (the binding delivers from the event loop; the session takes either):
@@ -83,10 +90,12 @@ namespace eval mockstream {
     variable Base 0
     # How far the wall clock the session reads is ahead of the real one.
     variable WallOffset 0
-    variable Subs {new connect open send limit close binding info stats destroy now}
+    variable Subs {new connect open send limit close binding info stats finish destroy now}
     variable NS_STREAM http://etherx.jabber.org/streams
     # Text written on handles destroyed before a test read it.
     variable Orphans ""
+    # The MS of every `finish`, for mockstream::finishes.
+    variable Finishes {}
 }
 
 proc mockstream::install {} {
@@ -177,7 +186,7 @@ proc mockstream::Cmd {sub args} {
             set h tackystream[incr N]
             set H($h) [dict create command [lindex $args 1] config {} calls new \
                 out {} queue {} flush "" opened 0 closed 0 binding {} onsend {} closing auto \
-                headers {} link {} limit {} outq 0 counting 0]
+                headers {} link {} limit {} outq 0 counting 0 stalled 0]
             set Last $h
             return $h
         }
@@ -269,6 +278,35 @@ proc mockstream::Cmd {sub args} {
             set lr [expr {[dict exists $H($h) last_read] ? [dict get $H($h) last_read] : 0}]
             return [dict create bytes_in 0 bytes_out 0 last_read_ms $lr queued_out [dict get $H($h) outq]]
         }
+        finish {
+            # As tacky_stream_finish: a polite close under way finishes --
+            # what was queued and the footer go out now, not on the next
+            # turn of the loop -- unless the server reads nothing
+            # (stalled), when the bound passes and 0 says so. Nothing to
+            # finish is 1 at once.
+            variable Finishes
+            set ms [lindex $args 1]
+            if {![string is entier -strict $ms] || $ms < 0} {
+                Fail ARG "finish: ms must be a count of milliseconds"
+            }
+            lappend Finishes $ms
+            set closing 0
+            foreach item [dict get $H($h) queue] {
+                if {[lindex $item 0] eq "close"} { set closing 1 }
+            }
+            if {!$closing} { return 1 }
+            if {[dict get $H($h) stalled]} {
+                # The bound passes as it would have, blocked.
+                variable Virtual
+                variable Clock
+                if {$Virtual} { incr Clock $ms }
+                return 0
+            }
+            set f [dict get $H($h) flush]
+            if {$f ne ""} { after cancel $f }
+            Flush $h
+            return 1
+        }
         destroy {
             # What reached the wire and nobody read yet stays readable;
             # what was queued and never written is lost, as on a real cut.
@@ -331,6 +369,17 @@ proc mockstream::binding {h type bytes} { variable H; dict set H($h) binding $ty
 proc mockstream::bytes {h} { variable H; dict set H($h) last_read [Now] }
 proc mockstream::onsend {h cmd} { variable H; dict set H($h) onsend $cmd }
 proc mockstream::closing {h how} { variable H; dict set H($h) closing $how }
+proc mockstream::stalled {h args} {
+    variable H
+    if {[llength $args]} { dict set H($h) stalled [lindex $args 0] }
+    return [dict get $H($h) stalled]
+}
+proc mockstream::finishes {} {
+    variable Finishes
+    set l $Finishes
+    set Finishes {}
+    return $l
+}
 proc mockstream::outbox {h args} {
     variable H
     if {[llength $args]} {

@@ -434,6 +434,77 @@ test stream-a-handle-buried-on-closed-takes-its-timer {a dying handle buried by 
     list [expr {$h ne ""}] $left
 } -result {1 0}
 
+test stream-destroy-lets-a-polite-close-finish {destroy right behind a polite close lets it finish: the stanza sent last and the footer reach the server, not cut behind the queue (2026-10-21: the rig's ejabberd kept such sessions 300 s for a resumption)} -body {
+    set S [rig::new]
+    rig::connect
+    rig::wire
+    mockstream::finishes
+    tacky::xmpp::session::send $S [tacky::core::xml::parse {<presence xmlns='jabber:client' type='unavailable'/>}]
+    tacky::xmpp::session::close $S
+    # No turn of the loop between the close and the destroy: the writes are
+    # still queued, as a host's quit leaves them.
+    tacky::xmpp::session::destroy $S
+    set w [mockstream::orphans]
+    list [string match {*<presence*unavailable*} $w] [string match {*</stream:stream>} $w] \
+        [llength [mockstream::finishes]]
+} -result {1 1 1}
+
+test stream-destroy-bounds-the-wait {a server that reads nothing more holds destroy CLOSE_WAIT_MS at most: finish is given what is left of it, and the stream is cut after} -body {
+    set S [rig::new]
+    rig::connect
+    mockstream::finishes
+    tacky::xmpp::session::close $S
+    set h [lindex [tacky::xmpp::session::Get $S dying] 0]
+    mockstream::stalled $h 1
+    tacky::xmpp::session::destroy $S
+    set f [mockstream::finishes]
+    list [llength $f] [expr {[lindex $f 0] <= $::tacky::xmpp::session::CLOSE_WAIT_MS}] \
+        [mockstream::exists $h] [string match {*</stream:stream>*} [mockstream::orphans]]
+} -result {1 1 0 0}
+
+test stream-destroy-cuts-a-live-stream-at-once {a stream nobody closed is cut, not closed politely: no footer goes out, and the handle is gone} -body {
+    set S [rig::new]
+    rig::connect
+    rig::wire
+    set h [rig::h]
+    tacky::xmpp::session::destroy $S
+    list [string match {*</stream:stream>*} [mockstream::orphans]] [mockstream::exists $h]
+} -result {0 0}
+
+test stream-finishing-shares-one-deadline {inside `finishing` every destroy shares one deadline: the sessions closed together wait CLOSE_WAIT_MS in all, not once each, and the deadline goes with the script} -body {
+    rig::new
+    set ss {}
+    foreach i {1 2 3} {
+        set S [tacky::xmpp::session::open -command list]
+        tacky::xmpp::session::configure $S -domain example.test -host 127.0.0.1 -port 1 \
+            -username me -password secret -resource r$i
+        tacky::xmpp::session::connect $S
+        set h [tacky::xmpp::session::Get $S stream]
+        mockstream::opened $h
+        mockstream::header $h
+        lappend ss $S
+    }
+    foreach S $ss {
+        set h [tacky::xmpp::session::Get $S stream]
+        tacky::xmpp::session::close $S
+        mockstream::stalled $h 1
+    }
+    mockstream::finishes
+    set got {}
+    set ::tacky::xmpp::session::CLOSE_WAIT_MS 300
+    try {
+        tacky::xmpp::session::finishing {
+            foreach S $ss {
+                tacky::xmpp::session::destroy $S
+                lappend got {*}[mockstream::finishes]
+            }
+        }
+    } finally {
+        set ::tacky::xmpp::session::CLOSE_WAIT_MS 1000
+    }
+    list $got $::tacky::xmpp::session::FinishBy
+} -result {{300 0 0} {}}
+
 test stream-r10-the-bound-jid-any-case {the bound JID is compared with user@domain in lower case: one in other case is the account, another account is an auth error never retried} -body {
     set S [rig::new -autoreconnect 1]
     set ::rig::Server(jid) ME@Example.TEST/desk

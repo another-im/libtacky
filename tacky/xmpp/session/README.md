@@ -30,6 +30,17 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
                                      resumable csi unacked pending durable_h attempt
                                      retry_in_ms last_error last_heard_ms slept link {..}
     tacky::xmpp::session::fast_token_stored H TOKEN
+    tacky::xmpp::session::finishing SCRIPT
+
+`destroy` lets a polite close already under way finish first (the core's
+`tacky::core::stream finish`: what was queued, the footer and the TLS
+close_notify written, the server's footer no longer waited for), blocking
+`CLOSE_WAIT_MS` (1000) at most, then cuts; a stream nobody closed is cut at
+once. Inside `finishing SCRIPT` every destroy shares one such deadline, so a
+host quitting with several accounts closes them all and then destroys them
+within `CLOSE_WAIT_MS` in all (tacky_type's destructor does). The bound sits
+under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
+15 s), which the stores' close must fit in too.
 
     CB is called as {*}CB H EVENT, EVENT one of
       {type state state S}

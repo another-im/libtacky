@@ -24,6 +24,7 @@
  *   tacky::core::stream binding HANDLE exporter|tls12-exporter|end-point -> bytes
  *   tacky::core::stream info HANDLE                         -> link dict
  *   tacky::core::stream stats HANDLE                        -> counters dict
+ *   tacky::core::stream finish HANDLE MS                    -> 1 done, 0 at the bound
  *   tacky::core::stream destroy HANDLE
  *   tacky::core::stream now                                 -> monotonic ms
  *
@@ -770,6 +771,28 @@ StreamDestroyCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     return TCL_OK;
 }
 
+/* tacky::core::stream finish H MS -> 1|0 -- let a polite close under way
+ * finish before the destroy (tacky_stream_finish): blocks MS at most;
+ * 1 when it has finished or none was under way, 0 at the bound */
+static int
+StreamFinishCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tc_handle *h;
+    Tcl_WideInt ms;
+    int finished = 1, rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "handle ms");
+    if ((h = get_stream(interp, objv[1])) == NULL) return TCL_ERROR;
+    if (Tcl_GetWideIntFromObj(NULL, objv[2], &ms) != TCL_OK || ms < 0) {
+        return ts_arg(interp, "finish: ms must be a count of milliseconds");
+    }
+    if (ms > (Tcl_WideInt) UINT32_MAX) ms = (Tcl_WideInt) UINT32_MAX;
+    rc = tacky_stream_finish(h->s, (uint32_t) ms, &finished);
+    if (rc != TACKY_STREAM_OK) return ts_fail(interp, rc);
+    Tcl_SetObjResult(interp, Tcl_NewBooleanObj(finished));
+    return TCL_OK;
+}
+
 /* tacky::core::stream now -> ms on a monotonic clock */
 static int
 StreamNowCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
@@ -799,11 +822,12 @@ Tackycore_Init(Tcl_Interp *interp)
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::binding", StreamBindingCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::info",    StreamInfoCmd,    NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::stats",   StreamStatsCmd,   NULL, NULL);
+    Tcl_CreateObjCommand2(interp, "::tacky::core::stream::finish",  StreamFinishCmd,  NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::destroy", StreamDestroyCmd, NULL, NULL);
     Tcl_CreateObjCommand2(interp, "::tacky::core::stream::now",     StreamNowCmd,     NULL, NULL);
     if (Tcl_EvalEx(interp,
             "namespace eval ::tacky::core::stream {"
-            " namespace export new connect open send limit close binding info stats destroy now;"
+            " namespace export new connect open send limit close binding info stats finish destroy now;"
             " namespace ensemble create }", -1, TCL_EVAL_GLOBAL) != TCL_OK) {
         return TCL_ERROR;
     }
