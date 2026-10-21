@@ -64,6 +64,7 @@
 #   Edit -chat JID -timestamp TS -body T / Retract -chat JID -timestamp TS
 #   Resend MSG             message.tcl RetrySend for a secret chat
 #   RefuseWrite WHAT       raises {OTR REFUSED secret}
+#   OnSetting KEY VALUE    client.tcl SettingChanged: otr_enabled 0 ends sessions
 #
 # Storage: the DSA key in otr_key (op_otr_key_put), per account and device;
 # peer fingerprints and their trust in otr_fingerprint
