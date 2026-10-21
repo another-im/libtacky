@@ -7020,6 +7020,7 @@ snit::type tacky_message {
     # now, each authorised against the row as it would have been live.
     method OnInserted {args} {
         set chatJid [dict get $args -jid]
+        if {![$messagestore hasPendingPatches $chatJid]} return
         foreach ts [dict get $args -timestamps] {
             set row [$messagestore rowAt $chatJid $ts]
             if {$row eq "" || [dict get $row kind] ne "message"} continue

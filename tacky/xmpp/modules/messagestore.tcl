@@ -1372,6 +1372,14 @@ snit::type tacky_messagestore {
         lmap p [lsort -integer -index 0 $out] { lrange $p 1 end }
     }
 
+    # Whether any patch waits in a chat: one indexed probe, which spares a
+    # chat with none (nearly every one, nearly always) the row read and the
+    # lookups by each of a stored row's ids (message.tcl OnInserted).
+    method hasPendingPatches {chatJid} {
+        Exists $db {SELECT 1 FROM message_patch WHERE account_id=$account
+            AND chat_jid=$chatJid LIMIT 1}
+    }
+
     # Tests and diagnostics: how many patches wait in a chat.
     method pendingPatchCount {chatJid} {
         One $db {SELECT COUNT(*) FROM message_patch WHERE account_id=$account AND chat_jid=$chatJid}
