@@ -9,7 +9,9 @@
 # nothing from the machine's Tcl; its exit status is the script's; a copy
 # with a zip appended runs the zip's main.tcl from //zipfs:/main, every
 # argument the program's (one that looks like an option too), sourcing its
-# siblings; a zip without main.tcl leaves the copy a plain tackyd.
+# siblings; a zip without main.tcl leaves the copy a plain tackyd; a bare
+# name runs the image's program of that name (stickers) unless a file of
+# that name is there.
 
 set bin [file normalize [lindex $argv 0]]
 set dir [file join [file tempdir] tackyd-program-[pid]]
@@ -106,6 +108,28 @@ write $dir/other/readme.txt "no main here"
 set plain [program $dir/plain $dir/other]
 lassign [run $plain $dir/s.tcl q] status out
 check "a zip without main.tcl leaves a plain tackyd" {$status == 0 && [lindex $out 0] eq {q}}
+
+puts "-- a program of the image: stickers"
+lassign [run $bin stickers] status out
+check "a bare name the image carries is that program (stickers: its usage, exit 2)" \
+    {$status == 2 && [string match "usage: tackyd stickers publish*" $out]}
+lassign [run $bin stickers publish -acc nobody -password p -dir $dir -name N] status out
+check "tackyd stickers publish refuses an -acc that is no bare JID (exit 2)" \
+    {$status == 2 && [string match "*-acc must be a bare JID*" $out]}
+lassign [run $bin stickers publish -acc a@example.test -password p -dir $dir/none -name N] status out
+check "and a -dir that is not there (exit 1, before any sign-in)" \
+    {$status == 1 && [string match "*not a directory*" $out]}
+file mkdir $dir/noimages
+lassign [run $bin stickers publish -acc a@example.test -password p -dir $dir/noimages -name N] status out
+check "and a -dir with no images (exit 1)" {$status == 1 && [string match "*no images*" $out]}
+lassign [run $bin nosuchprogram] status out
+check "a bare name the image does not carry is a script name" {$status != 0 && [string match "*nosuchprogram*" $out]}
+set old [pwd]
+cd $dir
+write $dir/stickers {puts "the file wins"}
+lassign [run $bin stickers] status out
+cd $old
+check "a file of that name wins" {$status == 0 && $out eq "the file wins"}
 
 file delete -force $dir
 puts ""

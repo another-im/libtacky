@@ -876,6 +876,36 @@ is not that hash's first 24 characters. A sticker goes out through
 `message send -sticker` (internal), its nodes as content (`extra`), so it
 rides inside the OMEMO 2 envelope and a retry rebuilds it from the row
 (`StickerNodes`, the attachment's `hashes`, dropped from served rows).
+Since 1.0.8 (2026-10-21) a sticker row carries `sticker_pack_uri`
+(chat_message column, STICKER_COLUMNS in place): message.tcl
+`StickerPackUri` of the `<sticker/>`'s pack with its `jid` attribute
+(ParseSticker drops one that is no JID), else the sender as `CallInviter`
+reads it (the bare JID in a 1:1, the real JID a room shows
+in a room, none in a room's private chat, so ''), and its `node` (default the XEP's); the
+JID keeps `@`, the node `:/@`, the item is `::tacky::UriEncode`d (`+` as
+`%2B`, as the XEP's example). Our own sends name our node, and in a room's
+groupchat our `<sticker/>` carries `jid` = our bare JID (`StickerJid`, at
+the send and every RetrySend). `fetch_pack` and `import_pack` share
+`Retrieve`; `fetch_pack` answers `PackView` (the StickerPack with `uri`
+and `held`) and keeps nothing. Public packs are a catalogue, not a
+registry (none exists for XEP-0449): node `urn:xmpp:stickers:0` on the
+server's pubsub service; `catalogue` reads it uncached (its `refresh`
+does nothing), an absent service or node is `{}` (`Absent` conditions).
+`create_pack` reads every file first (`ReadImage`), uploads them one by
+one through `file upload`, builds the pack with `MakePack`/`NewItem`;
+its internal `-catalogue JID` (no wire argument) creates the node with
+`CatalogueConfig` (a conflict is taken as there; another error retries
+once without max_items) and publishes the item there instead of keeping
+it: what `tacky/programs/stickers.tcl` (`tackyd stickers publish`) calls
+after booting the wire on a transient profile with `-media-backend
+remote`; its `-tls-ca` is set as the profile's `tls_ca_file` too, since
+transfers trust that setting and not the sessions' `-tls-ca`. XEP-0363
+refuses a plain-http slot, so the ejabberd rig serves mod_http_upload on
+an https listener on 127.0.0.1 (`XMPP_UPLOAD_PORT`, default the HTTP port
+plus 163) and `tests/integration/test_stickers.tcl` sets `tls_ca_file` to
+the rig's CA. The XEP's example id `EpRv28DHHzFrE4zd+xaNpVb4` still cannot
+be checked (its items are elided); `MakePack` is pinned to the suite's
+independent hash of the two printed items.
 
 **Sign-in, in detail.** `account add` stores the account before anything is
 verified, hence `account remove` on `<AuthError>`. `<ConnError>` retries

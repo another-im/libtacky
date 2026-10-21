@@ -25,7 +25,9 @@ Version 1.0.7. Licence GPL-3.0 (`LICENSE`).
   `tacky::core` for the stream, XML, JSON and `tacky::core::net` (the
   socket dial and TLS); `tacky::http` for HTTP uploads and downloads over
   them. `dist/tackyd` runs such a program on a machine with no Tcl,
-  either a script or the `main.tcl` of a zip appended to a copy of it. The
+  either a script or the `main.tcl` of a zip appended to a copy of it, and
+  the programs its image carries by name (`tackyd stickers publish`, which
+  puts a public sticker pack on the server's pubsub service). The
   handbook's Tcl reference lists every public command.
 - **The native parts** as crates with C ABIs: `tacky-core` (the stream
   core, Rust), `tacky-crypto`, `tacky-keyring` and `tacky-omemo` (Rust), and
