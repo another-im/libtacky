@@ -16,7 +16,8 @@
 # compare those. BENCH_PROF=1 prints the CPU by method (exclusive of the
 # methods it called, the wrapping's own cost included) and the store's
 # statements by text, BENCH_PRIM=1 the calls and time of jid, xsearch and
-# the node writer, BENCH_SHAPES=1 xsearch's calls by their arguments.
+# the node writer (and of the procs BENCH_PRIM_PROCS names, comma-separated),
+# BENCH_SHAPES=1 xsearch's calls by their arguments.
 # Figures go to stderr as `bench: ...` lines; nothing is asserted about
 # time (ROBOTS.md).
 package require tcltest
@@ -206,7 +207,11 @@ namespace eval ::bench::page {
     # BENCH_PRIM=1: the calls and time of the primitives every module
     # leans on (jid, xsearch, the node writer), by subcommand.
     proc wrapPrim {} {
-        foreach {cmd key} {::jid {lindex $args 0} ::xsearch {return xsearch} ::tacky::core::xml::write {return write}} {
+        set prims {::jid {lindex $args 0} ::xsearch {return xsearch} ::tacky::core::xml::write {return write}}
+        foreach p [split [env BENCH_PRIM_PROCS ""] ,] {
+            lappend prims ::$p [list return $p]
+        }
+        foreach {cmd key} $prims {
             rename $cmd ${cmd}__prim
             proc $cmd args [string map [list @O@ [list ${cmd}__prim] @K@ $key] {
                 if {!$::bench::page::rec} { tailcall @O@ {*}$args }
