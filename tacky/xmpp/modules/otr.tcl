@@ -41,7 +41,9 @@
 #   forget     -jid FULL           end, then the entry and its history deleted
 #   state      -jid FULL           -> OtrStateReply
 #   fingerprint ?-jid FULL?        ours, or the peer's, 40 hex in five groups
-#   verify     -jid FULL -value B  manual trust (smp stays smp) or untrusted
+#   verify     -jid FULL -fingerprint F -value B
+#                                  manual trust (smp stays smp) or untrusted,
+#                                  for F, which must be the current fingerprint
 #   smp_start  -jid FULL -secret S ?-question Q?
 #   smp_respond -jid FULL -secret S
 #   smp_abort  -jid FULL
@@ -958,6 +960,13 @@ snit::type tacky_otr {
         set fp [$self PeerFp $jid]
         if {$fp eq ""} {
             return -code error -errorcode {OTR NO_FINGERPRINT} "no fingerprint of $jid is known yet"
+        }
+        # The fingerprint the user compared, which must be the one current:
+        # a key exchange since may have brought another.
+        set compared [string toupper [regsub -all {\s} [dict get $args -fingerprint] ""]]
+        if {$compared ne $fp} {
+            return -code error -errorcode {OTR FINGERPRINT_MISMATCH} \
+                "the fingerprint of $jid is not the one compared: it is now [::tacky::xmpp::client::otr::format_fingerprint $fp]"
         }
         set v [expr {!![string is true -strict [dict get $args -value]]}]
         $self RecordFingerprint $jid $fp [expr {$v ? "manual" : "untrusted"}]

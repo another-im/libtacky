@@ -394,13 +394,15 @@ test otr-trust-ranks-smp-over-manual \
         ::otrt::pump
         d otr accept -jid $::otrt::JFULL
         ::otrt::pump
-        set out [list $early [c otr verify -jid $::otrt::RFULL -value 1]]
+        set fp [d otr fingerprint]
+        set out [list $early [c otr verify -jid $::otrt::RFULL -fingerprint $fp -value 1]]
         c otr smp_start -jid $::otrt::RFULL -secret s
         ::otrt::pump
         d otr smp_respond -jid $::otrt::JFULL -secret s
         ::otrt::pump
         lappend out [dict get [c otr state -jid $::otrt::RFULL] trust] \
-            [c otr verify -jid $::otrt::RFULL -value 1] [c otr verify -jid $::otrt::RFULL -value 0]
+            [c otr verify -jid $::otrt::RFULL -fingerprint $fp -value 1] \
+            [c otr verify -jid $::otrt::RFULL -fingerprint $fp -value 0]
     } -result {{OTR NO_FINGERPRINT} manual smp smp untrusted}
 
 # ---- ending ------------------------------------------------------------------
@@ -674,3 +676,15 @@ test otr-only-the-engines-bodies-are-dropped-from-the-archive \
             c otr claimsArchived [::otrt::chat $::otrt::RFULL $b]
         }
     } -result {1 1 1 1 1 0 0 0}
+
+test otr-verify-marks-only-the-fingerprint-compared \
+    {verify names the fingerprint compared: another one is refused and marks nothing; the current one, grouped or not, either case, is marked (AUDIT-2026-10-22 item 6)} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set fp [d otr fingerprint]
+        set other [string map {0 1 1 0} $fp]
+        set out [list [::otrt::code {c otr verify -jid $::otrt::RFULL -fingerprint $other -value 1}] \
+            [dict get [c otr state -jid $::otrt::RFULL] trust]]
+        lappend out [c otr verify -jid $::otrt::RFULL -fingerprint [string tolower $fp] -value 1] \
+            [c otr verify -jid $::otrt::RFULL -fingerprint [string map {" " ""} $fp] -value 0]
+    } -result {{OTR FINGERPRINT_MISMATCH} untrusted manual untrusted}
