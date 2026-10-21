@@ -1074,11 +1074,8 @@ fn starttls(ctx: &Ctx, t: &mut Transport, timeout: Duration) -> Result<Preamble,
     loop {
         while let Some(item) = reader.next().map_err(|e| Fail::new(ClosedCode::Io, format!("STARTTLS: {e}")))? {
             match item {
-                Incoming::Header(h) => {
-                    if !h.is("stream", NS_STREAM) {
-                        return Err(Fail::new(ClosedCode::Io, format!("STARTTLS: the server's header is <{}/>, not a stream", h.name())));
-                    }
-                }
+                // In Open framing the reader refuses any other root itself.
+                Incoming::Header(h) => debug_assert!(h.is("stream", NS_STREAM), "{h:?}"),
                 Incoming::Stanza(el) if el.is("error", NS_STREAM) => {
                     let cond = el.children().next().map(|c| c.name().to_owned()).unwrap_or_default();
                     return Err(Fail::new(ClosedCode::Io, format!("STARTTLS: stream error: {cond}")));

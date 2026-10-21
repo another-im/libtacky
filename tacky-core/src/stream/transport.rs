@@ -1493,7 +1493,9 @@ impl Transport {
                 }
                 r => r,
             },
-            inner => read_raw(inner, buf),
+            Inner::Plain(s) => read_into(s, buf),
+            Inner::Ws(ws) => read_ws_frame(ws, buf),
+            Inner::Swapping => Err(Error::io("transport mid-upgrade")),
         }
     }
 
@@ -1520,15 +1522,6 @@ fn ws_error(e: tungstenite::Error) -> Error {
         tungstenite::Error::Io(e) => Error::Io(kind_of(&e), format!("websocket: {e}")),
         tungstenite::Error::Tls(e) => Error::tls(format!("websocket: {e}")),
         e => Error::io(format!("websocket: {e}")),
-    }
-}
-
-fn read_raw(inner: &mut Inner, buf: &mut Vec<u8>) -> Result<usize, Error> {
-    match inner {
-        Inner::Plain(s) => read_into(s, buf),
-        Inner::Tls(s) => read_into(&mut **s, buf),
-        Inner::Ws(ws) => read_ws_frame(ws, buf),
-        Inner::Swapping => Err(Error::io("transport mid-upgrade")),
     }
 }
 
