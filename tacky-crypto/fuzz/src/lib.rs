@@ -101,6 +101,7 @@ pub extern "C" fn tacky_fuzz_crypto_ffi(data: *const u8, len: usize) -> i32 {
 /// - 2: an AKE MAC to `tacky_otr_dh_verify` (`[which] mac data`)
 /// - 3 to 6: an SMP payload as message 1, 2, 3 or 4 of a run brought to
 ///   the step that reads it
+/// - 7: a commitment opened (`tacky_otr_open_commit`: `r(16) hash(32) encrypted`)
 ///
 /// A panic, an overflow or a failed assertion is a finding; every
 /// rejection is an error code.
@@ -109,7 +110,7 @@ pub extern "C" fn tacky_fuzz_crypto_otr(data: *const u8, len: usize) -> i32 {
     use std::ptr::{null_mut};
     use tacky_crypto::otr::ffi::*;
     let mut rest = input(data, len);
-    let op = byte(&mut rest) % 7;
+    let op = byte(&mut rest) % 8;
     let body = rest.to_vec();
     let fp = [3u8; 20];
     let ssid = [4u8; 8];
@@ -157,6 +158,17 @@ pub extern "C" fn tacky_fuzz_crypto_otr(data: *const u8, len: usize) -> i32 {
                 let mut ssid = [0u8; 8];
                 assert_eq!(tacky_otr_dh_agree(dh, mine.as_ptr(), mine.len(), ssid.as_mut_ptr()), 0);
                 tacky_otr_dh_verify(dh, which, r.as_ptr(), r.len(), mac.as_ptr(), mac.len(), &mut flag);
+            }
+            7 => {
+                let mut r = &body[..];
+                let mut key = [0u8; 16];
+                let k = take(&mut r, 16);
+                key[..k.len()].copy_from_slice(k);
+                let mut hash = [0u8; 32];
+                let h = take(&mut r, 32);
+                hash[..h.len()].copy_from_slice(h);
+                let rc = tacky_otr_open_commit(key.as_ptr(), r.as_ptr(), r.len(), hash.as_ptr(), out.as_mut_ptr(), out.len(), &mut out_len);
+                assert!(rc != 0 || out_len == r.len());
             }
             _ => {
                 let (mut a, mut b) = (null_mut(), null_mut());

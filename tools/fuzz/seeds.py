@@ -227,6 +227,7 @@ def keyring_crypto():
     pubkey = b"\x00\x00" + mpi(gx) + mpi((1 << 159) + 7) + mpi(2) + mpi(gx - 5)
     put("tacky-crypto", "crypto_otr", "dsa-verify", b"\x01" + struct.pack(">H", len(pubkey)) + pubkey + bytes(32) + bytes(range(40)))
     put("tacky-crypto", "crypto_otr", "ake-mac", b"\x02\x02" + bytes(20) + b"data")
+    put("tacky-crypto", "crypto_otr", "open-commit", b"\x07" + bytes(range(16)) + bytes(32) + mpi(gx))
     for step, count in ((3, 6), (4, 11), (5, 8), (6, 3)):
         put("tacky-crypto", "crypto_otr", f"smp-{step - 2}", bytes([step]) + struct.pack(">I", count) + b"".join(mpi(gx + i) for i in range(count)))
 
