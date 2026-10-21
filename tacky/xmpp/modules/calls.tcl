@@ -3675,12 +3675,16 @@ proc calls_unsealed_reason {peer dev trust} {
     }
 }
 
-proc jingle_seal_transport {client transport peer} {
+# $encrypt, a command prefix taking the fingerprint text and returning the
+# <encrypted/>, is `omemo encrypt` for $peer by default (OMEMO 0.3, as the
+# draft has it); jinglefile passes an OMEMO 2 one for a peer that reads it.
+proc jingle_seal_transport {client transport peer {encrypt ""}} {
+    if {$encrypt eq ""} { set encrypt [list $client omemo encrypt $peer] }
     set kids {}
     foreach k [dict get $transport children] {
         if {[dict get $k tag] eq "fingerprint"
                 && [dict get $k ns] eq $::tacky_jingle::NS_DTLS} {
-            set enc [$client omemo encrypt $peer [dict get $k body]]
+            set enc [{*}$encrypt [dict get $k body]]
             set attrs {}
             foreach a {hash setup} {
                 if {[dict exists $k attrs $a]} {

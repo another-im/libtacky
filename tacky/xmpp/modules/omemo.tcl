@@ -39,8 +39,12 @@
 #                     fetched: retry on omemo:<SessionReady>,
 #                     <DevicelistResolved> or <SelfReady>) or
 #                     TACKY_OMEMO_TERMINAL
-#   encrypt, decryptElement             a call's sealed DTLS fingerprint (0.3)
-#   keyTransport, openKeyTransport      JET key transports (0.3)
+#   encrypt, decryptElement             a call's sealed DTLS fingerprint (0.3;
+#                     decryptElement opens an OMEMO 2 one too)
+#   keyTransport, openKeyTransport      JET key transports (0.3, XEP-0396)
+#   encrypt_content, decrypt_content    a XEP-0420 envelope's <content/> for a
+#                     1:1 peer under OMEMO 2 (JET-OMEMO 2's key transport, a
+#                     file session's sealed DTLS fingerprint)
 #   encrypt_item, decrypt_item          XEP-0477 items (OMEMO 2)
 #   OnMessage, decryptForwarded, decryptRoomMessage, FindEncrypted,
 #   ForeignEncryption, SynthesisePlain, IsEnabled, DefaultPlaintext, usable,
@@ -3598,6 +3602,55 @@ snit::type tacky_omemo {
         }
         return [dict create status ok plaintext $body device $dev fingerprint [dict get $r fp] \
             trust [$self trustOf $peer $dev]]
+    }
+
+    # An OMEMO 2 element for $peerBare's devices (and ours) whose XEP-0420
+    # envelope holds $content, a list of nodes, as <content/>: what a 1:1
+    # message under mode modern carries, with no body unless $content has
+    # one. jinglefile seals two things in it: JET-OMEMO 2's transport secret
+    # (urn:tacky:jingle:jet-omemo:2, docs/proposals/jet-omemo-2.md) and a
+    # file session's DTLS fingerprint. Raises as encrypt_message does, and
+    # {TACKY_OMEMO_TERMINAL MODE} for a chat set to OMEMO 0.3 alone.
+    method encrypt_content {peerBare content} {
+        set peer [jid bare $peerBare]
+        if {"v2" ni [$self ModeProfiles $peer]} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
+                "$peer is set to OMEMO 0.3 alone, and this is sent under OMEMO 2"
+        }
+        set r [$self PlanWith $peer v2]
+        set sealed [tacky::omemo::ratchet payload seal [$self SceSeal $content $peer] -profile v2]
+        return [$self Element $r v2 $sealed]
+    }
+
+    # The inverse, on an OMEMO 2 element from $peerJid outside a message,
+    # opened with a message's rules (DoDecrypt: the same sessions, trust and
+    # heal) and its envelope's affixes checked (<from/> the peer, <to/> us).
+    # Returns {status ok content L body B device D fingerprint F trust T}, the
+    # envelope's <content/> children but its <body/> in L and that body's text
+    # in B, or {status S reason R device D ...}: not_ready, refused (not an
+    # OMEMO 2 element, or refused unread), or the decrypt_error's word.
+    method decrypt_content {encNode peerJid} {
+        set peer [jid bare $peerJid]
+        if {[profileOf $encNode] ne "v2"} {
+            return [dict create status refused reason "not an OMEMO 2 element" device ""]
+        }
+        if {$Keys eq ""} {
+            return [dict create status not_ready \
+                reason "OMEMO account not initialised yet" device ""]
+        }
+        set r [$self DoDecrypt $encNode $peer 0]
+        if {$r eq ""} {
+            return [dict create status refused reason "<encrypted/> refused" device ""]
+        }
+        set dev [dict get $r dev]
+        if {[dict get $r kind] ne "plaintext"} {
+            set reason [dict get $r reason]
+            if {$reason eq ""} { set reason [dict get $r kind] }
+            return [dict create status [dict get $r kind] reason $reason device $dev \
+                fingerprint [dict get $r fp]]
+        }
+        return [dict create status ok content [dict get $r content] body [dict get $r body] \
+            device $dev fingerprint [dict get $r fp] trust [$self trustOf $peer $dev]]
     }
 
     # -- XEP-0477: OMEMO 2 as a PTE mechanism ---------------------------------
