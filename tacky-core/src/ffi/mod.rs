@@ -133,6 +133,18 @@ pub(crate) fn guarded_unit(body: impl FnOnce()) {
     }
 }
 
+/// [`guarded`] for the constructors, which return a handle: NULL with the
+/// reason in the error slot for a refusal (`Err`) or a panic.
+pub(crate) fn guarded_ptr<T>(body: impl FnOnce() -> Result<*mut T, String>) -> *mut T {
+    let msg = match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(Ok(p)) => return p,
+        Ok(Err(m)) => m,
+        Err(payload) => panic_message(&*payload),
+    };
+    set_error(msg);
+    std::ptr::null_mut()
+}
+
 /// The message of the last error raised on this thread, NUL-terminated:
 /// what every subsystem's `*_last_error` returns.
 ///
@@ -197,5 +209,17 @@ mod cov_tests {
         assert_eq!(entry(false), 0);
         assert_eq!(entry(true), 7);
         assert_eq!(last_error(), "panic: deliberate panic in an entry point");
+    }
+
+    /// A constructor's body is its handle, its refusal or its panic NULL
+    /// with the reason in the slot.
+    #[test]
+    fn a_constructor_that_refuses_or_panics_is_null_with_the_reason() {
+        let mut x = 5u8;
+        assert_eq!(guarded_ptr(|| Ok(&raw mut x)), &raw mut x);
+        assert!(guarded_ptr::<u8>(|| Err("refused".into())).is_null());
+        assert_eq!(last_error(), "refused");
+        assert!(guarded_ptr::<u8>(|| panic!("deliberate panic in a constructor")).is_null());
+        assert_eq!(last_error(), "panic: deliberate panic in a constructor");
     }
 }

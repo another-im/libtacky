@@ -30,7 +30,6 @@
 
 use std::ffi::{c_char, c_int, c_void};
 use std::net::TcpStream;
-use std::ptr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -242,11 +241,12 @@ pub unsafe extern "C" fn tacky_net_socket_new_via(
     wake: tacky_stream_wake_fn,
     ud: *mut c_void,
 ) -> *mut tacky_net_socket_t {
-    let proxy = std::panic::catch_unwind(|| {
+    crate::ffi::guarded_ptr(|| {
         // SAFETY: per contract.
         let h = unsafe { proxy_host.as_str("proxy_host") }.map_err(|e| format!("connect: {e}"))?;
         if engine::bare_host(h).is_empty() {
-            return Ok(None);
+            // SAFETY: per contract.
+            return Ok(unsafe { start(host, port, None, timeout_ms, wake, ud) });
         }
         if proxy_port == 0 {
             return Err("connect: a proxy without a port".to_owned());
@@ -256,20 +256,9 @@ pub unsafe extern "C" fn tacky_net_socket_new_via(
         p.username = unsafe { proxy_username.as_str("proxy_username") }.map_err(|e| format!("connect: {e}"))?.to_owned();
         // SAFETY: per contract.
         p.password = unsafe { proxy_password.as_str("proxy_password") }.map_err(|e| format!("connect: {e}"))?.to_owned();
-        Ok(Some(p))
-    });
-    match proxy {
         // SAFETY: per contract.
-        Ok(Ok(p)) => unsafe { start(host, port, p, timeout_ms, wake, ud) },
-        Ok(Err(m)) => {
-            set_error(m);
-            ptr::null_mut()
-        }
-        Err(payload) => {
-            set_error(crate::ffi::panic_message(&*payload));
-            ptr::null_mut()
-        }
-    }
+        Ok(unsafe { start(host, port, Some(p), timeout_ms, wake, ud) })
+    })
 }
 
 /// The two constructors' one body.
@@ -285,7 +274,7 @@ unsafe fn start(
     wake: tacky_stream_wake_fn,
     ud: *mut c_void,
 ) -> *mut tacky_net_socket_t {
-    let made = std::panic::catch_unwind(move || {
+    crate::ffi::guarded_ptr(move || {
         // SAFETY: per contract.
         let host = match unsafe { host.as_str("host") } {
             Ok(h) if !engine::bare_host(h).is_empty() => h.to_owned(),
@@ -321,18 +310,7 @@ unsafe fn start(
             })
             .map_err(|e| format!("connect: cannot start its thread: {e}"))?;
         Ok(Box::into_raw(Box::new(tacky_net_socket_t { shared, ctl, last: None })))
-    });
-    match made {
-        Ok(Ok(p)) => p,
-        Ok(Err(m)) => {
-            set_error(m);
-            ptr::null_mut()
-        }
-        Err(payload) => {
-            set_error(crate::ffi::panic_message(&*payload));
-            ptr::null_mut()
-        }
-    }
+    })
 }
 
 /// DONE into `*ev` when it is there (`done` 1), else `done` 0 (module docs).

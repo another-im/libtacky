@@ -594,3 +594,148 @@ fn an_open_past_the_output_cap_ends_the_connection() {
     let evs = quiet(drain(&mut s));
     assert!(matches!(evs.as_slice(), [Event::Closed(ClosedCode::Io, r)] if r.contains("not reading")), "{evs:?}");
 }
+
+#[test]
+fn a_stream_without_a_wake_is_polled_all_the_same() {
+    let mut s = Stream::default();
+    assert!(format!("{s:?}").starts_with("Stream {"));
+    assert_eq!(s.max_bytes(), None);
+    s.set_max_bytes(4096);
+    assert_eq!(s.max_bytes(), Some(4096));
+    s.set_max_bytes(0);
+    assert_eq!(s.max_bytes(), None);
+    s.connect(ws("wss://example.org/ws", TlsPolicy::Required)).unwrap();
+    on_open(ud(), last_socket());
+    let evs = quiet(drain(&mut s));
+    assert!(matches!(evs.as_slice(), [Event::Open(_)]), "{evs:?}");
+    assert!(format!("{s:?}").contains("wss://example.org/ws"));
+}
+
+#[test]
+fn a_tcp_endpoint_without_a_host_is_refused() {
+    let (mut s, _) = stream();
+    let cfg = Config::new("example.org", Endpoint::Tcp { host: String::new(), port: 5222, direct_tls: false }, TlsPolicy::Prefer);
+    assert!(matches!(s.connect(cfg), Err(StreamError::Arg(m)) if m.contains("without a host")));
+}
+
+#[test]
+fn a_host_meta_request_the_page_refuses_is_the_conventional_url_at_once() {
+    let (mut s, _) = stream();
+    page(|p| p.refuse_fetch = true);
+    let mut cfg = Config::new("example.org", Endpoint::Srv, TlsPolicy::Required);
+    cfg.discover_websocket = true;
+    s.connect(cfg).unwrap();
+    page(|p| p.refuse_fetch = false);
+    let evs = drain(&mut s);
+    assert!(evs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("refused the request"))), "{evs:?}");
+    assert_eq!(sockets()[0].1, "wss://example.org/xmpp-websocket");
+}
+
+#[test]
+fn a_host_meta_naming_no_websocket_is_the_conventional_url() {
+    let (mut s, _) = stream();
+    let mut cfg = Config::new("example.org", Endpoint::Srv, TlsPolicy::Required);
+    cfg.discover_websocket = true;
+    s.connect(cfg).unwrap();
+    let fetch = page(|p| p.fetches[0].0);
+    on_fetched(ud(), fetch, Ok(b"<XRD xmlns='http://docs.oasis-open.org/ns/xri/xrd-1.0'/>".to_vec()));
+    let evs = drain(&mut s);
+    assert!(evs.iter().any(|e| matches!(e, Event::Log(_, t) if t.contains("names no wss://"))), "{evs:?}");
+    assert_eq!(sockets()[0].1, "wss://example.org/xmpp-websocket");
+}
+
+#[test]
+fn a_socket_the_browser_will_not_create_moves_the_walk_on() {
+    let (mut s, _) = stream();
+    page(|p| p.refuse.push("wss://xmpp.example.org/xmpp-websocket".into()));
+    s.connect(tcp(TlsPolicy::Prefer)).unwrap();
+    page(|p| p.refuse.clear());
+    assert_eq!(sockets().iter().map(|s| s.1.as_str()).collect::<Vec<_>>(), ["ws://xmpp.example.org/xmpp-websocket"]);
+    on_open(ud(), last_socket());
+    let evs = drain(&mut s);
+    assert!(
+        evs.iter().any(|e| matches!(e, Event::Log(LogLevel::Warn, t) if t.starts_with("wss://") && t.contains("refused"))),
+        "{evs:?}"
+    );
+    assert!(evs.iter().any(|e| matches!(e, Event::Open(l) if !l.encrypted)), "{evs:?}");
+}
+
+#[test]
+fn a_socket_that_drops_during_a_polite_close_finishes_it() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    drain(&mut s);
+    s.close(true).unwrap();
+    on_closed(ud(), last_socket(), "the server closed the connection (1000)".into());
+    let evs = quiet(drain(&mut s));
+    assert!(matches!(evs.as_slice(), [Event::Closed(ClosedCode::Eof, r)] if r == "closed by the host"), "{evs:?}");
+}
+
+#[test]
+fn a_see_other_uri_close_is_a_footer_carrying_it() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    msg("<close xmlns='urn:ietf:params:xml:ns:xmpp-framing' see-other-uri='wss://other.example.org/ws'/>");
+    let evs = quiet(drain(&mut s));
+    assert!(
+        evs.iter().any(|e| matches!(e, Event::Footer(Some(c)) if c.attr("see-other-uri") == Some("wss://other.example.org/ws"))),
+        "{evs:?}"
+    );
+}
+
+#[test]
+fn an_abort_ends_the_handle_without_a_poll() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    let h = last_socket();
+    s.abort();
+    assert!(page(|p| p.deleted.contains(&h)));
+    assert!(s.poll().is_none(), "the CLOSED went to the caller");
+    assert_eq!(s.close(false), Err(StreamError::Closed));
+}
+
+#[test]
+fn a_close_after_the_end_and_before_its_closed_was_polled_is_refused() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    drain(&mut s);
+    page(|p| p.buffered = OUTPUT_CAP as u64);
+    assert_eq!(s.send(&Element::builder("presence", "jabber:client").build()), Err(StreamError::Closed));
+    page(|p| p.buffered = 0);
+    assert_eq!(s.close(false), Err(StreamError::Closed));
+    assert!(matches!(quiet(drain(&mut s)).as_slice(), [Event::Closed(ClosedCode::Io, _)]));
+}
+
+#[test]
+fn a_bracketed_host_without_its_bracket_is_read_whole() {
+    let l = link_of(&Candidate { url: "wss://[::1/xmpp".into(), source: "manual" });
+    assert_eq!((l.host.as_str(), l.port), ("::1", 443));
+}
+
+#[test]
+fn the_servers_close_while_open_is_a_footer() {
+    let (mut s, _) = connected();
+    msg(&server_open("1"));
+    msg("<close xmlns='urn:ietf:params:xml:ns:xmpp-framing'/>");
+    let evs = quiet(drain(&mut s));
+    assert!(matches!(evs.last(), Some(Event::Footer(Some(c))) if c.name() == "close" && c.attr("see-other-uri").is_none()), "{evs:?}");
+}
+
+/// A wake whose own drop posts to the mailbox finds the gate borrowed by
+/// the handle's drop: that post wakes nothing and panics nothing.
+#[test]
+fn a_post_from_inside_the_gates_drop_is_not_a_wake() {
+    struct PostOnDrop;
+    impl Drop for PostOnDrop {
+        fn drop(&mut self) {
+            on_message(ud(), 0, b"late");
+        }
+    }
+    let p = PostOnDrop;
+    let mut s = Stream::new(Some(Box::new(move || {
+        let _ = &p;
+    })));
+    s.connect(ws("wss://example.org/ws", TlsPolicy::Required)).unwrap();
+    drain(&mut s);
+    drop(s);
+}

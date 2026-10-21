@@ -28,6 +28,8 @@ pub(super) struct Page {
     pub timers: Vec<(c_int, f64)>,
     /// URLs whose socket the browser refuses to create.
     pub refuse: Vec<String>,
+    /// The browser refuses to start a GET.
+    pub refuse_fetch: bool,
     /// The socket's failure is delivered from inside `send_text`, which
     /// then fails: the re-entrancy the module documentation is about.
     pub fail_on_send: bool,
@@ -54,6 +56,7 @@ impl Default for Page {
             aborted: Vec::new(),
             timers: Vec::new(),
             refuse: Vec::new(),
+            refuse_fetch: false,
             fail_on_send: false,
             refuse_send: false,
             fail_on_register: false,
@@ -105,6 +108,9 @@ pub(super) struct Fetch {
 
 impl Fetch {
     pub(super) fn get(url: &str, ud: *mut c_void) -> Result<Self, SocketError> {
+        if page(|p| p.refuse_fetch) {
+            return Err(SocketError("the browser refused the request (code -1)".into()));
+        }
         let h = handle();
         page(|p| {
             p.fetches.push((h, url.to_owned()));
