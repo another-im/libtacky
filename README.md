@@ -179,8 +179,8 @@ v1.0.8:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody 13 | 169 | 0 | 19 (`notProsody`: MUC/Sub, ejabberd's registration challenges and OAuth page; `separateBind`: neither rig server binds separately; the CSI case Prosody does not offer) |
-| ejabberd 26.09 | 173 | 0 | 15 (`notEjabberd`: Prosody's OAuth, XEP-0494, a shared-nick case; `separateBind`; the no-CSI case) |
+| Prosody 13 | 172 | 0 | 21 (`notProsody`: MUC/Sub, ejabberd's registration challenges and OAuth page; `separateBind`: neither rig server binds separately; the CSI case Prosody does not offer; `httpsUpload`: the stickers suite, the rig runs no XEP-0363 service over https) |
+| ejabberd 26.09 | 178 | 0 | 15 (`notEjabberd`: Prosody's OAuth, XEP-0494, a shared-nick case; `separateBind`; the no-CSI case) |
 
 Nothing has yet been verified by hand against public servers or other
 clients, which is why no feature row is DONE.
