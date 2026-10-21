@@ -625,12 +625,12 @@ snit::type tacky_jinglefile {
     }
 
     # A JET-OMEMO 2 <security/>'s secret opened (HandleSessionInitiate):
-    # {ok key K iv V device D trust T} or {failed WHY}. The envelope as the
-    # proposal's section 5.2 has it: <from/> the sender (decrypt_content),
-    # <to/> present and us (a 1:1 message may leave it out; a secret may
-    # not), its <time/> present and within JET2_TIME_SKEW of the clock here,
-    # no <body/> in its <content/> (section 6, rule 6), and exactly one
-    # <secret/> bound to this session, content and cipher.
+    # {ok key K iv V device D trust T fingerprint F} or {failed WHY}. The
+    # envelope as the proposal's section 5.2 has it: <from/> the sender
+    # (decrypt_content), <to/> present and us (a 1:1 message may leave it
+    # out; a secret may not), its <time/> present and within JET2_TIME_SKEW
+    # of the clock here, no <body/> in its <content/> (section 6, rule 6),
+    # and exactly one <secret/> bound to this session, content and cipher.
     method OpenJet2 {sid cname cipher encNode from} {
         set kt [$client omemo decrypt_content $encNode [jid bare $from]]
         if {[dict get $kt status] ne "ok"} {
@@ -669,7 +669,8 @@ snit::type tacky_jinglefile {
             return [list failed "the secret is no [expr {8 * $keyLen}]-bit key and IV"]
         }
         return [list ok key [string range $bytes 0 $keyLen-1] iv [string range $bytes $keyLen end] \
-            device [dict get $kt device] trust [dict get $kt trust]]
+            device [dict get $kt device] trust [dict get $kt trust] \
+            fingerprint [dict getdef $kt fingerprint ""]]
     }
 
     method OnInitiateAck {sid stanza} {
@@ -902,6 +903,12 @@ snit::type tacky_jinglefile {
             dict set s iv [dict get $kt iv]
             dict set s omemo_device [dict getdef $kt device ""]
             dict set s omemo_trust [dict getdef $kt trust ""]
+            # The opening device's key, as a message's row keeps it: the row
+            # says untrusted_sender while the user does not trust it (omemo
+            # senderUntrusted: not Usable, an undecided key without blind
+            # trust or beside a verified one included), and such a file is
+            # never fetched unasked.
+            dict set s omemo_fp [dict getdef $kt fingerprint ""]
         }
         dict set s wiresize [expr {[dict get $s jet] ? $size + $GCM_TAG_LEN : $size}]
         # The transport: the wrapper when we have a channel, else IBB.
@@ -969,7 +976,7 @@ snit::type tacky_jinglefile {
         }
         set enc [expr {[dict get $s jet] ? "omemo" : ""}]
         set ts [$client message insert_p2p_offer -chat [dict get $s chat] -from $from \
-            -att $att -encryption $enc]
+            -att $att -encryption $enc -sender_fp [dict get $s omemo_fp]]
         dict set Sessions $sid row_ts $ts
         dict set RowBySid $sid [list [dict get $s chat] $ts $from]
         $self KeepOffer $sid
@@ -981,7 +988,8 @@ snit::type tacky_jinglefile {
             -transport [$self TransportName [dict get $s transport]] \
             -peer $from -total $size -sid $sid -message $ts]
         dict set Sessions $sid transfer_id $id
-        if {[$client file AutofetchAllowed $from] && $size <= [$client file AutofetchMax]} {
+        if {[$client file AutofetchAllowed $from] && $size <= [$client file AutofetchMax]
+                && [$self MayAutoAccept $s]} {
             $self Accept $sid
             return
         }
@@ -989,6 +997,22 @@ snit::type tacky_jinglefile {
         $client file p2pState $id offered
         dict set Sessions $sid offer_timer \
             [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
+    }
+
+    # Whether an incoming offer that the autofetch policy admits may be
+    # accepted without the user: not a JET file from a device the user does
+    # not trust now (a message from it is flagged untrusted_sender; its file
+    # waits for the user's tap), and not a plain file in a chat that writes
+    # OMEMO (the sender's choice, or a server's edit, to send it in clear;
+    # its row is marked unencrypted and waits likewise).
+    method MayAutoAccept {s} {
+        set bare [jid bare [dict get $s peer]]
+        if {[dict get $s jet]} {
+            if {[catch {$client omemo senderUntrusted $bare [dict get $s omemo_fp]} u]} { return 0 }
+            return [expr {!$u}]
+        }
+        if {[catch {$client omemo IsEnabled $bare} on]} { return 1 }
+        return [expr {!$on}]
     }
 
     # Ask the offerer for its offer's thumbnail (modules/bob.tcl, fetch), once.
@@ -3448,7 +3472,7 @@ snit::type tacky_jinglefile {
             content_name "" pc "" channel_open 0 ibb_sid "" ibb_block $IBB_BLOCK \
             jet 0 jet_profile "" cipher "" key "" iv "" security "" desc "" offer "" \
             seal 0 dtls_device "" dtls_trust "" \
-            omemo_device "" omemo_trust "" thumb "" thumb_fetch "" \
+            omemo_device "" omemo_trust "" omemo_fp "" thumb "" thumb_fetch "" \
             sent 0 received 0 window 0 state new offered_hashes {} remote_hashes {} \
             wire_hash "" verify_timer "" content_creator initiator \
             senders initiator range_offset 0 keep_part 0 resume_key "" \

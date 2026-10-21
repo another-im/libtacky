@@ -1601,6 +1601,60 @@ test jinglefile-jet-tampered-bytes-are-refused "a JET file whose GCM tag fails i
         [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 0] attachments] *]
 } -result {{session-accept session-terminate/media-error} {} failed failed {}}
 
+# The type and the error condition of romeo's answer to the IQ $id.
+proc ::ftt::answer_to {id} {
+    foreach st [d conn get_written] {
+        if {[xsearch $st -get @id] eq $id} {
+            return [xsearch $st -get @type]/[xsearch $st error -get @type]/[xsearch $st error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
+        }
+    }
+    return ""
+}
+
+# An offer from $from of $name ($size bytes, <media-type/> $mime when not
+# ""), over IBB; with $jet the file is keyed under XEP-0396.
+proc ::ftt::offer_from {from sid name size {mime ""} {jet 0}} {
+    d conn feed [j iq -type set -from $from -to $::ftt::RFULL -id i-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $from {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file {
+                        j name -body $name
+                        j size -body $size
+                        if {$mime ne ""} { j media-type -body $mime }
+                    }
+                }
+                if {$jet} {
+                    j security -ns $::ftt::NS_JET -name file \
+                            -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
+                            -type eu.siacs.conversations.axolotl {
+                        j encrypted -ns eu.siacs.conversations.axolotl
+                    }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+    update
+}
+
+# AUDIT-2026-10-22 item 15: a plain offer in a chat that writes OMEMO is
+# the sender's (or a server's) choice to send it in clear: it waits for
+# the user.
+test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer is fetched unasked only while the chat's outgoing mode is plaintext} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::offer_from $::ftt::JFULL ft-pl1 a.bin 100
+    set plain [dict get [::ftt::session d ft-pl1] state]
+    d omemo set_enabled -jid $::ftt::JBARE -value 1
+    ::ftt::offer_from $::ftt::JFULL ft-pl2 b.bin 100
+    set omemo [dict get [::ftt::session d ft-pl2] state]
+    set row [lindex [lsearch -all -inline -index 0 [lmap r [::ftt::rows d $::ftt::JBARE] {
+        list [dict get [lindex [dict get $r attachments] 0] name] [dict get $r encryption]
+    }] b.bin] 0]
+    list $plain $omemo $row
+} -result {connecting offered {b.bin {}}}
+
 # ---- XEP-0264: the offer's thumbnail -----------------------------------------
 
 set ::ftt::THUMB_B64 UklGRiQAAABXRUJQVlA4

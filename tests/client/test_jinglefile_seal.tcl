@@ -70,6 +70,10 @@ set fs_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
         fs_wait {![catch {c omemo PlanWith $::fs::RBARE $ps}]
             && ![catch {c2 omemo PlanWith $::fs::JBARE $ps}]}
     }
+    # Romeo's chat with juliet is plaintext on his side: a plain offer in
+    # a chat that writes OMEMO waits for the user (AUDIT-2026-10-22 item
+    # 15), and the cases here have the offers taken.
+    c2 omemo set_enabled -jid $::fs::JBARE -value 0
     set ::fs_wire {}
     # A seal waiting for keys retries every step; the relay answers within
     # the millisecond, so the step is shortened rather than slept through.
@@ -728,6 +732,22 @@ test jinglefile-jet2-xep0396-to-a-device-without-jet2 {in a chat that writes OME
     set sec [xsearch [lindex [fs_jingles c session-initiate] 0] content security -ns $::fs::NS_JET -get node]
     list [xsearch $sec -get @type] [xsearch $sec -get @cipher] [lmap d $::fs_done { lindex $d 0 }]
 } -result [list $::fs::NS_LEGACY $::fs::AES128 {ok}]
+
+# AUDIT-2026-10-22 item 3: a JET file is a message from the device that
+# sealed its key, and is flagged and held as one.
+test jinglefile-jet2-from-an-undecided-device-is-flagged-and-waits {a JET-OMEMO 2 offer from an undecided device that is not usable (blind trust off) makes a row flagged untrusted_sender and is not accepted unasked} \
+    {*}$fs_env -body {
+    c2 omemo set_blind_trust -value 0
+    set sid [fs_offer [fs_write_file secret.bin 3000] 1]
+    fs_wait {[dict exists [c2 jinglefile sessions] $sid]} 100
+    set row [lindex [c2 message messagestore rows $::fs::JBARE] 0]
+    set m [lindex [c2 message messagestore get ids $::fs::JBARE [list [dict get $row timestamp]]] 0]
+    set flagged [list [dict get $m encryption] [dict getdef $m untrusted_sender 0] \
+        [dict get [fs_session c2 $sid] state] [llength [fs_jingles c2 session-accept]]]
+    c2 omemo set_blind_trust -value 1
+    set m [lindex [c2 message messagestore get ids $::fs::JBARE [list [dict get $row timestamp]]] 0]
+    list $flagged [dict getdef $m untrusted_sender 0]
+} -result {{omemo 1 offered 0} 0}
 
 test jinglefile-jet2-content-roundtrip {omemo encrypt_content and decrypt_content: the envelope's content back, an OMEMO 0.3 element refused} \
     {*}$fs_env -body {

@@ -102,7 +102,11 @@ namespace must be in the content; its `sid`, `name` and `cipher` must equal
 the session's, the content's and the `<security/>`'s; its text must decode
 (strict Base64) to key length plus 12 bytes. A device marked `untrusted` or
 `compromised` is refused. Any failure: `session-terminate` with
-`<security-error/>`.
+`<security-error/>`. A secret from a device the user does not trust now (not
+usable: undecided without blind trust, or beside a verified device of the
+peer) is taken, but its row is flagged `untrusted_sender` as a message from
+that device is (the row keeps the device's key, `sender_fp`), and the file is
+not fetched until the user asks (`jinglefile.tcl:MayAutoAccept`).
 
 ## 6. Business rules
 

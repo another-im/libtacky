@@ -330,7 +330,8 @@ profile, and the profile names the OMEMO version.
   cause, and the file then stays end-to-end encrypted under OMEMO 0.3.
 - **Trust.** The trust the user placed in the sending device is the trust
   the received file deserves; clients SHOULD show it as they show it for a
-  message.
+  message, and SHOULD NOT fetch a file from a device the user does not trust
+  without asking.
 - **The transport.** JET protects the file, not the Jingle transport.
   Addresses exchanged in ICE candidates, for example, are visible to the
   server. A transport with its own encryption, such as the DTLS of XEP-0343's
