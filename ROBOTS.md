@@ -224,6 +224,10 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   generators; the handbook (the signatures from the schema, the prose from
   `docs/`) comes from it, written by `make handbook` to `dist/HANDBOOK.md`,
   not tracked.
+- `docs/protocol/`: the specifications of our own `urn:tacky:*` extensions,
+  one file each, indexed in `docs/protocol/README.md`; `docs/proposals/`:
+  the ones written up for the XSF. Neither is part of the handbook, so
+  unlike the rest of `docs/` they link each other.
 - `tests/client/`: the Tcl suites (`mock_conn.tcl`, `fakepeer.tcl` and
   `xmlpeer.tcl` are the peers). The Rust tests are in each crate's
   `tests/`.
@@ -256,6 +260,12 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
    except through the pin or the 7-day exception. Never run peer data
    through `eval`, `subst` or a command prefix.
 7. **XMPP only.** No Telegram, Matrix or mail code comes back.
+8. **Our own extensions.** Every protocol extension of libtacky's own lives
+   under `urn:tacky:<name>:<version>` (never `urn:libtacky:`). A new
+   `urn:tacky` namespace, or a new version of one, ships with its
+   specification in `docs/protocol/` and its row in
+   `docs/protocol/README.md` in the same commit; a change to what one sends
+   or accepts updates its spec in that commit too.
 
 ## Adding a XEP, in short
 

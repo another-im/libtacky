@@ -1,0 +1,148 @@
+# Chat list tags (`urn:tacky:tags:0`)
+
+| | |
+|---|---|
+| **Namespace** | `urn:tacky:tags:0` (node and payload) |
+| **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
+| **Since** | libtacky v0.9.9-alpha6 (urn:tacky: name since v1.0.0-alpha7) |
+| **Code** | `tacky/xmpp/modules/tags.tcl` (the list), `tacky/xmpp/modules/chatlist.tcl` (declares the sync), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
+| **Disco feature** | `urn:tacky:tags:0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
+
+## 1. Purpose and requirements
+
+The user's custom chat-list tags (folders): named sets of display filters a
+client narrows its list of conversations by. The list belongs to the
+installation, over every account at once, and follows the user to their
+other devices through each account's node.
+
+- The three built-in tags (`all`, `unread`, `groupchats`) are fixed, never
+  stored and never synced.
+- The active tag is the device's own (setting `tags_active`), never synced.
+- A newer list replaces the older one whole (last writer wins).
+- The server must not read the list nor plant one.
+- A filter criterion a newer client wrote and this version does not know
+  survives a round trip.
+
+## 2. Version history
+
+- Under `urn:tacky:` since v1.0.0-alpha7; `urn:libtacky:tags:0` from
+  v0.9.9-alpha6 to v1.0.0-alpha6. The old name is not read.
+- Payload unchanged since v0.9.9-alpha6. The envelope was a bare
+  `<draft/>` of the drafts:1 seal until v1.0.0-alpha5, which made it a
+  XEP-0477 item under `sealed:1`; the old envelope was read for a while and
+  is no longer read (since v1.0.0-rc1, where `tacky_pte_list` took over).
+
+## 3. Wire format
+
+The plaintext, built by `tacky/xmpp/modules/tags.tcl:Serialize` (the
+criteria in key order; `accounts` and `groups` as one element per value,
+named in the singular):
+
+```xml
+<tags xmlns='urn:tacky:tags:0'>
+  <tag id='t5c1e09ab' name='Work'>
+    <account>me@work.example</account>
+    <group>Colleagues</group>
+    <group>Clients</group>
+    <jid>*@work.example</jid>
+    <kind>chat</kind>
+    <muted>0</muted>
+    <unread>1</unread>
+  </tag>
+  <tag id='t0d44f7e2' name='Rooms'>
+    <kind>muc</kind>
+  </tag>
+</tags>
+```
+
+- `<tag/>`: `id` (`t` and 8 lowercase hex digits, made by
+  `tags.tcl:NewId`, kept through edits and across devices) and `name`; one
+  child element per criterion, every criterion required to hold (AND), no
+  children matching everything.
+- Criteria (`tags.tcl:Normalize`): `account` (a bare JID, lowercased;
+  repeated for several), `group` (a roster group, any of them; repeated),
+  `jid` (a glob over the chat's bare JID, case-insensitive), `kind` (`chat`
+  or `muc`), `muted` and `unread` (`0` or `1`).
+- An unknown child element is a criterion a newer client wrote: kept with
+  its text, written back as it came, ignored when matching.
+- Tags appear in the order they were made.
+
+On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
+`current`, published with the private options; see
+[chatpins-0.md](chatpins-0.md) section 3 for the full publish, which differs
+only in the node name.
+
+## 4. Node and configuration
+
+- Node `urn:tacky:tags:0` on each signed-in account's own PEP service, one
+  item, id `current`.
+- Publish-options (`pte_seal.tcl:privateOptions` with 1):
+  `pubsub#persist_items` true, `pubsub#max_items` 1,
+  `pubsub#send_last_published_item` never, `pubsub#access_model`
+  whitelist; through `pubsub.tcl:publishPrivate` only (never without PEP
+  and publish-options, never a bare publish).
+- PEP notifications with `+notify`; events from the account's own bare JID
+  only.
+
+## 5. Processing
+
+Declared by `tacky/xmpp/modules/chatlist.tcl` (constructor), on every
+account whose client has a backend holding the tags, as `pte_seal sync
+tags` with: `-signer usable`, `-stamp {tags ts}`, `-snapshot {tags
+snapshot}`, `-apply {tags applyRemote}`; no `-merge`, no `-ahead` (the
+default: publish when the stamp here is newer than the node's).
+
+Writer:
+
+- The list is the installation setting `tags_custom` (the plaintext above)
+  with `tags_ts`, its stamp in microseconds (`tags.tcl:Save`).
+- `tags set` and `tags remove` stamp past the clock and the old stamp
+  (`tags.tcl:Changed`) and have every account's node publish
+  (`tags.tcl:Publish`).
+- A list never written (stamp 0) is not published.
+- After the read on `<Ready>` the list goes up when its stamp is newer than
+  anything the node showed.
+
+Reader (`pte_seal.tcl:tacky_pte_list Apply`, then `tags.tcl:applyRemote`
+and `tags.tcl:Parse`):
+
+1. Sealed, by this account, stamped, signed by a device of ours OMEMO would
+   encrypt to, opened (see [sealed-1.md](sealed-1.md)); otherwise refused
+   with a fixed reason.
+2. A stamp no newer than `tags_ts` is ignored (an equal one is ours).
+3. The plaintext must be `<tags xmlns='urn:tacky:tags:0'/>`. A `<tag/>`
+   with no `id`, no `name`, a built-in's id or an id seen before is left
+   out. Criteria are normalised leniently: a known key with a value that is
+   none of its own is dropped; an unknown key is kept as its text.
+4. The list replaces the custom tags whole, takes the item's stamp, is
+   announced (`tags <Changed>`) and is passed on to every other account's
+   node (`tags.tcl:Publish $from`), so all accounts converge.
+
+## 6. Business rules
+
+- `tags set` refuses an unknown criterion from a host (strict); the
+  criteria another device's newer client wrote into the tag being edited
+  stay as they came (`tags.tcl:set`).
+- Removing the active tag sets this device's active tag back to `all`. A
+  remote list that drops the active tag makes `tags active` answer `all`.
+- The matching rule is `tags.tcl:Matches`; a client applying tags to its
+  own rows mirrors it.
+
+## 7. Security considerations
+
+- The server sees the node, item id, stamp, size and recipient device ids,
+  not the tags' names or filters (which may carry contact JIDs and group
+  names).
+- It cannot plant, alter or move a list between nodes (signature and
+  associated data, [sealed-1.md](sealed-1.md)).
+- It can withhold the item or replay an older one of ours; an older stamp
+  than the one kept is never applied. With several accounts, any one
+  account's server can hold back only its own copy: the newest list from
+  any account wins.
+
+## 8. Interoperability
+
+No other client reads this node; the node is whitelist. Without an OMEMO
+identity on an account, the list is neither published there nor read from
+there; with no account able to seal, the list stays on the installation.

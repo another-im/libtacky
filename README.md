@@ -149,7 +149,9 @@ under `docs/`.
 Every specification the library touches has a row in
 [docs/features.md](docs/features.md), with what is implemented, what is
 missing and a status. The same table is a part of the handbook and is what
-`schema/tacky.doap` (XEP-0453) is generated from.
+`schema/tacky.doap` (XEP-0453) is generated from. The library's own
+protocol extensions, the `urn:tacky:*` namespaces, are specified one per
+file under [docs/protocol/](docs/protocol/README.md).
 
 | status | meaning | specifications |
 |---|---|---:|
