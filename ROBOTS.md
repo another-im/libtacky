@@ -698,12 +698,19 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
 - Use every core: `JOBS` defaults to `nproc`; never pass a lower `-j`.
 - Parallel shell calls share one working directory: use absolute paths and
   `git -C`, never a `cd` another call could race.
-- Integration rigs (`tests/servers/with_prosody.sh`, `with_ejabberd.sh`) run
-  on the host from the checkout root. `run.tcl -integration` takes one suite
+- Integration rigs (`tests/servers/with_prosody.sh`, `with_ejabberd.sh`,
+  `with_mongooseim.sh`) run on the host from the checkout root. `run.tcl -integration` takes one suite
   name and ignores the rest. The Prosody rig needs `PROSODY_MODULES_CACHE`
   in a directory you own. The two rigs run side by side with
   `XMPP_PORT=6222 XMPP_HTTP_PORT=6280 XMPP_COMPONENT_PORT=6347` on the
   second; a rig refuses to start while one of its ports is taken. The
+  MongooseIM rig (`make test-tacky-mongooseim`, 17222/17280/17347 and
+  17443 for uploads by default) is MongooseIM 6.10.0 built from its source
+  tag on first use (`tests/servers/mongooseim/Dockerfile`; the later
+  releases are not on a public registry), with PostgreSQL and RustFS (S3,
+  for XEP-0363) in one network namespace that only its ports leave; its
+  header lists what MongooseIM lacks and the faults the suites hit
+  (`notMongoose` marks each skip with its reason). The
   ejabberd rig grants its component XEP-0356 privileges (roster, outgoing
   messages, roster presence) only with `XMPP_COMPONENT_PRIVILEGE=1`, since
   the grant arrives as a `<message>` on every connect. Server logs drop lines

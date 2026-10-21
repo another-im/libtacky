@@ -1,0 +1,3 @@
+#!/bin/sh
+# mim-register user domain password (see the Dockerfile).
+exec mongooseimctl account registerUser --username "$1" --domain "$2" --password "$3"

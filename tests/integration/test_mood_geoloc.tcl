@@ -136,7 +136,12 @@ namespace eval ::test::moodgeo_int {
             [dict get [tacky presence own -acc $ROMEO] status]
     } -result {{} {}}
 
-    test geoloc-int-the-allowed-reader-receives-and-no-one-else {a location reaches juliet, on the allowed list, live after her fetch, and never test, whose fetch is refused} {*}$common -body {
+    # Not on MongooseIM (these two): mod_pubsub_old pushes a PEP item to
+    # every presence subscriber whose caps say +notify, whatever the node's
+    # access model (broadcast_stanza's implicit presence subscriptions read
+    # no access_model), so test, never on the list, hears the location;
+    # a reader's fetch is refused as it should be.
+    test geoloc-int-the-allowed-reader-receives-and-no-one-else {a location reaches juliet, on the allowed list, live after her fetch, and never test, whose fetch is refused} {*}$common -constraints {withServer notMongoose} -body {
         variable ROMEO
         variable JULIET
         variable OTHER
@@ -156,7 +161,7 @@ namespace eval ::test::moodgeo_int {
             [lindex [fetch_location $OTHER] 0]
     } -result {1 45.4642 Milano 0 {} 45.5 0 error}
 
-    test geoloc-int-a-reader-taken-off-hears-and-reads-nothing-more {after set_allowed drops juliet, subscribed by her fetch, she hears no new location and her read is refused} {*}$common -body {
+    test geoloc-int-a-reader-taken-off-hears-and-reads-nothing-more {after set_allowed drops juliet, subscribed by her fetch, she hears no new location and her read is refused} {*}$common -constraints {withServer notMongoose} -body {
         variable ROMEO
         variable JULIET
         call geoloc set_allowed -acc $ROMEO -jids [list $JULIET]

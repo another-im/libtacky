@@ -1,0 +1,413 @@
+#!/usr/bin/env bash
+# with_mongooseim.sh — spin up a MongooseIM XMPP server for integration testing.
+# Usage: tests/servers/with_mongooseim.sh <command> [args...]
+#   e.g. XMPP_PORT=17222 XMPP_HTTP_PORT=17280 XMPP_COMPONENT_PORT=17347 \
+#        tests/servers/with_mongooseim.sh tests/servers/omemo-bot/with_bot.sh \
+#        tests/servers/in_image.sh tclsh9.0 tests/run.tcl -v -integration
+# Run from the libtacky root. Needs podman or docker; nothing needs root
+# (see _lib.sh). Ported from upstream tacky's tests/servers/with_mongoose.sh
+# (b5ab811) on 2026-10-21: the same shape (MongooseIM beside a PostgreSQL
+# for what it keeps only in a database), on this tree's _lib.sh, with what
+# our suites need besides.
+#
+# Three containers in one network namespace: PostgreSQL (MAM, the CETS
+# discovery table), RustFS (the S3 store behind XEP-0363) and
+# MongooseIM, which reach each other on the namespace's loopback. The first
+# holds the namespace and publishes the rig's ports on the host's loopback,
+# so the rig never binds anything on the host's network itself: MongooseIM's
+# epmd (4369) and PostgreSQL's 5432 stay inside, and a MongooseIM rig beside
+# the Prosody and ejabberd ones (or another MongooseIM rig on other ports)
+# shares nothing with them.
+#
+# The image is MongooseIM 6.10.0 built from its source tag
+# (tests/servers/mongooseim/Dockerfile: the releases after 6.6.0 are only on
+# Erlang Solutions' login-gated registry), tagged by what goes into it as the
+# OMEMO bot's image is, built on first use and cached.
+#
+# What the server has, and what it has not (the suites' `notMongoose`):
+#   - classic XEP-0045 MUC (mod_muc, conference.<domain>) with MAM on its
+#     rooms; no XEP-0421 occupant ids, no MUC/Sub, no room vCard;
+#   - PEP and a pubsub.<domain> service from mod_pubsub_old (the new
+#     mod_pubsub serves PEP alone with the open and presence access models,
+#     no whitelist, no service domain);
+#   - XEP-0363 through mod_http_upload's one backend, S3: RustFS, its slots
+#     https on the loopback (XMPP_UPLOAD_PORT) with the rig's certificate,
+#     the bucket `upload` readable by anyone as the GET URLs need;
+#   - SASL2 and Bind 2 (mod_sasl2, mod_bind2; FAST is off, see below), SM,
+#     CSI, carbons, blocking, vCard, roster versioning,
+#     XEP-0357 push (mod_event_pusher), XEP-0114 components;
+#   - none of XEP-0065 (no proxy65), XEP-0158 on registration, OAuth
+#     sign-in (OAUTHBEARER or ejabberd's X-OAUTH2) or XEP-0494.
+#
+# MongooseIM's own faults the suites ran into (2026-10-21, 6.10.0), each
+# where it bites: FAST without a responder proof (below, off); a MAM
+# full-text field advertised by one name and read by another (below, off);
+# urn:xmpp:push:0 on the domain, not the account (test_push.tcl);
+# mod_pubsub_old refusing publish-options on every existing node (libtacky
+# publishes bare after configuring the node itself, pubsub.tcl) and
+# pushing every PEP item to all presence subscribers with +notify whatever
+# the access model, a whitelist node's too (test_mood_geoloc.tcl); a node
+# default max_payload_size above the 60000 its configure form takes; a
+# resumed stream's room presence lost (test_groupcall.tcl); and a
+# function_clause in mod_privacy on an iq before authentication.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/_lib.sh"
+
+# ─── Server config ───────────────────────────────────────────────────────────
+
+DISPLAY_NAME="MongooseIM"
+# Tagged by what goes into it (see the header), so rigs of different
+# checkouts side by side never retag each other's image mid-run.
+IMAGE="tacky-mongooseim:$(cat "$SCRIPT_DIR"/mongooseim/Dockerfile "$SCRIPT_DIR"/mongooseim/mim-register | sha256sum | cut -c1-12)"
+# PostgreSQL 17 and RustFS 1.0.0 (the S3 store MongooseIM's own CI tests
+# mod_http_upload against since 6.10.0), pinned by digest.
+PG_IMAGE="docker.io/library/postgres:17-alpine@sha256:aa90e97ee862e558111d34cfb8b2c4bec768c2b039fb791341686928560263b3"
+S3_IMAGE="docker.io/rustfs/rustfs:1.0.0@sha256:ba0a1b53e36f321c0d46f3867104abef169f7bc59c467c664ddac87e7ddc9a8b"
+MAX_WAIT=120
+INTERVAL=2
+# Named after the rig's client port and this shell's pid, as the other
+# launchers name theirs; the database and the store carry the same prefix,
+# so lib_ensure_port_free's sweep of a rig on these ports takes them too.
+CONTAINER_NAME="mongooseim-rig-${PORT_HOST}-$$"
+PG_CONTAINER="mongooseim-rig-${PORT_HOST}-pg-$$"
+S3_CONTAINER="mongooseim-rig-${PORT_HOST}-s3-$$"
+TEST_DIR="/tmp/mongooseim-test-$$"
+
+PG_DB="mongooseim"
+PG_USER="mongooseim"
+PG_PASS="mongooseim"
+S3_ACCESS_KEY="tackyrigaccess"
+S3_SECRET_KEY="tackyrigsecret"
+S3_BUCKET="upload"
+# Inside the namespace only.
+S3_INNER_PORT=9000
+
+# The S3 store's https port on the host's loopback, where the upload slots
+# point: XMPP_UPLOAD_PORT, else the HTTP port plus 163 (as the ejabberd rig
+# derives its own), so rigs side by side do not share it.
+UPLOAD_PORT_HOST="${XMPP_UPLOAD_PORT:-$((HTTP_PORT_HOST + 163))}"
+export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
+
+export XMPP_SERVER="mongoose"
+export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
+
+# ─── Callbacks ───────────────────────────────────────────────────────────────
+
+# The node says "started" once its applications are up; the ports are then
+# checked from the host's side, through the publishing.
+_check_ready() {
+  local status
+  status=$(timeout 20 "$CTR" exec "${CONTAINER_NAME}" mongooseimctl status 2>/dev/null) || return 1
+  [[ $status == *"started"* ]] \
+    && lib_port_open "${PORT_HOST}" \
+    && lib_port_open "${COMPONENT_PORT_HOST}"
+}
+
+_pg_ready() {
+  "$CTR" exec "${PG_CONTAINER}" \
+    psql -U "${PG_USER}" -d "${PG_DB}" -c "SELECT 1" >/dev/null 2>&1
+}
+
+_s3_ready() {
+  curl -s -o /dev/null --cacert "$SPOOF_SSL_CERT" "https://127.0.0.1:${UPLOAD_PORT_HOST}/" 2>/dev/null
+}
+
+# with_bot.sh's register command for the bots is the image's mim-register
+# (user domain password); the rig's own accounts go in at once, below.
+_register_user() {
+  local container="$1" user="$2" domain="$3" pass="$4"
+  "$CTR" exec "$container" mim-register "$user" "$domain" "$pass" >/dev/null 2>&1
+}
+
+_cleanup() {
+  "$CTR" rm -f "$CONTAINER_NAME" "$S3_CONTAINER" >/dev/null 2>&1 || true
+  lib_cleanup "$PG_CONTAINER" "$TEST_DIR" "$DISPLAY_NAME"
+}
+
+# ─── Setup ───────────────────────────────────────────────────────────────────
+
+lib_cleanup_stale "$TEST_DIR" "$CONTAINER_NAME"
+trap _cleanup EXIT INT TERM HUP
+
+if lib_port_open "${UPLOAD_PORT_HOST}"; then
+  echo "ERROR: 127.0.0.1:${UPLOAD_PORT_HOST} is already taken (another rig?); set XMPP_UPLOAD_PORT to a free port." >&2
+  exit 1
+fi
+
+lib_generate_certs "$TEST_DIR"
+# RustFS reads its certificate and key by these names from RUSTFS_TLS_PATH.
+mkdir -p "${TEST_DIR}/s3tls" "${TEST_DIR}/s3data"
+cp "${TEST_DIR}/certs/${DOMAIN}.crt" "${TEST_DIR}/s3tls/rustfs_cert.pem"
+cp "${TEST_DIR}/certs/${DOMAIN}.key" "${TEST_DIR}/s3tls/rustfs_key.pem"
+chmod 755 "${TEST_DIR}/s3tls" "${TEST_DIR}/s3data"
+chmod 644 "${TEST_DIR}/s3tls/"*
+
+# The rig's accounts (_lib.sh USERS), imported in one call (mongooseimctl
+# account importUsers: user,domain,password per line) rather than one
+# mongooseimctl -- an Erlang node of its own, a second or so -- per account.
+for entry in "${USERS[@]}"; do
+  printf '%s,%s,%s\n' "${entry%%:*}" "$DOMAIN" "${entry##*:}"
+done > "${TEST_DIR}/conf/users.csv"
+chmod 644 "${TEST_DIR}/conf/users.csv"
+
+# ─── MongooseIM config ───────────────────────────────────────────────────────
+
+cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
+[general]
+  loglevel = "warning"
+  hosts = ["${DOMAIN}"]
+  default_server_domain = "${DOMAIN}"
+  registration_timeout = "infinity"
+  language = "en"
+
+[[listen.c2s]]
+  port = ${PORT_HOST}
+  access = "c2s"
+  # No shaper (MongooseIM's sample has "normal", 16 KB/s with no burst;
+  # the ejabberd rig's allows 64 KB): the suites walk archives of hundreds
+  # of messages.
+  #
+  # As the ejabberd rig's: XEP-0478's fallback, 256 KiB.
+  max_stanza_size = 262144
+  tls.mode = "starttls"
+  tls.verify_mode = "none"
+  tls.certfile = "/certs/${DOMAIN}.crt"
+  tls.keyfile = "/certs/${DOMAIN}.key"
+
+[[listen.http]]
+  port = ${HTTP_PORT_HOST}
+  transport.num_acceptors = 10
+  transport.max_connections = 1024
+
+  [[listen.http.handlers.mongoose_bosh_handler]]
+    host = "_"
+    path = "/http-bind"
+
+  [[listen.http.handlers.mongoose_websocket_handler]]
+    host = "_"
+    path = "/ws-xmpp"
+
+# XEP-0114 (tacky/xmpp/component's suite, the people directory): the one
+# component the rig accepts, with the secret _lib.sh exports. MongooseIM
+# routes a component's domain once it has connected; it is listed in the
+# server's disco#items unless hidden_components says otherwise.
+[[listen.component]]
+  port = ${COMPONENT_PORT_HOST}
+  access = "all"
+  shaper = "fast"
+  password = "${XMPP_COMPONENT_SECRET}"
+
+[auth]
+  [auth.internal]
+
+[internal_databases.mnesia]
+# mod_caps and the session tables use CETS, whose node discovery is the
+# rdbms pool below.
+[internal_databases.cets]
+
+[outgoing_pools.rdbms.default]
+  scope = "global"
+  workers = 5
+
+  [outgoing_pools.rdbms.default.connection]
+    driver = "pgsql"
+    host = "127.0.0.1"
+    port = 5432
+    database = "${PG_DB}"
+    username = "${PG_USER}"
+    password = "${PG_PASS}"
+
+[modules.mod_adhoc]
+[modules.mod_disco]
+  users_can_see_hidden_services = false
+# XEP-0388 SASL2 and XEP-0386 Bind 2. Not XEP-0484 FAST: mod_fast_auth_token
+# answers a token sign-in with no responder proof (the HT mechanism's
+# server message, draft-schmaus-kitten-sasl-ht §3.2; mod_fast_auth_token_
+# generic_mech's mech_step returns no server data), which the client rightly
+# refuses ("server signature rejected"), so with it on every sign-in after
+# the first of an account fails; test_fast.tcl is notMongoose for it.
+[modules.mod_sasl2]
+[modules.mod_bind2]
+[modules.mod_stream_management]
+[modules.mod_csi]
+[modules.mod_register]
+  ip_access = [
+    {address = "0.0.0.0/0", policy = "allow"}
+  ]
+  access = "register"
+[modules.mod_caps]
+[modules.mod_presence]
+[modules.mod_vcard]
+  host = "vjud.@HOST@"
+[modules.mod_carboncopy]
+# XEP-0191; it starts mod_privacy under it.
+[modules.mod_blocking]
+# No mod_offline, as on the ejabberd rig: MAM is the store a client catches
+# up from. With it, a backlog comes twice -- flushed live at sign-in and
+# again by the archive walk, which then stores nothing new -- and
+# test_catchup.tcl's count of what the walk brought is 0.
+[modules.mod_roster]
+  versioning = true
+  store_current_id = true
+[modules.mod_private]
+[modules.mod_ping]
+[modules.mod_last]
+[modules.mod_time]
+[modules.mod_version]
+# PEP and pubsub.<domain> (see the header); push nodes for mod_event_pusher.
+[modules.mod_pubsub_old]
+  host = "pubsub.@HOST@"
+  plugins = ["flat", "pep", "push"]
+  max_items_node = 1000
+  last_item_cache = "mnesia"
+# XEP-0357, enabled though no suite gets to use it: the feature is in the
+# server's disco#info, not the account's, where clients look (test_push.tcl
+# is notMongoose).
+[modules.mod_event_pusher.push]
+  backend = "mnesia"
+[modules.mod_mam]
+  backend = "rdbms"
+  # Archive each message as it is routed: the default writer batches them
+  # into the database every few seconds, and a test querying the archive
+  # just after a send would find it empty (upstream's rig, the same).
+  async_writer.enabled = false
+  # A page as large as ejabberd's (test_catchup.tcl); 50 by default.
+  max_result_limit = 250
+  # Off: MongooseIM advertises XEP-0431's {urn:xmpp:fulltext:0}fulltext
+  # field but reads the term only from a field named `fulltext`
+  # (mod_mam_utils:form_to_text), so a search by the field it advertises is
+  # ignored and answers the whole archive. Without the field the client
+  # says the archive cannot search (test_message.tcl), as on Prosody.
+  full_text_search = false
+  [modules.mod_mam.pm]
+  [modules.mod_mam.muc]
+    host = "conference.@HOST@"
+# Classic XEP-0045 rooms at conference.<domain>, as on the other rigs.
+[modules.mod_muc]
+  host = "conference.@HOST@"
+  access = "muc"
+  access_create = "muc_create"
+  access_persistent = "muc_create"
+  default_room.public = true
+  default_room.persistent = false
+  # Two sessions of one account may share a nick, as on ejabberd
+  # (test_groupcall.tcl's shared-nick cases); off by default.
+  default_room.allow_multiple_sessions = true
+# XEP-0363 on upload.<domain> (see the header).
+[modules.mod_http_upload]
+  host = "upload.@HOST@"
+  backend = "s3"
+  max_file_size = 10485760
+  s3.bucket_url = "https://127.0.0.1:${UPLOAD_PORT_HOST}/${S3_BUCKET}"
+  s3.region = "us-east-1"
+  s3.access_key_id = "${S3_ACCESS_KEY}"
+  s3.secret_access_key = "${S3_SECRET_KEY}"
+
+[shaper.normal]
+  max_rate = 16_384
+[shaper.fast]
+  max_rate = 50_000
+
+[acl]
+  local = [{}]
+
+[access]
+  max_user_sessions = [{acl = "all", value = 10}]
+  local = [{acl = "local", value = "allow"}]
+  c2s = [{acl = "blocked", value = "deny"}, {acl = "all", value = "allow"}]
+  register = [{acl = "all", value = "allow"}]
+  muc = [{acl = "all", value = "allow"}]
+  muc_create = [{acl = "local", value = "allow"}]
+
+[s2s]
+  default_policy = "deny"
+
+# No usage report to Erlang Solutions from a test rig (and no warning in the
+# log that one is off).
+[services.service_mongoose_system_metrics]
+  report = false
+EOF
+
+# ─── Build the image ─────────────────────────────────────────────────────────
+
+if ! "$CTR" image exists "$IMAGE" 2>/dev/null && ! "$CTR" image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo ">>> Building ${IMAGE} (MongooseIM from source; a few minutes, once)"
+  "$CTR" build --network host -t "$IMAGE" "${SCRIPT_DIR}/mongooseim"
+fi
+
+# ─── Start PostgreSQL (the namespace) ────────────────────────────────────────
+
+lib_pull_image "$PG_IMAGE"
+
+"$CTR" run -d \
+  --name "${PG_CONTAINER}" \
+  -p "127.0.0.1:${PORT_HOST}:${PORT_HOST}" \
+  -p "127.0.0.1:${HTTP_PORT_HOST}:${HTTP_PORT_HOST}" \
+  -p "127.0.0.1:${COMPONENT_PORT_HOST}:${COMPONENT_PORT_HOST}" \
+  -p "127.0.0.1:${UPLOAD_PORT_HOST}:${S3_INNER_PORT}" \
+  -e POSTGRES_DB="${PG_DB}" \
+  -e POSTGRES_USER="${PG_USER}" \
+  -e POSTGRES_PASSWORD="${PG_PASS}" \
+  "${PG_IMAGE}" >/dev/null
+
+lib_wait_for_ready PostgreSQL 60 1 _pg_ready "$PG_CONTAINER"
+
+# MongooseIM's schema, from the image it was built with.
+"$CTR" run --rm --entrypoint cat "${IMAGE}" /usr/lib/mongooseim/pg.sql \
+  | "$CTR" exec -i "${PG_CONTAINER}" psql -U "${PG_USER}" -d "${PG_DB}" -q -v ON_ERROR_STOP=1 >/dev/null
+
+# ─── Start RustFS ────────────────────────────────────────────────────────────
+
+lib_pull_image "$S3_IMAGE"
+
+"$CTR" run -d \
+  --name "${S3_CONTAINER}" \
+  --network "container:${PG_CONTAINER}" \
+  --user 0:0 \
+  -e RUSTFS_ACCESS_KEY="${S3_ACCESS_KEY}" \
+  -e RUSTFS_SECRET_KEY="${S3_SECRET_KEY}" \
+  -e RUSTFS_ADDRESS=":${S3_INNER_PORT}" \
+  -e RUSTFS_TLS_PATH=/tls \
+  -v "${TEST_DIR}/s3tls":/tls:ro \
+  -v "${TEST_DIR}/s3data":/data \
+  "${S3_IMAGE}" >/dev/null
+
+lib_wait_for_ready RustFS 60 1 _s3_ready "$S3_CONTAINER"
+
+# The bucket, and a policy letting anyone GET its objects: a slot's GET URL
+# is unsigned (MongooseIM's own test setup, tools/prepare-rustfs-bucket.sh).
+_s3() {
+  curl --fail-with-body -sS --cacert "$SPOOF_SSL_CERT" \
+    --aws-sigv4 "aws:amz:us-east-1:s3" --user "${S3_ACCESS_KEY}:${S3_SECRET_KEY}" "$@"
+}
+_s3 -X PUT "https://127.0.0.1:${UPLOAD_PORT_HOST}/${S3_BUCKET}" >/dev/null
+_s3 -X PUT "https://127.0.0.1:${UPLOAD_PORT_HOST}/${S3_BUCKET}?policy" \
+  -H "Content-Type: application/json" --data-binary @- >/dev/null <<EOF
+{"Version": "2012-10-17",
+ "Statement": [{"Effect": "Allow",
+                "Principal": {"AWS": ["*"]},
+                "Action": ["s3:GetObject"],
+                "Resource": ["arn:aws:s3:::${S3_BUCKET}/*"]}]}
+EOF
+
+# ─── Start MongooseIM ────────────────────────────────────────────────────────
+
+"$CTR" run -d \
+  --name "${CONTAINER_NAME}" \
+  --network "container:${PG_CONTAINER}" \
+  -v "${TEST_DIR}/conf/mongooseim.toml":/usr/lib/mongooseim/etc/mongooseim.toml:ro \
+  -v "${TEST_DIR}/conf/users.csv":/users.csv:ro \
+  -v "${TEST_DIR}/certs":/certs:ro \
+  "${IMAGE}" >/dev/null
+
+lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
+
+if ! "$CTR" exec "$CONTAINER_NAME" mongooseimctl account importUsers --filename /users.csv >/dev/null 2>&1; then
+  echo "WARNING: importUsers failed; registering the accounts one by one" >&2
+  lib_create_users "$CONTAINER_NAME" _register_user
+fi
+
+lib_banner "$DISPLAY_NAME"
+lib_run_command "$@"

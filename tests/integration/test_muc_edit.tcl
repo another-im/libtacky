@@ -202,9 +202,12 @@ namespace eval ::test::muc_edit_int {
             list $before [expr {[rowOfBody $ROMEO "archived"] ne ""}]
         } -result {0 1}
 
+    # Not on MongooseIM: its rooms send no occupant ids (XEP-0421), and a
+    # room correction from no proven occupant is not applied, so there is
+    # no edit to see (upstream tacky's suite skips it there too).
     test muc-int-edit-replace-id-is-origin-not-stanza-id \
         {a MUC correction goes out referencing the origin-id, not the room stanza-id} \
-        {*}$common \
+        {*}$common -constraints {withServer && notMongoose} \
         -body {
             variable ROMEO
             variable JULIET
@@ -265,6 +268,8 @@ namespace eval ::test::muc_edit_int {
     # check before the reaction is that Romeo's store resolves the
     # correction's stanza-id to the original's time (upstream tacky b47c648
     # read the alias table's columns, which this store does not have).
+    # Not on MongooseIM: the correction it reacts to is not applied there
+    # (no occupant ids, above).
     test muc-int-reaction-by-correction-stanza-id \
         {a reaction naming a correction's stanza-id shows on the corrected message} \
         {*}$common -constraints {withServer && notMongoose} \

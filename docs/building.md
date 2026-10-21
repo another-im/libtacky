@@ -45,6 +45,7 @@ Other platforms:
     tclsh9.0 tests/run.tcl -v test_roster      # one suite, verbose
     make test-tacky-prosody                    # against a real Prosody
     make test-tacky-ejabberd                   # against a real ejabberd
+    make test-tacky-mongooseim                 # against a real MongooseIM
 
 The Tcl suites need no server; in-process peers stand in for it.
 

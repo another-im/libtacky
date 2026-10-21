@@ -6,7 +6,8 @@
 # back; a kick and an unsubscribe end the subscription (tacky/xmpp/modules/
 # mucsub.tcl, the message and muc integration).
 #
-# Prosody has no MUC/Sub, so every test but the load is notProsody. The rig
+# Prosody has no MUC/Sub, so every test but the load is notProsody, and
+# neither has MongooseIM (notMongoose). The rig
 # (tests/servers/with_ejabberd.sh) turns allow_subscription on in the
 # default room options and archives a subscriber's mucsub copies in the
 # user's own archive (mod_mam default: always, user_mucsub_from_muc_archive
@@ -193,7 +194,7 @@ namespace eval ::test::mucsub_int {
     }
 
     set common {
-        -constraints {withServer notProsody}
+        -constraints {withServer notProsody notMongoose}
         -setup { ::test::mucsub_int::setup }
         -cleanup { ::test::mucsub_int::cleanup }
     }
