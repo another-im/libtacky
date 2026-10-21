@@ -83,6 +83,7 @@
         "mime": {"type": "string", "required": true},
         "name": {"type": "string", "required": true},
         "p2p": {"type": "bool", "doc": "JINGLE-FT.md §3.9: the file went, or is going, straight to the contact's device."},
+        "p2p_from": {"type": "string", "doc": "Since 1.1.0. The full JID that offered a direct file, as its announcement's XEP-0447 <jinglepub/> source names it (on the sender's own row, ours)."},
         "p2p_sid": {"type": "string", "doc": "The Jingle session behind a direct file, and how it ended: `received`, `declined`, `cancelled`, `failed`, `expired`, or '' in flight or for a file elsewhere."},
         "p2p_state": {"type": "string"},
         "p2p_to": {"type": "string", "doc": "On the sender's row: the full JID the file went to."},
@@ -5604,7 +5605,7 @@
         },
         "p2p_target": {
           "kind": "request",
-          "doc": "Whether a file of this size would go direct to the chat's device, and to which JID.",
+          "doc": "Whether a file of this size would go direct to the chat's device, and to which JID ('' for an upload). Since 1.1.0 a direct transfer is on again: a one-to-one chat with a contact (a roster subscription either way; never a room, an occupant, oneself or a stranger) whose device advertises XEP-0234 and a transport both speak, in an OMEMO chat only a device that also takes JET (the file then never crosses in the clear); setting file_transfer_p2p \"0\" turns it off. Between 2026-09-28 and 1.1.0 every chat answered ''.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

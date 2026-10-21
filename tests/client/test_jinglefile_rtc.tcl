@@ -65,9 +65,6 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
         lappend ::frt_rtclog "[clock format [clock seconds] -format %T] $level $msg"
     }}}
     catch {tacky setting set -key file_transfer_p2p -value ""}
-    # The plain-chat direct path, kept behind the switch (2026-09-28): this
-    # suite is what exercises it.
-    set ::tacky_message::DirectEverywhereForTest 1
     catch {tacky setting set -key attachment_autofetch_max -value ""}
     # Contacts of each other, so an offer is accepted by itself.
     c roster StoreItem [j item -jid $::frt::RBARE -subscription both]
@@ -335,6 +332,54 @@ test jinglefile-rtc-jet-at-rest {an OMEMO 0.3 chat's file is sealed with JET (XE
         if {!$ok} { lappend r [frt_diag] }
         set r
     } -result {{waited 1 warm 1 security 1} {cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 1} {at-rest 1 {}} {on-disk-differs 1} {key-row 1} {read-same 1} {c2 done 1}}
+
+test jinglefile-rtc-jet-announcement-merges {an OMEMO chat's direct file is announced encrypted, nothing of the share in the clear, and the announcement lands on the receiver's one row} \
+    -constraints nativeMedia {*}$frt_env -body {
+        set warm [frt_warm_jet]
+        set path [frt_write_file shot.png 50000]
+        set ok [frt_transfer $path]
+        set crow [lindex [frt_rows c $::frt::RBARE] 0]
+        set merged [frt_wait {[llength [frt_rows c2 $::frt::JBARE]] == 1
+            && [dict get [lindex [frt_rows c2 $::frt::JBARE] 0] origin_id] eq [dict get $crow own_id]} 20000]
+        frt_check jet-ann c2
+        set ann ""
+        foreach entry $::frt_wire {
+            lassign $entry src st
+            if {$src eq "c" && [dict get $st tag] eq "message" && [llength [xsearch $st encrypted]]} {
+                set ann $st
+            }
+        }
+        set xml [::tacky::core::xml::write $ann]
+        # The same announcement in the clear, with a picture, as a forger
+        # would write it: not taken onto the encrypted row.
+        set sid [xsearch [lindex [frt_jingles c session-initiate] 0] -get @sid]
+        set png [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC]
+        set cid [::tacky::bob::cid $png]
+        c2.conn feed [j message -from $::frt::JFULL -to $::frt::RFULL -type chat -id forged-1 {
+            j origin-id -ns urn:xmpp:sid:0 -id forged-1
+            j body -body [p2p_fallback_body shot.png]
+            j file-sharing -ns urn:xmpp:sfs:0 {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j name -body shot.png
+                    j size -body 50000
+                    j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/png
+                }
+                j sources {
+                    j jinglepub -ns urn:xmpp:jinglepub:1 -from $::frt::JFULL -id $sid {
+                        j description -ns urn:xmpp:jingle:apps:file-transfer:5
+                    }
+                }
+            }
+            j data -ns urn:xmpp:bob -cid $cid -type image/png -body [binary encode base64 $png]
+        }]
+        frt_settle
+        set drow [lindex [frt_rows c2 $::frt::JBARE] 0]
+        set datt [lindex [dict get $drow attachments] 0]
+        list waited $ok warm $warm merged $merged \
+            clear [string first shot.png $xml] [llength [xsearch $ann file-sharing]] \
+            row [string range [dict get $datt url] 0 3] [dict get $drow encryption] \
+            forged [expr {[dict get $drow origin_id] eq [dict get $crow own_id]}] [dict getdef $datt thumb ""]
+    } -result {waited 1 warm 1 merged 1 clear -1 0 row p2p: omemo forged 1 {}}
 
 test jinglefile-rtc-jet2-sealed {an OMEMO 2 chat's file goes under JET-OMEMO 2 (AES-256-GCM) over a real data channel whose DTLS fingerprints crossed sealed} \
     -constraints nativeMedia {*}$frt_env -body {

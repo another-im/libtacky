@@ -59,7 +59,6 @@ set fs_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
     fs_settle
     catch {tacky setting set -key file_transfer_p2p -value ""}
     catch {tacky setting set -key attachment_autofetch_max -value ""}
-    set ::tacky_message::DirectEverywhereForTest 1
     c roster StoreItem [j item -jid $::fs::RBARE -subscription both]
     c2 roster StoreItem [j item -jid $::fs::JBARE -subscription both]
     # Each learns the other's real caps over the relay.
