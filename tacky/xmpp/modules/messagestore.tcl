@@ -902,12 +902,21 @@ snit::type tacky_messagestore {
                     ORDER BY +timestamp LIMIT 1}]
             }
             if {$targetTs eq ""} { return {} }
-            set from [expr {$status eq "read" ? 0 : $targetTs}]
             set rank [RemoteRank $status]
-            foreach {ts current} [$db eval {SELECT timestamp, remote_status FROM chat_message
+            if {$status eq "read"} {
+                # Every send of ours up to the target, through the index of
+                # those not read yet (OWN_UNREAD_INDEX, whose condition the
+                # statement has to spell for SQLite to take it).
+                set moved [$db eval {SELECT timestamp, remote_status FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
-                      AND timestamp BETWEEN $from AND $targetTs AND remote_status != $status
-                    ORDER BY timestamp}] {
+                      AND remote_status != 'read' AND timestamp BETWEEN 0 AND $targetTs
+                    ORDER BY timestamp}]
+            } else {
+                set moved [$db eval {SELECT timestamp, remote_status FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
+                      AND timestamp = $targetTs AND remote_status != $status}]
+            }
+            foreach {ts current} $moved {
                 if {$rank > [RemoteRank $current]} {
                     $db eval {UPDATE chat_message SET remote_status=$status
                         WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}

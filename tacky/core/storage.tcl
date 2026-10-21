@@ -330,6 +330,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         ON chat_message (account_id, chat_jid, timestamp) WHERE media != '';
     @INVITE_INDEX@
     @PENDING_INDEX@
+    @OWN_UNREAD_INDEX@
 
     -- Full-text index behind `search`; external content, so the triggers
     -- below are load-bearing.
@@ -529,6 +530,17 @@ set ::tacky::core::storage::PENDING_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_server_pending
         ON chat_message (account_id, timestamp) WHERE server_status = 'pending';
 }
+# Our sends a peer has not read yet, by chat and stamp (messagestore
+# markRemoteStatus): a read marker covers every send of ours up to the one
+# it names, and without it each marker walked the chat's whole history row
+# by row, the rows read long ago included -- milliseconds a marker in a chat
+# of tens of thousands of rows, and a catch-up brings a peer's every one.
+# Made in place in an older store, as the pending index is.
+set ::tacky::core::storage::OWN_UNREAD_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_own_unread
+        ON chat_message (account_id, chat_jid, timestamp)
+        WHERE own_id != '' AND remote_status != 'read';
+}
 # Schema v4's table, in HISTORY_SQL for a fresh file and in the v3 -> v4
 # step for an old one, where the step also adds chat_message's unreadable
 # columns. The OMEMO messages a chat's run row counts (messagestore.tcl
@@ -655,6 +667,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @PATCH_CLOCK_SQL@ $::tacky::core::storage::PATCH_CLOCK_SQL \
     @INVITE_INDEX@ $::tacky::core::storage::INVITE_INDEX \
     @PENDING_INDEX@ $::tacky::core::storage::PENDING_INDEX \
+    @OWN_UNREAD_INDEX@ $::tacky::core::storage::OWN_UNREAD_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -799,6 +812,7 @@ proc ::tacky::core::storage::Migrate {db path} {
         set have [$db eval {SELECT name FROM pragma_table_info('chat_message')}]
         variable INVITE_COLUMNS; variable INVITE_INDEX; variable OMEMO_COLUMNS
         variable NOTICE_COLUMNS; variable LOCATION_COLUMNS; variable PENDING_INDEX
+        variable OWN_UNREAD_INDEX
         variable STICKER_COLUMNS; variable STICKER_SQL; variable STICKER_PACK_COLUMNS
         $db transaction {
             foreach {col def} [concat $INVITE_COLUMNS $OMEMO_COLUMNS $NOTICE_COLUMNS $LOCATION_COLUMNS \
@@ -809,6 +823,7 @@ proc ::tacky::core::storage::Migrate {db path} {
             }
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
+            $db eval $OWN_UNREAD_INDEX
             $db eval $STICKER_SQL
             set packHas [$db eval {SELECT name FROM pragma_table_info('sticker_pack')}]
             foreach {col def} $STICKER_PACK_COLUMNS {
