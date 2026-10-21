@@ -7890,7 +7890,7 @@
           }
         },
         "Request": {
-          "doc": "A contact's device asked for a secret chat (an OTR query, a whitespace tag or a key exchange, whole or in fragments): a pending entry (kind `secret`, otr_state `pending`) is in the chat list and nothing is answered until `otr accept`; `otr decline` drops it. A secret chat with no session (ended by either side, or after a restart) asked again is a request too, never answered on its own; one that is offered nothing stays as it was.",
+          "doc": "A contact's device asked for a secret chat (an OTR query, a whitespace tag or a key exchange, whole or in fragments): a pending entry (kind `secret`, otr_state `pending`) is in the chat list and nothing is answered until `otr accept`; `otr decline` drops it. A secret chat with no session (ended by either side, or after a restart) asked again is a request too, never answered on its own; one that is offered nothing stays as it was. Requests are bounded: at most three per contact and 32 in all are pending, the oldest dropped for a new one, and one left unanswered for ten minutes is dropped as `decline` drops it.",
           "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

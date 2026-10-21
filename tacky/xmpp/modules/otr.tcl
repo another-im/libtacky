@@ -183,6 +183,14 @@ namespace eval ::tacky::xmpp::client::otr {
         list $type [encoding convertto utf-8 $id]
     }
 
+    # Pending requests: at most REQUESTS_PER_PEER per bare JID and
+    # REQUESTS_MAX in all, the oldest dropped for a new one, and each
+    # dropped after REQUEST_TTL_MS unanswered: a server minting resources
+    # makes no more than a few rows.
+    variable REQUESTS_PER_PEER 3
+    variable REQUESTS_MAX 32
+    variable REQUEST_TTL_MS 600000
+
     # The order in which `start` picks a bare JID's resource.
     variable SHOW_RANK {chat 0 available 1 away 2 xa 3 dnd 4}
 }
@@ -212,11 +220,15 @@ snit::type tacky_otr {
     #            while it is 0 is -accept 0, so an offer of any framing (a
     #            query, a tag, a D-H Commit whole or in fragments) is held
     #            and becomes a request, judged on the reassembled message
+    #   asked    when a pending request came (clock milliseconds), for the
+    #            caps and the expiry (ExpireRequests)
     #   fpchanged a key exchange brought another fingerprint than `fp`: the
     #            chat holds every send until the user acknowledges it
     #            (`verify` of the new one, or an SMP success)
     variable Chats
     variable Seq 0
+    # The `after` of the next ExpireRequests, "" while none is due.
+    variable ExpireTimer ""
 
     constructor args {
         $self configurelist $args
@@ -228,6 +240,7 @@ snit::type tacky_otr {
     }
 
     destructor {
+        if {$ExpireTimer ne ""} { after cancel $ExpireTimer }
         dict for {jid c} $Chats {
             if {[dict get $c s] ne ""} { catch {::tacky::xmpp::otr::close [dict get $c s]} }
         }
@@ -239,7 +252,7 @@ snit::type tacky_otr {
     # =====================================================================
 
     method Fresh {} {
-        dict create s "" pending 0 awaiting 0 ended "" fp "" known 0 armed 0 fpchanged 0
+        dict create s "" pending 0 awaiting 0 ended "" fp "" known 0 armed 0 fpchanged 0 asked 0
     }
 
     method LoadChats {} {
@@ -526,11 +539,62 @@ snit::type tacky_otr {
     # The chat becomes a pending request: whatever it was stays beside it
     # (known, ended, fp) for `decline` to fall back to.
     method Request {jid} {
+        set bare [jid norm [jid bare $jid]]
+        set all {}
+        dict for {j c} $Chats {
+            if {$j ne $jid && [dict get $c pending]} { lappend all [list $j [dict get $c asked]] }
+        }
+        set all [lsort -integer -index 1 $all]
+        set peer {}
+        foreach e $all {
+            if {[jid norm [jid bare [lindex $e 0]]] eq $bare} { lappend peer $e }
+        }
+        while {[llength $peer] >= $::tacky::xmpp::client::otr::REQUESTS_PER_PEER} {
+            set j [lindex $peer 0 0]
+            set peer [lrange $peer 1 end]
+            set all [lsearch -all -inline -exact -index 0 -not $all $j]
+            $self DropRequest $j
+        }
+        while {[llength $all] >= $::tacky::xmpp::client::otr::REQUESTS_MAX} {
+            $self DropRequest [lindex $all 0 0]
+            set all [lrange $all 1 end]
+        }
         dict set Chats $jid pending 1
+        dict set Chats $jid asked [clock milliseconds]
+        if {$ExpireTimer eq ""} {
+            set ExpireTimer [after $::tacky::xmpp::client::otr::REQUEST_TTL_MS [mymethod ExpireRequests]]
+        }
         set name ""
         catch {set name [$client author ResolveBareName [jid bare $jid]]}
         if {$name eq [jid bare $jid]} { set name "" }
         $client emit otr <Request> -jid $jid -name $name
+    }
+
+    # Every request unanswered for REQUEST_TTL_MS dropped as `decline`
+    # drops one; the timer set again for the next one due. NOW (clock
+    # milliseconds) for the tests.
+    method ExpireRequests {{now ""}} {
+        if {$now eq ""} { set now [clock milliseconds] }
+        if {$ExpireTimer ne ""} { after cancel $ExpireTimer }
+        set ExpireTimer ""
+        set ttl $::tacky::xmpp::client::otr::REQUEST_TTL_MS
+        set due {}
+        set next ""
+        dict for {j c} $Chats {
+            if {![dict get $c pending]} continue
+            set at [expr {[dict get $c asked] + $ttl}]
+            if {$at <= $now} {
+                lappend due $j
+            } elseif {$next eq "" || $at < $next} {
+                set next $at
+            }
+        }
+        foreach j $due {
+            if {[dict exists $Chats $j] && [dict get $Chats $j pending]} { $self DropRequest $j }
+        }
+        if {$next ne ""} {
+            set ExpireTimer [after [expr {max(1, $next - $now)}] [mymethod ExpireRequests]]
+        }
     }
 
     # A request dropped (`decline`): its session and the offer it held go;

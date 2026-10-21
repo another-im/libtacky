@@ -763,3 +763,57 @@ test otr-a-replace-or-retract-beside-the-body-touches-nothing \
         lappend out [::otrt::bodies c $::otrt::RFULL] \
             [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] retracted]
     } -result {1 {no yes maybe} 0}
+
+# ---- requests are bounded (AUDIT-2026-10-22 item 10) -------------------------------
+
+proc ::otrt::pending {cl} {
+    set out {}
+    foreach j [$cl otr chats] {
+        if {[::otrt::state $cl $j] eq "pending"} { lappend out $j }
+    }
+    return [lsort $out]
+}
+
+test otr-requests-are-capped-per-contact \
+    {five devices of one contact asking: the three newest are requests, the two oldest dropped with their rows} \
+    {*}$::otrt::common -body {
+        set ::_emitted {}
+        foreach r {a b c d e} {
+            c conn feed [::otrt::chat $::otrt::RBARE/$r ?OTRv3?]
+            update
+        }
+        list [::otrt::pending c] [lsort [lmap e [::otrt::events $::otrt::JBARE chatlist <Remove>] {dict get $e -jid}]] \
+            [llength [c conn get_written]]
+    } -result {{romeo@montague.lit/c romeo@montague.lit/d romeo@montague.lit/e} {romeo@montague.lit/a romeo@montague.lit/b} 0}
+
+test otr-requests-are-capped-in-all \
+    {thirty-three contacts asking: thirty-two requests, the oldest dropped} \
+    {*}$::otrt::common -body {
+        for {set i 0} {$i < 33} {incr i} {
+            [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] n$i@verona.lit -subscription both]]
+        }
+        for {set i 0} {$i < 33} {incr i} {
+            c conn feed [::otrt::chat n$i@verona.lit/x ?OTRv3?]
+            update
+        }
+        set p [::otrt::pending c]
+        list [llength $p] [expr {"n0@verona.lit/x" in $p}] [expr {"n32@verona.lit/x" in $p}]
+    } -result {32 0 1}
+
+test otr-requests-expire-and-a-known-chat-stays \
+    {after ten minutes unanswered a first request is dropped, and a request on a chat we had leaves that chat as it was} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c otr end -jid $::otrt::RFULL
+        ::otrt::pump
+        d otr start -jid $::otrt::JFULL
+        ::otrt::pump
+        c conn feed [::otrt::chat $::otrt::RBARE/other ?OTRv3?]
+        update
+        set out [list [::otrt::pending c]]
+        c otr ExpireRequests [expr {[clock milliseconds] + 599000}]
+        lappend out [::otrt::pending c]
+        c otr ExpireRequests [expr {[clock milliseconds] + 600001}]
+        lappend out [::otrt::pending c] [c otr isSecretChat $::otrt::RBARE/other] \
+            [c otr isSecretChat $::otrt::RFULL] [::otrt::state c $::otrt::RFULL]
+    } -result {{romeo@montague.lit/garden romeo@montague.lit/other} {romeo@montague.lit/garden romeo@montague.lit/other} {} 0 1 finished}
