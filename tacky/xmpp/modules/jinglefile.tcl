@@ -189,6 +189,11 @@ snit::type tacky_jinglefile {
     # gives up on it after that.
     typevariable CHECKSUM_WAIT_MS   10000
     typevariable ROW_MEMORY_MS      600000
+    # The session-initiates this device has read, as (sid, sender's full
+    # JID), refused when seen again within this long (OnJingleIq); at most
+    # SEEN_INITIATES_MAX, the oldest forgotten first.
+    typevariable SEEN_INITIATE_MS   600000
+    typevariable SEEN_INITIATES_MAX 256
     typevariable MAX_PENDING_CANDIDATES 64
     # Kept for asking again and resuming (Request, MaybeKeepPartial).
     typevariable SENT_MAX     64
@@ -217,6 +222,7 @@ snit::type tacky_jinglefile {
     variable RowBySid   ;# sid -> {chat ts peer}: rows this device made for an offer,
                         ;# kept ROW_MEMORY_MS past the end for the announcement's merge
     variable Fd         ;# array: sid -> open channel (the file being sent or received)
+    variable SeenInitiates {} ;# {key ms} per session-initiate read, oldest first
     variable s5b        ;# the XEP-0065 mechanics (s5b.tcl), "" in a build without sockets
 
     constructor args {
@@ -1558,6 +1564,28 @@ snit::type tacky_jinglefile {
         return [expr {[llength [xsearch $jingle content description -ns $NS_FT]] > 0}]
     }
 
+    # Whether a session-initiate of $sid from $from was read here within
+    # SEEN_INITIATE_MS; this one is remembered either way. A sid is the
+    # initiator's, never reused: one seen again is a replay, such as a JET
+    # secret (bound to our bare JID, not to this device) sent again from
+    # the server's copy. Another of our devices, which never saw the
+    # first, is not protected by this (docs/proposals/jet-omemo-2.md §8).
+    method SeenInitiate {sid from} {
+        set now [clock milliseconds]
+        set key "$sid|[jid norm $from]"
+        set seen 0
+        set kept {}
+        foreach e $SeenInitiates {
+            lassign $e k ms
+            if {$now - $ms >= $SEEN_INITIATE_MS} continue
+            if {$k eq $key} { set seen 1; continue }
+            lappend kept $e
+        }
+        lappend kept [list $key $now]
+        set SeenInitiates [lrange $kept end-[expr {$SEEN_INITIATES_MAX - 1}] end]
+        return $seen
+    }
+
     # Every action XEP-0166 §7.2 defines; anything else is bad-request.
     typevariable JINGLE_ACTIONS {
         content-accept content-add content-modify content-reject
@@ -1575,6 +1603,11 @@ snit::type tacky_jinglefile {
     # leaves a session with nothing in it (content-remove ends it), and
     # nothing a transfer does rides in a description-info or security-info.
     method OnJingleIq {stanza jingle action sid from} {
+        if {$action eq "session-initiate" && [$self SeenInitiate $sid $from]} {
+            jlog inform "direct transfer $sid from $from: a session-initiate already read here is refused"
+            $self IqError $stanza conflict
+            return
+        }
         if {$action ne "session-initiate"} {
             if {$action ni $JINGLE_ACTIONS} {
                 $self IqError $stanza bad-request

@@ -316,6 +316,18 @@ profile, and the profile names the OMEMO version.
   skipped these checks would accept a secret replayed into a session the
   attacker controls the transport of; the AES-GCM tag alone does not prevent
   this, since the attacker does not need to know the key to relay ciphertext.
+- **Replay to another device.** The envelope's `<to/>` names the recipient's
+  account, not one of its devices, and the time window is five minutes either
+  way. Within that window a server can deliver a copy of a session-initiate it
+  carried to another device of the same account (the secret is encrypted to
+  every device of the account), which opens it as a fresh offer. The device
+  that took the original cannot prevent this. A receiver SHOULD refuse a
+  session-initiate whose `sid` and sender's full JID it has already seen
+  within the window (libtacky remembers them for ten minutes); the residual is
+  that another device of the account may receive the same file a second time,
+  under the same key, with the same sender. XEP-0396 has no `<time/>` and so
+  no time bound at all: under OMEMO 0.3 such a replay works on any device of
+  the account that has not yet opened that key transport, however late.
 - **Downgrade.** An attacker who controls the server can remove
   `urn:tacky:jingle:jet-omemo:2` from the capabilities a client sees, steering
   it to XEP-0396 (still end-to-end encrypted, under OMEMO 0.3) or, where

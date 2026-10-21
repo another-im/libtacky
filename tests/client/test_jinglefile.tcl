@@ -571,6 +571,24 @@ test jinglefile-announcement-brings-the-thumbnail {the announcement's thumbnail 
         [string match data:image/png* [dict get $att thumb]] [dict get $att thumb_width]
 } -result {{} 1 th-1 1 8}
 
+test jinglefile-initiate-replayed-is-refused {a session-initiate this device has read (its sid, from the same full JID) is refused conflict when it comes again, and makes no session and no row} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set init ""
+    foreach st $::ftt::Wire(c) {
+        if {[xsearch $st jingle -ns $::ftt::NS_JINGLE -get @action] eq "session-initiate"} { set init $st }
+    }
+    d conn clear
+    dict set init attrs id replayed-1
+    d conn feed $init
+    set err ""
+    foreach st [d conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @id] eq "replayed-1"} { set err $st }
+    }
+    list [xsearch $err -get @type] [llength [xsearch $err error conflict]] \
+        [llength [::ftt::sids d]] [llength [::ftt::rows d $::ftt::JBARE]]
+} -result {error 1 0 1}
+
 test jinglefile-other-device-row-jinglepub {a XEP-0447 announcement with a Jingle source for a file sent to another device is a row with no bytes} \
     {*}$::ftt::common -body {
     ::ftt::contacts
