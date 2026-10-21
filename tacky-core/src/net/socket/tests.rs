@@ -71,7 +71,9 @@ fn a_black_hole_times_out_at_about_the_bound() {
     let t0 = Instant::now();
     let f = connect("127.0.0.1", port, Duration::from_millis(300), &Control::new()).unwrap_err();
     assert_eq!(f.kind, Kind::Timeout);
-    assert!(f.error.starts_with("no answer within"), "{f:?}");
+    // Under load the kernel may give up on the SYN a moment before the
+    // bound does: the same timeout in its own words.
+    assert!(f.error.starts_with("no answer within") || f.error == "connection timed out", "{f:?}");
     assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
 }
 
