@@ -665,3 +665,12 @@ test otr-a-fragmented-commit-on-an-ended-chat-is-a-request \
         ::tacky::crypto::otr::dsa_free $k
         set out
     } -result {1 ?OTR| pending romeo@montague.lit/garden 0 ?OTR:AAMK}
+
+test otr-only-the-engines-bodies-are-dropped-from-the-archive \
+    {claimsArchived drops an encoded message, a fragment, an error and a query, and keeps a person's text that begins with ?OTR (AUDIT-2026-10-22 item 13)} \
+    {*}$::otrt::common -body {
+        lmap b {?OTR:AAMDcGxhaW4=. ?OTR|00000100|00000000,00001,00002,AAMD, {?OTR Error: lost} ?OTRv3? ?OTR? \
+                "?OTR is what Pidgin speaks" "?OTRv is a typo" ?OTRish} {
+            c otr claimsArchived [::otrt::chat $::otrt::RFULL $b]
+        }
+    } -result {1 1 1 1 1 0 0 0}

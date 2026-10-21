@@ -138,6 +138,17 @@ namespace eval ::tacky::xmpp::client::otr {
         return [string equal -length 4 $body {?OTR}]
     }
 
+    # A body the engine itself would take as the protocol's: an encoded
+    # message, a fragment, an error message, or a query (one that names
+    # versions, or the bare v1 `?OTR?`); not every text that begins with
+    # "?OTR" (claimsArchived).
+    proc engine_body {body} {
+        expr {[string equal -length 5 $body {?OTR:}]
+            || [string equal -length 5 $body {?OTR|}]
+            || [string equal -length 11 $body {?OTR Error:}]
+            || [::tacky::xmpp::otr::QueryOffer $body] >= 0}
+    }
+
     # A body that may open a secret chat with a resource we have none with:
     # a query, or a v3 D-H Commit (base64 of 00 03 02: "AAMC").
     proc opens_session {body} {
@@ -654,10 +665,12 @@ snit::type tacky_otr {
 
     # An archived message (message.tcl Classify): an OTR body is a secret
     # chat's, whose keys are gone, and is never stored in the ordinary chat.
+    # Only what the engine owns is one: a person's text that happens to
+    # begin with "?OTR" is kept.
     method claimsArchived {node} {
         # The body first: the setting is a store read, and nearly no body
         # is OTR's.
-        if {![::tacky::xmpp::client::otr::is_otr_body [xsearch $node body -get body]]} { return 0 }
+        if {![::tacky::xmpp::client::otr::engine_body [xsearch $node body -get body]]} { return 0 }
         $self Enabled
     }
 
