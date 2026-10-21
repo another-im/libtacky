@@ -383,11 +383,10 @@ mod tests {
             TACKY_JSON_NUMBER => s(n.text),
             TACKY_JSON_STRING => format!("{:?}", s(n.text)),
             TACKY_JSON_ARRAY => format!("[{}]", kids().iter().map(|c| show(c)).collect::<Vec<_>>().join(",")),
-            TACKY_JSON_OBJECT => format!(
-                "{{{}}}",
-                kids().iter().map(|c| format!("{:?}:{}", s(c.key), show(c))).collect::<Vec<_>>().join(",")
-            ),
-            k => panic!("kind {k}"),
+            k => {
+                assert_eq!(k, TACKY_JSON_OBJECT);
+                format!("{{{}}}", kids().iter().map(|c| format!("{:?}:{}", s(c.key), show(c))).collect::<Vec<_>>().join(","))
+            }
         }
     }
 
@@ -470,6 +469,21 @@ mod tests {
         assert!(parse(&ok).is_ok());
         let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
         assert!(parse(&deep).unwrap_err().contains("recursion limit"));
+    }
+
+    /// What serde_json never hands the visitor, through serde's own
+    /// deserializers: an owned string, a number that is not finite, a type
+    /// JSON has not.
+    #[test]
+    fn the_visitor_takes_owned_text_and_refuses_what_json_cannot_say() {
+        use serde::de::DeserializeSeed;
+        use serde::de::value::{BytesDeserializer, Error, F64Deserializer, StringDeserializer};
+        let t = TreeSeed.deserialize(StringDeserializer::<Error>::new("x".to_owned())).unwrap();
+        assert!(matches!(t, Tree::Str(ref v) if v == "x"));
+        let e = TreeSeed.deserialize(F64Deserializer::<Error>::new(f64::INFINITY)).err().unwrap();
+        assert_eq!(e.to_string(), "number out of range");
+        let e = TreeSeed.deserialize(BytesDeserializer::<Error>::new(b"x")).err().unwrap();
+        assert!(e.to_string().contains("a JSON value"), "{e}");
     }
 
     #[test]

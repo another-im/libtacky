@@ -1200,4 +1200,27 @@ mod tests {
         // A free of NULL is a no-op.
         unsafe { tacky_keyring_free(ptr::null_mut(), 0) };
     }
+
+    #[test]
+    fn a_null_out_pointer_is_named_by_info_argon2_and_seal() {
+        let (_p, path) = temp("nullout");
+        let key = [7u8; 32];
+        let nonce = [1u8; 24];
+        let salt = [2u8; 16];
+        let mut len = 0;
+        let cases = [
+            (rc(unsafe { tacky_keyring_info(s(&path), ptr::null_mut()) }), "out: NULL"),
+            (rc(unsafe { tacky_keyring_argon2id(s("pw"), salt.as_ptr(), salt.len(), 8, 1, 1, ptr::null_mut()) }), "key_out: NULL"),
+            (rc(unsafe { tacky_keyring_seal(key.as_ptr(), nonce.as_ptr(), ptr::null(), 0, ptr::null(), 0, ptr::null_mut(), &mut len) }), "out: NULL"),
+        ];
+        for (got, want) in cases {
+            assert_eq!(got, (TACKY_KEYRING_E_ARG, want.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_slot_name_the_abi_does_not_know_adds_no_bit() {
+        assert_eq!(slot_bits(&["bogus"]), 0);
+        assert_eq!(slot_bits(&[tacky_keyring::SLOT_PIN, "bogus"]), TACKY_KEYRING_SLOT_PIN);
+    }
 }

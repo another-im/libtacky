@@ -8,6 +8,7 @@ use std::ffi::CStr;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::fd::FromRawFd;
+use std::ptr;
 use std::sync::Condvar;
 use std::thread::{self, ThreadId};
 use std::time::Instant;
@@ -413,4 +414,24 @@ fn a_proxy_without_a_port_is_refused_and_an_empty_one_is_no_proxy() {
     unsafe { tacky_net_socket_destroy(h) };
     // SAFETY: the descriptor is ours to close.
     drop(unsafe { TcpStream::from_raw_fd(d.fd as i32) });
+}
+
+#[test]
+fn a_proxy_that_does_not_speak_socks5_is_an_io_failure() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let pport = l.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut b = [0u8; 3];
+        s.read_exact(&mut b).unwrap();
+        s.write_all(&[4, 0]).unwrap();
+        let _ = s.read(&mut b);
+    });
+    let f = flag();
+    let h = start_via(f, "example.org", 443, pport);
+    assert!(format!("{:?}", unsafe { &*h }).starts_with("tacky_net_socket_t"));
+    let d = done(h, f);
+    assert_eq!((d.ok, d.kind), (0, TACKY_NET_K_IO), "{d:?}");
+    assert!(d.error.starts_with("socks5 127.0.0.1:"), "{d:?}");
+    unsafe { tacky_net_socket_destroy(h) };
 }

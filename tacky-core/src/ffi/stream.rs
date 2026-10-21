@@ -277,7 +277,7 @@ unsafe fn handle<'a>(s: *mut tacky_stream) -> Result<&'a mut tacky_stream, c_int
 /// [`tacky_stream_destroy`] returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tacky_stream_new(wake: tacky_stream_wake_fn, ud: *mut c_void) -> *mut tacky_stream {
-    let made = std::panic::catch_unwind(move || {
+    crate::ffi::guarded_ptr(move || {
         let ud = Ud(ud);
         let wake: Option<Box<dyn Fn() + Send + Sync>> = wake.map(|f| {
             Box::new(move || {
@@ -286,15 +286,8 @@ pub unsafe extern "C" fn tacky_stream_new(wake: tacky_stream_wake_fn, ud: *mut c
                 unsafe { f(ud.0) }
             }) as Box<dyn Fn() + Send + Sync>
         });
-        Box::into_raw(Box::new(tacky_stream { stream: Stream::new(wake), last: Last::None, link: None }))
-    });
-    match made {
-        Ok(p) => p,
-        Err(payload) => {
-            crate::ffi::set_error(crate::ffi::panic_message(&*payload));
-            ptr::null_mut()
-        }
-    }
+        Ok(Box::into_raw(Box::new(tacky_stream { stream: Stream::new(wake), last: Last::None, link: None })))
+    })
 }
 
 /// The [`Config`] a C config describes.
@@ -889,5 +882,44 @@ mod tests {
             assert_eq!((*s).stream.max_bytes(), None);
             tacky_stream_destroy(s);
         }
+    }
+
+    #[test]
+    fn a_handle_reads_as_its_stream_in_debug() {
+        unsafe {
+            let s = tacky_stream_new(None, ptr::null_mut());
+            assert!(format!("{:?}", &*s).starts_with("tacky_stream { stream: "));
+            tacky_stream_destroy(s);
+        }
+    }
+
+    /// A proxy in the C config is the [`Config`]'s, its login with it.
+    #[test]
+    fn a_proxy_in_the_config_is_carried_with_its_login() {
+        let c = tacky_stream_config_t {
+            domain: tacky_str_t::of("example.org"),
+            endpoint: 0,
+            host: tacky_str_t::EMPTY,
+            url: tacky_str_t::EMPTY,
+            port: 0,
+            direct_tls: 0,
+            tls: 0,
+            ca_pem: tacky_str_t::EMPTY,
+            overrides: ptr::null(),
+            n_overrides: 0,
+            discover_websocket: 0,
+            step_timeout_ms: 0,
+            proxy_host: tacky_str_t::of("[::1]"),
+            proxy_port: 9050,
+            proxy_username: tacky_str_t::of("u"),
+            proxy_password: tacky_str_t::of("p"),
+        };
+        // SAFETY: a config readable for the call.
+        let cfg = unsafe { config_of(&c) }.unwrap();
+        let p = cfg.proxy.expect("a proxy");
+        assert_eq!((p.host.as_str(), p.port, p.username.as_str(), p.password.as_str()), ("::1", 9050, "u", "p"));
+        let bad = tacky_str_t { p: b"\xff".as_ptr().cast(), len: 1 };
+        // SAFETY: as above.
+        assert!(unsafe { config_of(&tacky_stream_config_t { proxy_password: bad, ..c }) }.unwrap_err().contains("proxy_password"));
     }
 }

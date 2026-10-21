@@ -170,3 +170,14 @@ pub unsafe extern "C" fn tacky_xml_bytes_free(p: *mut u8, len: usize) {
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_root_of_no_document_is_null() {
+        // SAFETY: NULL is allowed.
+        assert!(unsafe { tacky_xml_root(ptr::null()) }.is_null());
+    }
+}

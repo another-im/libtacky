@@ -183,12 +183,8 @@ impl Tls {
 
     pub fn take(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
-        while self.conn.wants_write() {
-            match self.conn.write_tls(&mut out) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
+        // Into a Vec a write cannot fail, nor write nothing while one is wanted.
+        while self.conn.wants_write() && self.conn.write_tls(&mut out).is_ok_and(|n| n > 0) {}
         out
     }
 
