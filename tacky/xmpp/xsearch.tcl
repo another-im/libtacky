@@ -58,7 +58,90 @@ if 0 {
     # Filter then navigate
     xsearch $node * @id a level2 @name first -get body
 } 
+# The shapes nearly every call has -- `-get FIELD`, `TAG`, `TAG -ns NS`,
+# `TAG -get FIELD` and `TAG -ns NS -get FIELD`, with a plain tag and one
+# plain field -- are answered here without the general walk below, which
+# parses its arguments afresh each call: a catch-up asks some 60 of them per
+# archived message. Anything else, and any tag or field these checks do not
+# vouch for, takes the general walk, whose answer is the same
+# (test_xsearch.tcl compares the two).
 proc xsearch {node args} {
+    switch -- [llength $args] {
+        1 {
+            set t [lindex $args 0]
+            if {[XsPlainTag $t]} {
+                set out {}
+                foreach c [dict get $node children] {
+                    if {[dict get $c tag] eq $t} { lappend out $c }
+                }
+                return $out
+            }
+        }
+        2 {
+            if {[lindex $args 0] eq "-get"} {
+                set f [lindex $args 1]
+                if {[XsPlainField $f]} { return [XsField $node $f] }
+            }
+        }
+        3 {
+            lassign $args t o v
+            if {$o eq "-ns" && [XsPlainTag $t]} {
+                set out {}
+                foreach c [dict get $node children] {
+                    if {[dict get $c tag] eq $t && [dict exists $c ns] && [dict get $c ns] eq $v} {
+                        lappend out $c
+                    }
+                }
+                return $out
+            }
+            if {$o eq "-get" && [XsPlainTag $t] && [XsPlainField $v]} {
+                foreach c [dict get $node children] {
+                    if {[dict get $c tag] eq $t} { return [XsField $c $v] }
+                }
+                return {}
+            }
+        }
+        5 {
+            lassign $args t o ns g f
+            if {$o eq "-ns" && $g eq "-get" && [XsPlainTag $t] && [XsPlainField $f]} {
+                foreach c [dict get $node children] {
+                    if {[dict get $c tag] eq $t && [dict exists $c ns] && [dict get $c ns] eq $ns} {
+                        return [XsField $c $f]
+                    }
+                }
+                return {}
+            }
+        }
+    }
+    tailcall xsearch_general $node {*}$args
+}
+
+# A tag the general walk takes as a tag filter whatever follows it: a
+# letter first, then letters, digits and - _ . : (no *, @, - or number).
+proc XsPlainTag {t} {
+    regexp {^[[:alpha:]][-\w.:]*$} $t
+}
+
+# One field, spelled plainly: @attr, or a node key (body tag ns tail node).
+proc XsPlainField {f} {
+    regexp {^@?[[:alpha:]][-\w.:]*$} $f
+}
+
+# extractSingleField for a plain field.
+proc XsField {node f} {
+    if {[string index $f 0] eq "@"} {
+        set attrs [dict get $node attrs]
+        set a [string range $f 1 end]
+        if {[dict exists $attrs $a]} { return [dict get $attrs $a] }
+        return {}
+    }
+    if {$f eq "node"} { return $node }
+    if {[dict exists $node $f]} { return [dict get $node $f] }
+    return {}
+}
+
+# The general walk: every filter, option and field xsearch's header names.
+proc xsearch_general {node args} {
     set results [list $node]
     set gatherFields {}
     set getFields {}
