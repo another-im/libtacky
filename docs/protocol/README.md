@@ -17,7 +17,7 @@ names for a feature not implemented; nothing is sent), *Test-only* (spoken
 only between the test suites and a test peer). **Since**: the first tag that
 carried the feature. The prefixes changed twice with no migration (an older
 prefix from v0.9.9-alpha3, `urn:libtacky:` from v0.9.9-alpha6, `urn:tacky:`
-from v1.0.0-alpha7); old names are not read. v1.1.0-beta1 is not tagged yet.
+from v1.0.0-alpha7); old names are not read.
 
 ## The seal and the account's synced state
 
