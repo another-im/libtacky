@@ -126,7 +126,9 @@ fn a_refused_port_a_black_hole_and_a_name_nobody_has_are_their_kinds() {
     let h = start(f, "127.0.0.1", port, 300);
     let d = done(h, f);
     assert_eq!((d.ok, d.fd, d.kind), (0, -1, TACKY_NET_K_TIMEOUT));
-    assert!(d.error.starts_with("no answer within"), "{d:?}");
+    // Under load the kernel may give up on the SYN a moment before the
+    // bound does: the same timeout in its own words.
+    assert!(d.error.starts_with("no answer within") || d.error == "connection timed out", "{d:?}");
     assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
     unsafe { tacky_net_socket_destroy(h) };
 
