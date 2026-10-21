@@ -30,7 +30,10 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 curve25519-dalek = "4"
 subtle = "2"
-tacky-crypto = { path = "../tacky-crypto" }
+# Without the C ABI (tacky-crypto's `capi`): libtacky_crypto.a carries it,
+# and a second copy here would clash with it in an archive that rolls both
+# up.
+tacky-crypto = { path = "../tacky-crypto", default-features = false }
 zeroize = { version = "1", features = ["derive"] }
 
 # `oracle`: compile the vendored picomemo (tests/picomemo, ISC) into the

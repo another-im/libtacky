@@ -29,6 +29,7 @@
 
 pub mod aes;
 pub mod curve;
+#[cfg(feature = "capi")]
 pub mod ffi;
 pub mod hash;
 pub mod otr;

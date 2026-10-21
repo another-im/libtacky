@@ -27,6 +27,7 @@
 
 pub mod ake;
 pub mod dsa;
+#[cfg(feature = "capi")]
 pub mod ffi;
 pub(crate) mod group;
 pub mod keys;

@@ -26,6 +26,18 @@ repository = "https://dev.another.im/another-im/libtacky"
 [lib]
 crate-type = ["rlib", "staticlib"]
 
+# `capi`: the C ABI (src/ffi.rs, src/otr/ffi.rs), every `#[no_mangle]`
+# function of this crate. On by default, for libtacky_crypto.a and the
+# crate's own tests; off where another crate of ours depends on this one
+# (tacky-omemo): a staticlib carries the `#[no_mangle]` functions of every
+# crate it is built from, so with it on libtacky_omemo.a held a second copy
+# of each, and an archive rolling both up (Android's, Windows', iOS') failed
+# to link with "duplicate symbol: tacky_otr_dsa_generate" once the OTR
+# binding pulled both copies in (2026-10-21, the 0.7.0-beta1 Android build).
+[features]
+default = ["capi"]
+capi = []
+
 [dependencies]
 # `zeroize` on the cipher crates: a key schedule, a CBC or CTR state and a
 # GCM state are zeroed when dropped (review of 2026-10-07, S2). SQLCipher's
