@@ -7518,9 +7518,14 @@ snit::type tacky_message {
         if {[catch {$self MyOccupantIdFor $room} myOcc]} { set myOcc "" }
         set myRole ""
         set quiet 0
+        set mayGroup ""
         foreach m $mentions {
             set kind [dict getdef $m kind user]
             set named 0
+            if {$kind in {everyone role}} {
+                if {$mayGroup eq ""} { set mayGroup [$self MayMentionGroups $room $senderNick] }
+                if {!$mayGroup} continue
+            }
             if {$kind eq "everyone"} {
                 set named [expr {![dict getdef $m noping 0]}]
             } elseif {$kind eq "role"} {
@@ -7554,6 +7559,26 @@ snit::type tacky_message {
         }
         if {$quiet} { return 0 }
         return [nick_named_in $nick $body]
+    }
+
+    # Whether $senderNick may alert the whole room or a role in it with a
+    # XEP-0513 #channel or role mention: a moderator, or an admin or owner
+    # of the room, as our MUC state knows the occupant now. XEP-0513 §3.6
+    # has the room set who may ("Receiving entities SHOULD ignore a given
+    # mention if the sender does not have at least the minimum role
+    # required by the room") and leaves rooms that set nothing to us ("it
+    # is up to receiving entities to determine how to handle mentions in
+    # rooms without configured permissions"); we read no such setting and
+    # hold every room to moderators, since rooms default to muted with
+    # mentions let through and anyone in a public room could otherwise
+    # alert every member's devices, push included, on every message. An
+    # occupant we know nothing of (gone, or a MAM page's sender) may not.
+    method MayMentionGroups {room senderNick} {
+        if {$senderNick eq ""
+                || [catch {$client muc occupant -jid $room -nick $senderNick} occ]
+                || $occ eq ""} { return 0 }
+        expr {[dict getdef $occ role ""] eq "moderator"
+              || [dict getdef $occ affiliation ""] in {admin owner}}
     }
 
     # The caller's mentions (CheckMentions) as the row keeps and the wire

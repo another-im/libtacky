@@ -299,6 +299,7 @@ test mentions-explicit-everyone-a-role-we-hold-and-our-jid-mention-us \
     {#channel names us, a role group only when we hold the role, a <mention jid/> of our bare JID names us} \
     {*}$common -body {
         mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com alice occ-alice "" moderator
         set n 0
         foreach {attr val} {
             -mentions urn:xmpp:mentions:0#channel
@@ -314,6 +315,39 @@ test mentions-explicit-everyone-a-role-we-hold-and-our-jid-mention-us \
         }
         lmap r [mn_room_rows room@muc.example.com] { dict get $r mentions_me }
     } -result {1 1 0 1 0}
+
+test mentions-explicit-groups-only-from-moderators-admins-and-owners \
+    {#channel and a role group we hold name us only when the sender is a moderator or the room's admin or owner; a participant, a member and a sender the room has not shown us (a MAM page's, one gone) do not, while their mention of us does} \
+    {*}$common -body {
+        mn_join_room room@muc.example.com me
+        mn_occupant room@muc.example.com mod occ-mod "" moderator
+        mn_occupant room@muc.example.com plain occ-plain
+        foreach {nick affil} {adm admin own owner} {
+            $::_client conn feed [j presence -from room@muc.example.com/$nick {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role participant -affiliation $affil
+                }
+            }]
+        }
+        set n 0
+        set out {}
+        foreach nick {mod adm own plain ghost} {
+            set row {}
+            foreach {attr val} {
+                -mentions urn:xmpp:mentions:0#channel
+                -mentions urn:xmpp:mentions:0#participants
+                -occupantid occ-me
+            } {
+                $::_client conn feed [j message -type groupchat -id m[incr n] -from room@muc.example.com/$nick {
+                    j body -body "hey $n"
+                    j mention -ns urn:xmpp:mentions:0 $attr $val
+                }]
+                lappend row [dict get [lindex [mn_room_rows room@muc.example.com] end] mentions_me]
+            }
+            lappend out $nick $row
+        }
+        set out
+    } -result {mod {1 1 1} adm {1 1 1} own {1 1 1} plain {0 0 1} ghost {0 0 1}}
 
 test mentions-explicit-noping-never-counts-and-active-does \
     {a mention of us marked <noping/> does not count, our nick in the text with it neither; one marked <active/> counts as a plain one; both are kept on the row} \
