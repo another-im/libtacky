@@ -5,7 +5,7 @@ end-to-end encryption, calls and file transfer live here, behind one JSON
 wire API that apps speak, and as Tcl packages that programs and gateways
 load directly. No client of libtacky speaks XMPP itself.
 
-Version 1.0.8. Licence GPL-3.0 (`LICENSE`).
+Version 1.1.0-beta1. Licence GPL-3.0 (`LICENSE`).
 
 ## What you get
 
@@ -167,7 +167,7 @@ today.
 
 ## Status and tests
 
-1.0.8: the API is stable; a change that breaks a host comes with a new major version. Every layer is tested against
+1.1.0-beta1: the API is stable; a change that breaks a host comes with a new major version. Every layer is tested against
 in-process peers: a fake server with real SCRAM, TLS and WebSocket on
 loopback, a scripted stream relay, the fault shims of the C bindings, and
 the picomemo oracle and libsignal's vectors for the ratchet. The
@@ -175,7 +175,7 @@ integration suites (`tests/integration`) run the client against a real
 server in a container, with independent OMEMO echo bots beside it (python-omemo:
 one OMEMO 0.3 only, one OMEMO 2 only, one speaking both).
 The two rigs run side by side on their own ports; on the tree tagged
-v1.0.8:
+v1.1.0-beta1:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
