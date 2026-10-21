@@ -229,6 +229,9 @@ snit::type tacky_otr {
     variable Seq 0
     # The `after` of the next ExpireRequests, "" while none is due.
     variable ExpireTimer ""
+    # When this module was made (clock microseconds): a pending row of ours
+    # stamped before it is a previous run's (Resend).
+    variable Started 0
 
     constructor args {
         $self configurelist $args
@@ -236,6 +239,7 @@ snit::type tacky_otr {
         set store [$client store]
         set accountId [$client account_id]
         set Chats [dict create]
+        set Started [clock microseconds]
         $self LoadChats
     }
 
@@ -866,15 +870,21 @@ snit::type tacky_otr {
         return $ts
     }
 
-    # The bodies of one row: the first carries the row's own id, so the SM
-    # ack confirms the row as it confirms any other send.
-    method WireBodies {jid oid bodies} {
-        $client message MarkWired $oid
+    # The bodies of one row (`row` 1) or of a correction or retraction (0):
+    # the first carries the id, so the SM ack confirms a row as it confirms
+    # any other send. On a stream without SM nothing will ack it and no
+    # archive keeps a copy to judge it by, so the row is settled once
+    # written and never sent again on its own (Resend); a correction's
+    # or retraction's id is no row's and is never marked in flight.
+    method WireBodies {jid oid bodies {row 1}} {
+        set held [expr {$row && [$client message WriteHeld]}]
+        if {$held} { $client message MarkWired $oid }
         set first 1
         foreach b $bodies {
             $self Wire $jid $b [expr {$first ? $oid : ""}]
             set first 0
         }
+        if {$row && !$held} { $client message ConfirmOwnIds [list $oid] }
     }
 
     method OwnRowId {jid targetTs} {
@@ -919,7 +929,7 @@ snit::type tacky_otr {
         $self RequireSame $jid
         set bodies [::tacky::xmpp::otr::send $s $opts(-body) \
             [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_REPLACE $targetId]]]
-        $self WireBodies $jid [clock microseconds] $bodies
+        $self WireBodies $jid [clock microseconds] $bodies 0
         set ts [$client message messagestore applyEdit $jid $targetId $opts(-body) "" \
             [clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
         if {$ts ne ""} { $client message EmitMessagePatch $jid $ts }
@@ -937,16 +947,29 @@ snit::type tacky_otr {
         $self RequireSame $jid
         set bodies [::tacky::xmpp::otr::send $s "This message was retracted." \
             [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_RETRACT $targetId]]]
-        $self WireBodies $jid [clock microseconds] $bodies
+        $self WireBodies $jid [clock microseconds] $bodies 0
         set ts [$client message messagestore applyRetract $jid $targetId]
         if {$ts ne ""} { $client message EmitRetracted $jid $ts }
     }
 
-    # message.tcl's RetrySend for a secret chat's pending row: through the
-    # session if it is still up, failed otherwise; never the plain path.
+    # message.tcl's RetrySend for a secret chat's pending row. The user's
+    # retry (`user` 1) goes through the session if it is up, and fails
+    # otherwise; never the plain path. An automatic one (a fresh <Ready>)
+    # never sends: a row of this run was written (the session replayed
+    # what SM held onto a stream without it), so it is settled; one of a
+    # previous run died with that run's session, so it fails.
     method Resend {msg} {
         set jid [dict get $msg chat_jid]
         set oid [dict get $msg own_id]
+        if {![dict getdef $msg user 0]} {
+            set ts [dict getdef $msg timestamp 0]
+            if {[string is entier -strict $ts] && $ts >= $Started} {
+                $client message ConfirmOwnIds [list $oid]
+            } else {
+                $client message MarkOutgoingFailed $jid $oid otr
+            }
+            return
+        }
         if {[$self FpChanged $jid]} {
             $client message MarkOutgoingFailed $jid $oid otr_fingerprint_changed
             return

@@ -817,3 +817,68 @@ test otr-requests-expire-and-a-known-chat-stays \
         lappend out [::otrt::pending c] [c otr isSecretChat $::otrt::RBARE/other] \
             [c otr isSecretChat $::otrt::RFULL] [::otrt::state c $::otrt::RFULL]
     } -result {{romeo@montague.lit/garden romeo@montague.lit/other} {romeo@montague.lit/garden romeo@montague.lit/other} {} 0 1 finished}
+
+# ---- sent once, never again on its own (AUDIT-2026-10-22 item 11) ------------------
+
+# The <message/> stanzas a client wrote (a fresh stream's walk writes IQs).
+proc ::otrt::messages {cl} {
+    lmap s [$cl conn get_written] {
+        if {[dict get $s tag] ne "message"} continue
+        set s
+    }
+}
+
+test otr-without-sm-a-row-is-settled-once-written \
+    {on a stream without SM a secret row is confirmed as it is written, and a fresh stream's retry sends nothing again; a correction's id is never marked in flight} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ::_emitted {}
+        set ts [c message send -chat $::otrt::RFULL -body "once"]
+        set row [lindex [c message messagestore rows $::otrt::RFULL] 0]
+        set out [list [dict get $row server_status] \
+            [dict get [::otrt::last $::otrt::JBARE message <Confirmed>] -timestamp]]
+        c conn clear
+        c message OnReady
+        c message RetryPending
+        lappend out [llength [::otrt::messages c]]
+        c conn clear
+        c message edit -chat $::otrt::RFULL -timestamp $ts -body "once more"
+        set id [xsearch [lindex [::otrt::messages c] 0] -get @id]
+        if {$id eq ""} { error "no correction went out" }
+        lappend out [c message IsWired $id]
+        expr {$out eq [list "" $ts 0 0]}
+    } -result 1
+
+test otr-a-row-sm-held-and-replayed-is-not-sent-again \
+    {a row written with SM, replayed by the session onto a stream without it: the fresh stream after that settles it, nothing sent again} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        c conn set_sm 1
+        c message RefreshSmHolds
+        set ts [c message send -chat $::otrt::RFULL -body "held"]
+        set oid [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] own_id]
+        set out [list [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] server_status] \
+            [c message IsWired $oid]]
+        c conn set_sm 0
+        c message OnReady
+        c message OnReady
+        c conn clear
+        c message RetryPending
+        lappend out [c message IsWired $oid] [llength [::otrt::messages c]] \
+            [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] server_status]
+    } -result {pending 1 0 0 {}}
+
+test otr-a-previous-runs-pending-row-fails \
+    {a pending secret row from before this module was made is failed by a fresh stream's retry, never sent} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set old [expr {[clock microseconds] - 3600000000}]
+        c message messagestore store [list [dict create timestamp $old chat_jid $::otrt::RFULL \
+            from_jid $::otrt::JBARE from_resource balcony body "stale" server_id "" own_id $old \
+            origin_id $old reply_id "" reply_to "" raw_xml "" server_status pending \
+            encryption otr sender_fp "" fail_reason ""]]
+        c conn clear
+        c message RetryPending
+        set row [lindex [c message messagestore rows $::otrt::RFULL] 0]
+        list [llength [::otrt::messages c]] [dict get $row server_status] [dict get $row fail_reason]
+    } -result {0 failed otr}
