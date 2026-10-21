@@ -42,12 +42,7 @@ namespace eval ::test::moodgeo_int {
         wait_events [lmap a [list $ROMEO $JULIET $OTHER] {
             list conn <State> -acc $a -state connected
         }]
-        foreach a [list $JULIET $OTHER] {
-            tacky roster subscribe -acc $ROMEO -jid $a
-            tacky roster subscribe -acc $a -jid $ROMEO
-            tacky roster approve -acc $ROMEO -jid $a
-            tacky roster approve -acc $a -jid $ROMEO
-        }
+        foreach a [list $JULIET $OTHER] { server_befriend $ROMEO $a }
         wait_expected $seen
         # Our own PEP features, which the location's privacy gate reads.
         set deadline [expr {[clock milliseconds] + 5000}]

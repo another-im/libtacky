@@ -145,6 +145,41 @@ proc server_args {{for conn}} {
     return $args
 }
 
+# Make $a and $b (two connected accounts of the one `tacky`) subscribed to
+# each other both ways: each asks, and each approves once the other's
+# request has arrived, as a user would. An approval sent before the request
+# is a pre-approval (RFC 6121 §3.4), which a server need not keep and
+# MongooseIM drops; ejabberd and Prosody happened to take it. A side whose
+# roster already says `from` or `both` (an earlier test's) has nothing to
+# approve. Call it with the presence <Changed> waits already armed.
+proc server_befriend {a b {timeout 10000}} {
+    set ns ::test::helpers::befriend
+    set tags {}
+    foreach {acc peer} [list $a $b $b $a] {
+        set ${ns}($acc) 0
+        lappend tags [tacky listen roster <Subscribe> -acc $acc -jid $peer -type subscribe \
+            [list apply {{var args} { set $var 1 }} ${ns}($acc)]]
+    }
+    try {
+        tacky roster subscribe -acc $a -jid $b
+        tacky roster subscribe -acc $b -jid $a
+        foreach {acc peer} [list $a $b $b $a] {
+            set deadline [expr {[clock milliseconds] + $timeout}]
+            while {![set ${ns}($acc)]
+                    && [tacky roster subscription -acc $acc -jid $peer] ni {from both}} {
+                if {[clock milliseconds] > $deadline} {
+                    error "no subscription request from $peer reached $acc"
+                }
+                after 50 [list set ${ns}(tick) 1]
+                vwait ${ns}(tick)
+            }
+            tacky roster approve -acc $acc -jid $peer
+        }
+    } finally {
+        foreach tag $tags { catch {tacky unlisten $tag} }
+    }
+}
+
 # Displayed text of a derived message dict: the text body or a media caption.
 # "" for a retracted tombstone, which carries no content.
 proc ::test::helpers::msgText {msg} {
