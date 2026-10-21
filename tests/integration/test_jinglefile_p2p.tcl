@@ -69,7 +69,10 @@ namespace eval ::test::p2p_int {
             set ::test::p2p_int::_prep 0
             $c omemo prepare_chat -jid $peer -command {apply {args { set ::test::p2p_int::_prep 1 }}}
             if {!$::test::p2p_int::_prep} { vwait ::test::p2p_int::_prep }
-            waitUntil {![catch {$c omemo keyTransport $peer 16}] && ![catch {$c omemo PlanWith $peer v2}]} 20000
+            # Both profiles' plans, not a XEP-0396 key transport: toward a
+            # device on the peer's OMEMO 2 list keyTransport refuses by
+            # design (omemo.tcl, AUDIT-2026-10-22 item 18).
+            waitUntil {![catch {$c omemo PlanWith $peer legacy}] && ![catch {$c omemo PlanWith $peer v2}]} 20000
         }
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value $omemo
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value $omemo
@@ -202,7 +205,7 @@ namespace eval ::test::p2p_int {
                 $c omemo prepare_chat -jid $peer -command {apply {args { set ::test::p2p_int::_prep 1 }}}
                 if {!$::test::p2p_int::_prep} { vwait ::test::p2p_int::_prep }
             }
-            waitUntil {![catch {$rc omemo keyTransport $JULIET 16}]} 20000
+            waitUntil {![catch {$rc omemo PlanWith $JULIET legacy}] && ![catch {$rc omemo PlanWith $JULIET v2}]} 20000
             set path [file_of p2p-jet.bin 120000]
             lassign [transfer $path] target rrow jrows
             set jrow [lindex $jrows 0]
