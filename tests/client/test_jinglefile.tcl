@@ -509,6 +509,68 @@ test jinglefile-accept-after-offer {an accepted offer connects and completes} \
         [dict get [::ftt::last_update d] -state] [dict get [::ftt::last_update c] -state]
 } -result {offered p2p: done done}
 
+set ::ftt::PROXIED {host 127.0.0.1 port 9050 username {} password {}}
+
+test jinglefile-accept-through-a-proxy-asks-for-ibb \
+    {an offer over a data channel that waits while the receiver's connections move to a proxy is not failed by the move, and its accept asks for IBB with a transport-replace instead of standing up a pc; the sender takes it and the file crosses over IBB} \
+    {*}$::ftt::common -body {
+    c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file doc.pdf 70000]
+    set sid [::ftt::start_send $path]
+    set offered [::ftt::last_update d]
+    d configure -proxy $::ftt::PROXIED
+    d jinglefile EndDataChannels "through a proxy"
+    set waiting [dict get [::ftt::session d $sid] state]
+    set actions {}
+    d file accept -id [dict get $offered -id]
+    foreach st [d conn get_written] {
+        set jn [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jn ne ""} { lappend actions [xsearch $jn -get @action] }
+    }
+    set dpc [dict get [::ftt::session d $sid] pc]
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    set datt [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0]
+    set got [d file read -url [dict get $datt url]]
+    list $waiting $actions $dpc [dict get [::ftt::last_update d] -transport] \
+        [dict get [::ftt::last_update d] -state] [dict get [::ftt::last_update c] -state] \
+        [expr {$got eq [::ftt::read_file $path]}]
+} -result {offered transport-replace {} ibb done done 1}
+
+test jinglefile-accept-through-a-proxy-refused-ibb-falls-back \
+    {a sender that cannot take IBB in place of its data channel rejects the replace: the receiver ends the session unsupported-transports and the sender's row goes by upload} \
+    {*}$::ftt::common -body {
+    c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
+    ::ftt::give_caps c $::ftt::RFULL [list $::ftt::NS_FT $::ftt::NS_DC]
+    set path [::ftt::write_file pic.png 3000]
+    set sid [::ftt::start_send $path]
+    set offered [::ftt::last_update d]
+    d configure -proxy $::ftt::PROXIED
+    d file accept -id [dict get $offered -id]
+    ::ftt::pump
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list [dict get [::ftt::last_update d] -state] [dict get $crow server_status] \
+        [dict get [::ftt::last_update c] -transport] [llength [::ftt::sids c]][llength [::ftt::sids d]]
+} -result {failed uploading http 00}
+
+test jinglefile-proxy-ends-a-data-channel-under-way \
+    {once the receiver's connections move to a proxy, a data-channel transfer under way ends connectivity-error on both sides, and the sender's row goes by upload} \
+    {*}$::ftt::common -body {
+    c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file doc.pdf 70000]
+    set sid [::ftt::start_send $path]
+    d file accept -id [dict get [::ftt::last_update d] -id]
+    ::ftt::pump
+    set before [dict get [::ftt::session d $sid] state]
+    d configure -proxy $::ftt::PROXIED
+    d jinglefile EndDataChannels "through a proxy"
+    ::ftt::pump
+    set crow [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list $before [dict get [::ftt::last_update d] -state] [dict get $crow server_status] \
+        [dict get [::ftt::last_update c] -transport] [llength [::ftt::sids c]][llength [::ftt::sids d]]
+} -result {connecting failed uploading http 00}
+
 test jinglefile-peer-error-falls-back-to-http {a transport failure the peer reports sends the same row by upload} \
     {*}$::ftt::common -body {
     ::ftt::contacts

@@ -36,6 +36,12 @@
 #   before the last byte ends it `failed`, and the caller falls back to
 #   HTTP unless the peer said `decline` or `cancel`.
 #
+#   An offer on a data channel accepted once the account's connections go
+#   through a proxy (none to be had: ICE would go around it): the
+#   responder sends transport-replace with an ibb transport, the initiator
+#   answers transport-accept, and the session-accept, over IBB, follows;
+#   a transport-reject ends it unsupported-transports.
+#
 # Asking again (XEP-0234 §5): `file request_direct` on an offer's row that
 # ended without its file sends a session-initiate with senders=responder
 # and the <file/> the offer named (its hashes, and <range offset/> when the
@@ -738,7 +744,17 @@ snit::type tacky_jinglefile {
             return
         }
         switch -- [dict get $s transport] {
-            datachannel { $client extdisco fetch -command [mymethod StartAnswer $sid] }
+            datachannel {
+                # The data channel the offer came with may be gone since: the
+                # account's connections went through a proxy (account.tcl
+                # RouteChanged), which ICE over UDP would go around. IBB is
+                # asked for in its place.
+                if {![$self HaveDataChannel]} {
+                    $self ReplaceWithIbb $sid
+                    return
+                }
+                $client extdisco fetch -command [mymethod StartAnswer $sid]
+            }
             ibb {
                 # The handler first, so the peer's <open/> that follows the
                 # accept is expected; then the accept, echoing its transport.
@@ -747,6 +763,63 @@ snit::type tacky_jinglefile {
                 $self ShipAccept $sid [j transport -ns $NS_IBB \
                     -block-size [dict get $s ibb_block] -sid [dict get $s ibb_sid]]
             }
+        }
+    }
+
+    # An offer accepted over a data channel we may no longer use: the
+    # responder asks for IBB with a transport-replace, which XEP-0166 lets
+    # either party send while the session is pending (§5.1, §7.2.15), and
+    # sends its session-accept, over IBB, once the initiator's
+    # transport-accept comes (HandleTransportAccept). A refusal, an error
+    # (a sender that takes no replace from its responder) or no IBB here
+    # ends the session unsupported-transports, the sender's cue for its
+    # own fallback (an upload, for us).
+    method ReplaceWithIbb {sid} {
+        if {![$self HaveIbb]} {
+            $self Fail $sid "no data channel through the proxy, and no IBB in this build" unsupported-transports 0
+            return
+        }
+        jlog inform "direct transfer $sid: no data channel through the proxy; asking for IBB"
+        set s [dict get $Sessions $sid]
+        dict set Sessions $sid transport ibb
+        dict set Sessions $sid offer ""
+        dict unset Sessions $sid pending_candidates
+        dict set Sessions $sid ibb_sid [$self NewSid]
+        dict set Sessions $sid ibb_block $IBB_BLOCK
+        dict set Sessions $sid state replacing
+        $client file p2pTransport [dict get $s transfer_id] ibb
+        $self IbbStartReceiving $sid
+        if {![dict exists $Sessions $sid]} return
+        set jingle [j jingle -ns $NS_JINGLE -action transport-replace -sid $sid \
+                -initiator [dict get $s peer] {
+            j content -creator initiator -name [dict get $s content_name] {
+                j #as-is [$self IbbTransportNode $sid]
+            }
+        }]
+        $client iq request -type set -to [dict get $s peer] -payload $jingle \
+            -command [mymethod OnReplaceAck $sid]
+    }
+
+    method OnReplaceAck {sid stanza} {
+        if {![dict exists $Sessions $sid]} return
+        if {[xsearch $stanza -get @type] ne "error"} return
+        if {[dict get $Sessions $sid initiator] || [dict get $Sessions $sid state] ne "replacing"} return
+        $self Fail $sid "the peer took no IBB in place of the data channel" unsupported-transports 0
+    }
+
+    # The account's connections now go through a proxy (account.tcl
+    # RouteChanged): every session on a data channel ends
+    # connectivity-error, as calls do, since its ICE over UDP would go on
+    # around the proxy -- a send then goes by upload (the fallback), and
+    # the sender of one we receive falls back as it does. An offer still
+    # waiting for its accept has no pc and has given nothing away; it
+    # stays, and its accept asks for IBB (ReplaceWithIbb).
+    method EndDataChannels {why} {
+        dict for {sid s} $Sessions {
+            if {[dict get $s transport] ne "datachannel"} continue
+            if {[dict get $s direction] eq "recv" && ![dict get $s initiator]
+                    && [dict get $s state] eq "offered"} continue
+            $self Fail $sid $why connectivity-error [expr {[dict get $s direction] eq "send"}]
         }
     }
 
@@ -1310,11 +1383,35 @@ snit::type tacky_jinglefile {
         $self Fail $sid [reason_word $reason] "" $fallback
     }
 
-    # The initiator wants another transport: IBB is the one we take.
+    # The initiator wants another transport: IBB is the one we take. As
+    # the initiator, a responder's IBB in place of the data channel we
+    # offered, before its accept (ReplaceWithIbb on its side): taken when
+    # the peer speaks IBB and the file is small enough for it (the
+    # session's `transports`), the session-accept that follows starting
+    # the stream as for an IBB offer.
     method HandleTransportReplace {stanza jingle sid from} {
         set s [dict get $Sessions $sid]
         if {[dict get $s initiator]} {
-            $self IqError $stanza out-of-order
+            set ibb [xsearch $jingle content transport -ns $NS_IBB -get node]
+            if {[dict get $s state] ne "offering" || [dict get $s direction] ne "send"
+                    || [dict get $s transport] ne "datachannel"
+                    || $ibb eq "" || [xsearch $ibb -get @sid] eq ""} {
+                $self IqError $stanza out-of-order
+                return
+            }
+            $self AckIq $stanza
+            if {"ibb" ni [dict get $s transports] || ![$self HaveIbb]} {
+                $self SendTransportVerdict $sid transport-reject $ibb
+                return
+            }
+            jlog inform "direct transfer $sid: the peer asks for IBB in place of the data channel"
+            $self DropPc $sid
+            dict unset Sessions $sid pending_candidates
+            dict set Sessions $sid transport ibb
+            dict set Sessions $sid ibb_sid [xsearch $ibb -get @sid]
+            dict set Sessions $sid ibb_block [ibb_answer_block [xsearch $ibb -get @block-size] $IBB_BLOCK]
+            $client file p2pTransport [dict get $s transfer_id] ibb
+            $self SendTransportVerdict $sid transport-accept [$self IbbTransportNode $sid]
             return
         }
         $self AckIq $stanza
@@ -1378,6 +1475,16 @@ snit::type tacky_jinglefile {
     # answers no replace of ours (§7.2.15, §7.2.16) is out of order.
     method HandleTransportAccept {stanza jingle sid from} {
         set s [dict get $Sessions $sid]
+        # Ours as the responder (ReplaceWithIbb): the accept, over IBB.
+        if {![dict get $s initiator] && [dict get $s state] eq "replacing"
+                && [dict get $s transport] eq "ibb"} {
+            $self AckIq $stanza
+            $self TakeIbbBlockSize $sid $jingle
+            dict set Sessions $sid state connecting
+            $self ArmConnectTimer $sid
+            $self ShipAccept $sid [$self IbbTransportNode $sid]
+            return
+        }
         if {![dict get $s initiator] || [dict get $s state] ne "replacing"} {
             $self IqError $stanza out-of-order
             return
@@ -1402,6 +1509,11 @@ snit::type tacky_jinglefile {
 
     method HandleTransportReject {stanza jingle sid from} {
         set s [dict get $Sessions $sid]
+        if {![dict get $s initiator] && [dict get $s state] eq "replacing"} {
+            $self AckIq $stanza
+            $self Fail $sid "the peer took no IBB in place of the data channel" unsupported-transports 0
+            return
+        }
         if {![dict get $s initiator] || [dict get $s state] ne "replacing"} {
             $self IqError $stanza out-of-order
             return

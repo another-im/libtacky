@@ -614,8 +614,9 @@ snit::type tacky_account {
     # client and restarts the connection): said in the log, and, on a
     # client already built (CLIENT, "" for none), the data channel's disco
     # feature follows it (jinglefile.tcl) and a route that a call
-    # cannot take ends the calls and group calls under way, whose media
-    # would otherwise go on around the proxy (calls.tcl Blocked).
+    # cannot take ends the calls and group calls under way, and the file
+    # transfers on a data channel (jinglefile.tcl EndDataChannels), whose
+    # media would otherwise go on around the proxy (calls.tcl Blocked).
     method RouteChanged {jid row client before after} {
         set url [dict get $row proxy]
         if {$url eq ""} {
@@ -634,6 +635,10 @@ snit::type tacky_account {
             }
             if {[catch {$client calls EndAll} err]} {
                 jlog warn "ending the calls for the proxy: $err" -acc $jid
+            }
+            if {[$client has jinglefile]
+                    && [catch {$client jinglefile EndDataChannels $reason} err]} {
+                jlog warn "ending the data-channel transfers for the proxy: $err" -acc $jid
             }
         }
     }

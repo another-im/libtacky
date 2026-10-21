@@ -165,6 +165,55 @@ tacky_test account-proxy-set-ends-the-calls-under-way {a route set on an account
         list [expr {$sid in $sent}] [$c.conn get_connects]
     } -result {1 2}
 
+tacky_test account-proxy-set-ends-the-data-channel-transfers {a route set on an account sending a file over a data channel ends that transfer connectivity-error, whose ICE would go around the proxy, and the row goes on by upload} \
+    -modes direct -mock conn \
+    -setup {
+        set ::saved_caps $::tacky::media::Caps
+        dict set ::tacky::media::Caps dataChannel 1
+        set ::tacky_message::DirectEverywhereForTest 1
+    } -body {
+        tacky account add -acc user@example.com -enabled 1
+        set c [tacky client user@example.com]
+        $c roster StoreItem [j item -jid peer@example.com -subscription both]
+        $c omemo set_enabled -jid peer@example.com -value 0
+        set q [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category client -type pc -name Other
+            foreach f {urn:xmpp:jingle:apps:file-transfer:5
+                       urn:xmpp:jingle:transports:webrtc-datachannel:1
+                       urn:xmpp:jingle:transports:ibb:1} { j feature -var $f }
+        }]
+        set ver [$c caps HashDiscoQuery $q]
+        $c.conn feed [j presence -from peer@example.com/phone {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://other.example -ver $ver
+        }]
+        foreach w [$c.conn get_written] {
+            if {[dict get $w tag] eq "iq" && [xsearch $w -get @to] eq "peer@example.com/phone"} {
+                $c.conn feed [j iq -type result -from peer@example.com/phone -id [xsearch $w -get @id] {
+                    j #as-is $q
+                }]
+            }
+        }
+        set path [file join [temporaryDirectory] proxy-dc.bin]
+        set f [open $path wb]; puts -nonewline $f [string repeat x 3000]; close $f
+        $c message send_file -chat peer@example.com -path $path
+        set sid [lindex [dict keys [$c jinglefile sessions]] 0]
+        set transport [dict get [$c jinglefile sessions] $sid transport]
+        $c.conn clear
+        tacky account set -acc user@example.com -proxy socks5://127.0.0.1:1080
+        set reason ""
+        foreach w [$c.conn get_written] {
+            set jn [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+            if {$jn ne "" && [xsearch $jn -get @action] eq "session-terminate" && [xsearch $jn -get @sid] eq $sid} {
+                set reason [lindex [xsearch $jn reason * -get tag] 0]
+            }
+        }
+        set row [lindex [$c message messagestore rows peer@example.com] end]
+        list $transport $reason [dict exists [$c jinglefile sessions] $sid] [dict get $row server_status]
+    } -cleanup {
+        set ::tacky::media::Caps $::saved_caps
+        set ::tacky_message::DirectEverywhereForTest 0
+    } -result {datachannel connectivity-error 0 uploading}
+
 tacky_test account-proxy-change-moves-the-data-channel-feature {the data channel's disco feature goes when a route is set on a built client and comes back when it is cleared} \
     -modes direct -mock conn \
     -setup {
