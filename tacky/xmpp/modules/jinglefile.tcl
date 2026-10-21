@@ -187,6 +187,12 @@ snit::type tacky_jinglefile {
     # transport that died, as a connect that never came does.
     typevariable STALL_TIMEOUT_MS   60000
     typevariable OFFER_TTL_MS       600000
+    # Incoming sessions (offers pending an answer and transfers under way)
+    # held at once, per peer bare JID and in all: each is a row, a timer
+    # and, once accepted, a peer connection and a .part. One past either is
+    # refused resource-constraint (XEP-0166 §6.3.2).
+    typevariable INCOMING_PER_PEER 8
+    typevariable INCOMING_MAX      32
     typevariable DONE_GRACE_MS      30000
     # A received file with no hash yet waits this long after its last byte
     # for the sender's <checksum/> (Verify): then a file with no hash we can
@@ -839,6 +845,15 @@ snit::type tacky_jinglefile {
             $self IqError $stanza not-acceptable
             return
         }
+        # Each incoming session holds a row, a timer and, accepted, a peer
+        # connection and a .part: past INCOMING_PER_PEER from one account or
+        # INCOMING_MAX in all, one more is refused as XEP-0166 §6.3.2 has a
+        # responder without the resources refuse it.
+        if {![$self IncomingRoom $from]} {
+            jlog inform "direct transfer $sid from $from refused: too many incoming sessions"
+            $self IqError $stanza resource-constraint
+            return
+        }
         # XEP-0234 §5: senders=responder asks us for a file we hold.
         if {[xsearch $content -get @senders] eq "responder"} {
             $self HandleRequest $stanza $jingle $sid $from $content $fileNode
@@ -1048,6 +1063,20 @@ snit::type tacky_jinglefile {
         }
         if {[catch {$client omemo IsEnabled $bare} on]} { return 1 }
         return [expr {!$on}]
+    }
+
+    # Whether one more incoming session from $from fits under
+    # INCOMING_PER_PEER and INCOMING_MAX.
+    method IncomingRoom {from} {
+        set bare [jid norm [jid bare $from]]
+        set all 0
+        set peer 0
+        dict for {sid s} $Sessions {
+            if {[dict get $s initiator]} continue
+            incr all
+            if {[jid norm [jid bare [dict get $s peer]]] eq $bare} { incr peer }
+        }
+        return [expr {$peer < $INCOMING_PER_PEER && $all < $INCOMING_MAX}]
     }
 
     # Ask the offerer for its offer's thumbnail (modules/bob.tcl, fetch), once.
@@ -3682,7 +3711,8 @@ snit::type tacky_jinglefile {
 
     method IqError {stanza condition} {
         set jcond ""
-        set type cancel
+        # RFC 6120 §8.3.3.18: a resource-constraint is worth a retry later.
+        set type [expr {$condition eq "resource-constraint" ? "wait" : "cancel"}]
         if {[dict exists $JINGLE_ERRORS $condition]} {
             set jcond $condition
             lassign [dict get $JINGLE_ERRORS $condition] condition type

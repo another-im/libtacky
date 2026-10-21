@@ -1708,6 +1708,31 @@ test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer is fetched una
     list $plain $omemo $row
 } -result {connecting offered {b.bin {}}}
 
+# AUDIT-2026-10-22 item 20: incoming sessions held at once are capped per
+# peer and in all.
+test jinglefile-incoming-sessions-capped {past INCOMING_PER_PEER from one account, or INCOMING_MAX in all, an offer is refused resource-constraint} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set nurse nurse@capulet.lit
+    d roster StoreItem [j item -jid $nurse -subscription both]
+    set per $::tacky_jinglefile::INCOMING_PER_PEER
+    set all $::tacky_jinglefile::INCOMING_MAX
+    set ::tacky_jinglefile::INCOMING_PER_PEER 2
+    set ::tacky_jinglefile::INCOMING_MAX 3
+    try {
+        d conn clear
+        foreach n {1 2 3} { ::ftt::offer_from $::ftt::JFULL ft-cap$n f$n.bin 100 }
+        ::ftt::offer_from $::ftt::JBARE/phone ft-cap4 f4.bin 100
+        ::ftt::offer_from $nurse/kitchen ft-cap5 f5.bin 100
+        ::ftt::offer_from $nurse/kitchen ft-cap6 f6.bin 100
+        set out [lmap n {1 2 3 4 5 6} { ::ftt::answer_to i-ft-cap$n }]
+    } finally {
+        set ::tacky_jinglefile::INCOMING_PER_PEER $per
+        set ::tacky_jinglefile::INCOMING_MAX $all
+    }
+    list $out [lsort [::ftt::sids d]]
+} -result {{result// result// error/wait/resource-constraint error/wait/resource-constraint result// error/wait/resource-constraint} {ft-cap1 ft-cap2 ft-cap5}}
+
 # ---- XEP-0264: the offer's thumbnail -----------------------------------------
 
 set ::ftt::THUMB_B64 UklGRiQAAABXRUJQVlA4
