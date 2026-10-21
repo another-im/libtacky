@@ -83,8 +83,9 @@
 # The disco features are urn:xmpp:stickers:0 and its +notify. A pack is
 # published with publish-options persist_items, max_items max and
 # access_model open (the XEP's SHOULD: others may fetch what we share), and
-# a node that refuses them (precondition-not-met) takes the item with the
-# configuration it has.
+# a node that refuses them (precondition-not-met) is configured to them
+# and takes the item again (pubsub publishItem), without options when the
+# server will not have them.
 #
 # Receiving a sticker is the message module's: a <sticker/> beside a
 # <file-sharing/> marks the row `sticker` 1 with the pack it names
@@ -93,7 +94,6 @@
 snit::type tacky_stickers {
     typevariable NS urn:xmpp:stickers:0
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
-    typevariable NS_PUBSUB_ERRORS http://jabber.org/protocol/pubsub#errors
     typevariable NS_META urn:xmpp:file:metadata:0
     typevariable NS_SFS urn:xmpp:sfs:0
     typevariable NS_HASHES urn:xmpp:hashes:2
@@ -472,7 +472,7 @@ snit::type tacky_stickers {
         # The old item goes only once the new one is on the node, so a
         # refused publish leaves the node with the pack it had (and the next
         # <Ready> publishes the new one again, OnOwnItems).
-        $self Publish $newId $pack "" $replaces
+        $self Publish $newId $pack $replaces
         $client emit stickers <PacksChanged>
         Answer $command $hash
     }
@@ -698,7 +698,7 @@ snit::type tacky_stickers {
                 if {!$published} { $self Published $id $replaces }
             } elseif {!$published} {
                 jlog inform "stickers: the pack $id was never taken by our node; publishing it again"
-                $self Publish $id [::tacky::core::xml::parse $xml] "" $replaces
+                $self Publish $id [::tacky::core::xml::parse $xml] $replaces
             } elseif {$node} {
                 $self Forget $id
                 set changed 1
@@ -753,21 +753,15 @@ snit::type tacky_stickers {
     # the pack is `published` and the item of the pack it took the place of
     # ($replaces, "" for none) is retracted; a refusal leaves it unpublished,
     # for the next <Ready> to publish again (OnOwnItems).
-    method Publish {id pack {fields ""} {replaces ""}} {
-        if {$fields eq ""} { set fields $PublishOptions }
-        if {$fields eq "none"} { set fields {} }
+    method Publish {id pack {replaces ""}} {
         set item [j item -id $id { j #as-is $pack }]
-        $client pubsub publishItem $NS $item $fields \
-            [mymethod OnPublished $id $pack [expr {[llength $fields] > 0}] $replaces]
+        $client pubsub publishItem $NS $item $PublishOptions \
+            [mymethod OnPublished $id $replaces]
     }
 
-    method OnPublished {id pack withOptions replaces stanza} {
+    method OnPublished {id replaces stanza} {
         if {[xsearch $stanza -get @type] ne "error"} {
             $self Published $id $replaces
-            return
-        }
-        if {$withOptions && [llength [xsearch $stanza error precondition-not-met -ns $NS_PUBSUB_ERRORS]]} {
-            $self Publish $id $pack none $replaces
             return
         }
         jlog warn "stickers: could not publish the pack $id: [stanza_error_text $stanza]"

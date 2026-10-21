@@ -333,3 +333,122 @@ test pubsub-private-precondition-with-a-text-max-items-falls-back-to-a-number \
         list $first $second \
             [xsearch $again pubsub publish-options x field @var pubsub#max_items value -get body]
     } -result {max 1000 1000}
+
+# MongooseIM (6.10, mod_pubsub_old) at times answers a fetch of a node's
+# configuration with undefined-condition: the configuration is then
+# submitted as our fields alone, which a service merges into the node's.
+proc undefined_condition {} {
+    return {
+        j error -type wait {
+            j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas
+        }
+    }
+}
+
+# Clear what was written, then answer $req (written before the clear).
+proc clear_and_answer {type script} {
+    set req [lindex [c.conn get_written] end]
+    c.conn clear
+    c.conn feed [uplevel 1 [list j iq -type $type -id [xsearch $req -get @id] $script]]
+    update
+}
+
+proc field_values {x} {
+    set out {}
+    foreach f [xsearch $x field] {
+        lappend out [xsearch $f -get @var] [xsearch $f value -get body]
+    }
+    return $out
+}
+
+test pubsub-private-form-fetch-refused-submits-our-fields-alone \
+    {a refused configuration fetch: the node is configured with a form of our fields alone, whitelist among them, and after the server took it a publish refused again goes out bare} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        answer_last error [undefined_condition]
+        set set_ [lindex [c.conn get_written] end]
+        answer_last result
+        set again [lindex [c.conn get_written] end]
+        answer_last error [precondition_error]
+        set bare [lindex [c.conn get_written] end]
+        answer_last result
+        list [xsearch $set_ -get @type] \
+            [field_values [lindex [xsearch $set_ pubsub configure x] 0]] \
+            [llength [xsearch $again pubsub publish-options]] \
+            [llength [xsearch $bare pubsub publish-options]] [xsearch $::ans -get @type]
+    } -result {set {FORM_TYPE http://jabber.org/protocol/pubsub#node_config pubsub#persist_items true pubsub#max_items max pubsub#access_model whitelist} 1 0 result}
+
+test pubsub-private-never-bare-when-the-fields-alone-are-refused \
+    {the form of our fields alone refused (max_items max, then a number): nothing goes out bare, and the caller hears the first refusal} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        answer_last error [undefined_condition]
+        answer_last error { j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        set second [lindex [c.conn get_written] end]
+        clear_and_answer error { j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        list [xsearch $second pubsub configure x field @var pubsub#max_items value -get body] \
+            [llength [c.conn get_written]] [xsearch $::ans error precondition-not-met -get tag]
+    } -result {1000 0 precondition-not-met}
+
+test pubsub-private-form-without-access-model-submits-our-fields-alone \
+    {a form that offers no access_model field is not trusted to make the node private: our fields alone go up, whitelist among them} \
+    {*}$ps_common -body {
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {}
+        answer_last error [precondition_error]
+        answer_last result {
+            j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                j configure -node test:a {
+                    j x -ns jabber:x:data -type form {
+                        j field -var pubsub#persist_items -type boolean { j value -body 0 }
+                        j field -var pubsub#max_items -type text-single { j value -body 10 }
+                    }
+                }
+            }
+        }
+        set x [lindex [xsearch [lindex [c.conn get_written] end] pubsub configure x] 0]
+        list [xsearch $x -get @type] [dict get [field_values $x] pubsub#access_model]
+    } -result {submit whitelist}
+
+test pubsub-open-item-goes-out-bare-when-the-configuration-is-refused \
+    {publishItem asking access_model open (OMEMO's keys): the node will not be configured, so the item goes out without options all the same} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishItem test:a [j item -id x] {pubsub#access_model open pubsub#max_items max} \
+            {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        answer_last error [undefined_condition]
+        # Refused with max_items max, then with a number.
+        answer_last error { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        answer_last error { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        set bare [lindex [c.conn get_written] end]
+        answer_last result
+        list [xsearch $bare pubsub publish item -get @id] \
+            [llength [xsearch $bare pubsub publish-options]] [xsearch $::ans -get @type]
+    } -result {x 0 result}
+
+test pubsub-presence-item-never-bare-when-the-configuration-is-refused \
+    {publishItem asking a narrower access model than open is not published bare to a node the server would not configure} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishItem test:a [j item -id x] {pubsub#access_model presence} \
+            {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        answer_last error [undefined_condition]
+        clear_and_answer error { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        list [llength [c.conn get_written]] [xsearch $::ans error precondition-not-met -get tag]
+    } -result {0 precondition-not-met}
+
+test pubsub-item-other-refusal-reaches-the-caller \
+    {publishItem refused otherwise than precondition-not-met by a service that may take publish-options: the caller hears it, nothing configured} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishItem test:a [j item -id x] {pubsub#access_model open} \
+            {apply {{s} { set ::ans $s }}}
+        clear_and_answer error { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+        list [llength [c.conn get_written]] [dict get [stanza_error $::ans] condition]
+    } -result {0 forbidden}

@@ -437,7 +437,7 @@ st_stop
 
 # -- review fixes ----------------------------------------------------------------
 
-test stickers-a-refused-publish-keeps-the-old-item {when the server refuses the changed pack's publish the old item is never retracted; a precondition-not-met is retried bare and on its success retracts the item the node still holds (the first, the second never having been taken)} \
+test stickers-a-refused-publish-keeps-the-old-item {when the server refuses the changed pack's publish the old item is never retracted; a precondition-not-met configures the node (our fields alone when its form cannot be read), is refused again as MongooseIM does, goes out bare and on its success retracts the item the node still holds (the first, the second never having been taken)} \
     {*}$common -body {
         set base [st_serve]
         set ::st_routes [dict create /a.webp [list image/webp [webp_bytes 4000]] \
@@ -462,14 +462,26 @@ test stickers-a-refused-publish-keeps-the-old-item {when the server refuses the 
                 j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
             }
         }
+        st_answer [st_last_iq configure] error {
+            j error -type cancel { j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set conf [st_last_iq configure]
+        set access [xsearch $conf pubsub configure x field @var pubsub#access_model value -get body]
+        st_answer $conf
+        st_answer [st_last_iq publish] error {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j precondition-not-met -ns http://jabber.org/protocol/pubsub#errors
+            }
+        }
         set bare [st_last_iq publish]
         set before [st_last_iq retract]
         st_answer $bare
         st_stop
-        list $refused [llength [xsearch $bare pubsub publish-options]] $before \
+        list $refused $access [llength [xsearch $bare pubsub publish-options]] $before \
             [expr {[xsearch [st_last_iq retract] pubsub retract item -get @id] eq $first}] \
             [expr {$second ne $first}]
-    } -result {{} 0 {} 1 1}
+    } -result {{} open 0 {} 1 1}
 
 test stickers-a-huge-size-is-no-size {a stranger's pack whose <size/> is past 2**53 imports with size 0, and on our node it neither stops the packs after it} \
     {*}$common -body {

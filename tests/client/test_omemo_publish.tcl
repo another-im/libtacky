@@ -1,0 +1,195 @@
+# Our OMEMO nodes' publishes (omemo.tcl Publish, through pubsub.tcl
+# publishItem) on a server that refuses publish-options on every node that
+# exists, as MongooseIM 6.10's mod_pubsub_old does, and answers a fetch of a
+# node's configuration with undefined-condition: the device lists and the
+# bundles still go out, the node configured to access_model open (and
+# max_items for :2's bundles) with our fields alone, and the item published
+# without options once the server has taken that configuration. Also the
+# `handle` accessor chatsync signs and checks with.
+#
+# The harness (omemo_harness.tcl) plays the client and the server; its
+# `mongoose 1` gives the server MongooseIM's ways.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::omemoharness
+
+namespace eval ::test::ompub {
+    variable JULIET juliet@capulet.lit/balcony
+    variable JBARE  juliet@capulet.lit
+}
+
+set common [list -setup {
+    omemo_fake_server create srv
+    omemo_test_client create c -jid $::test::ompub::JULIET
+    set ::ompub_log {}
+    set ::ompub_sink [jlog cget -logproc]
+    jlog configure -logproc {apply {{opts} {lappend ::ompub_log $opts}}}
+} -cleanup {
+    jlog configure -logproc $::ompub_sink
+    catch {c destroy}
+    catch {srv destroy}
+    unset -nocomplain ::ompub_log ::ompub_sink
+}]
+
+# Answer what juliet writes until she writes nothing more.
+proc ::test::ompub::settle {} {
+    for {set i 0} {$i < 40} {incr i} {
+        update
+        if {[srv answer c $::test::ompub::JBARE] == 0} { update; break }
+    }
+}
+
+# Bring juliet up against the fake server and forget what that wrote.
+proc ::test::ompub::up {} {
+    c ready
+    settle
+    c clear
+}
+
+proc ::test::ompub::warnings {} {
+    lmap o $::ompub_log {
+        if {[dict get $o -level] ne "warning"} continue
+        dict get $o -text
+    }
+}
+
+# The publishes to $node since $from in the server's log, as withOptions flags.
+proc ::test::ompub::flags {node {from 0}} {
+    lmap e [lrange [srv publish_log] $from end] {
+        if {[lindex $e 1] ne $node} continue
+        lindex $e 3
+    }
+}
+
+# -- handle ---------------------------------------------------------------------
+
+test omemo-handle-appears-at-ready {handle is empty before the identity exists and is the module after, answering for this device} \
+    {*}$common -body {
+        set before [c omemo handle]
+        ::test::ompub::up
+        set h [c omemo handle]
+        list $before [expr {$h ne ""}] [expr {[$h device_id] == [c omemo device_id]}]
+    } -result {{} 1 1}
+
+# -- MongooseIM ----------------------------------------------------------------------
+
+test omemo-publish-first-connect-on-mongooseim {on a fresh account the nodes do not exist yet, so the publishes with options are taken as they are: nothing configured, nothing bare, no warning} \
+    {*}$common -body {
+        srv mongoose 1
+        ::test::ompub::up
+        list [lsort -unique [lmap e [srv publish_log] { lindex $e 3 }]] \
+            [llength [srv configured]] [::test::ompub::warnings]
+    } -result {1 0 {}}
+
+test omemo-publish-bundle-republish-on-mongooseim {our :2 bundle changed on an existing node: refused with options, the node configured to open and max_items max with our fields alone (the form fetch refused), and the bundle published without options lands on the server} \
+    {*}$common -body {
+        srv mongoose 1
+        ::test::ompub::up
+        set node [::xmpp::client::omemo::bundlesNode v2]
+        set dev [c omemo device_id]
+        # What the server holds for this device is not our bundle any more
+        # (a pre-key taken, say): the next PublishBundle writes it.
+        set other [omemo_peer romeo@montague.lit 4242]
+        srv put $::test::ompub::JBARE $node $dev \
+            [::xmpp::client::omemo::bundleToNode [$other bundle v2]]
+        set from [llength [srv publish_log]]
+        c omemo PublishBundle v2
+        ::test::ompub::settle
+        set held [::xmpp::client::omemo::bundleFromNode [srv item $::test::ompub::JBARE $node $dev] v2]
+        set conf [lindex [srv configured] end]
+        $other destroy
+        list [::test::ompub::flags $node $from] [lindex $conf 1] \
+            [dict get [lindex $conf 2] pubsub#access_model] [dict get [lindex $conf 2] pubsub#max_items] \
+            [expr {[dict get $held identity_key] eq [tacky::omemo::ratchet identity_convert \
+                [binary decode hex [c omemo own_fingerprint]] -from legacy -to v2]}] \
+            [::test::ompub::warnings]
+    } -result [list {1 1 0} [::xmpp::client::omemo::bundlesNode v2] open max 1 {}]
+
+test omemo-publish-devicelist-update-on-mongooseim {a device list update on an existing node: configured to open with our fields alone and published without options, the server's list then the new one, and recorded as ours} \
+    {*}$common -body {
+        srv mongoose 1
+        ::test::ompub::up
+        set node [::xmpp::client::omemo::devicesNode v2]
+        set dev [c omemo device_id]
+        set from [llength [srv publish_log]]
+        c omemo PublishDevicelist v2 [list $dev 5151]
+        ::test::ompub::settle
+        set conf [lindex [srv configured] end]
+        list [::test::ompub::flags $node $from] [lindex $conf 1] [lindex $conf 2] \
+            [expr {[lsort [::xmpp::client::omemo::deviceListFromNode \
+                [srv item $::test::ompub::JBARE $node current]]] eq [lsort [list $dev 5151]]}] \
+            [::test::ompub::warnings]
+    } -result [list {1 1 0} [::xmpp::client::omemo::devicesNode v2] {pubsub#access_model open} 1 {}]
+
+test omemo-publish-legacy-devicelist-update-on-mongooseim {the 0.3 device list goes the same way} \
+    {*}$common -body {
+        srv mongoose 1
+        ::test::ompub::up
+        set node [::xmpp::client::omemo::devicesNode legacy]
+        set dev [c omemo device_id]
+        set from [llength [srv publish_log]]
+        c omemo PublishDevicelist legacy [list $dev 5151]
+        ::test::ompub::settle
+        list [::test::ompub::flags $node $from] \
+            [expr {[lsort [::xmpp::client::omemo::deviceListFromNode \
+                [srv item $::test::ompub::JBARE $node current]]] eq [lsort [list $dev 5151]]}]
+    } -result {{1 1 0} 1}
+
+test omemo-publish-refused-otherwise-is-not-retried {a refusal that is no precondition-not-met (forbidden) reaches the module as it is: one publish, a warning, nothing configured} \
+    {*}$common -body {
+        ::test::ompub::up
+        set node [::xmpp::client::omemo::devicesNode v2]
+        srv refuse $node forbidden
+        srv clear_publishes
+        c clear
+        c omemo PublishDevicelist v2 [list [c omemo device_id] 5151]
+        ::test::ompub::settle
+        set pubs [lmap s [c written] {
+            if {[xsearch $s pubsub publish -get @node] ne $node} continue
+            set s
+        }]
+        list [llength $pubs] [llength [lmap s [c written] {
+                if {[xsearch $s pubsub configure] eq ""} continue
+                set s
+            }]] [::test::ompub::warnings]
+    } -result [list 1 0 [list "OMEMO v2 device list publish rejected (auth: forbidden)"]]
+
+# -- our lists wait for every profile's bundle ----------------------------------------
+
+test omemo-publish-lists-wait-for-every-bundle {a new device goes on neither list while one profile's bundle is still going out (a peer speaking both, told by one list, fetches both bundles), and on both once it is up} \
+    {*}$common -body {
+        srv mongoose 1
+        srv hold [::xmpp::client::omemo::bundlesNode v2]
+        c ready
+        ::test::ompub::settle
+        set dev [c omemo device_id]
+        set listed {}
+        foreach p {legacy v2} {
+            set node [srv item $::test::ompub::JBARE [::xmpp::client::omemo::devicesNode $p] current]
+            lappend listed [expr {$node ne "" && $dev in [::xmpp::client::omemo::deviceListFromNode $node]}]
+        }
+        set legacyBundle [srv has $::test::ompub::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]]
+        srv unhold [::xmpp::client::omemo::bundlesNode v2]
+        ::test::ompub::settle
+        foreach p {legacy v2} {
+            set node [srv item $::test::ompub::JBARE [::xmpp::client::omemo::devicesNode $p] current]
+            lappend listed [expr {$node ne "" && $dev in [::xmpp::client::omemo::deviceListFromNode $node]}]
+        }
+        list $legacyBundle $listed
+    } -result {1 {0 0 1 1}}
+
+test omemo-publish-nothing-encrypted-before-we-are-listed {while our lists wait for our bundles nothing is encrypted from this device (a peer would not find it on our lists), and <SelfReady> wakes the held sends once the lists go out} \
+    {*}$common -body {
+        srv hold [::xmpp::client::omemo::bundlesNode v2]
+        set ::ompub_ready 0
+        c bus subscribe ::test::ompub omemo:<SelfReady> {apply {args { incr ::ompub_ready }}}
+        c ready
+        ::test::ompub::settle
+        set before [list [catch {c omemo PlanWith romeo@montague.lit legacy} msg opts] \
+            [dict get $opts -errorcode] [string match "our device is not on our * device list yet" $msg]]
+        set ::ompub_ready 0
+        srv unhold [::xmpp::client::omemo::bundlesNode v2]
+        ::test::ompub::settle
+        catch {c omemo PlanWith romeo@montague.lit legacy} msg
+        list $before [expr {$::ompub_ready > 0}] [string match "our device is not on our*" $msg]
+    } -result {{1 TACKY_OMEMO_NOT_READY 1} 1 0}

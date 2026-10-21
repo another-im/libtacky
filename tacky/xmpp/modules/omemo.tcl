@@ -998,10 +998,18 @@ snit::type tacky_omemo {
     # Whether this device took itself off our lists (retireDevice), until the
     # next <Ready>.
     variable Retired 0
-    # Profile -> whether a list publish waits for our bundle under it, which
+    # Profile -> whether a list publish waits for our bundle under it (1, or
+    # `label` for a list to republish under our label alone), which
     # is checked and published first at a connect (PublishBundle holdList):
-    # peers told of the device by the list fetch the bundle at once.
+    # peers told of the device by the list fetch the bundle at once. Every
+    # held list waits for every held profile's bundle (BundlesUp, the
+    # profiles whose bundle is up): a peer speaking both, told of the device
+    # by one list, fetches the other profile's bundle too, and one fetched
+    # before ours is up left it holding a key that was not this device's
+    # (MongooseIM, where our :2 bundle's publish takes a configure and two
+    # publishes).
     variable ListHeld {}
+    variable BundlesUp {}
     # {jid device profile} -> whether a peer device's bundle that could not be
     # had this connection failed a send's own fetch, after which sends give up
     # on it (RefetchForSend); the ones a send is fetching again; and the
@@ -1475,6 +1483,7 @@ snit::type tacky_omemo {
         $self StopAwaitingNewDevice
         $self DropRetries ListRetries
         $self CancelOwnGone
+        set BundlesUp {}
         foreach v {Lists Labels ListWaiters BundleWaiters ListHeld BundleUnavailable SendRefetch
                 PostponedHeals PostponedBeats Rooms Bundles} {
             set $v [dict create]
@@ -1672,13 +1681,18 @@ snit::type tacky_omemo {
                 } else {
                     $self PublishDevicelist $p [linsert $devices end $Device]
                 }
-            } elseif {$p eq "v2" && !$Retired && !$LabelFixed && ![dict exists $ListHeld $p]
+            } elseif {$p eq "v2" && !$Retired && !$LabelFixed
                     && [dict getdef [dict getdef [dict getdef $Labels $accountJid {}] $Device {}] label ""]
                         ne [$self OwnLabel]} {
                 # Listed, but not under our label (renamed while offline, or a
-                # list another client rewrote).
+                # list another client rewrote); a list held goes out with it
+                # once released.
                 set LabelFixed 1
-                $self PublishDevicelist $p $devices
+                if {![dict exists $ListHeld $p]} {
+                    $self PublishDevicelist $p $devices
+                } elseif {[dict get $ListHeld $p] eq "0"} {
+                    dict set ListHeld $p label
+                }
             }
             $self WarmBundles $jid $p $devices
             $self PruneIdleOwn $p $devices
@@ -1765,7 +1779,7 @@ snit::type tacky_omemo {
         }
     }
 
-    method PublishDevicelist {p devices {withOptions 1}} {
+    method PublishDevicelist {p devices} {
         # What a wipe in flight takes off stays off, whatever list this was
         # built from.
         set devices [lmap d $devices {
@@ -1774,7 +1788,7 @@ snit::type tacky_omemo {
         }]
         set labels [expr {[prof $p labels] ? [$self ListLabels $devices] : {}}]
         set item [deviceListToNode $p $devices $labels]
-        $self Publish [devicesNode $p] current $item $withOptions 0 \
+        $self Publish [devicesNode $p] current $item 0 \
             [mymethod OnDevicelistPublished $p $devices $labels]
     }
 
@@ -1850,17 +1864,14 @@ snit::type tacky_omemo {
 
     # Recorded only on the ack, so a publish that failed is made again at the
     # next +notify or connect.
-    method OnDevicelistPublished {p devices labels withOptions stanza} {
-        set node [devicesNode $p]
+    method OnDevicelistPublished {p devices labels stanza} {
         if {[xsearch $stanza -get @type] ne "error"} {
             dict set Lists [list $accountJid $p] $devices
             if {[prof $p labels]} { dict set Labels $accountJid $labels }
-            if {!$withOptions} { $self MakeNodeOpen $node }
             return
         }
         jlog warn "OMEMO $p device list publish rejected\
             ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
-        if {$withOptions} { $self PublishDevicelist $p $devices 0 }
     }
 
     # =====================================================================
@@ -1868,82 +1879,23 @@ snit::type tacky_omemo {
     # =====================================================================
 
     # Publish $item under $node with an open access model, so peers not
-    # subscribed to our presence can read our keys. A server that refuses
-    # publish-options gets a bare publish and then a node configuration
-    # (MakeNodeOpen). $maxItems asks for max_items=max, which :2's one bundles
-    # node needs.
-    method Publish {node itemId item withOptions maxItems onDone} {
-        $client iq request -type set -payload [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
-            j publish -node $node {
-                j item -id $itemId { j #as-is $item }
-            }
-            if {$withOptions} {
-                j publish-options {
-                    j x -ns jabber:x:data -type submit {
-                        j field -var FORM_TYPE -type hidden {
-                            j value -body "http://jabber.org/protocol/pubsub#publish-options"
-                        }
-                        j field -var pubsub#access_model { j value -body open }
-                        if {$maxItems} {
-                            j field -var pubsub#max_items { j value -body max }
-                        }
-                    }
-                }
-            }
-        }] -command [mymethod OnPublished $Generation $onDone $withOptions $node]
+    # subscribed to our presence can read our keys, through pubsub
+    # publishItem: a node that refuses the options (one made otherwise, or
+    # MongooseIM's, which refuses them on every node that exists) is
+    # configured to them and published again, and goes out without options
+    # when the server will not have them. $maxItems asks for max_items=max,
+    # which :2's one bundles node needs.
+    method Publish {node itemId item maxItems onDone} {
+        set fields {pubsub#access_model open}
+        if {$maxItems} { lappend fields pubsub#max_items max }
+        $client pubsub publishItem $node [j item -id $itemId { j #as-is $item }] $fields \
+            [mymethod OnPublished $Generation $onDone $node]
     }
 
     # A publish's ack, to $onDone unless the connection it belongs to is gone.
-    method OnPublished {gen onDone withOptions node stanza} {
+    method OnPublished {gen onDone node stanza} {
         if {[$self Stale $gen "publish of $node"]} return
-        {*}$onDone $withOptions $stanza
-    }
-
-    # Widen a node published bare: at the default access model only our
-    # presence subscribers could read it.
-    method MakeNodeOpen {node} {
-        $client iq request -type get -payload \
-            [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER { j configure -node $node }] \
-            -command [mymethod OnNodeConfigForm $node]
-    }
-
-    method OnNodeConfigForm {node stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} {
-            jlog warn "$node config fetch rejected ([xsearch $stanza error * -gather tag])"
-            return
-        }
-        set formNode [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
-        if {$formNode eq ""} {
-            jlog warn "$node config carries no form; access model left alone"
-            return
-        }
-        set form [::tacky::forms::parse $formNode]
-        set access ""
-        foreach f [dict get $form fields] {
-            if {[dict get $f var] eq "pubsub#access_model"} {
-                set access [lindex [dict get $f value] 0]
-            }
-        }
-        if {$access eq "open"} return
-        if {$access eq ""} {
-            jlog warn "$node config offers no access_model field"
-            return
-        }
-        $client iq request -type set -payload \
-            [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER {
-                j configure -node $node {
-                    j #as-is [::tacky::forms::serialize \
-                        [::tacky::forms::apply $form {pubsub#access_model open}]]
-                }
-            }] -command [mymethod OnNodeOpened $node]
-    }
-
-    method OnNodeOpened {node stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} {
-            jlog debug "$node widened to access_model=open"
-            return
-        }
-        jlog warn "$node access_model=open rejected ([xsearch $stanza error * -gather tag])"
+        {*}$onDone $stanza
     }
 
     # =====================================================================
@@ -1973,7 +1925,7 @@ snit::type tacky_omemo {
                 if {$holdList} { $self ReleaseOwnList $p }
                 return
             }
-            $self DoPublishBundle $p $local 1 $holdList
+            $self DoPublishBundle $p $local $holdList
             return
         }
         set server [$self FindBundle $stanza $p $Device]
@@ -1982,7 +1934,7 @@ snit::type tacky_omemo {
             if {$holdList} { $self ReleaseOwnList $p }
             return
         }
-        $self DoPublishBundle $p $local 1 $holdList
+        $self DoPublishBundle $p $local $holdList
     }
 
     # Our bundle as bundleFromNode reads one: the ratchet's keys, each in
@@ -2003,48 +1955,51 @@ snit::type tacky_omemo {
             }]
     }
 
-    # The element is built once per attempt, so a retry without options
-    # republishes the same.
-    method DoPublishBundle {p bundle {withOptions 1} {holdList 0}} {
+    method DoPublishBundle {p bundle {holdList 0}} {
         set perDevice [prof $p perDevice]
         $self Publish [bundlesNode $p $Device] [expr {$perDevice ? "current" : $Device}] \
-            [bundleToNode $bundle] $withOptions [expr {!$perDevice}] \
-            [mymethod OnBundlePublished $p $bundle $holdList]
+            [bundleToNode $bundle] [expr {!$perDevice}] \
+            [mymethod OnBundlePublished $p $holdList]
     }
 
-    method OnBundlePublished {p bundle holdList withOptions stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} {
-            if {$Keys eq ""} return
-            if {!$withOptions} {
-                $self MakeNodeOpen [bundlesNode $p $Device]
-            }
-            if {$holdList} { $self ReleaseOwnList $p }
+    method OnBundlePublished {p holdList stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            jlog warn "OMEMO $p bundle publish rejected\
+                ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
+        } elseif {$Keys eq ""} {
             return
         }
-        jlog warn "OMEMO $p bundle publish rejected\
-            ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
-        if {$withOptions} {
-            $self DoPublishBundle $p $bundle 0 $holdList
-            return
-        }
-        # Refused twice: the list goes out all the same rather than leave this
+        # Refused: the list goes out all the same rather than leave this
         # device off it.
         if {$holdList} { $self ReleaseOwnList $p }
     }
 
-    # Our bundle under $p is up (or will not be): the list held for it goes
-    # out if one waits, built from the list as it stands now, less this
-    # connection's prunes, with this device on it unless retired.
+    # Our bundle under $p is up (or will not be). Once every held profile's
+    # is, each list held goes out if one waits, built from the list as it
+    # stands now, less this connection's prunes, with this device on it
+    # unless retired.
     method ReleaseOwnList {p} {
         if {![dict exists $ListHeld $p]} return
-        set waiting [dict get $ListHeld $p]
-        dict unset ListHeld $p
-        if {!$waiting || $Keys eq ""} return
-        set devices [dict getdef $Lists [list $accountJid $p] {}]
-        set pruned [dict getdef $OwnPruned $p {}]
-        set out [lmap d $devices { if {$d in $pruned} continue; set d }]
-        if {!$Retired && $Device ni $out} { lappend out $Device }
-        if {$out ne $devices} { $self PublishDevicelist $p $out }
+        if {$p ni $BundlesUp} { lappend BundlesUp $p }
+        foreach q [dict keys $ListHeld] {
+            if {$q ni $BundlesUp} return
+        }
+        set held $ListHeld
+        set ListHeld {}
+        set BundlesUp {}
+        set woken 0
+        dict for {q waiting} $held {
+            if {$waiting eq "0" || $Keys eq ""} continue
+            set devices [dict getdef $Lists [list $accountJid $q] {}]
+            set pruned [dict getdef $OwnPruned $q {}]
+            set out [lmap d $devices { if {$d in $pruned} continue; set d }]
+            if {!$Retired && $Device ni $out} { lappend out $Device }
+            if {$out ne $devices || $waiting eq "label"} { $self PublishDevicelist $q $out }
+            if {$waiting eq "1"} { set woken 1 }
+        }
+        # The sends RequireOwnListed held go out behind the lists' publishes
+        # on the stream, so the server has us listed before a peer reads them.
+        if {$woken} { $client bus publish omemo:<SelfReady> }
     }
 
     # One republish per burst of pre-key messages, not one per message.
@@ -3439,6 +3394,20 @@ snit::type tacky_omemo {
         return [::tacky::xmpp::sce::serialize $env]
     }
 
+    # Nothing is encrypted from this device while a list of ours that is to
+    # name it waits for our bundles (ListHeld): a peer finds a sender by our
+    # lists, and one that read them before we are on them cannot open what
+    # we sent. ReleaseOwnList's <SelfReady> wakes the sends held.
+    method RequireOwnListed {} {
+        dict for {p waiting} $ListHeld {
+            if {$waiting eq "1" && !$Retired
+                    && $Device ni [dict getdef $Lists [list $accountJid $p] {}]} {
+                return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                    "our device is not on our $p device list yet"
+            }
+        }
+    }
+
     # The plan for $chatJid's devices and ours under $ps, or raise as
     # encrypt_message does. A list still to come is fetched and holds the
     # send; so are missing bundles, ahead of the queue. A peer reached by no
@@ -3449,6 +3418,7 @@ snit::type tacky_omemo {
             return -code error -errorcode TACKY_OMEMO_NOT_READY "OMEMO account not initialised yet"
         }
         set chatJid [jid bare $chatJid]
+        $self RequireOwnListed
         # Our own lists and the plan take every profile allowed, so our
         # devices are reached whichever the peer's speak.
         $self RequirePeerDevices $chatJid $ps
@@ -4808,6 +4778,7 @@ snit::type tacky_omemo {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
         }
+        $self RequireOwnListed
         set reasons [$self RoomReasons $room]
         if {[llength $reasons]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
@@ -5344,25 +5315,8 @@ snit::type tacky_omemo {
         }
         # Every other entry and label as published: only the wiped go.
         set labels [dict filter $labels script {dev entry} { expr {$dev in $left} }]
-        $self Publish $node current [deviceListToNode $p $left $labels] 1 0 \
-            [mymethod OnWipeOwnListPublished $p $left $off $labels]
-    }
-
-    method OnWipeOwnListPublished {p left off labels withOptions stanza} {
-        if {$withOptions && [xsearch $stanza -get @type] eq "error"} {
-            # As PublishDevicelist: refused with options, published bare and
-            # the node opened.
-            jlog warn "OMEMO $p device list publish (wipe) rejected with options\
-                ([xsearch $stanza error * -gather tag]); publishing bare"
-            $self Publish [devicesNode $p] current \
-                [deviceListToNode $p $left $labels] 0 0 \
-                [mymethod OnWipeOwnListPublished $p $left $off $labels]
-            return
-        }
-        if {!$withOptions && [xsearch $stanza -get @type] ne "error"} {
-            $self MakeNodeOpen [devicesNode $p]
-        }
-        $self OnWipeOwnList $p $left $off $stanza
+        $self Publish $node current [deviceListToNode $p $left $labels] 0 \
+            [mymethod OnWipeOwnList $p $left $off]
     }
 
     method OnWipeOwnList {p left off stanza} {

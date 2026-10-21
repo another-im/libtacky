@@ -59,6 +59,18 @@ namespace eval ::test::p2p_int {
         [tacky client $ROMEO] jinglefile set_transports -transports {}
         await_sole_device $ROMEO $JULIET
         await_sole_device $JULIET $ROMEO
+        # A data channel's DTLS fingerprint is sealed with OMEMO whatever
+        # the chat's switch (jinglefile.tcl WithSealed), so each needs the
+        # other's device on its lists: a device fresh on the server goes on
+        # them only once its bundles are up (omemo.tcl ListHeld), a few
+        # round trips more on MongooseIM, and a send before that found no
+        # device to seal for and went by upload.
+        foreach {c peer} [list [tacky client $ROMEO] $JULIET [tacky client $JULIET] $ROMEO] {
+            set ::test::p2p_int::_prep 0
+            $c omemo prepare_chat -jid $peer -command {apply {args { set ::test::p2p_int::_prep 1 }}}
+            if {!$::test::p2p_int::_prep} { vwait ::test::p2p_int::_prep }
+            waitUntil {![catch {$c omemo keyTransport $peer 16}] && ![catch {$c omemo PlanWith $peer v2}]} 20000
+        }
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value $omemo
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value $omemo
     }

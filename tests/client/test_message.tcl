@@ -7298,7 +7298,7 @@ test message-mds-published-when-markers-are-off \
     } -result {1 0}
 
 test message-mds-precondition-not-met-configures-the-node-and-publishes-again \
-    {a node configured otherwise is configured to the XEP-0490 options once and the item published again} \
+    {a node configured otherwise is configured to the XEP-0490 options (our fields alone, the form refused as MongooseIM may) and the item published again; refused again after that, as MongooseIM does, it goes out without options} \
     {*}$msg_common \
     -body {
         msg_store [list [msg_msg timestamp 5100000 origin_id oid1 server_id sid1]]
@@ -7312,18 +7312,23 @@ test message-mds-precondition-not-met-configures-the-node-and-publishes-again \
             }]
         }}}
         {*}$refuse [lindex [mds_publishes] 0]
+        set get [lindex [$::_client conn get_written] end]
+        $::_client iq feed [j iq -type error -id [xsearch $get -get @id] {
+            j error -type cancel { j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
         set conf [lindex [$::_client conn get_written] end]
         set node [xsearch $conf pubsub -ns http://jabber.org/protocol/pubsub#owner configure -get @node]
         set access [xsearch $conf pubsub -ns http://jabber.org/protocol/pubsub#owner configure x \
             field @var pubsub#access_model value -get body]
         $::_client iq feed [j iq -type result -id [xsearch $conf -get @id]]
         set n [llength [mds_publishes]]
-        # Refused again: no second round.
         set again [lindex [mds_publishes] end]
         $::_client conn clear
         {*}$refuse $again
-        list $node $access $n [llength [$::_client conn get_written]]
-    } -result {urn:xmpp:mds:displayed:0 whitelist 2 0}
+        set bare [lindex [mds_publishes] end]
+        list [xsearch $get -get @type] $node $access $n [llength [$::_client conn get_written]] \
+            [llength [xsearch $bare pubsub publish-options]]
+    } -result {get urn:xmpp:mds:displayed:0 whitelist 2 1 0}
 
 test message-mds-not-published-where-pep-has-no-publish-options \
     {a PEP service known not to take publish-options gets no read point, since its default node is public to contacts} \
