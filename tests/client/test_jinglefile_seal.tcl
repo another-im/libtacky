@@ -1,0 +1,618 @@
+# The security of a direct file transfer (jinglefile.tcl, "Sealed DTLS
+# fingerprints" and the JET header): the data channel's DTLS fingerprint
+# sealed with OMEMO both ways, and JET-OMEMO 2 (urn:tacky:jingle:jet-omemo:2,
+# docs/proposals/jet-omemo-2.md), the file's key in an OMEMO 2 envelope.
+# Two real tacky_clients -- juliet (c) and romeo (c2) -- each on a mock conn,
+# with real ratchets on both ends over the harness's fake PEP service, so
+# what one seals the other opens with its own keys and nothing else. This
+# file plays both servers, carrying every stanza (and changing one in
+# flight where a case says a server would). The media is tacky::mockrtc:
+# the SDP a data-only pc would produce is fed as the local description,
+# and the SDP the backend is given can be read back.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::mockrtc
+package require tacky::omemoharness
+
+namespace eval ::fs {
+    variable JBARE juliet@capulet.lit
+    variable JFULL juliet@capulet.lit/balcony
+    variable RBARE romeo@montague.lit
+    variable RFULL romeo@montague.lit/garden
+    variable NS_JINGLE urn:xmpp:jingle:1
+    variable NS_DC  urn:xmpp:jingle:transports:webrtc-datachannel:1
+    variable NS_ICE urn:xmpp:jingle:transports:ice-udp:1
+    variable NS_DTLS urn:xmpp:jingle:apps:dtls:0
+    variable NS_SEALED http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
+    variable NS_JET urn:xmpp:jingle:jet:0
+    variable NS_JET2 urn:tacky:jingle:jet-omemo:2
+    variable NS_SEAL urn:tacky:jingle:dtls-omemo:0
+    variable NS_V2 urn:xmpp:omemo:2
+    variable NS_LEGACY eu.siacs.conversations.axolotl
+    variable AES128 urn:xmpp:ciphers:aes-128-gcm-nopadding:0
+    variable AES256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
+    variable OFFER_FP AA:BB:CC:DD
+    variable ANSWER_FP 11:22:33:44
+}
+set ::fs::root [file join [temporaryDirectory] fs]
+
+mockrtc::install
+
+set fs_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
+    -host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
+    -owner ::tacky -data-dir [file join $::fs::root c data] \
+    -cache-dir [file join $::fs::root c cache]] \
+    -bound-jid $::fs::JFULL -extra-setup {
+    file delete -force -- $::fs::root
+    foreach who {c c2} { foreach d {data cache} { file mkdir [file join $::fs::root $who $d] } }
+    mockrtc::reset
+    tacky_client c2 -host montague.lit -port 5222 \
+        -username romeo -password pass -resource garden -owner ::tacky \
+        -data-dir [file join $::fs::root c2 data] -cache-dir [file join $::fs::root c2 cache]
+    c2.conn configure -bound-jid $::fs::RFULL
+    c2.conn fire_ready 0
+    omemo_fake_server ::fs_pep
+    set ::fs_wire {}
+    set ::fs_tamper ""
+    set ::fs_done {}
+    fs_settle
+    catch {tacky setting set -key file_transfer_p2p -value ""}
+    catch {tacky setting set -key attachment_autofetch_max -value ""}
+    set ::tacky_message::DirectEverywhereForTest 1
+    c roster StoreItem [j item -jid $::fs::RBARE -subscription both]
+    c2 roster StoreItem [j item -jid $::fs::JBARE -subscription both]
+    # Each learns the other's real caps over the relay.
+    c.conn feed [j presence -from $::fs::RFULL { j #as-is [c2 caps cNode] }]
+    c2.conn feed [j presence -from $::fs::JFULL { j #as-is [c caps cNode] }]
+    fs_settle
+    # Both have each other's keys under both profiles.
+    foreach ps {v2 legacy} {
+        fs_wait {![catch {c omemo PlanWith $::fs::RBARE $ps}]
+            && ![catch {c2 omemo PlanWith $::fs::JBARE $ps}]}
+    }
+    set ::fs_wire {}
+    # A seal waiting for keys retries every step; the relay answers within
+    # the millisecond, so the step is shortened rather than slept through.
+    set ::fs_step $::tacky_jinglefile::SEAL_WAIT_STEP_MS
+    set ::tacky_jinglefile::SEAL_WAIT_STEP_MS 1
+} -extra-cleanup {
+    set ::tacky_jinglefile::SEAL_WAIT_STEP_MS $::fs_step
+    c2 destroy
+    ::fs_pep destroy
+    file delete -force -- $::fs::root
+}]
+
+# -- The two servers -----------------------------------------------------
+
+# $::fs_tamper, when set, is a command prefix given {src stanza} that
+# returns the stanza to deliver ("" drops it): a server in the middle.
+proc fs_relay {src srcFull dst dstBare} {
+    set written [$src.conn get_written]
+    if {![llength $written]} return
+    $src.conn clear
+    foreach st $written {
+        set to ""
+        if {[dict exists $st attrs to]} { set to [dict get $st attrs to] }
+        set serverBound [expr {$to eq "" || [string first @ $to] < 0}]
+        if {[dict get $st tag] eq "iq" && [llength [xsearch $st pubsub]]} {
+            set owner [expr {$serverBound ? [jid bare $srcFull] : [jid bare $to]}]
+            set reply [::fs_pep Reply $st $owner]
+            if {$reply ne ""} {
+                $src.conn feed $reply
+                continue
+            }
+        }
+        if {$serverBound} {
+            fs_answer_server $src $srcFull $st
+            continue
+        }
+        if {[jid bare $to] ne $dstBare} continue
+        dict set st attrs from $srcFull
+        if {$::fs_tamper ne ""} {
+            set st [{*}$::fs_tamper $src $st]
+            if {$st eq ""} continue
+        }
+        lappend ::fs_wire [list $src $st]
+        $dst.conn feed $st
+    }
+}
+
+proc fs_answer_server {src srcFull st} {
+    if {[dict get $st tag] ne "iq"} return
+    if {![llength [dict get $st children]]} return
+    set child [lindex [dict get $st children] 0]
+    if {[dict get $child tag] ne "services"} return
+    jid explode $srcFull e
+    $src.conn feed [j iq -type result -from $e(domain) -to $srcFull \
+        -id [dict get $st attrs id] {
+        j services -ns urn:xmpp:extdisco:2
+    }]
+}
+
+proc fs_pump {} {
+    fs_relay c  $::fs::JFULL c2 $::fs::RBARE
+    fs_relay c2 $::fs::RFULL c  $::fs::JBARE
+    update
+}
+
+proc fs_settle {} {
+    set quiet 0
+    for {set i 0} {$i < 200 && $quiet < 3} {incr i} {
+        set before [llength $::fs_wire]
+        set w [concat [c.conn get_written] [c2.conn get_written]]
+        fs_pump
+        if {[llength $::fs_wire] == $before && ![llength $w]} { incr quiet } else { set quiet 0 }
+    }
+}
+
+proc fs_wait {cond {rounds 400}} {
+    for {set i 0} {$i < $rounds} {incr i} {
+        if {[uplevel 1 [list expr $cond]]} { return 1 }
+        fs_pump
+        after 1
+    }
+    return [uplevel 1 [list expr $cond]]
+}
+
+# -- Files, sessions, the wire ---------------------------------------------
+
+proc fs_bytes {n} {
+    set l {}
+    for {set i 0} {$i < $n} {incr i} { lappend l [expr {($i * 13 + $i / 7) % 256}] }
+    return [binary format c* $l]
+}
+
+proc fs_write_file {name n} {
+    set path [file join $::fs::root $name]
+    set f [open $path wb]
+    puts -nonewline $f [fs_bytes $n]
+    close $f
+    return $path
+}
+
+proc fs_sids {who} { return [dict keys [$who jinglefile sessions]] }
+proc fs_session {who sid} { return [dict get [$who jinglefile sessions] $sid] }
+proc fs_pc {who sid} { return [dict get [fs_session $who $sid] pc] }
+
+# What libdatachannel writes for a data-only pc, with $fp as its
+# fingerprint.
+proc fs_sdp {type fp} {
+    set setup [expr {$type eq "offer" ? "actpass" : "active"}]
+    return [join [list "v=0" "o=- 1 1 IN IP4 0.0.0.0" "s=-" "t=0 0" \
+        "a=group:BUNDLE 0" \
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel" \
+        "c=IN IP4 0.0.0.0" \
+        "a=ice-ufrag:abcd" "a=ice-pwd:xyzxyzxyzxyzxyzxyzxyzx" "a=ice-options:trickle" \
+        "a=fingerprint:sha-256 $fp" "a=setup:$setup" "a=mid:0" \
+        "a=sctp-port:5000" "a=max-message-size:262144"] "\r\n"]\r\n
+}
+
+# The jingle payloads $who sent with $action, as the peer received them.
+proc fs_jingles {who action} {
+    set out {}
+    foreach entry $::fs_wire {
+        lassign $entry src st
+        if {$src ne $who} continue
+        set jg [xsearch $st jingle -ns $::fs::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq $action} { lappend out $jg }
+    }
+    return $out
+}
+
+proc fs_reason {who} {
+    set jg [lindex [fs_jingles $who session-terminate] 0]
+    if {$jg eq ""} { return "" }
+    return [lindex [xsearch $jg reason * -get tag] 0]
+}
+
+# The fingerprints in a jingle's data-channel transport: {plain sealed},
+# each the count of <fingerprint/> in that form.
+proc fs_fingerprints {jg} {
+    set ice [xsearch $jg content transport -ns $::fs::NS_DC transport -ns $::fs::NS_ICE -get node]
+    list [llength [xsearch $ice fingerprint -ns $::fs::NS_DTLS]] \
+        [llength [xsearch $ice fingerprint -ns $::fs::NS_SEALED encrypted]]
+}
+
+# The SDPs the backend was given as the remote description, in order.
+proc fs_remote_sdps {} {
+    lmap call [mockrtc::calls set-remote-description] { join $call " " }
+}
+
+# Whether one of the remote SDPs carries fingerprint $fp in the clear.
+proc fs_backend_got {fp} {
+    foreach sdp [fs_remote_sdps] {
+        if {[string first "a=fingerprint:sha-256 $fp" $sdp] >= 0} { return 1 }
+    }
+    return 0
+}
+
+# juliet sends $path to romeo's device directly (-encrypt as given), up to
+# her offer on the wire. Returns the sid.
+proc fs_offer {path {encrypt 0}} {
+    set ok [c jinglefile send -id [clock microseconds] -chat $::fs::RBARE -to $::fs::RFULL \
+        -path $path -encrypt $encrypt -command {apply {{args} { lappend ::fs_done $args }}}]
+    if {!$ok} { return "" }
+    fs_pump
+    set sid [lindex [fs_sids c] 0]
+    mockrtc::fire [fs_pc c $sid] localDescription sdp [fs_sdp offer $::fs::OFFER_FP] sdpType offer
+    fs_wait {[llength [fs_jingles c session-initiate]] > 0 || [llength $::fs_done] > 0} 100
+    return $sid
+}
+
+# romeo's answer, once his pc exists; then both channels open and the bytes
+# cross.
+proc fs_answer_and_stream {sid} {
+    fs_wait {[dict exists [c2 jinglefile sessions] $sid] && [fs_pc c2 $sid] ne ""} 100
+    mockrtc::fire [fs_pc c2 $sid] localDescription sdp [fs_sdp answer $::fs::ANSWER_FP] sdpType answer
+    fs_wait {[llength [fs_jingles c2 session-accept]] > 0 || ![dict exists [c2 jinglefile sessions] $sid]} 100
+    if {![dict exists [c jinglefile sessions] $sid] || ![dict exists [c2 jinglefile sessions] $sid]} return
+    set dpc [fs_pc c2 $sid]
+    set cpc [fs_pc c $sid]
+    foreach pc [list $dpc $cpc] {
+        mockrtc::fire $pc dataChannel state open label file
+        mockrtc::fire $pc dataLow
+    }
+    update
+    foreach chunk [mockrtc::sent $cpc] {
+        mockrtc::fire $dpc dataMessage bytes $chunk
+        update
+    }
+    fs_wait {[llength [fs_sids c]] == 0 && [llength [fs_sids c2]] == 0} 200
+}
+
+# Rewrite every jingle of $action from $who with $script, which sees the
+# jingle node as `jg` and leaves it changed in `jg`.
+proc fs_tamper_with {who action script} {
+    set ::fs_tamper [list apply {{who action script src st} {
+        if {$src ne $who} { return $st }
+        set jg [xsearch $st jingle -ns $::fs::NS_JINGLE -get node]
+        if {$jg eq "" || [xsearch $jg -get @action] ne $action} { return $st }
+        set jg [apply [list {jg} "$script\nreturn \$jg"] $jg]
+        # The jingle is the iq's only child.
+        dict set st children [list $jg]
+        return $st
+    }} $who $action $script]
+}
+
+# Run $body with jinglefile's PeerFeatures, for both clients, filtered:
+# $filter, given {full features}, returns the features to see.
+proc fs_with_features {filter body} {
+    rename ::tacky_jinglefile::Snit_methodPeerFeatures ::tacky_jinglefile::Snit_methodPeerFeatures.real
+    proc ::tacky_jinglefile::Snit_methodPeerFeatures {type selfns win self full} [format {
+        set f [::tacky_jinglefile::Snit_methodPeerFeatures.real $type $selfns $win $self $full]
+        return [{*}%s $full $f]
+    } [list $filter]]
+    try {
+        uplevel 1 $body
+    } finally {
+        rename ::tacky_jinglefile::Snit_methodPeerFeatures {}
+        rename ::tacky_jinglefile::Snit_methodPeerFeatures.real ::tacky_jinglefile::Snit_methodPeerFeatures
+    }
+}
+
+# A node's children with each <transport xmlns=dc> mapped through $cmd.
+proc fs_map_ice {jg cmd} {
+    set contents {}
+    foreach c [dict get $jg children] {
+        if {[dict get $c tag] eq "content"} {
+            set kids {}
+            foreach w [dict get $c children] {
+                if {[dict get $w tag] eq "transport" && [dict get $w ns] eq $::fs::NS_DC} {
+                    set wk {}
+                    foreach k [dict get $w children] {
+                        if {[dict get $k ns] eq $::fs::NS_ICE} { set k [{*}$cmd $k] }
+                        lappend wk $k
+                    }
+                    dict set w children $wk
+                }
+                lappend kids $w
+            }
+            dict set c children $kids
+        }
+        lappend contents $c
+    }
+    dict set jg children $contents
+    return $jg
+}
+
+# -- The features -----------------------------------------------------------
+
+test jinglefile-seal-features {JET-OMEMO 2, both ciphers and the DTLS seal are advertised beside XEP-0396} \
+    {*}$fs_env -body {
+    set feats [xsearch [c caps BuildQueryNode] feature -gather @var]
+    lmap f [list $::fs::NS_JET urn:xmpp:jingle:jet-omemo:0 $::fs::NS_JET2 \
+            $::fs::AES128 $::fs::AES256 $::fs::NS_SEAL] {
+        expr {$f in $feats}
+    }
+} -result {1 1 1 1 1 1}
+
+test jinglefile-seal-jet2-needs-omemo2 {JET-OMEMO 2 is had only while the omemo module speaks OMEMO 2} \
+    {*}$fs_env -body {
+    set with [c jinglefile HaveJet2]
+    set saved $::xmpp::client::omemo::PROFILES
+    set ::xmpp::client::omemo::PROFILES {legacy}
+    try {
+        set without [c jinglefile HaveJet2]
+        set prof [c jinglefile JetProfile $::fs::RFULL]
+    } finally {
+        set ::xmpp::client::omemo::PROFILES $saved
+    }
+    list $with $without $prof
+} -result [list 1 0 [list legacy $::fs::AES128]]
+
+# -- Sealed DTLS fingerprints ----------------------------------------------
+
+test jinglefile-seal-both-ways {in a plaintext chat with OMEMO devices, both fingerprints cross sealed and reach the backend in the clear} \
+    {*}$fs_env -body {
+    c omemo set_enabled -jid $::fs::RBARE -value 0
+    c2 omemo set_enabled -jid $::fs::JBARE -value 0
+    set path [fs_write_file plain.bin 3000]
+    set sid [fs_offer $path]
+    fs_answer_and_stream $sid
+    set init [lindex [fs_jingles c session-initiate] 0]
+    set acc [lindex [fs_jingles c2 session-accept] 0]
+    set att [lindex [dict get [lindex [c2 message messagestore rows $::fs::JBARE] 0] attachments] 0]
+    list initiate [fs_fingerprints $init] accept [fs_fingerprints $acc] \
+        backend [fs_backend_got $::fs::OFFER_FP] [fs_backend_got $::fs::ANSWER_FP] \
+        security [llength [xsearch $init content security]] \
+        done [lmap d $::fs_done { lindex $d 0 }] [expr {[dict get $att url] ne ""}]
+} -result [list initiate {0 1} accept {0 1} backend 1 1 security 0 done ok 1]
+
+test jinglefile-seal-records-the-device {the session names the device that sealed the peer's fingerprint} \
+    {*}$fs_env -body {
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    fs_wait {[dict exists [c2 jinglefile sessions] $sid] && [fs_pc c2 $sid] ne ""} 100
+    set s [fs_session c2 $sid]
+    list [dict get $s seal] [expr {[dict get $s dtls_device] == [c omemo device_id]}] \
+        [expr {[dict get $s dtls_trust] ne ""}]
+} -result {1 1 1}
+
+test jinglefile-seal-unopenable-fails-closed {a sealed fingerprint that will not open ends the offer security-error before any row, and the sender uploads} \
+    {*}$fs_env -body {
+    # A server that swaps the sealed fingerprint's ciphertext.
+    fs_tamper_with c session-initiate {
+        set jg [fs_map_ice $jg {apply {{ice} {
+            set kids {}
+            foreach k [dict get $ice children] {
+                if {[dict get $k tag] eq "fingerprint"} {
+                    set enc [xsearch $k encrypted -get node]
+                    set p [xsearch $enc payload -get node]
+                    set bytes [binary decode base64 [dict get $p body]]
+                    set bytes [string reverse $bytes]
+                    set kids2 {}
+                    foreach e [dict get $enc children] {
+                        if {[dict get $e tag] eq "payload"} { dict set e body [binary encode base64 $bytes] }
+                        lappend kids2 $e
+                    }
+                    dict set enc children $kids2
+                    dict set k children [list $enc]
+                }
+                lappend kids $k
+            }
+            dict set ice children $kids
+            return $ice
+        }}}]
+    }
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    fs_wait {[llength $::fs_done] > 0} 100
+    list [fs_reason c2] [llength [c2 message messagestore rows $::fs::JBARE]] [fs_sids c2] $::fs_done
+} -result {security-error 0 {} {{failed security-error 1}}}
+
+test jinglefile-seal-plain-from-a-sealing-device-fails-closed {a plain fingerprint from a device that advertises sealing ends the offer security-error} \
+    {*}$fs_env -body {
+    # A server that puts the plain fingerprint back in place of the seal.
+    fs_tamper_with c session-initiate {
+        set jg [fs_map_ice $jg {apply {{ice} {
+            set kids {}
+            foreach k [dict get $ice children] {
+                if {[dict get $k tag] eq "fingerprint"} {
+                    set k [j fingerprint -ns $::fs::NS_DTLS -hash sha-256 -setup actpass -body 66:66:66:66]
+                }
+                lappend kids $k
+            }
+            dict set ice children $kids
+            return $ice
+        }}}]
+    }
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    fs_wait {[llength $::fs_done] > 0} 100
+    list [fs_reason c2] [llength [c2 message messagestore rows $::fs::JBARE]] \
+        [fs_backend_got 66:66:66:66] $::fs_done
+} -result {security-error 0 0 {{failed security-error 1}}}
+
+test jinglefile-seal-doubled-fails-closed {a fingerprint both plain and sealed from a sealing device ends the offer security-error} \
+    {*}$fs_env -body {
+    fs_tamper_with c session-initiate {
+        set jg [fs_map_ice $jg {apply {{ice} {
+            dict lappend ice children [j fingerprint -ns $::fs::NS_DTLS -hash sha-256 -setup actpass -body 66:66:66:66]
+            return $ice
+        }}}]
+    }
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    fs_wait {[llength $::fs_done] > 0} 100
+    list [fs_reason c2] [fs_backend_got 66:66:66:66] $::fs_done
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-seal-unsealed-accept-fails-closed {the sender refuses an accept whose fingerprint came plain from a sealing device, and uploads} \
+    {*}$fs_env -body {
+    fs_tamper_with c2 session-accept {
+        set jg [fs_map_ice $jg {apply {{ice} {
+            set kids {}
+            foreach k [dict get $ice children] {
+                if {[dict get $k tag] eq "fingerprint"} {
+                    set k [j fingerprint -ns $::fs::NS_DTLS -hash sha-256 -setup active -body 77:77:77:77]
+                }
+                lappend kids $k
+            }
+            dict set ice children $kids
+            return $ice
+        }}}]
+    }
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    fs_answer_and_stream $sid
+    fs_wait {[llength $::fs_done] > 0} 100
+    fs_pump
+    list [fs_reason c] [fs_backend_got 77:77:77:77] \
+        [lmap d $::fs_done { list [lindex $d 0] [lindex $d end] }]
+} -result {security-error 0 {{failed 1}}}
+
+test jinglefile-seal-untrusted-device-fails-closed {a fingerprint sealed by a device the user declined ends the offer security-error} \
+    {*}$fs_env -body {
+    c2 omemo trust -jid $::fs::JBARE -device [c omemo device_id] -state untrusted
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    fs_wait {[llength $::fs_done] > 0} 100
+    list [fs_reason c2] [llength [c2 message messagestore rows $::fs::JBARE]] $::fs_done
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-seal-not-to-a-device-without-it {a device that does not advertise the seal gets a plain fingerprint, and its plain answer is taken} \
+    {*}$fs_env -body {
+    # Neither sees the other advertise NS_SEAL (an older libtacky, Conversations).
+    fs_with_features {apply {{full f} { lsearch -all -inline -not -exact $f $::fs::NS_SEAL }}} {
+        set sid [fs_offer [fs_write_file f.bin 2000]]
+        fs_answer_and_stream $sid
+    }
+    list [fs_fingerprints [lindex [fs_jingles c session-initiate] 0]] \
+        [fs_fingerprints [lindex [fs_jingles c2 session-accept] 0]] \
+        [lmap d $::fs_done { lindex $d 0 }]
+} -result {{1 0} {1 0} ok}
+
+test jinglefile-seal-sealed-from-anyone-is-opened {a sealed offer from a device we would not have sealed for is opened, and the answer to it is sealed} \
+    {*}$fs_env -body {
+    # romeo's view of juliet's caps lacks NS_SEAL; juliet still seals.
+    fs_with_features {apply {{full f} {
+        if {[jid bare $full] eq $::fs::JBARE} { return [lsearch -all -inline -not -exact $f $::fs::NS_SEAL] }
+        return $f
+    }}} {
+        set sid [fs_offer [fs_write_file f.bin 2000]]
+        fs_answer_and_stream $sid
+    }
+    list [fs_fingerprints [lindex [fs_jingles c session-initiate] 0]] \
+        [fs_fingerprints [lindex [fs_jingles c2 session-accept] 0]] \
+        [lmap d $::fs_done { lindex $d 0 }]
+} -result {{0 1} {0 1} ok}
+
+test jinglefile-seal-under-omemo2 {to a device speaking JET-OMEMO 2 the seal is an OMEMO 2 element} \
+    {*}$fs_env -body {
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    set init [lindex [fs_jingles c session-initiate] 0]
+    set enc [xsearch $init content transport -ns $::fs::NS_DC transport -ns $::fs::NS_ICE \
+        fingerprint -ns $::fs::NS_SEALED encrypted -get node]
+    fs_answer_and_stream $sid
+    list [dict get $enc ns] [lmap d $::fs_done { lindex $d 0 }]
+} -result [list $::fs::NS_V2 {ok}]
+
+test jinglefile-seal-under-omemo03-in-a-legacy-chat {a chat set to OMEMO 0.3 seals under OMEMO 0.3} \
+    {*}$fs_env -body {
+    c omemo set_mode -jid $::fs::RBARE -mode legacy
+    set sid [fs_offer [fs_write_file f.bin 2000]]
+    set init [lindex [fs_jingles c session-initiate] 0]
+    set enc [xsearch $init content transport -ns $::fs::NS_DC transport -ns $::fs::NS_ICE \
+        fingerprint -ns $::fs::NS_SEALED encrypted -get node]
+    fs_answer_and_stream $sid
+    list [dict get $enc ns] [lmap d $::fs_done { lindex $d 0 }]
+} -result [list $::fs::NS_LEGACY {ok}]
+
+# -- JET-OMEMO 2 -----------------------------------------------------------
+
+test jinglefile-jet2-end-to-end {an OMEMO chat's file goes under JET-OMEMO 2 with AES-256-GCM and lands as its plaintext} \
+    {*}$fs_env -body {
+    set path [fs_write_file secret.bin 5000]
+    set sid [fs_offer $path 1]
+    fs_answer_and_stream $sid
+    set init [lindex [fs_jingles c session-initiate] 0]
+    set sec [xsearch $init content security -ns $::fs::NS_JET -get node]
+    set att [lindex [dict get [lindex [c2 message messagestore rows $::fs::JBARE] 0] attachments] 0]
+    set f [open $path rb]; set plain [read $f]; close $f
+    list type [xsearch $sec -get @type] cipher [xsearch $sec -get @cipher] \
+        enc [lmap e [xsearch $sec encrypted -gather node] { dict get $e ns }] \
+        name [expr {[xsearch $sec -get @name] eq [xsearch $init content -get @name]}] \
+        sealed [fs_fingerprints $init] done [lmap d $::fs_done { lindex $d 0 }] \
+        same [expr {[c2 file read -url [dict get $att url]] eq $plain}] \
+        enc-row [dict get [lindex [c2 message messagestore rows $::fs::JBARE] 0] encryption]
+} -result [list type $::fs::NS_JET2 cipher $::fs::AES256 enc [list $::fs::NS_V2] name 1 \
+    sealed {0 1} done {ok} same 1 enc-row omemo]
+
+test jinglefile-jet2-aes128-without-the-peers-aes256 {a device that does not advertise AES-256-GCM gets AES-128-GCM under JET-OMEMO 2} \
+    {*}$fs_env -body {
+    fs_with_features {apply {{full f} { lsearch -all -inline -not -exact $f $::fs::AES256 }}} {
+        set path [fs_write_file secret.bin 3000]
+        set sid [fs_offer $path 1]
+        fs_answer_and_stream $sid
+    }
+    set sec [xsearch [lindex [fs_jingles c session-initiate] 0] content security -ns $::fs::NS_JET -get node]
+    list [xsearch $sec -get @type] [xsearch $sec -get @cipher] [lmap d $::fs_done { lindex $d 0 }]
+} -result [list $::fs::NS_JET2 $::fs::AES128 {ok}]
+
+test jinglefile-jet2-xep0396-in-a-legacy-chat {a chat set to OMEMO 0.3 keys the file under XEP-0396} \
+    {*}$fs_env -body {
+    c omemo set_mode -jid $::fs::RBARE -mode legacy
+    set path [fs_write_file secret.bin 3000]
+    set sid [fs_offer $path 1]
+    fs_answer_and_stream $sid
+    set sec [xsearch [lindex [fs_jingles c session-initiate] 0] content security -ns $::fs::NS_JET -get node]
+    list [xsearch $sec -get @type] [xsearch $sec -get @cipher] \
+        [lmap e [xsearch $sec encrypted -gather node] { dict get $e ns }] [lmap d $::fs_done { lindex $d 0 }]
+} -result [list $::fs::NS_LEGACY $::fs::AES128 [list $::fs::NS_LEGACY] {ok}]
+
+test jinglefile-jet2-secret-bound-to-the-session {a JET-OMEMO 2 secret moved into another session is refused security-error} \
+    {*}$fs_env -body {
+    fs_tamper_with c session-initiate {
+        dict set jg attrs sid ft-elsewhere
+    }
+    set sid [fs_offer [fs_write_file secret.bin 2000] 1]
+    fs_pump
+    set term [lindex [fs_jingles c2 session-terminate] 0]
+    list [xsearch $term -get @sid] [fs_reason c2] [llength [c2 message messagestore rows $::fs::JBARE]]
+} -result {ft-elsewhere security-error 0}
+
+test jinglefile-jet2-cipher-bound {a cipher attribute changed on the way is refused security-error} \
+    {*}$fs_env -body {
+    fs_tamper_with c session-initiate {
+        set contents {}
+        foreach ct [dict get $jg children] {
+            set kids {}
+            foreach k [dict get $ct children] {
+                if {[dict get $k tag] eq "security"} { dict set k attrs cipher $::fs::AES128 }
+                lappend kids $k
+            }
+            dict set ct children $kids
+            lappend contents $ct
+        }
+        dict set jg children $contents
+    }
+    set sid [fs_offer [fs_write_file secret.bin 2000] 1]
+    fs_wait {[llength $::fs_done] > 0} 100
+    list [fs_reason c2] [llength [c2 message messagestore rows $::fs::JBARE]] $::fs_done
+} -result {security-error 0 {{failed security-error 1}}}
+
+test jinglefile-jet2-type-names-the-profile {an OMEMO 0.3 element under the JET-OMEMO 2 type, or an OMEMO 2 one under XEP-0396's, is refused} \
+    {*}$fs_env -body {
+    fs_tamper_with c session-initiate {
+        set contents {}
+        foreach ct [dict get $jg children] {
+            set kids {}
+            foreach k [dict get $ct children] {
+                if {[dict get $k tag] eq "security"} { dict set k attrs type $::fs::NS_LEGACY }
+                lappend kids $k
+            }
+            dict set ct children $kids
+            lappend contents $ct
+        }
+        dict set jg children $contents
+    }
+    set sid [fs_offer [fs_write_file secret.bin 2000] 1]
+    fs_wait {[llength $::fs_done] > 0} 100
+    list [fs_reason c2] $::fs_done
+} -result {security-error {{failed security-error 1}}}
+
+test jinglefile-jet2-content-roundtrip {omemo encrypt_content and decrypt_content: the envelope's content back, an OMEMO 0.3 element refused} \
+    {*}$fs_env -body {
+    set enc [c omemo encrypt_content $::fs::RBARE [list [j secret -ns $::fs::NS_JET2 -sid s1 -body QUJD]]]
+    set d [c2 omemo decrypt_content $enc $::fs::JBARE]
+    set legacy [c omemo encrypt $::fs::RBARE hello]
+    set l [c2 omemo decrypt_content $legacy $::fs::JBARE]
+    list [dict get $enc ns] [dict get $d status] \
+        [lmap n [dict get $d content] { list [dict get $n tag] [dict get $n attrs sid] [dict get $n body] }] \
+        [expr {[dict get $d device] == [c omemo device_id]}] [dict get $l status]
+} -result [list $::fs::NS_V2 ok {{secret s1 QUJD}} 1 refused]

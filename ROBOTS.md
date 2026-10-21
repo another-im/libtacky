@@ -393,8 +393,15 @@ unread, notified, a preview, a chat's recency or backed up. Suites that read
 a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
 `::t::rows`, the integration listeners).
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
-A call's sealed DTLS fingerprint (`encrypt`) and JET key transports
-(`keyTransport`) stay 0.3, which carries an `<iv/>`. The unit suites run
+A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
+(`keyTransport`) stay 0.3, which carries an `<iv/>`. JET-OMEMO 2
+(`urn:tacky:jingle:jet-omemo:2`, docs/proposals/jet-omemo-2.md) carries
+the file's key and IV as a `<secret sid name cipher/>` in a full OMEMO 2
+message's envelope (`encrypt_content` / `decrypt_content`, never the empty
+message), bound to the Jingle session, content and cipher; jinglefile
+seals a data channel's DTLS fingerprint (`urn:tacky:jingle:dtls-omemo:0`)
+under OMEMO 2 the same way (its envelope's `<body/>`) to a device that
+advertises JET-OMEMO 2 in a chat that writes OMEMO 2, else with `encrypt`. The unit suites run
 OMEMO 2 over `tests/client/omemo_v2_standin.tcl` when the loaded binding
 or SCE package lacks those forms (a test-only stand-in over the 0.3
 ratchet; it installs nothing once the real ones are there). The reserved `autotrust` module

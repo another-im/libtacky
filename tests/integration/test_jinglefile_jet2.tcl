@@ -1,0 +1,182 @@
+# A direct file transfer's security against a real server: two accounts of
+# this build (romeo and juliet, contacts of each other) in one process, their
+# Jingle relayed by the server, the data channel the build's real one over
+# the loopback. In an OMEMO 2 chat the file goes under JET-OMEMO 2
+# (urn:tacky:jingle:jet-omemo:2) with AES-256-GCM, and in every chat between
+# the two the data channel's DTLS fingerprints cross sealed with OMEMO
+# (urn:tacky:jingle:dtls-omemo:0): jinglefile.tcl's JET header and "Sealed
+# DTLS fingerprints". The unit suite test_jinglefile_seal.tcl has the
+# refusals; this one shows the two ends agree over a server's real caps,
+# PEP and routing.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+package require tacky::testwait
+
+namespace eval ::test::jet2_int {
+    variable HOST "example.local"
+    variable TIMEOUT 30000
+    variable ROMEO "romeo@example.local"
+    variable JULIET "juliet@example.local"
+    variable NS_JET2 urn:tacky:jingle:jet-omemo:2
+    variable NS_SEAL urn:tacky:jingle:dtls-omemo:0
+    variable AES256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
+    variable Done {}
+    variable Seen {}
+    variable _n 0
+
+    # Spin the event loop until $cond (at uplevel 1) holds.
+    proc waitUntil {cond {timeout 0}} {
+        variable TIMEOUT
+        if {$timeout == 0} { set timeout $TIMEOUT }
+        set deadline [expr {[clock milliseconds] + $timeout}]
+        while {![uplevel 1 [list expr $cond]]} {
+            if {[clock milliseconds] > $deadline} { error "waitUntil timeout: $cond" }
+            after 20 [list set [namespace current]::_tick 1]
+            vwait [namespace current]::_tick
+        }
+    }
+
+    proc full {acc} { [tacky client $acc] cget -jid }
+
+    proc setup {} {
+        variable HOST
+        variable ROMEO
+        variable JULIET
+        variable Done {}
+        variable Seen {}
+        server_tacky
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        set seen [expect_events [list \
+            [list presence <Changed> -acc $JULIET -jid $ROMEO] \
+            [list presence <Changed> -acc $ROMEO -jid $JULIET]]]
+        foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
+        wait_events [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }]
+        tacky roster subscribe -acc $ROMEO -jid $JULIET
+        tacky roster subscribe -acc $JULIET -jid $ROMEO
+        tacky roster approve -acc $ROMEO -jid $JULIET
+        tacky roster approve -acc $JULIET -jid $ROMEO
+        wait_expected $seen
+        # Each has the other's caps, and both devices' keys under OMEMO 2.
+        waitUntil {[::test::jet2_int::NS_SEAL_seen]}
+        waitUntil {![catch {[tacky client $::test::jet2_int::ROMEO] omemo PlanWith $::test::jet2_int::JULIET v2}]
+            && ![catch {[tacky client $::test::jet2_int::JULIET] omemo PlanWith $::test::jet2_int::ROMEO v2}]}
+        tacky setting set -key attachment_autofetch_max -value 100000000
+    }
+
+    proc NS_SEAL_seen {} {
+        variable ROMEO
+        variable JULIET
+        variable NS_SEAL
+        expr {$NS_SEAL in [[tacky client $ROMEO] jinglefile PeerFeatures [full $JULIET]]
+            && $NS_SEAL in [[tacky client $JULIET] jinglefile PeerFeatures [full $ROMEO]]}
+    }
+
+    proc cleanup {} {
+        catch {tacky destroy}
+    }
+
+    proc write_file {name n} {
+        set path [file join [temporaryDirectory] $name]
+        set f [open $path wb]
+        set x 4711
+        set buf ""
+        for {set i 0} {$i < $n} {incr i} {
+            set x [expr {($x * 1103515245 + 12345) & 0x7fffffff}]
+            append buf [binary format c [expr {($x >> 16) & 0xff}]]
+        }
+        puts -nonewline $f $buf
+        close $f
+        return $path
+    }
+
+    proc read_file {path} {
+        set f [open $path rb]
+        set b [read $f]
+        close $f
+        return $b
+    }
+
+    # romeo sends $path to juliet's device directly; juliet's session is
+    # watched while it lasts and its security noted in Seen. Waits for the
+    # end and returns romeo's outcome.
+    proc transfer {path encrypt} {
+        variable ROMEO
+        variable JULIET
+        variable Done {}
+        variable Seen {}
+        set ok [[tacky client $ROMEO] jinglefile send -id [clock microseconds] -chat $JULIET \
+            -to [full $JULIET] -path $path -encrypt $encrypt \
+            -command [list apply {{args} { lappend ::test::jet2_int::Done $args }}]]
+        if {!$ok} { return "not started" }
+        waitUntil {[llength $::test::jet2_int::Done] > 0
+            || [::test::jet2_int::Watch]}
+        waitUntil {[llength $::test::jet2_int::Done] > 0}
+        return [lindex $Done 0 0]
+    }
+
+    # Note juliet's session's security once its pc stands (0: keep waiting).
+    proc Watch {} {
+        variable JULIET
+        variable ROMEO
+        variable Seen
+        foreach {sid s} [[tacky client $JULIET] jinglefile sessions] {
+            if {[dict get $s pc] eq ""} continue
+            set rs [dict getdef [[tacky client $ROMEO] jinglefile sessions] $sid {}]
+            set Seen [list jet [dict get $s jet_profile] [dict get $s cipher] \
+                sealed-in [dict get $s seal] \
+                by-romeo [expr {[dict get $s dtls_device] == [[tacky client $ROMEO] omemo device_id]}] \
+                sealed-out [dict getdef $rs seal ""]]
+            return 1
+        }
+        return 0
+    }
+
+    # The newest file juliet received from romeo, as its bytes.
+    proc received {} {
+        variable JULIET
+        variable ROMEO
+        set j [tacky client $JULIET]
+        set best ""
+        set url ""
+        foreach row [$j message messagestore rows $ROMEO] {
+            set att [lindex [dict getdef $row attachments {}] 0]
+            if {$att eq "" || [dict getdef $att url ""] eq ""} continue
+            if {$best eq "" || [dict get $row timestamp] > $best} {
+                set best [dict get $row timestamp]
+                set url [dict get $att url]
+            }
+        }
+        if {$url eq ""} { return "" }
+        return [$j file read -url $url]
+    }
+
+    set common {
+        -constraints {withServer realMedia}
+        -setup { ::test::jet2_int::setup }
+        -cleanup { ::test::jet2_int::cleanup }
+    }
+
+    test jet2-int-omemo2-file {an OMEMO 2 chat's file crosses under JET-OMEMO 2 with AES-256-GCM over a data channel whose fingerprints were sealed} \
+        {*}$common -body {
+        set path [::test::jet2_int::write_file jet2.bin 300000]
+        set outcome [::test::jet2_int::transfer $path 1]
+        list $outcome $::test::jet2_int::Seen \
+            [expr {[::test::jet2_int::received] eq [::test::jet2_int::read_file $path]}]
+    } -result [list ok [list jet v2 $::test::jet2_int::AES256 sealed-in 1 by-romeo 1 sealed-out 1] 1]
+
+    test jet2-int-plain-chat-still-sealed {in a chat with OMEMO switched off the file goes plain and the DTLS fingerprints still cross sealed} \
+        {*}$common -body {
+        set R $::test::jet2_int::ROMEO
+        set J $::test::jet2_int::JULIET
+        [tacky client $R] omemo set_enabled -jid $J -value 0
+        [tacky client $J] omemo set_enabled -jid $R -value 0
+        set path [::test::jet2_int::write_file plain.bin 200000]
+        set outcome [::test::jet2_int::transfer $path 0]
+        list $outcome $::test::jet2_int::Seen \
+            [expr {[::test::jet2_int::received] eq [::test::jet2_int::read_file $path]}]
+    } -result {ok {jet {} {} sealed-in 1 by-romeo 1 sealed-out 1} 1}
+}
