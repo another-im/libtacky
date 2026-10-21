@@ -5,7 +5,7 @@ end-to-end encryption, calls and file transfer live here, behind one JSON
 wire API that apps speak, and as Tcl packages that programs and gateways
 load directly. No client of libtacky speaks XMPP itself.
 
-Version 1.1.0-beta2. Licence GPL-3.0 (`LICENSE`).
+Version 1.1.0-beta3. Licence GPL-3.0 (`LICENSE`).
 
 ## What you get
 
@@ -126,7 +126,7 @@ is the only contract a host has to know.
 |  | C | `ext/core`: `tacky::core`, the binding of tacky-core: the stream, the TLS channel, the XML fragments crossing as node dicts, `json` over serde_json, and the keyring's native calls and the profile lock; `ext/common.h`, shared by the bindings; `tacky-crypto/sqlcipher`: the SQLCipher provider on tacky-crypto (the `sqlite3` package itself is the SQLCipher amalgamation, built and not counted) | 3,870 | 3,391 | 99.3 % lines |
 |  | Rust | `tacky-core`: the stream core: SRV and host-meta, TCP, STARTTLS, direct TLS and WebSocket over rustls, the certificate verdicts, the bounded XML stream; sans-io TLS and the C ABI, which also carries the keyring's; `tacky-keyring`: the key vault: Argon2id, XChaCha20-Poly1305 | 12,256 | 7,418 | 99.3 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding: the push envelope, boxes, AEAD, hashcash, digests, HMAC, PBKDF2 | 1,122 | 540 | 99.6 % lines |
-|  | Rust | `tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, with a C ABI | 2,074 | 2,333 | 99.8 % lines |
+|  | Rust | `tacky-crypto`: SHA-1/2/3, HMAC, HKDF, PBKDF2, AES (CBC, CTR, GCM) and X25519 over the RustCrypto crates, with a C ABI | 2,076 | 2,333 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: `tacky::http`, HTTP/1.1 for uploads and downloads over `tacky::core::net`'s socket and a pluggable TLS wrap (rustls by default): handles, transfers side by side on the event loop, redirects, the loopback rule for plain http, the one-call verbs | 1,034 | 2,158 | 100.0 % procs |
 | **media** | Tcl | `tacky/media`: the `tacky::media` contract calls run on, and its backends: the native adapter over `ext/media` (`webrtc` or `datachannel`, one per build), `host` and `remote` | 1,004 | 1,895 | 96.4 % procs |
 |  | C | `ext/media`: `tacky::media::rtc` over tacky-media's C ABI and `tacky::media::view`, the Tk viewer of a frame stream; `tacky-media`: libtackymedia, the media library's C API (`tacky_media.h`) over libdatachannel, rtc-ma (miniaudio devices, Opus, the jitter buffer, RTP) and rtc-mv (V4L2 and test cameras, VP8 over libvpx, RTP, frame streams) | 9,642 | 10,340 | -- |
@@ -134,8 +134,8 @@ is the only contract a host has to know.
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding of the ratchet; its Tcl side, `omemo.tcl`, is the client's | 921 | 398 | 98.6 % lines |
 |  | Rust | `tacky-omemo`: the OMEMO ratchet: X3DH, the Double Ratchet, XEdDSA, the wire framing and payload cipher of OMEMO 0.3 and OMEMO 2, under one identity, with a C ABI | 1,974 | 3,921 | 100.0 % lines |
 | **xmpp** | Tcl | `tacky/xmpp`: JIDs (RFC 7622), the stanza node, `xsearch`, data forms and XEP-0420's envelope; `session`, the XMPP session over the stream core (SASL2, Bind 2, FAST, SCRAM, stream management, CSI, liveness and reconnects, the XML console); `client`, one module per area (accounts, roster, messages, MUC, OMEMO, calls, files); `component`, the XEP-0114 host with its iq router and the XEP-0030 and XEP-0050 responders; and `tests/driver`, backend driven in process | 57,229 | 99,973 | 99.5 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 10,177 | 4,678 | -- |
-| **total** (without *everything else*) | Tcl 61,279 · C/C++ 19,278 · Rust 16,304 | | **96,861** | **134,344** | Tcl 99.4 % procs · Rust 99.5 % lines · C 98.9 % lines |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/ (the host side: `tacky.h`, `tackyd`, the image builder, the browser notifier), examples/, tools/, the test runner and server scripts, the build files (tacky-media's among them); not in the total | 10,180 | 4,678 | -- |
+| **total** (without *everything else*) | Tcl 61,279 · C/C++ 19,278 · Rust 16,306 | | **96,863** | **134,344** | Tcl 99.4 % procs · Rust 99.5 % lines · C 98.9 % lines |
 
 One row per component and language, the component named on its first row. *code*: lines of code, without blank lines, comments and generated files; the total counts the components alone, by language in its second column, and leaves the *everything else* row out. *tests*: the lines of test code that exercise that part (tools/stats.py's `COMPONENTS` and `TEST_RULES` say which go where; an extension's Tcl suites count as tests of its C). The total and the summary count the library alone, its Tcl, C, C++ and Rust and their tests; the *everything else* row is shown but not counted. *coverage*: Tcl the procedures of tacky/ some suite called, Rust and C the lines run, from the `make coverage-all` run on 2026-10-21 at commit `20d5a673`.
 <!-- /stats:architecture -->
@@ -173,7 +173,7 @@ today.
 
 ## Status and tests
 
-1.1.0-beta2: the API is stable; a change that breaks a host comes with a new major version. Every layer is tested against
+1.1.0-beta3: the API is stable; a change that breaks a host comes with a new major version. Every layer is tested against
 in-process peers: a fake server with real SCRAM, TLS and WebSocket on
 loopback, a scripted stream relay, the fault shims of the C bindings, and
 the picomemo oracle and libsignal's vectors for the ratchet. The
@@ -181,7 +181,7 @@ integration suites (`tests/integration`) run the client against a real
 server in a container, with independent OMEMO echo bots beside it (python-omemo:
 one OMEMO 0.3 only, one OMEMO 2 only, one speaking both).
 The rigs run side by side on their own ports; on the tree tagged
-v1.1.0-beta2, the three at once:
+v1.1.0-beta3, the three at once:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
@@ -193,7 +193,7 @@ Nothing has yet been verified by hand against public servers or other
 clients, which is why no feature row is DONE.
 
 <!-- stats:summary -->
-96,861 lines of code and 134,344 lines of tests (the table under Architecture), 8,858 of them the integration suites run against a real server; 8,136 test cases defined (below). Coverage: Tcl 99.4 % procs · Rust 99.5 % lines · C 98.9 % lines (the `make coverage-all` run on 2026-10-21 at commit `20d5a673`).
+96,863 lines of code and 134,344 lines of tests (the table under Architecture), 8,858 of them the integration suites run against a real server; 8,136 test cases defined (below). Coverage: Tcl 99.4 % procs · Rust 99.5 % lines · C 98.9 % lines (the `make coverage-all` run on 2026-10-21 at commit `20d5a673`).
 <!-- /stats:summary -->
 
 The figures here and under Architecture are generated by `tools/stats.py`
