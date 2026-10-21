@@ -786,12 +786,16 @@ namespace eval ::xmpp::client::omemo {
     #
     # A share is the other exception: a 0.3 sender puts the file in the body
     # as an aesgcm:// URL, which the ratchet covers, and its metadata (name,
-    # size, a voice note's <length/>) and a direct file's <p2p/> beside the
-    # ciphertext: an upload's as XEP-0385 SIMS, which foreign readers ignore
-    # for the body, a direct file's as XEP-0447. They describe the body's file
-    # and never bring one: legacyShare strips their <sources/>. The
-    # <fallback/> kept is the direct file's (for='urn:xmpp:sfs:0', the whole
-    # body) and a reply's quote marker.
+    # size, a voice note's <length/>) beside the ciphertext as XEP-0385
+    # SIMS, which foreign readers ignore for the body (a build before 1.1.0
+    # put a direct file's as XEP-0447 with a <p2p/>). They describe the
+    # body's file and never bring one: legacyShare strips their <sources/>.
+    # A direct file's announcement has only XEP-0358's bare <jinglepub/>
+    # beside it, naming the session whose initiate made the receiver's row
+    # (message.tcl MergeP2pAnnouncement, which takes it only from the
+    # device that session was with). The <fallback/> kept is an older
+    # direct file's (for='urn:xmpp:sfs:0', the whole body) and a reply's
+    # quote marker.
     variable LEGACY_OUTSIDE {
         urn:xmpp:message-correct:0            replace
         urn:xmpp:reply:0                      reply
@@ -800,6 +804,7 @@ namespace eval ::xmpp::client::omemo {
         urn:xmpp:sfs:0                        file-sharing
         urn:xmpp:reference:0                  reference
         urn:tacky:p2p:0                       p2p
+        urn:xmpp:jinglepub:1                  jinglepub
         urn:xmpp:fallback:0                   fallback
     }
 

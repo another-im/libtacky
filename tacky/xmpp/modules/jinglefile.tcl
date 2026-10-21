@@ -3,13 +3,29 @@
 # (XEP-0261 over XEP-0047) as the floor. JINGLE-FT.md is the contract.
 #
 # Hosts never talk to this module: `message send_file` decides when a file
-# goes direct (message.tcl, DirectTarget: since 2026-09-28 nowhere but the
-# suites that switch it on) and calls `send` here; an offer that
+# goes direct (message.tcl, DirectTarget: a one-to-one chat with a contact,
+# to the device `target` names -- XEP-0234 and a transport we share, and in
+# an OMEMO chat JET too (CanJet); never a room, an occupant, oneself or a
+# stranger; off from 2026-09-28 until 1.1.0) and calls `send` here; an offer that
 # arrives becomes a message row (message.tcl, insert_p2p_offer) and a transfer
 # of the file module, whose `file <Update>` events, `file accept` and `file
 # decline` are the host's whole view of it. `-transport p2p|ibb`, `-peer`
 # and `-message` (the row's timestamp) on those events say which row a
 # transfer belongs to.
+#
+# The announcement (message.tcl SendAnnouncement, once `send`'s -command
+# hears `ok`): the row's own message, so history, carbons, the archive
+# and the peer's other devices know a file was sent -- XEP-0447 with
+# XEP-0446 metadata, the thumbnail's bytes, and as its one source the
+# session, XEP-0358's <jinglepub from=OUR-FULL-JID id=SID><description
+# xmlns=file-transfer:5/></jinglepub>; the fallback body says a file was
+# offered directly. Inside the OMEMO 2 envelope in an encrypted chat; to a
+# legacy (0.3) OMEMO peer, whose element carries a body only, the text
+# alone with the bare <jinglepub/> beside the ciphertext. On the device
+# the session went to, the row is the session-initiate's (as Conversations
+# makes it, whatever the profile) and the announcement only lands on it
+# (message.tcl MergeP2pAnnouncement, through RowForSid: from the device
+# that offered it alone); elsewhere it is a row with no bytes.
 #
 # The wire, sending (we are the initiator):
 #
@@ -133,7 +149,7 @@ snit::type tacky_jinglefile {
 
     variable client
     variable Sessions   ;# sid -> dict (see NewSession)
-    variable RowBySid   ;# sid -> {chat ts}: rows this device made for an offer,
+    variable RowBySid   ;# sid -> {chat ts peer}: rows this device made for an offer,
                         ;# kept ROW_MEMORY_MS past the end for the announcement's merge
     variable Fd         ;# array: sid -> open channel (the file being sent or received)
 
@@ -200,6 +216,15 @@ snit::type tacky_jinglefile {
         return 1
     }
 
+    # Whether a file to $full can go under JET: this build has it, and the
+    # device advertises JET and a key-transport profile we speak (XEP-0391
+    # §3: a peer without it would take the ciphertext for the file).
+    method CanJet {full} {
+        if {![$self HaveJet]} { return 0 }
+        set feats [$self PeerFeatures $full]
+        return [expr {$NS_JET in $feats && $NS_JET_OMEMO in $feats}]
+    }
+
     # The features one resource of a bare JID advertises, {} when unknown.
     method PeerFeatures {full} {
         set bare [jid bare $full]
@@ -225,13 +250,16 @@ snit::type tacky_jinglefile {
 
     # The full JID a direct transfer of $size bytes to $bare would go to, or
     # "": the highest-priority resource whose caps hold XEP-0234 and a
-    # transport we can use; a tie goes to the first in presence order.
-    method target {bare size} {
+    # transport we can use -- and, with $encrypt (an OMEMO chat), JET with
+    # a profile we both speak (CanJet), since an encrypted chat never sends
+    # a file in the clear; a tie goes to the first in presence order.
+    method target {bare size {encrypt 0}} {
         set best ""
         set bestPri ""
         dict for {res entry} [$client presence resources -jid $bare] {
             set full $bare/$res
             if {[llength [$self Transports $full $size]] == 0} continue
+            if {$encrypt && ![$self CanJet $full]} continue
             set pri [dict get $entry priority]
             if {![string is integer -strict $pri]} { set pri 0 }
             if {$best eq "" || $pri > $bestPri} {
@@ -268,12 +296,9 @@ snit::type tacky_jinglefile {
         set iv ""
         set enc ""
         if {$opts(-encrypt)} {
-            if {![$self HaveJet]} { return 0 }
             # XEP-0391 §3: JET only to a peer that says it speaks it, with
-            # the OMEMO envelope we wrap the key in. A peer without it would
-            # take the ciphertext for the file.
-            set feats [$self PeerFeatures $full]
-            if {$NS_JET ni $feats || $NS_JET_OMEMO ni $feats} { return 0 }
+            # the OMEMO envelope we wrap the key in (CanJet).
+            if {![$self CanJet $full]} { return 0 }
             if {[catch {$client omemo keyTransport [jid bare $full] $JET_KEY_LEN} kt]} {
                 jlog inform "direct transfer to $full: no JET key ($kt); uploading instead"
                 return 0
@@ -641,7 +666,7 @@ snit::type tacky_jinglefile {
         set ts [$client message insert_p2p_offer -chat [dict get $s chat] -from $from \
             -att $att -encryption $enc]
         dict set Sessions $sid row_ts $ts
-        dict set RowBySid $sid [list [dict get $s chat] $ts]
+        dict set RowBySid $sid [list [dict get $s chat] $ts $from]
         $self KeepOffer $sid
         if {$thumb ne ""} {
             dict set Sessions $sid thumb_fetch [list [dict get $thumb cid] [dict get $thumb mime]]
@@ -962,7 +987,7 @@ snit::type tacky_jinglefile {
         dict set s transports $transports
         dict set s transport [lindex $transports 0]
         dict set Sessions $sid $s
-        dict set RowBySid $sid [list $chat $ts]
+        dict set RowBySid $sid [list $chat $ts $peer]
         $self TakePartial $sid
         if {[catch {$self OpenPart $sid} err]} {
             dict unset Sessions $sid
@@ -2220,7 +2245,8 @@ snit::type tacky_jinglefile {
     # The announcement's other end (message.tcl asks)
     # =========================================================================
 
-    # {chat ts} of the row this device made for the offer $sid, or "".
+    # {chat ts peer} of the row this device made for the offer $sid (peer:
+    # the full JID that offered it), or "".
     method RowForSid {sid} {
         if {[dict exists $RowBySid $sid]} { return [dict get $RowBySid $sid] }
         return ""

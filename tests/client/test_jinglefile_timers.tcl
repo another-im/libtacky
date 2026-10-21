@@ -51,7 +51,6 @@ set ::fjt::common [tacky_env -mock conn -capture-emit 1 \
         set ::fjt::Drop {}
         mockrtc::reset
         catch {tacky setting set -key file_transfer_p2p -value ""}
-        set ::tacky_message::DirectEverywhereForTest 1
         c omemo set_enabled -jid $::fjt::RBARE -value 0
         d omemo set_enabled -jid $::fjt::JBARE -value 0
         foreach t $::fjt::TIMERS {
@@ -326,7 +325,7 @@ test jinglefile-row-memory-runs-out \
     set kept [llength [d jinglefile RowForSid ft-row]]
     set forgot [::fjt::until {[d jinglefile RowForSid ft-row] eq ""}]
     list $kept [::fjt::sids d] $forgot
-} -result {2 {} 1}
+} -result {3 {} 1}
 
 # ---- the transport's clock ----------------------------------------------------------
 

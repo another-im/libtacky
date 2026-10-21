@@ -1,0 +1,182 @@
+# Direct file transfer between two accounts on the real server: the policy
+# picks the contact's device (XEP-0234 and a transport both speak, learnt
+# from its caps over the wire), the session-initiate makes the receiver's
+# row, the bytes cross (a data channel on loopback ICE with the build's
+# media backend, else IBB through the server), and the announcement --
+# XEP-0447 with a <jinglepub/> source, in the clear in a plain chat and
+# inside OMEMO in an encrypted one -- reaches the receiver through the
+# server and lands on that same row rather than beside it.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers::integration
+package require tacky::driver
+package require tacky::xmpp::client
+
+namespace eval ::test::p2p_int {
+
+    variable HOST "example.local"
+    variable TIMEOUT 30000
+    variable ROMEO "romeo@example.local"
+    variable JULIET "juliet@example.local"
+
+    proc waitUntil {body {timeout 0}} {
+        variable TIMEOUT
+        if {$timeout == 0} { set timeout $TIMEOUT }
+        set deadline [expr {[clock milliseconds] + $timeout}]
+        while {![uplevel 1 [list expr $body]]} {
+            if {[clock milliseconds] > $deadline} { error "waitUntil timeout: $body" }
+            set ::test::p2p_int::_tick 0
+            after 50 [list set ::test::p2p_int::_tick 1]
+            vwait ::test::p2p_int::_tick
+        }
+    }
+
+    proc setup {{omemo 0}} {
+        variable ROMEO
+        variable JULIET
+        variable HOST
+        server_tacky
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+        set seen [expect_events {
+            {presence <Changed> -acc romeo@example.local -jid juliet@example.local}
+            {presence <Changed> -acc juliet@example.local -jid romeo@example.local}
+        }]
+        tacky account enable -acc $ROMEO
+        tacky account enable -acc $JULIET
+        wait_events {
+            {conn <State> -acc romeo@example.local -state connected}
+            {conn <State> -acc juliet@example.local -state connected}
+        }
+        tacky roster subscribe -acc $ROMEO -jid $JULIET
+        tacky roster subscribe -acc $JULIET -jid $ROMEO
+        tacky roster approve -acc $ROMEO -jid $JULIET
+        tacky roster approve -acc $JULIET -jid $ROMEO
+        wait_expected $seen
+        catch {tacky setting set -key file_transfer_p2p -value ""}
+        [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value $omemo
+        [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value $omemo
+    }
+
+    proc cleanup {} {
+        catch {tacky unlisten p2p_int}
+        catch {tacky destroy}
+        foreach f {p2p-plain.bin p2p-jet.bin} { file delete -force [file join [temporaryDirectory] $f] }
+    }
+
+    proc file_of {name n} {
+        set path [file join [temporaryDirectory] $name]
+        set f [open $path wb]
+        set x 4242
+        set buf ""
+        for {set i 0} {$i < $n} {incr i} {
+            set x [expr {($x * 1103515245 + 12345) & 0x7fffffff}]
+            append buf [binary format c [expr {($x >> 16) & 0xff}]]
+        }
+        puts -nonewline $f $buf
+        close $f
+        return $path
+    }
+
+    proc read_file {path} {
+        set f [open $path rb]
+        set b [read $f]
+        close $f
+        return $b
+    }
+
+    # The chat's message rows, without the OMEMO session notices.
+    proc rows {acc chat} {
+        lmap row [[tacky client $acc] message messagestore rows $chat] {
+            if {[dict exists $row notice] && [dict get $row notice] ne ""} continue
+            set row
+        }
+    }
+
+    # The last `file <Update>` of $acc's transfers.
+    proc last_update {acc} {
+        set out ""
+        foreach e $::_emitted {
+            if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Update>"} continue
+            set a [lrange $e 2 end]
+            if {[dict get $a -acc] eq $acc} { set out $a }
+        }
+        return $out
+    }
+
+    # Send $path from romeo to juliet once romeo's policy names juliet's
+    # device, wait for juliet's row to hold the file and for the
+    # announcement to land on it. Returns {target romeoRow julietRows}.
+    proc transfer {path} {
+        variable ROMEO
+        variable JULIET
+        set rc [tacky client $ROMEO]
+        set size [file size $path]
+        waitUntil {[$rc message p2p_target -chat $JULIET -size $size] ne ""}
+        set target [$rc message p2p_target -chat $JULIET -size $size]
+        $rc message send_file -chat $JULIET -path $path
+        waitUntil {[llength [rows $JULIET $ROMEO]] > 0
+            && [string match p2p:* [dict getdef [lindex [dict get [lindex [rows $JULIET $ROMEO] 0] attachments] 0] url ""]]} 60000
+        set rrow [lindex [rows $ROMEO $JULIET] 0]
+        waitUntil {[dict get [lindex [rows $JULIET $ROMEO] 0] origin_id] eq [dict get $rrow own_id]} 20000
+        return [list $target [lindex [rows $ROMEO $JULIET] 0] [rows $JULIET $ROMEO]]
+    }
+
+    proc capture {} {
+        set ::_emitted {}
+        tacky listen -tag p2p_int file <Update> {apply {{ev} { lappend ::_emitted [list file <Update> {*}$ev] }}}
+    }
+
+    set common {
+        -constraints withServer
+        -setup { ::test::p2p_int::setup 0; ::test::p2p_int::capture }
+        -cleanup { ::test::p2p_int::cleanup }
+    }
+    set omemoCommon {
+        -constraints withServer
+        -setup { ::test::p2p_int::setup 1; ::test::p2p_int::capture }
+        -cleanup { ::test::p2p_int::cleanup }
+    }
+
+    test p2p-int-plain-direct-and-announced \
+        {a plain chat's file goes to the contact's device directly, both rows have it, the announcement merges on the receiver's one row} \
+        {*}$common -body {
+            set path [file_of p2p-plain.bin 300000]
+            lassign [transfer $path] target rrow jrows
+            set jrow [lindex $jrows 0]
+            set jatt [lindex [dict get $jrow attachments] 0]
+            set stored [[tacky client $JULIET] file describe -url [dict get $jatt url]]
+            set u [last_update $ROMEO]
+            list target=[string equal $target $JULIET/[jid resource [[tacky client $JULIET] cget -jid]]] \
+                rows=[llength $jrows] \
+                state=[dict get $jatt p2p_state] \
+                same=[expr {[read_file [dict get $stored localpath]] eq [read_file $path]}] \
+                sender=[string range [dict get [lindex [dict get $rrow attachments] 0] url] 0 3] \
+                transport=[expr {[dict get $u -transport] in {p2p ibb}}] \
+                body=[expr {[dict get $jrow body] eq "" || [string match p2p:* [dict get $jrow body]]}]
+        } -result {target=1 rows=1 state=received same=1 sender=p2p: transport=1 body=1}
+
+    test p2p-int-omemo-goes-under-jet \
+        {an OMEMO chat's file goes directly only under JET: the receiver's row is encrypted, the bytes at rest are ciphertext, and the encrypted announcement merges} \
+        {*}$omemoCommon -body {
+            set rc [tacky client $ROMEO]
+            set jc [tacky client $JULIET]
+            foreach {c peer} [list $rc $JULIET $jc $ROMEO] {
+                set ::test::p2p_int::_prep 0
+                $c omemo prepare_chat -jid $peer -command {apply {args { set ::test::p2p_int::_prep 1 }}}
+                if {!$::test::p2p_int::_prep} { vwait ::test::p2p_int::_prep }
+            }
+            waitUntil {![catch {$rc omemo keyTransport $JULIET 16}]} 20000
+            set path [file_of p2p-jet.bin 120000]
+            lassign [transfer $path] target rrow jrows
+            set jrow [lindex $jrows 0]
+            set jatt [lindex [dict get $jrow attachments] 0]
+            set stored [$jc file describe -url [dict get $jatt url]]
+            list rows=[llength $jrows] enc=[dict get $jrow encryption] \
+                at-rest=[dict get $stored encrypted] \
+                same=[expr {[$jc file read -url [dict get $jatt url]] eq [read_file $path]}] \
+                sender=[string range [dict get [lindex [dict get $rrow attachments] 0] url] 0 3]
+        } -result {rows=1 enc=omemo at-rest=1 same=1 sender=p2p:}
+}
+
+cleanupTests

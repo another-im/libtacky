@@ -170,7 +170,6 @@ tacky_test account-proxy-set-ends-the-data-channel-transfers {a route set on an 
     -setup {
         set ::saved_caps $::tacky::media::Caps
         dict set ::tacky::media::Caps dataChannel 1
-        set ::tacky_message::DirectEverywhereForTest 1
     } -body {
         tacky account add -acc user@example.com -enabled 1
         set c [tacky client user@example.com]
@@ -211,7 +210,6 @@ tacky_test account-proxy-set-ends-the-data-channel-transfers {a route set on an 
         list $transport $reason [dict exists [$c jinglefile sessions] $sid] [dict get $row server_status]
     } -cleanup {
         set ::tacky::media::Caps $::saved_caps
-        set ::tacky_message::DirectEverywhereForTest 0
     } -result {datachannel connectivity-error 0 uploading}
 
 tacky_test account-proxy-change-moves-the-data-channel-feature {the data channel's disco feature goes when a route is set on a built client and comes back when it is cleared} \

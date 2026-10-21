@@ -48,7 +48,6 @@ set ::ftt::common [tacky_env -mock conn -capture-emit 1 \
         array set ::ftt::Wire {c {} d {}}
         mockrtc::reset
         catch {tacky setting set -key file_transfer_p2p -value ""}
-        set ::tacky_message::DirectEverywhereForTest 1
         ::ftt::plain
     } -extra-cleanup {
         catch {d destroy}
@@ -323,55 +322,95 @@ test jinglefile-features {the client advertises XEP-0234, the data channel and I
 
 # ---- the policy -----------------------------------------------------------
 #
-# Since 2026-09-28 a contact's chat uploads however
-# capable its devices are. The harness sets
-# DirectEverywhereForTest so the cases below this section keep exercising
-# the plain-chat path (the announcement, the IBB floor, the HTTP fallback),
-# which is kept for the day the policy is restored; the cases here switch
-# it off and see the policy as shipped.
-
-proc ::ftt::policy {} { set ::tacky_message::DirectEverywhereForTest 0 }
+# A file goes direct in a one-to-one chat with a contact, to the device
+# that speaks XEP-0234 and a transport we share; in an OMEMO chat only
+# under JET; never to a room, an occupant, oneself or a stranger; nowhere
+# with file_transfer_p2p "0".
 
 test jinglefile-target-needs-caps {a contact with no resolved caps is not a target} \
     {*}$::ftt::common -body {
-    ::ftt::policy
+    ::ftt::contacts
     c message p2p_target -chat $::ftt::RBARE -size 1000
 } -result {}
 
-test jinglefile-target-contact-uploads {a contact's chat is never a target, however capable its device: it uploads} \
+test jinglefile-target-datachannel {a contact's resource speaking XEP-0234 over the data channel is the target} \
     {*}$::ftt::common -body {
-    ::ftt::policy
+    ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     list [c message p2p_target -chat $::ftt::RBARE -size 1000] \
         [c message p2p_target -chat $::ftt::RBARE -size 2000000]
+} -result {romeo@montague.lit/garden romeo@montague.lit/garden}
+
+test jinglefile-target-stranger-uploads {a capable device of someone not on the roster, or only asked to be, is no target} \
+    {*}$::ftt::common -body {
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set none [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    c roster StoreItem [j item -jid $::ftt::RBARE -subscription none -ask subscribe]
+    list $none [c message p2p_target -chat $::ftt::RBARE -size 1000]
 } -result {{} {}}
+
+test jinglefile-target-stranger-send-uploads {send_file to a stranger's capable device starts no session: it uploads} \
+    {*}$::ftt::common -body {
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file s.bin 1000]
+    set ts [c message send_file -chat $::ftt::RBARE -path $path]
+    list [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+} -result {0 uploading}
 
 test jinglefile-target-rooms-and-self {a room, an occupant and oneself are never targets} \
     {*}$::ftt::common -body {
-    ::ftt::policy
+    ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    c roster StoreItem [j item -jid room@conference.capulet.lit -subscription both]
     list [c message p2p_target -chat room@conference.capulet.lit?join -size 10] \
         [c message p2p_target -chat room@conference.capulet.lit/romeo -size 10] \
         [c message p2p_target -chat $::ftt::JBARE -size 10]
 } -result {{} {} {}}
 
-# The earlier policy's resource choice, under the harness's switch.
-
-test jinglefile-target-datachannel {kept: a resource speaking XEP-0234 over the data channel is the target} \
+test jinglefile-target-master-switch {file_transfer_p2p "0" sends nothing direct} \
     {*}$::ftt::common -body {
+    ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
-    c message p2p_target -chat $::ftt::RBARE -size 1000
-} -result romeo@montague.lit/garden
+    tacky setting set -key file_transfer_p2p -value 0
+    set off [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    tacky setting set -key file_transfer_p2p -value ""
+    list $off [c message p2p_target -chat $::ftt::RBARE -size 1000]
+} -result {{} romeo@montague.lit/garden}
 
-test jinglefile-target-ibb-only-small {kept: an IBB-only peer takes a small file} \
+test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} \
     {*}$::ftt::common -body {
+    ::ftt::contacts
+    c omemo set_enabled -jid $::ftt::RBARE -value 1
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    ::ftt::give_caps c $::ftt::RBARE/jet [list {*}$::ftt::FEATS_DC \
+        urn:xmpp:jingle:jet:0 urn:xmpp:jingle:jet-omemo:0] -5
+    set omemo [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    c omemo set_enabled -jid $::ftt::RBARE -value 0
+    list $omemo [c message p2p_target -chat $::ftt::RBARE -size 1000]
+} -result {romeo@montague.lit/jet romeo@montague.lit/garden}
+
+test jinglefile-target-omemo-without-jet-uploads {an OMEMO chat with no JET device sends nothing direct: send_file uploads} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    c omemo set_enabled -jid $::ftt::RBARE -value 1
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set target [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    set path [::ftt::write_file o.bin 1000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    list $target [llength [::ftt::sids c]]
+} -result {{} 0}
+
+test jinglefile-target-ibb-only-small {an IBB-only peer takes a small file} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
     list [c message p2p_target -chat $::ftt::RBARE -size 1000] \
         [c message p2p_target -chat $::ftt::RBARE -size 2000000]
 } -result {romeo@montague.lit/garden {}}
 
-test jinglefile-target-priority {kept: the highest-priority capable resource wins} \
+test jinglefile-target-priority {the highest-priority capable resource wins} \
     {*}$::ftt::common -body {
+    ::ftt::contacts
     ::ftt::give_caps c $::ftt::RBARE/phone $::ftt::FEATS_DC 5
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC 10
     ::ftt::give_caps c $::ftt::RBARE/tablet [list urn:xmpp:receipts] 50
@@ -427,11 +466,11 @@ test jinglefile-send-and-receive {a file crosses the data channel, both rows hav
         crow=[dict get $crow server_status]/[string range [dict get $catt url] 0 3]/[dict get $catt p2p] \
         drow=[string range [dict get $datt url] 0 3]/[dict get $datt p2p_state]/[dict get $drow from_jid] \
         same=$same \
-        ann=[llength [xsearch $ann file-sharing sources]]/[xsearch $ann p2p -get @sid]/[string map {" " _} [xsearch $ann body -get body]]/[xsearch $ann fallback -get @for] \
+        ann=[llength [xsearch $ann file-sharing sources *]]/[xsearch $ann file-sharing sources jinglepub -ns urn:xmpp:jinglepub:1 -get @id]/[xsearch $ann file-sharing sources jinglepub -get @from]/[llength [xsearch $ann p2p]]/[string map {" " _} [xsearch $ann body -get body]]/[xsearch $ann fallback -get @for] \
         c=[dict get $cu -state]/[dict get $cu -transport]/[dict get $cu -message] \
         d=[dict get $du -state]/[dict get $du -transport]/[dict get $du -peer]/[dict get $du -message] \
         checks=[llength [::ftt::wrote_jingle c checksum $::ftt::NS_FT]]/[llength [::ftt::wrote_jingle d received $::ftt::NS_FT]]/[llength [::ftt::jingles d session-terminate]]
-} -match glob -result "offered=1 crow=pending/p2p:/1 drow=p2p:/received/juliet@capulet.lit same=1 ann=0/ft-*/📎_pic.png/urn:xmpp:sfs:0 c=done/p2p/* d=done/p2p/juliet@capulet.lit/* checks=1/1/1"
+} -match glob -result "offered=1 crow=pending/p2p:/1 drow=p2p:/received/juliet@capulet.lit same=1 ann=1/ft-*/juliet@capulet.lit/balcony/0/📎_pic.png_(file_offered_directly)/urn:xmpp:sfs:0 c=done/p2p/* d=done/p2p/juliet@capulet.lit/* checks=1/1/1"
 
 test jinglefile-announcement-merges {the announcement lands on the receiver's row, not beside it} \
     {*}$::ftt::common -body {
@@ -449,7 +488,115 @@ test jinglefile-announcement-merges {the announcement lands on the receiver's ro
         [string range [dict get [lindex [dict get [lindex $rows 0] attachments] 0] url] 0 3]
 } -result {1 1 p2p:}
 
-test jinglefile-other-device-row {an announcement for a file sent elsewhere is a row with no bytes} \
+# A transfer from c to d that ended done, for the announcement cases below:
+# the sid, d's one row.
+proc ::ftt::transferred {} {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file pic.png 20000]
+    set sid [::ftt::start_send $path]
+    ::ftt::connect_and_stream $sid
+    ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0}
+    return $sid
+}
+
+# An announcement as d reads it from $from: under the legacy OMEMO profile
+# (the decrypted text and the bare <jinglepub/> beside it, -legacy 1) or
+# as a share with the <jinglepub/> source and $thumb's bytes.
+proc ::ftt::announcement {from sid oid args} {
+    array set o [list -legacy 0 -pubfrom $from -thumb "" -body [p2p_fallback_body pic.png]]
+    array set o $args
+    set pub [j jinglepub -ns urn:xmpp:jinglepub:1 -from $o(-pubfrom) -id $sid {
+        j description -ns urn:xmpp:jingle:apps:file-transfer:5
+    }]
+    set cid ""
+    if {$o(-thumb) ne ""} { set cid [::tacky::bob::cid $o(-thumb)] }
+    return [j message -from $from -to $::ftt::RFULL -type chat -id $oid {
+        j origin-id -ns urn:xmpp:sid:0 -id $oid
+        j body -body $o(-body)
+        if {$o(-legacy)} {
+            j #as-is $pub
+        } else {
+            j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
+                j file -ns urn:xmpp:file:metadata:0 {
+                    j media-type -body image/png
+                    j name -body pic.png
+                    j size -body 20000
+                    if {$cid ne ""} {
+                        j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:$cid -media-type image/png \
+                            -width 8 -height 8
+                    }
+                }
+                j sources { j #as-is $pub }
+            }
+            if {$cid ne ""} {
+                j data -ns urn:xmpp:bob -cid $cid -type image/png -body [binary encode base64 $o(-thumb)]
+            }
+            j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+        }
+    }]
+}
+
+set ::ftt::png8 [binary decode base64 iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC]
+
+test jinglefile-announcement-legacy-form-merges {a legacy OMEMO announcement -- its text and the bare <jinglepub/> beside it -- lands on the row the session-initiate made} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid leg-1 -legacy 1]
+    set rows [::ftt::rows d $::ftt::JBARE]
+    list [llength $rows] [dict get [lindex $rows 0] origin_id] \
+        [string range [dict get [lindex [dict get [lindex $rows 0] attachments] 0] url] 0 3]
+} -result {1 leg-1 p2p:}
+
+test jinglefile-announcement-from-elsewhere-does-not-merge {an announcement naming our session from another device of the sender, or naming another device as its source, is not merged into the row} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set before [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] origin_id]
+    d conn feed [::ftt::announcement $::ftt::JBARE/other $sid x-1 -legacy 1]
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid x-2 -legacy 1 -pubfrom $::ftt::JBARE/other \
+        -body "📎 pic.png, again"]
+    set rows [::ftt::rows d $::ftt::JBARE]
+    set p2pRow [lsearch -inline -index 1 [lmap r $rows {list [dict get $r origin_id] [llength [dict get $r attachments]]}] 1]
+    list [llength $rows] [expr {[lindex $p2pRow 0] eq $before}]
+} -result {3 1}
+
+test jinglefile-announcement-brings-the-thumbnail {the announcement's thumbnail (inside the OMEMO 2 envelope for a JET file, whose offer names none) goes onto the row that has none} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set had [dict getdef [lindex [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] attachments] 0] thumb ""]
+    d conn feed [::ftt::announcement $::ftt::JFULL $sid th-1 -thumb $::ftt::png8]
+    set rows [::ftt::rows d $::ftt::JBARE]
+    set att [lindex [dict get [lindex $rows 0] attachments] 0]
+    list $had [llength $rows] [dict get [lindex $rows 0] origin_id] \
+        [string match data:image/png* [dict get $att thumb]] [dict get $att thumb_width]
+} -result {{} 1 th-1 1 8}
+
+test jinglefile-other-device-row-jinglepub {a XEP-0447 announcement with a Jingle source for a file sent to another device is a row with no bytes} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    c conn feed [j message -from $::ftt::RFULL -to $::ftt::JFULL -type chat -id m2 {
+        j body -body [p2p_fallback_body notes.pdf]
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition attachment {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body application/pdf
+                j name -body notes.pdf
+                j size -body 4321
+            }
+            j sources {
+                j jinglepub -ns urn:xmpp:jinglepub:1 -from $::ftt::RFULL -id ft-elsewhere2 {
+                    j description -ns urn:xmpp:jingle:apps:file-transfer:5
+                }
+            }
+        }
+        j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }
+    }]
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set att [lindex [dict get $row attachments] 0]
+    list [dict get $row body] [dict get $att url] [dict get $att p2p] [dict get $att p2p_sid] \
+        [dict get $att name] [dict get $att size]
+} -result {{} {} 1 ft-elsewhere2 notes.pdf 4321}
+
+test jinglefile-other-device-row {an older build's announcement (a sourceless share and <p2p/>) for a file sent elsewhere is still a row with no bytes} \
     {*}$::ftt::common -body {
     c conn feed [j message -from $::ftt::RFULL -to $::ftt::JFULL -type chat -id m1 {
         j body -body "📎 notes.pdf"
@@ -2068,7 +2215,6 @@ set ::ftt::remote [tacky_env -mock conn -capture-emit 1 \
         c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
         c omemo set_enabled -jid $::ftt::RBARE -value 0
         catch {tacky setting set -key file_transfer_p2p -value ""}
-        set ::tacky_message::DirectEverywhereForTest 1
     } -extra-cleanup {
         file delete -force -- $::ftt::root
     }]
