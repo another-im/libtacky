@@ -5,9 +5,9 @@
 # themselves. This component answers a different question: "which account is
 # the person with this personal code?", the way isikukood@eesti.ee names a
 # mailbox. It does not know: the JID key that turns a code into a localpart
-# lives in the broker, compiled in (another-xmpp-server README §1.0), so this asks
-# the broker's internal lookup over HTTP with a bearer token and relays the
-# answer. Nothing is stored here.
+# lives in the broker, the server deployment's own service that holds it,
+# so this asks the broker's internal lookup over HTTP with a bearer token
+# and relays the answer. Nothing is stored here.
 #
 # What it exposes on the wire, all standard: disco#info (identity
 # directory/user, features jabber:iq:search, jabber:x:data), disco#items
