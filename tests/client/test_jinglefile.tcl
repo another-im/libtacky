@@ -1657,6 +1657,40 @@ test jinglefile-jet-offer-type-is-not-taken {a JET offer's media type is not tak
     lsort $out
 } -result {{page.pdf text/html 0 {}} {report.pdf application/pdf 1 omemo}}
 
+# AUDIT-2026-10-22 item 19: JET is sealed and checked whole in memory.
+test jinglefile-jet-size-cap {a JET file past JET_MAX is not sent direct, and a JET offer past it is refused not-acceptable before its key is opened} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set max $::tacky_jinglefile::JET_MAX
+    set ::tacky_jinglefile::JET_MAX 2000
+    set opened 0
+    try {
+        ::ftt::give_caps c $::ftt::RFULL [concat $::ftt::FEATS_DC $::ftt::NS_JET $::ftt::NS_JET_OMEMO]
+        ::ftt::with_kt $::ftt::KT_OK {
+            set big [c jinglefile send -id 31 -chat $::ftt::RBARE -to $::ftt::RFULL \
+                -path [::ftt::write_file big.bin 3000] -encrypt 1]
+            set target [c jinglefile target $::ftt::RBARE 3000 1]
+            set small [c jinglefile send -id 32 -chat $::ftt::RBARE -to $::ftt::RFULL \
+                -path [::ftt::write_file small.bin 1000] -encrypt 1]
+            rename ::tacky_omemo::Snit_methodopenKeyTransport ::ftt::kt_stub
+            proc ::tacky_omemo::Snit_methodopenKeyTransport {args} {
+                incr ::ftt::opened
+                ::ftt::kt_stub {*}$args
+            }
+            set ::ftt::opened 0
+            d conn clear
+            ::ftt::offer_from $::ftt::JFULL ft-jbig big.bin 3000 "" 1
+            set refused [::ftt::answer_to i-ft-jbig]
+            set opened $::ftt::opened
+            rename ::tacky_omemo::Snit_methodopenKeyTransport {}
+            rename ::ftt::kt_stub ::tacky_omemo::Snit_methodopenKeyTransport
+        }
+    } finally {
+        set ::tacky_jinglefile::JET_MAX $max
+    }
+    list $big $target $small $refused opened=$opened [::ftt::sids d] rows=[llength [::ftt::rows d $::ftt::JBARE]]
+} -result [list 0 {} 1 error/cancel/not-acceptable opened=0 {} rows=0]
+
 # AUDIT-2026-10-22 item 15: a plain offer in a chat that writes OMEMO is
 # the sender's (or a server's) choice to send it in clear: it waits for
 # the user.

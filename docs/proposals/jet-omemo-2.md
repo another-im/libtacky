@@ -266,6 +266,14 @@ terminate the session with the reason `<security-error/>`:
     be built with any of the responder's devices, the user's trust settings
     exclude them all) MUST NOT send the file unencrypted under JET's
     namespace; it may use another way to share the file.
+12. A receiver checks the GCM tag over the whole file before it keeps it,
+    and a sender seals the whole file, so an implementation that does
+    either in memory SHOULD set a size limit and apply it at both ends: a
+    sender does not offer a larger file under JET (it may use another way
+    to share it), and a receiver refuses a larger offer before it opens the
+    secret (an IQ error `<not-acceptable/>`), since opening it spends the
+    ratchet's message key. libtacky's limit is 256 MiB, which a phone can
+    hold. The limit changes nothing on the wire.
 
 ## 7. Implementation Notes
 

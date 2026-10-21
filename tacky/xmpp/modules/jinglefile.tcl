@@ -117,6 +117,8 @@
 #     2 never to a device advertising JET-OMEMO 2, nor to one on the peer's
 #     OMEMO 2 list whatever it advertises (the downgrade rule: JET-OMEMO 2
 #     or an upload there).
+# Either way the file is sealed and its tag checked in memory, so JET
+# carries at most JET_MAX at both ends.
 # The wire carries AES-GCM(key, iv, file) with the 16-byte tag appended, so
 # the wire size is the size plus sixteen and the <size> stays the file's
 # (::tacky::omemo::media_encrypt_with). Both cipher identifiers are
@@ -165,6 +167,12 @@ snit::type tacky_jinglefile {
     typevariable JET_CIPHER_256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
     typevariable JET_KEY_LEN 16
     typevariable JET_IV_LEN 12
+    # The largest file sent or taken under JET, in bytes: AES-GCM is sealed
+    # and its tag checked over the whole file in memory at both ends, so a
+    # larger one would be an out-of-memory crash on a phone (and again on
+    # every retry). A larger file in an OMEMO chat goes by upload; a larger
+    # JET offer is refused not-acceptable before its key is opened.
+    typevariable JET_MAX 268435456
     # A seal whose keys are still being fetched waits a step and tries again,
     # as a call's description does (calls.tcl ShipDescription).
     typevariable SEAL_WAIT_STEP_MS 250
@@ -418,15 +426,16 @@ snit::type tacky_jinglefile {
     # The full JID a direct transfer of $size bytes to $bare would go to, or
     # "": the highest-priority resource whose caps hold XEP-0234 and a
     # transport we can use -- and, with $encrypt (an OMEMO chat), JET with
-    # a profile we both speak (CanJet), since an encrypted chat never sends
-    # a file in the clear; a tie goes to the first in presence order.
+    # a profile we both speak (CanJet) for a file no larger than JET_MAX,
+    # since an encrypted chat never sends a file in the clear; a tie goes to
+    # the first in presence order.
     method target {bare size {encrypt 0}} {
         set best ""
         set bestPri ""
         dict for {res entry} [$client presence resources -jid $bare] {
             set full $bare/$res
             if {[llength [$self Transports $full $size]] == 0} continue
-            if {$encrypt && ![$self CanJet $full]} continue
+            if {$encrypt && ($size > $JET_MAX || ![$self CanJet $full])} continue
             set pri [dict get $entry priority]
             if {![string is integer -strict $pri]} { set pri 0 }
             if {$best eq "" || $pri > $bestPri} {
@@ -470,6 +479,10 @@ snit::type tacky_jinglefile {
             # take the ciphertext for the file.
             lassign [$self JetProfile $full] jetProfile cipher
             if {$jetProfile eq ""} { return 0 }
+            if {$size > $JET_MAX} {
+                jlog inform "direct transfer to $full: $size bytes is past JET's $JET_MAX; uploading instead"
+                return 0
+            }
             if {$jetProfile eq "v2"} {
                 # The secret is drawn here and sealed into the initiate
                 # (ShipInitiate, Jet2Security), which names the content it
@@ -871,6 +884,13 @@ snit::type tacky_jinglefile {
         # cross (the ciphertext under JET), checked before the file is taken.
         dict set s offered_hashes [hash_nodes $fileNode]
         # JET: openable, or the session ends before anything else happens.
+        if {$security ne "" && $size > $JET_MAX} {
+            # Sealed and checked whole in memory: refused before the key is
+            # opened, which would spend the ratchet's message key.
+            jlog inform "direct transfer $sid from $from: a JET file of $size bytes is past $JET_MAX"
+            $self IqError $stanza not-acceptable
+            return
+        }
         if {$security ne ""} {
             set encNode [$client omemo FindEncrypted $security]
             set cipher [xsearch $security -get @cipher]

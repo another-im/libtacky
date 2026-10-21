@@ -118,7 +118,11 @@ mapping stands in) and the row's attachment says `name_unauthenticated`.
 
 See the proposal, §6. In addition, as implemented: no thumbnail is named in a
 JET offer (`jinglefile.tcl:send`, "Not under JET"), and the received file is
-kept only if its GCM tag verifies.
+kept only if its GCM tag verifies. The file is sealed and its tag checked in
+memory, so JET carries at most `JET_MAX`, 256 MiB, at both ends: a larger
+file in an OMEMO chat goes by upload (`target`, `send`), and a larger JET
+offer is refused `<not-acceptable/>` before its secret is opened
+(`HandleSessionInitiate`). The wire format is unchanged.
 
 ## 7. Security considerations
 
