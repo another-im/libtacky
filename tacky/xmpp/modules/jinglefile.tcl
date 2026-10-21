@@ -2685,7 +2685,8 @@ snit::type tacky_jinglefile {
         return [expr {$mode in {"" tcp}}]
     }
 
-    # The candidates of a peer's <transport/>, checked, best first.
+    # The candidates of a peer's <transport/>, checked (a priority is
+    # XEP-0260's 32-bit one), best first.
     method S5bParseCandidates {node} {
         set out {}
         set seen {}
@@ -2694,7 +2695,7 @@ snit::type tacky_jinglefile {
             if {$type eq ""} { set type direct }
             if {$cid eq "" || $cid in $seen || $host eq "" || [s5b_ip_is_unusable $host]
                     || ![string is integer -strict $port] || $port < 1 || $port > 65535
-                    || ![string is entier -strict $prio] || $prio < 0
+                    || ![string is entier -strict $prio] || $prio < 0 || $prio > 0xFFFFFFFF
                     || ![dict exists $S5B_TYPE_PREF $type] || ![jid valid $cj]} continue
             lappend seen $cid
             lappend out [dict create cid $cid host $host jid $cj port [scan $port %d] \
@@ -3664,7 +3665,9 @@ proc ibb_answer_block {offered default} {
 
 # lsort -command: the higher XEP-0260 priority first.
 proc s5b_by_priority {a b} {
-    return [expr {[dict get $b priority] - [dict get $a priority]}]
+    set pa [dict get $a priority]
+    set pb [dict get $b priority]
+    return [expr {$pa > $pb ? -1 : $pa < $pb ? 1 : 0}]
 }
 
 # The candidate of $list with cid $cid, "" for none (or `error`).

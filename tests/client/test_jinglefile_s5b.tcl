@@ -967,6 +967,21 @@ test s5b-unusable-candidates-are-dropped {a candidate on an unspecified, multica
     lmap c [c jinglefile S5bParseCandidates $node] { dict get $c cid }
 } -result {g f}
 
+test s5b-priority-is-32-bit {a candidate priority above 0xFFFFFFFF is dropped and the rest still sort, best first, by a comparison that holds for any two priorities} \
+    {*}$::s5t::common -body {
+    set node [j transport -ns $::s5t::NS_S5B -sid s1 {
+        j candidate -cid a -host 10.0.0.1 -jid x@y/z -port 1 -priority 99999999999 -type direct
+        j candidate -cid b -host 10.0.0.2 -jid x@y/z -port 2 -priority 4294967296 -type direct
+        j candidate -cid c -host 10.0.0.3 -jid x@y/z -port 3 -priority 1 -type direct
+        j candidate -cid d -host 10.0.0.4 -jid x@y/z -port 4 -priority 4294967295 -type direct
+        j candidate -cid e -host 10.0.0.5 -jid x@y/z -port 5 -priority 0 -type proxy
+    }]
+    list [lmap c [c jinglefile S5bParseCandidates $node] { dict get $c cid }] \
+        [s5b_by_priority {priority 99999999999} {priority 0}] \
+        [s5b_by_priority {priority 0} {priority 99999999999}] \
+        [s5b_by_priority {priority 7} {priority 7}]
+} -result {{d c e} -1 1 0}
+
 test s5b-udp-mode-is-not-taken {an offer whose s5b transport is udp is unsupported-transports} \
     {*}$::s5t::common -body {
     ::s5t::contacts
