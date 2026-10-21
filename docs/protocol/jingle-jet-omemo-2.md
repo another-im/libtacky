@@ -84,9 +84,13 @@ profiles include OMEMO 2; AES-256-GCM when the device advertises it, else
 AES-128-GCM. To such a device in such a chat (or one whose profiles cannot
 be told) it is JET-OMEMO 2 or no JET: never XEP-0396, the file going by
 upload instead. Otherwise XEP-0396 (AES-128-GCM) when the device advertises
-`urn:xmpp:jingle:jet-omemo:0`: a chat set to OMEMO 0.3, or a device that
-advertises XEP-0396 alone. A seal that cannot be made fails the session
-and the file goes by upload (`ShipInitiate`).
+`urn:xmpp:jingle:jet-omemo:0`: a chat set to OMEMO 0.3, or, in a chat that
+writes OMEMO 2, a device that advertises XEP-0396 alone of a peer with a
+usable device off its OMEMO 2 list. A device on the peer's OMEMO 2 list, or
+proven to speak OMEMO 2 and off it, is left out of the XEP-0396 key
+(`omemo.tcl:keyTransport`): the advertisement is the server's to strip, and
+such a device gets JET-OMEMO 2 or an upload. A seal that cannot be made
+fails the session and the file goes by upload (`ShipInitiate`).
 
 **Receiving** (`jinglefile.tcl:HandleSessionInitiate`, `OpenJet2`): a
 `<security/>` whose `type` is this namespace must hold an OMEMO 2
@@ -102,13 +106,23 @@ namespace must be in the content; its `sid`, `name` and `cipher` must equal
 the session's, the content's and the `<security/>`'s; its text must decode
 (strict Base64) to key length plus 12 bytes. A device marked `untrusted` or
 `compromised` is refused. Any failure: `session-terminate` with
-`<security-error/>`.
+`<security-error/>`. A secret from a device the user does not trust now (not
+usable: undecided without blind trust, or beside a verified device of the
+peer) is taken, but its row is flagged `untrusted_sender` as a message from
+that device is (the row keeps the device's key, `sender_fp`), and the file is
+not fetched until the user asks (`jinglefile.tcl:MayAutoAccept`). The offer's
+`<file/>` is not authenticated: its media type is not taken (the name's own
+mapping stands in) and the row's attachment says `name_unauthenticated`.
 
 ## 6. Business rules
 
 See the proposal, §6. In addition, as implemented: no thumbnail is named in a
 JET offer (`jinglefile.tcl:send`, "Not under JET"), and the received file is
-kept only if its GCM tag verifies.
+kept only if its GCM tag verifies. The file is sealed and its tag checked in
+memory, so JET carries at most `JET_MAX`, 256 MiB, at both ends: a larger
+file in an OMEMO chat goes by upload (`target`, `send`), and a larger JET
+offer is refused `<not-acceptable/>` before its secret is opened
+(`HandleSessionInitiate`). The wire format is unchanged.
 
 ## 7. Security considerations
 

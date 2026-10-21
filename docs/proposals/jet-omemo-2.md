@@ -257,12 +257,23 @@ terminate the session with the reason `<security-error/>`:
     applies. It uses XEP-0396 when the chat is encrypted with OMEMO 0.3 and
     the responder advertises `urn:xmpp:jingle:jet-omemo:0`, and MAY use it
     in a chat encrypted with OMEMO 2 toward a responder that advertises
-    `urn:xmpp:jingle:jet-omemo:0` but not this profile (see Downgrade).
+    `urn:xmpp:jingle:jet-omemo:0` but not this profile (see Downgrade), but
+    MUST NOT write the XEP-0396 key transport to a device on the
+    responder's OMEMO 2 device list, or to one proven to speak OMEMO 2:
+    such a device gets this profile or no JET.
     XEP-0396 is used with AES-128-GCM.
 11. A sender that cannot produce the envelope element (no OMEMO 2 session can
     be built with any of the responder's devices, the user's trust settings
     exclude them all) MUST NOT send the file unencrypted under JET's
     namespace; it may use another way to share the file.
+12. A receiver checks the GCM tag over the whole file before it keeps it,
+    and a sender seals the whole file, so an implementation that does
+    either in memory SHOULD set a size limit and apply it at both ends: a
+    sender does not offer a larger file under JET (it may use another way
+    to share it), and a receiver refuses a larger offer before it opens the
+    secret (an IQ error `<not-acceptable/>`), since opening it spends the
+    ratchet's message key. libtacky's limit is 256 MiB, which a phone can
+    hold. The limit changes nothing on the wire.
 
 ## 7. Implementation Notes
 
@@ -339,10 +350,18 @@ profile, and the profile names the OMEMO version.
   account toward a device that advertises this profile in a chat encrypted
   with OMEMO 2 (rule 10); toward a device that advertises XEP-0396 alone it
   may, which is the downgrade an attacker who edits capabilities can still
-  cause, and the file then stays end-to-end encrypted under OMEMO 0.3.
+  cause, and the file then stays end-to-end encrypted under OMEMO 0.3. The
+  XEP-0396 key is never written to a device on the responder's OMEMO 2
+  device list or proven to speak OMEMO 2 (rule 10), so the downgrade reaches
+  only devices that never showed OMEMO 2.
 - **Trust.** The trust the user placed in the sending device is the trust
   the received file deserves; clients SHOULD show it as they show it for a
-  message.
+  message, and SHOULD NOT fetch a file from a device the user does not trust
+  without asking.
+- **The description.** The XEP-0234 `<file/>` (name, media type, size) is
+  not authenticated. A receiver SHOULD NOT let the offered media type or
+  name decide how the file is shown or opened as if the encryption vouched
+  for them.
 - **The transport.** JET protects the file, not the Jingle transport.
   Addresses exchanged in ICE candidates, for example, are visible to the
   server. A transport with its own encryption, such as the DTLS of XEP-0343's

@@ -1662,6 +1662,138 @@ test jinglefile-jet-tampered-bytes-are-refused "a JET file whose GCM tag fails i
         [glob -nocomplain -directory [file join [lindex $::ftt::Dirs(d) 0] attachments] *]
 } -result {{session-accept session-terminate/media-error} {} failed failed {}}
 
+# The type and the error condition of romeo's answer to the IQ $id.
+proc ::ftt::answer_to {id} {
+    foreach st [d conn get_written] {
+        if {[xsearch $st -get @id] eq $id} {
+            return [xsearch $st -get @type]/[xsearch $st error -get @type]/[xsearch $st error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
+        }
+    }
+    return ""
+}
+
+# An offer from $from of $name ($size bytes, <media-type/> $mime when not
+# ""), over IBB; with $jet the file is keyed under XEP-0396.
+proc ::ftt::offer_from {from sid name size {mime ""} {jet 0}} {
+    d conn feed [j iq -type set -from $from -to $::ftt::RFULL -id i-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $from {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file {
+                        j name -body $name
+                        j size -body $size
+                        if {$mime ne ""} { j media-type -body $mime }
+                    }
+                }
+                if {$jet} {
+                    j security -ns $::ftt::NS_JET -name file \
+                            -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
+                            -type eu.siacs.conversations.axolotl {
+                        j encrypted -ns eu.siacs.conversations.axolotl
+                    }
+                }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+    update
+}
+
+# AUDIT-2026-10-22 item 16: a JET offer's <file/> crosses the server in
+# clear, so the row shown as encrypted does not take its media type and
+# says its name is unauthenticated.
+test jinglefile-jet-offer-type-is-not-taken {a JET offer's media type is not taken (the name's own mapping stands) and its row's name is marked unauthenticated; a plain offer's type is taken} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::with_kt $::ftt::KT_OK {
+        ::ftt::offer_from $::ftt::JFULL ft-jtype report.pdf 100 text/html 1
+    }
+    ::ftt::offer_from $::ftt::JFULL ft-ptype page.pdf 100 text/html 0
+    set out {}
+    foreach row [::ftt::rows d $::ftt::JBARE] {
+        set att [lindex [dict get $row attachments] 0]
+        lappend out [list [dict get $att name] [dict get $att mime] \
+            [dict getdef $att name_unauthenticated 0] [dict get $row encryption]]
+    }
+    lsort $out
+} -result {{page.pdf text/html 0 {}} {report.pdf application/pdf 1 omemo}}
+
+# AUDIT-2026-10-22 item 19: JET is sealed and checked whole in memory.
+test jinglefile-jet-size-cap {a JET file past JET_MAX is not sent direct, and a JET offer past it is refused not-acceptable before its key is opened} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set max $::tacky_jinglefile::JET_MAX
+    set ::tacky_jinglefile::JET_MAX 2000
+    set opened 0
+    try {
+        ::ftt::give_caps c $::ftt::RFULL [concat $::ftt::FEATS_DC $::ftt::NS_JET $::ftt::NS_JET_OMEMO]
+        ::ftt::with_kt $::ftt::KT_OK {
+            set big [c jinglefile send -id 31 -chat $::ftt::RBARE -to $::ftt::RFULL \
+                -path [::ftt::write_file big.bin 3000] -encrypt 1]
+            set target [c jinglefile target $::ftt::RBARE 3000 1]
+            set small [c jinglefile send -id 32 -chat $::ftt::RBARE -to $::ftt::RFULL \
+                -path [::ftt::write_file small.bin 1000] -encrypt 1]
+            rename ::tacky_omemo::Snit_methodopenKeyTransport ::ftt::kt_stub
+            proc ::tacky_omemo::Snit_methodopenKeyTransport {args} {
+                incr ::ftt::opened
+                ::ftt::kt_stub {*}$args
+            }
+            set ::ftt::opened 0
+            d conn clear
+            ::ftt::offer_from $::ftt::JFULL ft-jbig big.bin 3000 "" 1
+            set refused [::ftt::answer_to i-ft-jbig]
+            set opened $::ftt::opened
+            rename ::tacky_omemo::Snit_methodopenKeyTransport {}
+            rename ::ftt::kt_stub ::tacky_omemo::Snit_methodopenKeyTransport
+        }
+    } finally {
+        set ::tacky_jinglefile::JET_MAX $max
+    }
+    list $big $target $small $refused opened=$opened [::ftt::sids d] rows=[llength [::ftt::rows d $::ftt::JBARE]]
+} -result [list 0 {} 1 error/cancel/not-acceptable opened=0 {} rows=0]
+
+# AUDIT-2026-10-22 item 15: a plain offer in a chat that writes OMEMO is
+# the sender's (or a server's) choice to send it in clear: it waits for
+# the user.
+test jinglefile-plain-offer-in-an-omemo-chat-waits {a plain offer is fetched unasked only while the chat's outgoing mode is plaintext} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::offer_from $::ftt::JFULL ft-pl1 a.bin 100
+    set plain [dict get [::ftt::session d ft-pl1] state]
+    d omemo set_enabled -jid $::ftt::JBARE -value 1
+    ::ftt::offer_from $::ftt::JFULL ft-pl2 b.bin 100
+    set omemo [dict get [::ftt::session d ft-pl2] state]
+    set row [lindex [lsearch -all -inline -index 0 [lmap r [::ftt::rows d $::ftt::JBARE] {
+        list [dict get [lindex [dict get $r attachments] 0] name] [dict get $r encryption]
+    }] b.bin] 0]
+    list $plain $omemo $row
+} -result {connecting offered {b.bin {}}}
+
+# AUDIT-2026-10-22 item 20: incoming sessions held at once are capped per
+# peer and in all.
+test jinglefile-incoming-sessions-capped {past INCOMING_PER_PEER from one account, or INCOMING_MAX in all, an offer is refused resource-constraint} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set nurse nurse@capulet.lit
+    d roster StoreItem [j item -jid $nurse -subscription both]
+    set per $::tacky_jinglefile::INCOMING_PER_PEER
+    set all $::tacky_jinglefile::INCOMING_MAX
+    set ::tacky_jinglefile::INCOMING_PER_PEER 2
+    set ::tacky_jinglefile::INCOMING_MAX 3
+    try {
+        d conn clear
+        foreach n {1 2 3} { ::ftt::offer_from $::ftt::JFULL ft-cap$n f$n.bin 100 }
+        ::ftt::offer_from $::ftt::JBARE/phone ft-cap4 f4.bin 100
+        ::ftt::offer_from $nurse/kitchen ft-cap5 f5.bin 100
+        ::ftt::offer_from $nurse/kitchen ft-cap6 f6.bin 100
+        set out [lmap n {1 2 3 4 5 6} { ::ftt::answer_to i-ft-cap$n }]
+    } finally {
+        set ::tacky_jinglefile::INCOMING_PER_PEER $per
+        set ::tacky_jinglefile::INCOMING_MAX $all
+    }
+    list $out [lsort [::ftt::sids d]]
+} -result {{result// result// error/wait/resource-constraint error/wait/resource-constraint result// error/wait/resource-constraint} {ft-cap1 ft-cap2 ft-cap5}}
+
 # ---- XEP-0264: the offer's thumbnail -----------------------------------------
 
 set ::ftt::THUMB_B64 UklGRiQAAABXRUJQVlA4

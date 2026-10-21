@@ -274,6 +274,9 @@ proc frt_transfer {path} {
 test jinglefile-rtc-plain-3mib {3 MiB crosses a real data channel in a plaintext chat, byte for byte} \
     -constraints nativeMedia {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
+        # Plaintext on both sides: a plain offer in a chat that writes OMEMO
+        # waits for the user (AUDIT-2026-10-22 item 15).
+        c2 omemo set_enabled -jid $::frt::JBARE -value 0
         set path [frt_write_file big.bin 3145728]
         set ok [frt_transfer $path]
         frt_check plain c2
@@ -412,6 +415,9 @@ test jinglefile-rtc-jet2-sealed {an OMEMO 2 chat's file goes under JET-OMEMO 2 (
 test jinglefile-rtc-receiver-cancels {the receiver's cancel mid-way terminates and fails the sender's row} \
     -constraints nativeMedia {*}$frt_env -body {
         c omemo set_enabled -jid $::frt::RBARE -value 0
+        # Plaintext on both sides: a plain offer in a chat that writes OMEMO
+        # waits for the user (AUDIT-2026-10-22 item 15).
+        c2 omemo set_enabled -jid $::frt::JBARE -value 0
         # Over the autofetch cap, so the cap is lifted: a contact's offer of
         # this size is then taken at once and the cancel lands mid-way.
         tacky setting set -key attachment_autofetch_max -value 100000000

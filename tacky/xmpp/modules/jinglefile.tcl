@@ -113,9 +113,12 @@
 #     <time/> within five minutes of its clock (JET2_TIME_SKEW), no <body/>.
 #   - XEP-0396 under OMEMO 0.3 otherwise: a fresh 16-byte key wrapped in an
 #     OMEMO key-transport message, the IV its header IV (omemo `keyTransport`
-#     / `openKeyTransport`), AES-128-GCM only; never to a device advertising
-#     JET-OMEMO 2 in a chat that writes OMEMO 2 (the downgrade rule:
-#     JET-OMEMO 2 or an upload there).
+#     / `openKeyTransport`), AES-128-GCM only; in a chat that writes OMEMO
+#     2 never to a device advertising JET-OMEMO 2, nor to one on the peer's
+#     OMEMO 2 list whatever it advertises (the downgrade rule: JET-OMEMO 2
+#     or an upload there).
+# Either way the file is sealed and its tag checked in memory, so JET
+# carries at most JET_MAX at both ends.
 # The wire carries AES-GCM(key, iv, file) with the 16-byte tag appended, so
 # the wire size is the size plus sixteen and the <size> stays the file's
 # (::tacky::omemo::media_encrypt_with). Both cipher identifiers are
@@ -164,6 +167,12 @@ snit::type tacky_jinglefile {
     typevariable JET_CIPHER_256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
     typevariable JET_KEY_LEN 16
     typevariable JET_IV_LEN 12
+    # The largest file sent or taken under JET, in bytes: AES-GCM is sealed
+    # and its tag checked over the whole file in memory at both ends, so a
+    # larger one would be an out-of-memory crash on a phone (and again on
+    # every retry). A larger file in an OMEMO chat goes by upload; a larger
+    # JET offer is refused not-acceptable before its key is opened.
+    typevariable JET_MAX 268435456
     # A seal whose keys are still being fetched waits a step and tries again,
     # as a call's description does (calls.tcl ShipDescription).
     typevariable SEAL_WAIT_STEP_MS 250
@@ -178,6 +187,12 @@ snit::type tacky_jinglefile {
     # transport that died, as a connect that never came does.
     typevariable STALL_TIMEOUT_MS   60000
     typevariable OFFER_TTL_MS       600000
+    # Incoming sessions (offers pending an answer and transfers under way)
+    # held at once, per peer bare JID and in all: each is a row, a timer
+    # and, once accepted, a peer connection and a .part. One past either is
+    # refused resource-constraint (XEP-0166 §6.3.2).
+    typevariable INCOMING_PER_PEER 8
+    typevariable INCOMING_MAX      32
     typevariable DONE_GRACE_MS      30000
     # A received file with no hash yet waits this long after its last byte
     # for the sender's <checksum/> (Verify): then a file with no hash we can
@@ -351,19 +366,26 @@ snit::type tacky_jinglefile {
     # device that advertises JET-OMEMO 2 in a chat that writes OMEMO 2 (or
     # whose profiles cannot be told): JET-OMEMO 2 or nothing there (the
     # proposal's downgrade rule), so a file that cannot go under it is
-    # uploaded instead. XEP-0396 stays for a device that advertises it
-    # alone, and for a chat set to OMEMO 0.3.
+    # uploaded instead. XEP-0396 stays for a chat set to OMEMO 0.3, and for
+    # a device that advertises it alone while the peer has a usable device
+    # off its OMEMO 2 list: a device on that list gets JET-OMEMO 2 or
+    # nothing (the proposal's section 8), as the advertisement is the
+    # server's to strip; omemo keyTransport leaves such devices out of the
+    # key, so one that is the target cannot open it and the file is
+    # uploaded.
     method JetProfile {full} {
         set feats [$self PeerFeatures $full]
         if {$NS_JET ni $feats} { return "" }
-        if {$NS_JET_OMEMO2 in $feats
-                && ([catch {$client omemo ChatProfiles [jid bare $full]} cp]
-                    || "v2" in [dict get $cp profiles])} {
+        set told [expr {![catch {$client omemo ChatProfiles [jid bare $full]} cp]}]
+        if {$NS_JET_OMEMO2 in $feats && (!$told || "v2" in [dict get $cp profiles])} {
             if {![$self HaveJet2]} { return "" }
             set cipher [expr {$JET_CIPHER_256 in $feats ? $JET_CIPHER_256 : $JET_CIPHER}]
             return [list v2 $cipher]
         }
-        if {$NS_JET_OMEMO in $feats} { return [list legacy $JET_CIPHER] }
+        if {$NS_JET_OMEMO in $feats && $told && ("v2" ni [dict get $cp profiles]
+                || [jid bare $full] in [dict get $cp legacy_jids])} {
+            return [list legacy $JET_CIPHER]
+        }
         return ""
     }
 
@@ -417,15 +439,16 @@ snit::type tacky_jinglefile {
     # The full JID a direct transfer of $size bytes to $bare would go to, or
     # "": the highest-priority resource whose caps hold XEP-0234 and a
     # transport we can use -- and, with $encrypt (an OMEMO chat), JET with
-    # a profile we both speak (CanJet), since an encrypted chat never sends
-    # a file in the clear; a tie goes to the first in presence order.
+    # a profile we both speak (CanJet) for a file no larger than JET_MAX,
+    # since an encrypted chat never sends a file in the clear; a tie goes to
+    # the first in presence order.
     method target {bare size {encrypt 0}} {
         set best ""
         set bestPri ""
         dict for {res entry} [$client presence resources -jid $bare] {
             set full $bare/$res
             if {[llength [$self Transports $full $size]] == 0} continue
-            if {$encrypt && ![$self CanJet $full]} continue
+            if {$encrypt && ($size > $JET_MAX || ![$self CanJet $full])} continue
             set pri [dict get $entry priority]
             if {![string is integer -strict $pri]} { set pri 0 }
             if {$best eq "" || $pri > $bestPri} {
@@ -469,6 +492,10 @@ snit::type tacky_jinglefile {
             # take the ciphertext for the file.
             lassign [$self JetProfile $full] jetProfile cipher
             if {$jetProfile eq ""} { return 0 }
+            if {$size > $JET_MAX} {
+                jlog inform "direct transfer to $full: $size bytes is past JET's $JET_MAX; uploading instead"
+                return 0
+            }
             if {$jetProfile eq "v2"} {
                 # The secret is drawn here and sealed into the initiate
                 # (ShipInitiate, Jet2Security), which names the content it
@@ -632,12 +659,12 @@ snit::type tacky_jinglefile {
     }
 
     # A JET-OMEMO 2 <security/>'s secret opened (HandleSessionInitiate):
-    # {ok key K iv V device D trust T} or {failed WHY}. The envelope as the
-    # proposal's section 5.2 has it: <from/> the sender (decrypt_content),
-    # <to/> present and us (a 1:1 message may leave it out; a secret may
-    # not), its <time/> present and within JET2_TIME_SKEW of the clock here,
-    # no <body/> in its <content/> (section 6, rule 6), and exactly one
-    # <secret/> bound to this session, content and cipher.
+    # {ok key K iv V device D trust T fingerprint F} or {failed WHY}. The
+    # envelope as the proposal's section 5.2 has it: <from/> the sender
+    # (decrypt_content), <to/> present and us (a 1:1 message may leave it
+    # out; a secret may not), its <time/> present and within JET2_TIME_SKEW
+    # of the clock here, no <body/> in its <content/> (section 6, rule 6),
+    # and exactly one <secret/> bound to this session, content and cipher.
     method OpenJet2 {sid cname cipher encNode from} {
         set kt [$client omemo decrypt_content $encNode [jid bare $from]]
         if {[dict get $kt status] ne "ok"} {
@@ -676,7 +703,8 @@ snit::type tacky_jinglefile {
             return [list failed "the secret is no [expr {8 * $keyLen}]-bit key and IV"]
         }
         return [list ok key [string range $bytes 0 $keyLen-1] iv [string range $bytes $keyLen end] \
-            device [dict get $kt device] trust [dict get $kt trust]]
+            device [dict get $kt device] trust [dict get $kt trust] \
+            fingerprint [dict getdef $kt fingerprint ""]]
     }
 
     method OnInitiateAck {sid stanza} {
@@ -806,7 +834,14 @@ snit::type tacky_jinglefile {
             $self IqError $stanza bad-request
             return
         }
-        if {$mime eq ""} { set mime [attachment_mime $name] }
+        # Under JET the <file/> crosses the server in clear and nothing
+        # authenticates it, while the row it makes is shown as encrypted:
+        # the offered type is not taken (the server could name an active
+        # one, such as text/html, for the sender's PDF), the name's own
+        # mapping stands in (never an active type), and the row says its
+        # name is unauthenticated (name_unauthenticated).
+        set security [xsearch $content security -ns $NS_JET -get node]
+        if {$mime eq "" || $security ne ""} { set mime [attachment_mime $name] }
         # An empty file never completes: the receiver completes on its last
         # byte and the sender's AllSent wants a size, and no byte would
         # cross; nothing of ours offers one (message.tcl's send_file refuses
@@ -815,6 +850,15 @@ snit::type tacky_jinglefile {
         if {$size == 0} {
             jlog inform "direct transfer $sid from $from: an empty file is refused"
             $self IqError $stanza not-acceptable
+            return
+        }
+        # Each incoming session holds a row, a timer and, accepted, a peer
+        # connection and a .part: past INCOMING_PER_PEER from one account or
+        # INCOMING_MAX in all, one more is refused as XEP-0166 §6.3.2 has a
+        # responder without the resources refuse it.
+        if {![$self IncomingRoom $from]} {
+            jlog inform "direct transfer $sid from $from refused: too many incoming sessions"
+            $self IqError $stanza resource-constraint
             return
         }
         # XEP-0234 §5: senders=responder asks us for a file we hold.
@@ -862,7 +906,13 @@ snit::type tacky_jinglefile {
         # cross (the ciphertext under JET), checked before the file is taken.
         dict set s offered_hashes [hash_nodes $fileNode]
         # JET: openable, or the session ends before anything else happens.
-        set security [xsearch $content security -ns $NS_JET -get node]
+        if {$security ne "" && $size > $JET_MAX} {
+            # Sealed and checked whole in memory: refused before the key is
+            # opened, which would spend the ratchet's message key.
+            jlog inform "direct transfer $sid from $from: a JET file of $size bytes is past $JET_MAX"
+            $self IqError $stanza not-acceptable
+            return
+        }
         if {$security ne ""} {
             set encNode [$client omemo FindEncrypted $security]
             set cipher [xsearch $security -get @cipher]
@@ -909,6 +959,12 @@ snit::type tacky_jinglefile {
             dict set s iv [dict get $kt iv]
             dict set s omemo_device [dict getdef $kt device ""]
             dict set s omemo_trust [dict getdef $kt trust ""]
+            # The opening device's key, as a message's row keeps it: the row
+            # says untrusted_sender while the user does not trust it (omemo
+            # senderUntrusted: not Usable, an undecided key without blind
+            # trust or beside a verified one included), and such a file is
+            # never fetched unasked.
+            dict set s omemo_fp [dict getdef $kt fingerprint ""]
         }
         dict set s wiresize [expr {[dict get $s jet] ? $size + $GCM_TAG_LEN : $size}]
         # The transport: the wrapper when we have a channel, else IBB.
@@ -975,8 +1031,9 @@ snit::type tacky_jinglefile {
             }
         }
         set enc [expr {[dict get $s jet] ? "omemo" : ""}]
+        if {[dict get $s jet]} { dict set att name_unauthenticated 1 }
         set ts [$client message insert_p2p_offer -chat [dict get $s chat] -from $from \
-            -att $att -encryption $enc]
+            -att $att -encryption $enc -sender_fp [dict get $s omemo_fp]]
         dict set Sessions $sid row_ts $ts
         dict set RowBySid $sid [list [dict get $s chat] $ts $from]
         $self KeepOffer $sid
@@ -988,7 +1045,8 @@ snit::type tacky_jinglefile {
             -transport [$self TransportName [dict get $s transport]] \
             -peer $from -total $size -sid $sid -message $ts]
         dict set Sessions $sid transfer_id $id
-        if {[$client file AutofetchAllowed $from] && $size <= [$client file AutofetchMax]} {
+        if {[$client file AutofetchAllowed $from] && $size <= [$client file AutofetchMax]
+                && [$self MayAutoAccept $s]} {
             $self Accept $sid
             return
         }
@@ -996,6 +1054,36 @@ snit::type tacky_jinglefile {
         $client file p2pState $id offered
         dict set Sessions $sid offer_timer \
             [after $OFFER_TTL_MS [mymethod OnOfferExpired $sid]]
+    }
+
+    # Whether an incoming offer that the autofetch policy admits may be
+    # accepted without the user: not a JET file from a device the user does
+    # not trust now (a message from it is flagged untrusted_sender; its file
+    # waits for the user's tap), and not a plain file in a chat that writes
+    # OMEMO (the sender's choice, or a server's edit, to send it in clear;
+    # its row is marked unencrypted and waits likewise).
+    method MayAutoAccept {s} {
+        set bare [jid bare [dict get $s peer]]
+        if {[dict get $s jet]} {
+            if {[catch {$client omemo senderUntrusted $bare [dict get $s omemo_fp]} u]} { return 0 }
+            return [expr {!$u}]
+        }
+        if {[catch {$client omemo IsEnabled $bare} on]} { return 1 }
+        return [expr {!$on}]
+    }
+
+    # Whether one more incoming session from $from fits under
+    # INCOMING_PER_PEER and INCOMING_MAX.
+    method IncomingRoom {from} {
+        set bare [jid norm [jid bare $from]]
+        set all 0
+        set peer 0
+        dict for {sid s} $Sessions {
+            if {[dict get $s initiator]} continue
+            incr all
+            if {[jid norm [jid bare [dict get $s peer]]] eq $bare} { incr peer }
+        }
+        return [expr {$peer < $INCOMING_PER_PEER && $all < $INCOMING_MAX}]
     }
 
     # Ask the offerer for its offer's thumbnail (modules/bob.tcl, fetch), once.
@@ -3510,7 +3598,7 @@ snit::type tacky_jinglefile {
             content_name "" pc "" channel_open 0 ibb_sid "" ibb_block $IBB_BLOCK \
             jet 0 jet_profile "" cipher "" key "" iv "" security "" desc "" offer "" \
             seal 0 dtls_device "" dtls_trust "" \
-            omemo_device "" omemo_trust "" thumb "" thumb_fetch "" \
+            omemo_device "" omemo_trust "" omemo_fp "" thumb "" thumb_fetch "" \
             sent 0 received 0 window 0 state new offered_hashes {} remote_hashes {} \
             wire_hash "" verify_timer "" content_creator initiator \
             senders initiator range_offset 0 keep_part 0 resume_key "" \
@@ -3685,7 +3773,8 @@ snit::type tacky_jinglefile {
 
     method IqError {stanza condition} {
         set jcond ""
-        set type cancel
+        # RFC 6120 §8.3.3.18: a resource-constraint is worth a retry later.
+        set type [expr {$condition eq "resource-constraint" ? "wait" : "cancel"}]
         if {[dict exists $JINGLE_ERRORS $condition]} {
             set jcond $condition
             lassign [dict get $JINGLE_ERRORS $condition] condition type

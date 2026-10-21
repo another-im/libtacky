@@ -3830,19 +3830,23 @@ snit::type tacky_message {
         $self WriteOrFail $chatJid $oid $stanza
     }
 
-    # insert_p2p_offer -chat CHAT -from FULL -att DICT -encryption omemo|"":
-    # the row an incoming offer makes (jinglefile.tcl), answered with its
-    # timestamp. An incoming row: no own id, so is_outgoing is 0. CHAT is
-    # the sender's bare JID.
+    # insert_p2p_offer -chat CHAT -from FULL -att DICT -encryption omemo|""
+    # ?-sender_fp FP?: the row an incoming offer makes (jinglefile.tcl),
+    # answered with its timestamp. An incoming row: no own id, so
+    # is_outgoing is 0. CHAT is the sender's bare JID. FP is the key of the
+    # device that opened a JET offer's secret: the row is flagged
+    # untrusted_sender while the user does not trust it, as a message from
+    # it is. The key is the device row's bytes, kept as the text a message
+    # row's is (a pure byte array would bind as a BLOB).
     method insert_p2p_offer {args} {
-        array set opts {-chat "" -from "" -att {} -encryption ""}
+        array set opts {-chat "" -from "" -att {} -encryption "" -sender_fp ""}
         array set opts $args
         set chatJid $opts(-chat)
         set msg [dict create \
             timestamp [clock microseconds] chat_jid $chatJid \
             from_jid [jid bare $opts(-from)] from_resource [jid resource $opts(-from)] \
             body "" server_id "" own_id "" origin_id "" raw_xml "" \
-            encryption $opts(-encryption) \
+            encryption $opts(-encryption) sender_fp [encoding convertfrom iso8859-1 $opts(-sender_fp)] \
             attachments [list $opts(-att)] \
             server_status ""]
         set inserted [dict get [$messagestore store [list $msg]] inserted]
