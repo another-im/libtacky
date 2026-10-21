@@ -636,16 +636,20 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
 }
 
 # The XEP-0388 <user-agent id/>: the host's UUID, or one derived from the
-# account and resource exactly as the Rust session derived it until
-# 2026-10-07 (a version 8 UUID over SHA-256, the seed naming the crate that
-# was), so that the FAST tokens a server keyed on it keep working across
-# the change: the seed's bytes are the id's, and do not change.
+# account and resource over SHA-256 (the seed naming the Rust crate that
+# derived it until 2026-10-07). The XEP says the id MUST be a UUID v4, and
+# MongooseIM holds it to that: an id of any other version is a
+# policy-violation stream error at <authenticate/>. So the derived id
+# carries version 4 (random-looking bytes, which a digest's are), not the 8
+# the Rust session gave it until 2026-10-21; that one nibble is all that
+# changed, and a FAST token a server keyed on the old id is refused once and
+# the password signs in again.
 proc ::tacky::xmpp::session::sasl::UserAgent {S} {
     set id [Cfg $S -user-agent-id]
     if {$id ne ""} { return $id }
     set seed "tacky-xmpp user-agent\x00[Cfg $S -username]@[Cfg $S -domain]/[Cfg $S -resource]"
     binary scan [string range [tacky::crypto::digest sha-256 [encoding convertto utf-8 $seed]] 0 15] cu* b
-    lset b 6 [expr {([lindex $b 6] & 0x0f) | 0x80}]
+    lset b 6 [expr {([lindex $b 6] & 0x0f) | 0x40}]
     lset b 8 [expr {([lindex $b 8] & 0x3f) | 0x80}]
     set hex [binary encode hex [binary format cu* $b]]
     return [join [list [string range $hex 0 7] [string range $hex 8 11] [string range $hex 12 15] \
