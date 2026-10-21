@@ -16,6 +16,7 @@ namespace eval ::test::otr_int {
     variable ROMEO "romeo@example.local"
     variable JULIET "juliet@example.local"
     variable N 0
+    variable START ""
 
     # Run SCRIPT and wait for one event of `module event` matching the
     # -key value pairs given; the event's arguments.
@@ -43,6 +44,12 @@ namespace eval ::test::otr_int {
         variable HOST
         variable ROMEO
         variable JULIET
+        variable START
+        # From here on: the archive query asks for this case's messages
+        # only, as romeo and juliet's archive holds every earlier suite's
+        # too and its first page (oldest first) has none of this one's.
+        set START [clock format [expr {[clock seconds] - 2}] \
+            -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
         server_tacky
         foreach {user pass} {romeo romeopass juliet julietpass} {
             tacky account add -acc $user@$HOST -password $pass -domain $HOST -username $user
@@ -143,13 +150,15 @@ namespace eval ::test::otr_int {
         {*}$common -body {
             variable ROMEO
             variable JULIET
+            variable START
             set rfull [full $ROMEO]
             ake
             await message <New> [list -acc $ROMEO -jid [full $JULIET]] {
                 tacky message send -acc $JULIET -chat $rfull -body "not for the archive"
             }
-            # The archive as the server hands it out, every result stanza
-            # seen as it arrives (the client's <Message>, before any module).
+            # The archive as the server hands it out since this case began,
+            # every result stanza seen as it arrives (the client's
+            # <Message>, before any module).
             set ::test::otr_int::archived {}
             set ::test::otr_int::done ""
             set client [tacky client $JULIET]
@@ -163,7 +172,9 @@ namespace eval ::test::otr_int {
                 j x -ns jabber:x:data -type submit {
                     j field -var FORM_TYPE -type hidden { j value -body urn:xmpp:mam:2 }
                     j field -var with { j value -body $ROMEO }
+                    j field -var start { j value -body $START }
                 }
+                j set -ns http://jabber.org/protocol/rsm { j max -body 100 }
             }] -command [list apply {{args} { set ::test::otr_int::done 1 }}]
             wait_var ::test::otr_int::done 10000
             $client bus unsubscribe otrspy
