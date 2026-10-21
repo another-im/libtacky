@@ -381,8 +381,9 @@ test jinglefile-rtc-jet-announcement-merges {an OMEMO chat's direct file is anno
         list waited $ok warm $warm merged $merged \
             clear [string first shot.png $xml] [llength [xsearch $ann file-sharing]] \
             row [string range [dict get $datt url] 0 3] [dict get $drow encryption] \
-            forged [expr {[dict get $drow origin_id] eq [dict get $crow own_id]}] [dict getdef $datt thumb ""]
-    } -result {waited 1 warm 1 merged 1 clear -1 0 row p2p: omemo forged 1 {}}
+            forged [expr {[dict get $drow origin_id] eq [dict get $crow own_id]}] [dict getdef $datt thumb ""] \
+            vouched [dict getdef $datt name_unauthenticated 1] [dict get $datt name] [dict get $datt mime]
+    } -result {waited 1 warm 1 merged 1 clear -1 0 row p2p: omemo forged 1 {} vouched 0 shot.png image/png}
 
 test jinglefile-rtc-jet2-sealed {an OMEMO 2 chat's file goes under JET-OMEMO 2 (AES-256-GCM) over a real data channel whose DTLS fingerprints crossed sealed} \
     -constraints nativeMedia {*}$frt_env -body {

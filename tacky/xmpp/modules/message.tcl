@@ -3987,16 +3987,29 @@ snit::type tacky_message {
             }
         }
         set attOpts {}
-        if {[dict getdef $share thumb ""] ne ""} {
-            set atts [expr {$row eq "" ? {} : [dict get $row attachments]}]
-            set att [lindex $atts 0]
-            if {$att ne "" && [dict getdef $att thumb ""] eq ""} {
-                foreach k {thumb thumb_width thumb_height} {
-                    if {[dict exists $share $k]} { dict set att $k [dict get $share $k] }
-                }
-                set attOpts [list -attachments [lreplace $atts 0 0 $att]]
+        set atts [expr {$row eq "" ? {} : [dict get $row attachments]}]
+        set att [lindex $atts 0]
+        set changed 0
+        if {$att ne "" && [dict getdef $share thumb ""] ne "" && [dict getdef $att thumb ""] eq ""} {
+            foreach k {thumb thumb_width thumb_height} {
+                if {[dict exists $share $k]} { dict set att $k [dict get $share $k] }
             }
+            set changed 1
         }
+        # A JET file's name and type came in the session-initiate, in clear
+        # (name_unauthenticated, jinglefile.tcl); the announcement sealed in
+        # the envelope (OMEMO 2: the share is inside it) is the sender's own
+        # word and replaces them (AUDIT-2026-10-22 item 16).
+        if {$att ne "" && [dict getdef $att name_unauthenticated 0]
+                && [dict getdef $msg encryption ""] eq "omemo"
+                && [dict getdef $msg omemo_profiles ""] ne "legacy"
+                && [dict getdef $share name ""] ne ""} {
+            dict set att name [dict get $share name]
+            if {[dict getdef $share mime ""] ne ""} { dict set att mime [dict get $share mime] }
+            dict set att name_unauthenticated 0
+            set changed 1
+        }
+        if {$changed} { set attOpts [list -attachments [lreplace $atts 0 0 $att]] }
         $messagestore setP2pRow $chatJid $ts \
             -server_id [dict getdef $msg server_id ""] \
             -origin_id [dict getdef $msg origin_id ""] \
