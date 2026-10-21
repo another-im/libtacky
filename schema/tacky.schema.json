@@ -311,13 +311,13 @@
         "name": {"type": "string", "doc": "The contact's roster name or the room's bookmark name; for a MUC PM the nick when nothing else names it."},
         "nick": {"type": "string", "doc": "A room's: our own nick there, from its bookmark. A MUC PM's (`pm`): the occupant's nick in `room`."},
         "notify": {"type": "string"},
-        "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Since 1.1.0."},
-        "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Since 1.1.0."},
-        "peer": {"type": "jid", "doc": "A `kind secret` row's contact, the bare JID its name, avatar and presence are the ones of; absent on other rows. Since 1.1.0."},
+        "otr_state": {"type": "OtrState", "doc": "A `kind secret` row's OTR session state (`otr state`); absent on other rows. Since 1.1.0-beta1."},
+        "otr_trust": {"type": "OtrTrust", "doc": "A `kind secret` row's trust in the peer's fingerprint, the lock a host draws: `untrusted`, `smp` or `manual`; absent on other rows. Since 1.1.0-beta1."},
+        "peer": {"type": "jid", "doc": "A `kind secret` row's contact, the bare JID its name, avatar and presence are the ones of; absent on other rows. Since 1.1.0-beta1."},
         "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
         "presence": {"type": "string", "doc": "CHATLIST.md §4: a 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
-        "resource": {"type": "string", "doc": "A `kind secret` row's device: the resource of the peer's full JID the chat is bound to; absent on other rows. Since 1.1.0."},
+        "resource": {"type": "string", "doc": "A `kind secret` row's device: the resource of the peer's full JID the chat is bound to; absent on other rows. Since 1.1.0-beta1."},
         "room": {"type": "jid", "doc": "A MUC PM's (`pm`): the room's chat JID (`room@muc?join`), the chat to open for the room itself; absent on other rows."},
         "room_error": {"type": "string", "doc": "Rooms only: the stanza error condition the join failed with (`registration-required`, `forbidden`, `conflict`, `not-authorized`, `service-unavailable`, `item-not-found`, `remote-server-not-found`, `remote-server-timeout` when the room never answered, `jid-malformed`, `gone`, ...), for a host that words the reason itself; \"\" unless room_state is `error` (since 1.0.1)."},
         "room_name": {"type": "string", "doc": "A MUC PM's (`pm`): the room's bookmark name, `\"\"` for a room without one (a front end falls back to the room's address); absent on other rows."},
@@ -5836,7 +5836,7 @@
         },
         "send": {
           "kind": "request",
-          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing). Since 1.1.0 a secret chat's jid (ChatEntry kind `secret`) sends through its OTR session (module `otr`): refused with errorcode {OTR NOT_ENCRYPTED} and the row stored failed (fail_reason `otr`) unless it is encrypted; `edit` and `retract` go the same way, and what OTR cannot carry is refused with {OTR REFUSED secret}.",
+          "doc": "Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its <New> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing). Since 1.1.0-beta1 a secret chat's jid (ChatEntry kind `secret`) sends through its OTR session (module `otr`): refused with errorcode {OTR NOT_ENCRYPTED} and the row stored failed (fail_reason `otr`) unless it is encrypted; `edit` and `retract` go the same way, and what OTR cannot carry is refused with {OTR REFUSED secret}.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7287,7 +7287,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "body": {"type": "string", "doc": "The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`. Since 1.1.0 a secret chat's (ChatEntry kind `secret`) is `Secret message`, never its text."},
+            "body": {"type": "string", "doc": "The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`. Since 1.1.0-beta1 a secret chat's (ChatEntry kind `secret`) is `Secret message`, never its text."},
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
             "nick": {"type": "string"},
@@ -7738,7 +7738,7 @@
         "accept": {
           "kind": "request",
           "doc": "Accept a pending secret chat (otr <Request>): the key exchange the peer offered is answered.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
@@ -7749,7 +7749,7 @@
         "decline": {
           "kind": "request",
           "doc": "Decline a pending secret chat: nothing goes to the peer, and the pending entry and whatever it held are dropped (a <Remove> for its chat-list row).",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
@@ -7760,7 +7760,7 @@
         "end": {
           "kind": "request",
           "doc": "End the secret chat: OTR's disconnect (TLV 1) to the peer when encrypted; the session's keys are forgotten and the entry stays, state `finished`, with its history, until `otr start` again or `otr forget`. Replies `finished`.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
@@ -7770,7 +7770,7 @@
         "fingerprint": {
           "kind": "request",
           "doc": "An OTR fingerprint, 40 upper-case hex digits in five groups of eight as every OTR client shows them: our own for the account (made on first use: a DSA-1024 key per account and device, kept in the account's encrypted store), or with -jid the peer's as last seen in that secret chat (empty while none).",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": false, "doc": "A secret chat's jid, for the peer's."}
@@ -7780,7 +7780,7 @@
         "forget": {
           "kind": "request",
           "doc": "End and wipe: `otr end`, then the secret chat's entry and every row of its history are deleted from this device (message <Cleared>, chatlist <Remove>). The fingerprint's trust is kept: it is the peer's, not the chat's.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
@@ -7790,7 +7790,7 @@
         "pull": {
           "kind": "request",
           "doc": "Re-emit a secret chat's otr <State>.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "event": {"type": "string", "required": true, "doc": "The event to re-emit, `State`."},
@@ -7801,7 +7801,7 @@
         "resources": {
           "kind": "request",
           "doc": "The full JIDs of a contact online now, most available first, for a \"start a secret chat with...\" picker.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
@@ -7811,7 +7811,7 @@
         "smp_abort": {
           "kind": "request",
           "doc": "Abort an SMP verification under way (TLV 6 to the peer); otr <Smp> says `aborted`.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
@@ -7821,7 +7821,7 @@
         "smp_respond": {
           "kind": "request",
           "doc": "Answer the peer's SMP verification (otr <Smp> phase `asked`) with the secret.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."},
@@ -7833,7 +7833,7 @@
         "smp_start": {
           "kind": "request",
           "doc": "Start an SMP verification (the Socialist Millionaires' Protocol) with a shared secret and an optional question; otr <Smp> reports `progress`, then `succeeded` (the fingerprint's trust becomes `smp`), `failed` or `aborted`. One run under way already is aborted first.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."},
@@ -7846,7 +7846,7 @@
         "start": {
           "kind": "request",
           "doc": "Start a secret chat: its chat-list entry (kind `secret`, state `awaiting`) and the ?OTRv3? query to the device. Replies with the secret chat's jid, the full JID.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The contact: a full JID names the device; a bare JID lets tacky pick the most available online resource (show, then priority)."}
@@ -7857,7 +7857,7 @@
         "state": {
           "kind": "request",
           "doc": "A secret chat's session state, the peer's fingerprint and its trust.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."}
@@ -7867,7 +7867,7 @@
         "verify": {
           "kind": "request",
           "doc": "Mark the peer's current fingerprint verified by the user's own comparison (1: trust `manual` over `untrusted`, while `smp`, the stronger, stays `smp`) or back to `untrusted` from either (0). Replies with the trust now; otr <State> follows.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's JID: the peer's full JID (one device of theirs)."},
@@ -7880,7 +7880,7 @@
       "events": {
         "Error": {
           "doc": "An OTR error in a secret chat: the peer's error message, a message that could not be read (the peer is told), or a refusal of the protocol.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid."},
@@ -7889,7 +7889,7 @@
         },
         "Request": {
           "doc": "A contact's device asked for a secret chat (an OTR query, a whitespace tag or a key exchange): a pending entry (kind `secret`, otr_state `pending`) is in the chat list and nothing is answered until `otr accept`; `otr decline` drops it.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid, the device's full JID."},
@@ -7898,7 +7898,7 @@
         },
         "Smp": {
           "doc": "An SMP verification moved.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The secret chat's jid."},
@@ -7908,7 +7908,7 @@
         },
         "State": {
           "doc": "A secret chat's session state or its fingerprint's trust changed (also on `otr start`, `accept`, `end`, `verify` and an SMP success); pullable with `otr pull`.",
-          "since": "1.1.0",
+          "since": "1.1.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "by": {"type": "string", "required": true, "doc": "On `finished`: `peer` (their disconnect) or `us`; empty otherwise."},
