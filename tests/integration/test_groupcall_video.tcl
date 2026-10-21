@@ -249,7 +249,7 @@ namespace eval ::test::groupcall_video {
     }
 
     set common {
-        -constraints {withServer && notMongoose && !wasm && webrtcLib}
+        -constraints {withServer && !wasm && webrtcLib}
         -setup   { ::test::groupcall_video::setup }
         -cleanup { ::test::groupcall_video::cleanup }
     }

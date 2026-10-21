@@ -95,10 +95,7 @@ namespace eval ::test::avatar_int {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
         }
-        tacky roster subscribe -acc $ROMEO -jid $JULIET
-        tacky roster subscribe -acc $JULIET -jid $ROMEO
-        tacky roster approve -acc $ROMEO -jid $JULIET
-        tacky roster approve -acc $JULIET -jid $ROMEO
+        server_befriend $ROMEO $JULIET
         wait_expected $seen
         tacky avatar visible -acc $JULIET -jid $ROMEO
     }

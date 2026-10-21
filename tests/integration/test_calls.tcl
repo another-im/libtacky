@@ -238,7 +238,7 @@ namespace eval ::test::calls_int {
 
     test calls-int-accept-active-hangup \
         {Romeo calls Juliet, Juliet accepts, both reach active, Romeo hangs up} \
-        {*}$common -constraints {withServer notMongoose realMedia} -body {
+        {*}$common -constraints {withServer realMedia} -body {
             set sid [tacky calls start -acc $ROMEO -to $JULIET]
 
             waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}

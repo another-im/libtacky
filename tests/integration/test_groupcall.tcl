@@ -383,7 +383,7 @@ namespace eval ::test::groupcall_int {
     }
 
     set common {
-        -constraints {withServer && notMongoose && !wasm && realMedia}
+        -constraints {withServer && !wasm && realMedia}
         -setup   { ::test::groupcall_int::setup }
         -cleanup { ::test::groupcall_int::cleanup }
     }
@@ -606,6 +606,11 @@ namespace eval ::test::groupcall_int {
         set Resumed($acc) 1
     }
 
+    #
+    # Not on MongooseIM: there the resumed session is out of the room all
+    # the same (the room sends the occupant's unavailable presence while the
+    # stream waits to be resumed), so it leaves the call on both sides;
+    # upstream tacky's room-resume case skips MongooseIM for it too.
     test groupcall-int-peer-connection-resumes \
         {a participant whose dropped connection resumes stays in the call, on both sides} \
         -constraints {withServer && notMongoose && !wasm && realMedia} \
@@ -630,11 +635,12 @@ namespace eval ::test::groupcall_int {
 
     # ejabberd lets two sessions of one account share a nick and relays each
     # session's presence (its multi-session occupants), so there the call
-    # simply works: nothing to report. Prosody shows one session's presence
-    # for the nick, which this test is about.
+    # simply works: nothing to report. So does MongooseIM with
+    # allow_multiple_sessions, which its rig turns on. Prosody shows one
+    # session's presence for the nick, which this test is about.
     test groupcall-int-shared-nick \
         {a nick another session of ours holds is reported, never a silent hang} \
-        -constraints {withServer && notMongoose && notEjabberd && !wasm && realMedia} \
+        -constraints {withServer && notEjabberd && notMongoose && !wasm && realMedia} \
         -setup   { ::test::groupcall_int::setup } \
         -cleanup { ::test::groupcall_int::cleanup } -body {
             variable ROMEO
@@ -660,7 +666,7 @@ namespace eval ::test::groupcall_int {
 
     test groupcall-int-hidden-jids \
         {in a room that hides real JIDs a joiner cannot reach the others: warned, no leg} \
-        -constraints {withServer && notMongoose && !wasm && realMedia} \
+        -constraints {withServer && !wasm && realMedia} \
         -setup { ::test::groupcall_int::setup moderators } \
         -cleanup { ::test::groupcall_int::cleanup } \
         -body {

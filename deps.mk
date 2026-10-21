@@ -1199,7 +1199,7 @@ test-libressl: $(LIBRESSL_LIB)
 TCLEMNOTIFY_DIR := $(TACKY_DIR)/tests/emnotify
 
 .PHONY: test-tclemnotify test-tclemnotify-native test-tacky test-tacky-prosody \
-        test-tacky-ejabberd test-integration test-tackyd-json test-lib
+        test-tacky-ejabberd test-tacky-mongooseim test-integration test-tackyd-json test-lib
 
 ## test-build: the makefiles' own suite (tests/build/test_build.sh): a
 ##   tarball that fails its checksum is never kept, an offline build names
@@ -1342,7 +1342,7 @@ coverage-tcl: another-tacky
 	rm -rf $(COV_DIR)/tcl && mkdir -p $(COV_DIR)/tcl
 	cd $(TACKY_DIR) && TACKY_COVER=$(COV_DIR)/tcl $(TACKY_MEDIA_ENV) $(TCLSH9) tests/run.tcl -j $(JOBS)
 
-## test-tacky-prosody / test-tacky-ejabberd: Tacky's integration suites against
+## test-tacky-prosody / test-tacky-ejabberd (/ test-tacky-mongooseim, below): Tacky's integration suites against
 ##   a real server (tests/integration, backported from legacy-tacky
 ##   2026-09-18). Opt-in and never part of `test`: each starts the server in a
 ##   container (podman or docker; CONTAINER_ENGINE picks), needs no root, and
@@ -1377,12 +1377,24 @@ test-tacky-ejabberd: $(INTEGRATION_TREE)
 	cd $(TACKY_DIR) && tests/servers/with_ejabberd.sh \
 		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
 
+## test-tacky-mongooseim: the same suites against MongooseIM 6.10.0
+##   (tests/servers/with_mongooseim.sh: the server built from its source tag
+##   on first use, beside PostgreSQL and an S3 store for XEP-0363, in one
+##   network namespace whose ports alone reach the host). Its own ports by
+##   default, 17222/17280/17347 (and 17443 for the uploads), so it runs
+##   beside the Prosody and ejabberd rigs; XMPP_PORT and friends move it.
+MONGOOSEIM_PORTS = XMPP_PORT=$${XMPP_PORT:-17222} XMPP_HTTP_PORT=$${XMPP_HTTP_PORT:-17280} \
+	XMPP_COMPONENT_PORT=$${XMPP_COMPONENT_PORT:-17347}
+test-tacky-mongooseim: $(INTEGRATION_TREE)
+	cd $(TACKY_DIR) && $(MONGOOSEIM_PORTS) tests/servers/with_mongooseim.sh \
+		tests/servers/omemo-bot/with_bot.sh $(INTEGRATION_RUN) tests/run.tcl -v -integration
+
 ## test-integration: the integration suites against a server already running
 ##   (every suite stays under tests/,
 ##   `make test` is the ones that need no server, this is the ones that do).
 ##   Starts nothing: the server is named by variables, and the target refuses
 ##   without them --
-##     INTEGRATION_SERVER   prosody or ejabberd (run.tcl's per-server constraints)
+##     INTEGRATION_SERVER   prosody, ejabberd or mongoose (run.tcl's per-server constraints)
 ##     INTEGRATION_CA       the PEM of the server's certificate (backend -tls-ca)
 ##     INTEGRATION_HOST     the address to dial for the test domain, example.local
 ##                          (backend -connect-host; empty: the domain resolves)
@@ -1401,8 +1413,8 @@ INTEGRATION_SUITES ?=
 INTEGRATION_JOBS   ?=
 .PHONY: test-integration
 test-integration: $(INTEGRATION_TREE)
-	@case "$(INTEGRATION_SERVER)" in prosody|ejabberd) ;; \
-	  *) echo "test-integration: INTEGRATION_SERVER=prosody|ejabberd names the running server" >&2; exit 2;; esac
+	@case "$(INTEGRATION_SERVER)" in prosody|ejabberd|mongoose) ;; \
+	  *) echo "test-integration: INTEGRATION_SERVER=prosody|ejabberd|mongoose names the running server" >&2; exit 2;; esac
 	@test -n "$(INTEGRATION_CA)" && test -f "$(INTEGRATION_CA)" || { \
 	  echo "test-integration: INTEGRATION_CA=<pem> is the server certificate's PEM" >&2; exit 2; }
 	cd $(TACKY_DIR) && XMPP_SERVER=$(INTEGRATION_SERVER) SPOOF_SSL_CERT=$(abspath $(INTEGRATION_CA)) \

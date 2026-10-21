@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # with_bot.sh — start an OMEMO echo-bot sidecar alongside a running test
-# server (prosody from tests/servers/with_prosody.sh, or ejabberd from
-# with_ejabberd.sh) and run <command> with the bot present. Trap-driven
-# teardown.
+# server (prosody from tests/servers/with_prosody.sh, ejabberd from
+# with_ejabberd.sh or MongooseIM from with_mongooseim.sh) and run <command>
+# with the bot present. Trap-driven teardown.
 #
 # Usage:
 #   tests/servers/with_prosody.sh  tests/servers/omemo-bot/with_bot.sh <command> [args...]
 #   tests/servers/with_ejabberd.sh tests/servers/omemo-bot/with_bot.sh <command> [args...]
+#   tests/servers/with_mongooseim.sh tests/servers/omemo-bot/with_bot.sh <command> [args...]
 #
 # One container runs every bot OMEMO_BOTS names ("user:password:mode ...",
 # mode legacy, v2 or dual: see bot.py), by default three:
@@ -25,8 +26,9 @@
 #   OMEMO_BOT_CONTAINER   container name (e.g. for `"$CTR" exec`)
 #   OMEMO_SERVER_CONTAINER, OMEMO_SERVER_REGISTER
 #                         the server's container and its register command
-#                         ("prosodyctl register" / "ejabberdctl register",
-#                         then user domain password), for more accounts
+#                         ("prosodyctl register" / "ejabberdctl register" /
+#                         "mim-register", then user domain password), for
+#                         more accounts
 # Plus everything the server launcher exports: SPOOF_SSL_CERT, XMPP_SERVER.
 #
 # The container runtime is whichever of podman and docker is installed
@@ -123,17 +125,24 @@ SERVER_CONTAINER="${XMPP_SERVER_CONTAINER-}"
 case "${XMPP_SERVER-}" in
   ejabberd) REGISTER=(ejabberdctl register) ;;
   prosody)  REGISTER=(prosodyctl register) ;;
+  # The image's wrapper over mongooseimctl, same argument order
+  # (tests/servers/mongooseim/mim-register).
+  mongoose) REGISTER=(mim-register) ;;
 esac
-if [ -z "$SERVER_CONTAINER" ] && [ "${XMPP_SERVER-}" != "ejabberd" ]; then
+if [ -z "$SERVER_CONTAINER" ] && [ -z "${XMPP_SERVER-}" -o "${XMPP_SERVER-}" = "prosody" ]; then
   SERVER_CONTAINER="$("$CTR" ps --filter "name=prosody-rig-${XMPP_PORT:-5222}-" --format '{{.Names}}' | head -n1)"
   REGISTER=(prosodyctl register)
 fi
-if [ -z "$SERVER_CONTAINER" ] && [ "${XMPP_SERVER-}" != "prosody" ]; then
+if [ -z "$SERVER_CONTAINER" ] && [ -z "${XMPP_SERVER-}" -o "${XMPP_SERVER-}" = "ejabberd" ]; then
   SERVER_CONTAINER="$("$CTR" ps --filter "name=ejabberd-rig-${XMPP_PORT:-5222}-" --format '{{.Names}}' | head -n1)"
   REGISTER=(ejabberdctl register)
 fi
+if [ -z "$SERVER_CONTAINER" ] && [ -z "${XMPP_SERVER-}" -o "${XMPP_SERVER-}" = "mongoose" ]; then
+  SERVER_CONTAINER="$("$CTR" ps --filter "name=mongooseim-rig-${XMPP_PORT:-5222}-[0-9]" --format '{{.Names}}' | head -n1)"
+  REGISTER=(mim-register)
+fi
 if [ -z "$SERVER_CONTAINER" ]; then
-  echo "ERROR: no prosody-rig-* or ejabberd-rig-* container running on port ${XMPP_PORT:-5222}" >&2
+  echo "ERROR: no prosody-rig-*, ejabberd-rig-* or mongooseim-rig-* container running on port ${XMPP_PORT:-5222}" >&2
   exit 2
 fi
 echo "    found: $SERVER_CONTAINER"

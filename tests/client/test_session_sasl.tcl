@@ -92,13 +92,13 @@ test sasl2-user-agent-id-stable-and-the-hosts {the user-agent id is a UUID deriv
         lappend ids [attr [child [lindex [out] 0] user-agent $NS_SASL2] id]
     }
     list [expr {[lindex $ids 0] eq [lindex $ids 1]}] [expr {[lindex $ids 0] ne [lindex $ids 2]}] [lindex $ids 3] \
-        [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} [lindex $ids 0]]
+        [regexp {^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$} [lindex $ids 0]]
 } -result {1 1 11111111-2222-4333-8444-555555555555 1}
 
-test sasl2-user-agent-id-is-the-rust-sessions {the derived id for me@example.test/desk is the one the Rust session derived, pinned (a v8 UUID of SHA-256 over the seed UserAgent in sasl.tcl spells out, the Rust crate's name and user@domain/resource), so the FAST tokens a server keyed on it keep working} -body {
+test sasl2-user-agent-id-is-the-rust-sessions {the derived id for me@example.test/desk is the one the Rust session derived but for its version nibble, pinned (SHA-256 over the seed UserAgent in sasl.tcl spells out, the Rust crate's name and user@domain/resource), as a UUID v4, which XEP-0388 requires and MongooseIM enforces} -body {
     arig::new
     ::tacky::xmpp::session::sasl::UserAgent $::arig::S
-} -result ae321a48-2d7e-89f9-b623-4ac67ce7d25e
+} -result ae321a48-2d7e-49f9-b623-4ac67ce7d25e
 
 test sasl2-device-and-software-named {-device-name and -software go into <user-agent/> and the Bind 2 tag} -body {
     arig::new -device-name "Ann's phone" -software anotherim

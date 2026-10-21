@@ -45,6 +45,9 @@
 # result, and a suite that fails to load takes the rest of the run with it.
 
 set here [file normalize [file dirname [info script]]]
+# What the suites print comes as UTF-8 (the child script below) and goes
+# out the same way.
+fconfigure stdout -encoding utf-8
 set root [file dirname $here]
 set suiteDirs [list [file join $here client] [file join $here http]]
 set verbose 0
@@ -120,6 +123,14 @@ set childScript [file join $here .run-one-[pid]-[clock microseconds].tcl]
 set f [open $childScript w]
 puts $f {
     set ::argv {}; set ::argc 0
+    # UTF-8 to the runner, whatever the locale: a failing test's report
+    # quotes its body, and under the image's C locale Tcl 9's stdout is
+    # iso8859-1 with the strict profile, so a body with Cyrillic in it
+    # (test_muc_edit.tcl) failed the write, and the suite with it ("error
+    # writing stdout: invalid or incomplete multibyte or wide character",
+    # first seen when MongooseIM failed such a test).
+    fconfigure stdout -encoding utf-8
+    fconfigure stderr -encoding utf-8
     lappend auto_path {*}[split $::env(TACKY_AUTOPATH) "\n"]
     # tcltest is not simply `package require`-able here. Debian's Tcl 9.1
     # ships /usr/lib/tcl9.1/tcl9/tcltest-2.5.11.tm, whose filename and internal
@@ -256,7 +267,7 @@ proc spawn {suite} {
     file delete -force $env(TACKY_TMPDIR)
     file mkdir $env(TACKY_TMPDIR)
     set ch [open [list | $tclsh $childScript 2>@1] r]
-    fconfigure $ch -blocking 0
+    fconfigure $ch -blocking 0 -encoding utf-8
     return $ch
 }
 while {[llength $queue] || [llength $running]} {

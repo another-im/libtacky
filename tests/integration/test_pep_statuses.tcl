@@ -29,10 +29,7 @@ namespace eval ::test::pepstatus_int {
         set seen [expect_events [list [list presence <Changed> -acc $JULIET -jid $ROMEO]]]
         foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
         wait_events [lmap a [list $ROMEO $JULIET] { list conn <State> -acc $a -state connected }]
-        tacky roster subscribe -acc $ROMEO -jid $JULIET
-        tacky roster subscribe -acc $JULIET -jid $ROMEO
-        tacky roster approve -acc $ROMEO -jid $JULIET
-        tacky roster approve -acc $JULIET -jid $ROMEO
+        server_befriend $ROMEO $JULIET
         wait_expected $seen
         # Start from nothing: an earlier run's statuses are still on romeo's
         # nodes, and the last item comes to juliet with his presence.

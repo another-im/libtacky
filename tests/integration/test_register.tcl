@@ -8,7 +8,8 @@
 # (`ocr` with its image beside `SHA-256`, both marked required) and takes
 # the proof of work when its field has a value. libtacky answers the proof
 # of work unless asked for the CAPTCHA. Prosody's rig has no XEP-0158 on
-# registration, hence `notProsody`.
+# registration, hence `notProsody`; nor has MongooseIM's mod_register
+# (`notMongoose`), whose form is the bare username and password.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -80,7 +81,7 @@ namespace eval ::test::register_int {
 
     test register-int-pow-is-answered-by-default \
         {ejabberd's form offers the proof of work and the CAPTCHA; libtacky answers the proof of work: <Form> names both and pow, the form shows no ocr field, and the submit registers an account that signs in} \
-        -constraints {withServer notProsody} \
+        -constraints {withServer notProsody notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -98,7 +99,7 @@ namespace eval ::test::register_int {
 
     test register-int-captcha-when-asked \
         {register connect -challenge captcha answers ejabberd's CAPTCHA: the image arrives, the key typed in registers the account, with no proof of work} \
-        -constraints {withServer notProsody} \
+        -constraints {withServer notProsody notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -117,7 +118,7 @@ namespace eval ::test::register_int {
 
     test register-int-wrong-captcha-is-refused \
         {a wrong CAPTCHA answer is refused by the server: <Error>, and no account} \
-        -constraints {withServer notProsody} \
+        -constraints {withServer notProsody notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {

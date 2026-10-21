@@ -180,13 +180,15 @@ the picomemo oracle and libsignal's vectors for the ratchet. The
 integration suites (`tests/integration`) run the client against a real
 server in a container, with independent OMEMO echo bots beside it (python-omemo:
 one OMEMO 0.3 only, one OMEMO 2 only, one speaking both).
-The two rigs run side by side on their own ports; on the tree tagged
-v1.1.0-beta1:
+The rigs run side by side on their own ports; on the tree tagged
+v1.1.0-beta1 (MongooseIM's row: its rig's first run, 2026-10-21, on
+feat/mongooseim-rig):
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
 | Prosody 13 | 172 | 0 | 21 (`notProsody`: MUC/Sub, ejabberd's registration challenges and OAuth page; `separateBind`: neither rig server binds separately; the CSI case Prosody does not offer; `httpsUpload`: the stickers suite, the rig runs no XEP-0363 service over https) |
 | ejabberd 26.09 | 178 | 0 | 15 (`notEjabberd`: Prosody's OAuth, XEP-0494, a shared-nick case; `separateBind`; the no-CSI case) |
+| MongooseIM 6.10.0 | 147 | 0 | 54 (`notMongoose`, 44: no OAuth sign-in, XEP-0494, MUC/Sub, XEP-0158 or occupant ids; FAST off, its token sign-in has no server proof; push advertised on the domain, not the account; PEP notifications that ignore a whitelist; the shared-nick and resumed-room cases; `separateBind` and the no-CSI case; `webrtcLib`, 8: that run's build had no WebRTC library) |
 
 Nothing has yet been verified by hand against public servers or other
 clients, which is why no feature row is DONE.
@@ -238,7 +240,7 @@ checked out) or `none`.
 | `make tackyd-json` | `dist/tackyd-json`, the backend behind length-prefixed JSON on stdin and stdout |
 | `make tackyd` | `dist/tackyd`, the interpreter running a Tcl program on the `tacky::` packages |
 | `make test` | every suite that needs no server: Rust, the bindings, the Tcl suites, test-build, check-api |
-| `make test-tacky-prosody`, `make test-tacky-ejabberd` | the integration suites against a server the target starts in a container |
+| `make test-tacky-prosody`, `make test-tacky-ejabberd`, `make test-tacky-mongooseim` | the integration suites against a server the target starts in a container |
 | `make coverage-all` | the whole-tree coverage run; `make stats` then writes the README's numbers |
 | `make docs` | the handbook, the README's generated sections, the DOAP file, the Rust API docs |
 | `make host-web`, `make host-swift` | what the browser and Apple hosts build against |

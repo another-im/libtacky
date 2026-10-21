@@ -65,7 +65,9 @@
 #         configuration, or a server that does not take max_items=max) is
 #         recovered by configuring the node to $fields -- max_items falling
 #         back to a number the server takes -- and publishing again with the
-#         configuration the node now has, never by a bare publish, so the
+#         configuration the node now has; bare only when that is refused
+#         too, after the server took our configuration (MongooseIM refuses
+#         publish-options on every existing node), never before, so the
 #         node never goes out at the server's default access model.
 #
 # Encrypted items (XEP-0477 Pubsub Targeted Encryption, pte.tcl), for a
@@ -163,6 +165,15 @@ snit::type tacky_pubsub {
             }
         }
         if {[llength $parts] == 0} { return 0 }
+        # A bounce (type error) carries back an event OUR service sent: the
+        # node and items are ours, not the sender's, and would be filed as
+        # its. MongooseIM bounces a notification to a resource gone
+        # offline this way, from that full JID (service-unavailable).
+        if {[xsearch $stanza -get @type] eq "error"} {
+            jlog debug "Ignoring a bounced [lindex $parts 0] event from\
+                '[xsearch $stanza -get @from]'"
+            return 1
+        }
         # A PEP service is a bare JID (XEP-0163 §4), and the handlers file
         # an event under the bare JID it came from: one from a full JID - a
         # room occupant's private message, say - would be written for the
@@ -510,6 +521,22 @@ snit::type tacky_pubsub {
             if {[dict exists $values $var]} { set value [dict get $values $var] }
             lappend now $var $value
         }
-        $self SendPublish $node $item $now [list {*}$command]
+        $self SendPublish $node $item $now \
+            [mymethod OnReconfiguredPublished $node $item $command]
+    }
+
+    # The publish after our own configure. MongooseIM's mod_pubsub_old
+    # answers precondition-not-met to publish-options on any node that
+    # already exists, the configuration it now has or not (node_call's
+    # check_publish_options, defined for push nodes alone): there the node
+    # is as $fields asked, since the server took our configuration a moment
+    # ago, so the item goes out without options. Never before that.
+    method OnReconfiguredPublished {node item command stanza} {
+        if {[IsPrecondition $stanza]} {
+            jlog inform "pubsub: $node refused publish-options again after its configuration; publishing to the node as configured"
+            $self SendPublish $node $item {} [list {*}$command]
+            return
+        }
+        if {$command ne ""} { {*}$command $stanza }
     }
 }

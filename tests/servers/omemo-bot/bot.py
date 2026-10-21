@@ -203,6 +203,14 @@ class OmemoEchoBot(ClientXMPP):
         invited = self._invite_room(stanza)
         if invited:
             self.log.info("  invited to %s", invited)
+            # libtacky invites both ways at once (XEP-0045 mediated and
+            # XEP-0249 direct). A second join of a room we are in is, to
+            # MongooseIM, a presence update: no occupant list follows, and
+            # slixmpp's join_muc has emptied the room's roster, so the
+            # occupants' real JIDs were gone.
+            if JID(invited).bare in self.rooms:
+                self.log.info("  already in %s", invited)
+                return
             self._join(invited, None, False)
             return
 
