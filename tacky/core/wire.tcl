@@ -342,7 +342,7 @@ snit::type ::tacky::core::wire::jsonify_type {
         stickers/fetch_pack     sticker_pack
         stickers/send           int
         stories/list            {list story}
-        otr/state               {dict {}}
+        otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
         chats/pin_message       {list pinned_message}
         chats/unpin_message     {list pinned_message}

@@ -613,6 +613,8 @@ snit::type tacky_message {
             set chatJid [dict get $msg chat_jid]
             if {[$self IsWired [dict get $msg own_id]]} continue
             if {[NeverLeft $msg]} continue
+            # A secret chat's: never archived (otr.tcl), nothing to look for.
+            if {[dict getdef $msg encryption ""] eq "otr"} continue
             if {$roomChatJid ne ""} {
                 if {$chatJid ne $roomChatJid} continue
             } elseif {[string match {*\?join} $chatJid]} {
@@ -2629,6 +2631,9 @@ snit::type tacky_message {
     }
 
     method MarkWired {oid} { dict set WiredNow $oid [expr {$SmHolds || !$Live}] }
+    # Whether a stanza written now is kept by the session for SM's ack or
+    # replay (MarkWired's held).
+    method WriteHeld {} { expr {$SmHolds || !$Live} }
     method ClearWired {oid} { dict unset WiredNow $oid }
     method IsWired {oid} { return [dict exists $WiredNow $oid] }
 
@@ -4187,6 +4192,13 @@ snit::type tacky_message {
             }
         }
         if {[llength $ownIds] == 0} return
+        $self ConfirmOwnIds $ownIds
+    }
+
+    # Rows of ours settled as the server's: SM acked their stanzas, or
+    # (otr.tcl) a secret chat's went out on a stream without SM, where
+    # nothing will ever ack it and no archive keeps a copy to judge it by.
+    method ConfirmOwnIds {ownIds} {
         # Acked means SM has let go of it: no longer in flight, whether or
         # not it turns out to match a row we were tracking.
         foreach oid $ownIds {
@@ -4610,7 +4622,7 @@ snit::type tacky_message {
 
         $self RetrySend [dict create \
             chat_jid $chatJid body $body own_id $oid encryption $enc \
-            reply_id $replyId reply_to $replyTo]
+            reply_id $replyId reply_to $replyTo user 1]
     }
 
     # retry -chat X -id T
@@ -7118,7 +7130,13 @@ snit::type tacky_message {
     # body in the archive is a secret chat's, never stored here (Classify).
 
     method SecretChat {chatJid} {
-        expr {![catch {$client otr isSecretChat $chatJid} s] && $s}
+        if {![catch {$client otr isSecretChat $chatJid} s] && $s} { return 1 }
+        # Defence in depth: a chat keyed by a full JID that holds a secret
+        # chat's rows is one even should otr.tcl not know it (any more), so
+        # its writes still go there and are refused (RefuseOutside), never
+        # the ordinary path's cleartext. A room's chat is none.
+        if {[string first / $chatJid] < 0 || [string match {*\?join} $chatJid]} { return 0 }
+        $messagestore hasEncryption $chatJid otr
     }
 
     method RefuseSecret {chatJid what} {

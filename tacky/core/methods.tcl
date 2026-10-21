@@ -544,7 +544,7 @@ namespace eval ::tacky::core::wire {
         otr/smp_start {acc jid secret}
         otr/start {acc jid}
         otr/state {acc jid}
-        otr/verify {acc jid value}
+        otr/verify {acc fingerprint jid value}
         payment/dismiss {acc session}
         payment/get_invoice {acc jid service}
         payment/invoices {acc}
