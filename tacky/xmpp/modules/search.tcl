@@ -30,6 +30,15 @@
 #       (legacy 1) goes back as the legacy <first/> <last/> <nick/> <email/>
 #       elements, not a data form. Without -form the values go as a bare
 #       submit form, which every ejabberd/Prosody directory accepts.
+#   tacky search listing -acc $acc -service $jid ?-name N? ?-phone P? ?-code C? \
+#         -command $cb ?-onerror $ecb?
+#       List the account in a people directory (urn:another-im:directory:0,
+#       tacky/xmpp/directory/README.md): what others may find it by. A
+#       field left out or empty is not listed; the listing replaces the
+#       last. The answer is {}; a refusal (a personal code someone else
+#       holds, a registry's field) reaches -onerror with the service's text.
+#   tacky search unlist -acc $acc -service $jid -command $cb ?-onerror $ecb?
+#       Remove the account's listing from that directory.
 #   tacky gateway resolve -acc $acc -address $text
 #       (client.tcl delegates it here.) What a typed address means on this
 #       account's domain: {kind jid gateway label ok error}.
@@ -357,6 +366,40 @@ snit::type tacky_search {
             }
         }
         if {$onerror ne ""} { {*}$onerror $text }
+    }
+
+    # -- listing oneself in a people directory --------------------------------
+
+    typevariable NS_DIRECTORY urn:another-im:directory:0
+
+    method listing {args} {
+        array set opts {-command "" -onerror "" -name "" -phone "" -code ""}
+        array set opts $args
+        set service [dict get $args -service]
+        set payload [j listing -ns $NS_DIRECTORY {
+            foreach k {name phone code} {
+                set v [string trim $opts(-$k)]
+                if {$v ne ""} { j $k -body $v }
+            }
+        }]
+        $client iq request -type set -to $service -payload $payload \
+            -command [mymethod OnListed $opts(-command) $opts(-onerror) "The directory refused the listing"]
+    }
+
+    method unlist {args} {
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        set service [dict get $args -service]
+        $client iq request -type set -to $service -payload [j unlist -ns $NS_DIRECTORY] \
+            -command [mymethod OnListed $opts(-command) $opts(-onerror) "The directory did not remove the listing"]
+    }
+
+    method OnListed {command onerror fallback stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            $self Fail $onerror $stanza $fallback
+            return
+        }
+        if {$command ne ""} { {*}$command {} }
     }
 
     # -- addresses ----------------------------------------------------------

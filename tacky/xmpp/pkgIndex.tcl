@@ -16,6 +16,10 @@ package ifneeded tacky::xmpp::client 0.1 \
 # with no client.
 package ifneeded tacky::xmpp::component 0.1 \
     [list source [file join $dir component component.tcl]]
+# The people directory (directory/README.md): a component over
+# tacky::xmpp::component with a SQLite store of its own.
+package ifneeded tacky::xmpp::directory 0.1 \
+    [list source [file join $dir directory directory.tcl]]
 # XEP-0420 Stanza Content Encryption (sce.tcl): the envelope OMEMO 2 encrypts.
 # Its own package because it reads and writes XML (tacky::core) and draws
 # randomness (tacky::crypto), which tacky::xmpp's files do not.

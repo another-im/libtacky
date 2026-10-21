@@ -446,6 +446,8 @@ snit::type ::tacky::core::wire::jsonify_type {
         search/services         {list service}
         search/form             form
         search/submit           {dict {reported {list list} rows {list search_row}}}
+        search/listing          {dict {}}
+        search/unlist           {dict {}}
         adhoc/list              {list {dict {}}}
         adhoc/execute           adhoc_stage
         disco/info              disco_info

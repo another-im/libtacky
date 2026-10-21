@@ -180,7 +180,7 @@ namespace eval ::tacky::core::wire {
             subscription unsubscribe
         }
         search {
-            form services submit
+            form listing services submit unlist
         }
         setting {
             certificates get ignore_certificate_errors list pull set
@@ -573,8 +573,10 @@ namespace eval ::tacky::core::wire {
         roster/subscription {acc jid}
         roster/unsubscribe {acc jid}
         search/form {acc service}
+        search/listing {acc service}
         search/services {acc}
         search/submit {acc service values}
+        search/unlist {acc service}
         setting/get {key}
         setting/ignore_certificate_errors {host}
         setting/pull {key}

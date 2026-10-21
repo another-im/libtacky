@@ -511,3 +511,51 @@ test gateway-translate-error-goes-to-onerror {a gateway that refuses reaches -on
         update idletasks
         set ::err
     } -result {The gateway could not translate the address (service-unavailable)}
+
+# -- listing oneself in a people directory (urn:another-im:directory:0) --------
+
+test search-listing-sends-the-filled-fields {listing is an iq set of <listing/> with only the fields given, and answers {}} \
+    {*}$search_common \
+    -body {
+        set ::listed none
+        c.conn clear
+        c search listing -service people.test.example.com -name "Riho Moisaar" -phone " " \
+            -code 38001011234 -command {apply {{r} { set ::listed $r }}}
+        set iq [lindex [c.conn get_written] end]
+        set el [xsearch $iq listing -ns urn:another-im:directory:0 -get node]
+        set sent [lmap ch [dict get $el children] {list [dict get $ch tag] [dict get $ch body]}]
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from people.test.example.com]
+        update idletasks
+        list [xsearch $iq -get @type] [xsearch $iq -get @to] $sent $::listed
+    } -result {set people.test.example.com {{name {Riho Moisaar}} {code 38001011234}} {}}
+
+test search-listing-refused-goes-to-onerror {a refused listing reaches -onerror with the service's text} \
+    {*}$search_common \
+    -body {
+        set ::err ""
+        c.conn clear
+        c search listing -service people.test.example.com -code 38001011234 -command {} \
+            -onerror {apply {{m} { set ::err $m }}}
+        set iq [lindex [c.conn get_written] end]
+        c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from people.test.example.com {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "This personal code is listed by another account"
+            }
+        }]
+        update idletasks
+        set ::err
+    } -result {This personal code is listed by another account}
+
+test search-unlist-sends-unlist {unlist is an iq set of an empty <unlist/>, and answers {}} \
+    {*}$search_common \
+    -body {
+        set ::unlisted none
+        c.conn clear
+        c search unlist -service people.test.example.com -command {apply {{r} { set ::unlisted $r }}}
+        set iq [lindex [c.conn get_written] end]
+        set el [xsearch $iq unlist -ns urn:another-im:directory:0 -get node]
+        c.conn feed [j iq -type result -id [xsearch $iq -get @id] -from people.test.example.com]
+        update idletasks
+        list [xsearch $iq -get @type] [dict get $el children] $::unlisted
+    } -result {set {} {}}

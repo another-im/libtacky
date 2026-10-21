@@ -20,6 +20,15 @@
  * argument is the program's ($argv), as tclsh gives a script its arguments.
  * With neither a script nor a program it prints its usage and exits 2: a
  * daemon has no prompt.
+ *
+ *   tackyd NAME ?ARG ...?          a program the image carries
+ *
+ * A first argument that is a bare name (lower-case letters, digits and
+ * hyphens) with no file of that name beside it runs the image's
+ * //zipfs:/libtacky/lib/programs/NAME.tcl (tacky/programs/NAME.tcl in the
+ * checkout) with the rest as its $argv, when there is one: `tackyd
+ * directory run ...` is the people directory (tacky/xmpp/directory). A
+ * file of that name wins, so a script called `directory` is still run.
  */
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +45,36 @@ extern const unsigned char _binary_scripts_zip_end[];
 
 #define MAIN_MOUNT  "//zipfs:/main"
 #define MAIN_SCRIPT MAIN_MOUNT "/main.tcl"
+
+#define PROGRAMS "//zipfs:/libtacky/lib/programs/"
+
+/* NAME is a bare program name: [a-z0-9-]+, starting with a letter. */
+static int
+IsProgramName(const char *name)
+{
+    if (name[0] < 'a' || name[0] > 'z') return 0;
+    for (const char *p = name; *p; p++) {
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '-')) return 0;
+    }
+    return 1;
+}
+
+/* Tcl_Main has taken the first argument as the startup script by now and
+ * the image is mounted: a bare name that is no file but one of the image's
+ * programs becomes that program. */
+static void
+BundledProgram(void)
+{
+    const char *encoding = NULL;
+    Tcl_Obj *script = Tcl_GetStartupScript(&encoding);
+    Tcl_Obj *path;
+    if (script == NULL || !IsProgramName(Tcl_GetString(script))) return;
+    if (Tcl_FSAccess(script, 0) == 0) return;
+    path = Tcl_ObjPrintf(PROGRAMS "%s.tcl", Tcl_GetString(script));
+    Tcl_IncrRefCount(path);
+    if (Tcl_FSAccess(path, 0) == 0) Tcl_SetStartupScript(path, "utf-8");
+    Tcl_DecrRefCount(path);
+}
 
 static int
 AppInit(Tcl_Interp *interp)
@@ -55,6 +94,7 @@ AppInit(Tcl_Interp *interp)
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return TCL_ERROR;
     TACKY_EXTENSIONS(INIT)
 #undef INIT
+    BundledProgram();
     return TCL_OK;
 }
 
@@ -79,7 +119,8 @@ main(int argc, char **argv)
     }
     if (!program && (argc < 2 || argv[1][0] == '-')) {
         fprintf(stderr, "usage: %s SCRIPT ?ARG ...?\n"
-                "  or a copy with a zip attached whose main.tcl is the program\n", argv[0]);
+                "       %s PROGRAM ?ARG ...?   a program of the image: directory\n"
+                "  or a copy with a zip attached whose main.tcl is the program\n", argv[0], argv[0]);
         return 2;
     }
     Tcl_Main(argc, argv, AppInit);

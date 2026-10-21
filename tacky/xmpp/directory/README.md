@@ -1,0 +1,120 @@
+# tacky/xmpp/directory: `tacky::xmpp::directory`, the people directory
+
+A server-side XEP-0114 component (over `tacky::xmpp::component`) that finds
+a person's address by name, phone number or personal code. People list
+themselves (opt-in); an admin may import a registry. It runs as a program
+of `dist/tackyd`: `tackyd directory run ...`. directory.tcl's header is the
+package's command contract; this file is the wire and the operations.
+
+## Files
+
+| file | holds |
+|---|---|
+| directory.tcl | the package, its contract, the program (`main`: run and import) and the log |
+| store.tcl | the SQLite file: open, phone normalisation, search, listing, unlist, the CSV import |
+| service.tcl | the component side: disco, the XEP-0055 search, the listing iq, the ad-hoc commands, the rate limit and the counts |
+| ../../programs/directory.tcl | what `tackyd directory` runs |
+
+## On the wire
+
+The service is `people.<domain>`. disco#info: identity `directory`/`user`
+named "People" (`-name`), features `jabber:iq:search`, `jabber:x:data`,
+`urn:another-im:directory:0` and `http://jabber.org/protocol/commands`.
+
+Search (XEP-0055). `<query xmlns='jabber:iq:search'/>` in an iq get
+answers the form: FORM_TYPE `jabber:iq:search`, fields `name`, `phone`
+and `code` (text-single), and the legacy `first`/`last`/`nick`/`email`.
+A submitted form:
+
+    <iq type='set' to='people.example.com' id='s1'>
+      <query xmlns='jabber:iq:search'>
+        <x xmlns='jabber:x:data' type='submit'>
+          <field var='FORM_TYPE'><value>jabber:iq:search</value></field>
+          <field var='name'><value>riho</value></field>
+          <field var='phone'><value>+372 5123 4567</value></field>
+          <field var='code'><value>38001011234</value></field>
+        </x>
+      </query>
+    </iq>
+
+- `name`: each word of the query starts a word of the listed name, case
+  aside (`riho`, `Moi`, `riho moi` all find "Riho Moisaar"). The legacy
+  fields and elements are searched as a name.
+- `phone`: exact after normalisation: digits only, a leading `+` (or
+  `00`) kept as international; a number with neither is taken in the
+  service's country code (`-country-code`), one trunk `0` dropped, so
+  `+372 5123 4567`, `37251234567` and `5123 4567` (with 372) are one entry.
+- `code`: exact.
+- Every field given must hold. All fields empty answers no rows (never a
+  dump). At most 30 rows, sorted by name.
+
+The answer is a result form whose reported fields are `jid` (jid-single)
+and `name`, one `<item/>` per row; phone and code are never in a result.
+A legacy search (no data form) is answered with legacy `<item jid=''>`
+elements carrying `<nick/>`. A searcher (bare JID) gets 30 searches a
+minute (`-rate`); beyond that the answer is `resource-constraint`.
+
+Listing, by the person themself:
+
+    <iq type='set' to='people.example.com' id='l1'>
+      <listing xmlns='urn:another-im:directory:0'>
+        <name>Riho Moisaar</name>
+        <phone>+37251234567</phone>
+        <code>38001011234</code>
+      </listing>
+    </iq>
+
+    <iq type='set' to='people.example.com' id='u1'>
+      <unlist xmlns='urn:another-im:directory:0'/>
+    </iq>
+
+The identity is the `from` the server stamps: only a local user of the
+server's domain (the component's domain minus its first label) may list,
+and only themself (a `jid` attribute naming anyone else is `forbidden`).
+An element left out or empty is not listed; a listing replaces the last.
+Both answer an empty result. Refusals: `bad-request` (nothing to list, a
+phone that is no number, a name over 200 characters, a code with spaces
+or over 64), `conflict` (another JID holds the personal code: the first
+keeps it), `not-allowed` (a registry field changed, or a registry entry
+unlisted). Unlisting what is not listed is no error.
+
+The same two operations as XEP-0050 commands on the service: `list` (one
+stage: a form with `name`, `phone` and `code`, prefilled with the current
+entry) and `unlist`, offered to local users only.
+
+## The store
+
+One SQLite file (`-db`, default `people.db`), WAL mode, one table:
+
+    people(jid PRIMARY KEY, name, name_folded, phone_normalised, code UNIQUE,
+           provisioned, phone_provisioned, listed_at)
+
+The data is kept unencrypted at rest: names, normalised phone numbers and
+personal codes in plain SQLite. Protect the file as the server's own data.
+Nothing of a query is logged: the log says that a search answered N rows,
+and `status` counts searches, rate refusals, listings and unlistings.
+
+## The registry import
+
+    tackyd directory import FILE.csv|- ?-db people.db? ?-country-code 372?
+
+The CSV is `jid,name,phone,code` (RFC 4180 quoting; a first line starting
+`jid` is a header). Rows are written in one transaction as *provisioned*:
+the person cannot change or remove their name and code, nor a phone the
+registry gave; with no phone in the registry they can add their own. A
+code a self-listed JID held goes to the registry's JID. Any bad line (not
+four fields, no bare JID, a bad phone or code, a code twice, a code
+another provisioned row holds) fails the whole import, every bad line
+named, nothing written. The import may run while the service serves the
+same file.
+
+## Running
+
+    tackyd directory run -domain people.example.com -secret S \
+        ?-host 127.0.0.1? ?-port 5347? ?-db people.db? ?-country-code 372? \
+        ?-rate 30? ?-name People? ?-log info?
+
+The environment gives the same: `DIRECTORY_DOMAIN`, `COMPONENT_SECRET`,
+`DIRECTORY_HOST`, `DIRECTORY_PORT`, `DIRECTORY_DB`,
+`DIRECTORY_COUNTRY_CODE`. The server declares the component on its
+component listener with that secret and lists it in its disco#items.
