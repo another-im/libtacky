@@ -1718,6 +1718,22 @@
         "thread": {"type": "string", "required": true}
       }
     },
+    "Tune": {
+      "doc": "The last XEP-0118 tune a JID published, ours included (tune get, list, <Changed>).",
+      "kind": "object",
+      "fields": {
+        "active": {"type": "bool", "required": true, "doc": "Whether a tune is published; false, with the other fields empty, for none or an empty <tune/>."},
+        "artist": {"type": "string", "required": true, "doc": "The artist or performer, '' for none."},
+        "jid": {"type": "jid", "required": true, "doc": "The publisher's bare JID."},
+        "length": {"type": "int", "required": true, "doc": "The duration in seconds (0..65535), 0 when not given."},
+        "rating": {"type": "int", "required": true, "doc": "The user's rating, 1 (lowest) to 10 (highest), 0 when not given."},
+        "received": {"type": "timestamp_us", "required": true, "doc": "When this device learnt it; 0 for none."},
+        "source": {"type": "string", "required": true, "doc": "The album or other collection, '' for none."},
+        "title": {"type": "string", "required": true, "doc": "The title, '' for none."},
+        "track": {"type": "string", "required": true, "doc": "The track number or other identifier in the source, '' for none."},
+        "uri": {"type": "string", "required": true, "doc": "A URI about the track or artist, '' for none."}
+      }
+    },
     "UploadSlot": {
       "doc": "An HTTP upload slot and whether to encrypt into it.",
       "kind": "object",
@@ -9403,6 +9419,77 @@
         }
       },
       "events": {}
+    },
+    "tune": {
+      "doc": "XEP-0118 User Tune over PEP: what we and our contacts are listening to. Nothing is published unless the host calls `set` (from its player); receiving is on unless the account setting `tune_notify` is 0.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/tune.tcl"],
+      "methods": {
+        "clear": {
+          "kind": "request",
+          "doc": "The music stopped: publish an empty <tune/> (XEP-0118), rate-limited with `set`. Answers \"\" once the server has it.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "string"
+        },
+        "get": {
+          "kind": "request",
+          "doc": "The last tune a JID published, ours included, kept across restarts; active false for none.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "A bare JID."}
+          },
+          "reply": "Tune"
+        },
+        "list": {
+          "kind": "request",
+          "doc": "Every tune kept: ours and our contacts', ordered by JID.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "list<Tune>"
+        },
+        "set": {
+          "kind": "request",
+          "doc": "Publish what we are listening to on the node http://jabber.org/protocol/tune (seen by whoever sees our presence). Rate-limited (XEP-0118 §4): at most one publish every 10 s; a call inside the window waits for its end and a later `set` or `clear` replaces it, the last one winning, and each call is answered (\"\", or the refusal) when the publish that carries it or replaced it is answered.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "artist": {"type": "string", "required": false, "doc": "The artist or performer."},
+            "length": {"type": "int", "required": false, "doc": "The duration in seconds, 0..65535."},
+            "rating": {"type": "int", "required": false, "doc": "The user's rating, 1..10."},
+            "source": {"type": "string", "required": false, "doc": "The album or other collection."},
+            "title": {"type": "string", "required": false, "doc": "The title."},
+            "track": {"type": "string", "required": false, "doc": "The track number or other identifier in the source."},
+            "uri": {"type": "string", "required": false, "doc": "A URI about the track or artist."}
+          },
+          "reply": "string",
+          "notes": "At least one field is needed; each text is at most 1024 characters. The XEP's composer, date, genre, language, lyricist and performer are not sent or read."
+        }
+      },
+      "events": {
+        "Changed": {
+          "doc": "A JID's tune changed: a contact's (unless `tune_notify` is 0), or ours from this device or another of ours. Said once per change.",
+          "since": "1.1.0-beta1",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "active": {"type": "bool", "doc": "Whether a tune is published; false when it ended."},
+            "artist": {"type": "string", "doc": "As Tune.artist."},
+            "jid": {"type": "jid", "doc": "Whose tune."},
+            "length": {"type": "int", "doc": "As Tune.length."},
+            "rating": {"type": "int", "doc": "As Tune.rating."},
+            "received": {"type": "timestamp_us", "doc": "When this device learnt it; 0 when it ended."},
+            "source": {"type": "string", "doc": "As Tune.source."},
+            "title": {"type": "string", "doc": "As Tune.title."},
+            "track": {"type": "string", "doc": "As Tune.track."},
+            "uri": {"type": "string", "doc": "As Tune.uri."}
+          }
+        }
+      }
     },
     "vcard": {
       "doc": "vCard-temp: our name and photo, and other people's cards.",

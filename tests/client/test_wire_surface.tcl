@@ -79,10 +79,15 @@ proc isSetup {} {
     # offline only the timeout comes, shortened the same way.
     set ::isJoinTimeout $::tacky_muc::JoinTimeoutMs
     set ::tacky_muc::JoinTimeoutMs 300
+    # tune set after tune clear waits out the publish rate limit (ten
+    # seconds, tune.tcl); shortened the same way.
+    set ::isTuneInterval $::tacky_tune::MinIntervalMs
+    set ::tacky_tune::MinIntervalMs 100
 }
 
 proc isCleanup {} {
     catch {set ::tacky_muc::JoinTimeoutMs $::isJoinTimeout}
+    catch {set ::tacky_tune::MinIntervalMs $::isTuneInterval}
     catch {::tacky::backend destroy}
     catch {rename ::tacky {}}
     catch {namespace delete ::tacky::core::wire::out}
@@ -205,6 +210,8 @@ proc isArgs {module method} {
         mood/get                    { return [list acc $A jid $P] }
         activity/set                { return [list acc $A activity relaxing specific reading text {a novel}] }
         activity/get                { return [list acc $A jid $P] }
+        tune/set                    { return [list acc $A artist Yes title Roundabout length 510 rating 9] }
+        tune/get                    { return [list acc $A jid $P] }
         geoloc/publish              { return [list acc $A lat 52.52 lon 13.40 accuracy 20 text Berlin] }
         geoloc/set_allowed          { return [list acc $A jids [list $P]] }
         geoloc/get                  { return [list acc $A jid $P] }
@@ -476,7 +483,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 400 answered}
+    } -result {all 404 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

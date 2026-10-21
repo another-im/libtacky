@@ -208,6 +208,9 @@ namespace eval ::tacky::core::wire {
         tags {
             active list match remove select set
         }
+        tune {
+            clear get list set
+        }
         vcard {
             clear_name clear_photo fetch get nick set_fields set_name set_nick
         }
@@ -618,6 +621,10 @@ namespace eval ::tacky::core::wire {
         tags/remove {id}
         tags/select {id}
         tags/set {filter name}
+        tune/clear {acc}
+        tune/get {acc jid}
+        tune/list {acc}
+        tune/set {acc}
         vcard/clear_name {acc}
         vcard/clear_photo {acc}
         vcard/fetch {acc jid}
@@ -758,6 +765,7 @@ namespace eval ::tacky::core::wire {
         storage/set_autolock {seconds int}
         stories/publish {expires int}
         tags/set {filter dict}
+        tune/set {length int rating int}
         vcard/set_fields {email list tel list}
         webxdc/updates {since int}
     }
