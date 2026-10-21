@@ -168,6 +168,21 @@ namespace eval ::tacky::xmpp::client::otr {
                    || [string equal -length 9 $body {?OTR:AAMC}]}]
     }
 
+    # Our TLVs in a Data Message (the spec's types are 0 to 8; an OTR
+    # client skips a type it does not know, libotr among them): the
+    # message's own id, and the id a correction or retraction is for. They
+    # ride inside the encryption, so neither the server nor anyone else on
+    # the path can point a correction or retraction at another message;
+    # the <replace/> and <retract/> beside a body are not sent, and are
+    # ignored when they come.
+    variable TLV_ID      0x7400
+    variable TLV_REPLACE 0x7401
+    variable TLV_RETRACT 0x7402
+
+    proc id_tlv {type id} {
+        list $type [encoding convertto utf-8 $id]
+    }
+
     # The order in which `start` picks a bare JID's resource.
     variable SHOW_RANK {chat 0 available 1 away 2 xa 3 dnd 4}
 }
@@ -414,11 +429,10 @@ snit::type tacky_otr {
     # The wire (XEP-0364)
     # =====================================================================
 
-    method Wire {jid body {id ""} {extra {}}} {
+    method Wire {jid body {id ""}} {
         if {$id eq ""} { set id otr[incr Seq]-[clock microseconds] }
         $client write [j message -to $jid -type chat -id $id {
             j body -body $body
-            foreach node $extra { j #as-is $node }
             j encryption -ns $::tacky::xmpp::client::otr::NS_EME \
                 -namespace $::tacky::xmpp::client::otr::NS_OTR -name OTR
             foreach hint $::tacky::xmpp::client::otr::HINTS {
@@ -491,9 +505,7 @@ snit::type tacky_otr {
                 || ![::tacky::xmpp::client::otr::opens_session $body])} {
             return 0
         }
-        $self Receive $from $body [xsearch $stanza -get @id] \
-            [xsearch $stanza replace -ns urn:xmpp:message-correct:0 -get @id] \
-            [xsearch $stanza retract -ns urn:xmpp:message-retract:1 -get @id]
+        $self Receive $from $body [xsearch $stanza -get @id]
         return 1
     }
 
@@ -540,7 +552,7 @@ snit::type tacky_otr {
     # so what makes a request is the engine's word on the reassembled
     # message (`offer`), not the body's first characters; a body that
     # offers nothing leaves a chat as it was.
-    method Receive {jid body {id ""} {replaceId ""} {retractId ""}} {
+    method Receive {jid body {id ""}} {
         set fresh [expr {![dict exists $Chats $jid]}]
         if {$fresh} { dict set Chats $jid [$self Fresh] }
         set before [$self StateOf $jid]
@@ -574,10 +586,24 @@ snit::type tacky_otr {
             plaintext {
                 # Only what the session decrypted is the peer's: a ?OTR body
                 # that is none of the protocol's comes out unencrypted, and
-                # anyone on the path can write one. It is dropped, and so is
-                # the <replace/> or <retract/> beside it.
+                # anyone on the path can write one. It is dropped. What a
+                # decrypted message corrects or retracts, and its own id,
+                # are its TLVs' (TLV_*), never the stanza's elements.
                 if {[dict get $r encrypted]} {
                     set text [dict get $r text]
+                    set replaceId ""
+                    set retractId ""
+                    foreach tlv [dict get $r tlvs] {
+                        lassign $tlv type value
+                        set value [encoding convertfrom -profile replace utf-8 $value]
+                        if {$type == $::tacky::xmpp::client::otr::TLV_ID} {
+                            set id $value
+                        } elseif {$type == $::tacky::xmpp::client::otr::TLV_REPLACE} {
+                            set replaceId $value
+                        } elseif {$type == $::tacky::xmpp::client::otr::TLV_RETRACT} {
+                            set retractId $value
+                        }
+                    }
                     if {$retractId ne ""} {
                         $self ApplyPeerRetract $jid $retractId
                     } elseif {$replaceId ne "" && [$self ApplyPeerEdit $jid $replaceId $text]} {
@@ -744,7 +770,8 @@ snit::type tacky_otr {
             set reason otr_fingerprint_changed
             set code {OTR FINGERPRINT_CHANGED}
         } elseif {$state eq "encrypted"} {
-            if {[catch {::tacky::xmpp::otr::send [$self Session $jid] $body} bodies]} {
+            if {[catch {::tacky::xmpp::otr::send [$self Session $jid] $body \
+                    [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_ID $oid]]} bodies]} {
                 set err $bodies
                 set bodies {}
             }
@@ -776,13 +803,12 @@ snit::type tacky_otr {
     }
 
     # The bodies of one row: the first carries the row's own id, so the SM
-    # ack confirms the row as it confirms any other send; `extra` rides on
-    # the first stanza too.
-    method WireBodies {jid oid bodies {extra {}}} {
+    # ack confirms the row as it confirms any other send.
+    method WireBodies {jid oid bodies} {
         $client message MarkWired $oid
         set first 1
         foreach b $bodies {
-            $self Wire $jid $b [expr {$first ? $oid : ""}] [expr {$first ? $extra : {}}]
+            $self Wire $jid $b [expr {$first ? $oid : ""}]
             set first 0
         }
     }
@@ -817,7 +843,8 @@ snit::type tacky_otr {
     }
 
     # edit -chat JID -timestamp TS -body T: the new text through the session
-    # with <replace id/> beside it (XEP-0308), then the row.
+    # with the target in TLV_REPLACE (XEP-0308's correction, carried inside
+    # OTR), then the row.
     method Edit {args} {
         array set opts $args
         set jid $opts(-chat)
@@ -826,16 +853,16 @@ snit::type tacky_otr {
         if {$targetId eq ""} return
         set s [$self RequireEncrypted $jid]
         $self RequireSame $jid
-        set bodies [::tacky::xmpp::otr::send $s $opts(-body)]
-        $self WireBodies $jid [clock microseconds] $bodies \
-            [list [j replace -ns urn:xmpp:message-correct:0 -id $targetId]]
+        set bodies [::tacky::xmpp::otr::send $s $opts(-body) \
+            [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_REPLACE $targetId]]]
+        $self WireBodies $jid [clock microseconds] $bodies
         set ts [$client message messagestore applyEdit $jid $targetId $opts(-body) "" \
             [clock microseconds] [dict create encryption otr sender_fp [$self PeerFp $jid]]]
         if {$ts ne ""} { $client message EmitMessagePatch $jid $ts }
     }
 
     # retract -chat JID -timestamp TS: XEP-0424's fallback text through the
-    # session with <retract id/> beside it, then the tombstone.
+    # session with the target in TLV_RETRACT, then the tombstone.
     method Retract {args} {
         array set opts $args
         set jid $opts(-chat)
@@ -844,10 +871,9 @@ snit::type tacky_otr {
         if {$targetId eq ""} return
         set s [$self RequireEncrypted $jid]
         $self RequireSame $jid
-        set bodies [::tacky::xmpp::otr::send $s "This message was retracted."]
-        $self WireBodies $jid [clock microseconds] $bodies \
-            [list [j retract -ns urn:xmpp:message-retract:1 -id $targetId] \
-                  [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:message-retract:1]]
+        set bodies [::tacky::xmpp::otr::send $s "This message was retracted." \
+            [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_RETRACT $targetId]]]
+        $self WireBodies $jid [clock microseconds] $bodies
         set ts [$client message messagestore applyRetract $jid $targetId]
         if {$ts ne ""} { $client message EmitRetracted $jid $ts }
     }
@@ -862,7 +888,8 @@ snit::type tacky_otr {
             return
         }
         if {![dict exists $Chats $jid] || [$self StateOf $jid] ne "encrypted"
-                || [catch {::tacky::xmpp::otr::send [$self Session $jid] [dict get $msg body]} bodies]} {
+                || [catch {::tacky::xmpp::otr::send [$self Session $jid] [dict get $msg body] \
+                    [list [::tacky::xmpp::client::otr::id_tlv $::tacky::xmpp::client::otr::TLV_ID $oid]]} bodies]} {
             $client message MarkOutgoingFailed $jid $oid otr
             return
         }

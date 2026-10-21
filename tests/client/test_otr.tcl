@@ -265,7 +265,7 @@ test otr-send-before-encrypted-stores-a-failed-row \
     } -result {{OTR NOT_ENCRYPTED} failed otr otr 0}
 
 test otr-edit-and-retract-go-through-the-session \
-    {a correction and a retraction reach the peer's row through OTR, with <replace/> and <retract/> beside the body} \
+    {a correction and a retraction reach the peer's row through OTR, their targets inside it: no <replace/> or <retract/> beside the body} \
     {*}$::otrt::common -body {
         ::otrt::ake
         set ts [c message send -chat $::otrt::RFULL -body "helo"]
@@ -275,11 +275,13 @@ test otr-edit-and-retract-go-through-the-session \
         ::otrt::pump
         set edited [::otrt::bodies d $::otrt::JFULL]
         set replace [xsearch [lindex $::otrt::Wire(c) 0] replace -ns urn:xmpp:message-correct:0 -get @id]
+        set ::otrt::Wire(c) {}
         c message retract -chat $::otrt::RFULL -timestamp $ts
         ::otrt::pump
+        set retract [xsearch [lindex $::otrt::Wire(c) 0] retract -ns urn:xmpp:message-retract:1 -get @id]
         set row [lindex [d message messagestore rows $::otrt::JFULL] 0]
-        list $edited [expr {$replace ne ""}] [dict get $row retracted] [::otrt::bodies c $::otrt::RFULL]
-    } -result {hello 1 1 {{}}}
+        list $edited $replace $retract [dict get $row retracted] [::otrt::bodies c $::otrt::RFULL]
+    } -result {hello {} {} 1 {{}}}
 
 test otr-what-otr-cannot-carry-is-refused \
     {a file, an album, a reaction, a location, a forward in or out: {OTR REFUSED secret}, nothing sent} \
@@ -741,3 +743,23 @@ test otr-a-changed-fingerprint-holds-the-chat-until-seen \
         ::tacky::crypto::otr::dsa_free $k
         set out
     } -result {1 1 1 encrypted 1 {OTR FINGERPRINT_CHANGED} failed otr_fingerprint_changed {OTR FINGERPRINT_CHANGED} 0 0 after 1 1}
+
+test otr-a-replace-or-retract-beside-the-body-touches-nothing \
+    {a <retract/> or <replace/> a server adds to the peer's next real message is ignored: the earlier row stays as it was and each new text is a row of its own (AUDIT-2026-10-22 item 7)} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        d message send -chat $::otrt::JFULL -body "no"
+        ::otrt::pump
+        set target [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] origin_id]
+        set out [list [expr {$target ne ""}]]
+        foreach {text extra} [list yes [j retract -ns urn:xmpp:message-retract:1 -id $target] \
+                                   maybe [j replace -ns urn:xmpp:message-correct:0 -id $target]] {
+            d message send -chat $::otrt::JFULL -body $text
+            set body [xsearch [lindex [d conn get_written] 0] body -get body]
+            d conn clear
+            c conn feed [::otrt::chat $::otrt::RFULL $body $extra]
+            update
+        }
+        lappend out [::otrt::bodies c $::otrt::RFULL] \
+            [dict get [lindex [c message messagestore rows $::otrt::RFULL] 0] retracted]
+    } -result {1 {no yes maybe} 0}
