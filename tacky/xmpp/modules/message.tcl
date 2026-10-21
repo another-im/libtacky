@@ -1218,7 +1218,11 @@ snit::type tacky_message {
                             [list [dict get $r reconciled]]
                     }
                     new {
-                        set result [$messagestore store [list [dict get $r msg]]]
+                        # A direct file's announcement read here rather than
+                        # live goes onto the row its session made, as live.
+                        set newMsg [dict get $r msg]
+                        if {[$self MergeP2pAnnouncement $chatJid newMsg]} continue
+                        set result [$messagestore store [list $newMsg]]
                         if {[llength [dict get $result inserted]] > 0} {
                             dict incr perChatCount $chatJid
                         }

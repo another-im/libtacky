@@ -223,6 +223,7 @@ snit::type tacky_jinglefile {
                         ;# kept ROW_MEMORY_MS past the end for the announcement's merge
     variable Fd         ;# array: sid -> open channel (the file being sent or received)
     variable SeenInitiates {} ;# {key ms} per session-initiate read, oldest first
+    variable Swept 0    ;# attachments/p2p swept of what a crash left (SweepP2pCache)
     variable s5b        ;# the XEP-0065 mechanics (s5b.tcl), "" in a build without sockets
 
     constructor args {
@@ -3418,6 +3419,31 @@ snit::type tacky_jinglefile {
         foreach sid [dict keys $Sessions] {
             dict set Sessions $sid peer_ended 1
             $self Fail $sid "stream lost" "" 0
+        }
+        if {!$Swept} {
+            set Swept 1
+            $self SweepP2pCache
+        }
+    }
+
+    # What a crash left under attachments/p2p: a receive's .part, a JET
+    # send's staged .enc (and the .part of its atomic write). Teardown
+    # deletes them, but a process that died mid-transfer never ran it.
+    # Swept once, at the first <Ready>, sparing what a live session holds
+    # and the starts kept for a resume (p2p_partial, MaybeKeepPartial).
+    method SweepP2pCache {} {
+        if {[catch {file join [$client file Root -cache-dir] attachments p2p} dir]} return
+        if {![file isdirectory $dir]} return
+        set keep {}
+        dict for {sid s} $Sessions {
+            foreach k {part wirepath} {
+                if {[dict get $s $k] ne ""} { lappend keep [file normalize [dict get $s $k]] }
+            }
+        }
+        dict for {k p} [$self StateList p2p_partial] { lappend keep [file normalize $p] }
+        foreach f [glob -nocomplain -directory $dir -types f -- *.part *.enc] {
+            if {[file normalize $f] in $keep} continue
+            catch {file delete -- $f}
         }
     }
 
