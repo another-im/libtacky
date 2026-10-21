@@ -145,6 +145,22 @@ test pubsub-handler-gone-with-an-earlier-part-is-skipped \
         list $r $claimed $::ps_seen
     } -result {0 1 test:a}
 
+# A bounce of a notification our service sent (MongooseIM's, to a resource
+# gone offline, comes from that full JID; a bare one would have filed our
+# items as the contact's) is claimed and reaches no handler.
+test pubsub-bounced-event-is-ignored \
+    {an error-type message carrying an event, from a bare or a full JID, is claimed and reaches no handler} \
+    {*}$ps_common -body {
+        set claimed {}
+        foreach from {alice@example.com alice@example.com/phone} {
+            lappend claimed [c pubsub OnMessage [j message -from $from -type error {
+                j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                j event -ns $::NS_EVENT { j items -node test:a { j item -id a1 } }
+            }]]
+        }
+        list $claimed $::ps_seen
+    } -result {{1 1} {}}
+
 test pubsub-event-for-an-unhandled-node-is-not-claimed \
     {an event for a node nobody handles is left to the rest of the chain} \
     {*}$ps_common -body {
@@ -257,6 +273,24 @@ test pubsub-private-precondition-configures-the-node-and-republishes \
             [xsearch $again pubsub publish-options x field @var pubsub#access_model value -get body] \
             [xsearch $::ans -get @type]
     } -result {get test:a set whitelist 250 1 x 250 whitelist result}
+
+# MongooseIM (mod_pubsub_old) refuses publish-options on any node that
+# exists, even one just configured to them: once the server has taken our
+# configuration, the item goes out bare.
+test pubsub-private-precondition-after-our-configuration-publishes-bare \
+    {publish-options refused again after the server took our configuration: the item is published without options, and the caller hears that answer} \
+    {*}$ps_common -body {
+        set ::ans ""
+        c pubsub publishPrivate test:a [j item -id x] $::PRIVATE {apply {{s} { set ::ans $s }}}
+        answer_last error [precondition_error]
+        config_form_answer
+        answer_last result
+        answer_last error [precondition_error]
+        set bare [lindex [c.conn get_written] end]
+        answer_last result
+        list [xsearch $bare pubsub publish item -get @id] \
+            [llength [xsearch $bare pubsub publish-options]] [xsearch $::ans -get @type]
+    } -result {x 0 result}
 
 test pubsub-private-precondition-never-publishes-bare \
     {a node the server will not configure stays unwritten: the caller hears the refusal, and no publish without options goes out} \
