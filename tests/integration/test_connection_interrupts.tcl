@@ -71,6 +71,7 @@ namespace eval ::test::BareInterrupt {
         -cleanup {
             catch {c close}
             catch {c destroy}
+            catch {proxy drain}
             catch {proxy destroy}
         }
     }
@@ -182,6 +183,7 @@ namespace eval ::test::AuthInterrupt {
         -cleanup {
             catch {c close}
             catch {c destroy}
+            catch {proxy drain}
             catch {proxy destroy}
         }
     }
@@ -316,6 +318,7 @@ namespace eval ::test::AutoReconnect {
         -cleanup {
             catch {c close}
             catch {c destroy}
+            catch {proxy drain}
             catch {proxy destroy}
         }
     }
@@ -447,6 +450,7 @@ namespace eval ::test::CsiResume {
         -cleanup {
             catch {c close}
             catch {c destroy}
+            catch {proxy drain}
             catch {proxy destroy}
         }
     }

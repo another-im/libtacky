@@ -340,13 +340,19 @@ namespace eval ::test::groupcall_int {
         variable Twin
         if {$Twin ne ""} {
             catch {$Twin disconnect}
+            catch {await_streams_closed [list [$Twin conn Handle]]}
             catch {$Twin destroy}
             set Twin ""
         }
         catch {tacky unlisten gc_int}
-        catch {tacky destroy}
+        # Every account's stream closes politely, the proxied ones' through
+        # their proxy (TcpProxy drain), before the front end and the proxies
+        # go: else the server keeps the session to be resumed, a stale
+        # resource the later suites' romeo and juliet see (2026-10-21:
+        # test_jinglefile_p2p.tcl took one for juliet's device).
+        server_tacky_destroy
         variable Proxy
-        dict for {acc p} $Proxy { catch {$p destroy} }
+        dict for {acc p} $Proxy { catch {$p drain}; catch {$p destroy} }
         set Proxy {}
         if {[namespace exists ::tacky::media::native]} {
             set ::tacky::media::native::BindAddress ""

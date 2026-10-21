@@ -94,6 +94,54 @@ proc server_tacky {args} {
     tacky setting set -key messages_from_strangers -value 1
 }
 
+# ::tacky destroyed after every account's stream has closed politely: each
+# account's OMEMO device retired and the account disabled (its calls hang
+# up, its transfers end, the footer goes out), and the event loop run
+# until the core says each stream is closed (the server's footer back), at
+# most $timeout ms. `tacky destroy` alone
+# destroys a stream still closing (session.tcl's destroy, the `dying`
+# handles), and when the footer was still queued behind what the
+# teardown wrote -- a hosted call's starter leaving its room -- the server
+# saw a connection drop and kept the session for resumption (XEP-0198,
+# 300 s under ejabberd): a stale resource of the account that the later
+# suites' romeo or juliet saw (2026-10-21).
+proc server_tacky_destroy {{timeout 5000}} {
+    set handles {}
+    catch {
+        foreach acc [tacky account list] {
+            catch {
+                set c [tacky client $acc]
+                lappend handles [$c conn Handle]
+                # As the transient front end's own teardown does, first:
+                # its OMEMO device leaves the account's lists, written
+                # ahead of the close on the same stream (a disabled
+                # account writes nothing more).
+                catch {$c omemo retireDevice}
+                tacky account disable -acc $acc
+            }
+        }
+    }
+    await_streams_closed $handles $timeout
+    catch {tacky destroy}
+}
+
+# Spin the event loop until none of the sessions $handles (a client's
+# `conn Handle`) has a stream still closing, or $timeout ms have passed.
+proc await_streams_closed {handles {timeout 5000}} {
+    set deadline [expr {[clock milliseconds] + $timeout}]
+    while {[clock milliseconds] < $deadline} {
+        set closing 0
+        foreach h $handles {
+            if {![catch {::tacky::xmpp::session::Get $h dying} d] && [llength $d]} { incr closing }
+        }
+        if {!$closing} return
+        set tick ::test::helpers::_closeTick
+        set $tick 0
+        after 20 [list set $tick 1]
+        vwait $tick
+    }
+}
+
 # The certificate the launcher generated, as a PEM path; "" when no launcher
 # set one (a load-only run, where every test is skipped anyway).
 proc server_tls_ca {} {
@@ -190,14 +238,35 @@ snit::type TcpProxy {
         fileevent $serverSock readable [mymethod Fwd serverSock clientSock]
     }
 
+    # The bytes read are passed on before an end of file closes both sides:
+    # a stream's closing </stream> and the FIN behind it arrive in one read,
+    # and dropping them leaves the server a connection that merely broke,
+    # which it keeps as a session to resume (XEP-0198) for minutes -- a
+    # stale resource of the account that later suites see (2026-10-21).
     method Fwd {fromVar toVar} {
         set from [set $fromVar]
         set to [set $toVar]
-        if {[catch {set data [read $from]}] || [eof $from]} {
+        if {[catch {set data [read $from]}]} {
             $self kill
             return
         }
-        catch {puts -nonewline $to $data; flush $to}
+        if {$data ne ""} { catch {puts -nonewline $to $data; flush $to} }
+        if {[eof $from]} { $self kill }
+    }
+
+    # Spin the event loop until the connection through the proxy has ended
+    # (either side closed it), or $ms have passed: what a cleanup calls
+    # after closing the client and before destroying the proxy, so the
+    # stream's close reaches the server and its session ends there rather
+    # than waiting to be resumed.
+    method drain {{ms 5000}} {
+        set deadline [expr {[clock milliseconds] + $ms}]
+        while {($clientSock ne "" || $serverSock ne "") && [clock milliseconds] < $deadline} {
+            set tick [namespace current]::drainTick
+            set $tick 0
+            after 20 [list set $tick 1]
+            vwait $tick
+        }
     }
 
     method kill {} {
