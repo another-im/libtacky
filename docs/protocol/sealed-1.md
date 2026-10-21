@@ -181,9 +181,10 @@ An item is applied only when all of these hold, in this order:
 4. The signature is well formed (`signature`) and verifies under the
    identity OMEMO holds for the signing device (`Verify`).
 5. The signer is this device, or one OMEMO would encrypt to
-   (`OwnDeviceTrusted`). Nodes that change OMEMO itself (omemo-chats,
-   omemo-trust) ask for `-signer verified`: this device or one the user
-   verified, not one blind trust alone takes (`openSealed`, `UNVERIFIED`).
+   (`OwnDeviceTrusted`). The synced lists (omemo-chats, omemo-trust,
+   autofetch, tags, chatpins) ask for `-signer verified`: this device or
+   one the user verified, not one blind trust alone takes (`openSealed`,
+   `UNVERIFIED`); the mute list, pins and drafts take `usable`.
 6. A `<key/>` for this device opens with its seal key, and the payload
    opens under the AAD rebuilt from the node, the item id and the stamp
    (`open`); the plaintext is strict UTF-8.
@@ -244,7 +245,8 @@ jitter lets one device do it and the others find it done.
   drafts; not on the mute list and pins (last writer wins).
 - The server controls our OMEMO device list. Under blind trust a device it
   adds is one OMEMO encrypts to, so it would become a recipient and a
-  trusted signer; this is why the OMEMO-changing nodes require a verified
+  trusted signer; this is why the synced lists (what changes OMEMO itself,
+  and the auto-fetch hosts, tags and pinned chats) require a verified
   signer, and why blind trust stops covering own devices once one is
   verified (`OwnDeviceTrusted`).
 - A compromised own device can read and write everything sealed; removing

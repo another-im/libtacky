@@ -25,6 +25,9 @@ other devices; the size limit does not (it stays per device).
 
 - `urn:tacky:autofetch:0`: the only version, always sealed under
   `urn:tacky:sealed:1`.
+- Since 1.1.0-beta1 a list is read only when signed by this device or one
+  the user verified; 1.0.x took any own device OMEMO would encrypt to. The
+  wire is unchanged.
 
 ## 3. Wire format
 
@@ -65,7 +68,7 @@ only in the node name.
 
 Declared by `tacky/xmpp/modules/file.tcl` (constructor), on every account
 whose client has a backend holding the list, as `pte_seal sync autofetch`
-with: `-signer usable`, `-stamp {autofetch ts}`, `-snapshot {autofetch
+with: `-signer verified`, `-stamp {autofetch ts}`, `-snapshot {autofetch
 snapshot}`, `-apply {autofetch applyRemote}`; no `-merge`, no `-ahead`.
 
 Writer:
@@ -82,9 +85,11 @@ Writer:
 Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 `autofetch.tcl:applyRemote` and `autofetch.tcl:Parse`):
 
-1. Sealed, by this account, stamped, signed by a device of ours OMEMO would
-   encrypt to, opened (see [sealed-1.md](sealed-1.md)); otherwise refused
-   with a fixed reason, never the content.
+1. Sealed, by this account, stamped, signed by this device or another of ours the user verified (`-signer verified`;
+   one blind trust alone takes is ignored, `UNVERIFIED`, and read again once
+   verified),
+   opened (see [sealed-1.md](sealed-1.md)); otherwise refused with a fixed
+   reason, never the content.
 2. A stamp no newer than `autofetch_hosts_ts` is ignored.
 3. The plaintext must be `<hosts xmlns='urn:tacky:autofetch:0'/>`. A
    `name` that is no host name after normalising is left out, a repeated
@@ -108,12 +113,15 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 - The server sees the node, item id, stamp, size and recipient device ids,
   not the hosts.
-- It cannot plant a host: an unsigned item, or one signed by no device of
-  ours OMEMO would encrypt to, is refused. Note that the signer rule is
-  `usable`, not `verified`: under blind trust a device the server adds to
-  the account's OMEMO device list is one OMEMO encrypts to, so such a
-  device could sign a list. The OMEMO choice and trust lists ask for a
-  verified signer for that reason ([omemo-chats-0.md](omemo-chats-0.md)).
+- It cannot plant a host: an unsigned item is refused, and so is one signed
+  by any device but this one or another of ours the user verified. Under
+  blind trust a device the server adds to the account's OMEMO device list
+  is one OMEMO encrypts to, so a list it signed would otherwise have our
+  devices fetch from a host of the server's choosing without asking; the
+  signer rule is therefore `verified`, as for the OMEMO choice and trust
+  lists ([omemo-chats-0.md](omemo-chats-0.md)), since 1.1.0-beta1 (1.0.x
+  took any own device OMEMO would encrypt to). A user who verified none of
+  their own devices does not sync the list until they do.
 - It can withhold the item or replay an older one of ours; an older stamp
   is never applied.
 

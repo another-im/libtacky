@@ -30,7 +30,8 @@
 # XEP carries a pin for a 1:1 chat, and XEP-0469 pins bookmarks, rooms only):
 #   <chats xmlns='urn:tacky:chatpins:0'><chat jid='J'/>...</chats>
 # in pin order, first pinned first, sealed and stamped with the list's
-# stamp. Each change here
+# stamp, and read only when signed by this device or another of ours the
+# user verified (pte_seal -signer verified). Each change here
 # stamps the list past both the clock and the stamp it had, so it is newer
 # than a list read from a device whose clock runs ahead; a newer list from
 # another device replaces this one whole. That list may name a chat this
@@ -139,13 +140,13 @@ snit::type tacky_chatlist {
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
         $client pte_seal sync chatpins -node $NS_PINS -what "pinned chats" \
-            -list "a pinned chats list" -stamp [mymethod pinsTs] \
+            -list "a pinned chats list" -signer verified -stamp [mymethod pinsTs] \
             -snapshot [mymethod PinsItem] -apply [mymethod ApplyPinsItem] \
             -ahead [mymethod PinsAhead]
         set backend [$client cget -owner]
         if {[info commands $backend] ne "" && ![catch {$backend tags ts}]} {
             set TagsList [$client pte_seal sync tags -node urn:tacky:tags:0 \
-                -what tags -list "a tags list" -stamp [list $backend tags ts] \
+                -what tags -list "a tags list" -signer verified -stamp [list $backend tags ts] \
                 -snapshot [list $backend tags snapshot] -apply [list $backend tags applyRemote]]
             $backend tags attach $TagsList
             set Backend $backend

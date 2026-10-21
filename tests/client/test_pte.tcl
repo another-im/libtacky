@@ -123,6 +123,8 @@ test pte-tags-from-another-device-are-applied {a newer PTE tags list another own
     {*}$pte_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         ::drafts_h::event $::_client $acc $NS_TAGS current [::drafts_h::pteFromOther $::_client $other \
             $NS_TAGS current [pte_later] "<tags xmlns='urn:tacky:tags:0'><tag id='tphone001' name='Phone'/></tags>"]
         lmap t [tacky tags list] {dict get $t id}

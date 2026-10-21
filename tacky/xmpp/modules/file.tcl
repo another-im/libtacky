@@ -203,7 +203,7 @@ snit::type tacky_file {
         set backend [$client cget -owner]
         if {[info commands $backend] ne "" && ![catch {$backend autofetch ts}]} {
             set HostsList [$client pte_seal sync autofetch -node urn:tacky:autofetch:0 \
-                -what "auto-download hosts" -list "a host list" \
+                -what "auto-download hosts" -list "a host list" -signer verified \
                 -stamp [list $backend autofetch ts] -snapshot [list $backend autofetch snapshot] \
                 -apply [list $backend autofetch applyRemote]]
             $backend autofetch attach $HostsList

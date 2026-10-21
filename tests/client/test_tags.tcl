@@ -353,6 +353,8 @@ test tags-newer-list-from-another-device-is-applied {a newer list another own de
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set mine [dict get [tacky tags set -name Mine -filter {}] id]
         set ::tag_events {}
         set ts [expr {[tacky setting get -key tags_ts] + 5000000}]
@@ -363,6 +365,23 @@ test tags-newer-list-from-another-device-is-applied {a newer list another own de
             [dict get [tag_get tphone002] filter] [llength $::tag_events] \
             [expr {[tacky setting get -key tags_ts] == $ts}]
     } -result {{all unread groupchats tphone001 tphone002} Phone {groups {A B} kind muc} {jid *@work.example unread 1} 1 1}
+
+test tags-list-from-an-own-device-not-verified-is-ignored {a newer list signed by an own device that blind trust alone takes (one the server may have added to our device list) is ignored, said at debug, and changes nothing; once the user verified that device, the same list applies} \
+    {*}$tags_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set mine [dict get [tacky tags set -name Mine -filter {}] id]
+        set before [tacky setting get -key tags_ts]
+        set ::tag_events {}
+        set item [tags_from_other $other [expr {$before + 5000000}] {{tphone001 Planted {}}}]
+        ::drafts_h::event $::_client $acc $NS_TAGS current $item
+        set ignored [list [expr {[tag_ids] eq [list all unread groupchats $mine]}] [llength $::tag_events] \
+            [expr {[tacky setting get -key tags_ts] == $before}] \
+            [llength [lsearch -all -glob $::tags_log "pte_seal: a tags list on the server was ignored: signed by a device of ours the user has not verified"]]]
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::event $::_client $acc $NS_TAGS current $item
+        list $ignored [tag_ids]
+    } -result {{1 0 1 1} {all unread groupchats tphone001}}
 
 test tags-older-list-from-another-device-is-ignored {a list stamped no newer than ours changes nothing} \
     {*}$tags_env -body {
@@ -393,6 +412,8 @@ test tags-unknown-filter-from-another-device-is-kept {a criterion a newer client
         set other [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $other
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         tags_roster alice@example.com name Alice
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current \
@@ -408,6 +429,8 @@ test tags-server-list-is-read-on-ready {connecting reads the node, and a newer l
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         # Put there by another device while this one was away: the next
         # session's read finds it.
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
@@ -488,6 +511,8 @@ test tags-unknown-filter-survives-an-edit-of-its-own-tag {a criterion a newer cl
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current \
             [tags_from_other $other $ts {{tphone001 Future {kind chat starred 1}}}]
@@ -570,6 +595,8 @@ test tags-local-change-after-a-future-stamp-stays-newer {a list from a device wh
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set ts [expr {[clock microseconds] + 3600 * 1000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other $ts {{tphone001 Ahead {}}}]
         tacky tags set -name Here -filter {}
@@ -580,6 +607,8 @@ test tags-active-tag-removed-elsewhere-then-all-chosen {choosing all while the k
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set base [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current [tags_from_other $other $base {{tphone001 Phone {}}}]
         tacky tags select -id tphone001
@@ -594,6 +623,8 @@ test tags-malformed-remote-list-is-not-read {a signed, newer item whose text is 
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set mine [dict get [tacky tags set -name Mine -filter {}] id]
         set ::tag_events {}
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
@@ -611,6 +642,8 @@ test tags-remote-list-junk-is-left-out {from another device: a tag with no id, n
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set ts [expr {[clock seconds] * 1000000 + 60000000}]
         ::drafts_h::event $::_client $acc $NS_TAGS current [tags_raw_from_other $other $ts \
             "<tags xmlns='$NS_TAGS'>
@@ -629,6 +662,8 @@ test tags-large-remote-list-is-applied-whole {a list of many tags with long name
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set tags {}
         for {set i 0} {$i < 200} {incr i} {
             lappend tags [list [format tbig%05d $i] [string repeat N 300]$i [list jid *@d$i.example]]
@@ -642,6 +677,8 @@ test tags-applied-list-fans-out-without-ping-pong {a newer list read from one ac
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set c2 [tags_second]
         tags_up2 $c2
         $::_client conn clear
@@ -688,6 +725,8 @@ test tags-account-removed-mid-sync {an account removed while its node read is st
     {*}$tags_env -body {
         set other [::drafts_h::other $acc 777]
         ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::verify $::_client $acc $other
+        ::drafts_h::settle $acc
         set c2 [tags_second]
         # Its session up and the node asked for, never answered.
         $c2 conn configure -bound-jid $acc2/desk

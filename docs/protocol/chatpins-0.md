@@ -23,6 +23,9 @@ this list pins any chat: a one-to-one chat, a room, a room private message.
 
 - `urn:tacky:chatpins:0`: the only version. Always sealed under
   `urn:tacky:sealed:1`.
+- Since 1.1.0-beta1 a list is read only when signed by this device or one
+  the user verified; before, any own device OMEMO would encrypt to. The
+  wire is unchanged.
 
 ## 3. Wire format
 
@@ -93,7 +96,7 @@ On the node the item is a XEP-0477 item under `urn:tacky:sealed:1`, item id
 ## 5. Processing
 
 Declared by `tacky/xmpp/modules/chatlist.tcl` (constructor) as
-`pte_seal sync chatpins` with: `-signer usable` (the default), `-stamp
+`pte_seal sync chatpins` with: `-signer verified`, `-stamp
 pinsTs`, `-snapshot PinsItem`, `-apply ApplyPinsItem`, `-ahead PinsAhead`,
 no `-merge`.
 
@@ -119,9 +122,10 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 
 1. The item must be a PTE element under `urn:tacky:sealed:1`, `by` this
    account, carrying a stamp; it must verify and open as
-   [sealed-1.md](sealed-1.md) says, signed by any device of ours OMEMO would
-   encrypt to. Otherwise it is refused, logged with a fixed reason, never
-   its content.
+   [sealed-1.md](sealed-1.md) says, signed by this device or another of ours the user verified (`-signer verified`;
+   one blind trust alone takes is ignored, `UNVERIFIED`, and read again once
+   verified).
+   Otherwise it is refused, logged with a fixed reason, never its content.
 2. A stamp no newer than `chatlist_pinned_ts` is ignored.
 3. The plaintext must be `<chats xmlns='urn:tacky:chatpins:0'/>`, else the
    item is not read. A `<chat/>` whose `jid` is no chat JID
@@ -146,7 +150,10 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
   microseconds in clear on `<sealed/>`), the size and the recipient device
   ids; not which chats are pinned.
 - It cannot plant or alter a list: the signature binds the content, node,
-  item id and stamp to a device of ours.
+  item id and stamp to a device of ours, and that device must be this one
+  or one the user verified (since 1.1.0-beta1; 1.0.x took any own device
+  OMEMO would encrypt to), so a device the server adds to our OMEMO device
+  list under blind trust signs nothing that is read.
 - It can withhold the item, or hand back an older one sealed by one of our
   devices: an older stamp than the one kept here is never applied, but a
   device that kept nothing (a fresh install) takes the newest it is shown.

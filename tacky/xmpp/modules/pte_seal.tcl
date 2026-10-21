@@ -148,6 +148,12 @@
 #   urn:tacky:omemo-trust:0   the user's OMEMO trust decisions (omemo.tcl),
 #                             merged per device rather than replaced
 #
+# Each is read under -signer verified: an item counts only when this device
+# or another of ours the user verified signed it, never one blind trust
+# alone takes (a device the server added to our list would be one). The
+# auto-fetch hosts most of all: a host planted there is one every device
+# fetches from without asking.
+#
 # Internal (no verbs; chatsync.tcl, pubsub.tcl and the lists' owners):
 #   $client pte_seal sealFor $what $node $itemId $ts $text -> PTE node or ""
 #   $client pte_seal seal $node $itemId $ts $text  -> PTE node or "", silently
