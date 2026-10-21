@@ -905,7 +905,17 @@ an https listener on 127.0.0.1 (`XMPP_UPLOAD_PORT`, default the HTTP port
 plus 163) and `tests/integration/test_stickers.tcl` sets `tls_ca_file` to
 the rig's CA. The XEP's example id `EpRv28DHHzFrE4zd+xaNpVb4` still cannot
 be checked (its items are elided); `MakePack` is pinned to the suite's
-independent hash of the two printed items.
+independent hash of the two printed items. Since 1.0.9 a pack row has
+`published` and `replaces` (STICKER_PACK_COLUMNS, in place; a row from
+before counts as 0): `published` is 1 only once the server took the
+publish (`Published`), so the sign-in read of the own node (OnOwnItems)
+forgets only published rows the node lacks and publishes the others again
+(an import is answered before its publish, and a server may refuse it, e.g.
+ejabberd's 250000-byte `max_payload_size` against a 1 MiB pack); an
+item-not-found node forgets nothing. `replaces` is the id `add` moved a
+pack from while the new one is not on the node: that item is not taken
+back at sign-in, and is retracted once the new one is published. Backups
+carry both as attributes of `<sticker-pack/>`.
 
 **Sign-in, in detail.** `account add` stores the account before anything is
 verified, hence `account remove` on `<AuthError>`. `<ConnError>` retries

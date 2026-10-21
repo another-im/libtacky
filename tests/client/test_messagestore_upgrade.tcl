@@ -139,4 +139,37 @@ test messagestore-upgrade-a-1.0.5-store-gains-the-sticker-columns {a v5 store fr
             [dict get $m sticker] [dict get $m sticker_pack] [dict get $m content type]
     } -result {5 2 1 P media}
 
+test messagestore-upgrade-a-1.0.8-store-gains-the-pack-published-columns {a sticker_pack table from before 1.0.9 gains published and replaces in place, its packs not published, and the version stays} \
+    -setup {
+        set path [file join $up_dir packs.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        up_mk account_id juliet@example.com
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {DROP TABLE sticker; DROP TABLE sticker_pack;
+                     CREATE TABLE sticker_pack (
+                         account_id  INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                         id          TEXT    NOT NULL,
+                         hash        TEXT    NOT NULL,
+                         name        TEXT    NOT NULL DEFAULT '',
+                         summary     TEXT    NOT NULL DEFAULT '',
+                         restricted  INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0,1)),
+                         position    INTEGER NOT NULL,
+                         xml         TEXT    NOT NULL,
+                         PRIMARY KEY (account_id, id)
+                     ) STRICT;
+                     INSERT INTO sticker_pack (account_id, id, hash, position, xml)
+                         VALUES (1, 'P', 'P=', 1, '<pack/>')}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set db [up_store db]
+        list [$db onecolumn {PRAGMA user_version}] \
+            [$db eval {SELECT id, published, replaces FROM sticker_pack}] \
+            [$db onecolumn {SELECT count(*) FROM sqlite_master WHERE name = 'sticker'}]
+    } -result {5 {P 0 {}} 1}
+
 file delete -force $up_dir

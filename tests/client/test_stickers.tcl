@@ -437,7 +437,7 @@ st_stop
 
 # -- review fixes ----------------------------------------------------------------
 
-test stickers-a-refused-publish-keeps-the-old-item {when the server refuses the changed pack's publish the old item is never retracted; a precondition-not-met is retried bare and retracts on its success} \
+test stickers-a-refused-publish-keeps-the-old-item {when the server refuses the changed pack's publish the old item is never retracted; a precondition-not-met is retried bare and on its success retracts the item the node still holds (the first, the second never having been taken)} \
     {*}$common -body {
         set base [st_serve]
         set ::st_routes [dict create /a.webp [list image/webp [webp_bytes 4000]] \
@@ -467,8 +467,9 @@ test stickers-a-refused-publish-keeps-the-old-item {when the server refuses the 
         st_answer $bare
         st_stop
         list $refused [llength [xsearch $bare pubsub publish-options]] $before \
-            [expr {[xsearch [st_last_iq retract] pubsub retract item -get @id] eq $second}]
-    } -result {{} 0 {} 1}
+            [expr {[xsearch [st_last_iq retract] pubsub retract item -get @id] eq $first}] \
+            [expr {$second ne $first}]
+    } -result {{} 0 {} 1 1}
 
 test stickers-a-huge-size-is-no-size {a stranger's pack whose <size/> is past 2**53 imports with size 0, and on our node it neither stops the packs after it} \
     {*}$common -body {
@@ -496,15 +497,15 @@ test stickers-a-huge-size-is-no-size {a stranger's pack whose <size/> is past 2*
         list $imported [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]
     } -result [list [list [list ok $XEP_ID] 0] [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4]]
 
-test stickers-login-forgets-what-the-node-no-longer-has {a fresh session's read of our node forgets every unrestricted pack held here that the node lacks, so a stale "My stickers" goes, and keeps a restricted one} \
+test stickers-login-forgets-what-the-node-no-longer-has {a fresh session's read of our node forgets every unrestricted pack held here, once published, that the node lacks, so a stale "My stickers" goes, and keeps a restricted one} \
     {*}$common -body {
-        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]]
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]] 1
         $::_client stickers Keep [::tacky_stickers::ParsePack [::tacky::core::xml::parse \
             [string map {<name>Marsey the Cat</name> {<name>My stickers</name>} </summary> {</summary><restricted/>}} \
                 [::tacky::core::xml::write [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]]]]
         set stale [::tacky::core::xml::parse [string map {<name>Marsey the Cat</name> {<name>My stickers</name>}} \
             [::tacky::core::xml::write [xep_pack Abcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=]]]]
-        $::_client stickers Keep [::tacky_stickers::ParsePack $stale]
+        $::_client stickers Keep [::tacky_stickers::ParsePack $stale] 1
         set fresh [::tacky::core::xml::parse [string map {<name>Marsey the Cat</name> {<name>My stickers</name>}} \
             [::tacky::core::xml::write [xep_pack ZZcdefghijklmnopqrstuvwxyz0123456789ABCDEFE=]]]]
         $::_client conn fire_ready 0
@@ -518,6 +519,96 @@ test stickers-login-forgets-what-the-node-no-longer-has {a fresh session's read 
         list [lmap p [tacky stickers packs -acc $acc] { list [dict get $p id] [dict get $p restricted] }] \
             [$::_client stickers OwnPackId] [st_changed]
     } -result {{{EpRv28DHHzFrE4zd+xaNpVb4 1} {ZZcdefghijklmnopqrstuvwx 0}} ZZcdefghijklmnopqrstuvwx 1}
+
+# -- a publish the server refuses (the audit of 2026-10-21, Medium 1) -------------
+
+# The publishes written so far.
+proc st_publishes {} {
+    llength [lmap st [$::_client conn get_written] {
+        if {[llength [xsearch $st pubsub publish @node urn:xmpp:stickers:0]] == 0} continue; set st }]
+}
+proc st_ready_with {args} {
+    $::_client conn fire_ready 0
+    set ::st_items $args
+    st_answer [st_last_iq items] result {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:stickers:0 {
+                foreach {id pack} $::st_items { j item -id $id { j #as-is $pack } }
+            }
+        }
+    }
+}
+
+test stickers-a-refused-import-survives-the-next-login {an imported pack whose publish the server refuses is kept at the next login, though the node lacks it, and published again; once the server has taken it, a node without it forgets it} \
+    {*}$common -body {
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]] 1
+        set B EpRv28DHHzFrE4zd+xaNpVb4
+        set packB [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]
+        st_call $::_client stickers import_pack -acc $acc \
+            -uri "xmpp:romeo@montague.lit?pubsub;action=retrieve;node=urn:xmpp:stickers:0;item=[::tacky::UriEncode $B]"
+        st_answer [st_last_iq items] result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:stickers:0 { j item -id $B { j #as-is $packB } }
+            }
+        }
+        set imported $::st_r
+        st_answer [st_last_iq publish] error {
+            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        set n [st_publishes]
+        st_ready_with $::XEP_ID [xep_pack]
+        set kept [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]
+        set again [list [expr {[st_publishes] - $n}] [xsearch [st_last_iq publish] pubsub publish item -get @id]]
+        st_answer [st_last_iq publish]
+        set n [st_publishes]
+        st_ready_with $::XEP_ID [xep_pack] $B $packB
+        set quiet [expr {[st_publishes] - $n}]
+        st_ready_with $::XEP_ID [xep_pack]
+        list $imported $kept $again $quiet [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]
+    } -result [list {ok EpRv28DHHzFrE4zd+xaNpVb4} [list $XEP_ID EpRv28DHHzFrE4zd+xaNpVb4] \
+        {1 EpRv28DHHzFrE4zd+xaNpVb4} 0 [list $XEP_ID]]
+
+test stickers-a-refused-add-does-not-bring-the-old-pack-back {after add's refused publish the next login does not take the old item back from the node, publishes the changed pack again, and retracts the old item once the server has it} \
+    {*}$common -body {
+        set base [st_serve]
+        set ::st_routes [dict create /a.webp [list image/webp [webp_bytes 4000]] \
+                                     /b.webp [list image/webp [webp_bytes 5000]]]
+        st_call $::_client stickers add -acc $acc -url $base/a.webp
+        st_wait
+        set firstPub [st_last_iq publish]
+        st_answer $firstPub
+        set first [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+        st_call $::_client stickers add -acc $acc -url $base/b.webp
+        st_wait
+        st_stop
+        set second [dict get [lindex [tacky stickers packs -acc $acc] 0] id]
+        st_answer [st_last_iq publish] error {
+            j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        st_ready_with $first [lindex [xsearch $firstPub pubsub publish item pack] 0]
+        set held [lmap p [tacky stickers packs -acc $acc] { dict get $p id }]
+        set pub [st_last_iq publish]
+        set early [st_last_iq retract]
+        st_answer $pub
+        list [expr {$held eq [list $second]}] [expr {[xsearch $pub pubsub publish item -get @id] eq $second}] \
+            $early [expr {[xsearch [st_last_iq retract] pubsub retract item -get @id] eq $first}]
+    } -result {1 1 {} 1}
+
+test stickers-no-node-forgets-nothing {a login whose node read is item-not-found forgets no pack and publishes the ones the server has not taken; another error does neither} \
+    {*}$common -body {
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack]] 1
+        $::_client stickers Keep [::tacky_stickers::ParsePack [xep_pack EpRv28DHHzFrE4zd+xaNpVb4jbu4s74XtioExNjQzZ0=]]
+        set out {}
+        foreach cond {forbidden item-not-found} {
+            set n [st_publishes]
+            $::_client conn fire_ready 0
+            st_answer [st_last_iq items] error {
+                j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }
+            lappend out [llength [tacky stickers packs -acc $acc]] [expr {[st_publishes] - $n}]
+        }
+        lappend out [xsearch [st_last_iq publish] pubsub publish item -get @id]
+    } -result {2 0 2 1 EpRv28DHHzFrE4zd+xaNpVb4}
 
 test stickers-import-of-a-held-id-must-be-the-same-pack {an unverified pack declaring the id of a pack held here is refused when it is another pack, and taken when it is the same} \
     {*}$common -body {

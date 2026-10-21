@@ -30,7 +30,8 @@
 #     checked beside it and only warns when it differs.
 #     It is kept, published to the account's own node under the same item
 #     id unless it carries <restricted/>, and <PacksChanged> goes out.
-#     Answered once kept; the publish follows.
+#     Answered once kept; the publish follows, and one the server refuses
+#     is tried again at every fresh <Ready> (the pack stays held).
 # tacky stickers add -acc $acc -url $url|-path $path ?-name $text? ?-pack_id $id?
 #                                                -> the sticker's id
 #     One image at an https: URL, fetched (at most MaxStickerBytes), or a
@@ -71,10 +72,14 @@
 # tacky listen stickers <PacksChanged>   ;# -acc $acc
 #
 # The account's own node. On every fresh <Ready> the node's items are read
-# and every pack the store lacks is taken (another device's import); while
+# and every pack the store lacks is taken (another device's import); a pack
+# held here that the server once took and the node no longer has is
+# forgotten (another device removed it), and one it never took (its publish
+# refused, or not answered) is published again; while
 # online, the node's events do the same (pubsub.tcl -own-only), a
 # retraction forgets its pack, and a purge or deletion of the node forgets
-# every pack that was on it (a restricted one, never published, stays).
+# every pack that was on it (a restricted one, never published, stays, as
+# does one whose publish the server has not taken).
 # The disco features are urn:xmpp:stickers:0 and its +notify. A pack is
 # published with publish-options persist_items, max_items max and
 # access_model open (the XEP's SHOULD: others may fetch what we share), and
@@ -458,18 +463,16 @@ snit::type tacky_stickers {
         set pack [::tacky::core::xml::parse [::tacky::core::xml::write [WithItem $old $item]]]
         set info [ParsePack $pack]
         set newId [dict get $info id]
+        set replaces ""
         if {$packId ne ""} {
-            $self Replace $packId $info
+            set replaces [$self Replace $packId $info]
         } else {
             $self Keep $info
         }
         # The old item goes only once the new one is on the node, so a
-        # refused publish leaves the node with the pack it had.
-        set then ""
-        if {$packId ne "" && $packId ne $newId} {
-            set then [mymethod RetractOld $packId]
-        }
-        $self Publish $newId $pack "" $then
+        # refused publish leaves the node with the pack it had (and the next
+        # <Ready> publishes the new one again, OnOwnItems).
+        $self Publish $newId $pack "" $replaces
         $client emit stickers <PacksChanged>
         Answer $command $hash
     }
@@ -658,22 +661,45 @@ snit::type tacky_stickers {
     }
 
     # The node is the account's list: its packs this store lacks are
-    # taken, and every unrestricted pack held here that the node no longer
-    # has is forgotten (another device removed it, or `add` moved it to a
-    # new id while this one was offline). An error (no node yet, no PEP)
-    # leaves the store as it is.
+    # taken, and every unrestricted pack held here that the server once
+    # took (`published`) and the node no longer has is forgotten (another
+    # device removed it, or `add` moved it to a new id while this one was
+    # offline). A pack the server never took is no pack another device
+    # removed: it is published again (its import was answered as kept),
+    # and the pack it takes the place of (`replaces`) is not taken back
+    # meanwhile. One the node has is published. A node that is not there
+    # (item-not-found) holds nothing, but forgets nothing either; another
+    # error (no PEP) leaves the store as it is.
     method OnOwnItems {stanza} {
-        if {[xsearch $stanza -get @type] ne "result"} return
-        set changed 0
-        set onNode {}
-        foreach item [xsearch $stanza pubsub items item] {
-            lappend onNode [xsearch $item -get @id]
-            incr changed [$self TakeOwn $item]
-        }
         set db [$self Db]
         set acc [$client account_id]
-        foreach id [$db eval {SELECT id FROM sticker_pack WHERE account_id = $acc AND restricted = 0}] {
-            if {$id ni $onNode} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            if {[dict get [stanza_error $stanza] condition] ne "item-not-found"} return
+            set node 0
+            set items {}
+        } else {
+            set node 1
+            set items [xsearch $stanza pubsub items item]
+        }
+        set replaced [$db eval {SELECT replaces FROM sticker_pack WHERE account_id = $acc
+                                AND restricted = 0 AND published = 0 AND replaces != ''}]
+        set changed 0
+        set onNode {}
+        foreach item $items {
+            set itemId [xsearch $item -get @id]
+            lappend onNode $itemId
+            if {$itemId in $replaced} continue
+            incr changed [$self TakeOwn $item]
+        }
+        foreach {id published replaces xml} [$db eval {
+                SELECT id, published, replaces, xml FROM sticker_pack
+                WHERE account_id = $acc AND restricted = 0}] {
+            if {$id in $onNode} {
+                if {!$published} { $self Published $id $replaces }
+            } elseif {!$published} {
+                jlog inform "stickers: the pack $id was never taken by our node; publishing it again"
+                $self Publish $id [::tacky::core::xml::parse $xml] "" $replaces
+            } elseif {$node} {
                 $self Forget $id
                 set changed 1
             }
@@ -681,8 +707,8 @@ snit::type tacky_stickers {
         if {$changed} { $client emit stickers <PacksChanged> }
     }
 
-    # One item of our own node: kept when it verifies and is new here.
-    # Answers 1 when it was kept.
+    # One item of our own node: kept, as published, when it verifies and is
+    # new here. Answers 1 when it was kept.
     method TakeOwn {item} {
         set itemId [xsearch $item -get @id]
         set pack [lindex [xsearch $item pack -ns $NS] 0]
@@ -691,7 +717,7 @@ snit::type tacky_stickers {
             jlog warn "stickers: the pack $itemId on our own node has no <hash/> or one that does not make that id; not taken"
             return 0
         }
-        if {[catch {$self Keep $info} err]} {
+        if {[catch {$self Keep $info 1} err]} {
             jlog warn "stickers: the pack $itemId on our own node cannot be kept: $err"
             return 0
         }
@@ -705,7 +731,7 @@ snit::type tacky_stickers {
             set db [$self Db]
             set acc [$client account_id]
             foreach id [$db eval {SELECT id FROM sticker_pack
-                                  WHERE account_id = $acc AND restricted = 0}] {
+                                  WHERE account_id = $acc AND restricted = 0 AND published = 1}] {
                 $self Forget $id
                 set changed 1
             }
@@ -723,26 +749,45 @@ snit::type tacky_stickers {
         if {$changed} { $client emit stickers <PacksChanged> }
     }
 
-    # Publish a pack as item $id of our node; $then runs once the server
-    # has taken it.
-    method Publish {id pack {fields ""} {then ""}} {
+    # Publish a pack as item $id of our node. Once the server has taken it
+    # the pack is `published` and the item of the pack it took the place of
+    # ($replaces, "" for none) is retracted; a refusal leaves it unpublished,
+    # for the next <Ready> to publish again (OnOwnItems).
+    method Publish {id pack {fields ""} {replaces ""}} {
         if {$fields eq ""} { set fields $PublishOptions }
         if {$fields eq "none"} { set fields {} }
         set item [j item -id $id { j #as-is $pack }]
         $client pubsub publishItem $NS $item $fields \
-            [mymethod OnPublished $id $pack [expr {[llength $fields] > 0}] $then]
+            [mymethod OnPublished $id $pack [expr {[llength $fields] > 0}] $replaces]
     }
 
-    method OnPublished {id pack withOptions then stanza} {
+    method OnPublished {id pack withOptions replaces stanza} {
         if {[xsearch $stanza -get @type] ne "error"} {
-            if {$then ne ""} { {*}$then }
+            $self Published $id $replaces
             return
         }
         if {$withOptions && [llength [xsearch $stanza error precondition-not-met -ns $NS_PUBSUB_ERRORS]]} {
-            $self Publish $id $pack none $then
+            $self Publish $id $pack none $replaces
             return
         }
         jlog warn "stickers: could not publish the pack $id: [stanza_error_text $stanza]"
+    }
+
+    # The server holds pack $id: it is marked published, and the pack it
+    # took the place of is retracted -- the one its row names, else
+    # $replaces (its row may be gone: replaced again, or removed). A pack
+    # still waiting to take the place of that one now takes $id's.
+    method Published {id replaces} {
+        set db [$self Db]
+        set acc [$client account_id]
+        set row [$db eval {SELECT replaces FROM sticker_pack WHERE account_id = $acc AND id = $id}]
+        if {[llength $row] && [lindex $row 0] ne ""} { set replaces [lindex $row 0] }
+        $db eval {UPDATE sticker_pack SET published = 1, replaces = ''
+                  WHERE account_id = $acc AND id = $id}
+        if {$replaces eq "" || $replaces eq $id} return
+        $db eval {UPDATE sticker_pack SET replaces = $id WHERE account_id = $acc
+                  AND replaces = $replaces AND published = 0 AND id != $id}
+        $self RetractOld $replaces
     }
 
     method RetractOld {id} {
@@ -801,8 +846,8 @@ snit::type tacky_stickers {
     }
 
     # Keep a verified pack (ParsePack) at the end of the list, or in its
-    # place when it is here already.
-    method Keep {info} {
+    # place when it is here already; $published 1 when it is on our node.
+    method Keep {info {published 0}} {
         set db [$self Db]
         set acc [$client account_id]
         set id [dict get $info id]
@@ -813,24 +858,31 @@ snit::type tacky_stickers {
                 set pos [$db onecolumn {SELECT coalesce(max(position), 0) + 1 FROM sticker_pack
                                         WHERE account_id = $acc}]
             }
-            $self Write $id $pos $info
+            $self Write $id $pos $info $published
         }
     }
 
-    # Put a changed pack (a new id) in the place of pack $oldId.
+    # Put a changed pack (a new id), not yet published, in the place of
+    # pack $oldId. Answers the id of the pack on our node it replaces:
+    # $oldId when the server took that one, else the one $oldId was itself
+    # to replace (the node still holds it), else $oldId.
     method Replace {oldId info} {
         set db [$self Db]
         set acc [$client account_id]
+        set newId [dict get $info id]
         $db transaction {
-            set pos [$db onecolumn {SELECT position FROM sticker_pack
-                                    WHERE account_id = $acc AND id = $oldId}]
+            lassign [$db eval {SELECT position, published, replaces FROM sticker_pack
+                               WHERE account_id = $acc AND id = $oldId}] pos published replaces
+            if {$published || $replaces eq ""} { set replaces $oldId }
+            if {$replaces eq $newId} { set replaces "" }
             $db eval {DELETE FROM sticker WHERE account_id = $acc AND pack_id = $oldId}
             $db eval {DELETE FROM sticker_pack WHERE account_id = $acc AND id = $oldId}
-            $self Write [dict get $info id] $pos $info
+            $self Write $newId $pos $info 0 $replaces
         }
+        return $replaces
     }
 
-    method Write {id pos info} {
+    method Write {id pos info {published 0} {replaces ""}} {
         set db [$self Db]
         set acc [$client account_id]
         # Every column here is TEXT or INTEGER, in a STRICT table, and a
@@ -846,8 +898,10 @@ snit::type tacky_stickers {
         dict with info {
             $db eval {DELETE FROM sticker WHERE account_id = $acc AND pack_id = $id}
             $db eval {INSERT OR REPLACE INTO sticker_pack
-                          (account_id, id, hash, name, summary, restricted, position, xml)
-                      VALUES ($acc, $id, $hash, $name, $summary, $restricted, $pos, $xml)}
+                          (account_id, id, hash, name, summary, restricted, position, xml,
+                           published, replaces)
+                      VALUES ($acc, $id, $hash, $name, $summary, $restricted, $pos, $xml,
+                          $published, $replaces)}
             set n 0
             foreach st $stickers {
                 incr n
