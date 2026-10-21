@@ -1483,7 +1483,8 @@ proc ::ftt::with_kt {kt body} {
 
 # A JET offer of $size plaintext bytes, as juliet, over IBB; the <security/>
 # names $secName (the content is `file`).
-proc ::ftt::hand_jet_offer {sid size hashes {secName file}} {
+proc ::ftt::hand_jet_offer {sid size hashes {secName file}
+        {cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0} {type eu.siacs.conversations.axolotl}} {
     d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-$sid {
         j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
             j content -creator initiator -senders initiator -name file {
@@ -1496,9 +1497,7 @@ proc ::ftt::hand_jet_offer {sid size hashes {secName file}} {
                         }
                     }
                 }
-                j security -ns $::ftt::NS_JET -name $secName \
-                        -cipher urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
-                        -type eu.siacs.conversations.axolotl {
+                j security -ns $::ftt::NS_JET -name $secName -cipher $cipher -type $type {
                     j encrypted -ns eu.siacs.conversations.axolotl
                 }
                 j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
@@ -1551,6 +1550,21 @@ test jinglefile-jet-offer-from-an-untrusted-device-is-refused {a key transport t
         ::ftt::hand_jet_offer ft-unt2 100 {}
     }
     list $first [::ftt::romeo_said] [llength [::ftt::rows d $::ftt::JBARE]] [::ftt::sids d]
+} -result {session-terminate/security-error session-terminate/security-error 0 {}}
+
+test jinglefile-jet-xep0396-is-aes128-only {an OMEMO 0.3 key transport under AES-256-GCM, or under the JET-OMEMO 2 type, is refused security-error before any row} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set out {}
+    ::ftt::with_kt $::ftt::KT_OK {
+        ::ftt::hand_jet_offer ft-256 100 {} file urn:xmpp:ciphers:aes-256-gcm-nopadding:0
+        lappend out [::ftt::romeo_said]
+        d conn clear
+        ::ftt::hand_jet_offer ft-t2 100 {} file urn:xmpp:ciphers:aes-128-gcm-nopadding:0 \
+            urn:tacky:jingle:jet-omemo:2
+        lappend out [::ftt::romeo_said]
+    }
+    list {*}$out [llength [::ftt::rows d $::ftt::JBARE]] [::ftt::sids d]
 } -result {session-terminate/security-error session-terminate/security-error 0 {}}
 
 test jinglefile-jet-offer-received {a JET file whose tag verifies lands as its plaintext} \

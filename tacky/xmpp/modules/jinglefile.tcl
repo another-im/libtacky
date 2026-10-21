@@ -32,10 +32,14 @@
 #   session-initiate  <content creator=initiator senders=initiator name=MID>
 #                       <description xmlns=file-transfer:5><file>name size media-type
 #                         <hash algo=sha-256/> (of the wire bytes)</file></description>
-#                       [<security xmlns=jet:0 name=MID cipher=aes-128-gcm-nopadding type=axolotl><encrypted/></security>]
+#                       [<security xmlns=jet:0 name=MID cipher=aes-128-gcm-nopadding type=axolotl><encrypted/></security>
+#                       | <security xmlns=jet:0 name=MID cipher=aes-256|aes-128-gcm-nopadding
+#                                   type=urn:tacky:jingle:jet-omemo:2><encrypted xmlns=omemo:2/></security>]
 #                       <transport xmlns=webrtc-datachannel:1 sctp-port max-message-size>
 #                         <transport xmlns=ice-udp:1 ufrag pwd><fingerprint/><candidate/>...</transport>
 #                       </transport>
+#                     (the <fingerprint xmlns=dtls:0/> sealed, <fingerprint xmlns=NS_OMEMO_DTLS>
+#                      <encrypted/></fingerprint>, with a device advertising NS_DTLS_SEAL)
 #                     | <transport xmlns=ibb:1 block-size sid/>
 #   transport-info    candidates, inside the same wrapper
 #   <- session-accept the peer's transport (the answer SDP) with the description echoed
@@ -84,15 +88,32 @@
 # `p2p:<sha-256 of the bytes as stored>/<name>` (file.tcl, p2p_land),
 # ciphertext with its key row for a JET transfer.
 #
-# JET (XEP-0391 + XEP-0396): the file key is a fresh 16-byte key wrapped in
-# an OMEMO key-transport message (the legacy profile's); the IV is the
-# message's header IV; the wire carries AES-128-GCM(key, iv, file) with the
-# 16-byte tag appended, so the wire size is the size plus sixteen and the
-# <size> stays the file's. The primitives are the omemo module's
-# `keyTransport` / `openKeyTransport` and its `::tacky::omemo::media_encrypt_with`;
-# a build without them sends nothing direct in an OMEMO chat (the caller
-# falls back to HTTP, which has its own aesgcm) and answers a JET offer
-# with security-error.
+# JET (XEP-0391), under one of two envelopes (JetProfile):
+#   - JET-OMEMO 2, ours (urn:tacky:jingle:jet-omemo:2, written up for the XSF
+#     in docs/proposals/jet-omemo-2.md), when the chat writes OMEMO 2 (omemo
+#     ChatProfiles) and the device advertises it: a fresh key (32 bytes for
+#     AES-256-GCM when the device advertises that cipher, else 16) and a
+#     12-byte IV go as <secret sid name cipher>base64(key|iv)</secret> in the
+#     XEP-0420 envelope of a full OMEMO 2 message (omemo `encrypt_content` /
+#     `decrypt_content`), bound to the session, the content and the cipher
+#     (Jet2Security, OpenJet2). OMEMO 2's payload-less message is its empty
+#     one and its header has no <iv/>, so XEP-0396 cannot be carried in it.
+#   - XEP-0396 under OMEMO 0.3 otherwise: a fresh 16-byte key wrapped in an
+#     OMEMO key-transport message, the IV its header IV (omemo `keyTransport`
+#     / `openKeyTransport`), AES-128-GCM only.
+# The wire carries AES-GCM(key, iv, file) with the 16-byte tag appended, so
+# the wire size is the size plus sixteen and the <size> stays the file's
+# (::tacky::omemo::media_encrypt_with). Both cipher identifiers are
+# advertised with JET; JET-OMEMO 2 only when the omemo module speaks OMEMO 2
+# with XEP-0420 (HaveJet2). A build without the primitives sends nothing
+# direct in an OMEMO chat (the caller falls back to HTTP, which has its own
+# aesgcm) and answers a JET offer with security-error, as it does a type and
+# an OMEMO element of different profiles, XEP-0396 under AES-256-GCM, a
+# secret bound to another session, content or cipher, or a key from a
+# device the user declined.
+#
+# A data channel's DTLS fingerprints are sealed with OMEMO, as a call's are,
+# with a device advertising NS_DTLS_SEAL: see "Sealed DTLS fingerprints".
 
 package require tacky::media
 
@@ -108,11 +129,25 @@ snit::type tacky_jinglefile {
     typevariable NS_IBB_XEP http://jabber.org/protocol/ibb
     typevariable NS_JET     urn:xmpp:jingle:jet:0
     typevariable NS_JET_OMEMO urn:xmpp:jingle:jet-omemo:0
+    # JET-OMEMO 2, libtacky's own profile (docs/proposals/jet-omemo-2.md):
+    # the transport secret in an OMEMO 2 envelope.
+    typevariable NS_JET_OMEMO2 urn:tacky:jingle:jet-omemo:2
+    # A data-channel session's DTLS fingerprint sealed with OMEMO, as a
+    # call's is (calls.tcl, "OMEMO-verified DTLS"): advertised by a device
+    # that seals its own and wants the peer's sealed.
+    typevariable NS_DTLS_SEAL urn:tacky:jingle:dtls-omemo:0
+    typevariable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
     typevariable NS_HASHES  urn:xmpp:hashes:2
     typevariable NS_THUMBS  urn:xmpp:thumbs:1
     typevariable NS_AXOLOTL eu.siacs.conversations.axolotl
     typevariable JET_CIPHER urn:xmpp:ciphers:aes-128-gcm-nopadding:0
+    typevariable JET_CIPHER_256 urn:xmpp:ciphers:aes-256-gcm-nopadding:0
     typevariable JET_KEY_LEN 16
+    typevariable JET_IV_LEN 12
+    # A seal whose keys are still being fetched waits a step and tries again,
+    # as a call's description does (calls.tcl ShipDescription).
+    typevariable SEAL_WAIT_STEP_MS 250
+    typevariable SEAL_WAIT_STEPS   20
     typevariable GCM_TAG_LEN 16
 
     typevariable IBB_MAX    1048576   ;# a bigger file over IBB would take minutes
@@ -167,6 +202,15 @@ snit::type tacky_jinglefile {
         if {[$self HaveJet]} {
             $client caps addFeature $NS_JET
             $client caps addFeature $NS_JET_OMEMO
+            $client caps addFeature $JET_CIPHER
+            $client caps addFeature $JET_CIPHER_256
+        }
+        # Only when the omemo module speaks OMEMO 2 and has XEP-0420.
+        if {[$self HaveJet2]} {
+            $client caps addFeature $NS_JET_OMEMO2
+        }
+        if {[$self HaveSeal]} {
+            $client caps addFeature $NS_DTLS_SEAL
         }
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
     }
@@ -217,12 +261,65 @@ snit::type tacky_jinglefile {
     }
 
     # Whether a file to $full can go under JET: this build has it, and the
-    # device advertises JET and a key-transport profile we speak (XEP-0391
-    # §3: a peer without it would take the ciphertext for the file).
+    # device advertises JET and a key-transport profile we both speak
+    # (JetProfile; XEP-0391 §3: a peer without it would take the
+    # ciphertext for the file). The policy's question (message.tcl
+    # DirectTarget, through `target`); `send` asks JetProfile itself.
     method CanJet {full} {
         if {![$self HaveJet]} { return 0 }
+        return [expr {[llength [$self JetProfile $full]] > 0}]
+    }
+
+    # JET-OMEMO 2 needs JET, OMEMO 2 among the profiles the omemo module
+    # speaks, and XEP-0420's envelope (tacky::xmpp::sce) to carry the secret.
+    method HaveJet2 {} {
+        if {![$self HaveJet]} { return 0 }
+        if {"v2" ni $::xmpp::client::omemo::PROFILES} { return 0 }
+        if {[llength [info commands ::tacky::xmpp::sce::wrap]] == 0} { return 0 }
+        return 1
+    }
+
+    # Sealing a DTLS fingerprint needs a ratchet (calls.tcl's rule for its
+    # draft) and the omemo module in this client (not the call tier's).
+    method HaveSeal {} {
+        if {[catch {$client has omemo} has] || !$has} { return 0 }
+        return [::xmpp::client::omemo::extension_present]
+    }
+
+    # Whether a data-channel session with $full seals its DTLS fingerprints
+    # both ways: the device advertises the seal and we can make one. Not the
+    # chat's OMEMO switch: a fingerprint sealed in a plaintext chat costs
+    # nothing and keeps the server out of the DTLS handshake.
+    method SealWanted {full} {
+        if {![$self HaveSeal]} { return 0 }
+        return [expr {$NS_DTLS_SEAL in [$self PeerFeatures $full]}]
+    }
+
+    # The JET profile and cipher a send to $full under OMEMO uses, or "": the
+    # OMEMO 2 profile (ours) when the device advertises it and the chat
+    # writes OMEMO 2 (omemo ChatProfiles), with AES-256-GCM when the device
+    # advertises that cipher; else XEP-0396 under OMEMO 0.3, with
+    # AES-128-GCM, when the device advertises XEP-0396.
+    method JetProfile {full} {
         set feats [$self PeerFeatures $full]
-        return [expr {$NS_JET in $feats && $NS_JET_OMEMO in $feats}]
+        if {$NS_JET ni $feats} { return "" }
+        if {[$self HaveJet2] && $NS_JET_OMEMO2 in $feats
+                && ![catch {$client omemo ChatProfiles [jid bare $full]} cp]
+                && "v2" in [dict get $cp profiles]} {
+            set cipher [expr {$JET_CIPHER_256 in $feats ? $JET_CIPHER_256 : $JET_CIPHER}]
+            return [list v2 $cipher]
+        }
+        if {$NS_JET_OMEMO in $feats} { return [list legacy $JET_CIPHER] }
+        return ""
+    }
+
+    # The key length of a JET cipher, "" for one we do not know.
+    proc CipherKeyLen {cipher} {
+        switch -- $cipher {
+            urn:xmpp:ciphers:aes-128-gcm-nopadding:0 { return 16 }
+            urn:xmpp:ciphers:aes-256-gcm-nopadding:0 { return 32 }
+        }
+        return ""
     }
 
     # The features one resource of a bare JID advertises, {} when unknown.
@@ -295,18 +392,33 @@ snit::type tacky_jinglefile {
         set key ""
         set iv ""
         set enc ""
+        set jetProfile ""
+        set cipher ""
         if {$opts(-encrypt)} {
             # XEP-0391 §3: JET only to a peer that says it speaks it, with
-            # the OMEMO envelope we wrap the key in (CanJet).
-            if {![$self CanJet $full]} { return 0 }
-            if {[catch {$client omemo keyTransport [jid bare $full] $JET_KEY_LEN} kt]} {
+            # the OMEMO envelope we wrap the key in. A peer without it would
+            # take the ciphertext for the file.
+            lassign [$self JetProfile $full] jetProfile cipher
+            if {$jetProfile eq ""} { return 0 }
+            if {$jetProfile eq "v2"} {
+                # The secret is drawn here and sealed into the initiate
+                # (ShipInitiate, Jet2Security), which names the content it
+                # is bound to; whether OMEMO 2 reaches the peer is asked now.
+                if {[catch {$client omemo PlanWith [jid bare $full] v2} err]} {
+                    jlog inform "direct transfer to $full: no OMEMO 2 key ($err); uploading instead"
+                    return 0
+                }
+                set key [tacky::omemo::random [CipherKeyLen $cipher]]
+                set iv [tacky::omemo::random $JET_IV_LEN]
+            } elseif {[catch {$client omemo keyTransport [jid bare $full] $JET_KEY_LEN} kt]} {
                 jlog inform "direct transfer to $full: no JET key ($kt); uploading instead"
                 return 0
+            } else {
+                set key [dict get $kt key]
+                set iv [dict get $kt iv]
+                set enc [dict get $kt enc]
             }
             set jet 1
-            set key [dict get $kt key]
-            set iv [dict get $kt iv]
-            set enc [dict get $kt enc]
         }
         set sid [$self NewSid]
         set att $opts(-att)
@@ -323,9 +435,12 @@ snit::type tacky_jinglefile {
         dict set s mime $mime
         dict set s path $path
         dict set s jet $jet
+        dict set s jet_profile $jetProfile
+        dict set s cipher $cipher
         dict set s key $key
         dict set s iv $iv
         dict set s security $enc
+        dict set s seal [$self SealWanted $full]
         dict set s cmd $opts(-command)
         # XEP-0264 in the offer's <file/>: the host's thumbnail, served by
         # cid (XEP-0231: an IQ has room for one payload, so the bytes are
@@ -396,15 +511,27 @@ snit::type tacky_jinglefile {
         set s [dict get $Sessions $sid]
         set me [$client cget -jid]
         set cname [dict get $s content_name]
+        # JET-OMEMO 2: the secret sealed now, bound to this session and
+        # content; a seal that cannot be made sends the file by upload.
+        if {[dict get $s jet] && [dict get $s jet_profile] eq "v2"} {
+            if {[catch {$self Jet2Security $sid $cname} security]} {
+                $self Fail $sid "no OMEMO 2 key transport: $security" "" 1
+                return
+            }
+            dict set s security $security
+            dict set Sessions $sid security $security
+        }
         set jingle [j jingle -ns $NS_JINGLE -action session-initiate -sid $sid \
                 -initiator $me {
             j content -creator initiator -senders [dict get $s senders] -name $cname {
                 j #as-is [$self DescriptionNode $s]
                 if {[dict get $s jet]} {
-                    # The element's own namespace: OMEMO 2 or legacy, as
-                    # omemo keyTransport chose for the peer.
-                    j security -ns $NS_JET -name $cname -cipher $JET_CIPHER \
-                            -type [dict get [dict get $s security] ns] {
+                    # XEP-0396's type is the OMEMO 0.3 element's namespace,
+                    # as Conversations sends it; ours names the profile.
+                    set type [expr {[dict get $s jet_profile] eq "v2"
+                        ? $NS_JET_OMEMO2 : [dict get [dict get $s security] ns]}]
+                    j security -ns $NS_JET -name $cname -cipher [dict get $s cipher] \
+                            -type $type {
                         j #as-is [dict get $s security]
                     }
                 }
@@ -414,6 +541,49 @@ snit::type tacky_jinglefile {
         jlog debug "direct transfer $sid: session-initiate to [dict get $s peer] ([dict get $s transport])"
         $client iq request -type set -to [dict get $s peer] -payload $jingle \
             -command [mymethod OnInitiateAck $sid]
+    }
+
+    # JET-OMEMO 2's key transport (docs/proposals/jet-omemo-2.md): the
+    # session's key and IV, as <secret/> bound to the session, the content
+    # and the cipher, in an OMEMO 2 envelope for the peer's devices.
+    method Jet2Security {sid cname} {
+        set s [dict get $Sessions $sid]
+        set secret [j secret -ns $NS_JET_OMEMO2 -sid $sid -name $cname \
+            -cipher [dict get $s cipher] \
+            -body [binary encode base64 "[dict get $s key][dict get $s iv]"]]
+        return [$client omemo encrypt_content [jid bare [dict get $s peer]] [list $secret]]
+    }
+
+    # A JET-OMEMO 2 <security/>'s secret opened (HandleSessionInitiate):
+    # {ok key K iv V device D trust T} or {failed WHY}.
+    method OpenJet2 {sid cname cipher encNode from} {
+        set kt [$client omemo decrypt_content $encNode [jid bare $from]]
+        if {[dict get $kt status] ne "ok"} {
+            return [list failed "[dict get $kt status] [dict getdef $kt reason {}]"]
+        }
+        set secrets [lmap c [dict get $kt content] {
+            if {[dict get $c tag] ne "secret" || [dict get $c ns] ne $NS_JET_OMEMO2} continue
+            set c
+        }]
+        if {[llength $secrets] != 1} {
+            return [list failed "the envelope holds [llength $secrets] secrets"]
+        }
+        set secret [lindex $secrets 0]
+        # Bound to this session, this content and this cipher: a secret cut
+        # from another initiate, or a cipher attribute the server changed,
+        # is refused.
+        foreach {attr want} [list sid $sid name $cname cipher $cipher] {
+            if {[xsearch $secret -get @$attr] ne $want} {
+                return [list failed "the secret names another $attr"]
+            }
+        }
+        set keyLen [CipherKeyLen $cipher]
+        if {[catch {binary decode base64 -strict [string trim [dict get $secret body]]} bytes]
+                || [string length $bytes] != $keyLen + $JET_IV_LEN} {
+            return [list failed "the secret is no [expr {8 * $keyLen}]-bit key and IV"]
+        }
+        return [list ok key [string range $bytes 0 $keyLen-1] iv [string range $bytes $keyLen end] \
+            device [dict get $kt device] trust [dict get $kt trust]]
     }
 
     method OnInitiateAck {sid stanza} {
@@ -458,6 +628,12 @@ snit::type tacky_jinglefile {
                     $self Fail $sid "session-accept before our offer" failed-transport 1
                     return
                 }
+                set opened [$self OpenSealed $sid $jingle $from [dict get $s seal]]
+                if {[lindex $opened 0] ne "ok"} {
+                    $self Fail $sid [lindex $opened 1] security-error 1
+                    return
+                }
+                set jingle [lindex $opened 1]
                 if {[catch {::jinglesdp::to_sdp $jingle -initiator 0} sdp]} {
                     $self Fail $sid "malformed session-accept: $sdp" failed-application 1
                     return
@@ -592,18 +768,32 @@ snit::type tacky_jinglefile {
         if {$security ne ""} {
             set encNode [$client omemo FindEncrypted $security]
             set cipher [xsearch $security -get @cipher]
+            # JET-OMEMO 2 by its type and an OMEMO 2 element; XEP-0396 by an
+            # OMEMO 0.3 one, under AES-128-GCM only.
+            set v2 [expr {[xsearch $security -get @type] eq $NS_JET_OMEMO2}]
             set why ""
-            if {$encNode eq "" || $cipher ne $JET_CIPHER || ![$self HaveJet]} {
+            if {$encNode eq "" || ![$self HaveJet]} {
                 set why "no JET here"
+            } elseif {$v2 && (![$self HaveJet2] || [dict get $encNode ns] ne "urn:xmpp:omemo:2"
+                    || [CipherKeyLen $cipher] eq "")} {
+                set why "no JET-OMEMO 2 here for $cipher"
+            } elseif {!$v2 && ($cipher ne $JET_CIPHER
+                    || [dict get $encNode ns] ne $NS_AXOLOTL)} {
+                set why "no XEP-0396 here for $cipher"
             } elseif {[xsearch $security -get @name] ne $cname} {
                 # XEP-0391 §4: the <security/> names the content it keys; one
                 # naming another is not this file's key.
                 set why "the security element names another content"
+            } elseif {$v2 && [lindex [set kt [$self OpenJet2 $sid $cname $cipher $encNode $from]] 0] ne "ok"} {
+                set why [lindex $kt 1]
+            } elseif {$v2} {
+                set kt [lrange $kt 1 end]
             } elseif {[catch {$client omemo openKeyTransport $encNode $bare} kt]} {
                 set why $kt
             } elseif {[dict get $kt status] ne "ok"} {
                 set why "[dict get $kt status] [dict getdef $kt reason {}]"
-            } elseif {[dict getdef $kt trust ""] in {untrusted compromised}} {
+            }
+            if {$why eq "" && [dict getdef $kt trust ""] in {untrusted compromised}} {
                 # The ratchet opened it, but from a device the user refused:
                 # a file from it is refused as its messages are.
                 set why "a device marked [dict get $kt trust]"
@@ -615,6 +805,8 @@ snit::type tacky_jinglefile {
                 return
             }
             dict set s jet 1
+            dict set s jet_profile [expr {$v2 ? "v2" : "legacy"}]
+            dict set s cipher $cipher
             dict set s key [dict get $kt key]
             dict set s iv [dict get $kt iv]
             dict set s omemo_device [dict getdef $kt device ""]
@@ -626,6 +818,23 @@ snit::type tacky_jinglefile {
         set ibb [xsearch $content transport -ns $NS_IBB -get node]
         if {$wrapped ne "" && [$self HaveDataChannel]
                 && [::jinglesdp::unwrap_transport $wrapped] ne ""} {
+            # A sealed DTLS fingerprint is opened now, before any row: one
+            # that will not open, or a plain one from a device that
+            # advertises sealing, ends the offer security-error (the
+            # sender's cue to upload instead).
+            set seal [$self SealWanted $from]
+            set opened [$self OpenSealed $sid $jingle $from $seal]
+            if {[lindex $opened 0] ne "ok"} {
+                jlog inform "direct transfer $sid from $from refused: [lindex $opened 1]"
+                $self AckIq $stanza
+                $self SendTerminate $sid $from security-error
+                return
+            }
+            lassign $opened - jingle verified
+            dict set s seal [expr {$seal || $verified ne ""}]
+            lassign $verified dev - trust
+            dict set s dtls_device $dev
+            dict set s dtls_trust $trust
             dict set s transport datachannel
             dict set s offer $jingle
         } elseif {$ibb ne "" && [xsearch $ibb -get @sid] ne ""} {
@@ -986,6 +1195,7 @@ snit::type tacky_jinglefile {
         dict set s wiresize $size
         dict set s transports $transports
         dict set s transport [lindex $transports 0]
+        dict set s seal [$self SealWanted $peer]
         dict set Sessions $sid $s
         dict set RowBySid $sid [list $chat $ts $peer]
         $self TakePartial $sid
@@ -1056,6 +1266,19 @@ snit::type tacky_jinglefile {
         set ibb [xsearch $content transport -ns $NS_IBB -get node]
         if {$wrapped ne "" && [$self HaveDataChannel]
                 && [::jinglesdp::unwrap_transport $wrapped] ne ""} {
+            set seal [$self SealWanted $from]
+            set opened [$self OpenSealed $sid $jingle $from $seal]
+            if {[lindex $opened 0] ne "ok"} {
+                jlog inform "direct transfer $sid: $from's request refused: [lindex $opened 1]"
+                $self AckIq $stanza
+                $self SendTerminate $sid $from security-error
+                return
+            }
+            lassign $opened - jingle verified
+            dict set s seal [expr {$seal || $verified ne ""}]
+            lassign $verified dev - trust
+            dict set s dtls_device $dev
+            dict set s dtls_trust $trust
             dict set s transport datachannel
             dict set s offer $jingle
         } elseif {$ibb ne "" && [xsearch $ibb -get @sid] ne "" && [$self HaveIbb]} {
@@ -1455,6 +1678,12 @@ snit::type tacky_jinglefile {
                 $self SendTransportVerdict $sid transport-reject ""
                 return
             }
+            set opened [$self OpenSealed $sid $jingle $from [dict get $s seal]]
+            if {[lindex $opened 0] ne "ok"} {
+                $self Fail $sid [lindex $opened 1] security-error 0
+                return
+            }
+            set jingle [lindex $opened 1]
             jlog inform "direct transfer $sid: the peer replaces its data channel; answering the new one"
             $self DropPc $sid
             dict unset Sessions $sid pending_candidates
@@ -1518,8 +1747,14 @@ snit::type tacky_jinglefile {
         dict set Sessions $sid state connecting
         $self ArmConnectTimer $sid
         if {[dict get $s transport] eq "datachannel"} {
-            # The peer's answer for our second pc.
+            # The peer's answer for our second pc, its seal opened first.
             set pc [dict get $s pc]
+            set opened [$self OpenSealed $sid $jingle $from [dict get $s seal]]
+            if {[lindex $opened 0] ne "ok"} {
+                $self Fail $sid [lindex $opened 1] security-error 1
+                return
+            }
+            set jingle [lindex $opened 1]
             if {$pc eq "" || [catch {::jinglesdp::to_sdp $jingle -initiator 0} sdp]} {
                 $self Fail $sid "malformed transport-accept" failed-transport 1
                 return
@@ -1555,6 +1790,157 @@ snit::type tacky_jinglefile {
             }
         }]
         $client iq request -type set -to [dict get $s peer] -payload $jingle
+    }
+
+    # =========================================================================
+    # Sealed DTLS fingerprints
+    # =========================================================================
+    #
+    # A data channel's DTLS fingerprint is sealed with OMEMO as a call's is
+    # (calls.tcl, "OMEMO-verified DTLS", whose procs do the work): the
+    # <fingerprint xmlns=dtls:0> inside the wrapped ice-udp transport becomes
+    # one in the draft's namespace holding an OMEMO <encrypted/> whose
+    # payload is the fingerprint text, so a server that swaps the
+    # fingerprint in the signalling cannot sit in the middle of the DTLS
+    # handshake. Where a call learns of the peer's device from JMI, a file
+    # session asks the device's caps: one advertising NS_DTLS_SEAL seals its
+    # own and is sealed for (SealWanted), whatever the chat's OMEMO switch,
+    # and under JET too (defence in depth: the bytes are end-to-end already,
+    # the session's metadata and the peer's addresses are not). A sealed
+    # fingerprint from anyone is opened. A seal that will not open, one
+    # from a device the user refused, a plain fingerprint (or none) from a
+    # device that advertises sealing, a fingerprint both plain and sealed
+    # from one, or seals by two devices, end the session security-error,
+    # and a send goes by upload. The seal is OMEMO 2 (its envelope's <body/>)
+    # to a device advertising JET-OMEMO 2 in a chat that writes OMEMO 2,
+    # else OMEMO 0.3 as a call's.
+
+    # Call $cont with $transportNode appended, its fingerprint sealed first
+    # when the session seals and it is a data channel's. Keys still being
+    # fetched hold it a step (SEAL_WAIT_STEPS of them); a seal that cannot
+    # be made ends the session security-error.
+    method WithSealed {sid transportNode cont {tries ""}} {
+        if {![dict exists $Sessions $sid]} return
+        if {$tries eq ""} { set tries $SEAL_WAIT_STEPS }
+        if {![dict get $Sessions $sid seal] || [dict get $transportNode ns] ne $NS_DC} {
+            {*}$cont $transportNode
+            return
+        }
+        if {[catch {$self SealTransport $sid $transportNode} sealed opts]} {
+            if {[dict get $opts -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
+                after $SEAL_WAIT_STEP_MS \
+                    [mymethod WithSealed $sid $transportNode $cont [expr {$tries - 1}]]
+                return
+            }
+            set s [dict get $Sessions $sid]
+            $self Fail $sid "cannot seal the DTLS fingerprint for [dict get $s peer]: $sealed" \
+                security-error [expr {[dict get $s direction] eq "send"}]
+            return
+        }
+        {*}$cont $sealed
+    }
+
+    # A webrtc-datachannel transport with the ice-udp transport inside it
+    # sealed for the peer (calls.tcl jingle_seal_transport). Raises as
+    # omemo encrypt does.
+    method SealTransport {sid wrapped} {
+        set peer [jid bare [dict get $Sessions $sid peer]]
+        if {[$self SealProfile [dict get $Sessions $sid peer]] eq "v2"} {
+            set cmd [list apply {{client peer text} {
+                $client omemo encrypt_content $peer \
+                    [list [j body -ns jabber:client -body $text]]
+            }} $client $peer]
+        } else {
+            set cmd [list $client omemo encrypt $peer]
+        }
+        set kids {}
+        foreach k [dict get $wrapped children] {
+            if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $NS_ICE} {
+                set k [jingle_seal_transport $client $k $peer $cmd]
+            }
+            lappend kids $k
+        }
+        dict set wrapped children $kids
+        return $wrapped
+    }
+
+    # The OMEMO profile a seal for $full goes under: v2 to a device that
+    # advertises JET-OMEMO 2 (it speaks OMEMO 2) in a chat that writes it,
+    # else legacy.
+    method SealProfile {full} {
+        if {[$self HaveJet2] && $NS_JET_OMEMO2 in [$self PeerFeatures $full]
+                && ![catch {$client omemo ChatProfiles [jid bare $full]} cp]
+                && "v2" in [dict get $cp profiles]} {
+            return v2
+        }
+        return legacy
+    }
+
+    # A jingle from $from with the sealed fingerprints of its data-channel
+    # transports opened (calls.tcl jingle_open_transport): {ok JINGLE
+    # VERIFIED}, VERIFIED {device fingerprint trust} of the sealing device or
+    # "" when nothing was sealed, or {failed WHY}. $seal: the session seals,
+    # so a plain fingerprint fails it.
+    method OpenSealed {sid jingle from seal} {
+        set peer [jid bare $from]
+        set verified ""
+        set sealedAny 0
+        set unsealed 0
+        set contents {}
+        foreach content [dict get $jingle children] {
+            if {[dict get $content tag] eq "content"} {
+                set ckids {}
+                foreach w [dict get $content children] {
+                    if {[dict get $w tag] eq "transport" && [dict get $w ns] eq $NS_DC} {
+                        set wkids {}
+                        foreach k [dict get $w children] {
+                            if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $NS_ICE} {
+                                set sealedHere [expr {[xsearch $k fingerprint -ns $NS_OMEMO_DTLS -get node] ne ""}]
+                                set plainHere [expr {[xsearch $k fingerprint -ns $::tacky_jingle::NS_DTLS -get node] ne ""}]
+                                if {$sealedHere} { set sealedAny 1 }
+                                if {$sealedHere && $plainHere && $seal} {
+                                    return [list failed "a DTLS fingerprint came both plain and sealed"]
+                                }
+                                if {$sealedHere && !$plainHere && ![$self HaveSeal]} {
+                                    return [list failed "a sealed DTLS fingerprint, and no OMEMO here to open it"]
+                                }
+                                set r [jingle_open_transport $client $k $peer]
+                                if {[lindex $r 0] eq "failed"} { return $r }
+                                lassign $r - k v
+                                if {$v eq ""} {
+                                    incr unsealed
+                                } elseif {$verified ne "" && [lindex $v 0] != [lindex $verified 0]} {
+                                    return [list failed "fingerprints sealed by two devices"]
+                                } else {
+                                    set verified $v
+                                }
+                            }
+                            lappend wkids $k
+                        }
+                        dict set w children $wkids
+                    }
+                    lappend ckids $w
+                }
+                dict set content children $ckids
+            }
+            lappend contents $content
+        }
+        if {$verified ne "" && $unsealed} {
+            return [list failed "a sealed fingerprint beside a transport not sealed"]
+        }
+        if {$seal && $verified eq ""} {
+            return [list failed "the device advertises sealed DTLS but sent its fingerprint unsealed"]
+        }
+        dict set jingle children $contents
+        if {$verified ne "" && [dict exists $Sessions $sid]} {
+            dict set Sessions $sid seal 1
+            dict set Sessions $sid dtls_device [lindex $verified 0]
+            dict set Sessions $sid dtls_trust [lindex $verified 2]
+        }
+        if {$verified ne ""} {
+            jlog debug "direct transfer $sid: DTLS fingerprint sealed by $peer's device [lindex $verified 0] ([lindex $verified 2])"
+        }
+        return [list ok $jingle $verified]
     }
 
     # =========================================================================
@@ -1634,21 +2020,23 @@ snit::type tacky_jinglefile {
         # A second data pc's offer or answer is a transport-replace or a
         # transport-accept under the content name the session already has
         # (JINGLE-FT.md §9, T's addendum), never a new initiate.
+        # Each goes out with its DTLS fingerprint sealed when the session
+        # seals (WithSealed).
         if {[dict get $s replacing_dc]} {
             dict set Sessions $sid replacing_dc 0
             if {$sdpType eq "offer"} {
-                $self SendTransportVerdict $sid transport-replace $transport
+                $self WithSealed $sid $transport [mymethod SendTransportVerdict $sid transport-replace]
             } elseif {$sdpType eq "answer"} {
-                $self SendTransportVerdict $sid transport-accept $transport
+                $self WithSealed $sid $transport [mymethod SendTransportVerdict $sid transport-accept]
             }
             return
         }
         if {$sdpType eq "offer"} {
             dict set Sessions $sid content_name [xsearch $content -get @name]
-            $self ShipInitiate $sid $transport
+            $self WithSealed $sid $transport [mymethod ShipInitiate $sid]
         } elseif {$sdpType eq "answer"} {
             # The responder answers under the initiator's content name.
-            $self ShipAccept $sid $transport
+            $self WithSealed $sid $transport [mymethod ShipAccept $sid]
         }
     }
 
@@ -2267,7 +2655,8 @@ snit::type tacky_jinglefile {
             transfer_id "" chat "" oid "" row_ts "" name "" size 0 mime "" \
             path "" wirepath "" wiresize 0 part "" transport "" transports {} \
             content_name "" pc "" channel_open 0 ibb_sid "" ibb_block $IBB_BLOCK \
-            jet 0 key "" iv "" security "" desc "" offer "" \
+            jet 0 jet_profile "" cipher "" key "" iv "" security "" desc "" offer "" \
+            seal 0 dtls_device "" dtls_trust "" \
             omemo_device "" omemo_trust "" thumb "" thumb_fetch "" \
             sent 0 received 0 window 0 state new offered_hashes {} remote_hashes {} \
             wire_hash "" verify_timer "" content_creator initiator \
