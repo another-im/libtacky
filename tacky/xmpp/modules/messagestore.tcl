@@ -1860,6 +1860,14 @@ snit::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$id}
     }
 
+    # Whether a send of ours waits for the server in $chatJid: a probe of
+    # the pending-sends index (PENDING_INDEX), which holds a handful of rows
+    # at most.
+    method hasPendingIn {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND server_status='pending' AND chat_jid=$chatJid LIMIT 1}
+    }
+
     method rowByOwnId {chatJid ownId} {
         if {$ownId eq ""} { return "" }
         lindex [Rows $db {SELECT COLS FROM chat_message

@@ -2315,6 +2315,32 @@ test message-room-walk-confirms-a-send-pending-at-close \
             status [dict get [msg_row {own_id oid-room}] server_status]
     } -result {start 2024-06-01T11:30:00Z after 0 early 0 sent 0 status {}}
 
+test message-room-walk-reads-no-row-by-own-id-without-a-pending-send \
+    {a room's walk with no send of ours pending in the room reads no row by its results' ids, and one with a send pending does} \
+    {*}$msg_common \
+    -body {
+        set ::_byOwn 0
+        set probe {apply {{cmd op} { incr ::_byOwn }}}
+        trace add execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe
+        try {
+            msg_ready
+            msg_catchup_finish {}
+            msg_muc_join quiet@conf.example.com me
+            msg_archive_answer [mam_iq_to quiet@conf.example.com] [list \
+                [mam_result id q1 from quiet@conf.example.com/bob type groupchat \
+                    origin_id o-q1 body "one" stamp 2024-06-01T12:01:00Z]]
+            set quiet $::_byOwn
+            msg_room_pending_then_newer oid-room-probe
+            msg_muc_join room@conf.example.com me
+            msg_archive_answer [mam_iq_to room@conf.example.com] [list \
+                [mam_result id r-x from room@conf.example.com/bob type groupchat \
+                    origin_id o-x body "two" stamp 2024-06-01T12:01:30Z]]
+        } finally {
+            trace remove execution ::tacky_messagestore::Snit_methodrowByOwnId enter $probe
+        }
+        list $quiet [expr {$::_byOwn > 0}] [llength [msg_store_latest quiet@conf.example.com?join]]
+    } -result {0 1 1}
+
 test message-room-walk-resends-a-send-pending-at-close-the-room-lacks-once \
     {a room send pending at close that the room never got goes out once its walk settles} \
     {*}$msg_common \

@@ -6418,6 +6418,10 @@ snit::type tacky_message {
     # The own_id of the send of ours still pending in $chatJid that the
     # stanza's origin-id, or else its id, names; "" when it names none.
     method PendingOwnIdOf {chatJid msgNode} {
+        # A room with no send of ours pending, as nearly every one is at
+        # nearly every result of its walk, is answered without the two
+        # row reads below.
+        if {![$messagestore hasPendingIn $chatJid]} { return "" }
         foreach id [list [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] \
                 [xsearch $msgNode -get @id]] {
             if {$id eq ""} continue
