@@ -13,15 +13,15 @@
 # connection, never with the content. A device that joins later reads all
 # three once a device of ours that can seals them again to it (pte_seal.tcl,
 # sealing again); until then it publishes no mute list or pins over the
-# account's (they carry no stamp to order them, and the others would take
-# its few entries as the whole list): a chat muted or pinned there meanwhile
+# account's (a list newer than theirs, which the others would take its few
+# entries as the whole of): a chat muted or pinned there meanwhile
 # is held, and goes up over the account's list once that list is read here,
 # its other chats kept.
 #
 # Read for one release, never written (so a device of v0.9.9-alpha3 or alpha4
 # and this one interoperate as far as they can): the sealed <draft
 # xmlns='urn:tacky:drafts:1'/> drafts (pte_seal.tcl), and a mute list or pins
-# in clear. An older device reads none of the PTE items: it keeps its own
+# in clear (while no sealed one has been read or written here). An older device reads none of the PTE items: it keeps its own
 # drafts, and it takes a mute list or pins it cannot read as an empty one, so
 # it shows every chat with the default policy and no pins until it upgrades
 # (or the next change from a device without OMEMO).
@@ -38,11 +38,17 @@
 #     without it, as an older device writes and reads it, the room's
 #     default -- save that an entry the same as ours but for a missing
 #     back (an older device republishing the list) keeps ours.
-#     sealed under PTE (the item's stamp: when it was published). A chat
-#     that is not listed has the default policy (a room starts muted with
-#     mentions on, a 1:1 chat unmuted -- messagestore notifyPolicy). Last
-#     writer wins; the list is small. An item with neither a PTE element
-#     nor a <chats/> empties the list; a PTE element refused or not
+#     sealed under PTE (the item's stamp: when it was published, past the
+#     stamp here). A chat that is not listed has the default policy (a room
+#     starts muted with mentions on, a 1:1 chat unmuted -- messagestore
+#     notifyPolicy). Last writer wins; the list is small. Since 1.1.0-beta1
+#     a sealed list is applied only when its stamp is newer than the one
+#     kept here (setting chatsync_mutes_ts: the last list sealed here or
+#     applied), so the server cannot replay an older one of ours; what
+#     carries no stamp -- a list in clear (a device without OMEMO, or
+#     before v1.0.0-alpha5), an item with neither a PTE element nor a
+#     <chats/>, a purge -- is applied only while no stamp is kept here, and
+#     empties the list for the latter two. A PTE element refused or not
 #     readable here changes nothing.
 #   urn:tacky:drafts:0  the drafts node: one item per chat, id = the chat
 #     JID, sealed under PTE, the plaintext
@@ -72,7 +78,8 @@
 #     list is in pinning order. Pins are this account's own (the user,
 #     2026-10-05: "Implement 'pinned messages' at least for myself using
 #     existing chatstate sync"): nothing is told to the chat's peer.
-#     Last writer wins; a chat not listed has none.
+#     Last writer wins, under the mute list's stamp rule (setting
+#     chatsync_pins_ts); a chat not listed has none.
 #
 # All three nodes are published XEP-0223 style (access_model whitelist,
 # persist_items true) so only the account's own devices read them, all three
@@ -118,6 +125,8 @@ snit::type tacky_chatsync {
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
     typevariable MUTE_ITEM current
     typevariable MUTES_KEY chatsync_mutes
+    # node -> the account setting its list's stamp is kept under.
+    typevariable STAMP_KEYS {urn:tacky:mute:0 chatsync_mutes_ts urn:tacky:pins:0 chatsync_pins_ts}
 
     variable client
     # chat_jid -> {muted M mentions N until U}, U "" | never | epoch seconds
@@ -126,6 +135,10 @@ snit::type tacky_chatsync {
     variable Drafts {}
     # chat_jid -> [{id ID at SECS}...], in pinning order (NS_PINS)
     variable Pins {}
+    # node (mute, pins) -> the stamp of the list here (microseconds): the
+    # last one sealed here or applied from the node; 0 for none yet. A list
+    # on the node is applied only when newer (StatePayloadIn).
+    variable Stamps {}
     # chat_jid -> when this device cleared the chat's draft (microseconds):
     # our own publish of it may still come back as a PEP event after the
     # clear, or be read back from the node at the next connect when the
@@ -199,6 +212,11 @@ snit::type tacky_chatsync {
         set Pins {}
         set raw [$client setting get -key $PINS_KEY]
         if {$raw ne "" && ![catch {dict size $raw}]} { set Pins $raw }
+        set Stamps {}
+        dict for {node key} $STAMP_KEYS {
+            set raw [$client setting get -key $key]
+            dict set Stamps $node [expr {[string is entier -strict $raw] && $raw > 0 ? $raw : 0}]
+        }
         foreach key [$client setting list] {
             if {[string match "draft_cleared:*" $key]} {
                 set val [$client setting get -key $key]
@@ -420,12 +438,10 @@ snit::type tacky_chatsync {
     # chats changed here while it was not known; every chat whose pins
     # moved is told. The node's state after it (PinsState).
     method ApplyPinsItem {itemNode} {
-        set pinsNode ""
-        if {$itemNode ne ""} {
-            lassign [$self StatePayloadIn $NS_PINS $itemNode pins "the pins list"] status pinsNode
-            if {$status eq "unreadable"} { return unreadable }
-            if {$status ne "apply"} { return known }
-        }
+        lassign [$self StatePayloadIn $NS_PINS $itemNode pins "the pins list"] status pinsNode ts
+        if {$status eq "unreadable"} { return unreadable }
+        if {$status ne "apply"} { return known }
+        if {$ts > 0} { $self SetStamp $NS_PINS $ts }
         set remote {}
         if {$pinsNode ne ""} {
             xsearch $pinsNode chat -script chatNode {
@@ -602,10 +618,19 @@ snit::type tacky_chatsync {
     # $payload sealed under PTE (pte_seal seal) when this device has an OMEMO
     # identity to seal with, else $payload in clear as before -- said once a
     # connection -- so a device without OMEMO does not lose the sync.
+    #
+    # Sealed, the list is stamped past both the clock and the stamp here (a
+    # list applied from a device whose clock runs ahead), and that is the
+    # stamp here now: the node's list goes back to being applied only when
+    # newer.
     method StatePayloadOut {node payload} {
-        set sealed [$client pte_seal seal $node $MUTE_ITEM [clock microseconds] \
+        set ts [expr {max([clock microseconds], [$self StampOf $node] + 1)}]
+        set sealed [$client pte_seal seal $node $MUTE_ITEM $ts \
             [::tacky::core::xml::write $payload]]
-        if {$sealed ne ""} { return $sealed }
+        if {$sealed ne ""} {
+            $self SetStamp $node $ts
+            return $sealed
+        }
         if {!$PlainLogged} {
             set PlainLogged 1
             jlog inform "chatsync: the mute list and the pins go out unsealed: no OMEMO identity to seal them with"
@@ -613,35 +638,75 @@ snit::type tacky_chatsync {
         return $payload
     }
 
+    # The stamp of $node's list here, 0 for none; and setting it, kept in
+    # the account's settings.
+    method StampOf {node} { dict getdef $Stamps $node 0 }
+
+    method SetStamp {node ts} {
+        dict set Stamps $node $ts
+        $client setting set -key [dict get $STAMP_KEYS $node] -value $ts
+    }
+
     # The payload of an item of a single-item state node as this device
-    # applies it: {apply NODE} for the <$tag/> of $node's namespace the
-    # item's PTE envelope opened to, or that it carries in clear (an older
-    # client's, or a device's without OMEMO: read for one release); {apply
-    # ""} for an item with neither (the list emptied); {skip ""} for an
-    # envelope that was refused or does not open here, which changes
-    # nothing (logged with one fixed reason, never the content), {unreadable
-    # ""} for one that is merely not sealed to this device.
+    # applies it: {apply NODE TS} for the <$tag/> of $node's namespace the
+    # item's PTE envelope opened to, stamped TS, or that it carries in clear
+    # (an older client's, or a device's without OMEMO: TS 0); {apply "" 0}
+    # for an item with neither, or none at all ($itemNode "": a purge), the
+    # list emptied; {skip "" 0} for an envelope that was refused or does
+    # not open here, which changes nothing (logged with one fixed reason,
+    # never the content), {unreadable "" 0} for one that is merely not
+    # sealed to this device.
+    #
+    # The replay rule (as the synced lists', pte_seal.tcl): a sealed list is
+    # applied only when its stamp, which the signature covers, is newer than
+    # the one here, so the server cannot hand back an older list of ours (an
+    # "unmute" from before the mute); an equal one is ours, or the same list
+    # sealed again for a new device. What carries no stamp -- a list in
+    # clear, an item with neither, a purge -- is applied only while no stamp
+    # is kept here: a device that has read or sealed a list has nothing
+    # older to learn from one, and the server can write one of those as it
+    # likes. Either ignored is {skip}; one unstamped is logged.
     method StatePayloadIn {node itemNode tag what} {
-        set enc [::xmpp::client::pte::find $itemNode]
+        set enc [expr {$itemNode eq "" ? "" : [::xmpp::client::pte::find $itemNode]}]
         if {$enc eq ""} {
-            return [list apply [lindex [xsearch $itemNode $tag -ns $node] 0]]
+            if {[$self StampOf $node] > 0} {
+                jlog inform "chatsync: $what on the server was ignored: not stamped, and a newer list was read here"
+                return {skip "" 0}
+            }
+            if {$itemNode eq ""} { return {apply "" 0} }
+            return [list apply [lindex [xsearch $itemNode $tag -ns $node] 0] 0]
+        }
+        if {[catch {$client pte_seal pteEnvelope $enc} sealed]} {
+            jlog inform "chatsync: $what on the server was refused: $sealed"
+            return {skip "" 0}
+        }
+        set ts [::xmpp::client::pte_seal::stampOf $sealed]
+        if {$ts <= 0} {
+            jlog inform "chatsync: $what on the server was refused: no stamp"
+            return {skip "" 0}
+        }
+        if {$ts <= [$self StampOf $node]} {
+            if {$ts < [$self StampOf $node]} {
+                jlog debug "chatsync: $what on the server is older than the one here"
+            }
+            return {skip "" 0}
         }
         if {[catch {$client pte_seal openPte $node [xsearch $itemNode -get @id] $enc} r opts]} {
             if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {
                 jlog debug "chatsync: $what on the server is not readable here: $r"
-                return {unreadable ""}
+                return {unreadable "" 0}
             } else {
                 jlog inform "chatsync: $what on the server was refused: $r"
             }
-            return {skip ""}
+            return {skip "" 0}
         }
         set xml [lindex $r 1]
         if {[catch {::tacky::core::xml::parse $xml} payload]
                 || [dict get $payload tag] ne $tag || [dict get $payload ns] ne $node} {
             jlog inform "chatsync: $what on the server was not read: not a <$tag/> of $node"
-            return {skip ""}
+            return {skip "" 0}
         }
-        return [list apply $payload]
+        return [list apply $payload $ts]
     }
 
     method OnPublishResult {what stanza} {
@@ -695,12 +760,10 @@ snit::type tacky_chatsync {
     # A chat changed here while the list was not known keeps its policy
     # (HeldMutes). The node's state after it (MutesState).
     method ApplyMuteItem {itemNode} {
-        set chatsNode ""
-        if {$itemNode ne ""} {
-            lassign [$self StatePayloadIn $NS_MUTE $itemNode chats "the mute list"] status chatsNode
-            if {$status eq "unreadable"} { return unreadable }
-            if {$status ne "apply"} { return known }
-        }
+        lassign [$self StatePayloadIn $NS_MUTE $itemNode chats "the mute list"] status chatsNode ts
+        if {$status eq "unreadable"} { return unreadable }
+        if {$status ne "apply"} { return known }
+        if {$ts > 0} { $self SetStamp $NS_MUTE $ts }
         set remote {}
         if {$chatsNode ne ""} {
             xsearch $chatsNode chat -script chatNode {

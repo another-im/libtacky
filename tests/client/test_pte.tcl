@@ -223,6 +223,129 @@ test pte-plaintext-mutes-still-read {a mute list in clear, as v0.9.9-alpha3 and 
         pte_muted bob@example.com
     } -result 1
 
+# -- the replay rule (mute list, pins) -------------------------------------
+
+proc pte_pins_xml {jid ids} {
+    ::tacky::core::xml::write [j pins -ns $::NS_PINS {
+        j chat -jid $jid { foreach id $ids { j message -id $id -at 2026-10-05T12:00:00Z } }
+    }]
+}
+
+proc pte_pinned {jid} {
+    lmap p [$::_client chatsync pinned_messages -jid $jid] { dict get $p id }
+}
+
+proc pte_published_stamp {node} {
+    set stamp 0
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub publish -get @node] ne $node} continue
+        set enc [lindex [xsearch $st pubsub publish item encrypted] 0]
+        if {$enc ne ""} { set stamp [::drafts_h::stamp $enc] }
+    }
+    return $stamp
+}
+
+test pte-mutes-older-list-is-not-applied {a sealed mute list is applied only when newer than the one here: an older one, as the server could replay, and an equal one change nothing; a newer one applies and its stamp is kept} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [pte_later]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current $ts [pte_mutes_xml {bob@example.com 1}]]
+        set first [list [pte_muted bob@example.com] [expr {[$::_client setting get -key chatsync_mutes_ts] == $ts}]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current [expr {$ts - 1}] [pte_mutes_xml {carol@example.com 1}]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current $ts [pte_mutes_xml {carol@example.com 1}]]
+        set replayed [list [pte_muted bob@example.com] [pte_muted carol@example.com]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current [expr {$ts + 1}] [pte_mutes_xml {carol@example.com 1}]]
+        list $first $replayed [pte_muted bob@example.com] [pte_muted carol@example.com] \
+            [expr {[$::_client setting get -key chatsync_mutes_ts] == $ts + 1}]
+    } -result {{1 1} {1 0} 0 1 1}
+
+test pte-mutes-replay-under-our-own-change-is-ignored {a list this account sealed before a change made here -- an "unmute" the server hands back after the mute -- does not undo it} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        set old [::drafts_h::pteFromOther $::_client $other $NS_MUTE current [clock microseconds] [pte_mutes_xml {}]]
+        after 2
+        tacky chats mute -acc $acc -jid bob@example.com
+        ::drafts_h::settle $acc
+        ::drafts_h::event $::_client $acc $NS_MUTE current $old
+        list [pte_muted bob@example.com] \
+            [expr {[$::_client setting get -key chatsync_mutes_ts] == [::drafts_h::stamp [::drafts_srv item $acc $NS_MUTE current]]}]
+    } -result {1 1}
+
+test pte-mutes-change-after-a-future-stamp-stays-newer {a list from a device whose clock runs ahead is applied, and a change here afterwards is sealed past its stamp} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [expr {[pte_later] + 3600000000}]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current $ts [pte_mutes_xml {bob@example.com 1}]]
+        $::_client conn clear
+        tacky chats mute -acc $acc -jid carol@example.com
+        set out [pte_published_stamp $NS_MUTE]
+        list [expr {$out > $ts}] [expr {[$::_client setting get -key chatsync_mutes_ts] == $out}]
+    } -result {1 1}
+
+test pte-mutes-unstamped-list-only-while-none-is-kept {a list in clear, an item with neither, or a purge carries no stamp: applied while no stamp is kept here (a 1.0.x device, one without OMEMO), ignored and logged once a sealed list was read} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        ::drafts_h::event $::_client $acc $NS_MUTE current \
+            [::tacky::core::xml::parse [pte_mutes_xml {dan@example.com 1}]]
+        set before [pte_muted dan@example.com]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [::drafts_h::pteFromOther $::_client $other \
+            $NS_MUTE current [pte_later] [pte_mutes_xml {bob@example.com 1}]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current \
+            [::tacky::core::xml::parse [pte_mutes_xml {carol@example.com 1}]]
+        ::drafts_h::event $::_client $acc $NS_MUTE current [j nothing -ns urn:example:0]
+        $::_client conn feed [j message -from $acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event { j purge -node $NS_MUTE }
+        }]
+        list $before [pte_muted bob@example.com] [pte_muted carol@example.com] \
+            [llength [pte_logged "chatsync: the mute list on the server was ignored: not stamped, and a newer list was read here"]]
+    } -result {1 1 0 3}
+
+test pte-pins-older-list-is-not-applied {as the mute list, the pins: an older or equal sealed list changes nothing, a newer one applies, and a list in clear is ignored once a sealed one was read} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [pte_later]
+        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
+            $NS_PINS current $ts [pte_pins_xml alice@example.com sid-1]]
+        set first [pte_pinned alice@example.com]
+        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
+            $NS_PINS current [expr {$ts - 1}] [pte_pins_xml alice@example.com sid-old]]
+        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
+            $NS_PINS current $ts [pte_pins_xml alice@example.com sid-old]]
+        ::drafts_h::event $::_client $acc $NS_PINS current \
+            [::tacky::core::xml::parse [pte_pins_xml alice@example.com sid-clear]]
+        set replayed [pte_pinned alice@example.com]
+        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
+            $NS_PINS current [expr {$ts + 1}] [pte_pins_xml alice@example.com sid-2]]
+        list $first $replayed [pte_pinned alice@example.com] \
+            [expr {[$::_client setting get -key chatsync_pins_ts] == $ts + 1}]
+    } -result {sid-1 sid-1 sid-2 1}
+
+test pte-pins-replay-under-our-own-change-is-ignored {a pins list this account sealed before a pin made here does not undo the pin} \
+    {*}$pte_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set ts [pte_later]
+        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
+            $NS_PINS current $ts [pte_pins_xml alice@example.com sid-1]]
+        set mine [::drafts_h::pteFromOther $::_client $other $NS_PINS current [expr {$ts + 10}] \
+            [pte_pins_xml alice@example.com {sid-1 sid-2}]]
+        ::drafts_h::event $::_client $acc $NS_PINS current $mine
+        ::drafts_h::event $::_client $acc $NS_PINS current [::drafts_h::pteFromOther $::_client $other \
+            $NS_PINS current [expr {$ts + 5}] [pte_pins_xml alice@example.com {}]]
+        pte_pinned alice@example.com
+    } -result {sid-1 sid-2}
+
 # -- the wrapper --------------------------------------------------------------
 
 test pte-wrap-and-unwrap {wrap puts by and type on the element around the mechanism's; unwrap gives them back} \

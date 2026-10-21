@@ -202,10 +202,13 @@ Failures carry an errorcode and one fixed reason, never the content
 
 ### 5.3 Ordering and replay
 
-The stamp is signed. The synced lists (`tacky_pte_list:Apply`) and drafts
-(`chatsync.tcl:ApplyDraftItem`) apply only an item strictly newer than the
-one held. The mute list and the pins carry no ordering a device keeps
-(`pte_seal.tcl` header): see their specs.
+The stamp is signed. The synced lists (`tacky_pte_list:Apply`), drafts
+(`chatsync.tcl:ApplyDraftItem`), and since 1.1.0-beta1 the mute list and
+the pins (`chatsync.tcl:StatePayloadIn`, their stamps kept in the account's
+settings `chatsync_mutes_ts` and `chatsync_pins_ts`) apply only an item
+strictly newer than the one held; an equal stamp is the device's own
+publish, or the same item sealed again (§5.4). See their specs for what
+carries no stamp.
 
 ### 5.4 Sealing again for a new device
 
@@ -241,8 +244,10 @@ jitter lets one device do it and the others find it done.
   why an unsigned item is refused, and the signature binds the item to an
   own device's OMEMO identity.
 - The server can withhold, delete or purge items, and replay an older item
-  this account itself signed. Stamp ordering stops a replay on the lists and
-  drafts; not on the mute list and pins (last writer wins).
+  this account itself signed. Stamp ordering stops a replay on the lists,
+  drafts, mute list and pins once a device holds a stamp; a device that holds
+  none yet (a fresh install, or one upgraded from 1.0.x that has read
+  nothing since) takes the newest item it is shown.
 - The server controls our OMEMO device list. Under blind trust a device it
   adds is one OMEMO encrypts to, so it would become a recipient and a
   trusted signer; this is why the synced lists (what changes OMEMO itself,

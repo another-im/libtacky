@@ -67,9 +67,9 @@
 #   a signature is refused as well.
 #
 #   The server can still hand back an older item this device itself sealed
-#   (a replay of the node's past): a synced list or a draft older than the
-#   one here is never applied (their stamps); chatsync.tcl's mute list and
-#   pins carry no ordering a device keeps.
+#   (a replay of the node's past): a synced list, a draft, or chatsync.tcl's
+#   mute list or pins no newer than the one here is never applied (their
+#   stamps, which the signature covers).
 #
 #   A device without an OMEMO identity (or a build without OMEMO) cannot
 #   seal: sealFor says so once a connection, by its caller's name, and
