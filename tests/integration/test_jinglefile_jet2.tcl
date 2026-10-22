@@ -68,6 +68,8 @@ namespace eval ::test::jet2_int {
         waitUntil {![catch {[tacky client $::test::jet2_int::ROMEO] omemo PlanWith $::test::jet2_int::JULIET v2}]
             && ![catch {[tacky client $::test::jet2_int::JULIET] omemo PlanWith $::test::jet2_int::ROMEO v2}]}
         tacky setting set -key attachment_autofetch_max -value 100000000
+        # Direct transfer is the user's choice since 1.1.0-rc3.
+        tacky setting set -key file_transfer_p2p -value 1
     }
 
     proc NS_SEAL_seen {} {

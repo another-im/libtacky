@@ -57,7 +57,7 @@ set fs_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
     set ::fs_tamper ""
     set ::fs_done {}
     fs_settle
-    catch {tacky setting set -key file_transfer_p2p -value ""}
+    catch {tacky setting set -key file_transfer_p2p -value 1}
     catch {tacky setting set -key attachment_autofetch_max -value ""}
     c roster StoreItem [j item -jid $::fs::RBARE -subscription both]
     c2 roster StoreItem [j item -jid $::fs::JBARE -subscription both]

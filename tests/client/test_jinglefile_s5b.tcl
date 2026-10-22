@@ -59,7 +59,7 @@ set ::s5t::common [tacky_env -mock conn -capture-emit 1 \
         array unset ::s5t::Wire
         array set ::s5t::Wire {c {} d {}}
         mockrtc::reset
-        catch {tacky setting set -key file_transfer_p2p -value ""}
+        catch {tacky setting set -key file_transfer_p2p -value 1}
         catch {tacky setting set -key file_transfer_ports -value ""}
         set ::tacky_s5b::LocalAddressesForTest {* 127.0.0.1}
         set ::s5t::ProxyOn 0

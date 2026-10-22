@@ -116,7 +116,10 @@ build carries one native backend, webrtc or datachannel, never both
 (deps.mk's `MEDIA_BACKEND`); Android, iOS and Windows are webrtc-only. A group call (groupcall.tcl, XEP-0272 Muji with
 XEP-0482 invites) is a MUC room and a mesh of those calls' legs, one per
 pair of participants; calls.tcl carries the legs, groupcall decides who
-calls whom. A direct file (jinglefile.tcl) tries the data channel, then
+calls whom. A file goes by HTTP upload unless `file_transfer_p2p` is "1"
+(message.tcl DirectTarget, since 1.1.0-rc3), or the server takes no upload
+of it (no XEP-0363 service, or over its limit), in a one-to-one chat with
+a contact. A direct file (jinglefile.tcl) tries the data channel, then
 SOCKS5 (XEP-0260 over XEP-0065, s5b.tcl: plain Tcl sockets, a listener only
 on the address of the route to the server and only while a session wants
 it, none with `file_transfer_p2p` "0"), then IBB, each failure a

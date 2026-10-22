@@ -55,7 +55,7 @@ namespace eval ::test::s5b_int {
         # server_befriend): MongooseIM drops an approval sent before it.
         server_befriend $ROMEO $JULIET
         wait_expected $seen
-        catch {tacky setting set -key file_transfer_p2p -value ""}
+        catch {tacky setting set -key file_transfer_p2p -value 1}
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
         # SOCKS5 or nothing: no data channel, no IBB to fall to.
@@ -76,7 +76,7 @@ namespace eval ::test::s5b_int {
         variable ROMEO
         catch {trace remove execution ::tacky_jinglefile::Snit_methodS5bActivate enter ::test::s5b_int::activated}
         catch {[tacky client $ROMEO] jinglefile set_transports -transports {}}
-        catch {tacky setting set -key file_transfer_p2p -value ""}
+        catch {tacky setting set -key file_transfer_p2p -value 1}
         catch {tacky unlisten s5b_int}
         server_tacky_destroy
         foreach f {s5b-direct.bin s5b-proxy.bin} { file delete -force [file join [temporaryDirectory] $f] }

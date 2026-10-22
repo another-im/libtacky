@@ -47,7 +47,8 @@ set ::ftt::common [tacky_env -mock conn -capture-emit 1 \
         array unset ::ftt::Wire
         array set ::ftt::Wire {c {} d {}}
         mockrtc::reset
-        catch {tacky setting set -key file_transfer_p2p -value ""}
+        catch {tacky setting set -key file_transfer_p2p -value 1}
+        set ::tacky_message::UploadServicesForTest ""
         ::ftt::plain
     } -extra-cleanup {
         catch {d destroy}
@@ -367,15 +368,56 @@ test jinglefile-target-rooms-and-self {a room, an occupant and oneself are never
         [c message p2p_target -chat $::ftt::JBARE -size 10]
 } -result {{} {} {}}
 
-test jinglefile-target-master-switch {file_transfer_p2p "0" sends nothing direct} \
+test jinglefile-target-master-switch {direct transfer is chosen: file_transfer_p2p "1" sends direct, "0" or unset (the default since 1.1.0-rc3) does not} \
     {*}$::ftt::common -body {
     ::ftt::contacts
     ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
     tacky setting set -key file_transfer_p2p -value 0
     set off [c message p2p_target -chat $::ftt::RBARE -size 1000]
     tacky setting set -key file_transfer_p2p -value ""
-    list $off [c message p2p_target -chat $::ftt::RBARE -size 1000]
-} -result {{} romeo@montague.lit/garden}
+    set unset [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    tacky setting set -key file_transfer_p2p -value 1
+    list $off $unset [c message p2p_target -chat $::ftt::RBARE -size 1000]
+} -result {{} {} romeo@montague.lit/garden}
+
+test jinglefile-target-unset-uploads {with the switch unset, send_file to a capable contact starts no session: it uploads} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value ""
+    set path [::ftt::write_file u.bin 1000]
+    c message send_file -chat $::ftt::RBARE -path $path
+    list [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+} -result {0 uploading}
+
+test jinglefile-target-off-falls-back-where-no-upload {with the switch off a file still goes direct where the server takes no upload of it: no service, or over its limit; not where that is unknown} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set unknown [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+    set none [c message p2p_target -chat $::ftt::RBARE -size 1000]
+    set ::tacky_message::UploadServicesForTest {upload upload.capulet.lit upload_max 5000 storage "" storage_max 0 discovered 1}
+    list $unknown $none [c message p2p_target -chat $::ftt::RBARE -size 1000] \
+        [c message p2p_target -chat $::ftt::RBARE -size 6000] \
+        [c message p2p_target -chat room@conference.capulet.lit?join -size 6000]
+} -result {{} romeo@montague.lit/garden {} romeo@montague.lit/garden {}}
+
+test jinglefile-upload-fails-for-want-of-a-service-goes-direct {with the switch off, an upload that ends once the server is known to take none goes direct, once} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set path [::ftt::write_file f.bin 1000]
+    set ts [c message send_file -chat $::ftt::RBARE -path $path]
+    set before [llength [::ftt::sids c]]
+    # The probe has answered: no upload service. The upload ends unfinished.
+    set ::tacky_message::UploadServicesForTest {upload "" upload_max 0 storage "" storage_max 0 discovered 1}
+    c file cancel -id $ts
+    update
+    list $before [llength [::ftt::sids c]] [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+} -result {0 1 uploading}
 
 test jinglefile-target-omemo-needs-jet {an OMEMO chat goes direct only to a device with JET and JET-OMEMO, never in the clear} \
     {*}$::ftt::common -body {
@@ -2421,7 +2463,7 @@ set ::ftt::remote [tacky_env -mock conn -capture-emit 1 \
         c conn clear
         c roster StoreItem [j item -jid $::ftt::RBARE -subscription both]
         c omemo set_enabled -jid $::ftt::RBARE -value 0
-        catch {tacky setting set -key file_transfer_p2p -value ""}
+        catch {tacky setting set -key file_transfer_p2p -value 1}
     } -extra-cleanup {
         file delete -force -- $::ftt::root
     }]

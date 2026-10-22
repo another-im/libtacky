@@ -55,7 +55,7 @@ namespace eval ::test::p2p_int {
         # The policy's own inputs, as the suite expects them whatever ran
         # before: the switch on, the default transport order, and juliet's
         # one live device known to romeo by its caps (and romeo's to her).
-        catch {tacky setting set -key file_transfer_p2p -value ""}
+        catch {tacky setting set -key file_transfer_p2p -value 1}
         [tacky client $ROMEO] jinglefile set_transports -transports {}
         await_sole_device $ROMEO $JULIET
         await_sole_device $JULIET $ROMEO

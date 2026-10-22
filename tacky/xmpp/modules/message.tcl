@@ -3733,17 +3733,25 @@ snit::type tacky_message {
     # advertises XEP-0234 and a transport we share (jinglefile `target`).
     # An OMEMO chat goes direct only over an encrypting transport, JET
     # (XEP-0391), with a profile both ends speak: never plaintext p2p in an
-    # encrypted chat; without one it uploads, under its own aesgcm. The
-    # setting `file_transfer_p2p` is the master switch ("0" = nothing
-    # direct anywhere). Any failure on the way falls back to the upload
-    # (OnP2pOutcome).
+    # encrypted chat; without one it uploads, under its own aesgcm. Any
+    # failure on the way falls back to the upload (OnP2pOutcome).
+    #
+    # And only when chosen: the setting `file_transfer_p2p` "1" sends
+    # direct where the rest allows; unset or anything else (the default
+    # since 1.1.0-rc3) only where an upload cannot go (UploadImpossible):
+    # a server with no upload service, or a file over its limit. Before
+    # rc3 unset meant on, and an offer the peer did not accept at once
+    # left the sender's row waiting for the peer's tap.
     #
     # Off from 2026-09-28 until 1.1.0, while the announcement of a direct
     # file reached no OMEMO peer's row; the session-initiate now makes the
     # receiver's row under either profile, and the announcement is a
     # XEP-0447 share with a Jingle source (SendAnnouncement).
-    method DirectTarget {chatJid size} {
-        if {[tacky_setting_get $client file_transfer_p2p 1] eq "0"} { return "" }
+    method DirectTarget {chatJid size {fallback 0}} {
+        if {!$fallback && [tacky_setting_get $client file_transfer_p2p 0] ne "1"
+                && ![$self UploadImpossible $size]} {
+            return ""
+        }
         if {[IsMucChatJid $chatJid] || [$self IsSelfChat $chatJid]} { return "" }
         if {[string first @ $chatJid] < 0 || [string first / $chatJid] >= 0} { return "" }
         set bare [jid bare $chatJid]
@@ -3754,6 +3762,25 @@ snit::type tacky_message {
         lassign [$self DeriveAddressing $chatJid] msgType
         set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
         return [$client jinglefile target $bare $size $encrypt]
+    }
+
+    # Whether the file module knows an upload of $size cannot go: the
+    # server, probed this session, has no XEP-0363 service, or one whose
+    # limit $size is over. Not probed yet is not known: an upload is tried,
+    # and its failure comes back to OnUploadDone. UploadServicesForTest,
+    # when set, stands for `file services` (the suites' seam, as
+    # HostUploadsForTest is).
+    typevariable UploadServicesForTest ""
+    method UploadImpossible {size} {
+        if {$UploadServicesForTest ne ""} {
+            set s $UploadServicesForTest
+        } elseif {[catch {$client file services} s]} {
+            return 0
+        }
+        if {![dict getdef $s discovered 0]} { return 0 }
+        if {[dict getdef $s upload ""] eq ""} { return 1 }
+        set max [dict getdef $s upload_max 0]
+        expr {$max > 0 && $size > $max}
     }
 
     # Whether this build can PUT a file itself: the backend's transfer backend
@@ -3786,7 +3813,7 @@ snit::type tacky_message {
                 lassign $args reason fallback
                 if {$fallback} {
                     if {[$self HostUploads]} {
-                        $self StartUpload $chatJid $oid $ts $path $att $encMode
+                        $self StartUpload $chatJid $oid $ts $path $att $encMode 0
                     } else {
                         # -jid as every message event names the chat, and
                         # -chat as the page reads it (JINGLE-FT.md §9, J).
@@ -4094,11 +4121,29 @@ snit::type tacky_message {
     # progress without a handshake. Progress/terminal state reach the GUI via
     # the file module's `file <Update>` event; OnUploaded is the internal
     # completion that turns the GET URL into the actual outgoing stanza.
-    method StartUpload {chatJid oid ts path att encMode} {
+    method StartUpload {chatJid oid ts path att encMode {direct 1}} {
         $client file upload -id $ts -path $path \
             -encrypt [expr {$encMode eq "omemo"}] \
             -personal [$self IsSelfChat $chatJid] \
-            -command [mymethod OnUploaded $chatJid $oid $ts $att $encMode]
+            -command [mymethod OnUploadDone $chatJid $oid $ts $path $att $encMode $direct]
+    }
+
+    # An upload's end. One that failed because the server takes no upload
+    # of this file (no service, or over its limit: UploadImpossible, known
+    # now the probe has answered) goes direct where the chat allows, once
+    # -- never again after a direct send that fell back to it ($direct 0).
+    method OnUploadDone {chatJid oid ts path att encMode direct url} {
+        if {$url eq "" && $direct && $path ne "" && [file isfile $path]
+                && [$self UploadImpossible [file size $path]]} {
+            set target [$self DirectTarget $chatJid [file size $path] 1]
+            if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
+                    -to $target -path $path -att $att \
+                    -encrypt [expr {$encMode eq "omemo"}] \
+                    -command [mymethod OnP2pOutcome $chatJid $oid $ts $att $encMode $path]]} {
+                return
+            }
+        }
+        $self OnUploaded $chatJid $oid $ts $att $encMode $url
     }
 
     method OnUploaded {chatJid oid ts att encMode url} {

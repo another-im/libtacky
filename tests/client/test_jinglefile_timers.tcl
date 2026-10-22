@@ -50,7 +50,7 @@ set ::fjt::common [tacky_env -mock conn -capture-emit 1 \
         array set ::fjt::Wire {c {} d {}}
         set ::fjt::Drop {}
         mockrtc::reset
-        catch {tacky setting set -key file_transfer_p2p -value ""}
+        catch {tacky setting set -key file_transfer_p2p -value 1}
         c omemo set_enabled -jid $::fjt::RBARE -value 0
         d omemo set_enabled -jid $::fjt::JBARE -value 0
         foreach t $::fjt::TIMERS {

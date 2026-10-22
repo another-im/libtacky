@@ -64,7 +64,7 @@ set frt_env [tacky_env -mock conn -capture-emit 1 -backend-client [list \
     ::tacky::media::native::set-log-level $::frt_logsrc $::frt_loglevel {apply {{rc level msg} {
         lappend ::frt_rtclog "[clock format [clock seconds] -format %T] $level $msg"
     }}}
-    catch {tacky setting set -key file_transfer_p2p -value ""}
+    catch {tacky setting set -key file_transfer_p2p -value 1}
     catch {tacky setting set -key attachment_autofetch_max -value ""}
     # Contacts of each other, so an offer is accepted by itself.
     c roster StoreItem [j item -jid $::frt::RBARE -subscription both]
