@@ -1345,10 +1345,11 @@ snit::type tacky_message {
         # off, a 1:1 stanza from a bare JID we have no subscription with is
         # dropped whole -- body, chat state, receipt or marker -- and told
         # once as <Blocked>, so a client may count it. What passes mirrors
-        # mod_block_strangers's allow rules: a roster contact (a transport's
-        # peers are roster items), a server or component (no node), a
-        # joined room (its occupants' PMs are claimed by the MUC module
-        # before this), and our own copies. A subscription request is
+        # mod_block_strangers's allow rules: a roster contact, a user of a
+        # transport we are subscribed to (allow_transports: the sender's
+        # domain a bare domain JID in the roster at to or both), a server
+        # or component (no node), a joined room (its occupants' PMs are
+        # claimed by the MUC module before this), and our own copies. A subscription request is
         # presence and never comes here. The modules ahead of this one in
         # the chain that would answer a stranger on their own -- omemo (a
         # key exchange's reply, a heal) and captcha (a form to the host) --
@@ -1425,11 +1426,26 @@ snit::type tacky_message {
         # stranger is as unasked-for as a chat.
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
         # A server or a component (a gateway, a MUC service) has no node.
-        if {[string first @ $fromBare] < 0} { return 0 }
+        set at [string first @ $fromBare]
+        if {$at < 0} { return 0 }
         if {[catch {$client muc is_joined -jid $fromBare} joined] == 0 && $joined} { return 0 }
         # A room we are subscribed to (MUC/Sub) is as much ours as a joined one.
         if {[catch {$client muc Subscribed $fromBare} sub] == 0 && $sub} { return 0 }
         if {[$client roster subscription -jid $fromBare] in {to from both}} { return 0 }
+        # A transport's user (XEP-0100), as mod_block_strangers's
+        # allow_transports: the sender's domain is a bare domain JID in the
+        # roster that we are subscribed to (to or both), so the user is
+        # registered with that gateway. Its peers need not be roster items
+        # with a subscription: a gateway pushing its contacts by XEP-0356
+        # roster privilege leaves them at none, and a peer who is not one of
+        # the gateway's contacts is not in the roster at all. A gateway that
+        # is only subscribed to us (from) or not at all (none) vouches for
+        # nobody.
+        set domain [string range $fromBare [expr {$at + 1}] end]
+        if {$domain ne "" && [string first / $domain] < 0
+                && [$client roster subscription -jid $domain] in {to both}} {
+            return 0
+        }
         return 1
     }
 

@@ -2,7 +2,8 @@
 # `messages_from_strangers` at "0" (the default), a 1:1 stanza from a bare
 # JID we have no subscription with is not stored and not shown, only told
 # as message <Blocked>; what mod_block_strangers would admit -- a roster
-# contact, a server or component, a joined room's occupants, our own copies
+# contact, a user of a transport we are subscribed to, a server or
+# component, a joined room's occupants, our own copies
 # -- passes. "1" is the open door every client had before the rule.
 package require tcltest
 namespace import ::tcltest::*
@@ -94,6 +95,54 @@ test strangers-component-passes \
         st_feed example.com {j body -body "maintenance tonight"}
         list [st_rows mail.example.com] [st_rows example.com] [st_blocked]
     } -result {1 1 {}}
+
+# A transport's users (XEP-0100), as mod_block_strangers's allow_transports:
+# the sender's domain is a gateway in the roster that we are subscribed to.
+# Its peers need not be roster items with a subscription -- a gateway that
+# pushes them by XEP-0356 roster privilege leaves them at none, and a peer
+# who is not one of the gateway's contacts is not in the roster at all.
+test strangers-transport-user-passes \
+    {a user of a gateway in the roster at to or both passes, whether the user is a roster item at none or not one at all} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid tr.example.org -subscription to]
+        $::_client roster StoreItem [j item -jid 111@gw.example.org -subscription none]
+        st_feed 111@gw.example.org/bridge {j body -body "pushed contact"}
+        st_feed 222@gw.example.org {j body -body "not a contact there"}
+        st_feed 333@tr.example.org {j body -body "subscribed to"}
+        list [st_rows 111@gw.example.org] [st_rows 222@gw.example.org] \
+             [st_rows 333@tr.example.org] [st_blocked]
+    } -result {1 1 1 {}}
+
+test strangers-transport-not-subscribed-is-blocked \
+    {a gateway in the roster at from or none vouches for nobody, and a stranger elsewhere is still blocked} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid from.example.org -subscription from]
+        $::_client roster StoreItem [j item -jid none.example.org -subscription none]
+        st_feed 1@from.example.org {j body -body hi}
+        st_feed 2@none.example.org {j body -body hi}
+        st_feed 3@elsewhere.example.org {j body -body hi}
+        st_feed gw.example.org@example.org {j body -body hi}
+        list [st_rows 1@from.example.org] [st_rows 2@none.example.org] \
+             [st_rows 3@elsewhere.example.org] [st_rows gw.example.org@example.org] \
+             [lsort [st_blocked]]
+    } -result {0 0 0 0 {1@from.example.org 2@none.example.org 3@elsewhere.example.org gw.example.org@example.org}}
+
+test strangers-transport-flips-with-the-gateway-subscription \
+    {the rule reads the gateway's subscription at the moment: none blocks, both admits, from blocks again} \
+    {*}$st_common -body {
+        st_closed
+        set out {}
+        foreach sub {none both from} {
+            $::_client roster StoreItem [j item -jid gw.example.org -subscription $sub]
+            lappend out [$::_client message StrangerBlocked 7@gw.example.org \
+                [j message -type chat -from 7@gw.example.org]]
+        }
+        set out
+    } -result {1 0 1}
 
 test strangers-muc-pm-passes \
     {a private message from an occupant of a joined room is claimed by the MUC module and stored} \
@@ -309,6 +358,35 @@ test strangers-archive-is-gated \
         list [st_rows stranger@example.org] [st_rows sealed@example.org] \
             [st_rows friend@example.org] [lsort -unique $::_opened] $done
     } -result {0 0 1 friend@example.org/pc friend@example.org}
+
+test strangers-archive-admits-transport-users \
+    {catch-up stores (and hands to OMEMO) a subscribed gateway's users' archived messages, plain or sealed, and drops those from a gateway at none or from and from a stranger, unopened} \
+    {*}$st_common -body {
+        st_closed
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+        $::_client roster StoreItem [j item -jid half.example.org -subscription from]
+        $::_client roster StoreItem [j item -jid off.example.org -subscription none]
+        $::_client roster StoreItem [j item -jid 1@gw.example.org -subscription none]
+        set ::_opened {}
+        set probe {apply {{cmd op} {lappend ::_opened [xsearch [lindex $cmd 5] -get @from]}}}
+        trace add execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        try {
+            $::_client message OnCatchup [dict create counts {} mins {} floor ""] 1 \
+                [dict create complete 1 messages [list \
+                    [st_mam b1 1@gw.example.org/bridge "pushed contact"] \
+                    [st_mam b2 2@gw.example.org "not a contact there"] \
+                    [st_mam b3 3@gw.example.org "sealed" 1] \
+                    [st_mam b4 4@half.example.org "half"] \
+                    [st_mam b5 5@off.example.org "off" 1] \
+                    [st_mam b6 stranger@example.org/pc "buy now"]]]
+        } finally {
+            trace remove execution ::tacky_omemo::Snit_methoddecryptForwarded enter $probe
+        }
+        list [st_rows 1@gw.example.org] [st_rows 2@gw.example.org] \
+            [st_rows 3@gw.example.org] [st_rows 4@half.example.org] \
+            [st_rows 5@off.example.org] [st_rows stranger@example.org] \
+            [lsort -unique $::_opened]
+    } -result {1 1 1 0 0 0 {1@gw.example.org/bridge 2@gw.example.org 3@gw.example.org}}
 
 # A room's occupant is not a caller (audit S9): a bodyless JMI propose from
 # room/nick, which the room's bare JID would carry past the stranger rule,
