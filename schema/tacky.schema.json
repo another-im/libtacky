@@ -197,7 +197,11 @@
         "jid": {"type": "jid", "required": true},
         "name": {"type": "string"},
         "nick": {"type": "string"},
-        "pinned": {"type": "bool", "doc": "Whether the room is pinned in its XEP-0402 bookmark (XEP-0469 Bookmark Pinning, set with bookmarks pin), so on every device of the account. Reserved at 0.9.9-alpha6: never set yet; the chat list's own pin (ChatEntry.pinned, chatlist pin) is this device's alone."}
+        "password": {"type": "string", "doc": "The room's password as the bookmark stores it (XEP-0402 <password/>), \"\" for none; `bookmarks item -password` sets it. Documented since 1.1.0-rc3 (`bookmarks get` always returned it)."},
+        "pinned": {"type": "bool", "doc": "Whether the room is pinned in its XEP-0402 bookmark (XEP-0469 Bookmark Pinning, set with bookmarks pin), so on every device of the account. Reserved at 0.9.9-alpha6: never set yet; the chat list's own pin (ChatEntry.pinned, chatlist pin) is this device's alone."},
+        "room_error": {"type": "string", "doc": "The stanza error condition the last join failed with (`registration-required`, `not-authorized`, ...), as ChatEntry.room_error and bookmarks <RoomState> -error; \"\" unless room_state is `error`. Documented since 1.1.0-rc3 (`bookmarks get` always returned it)."},
+        "room_reason": {"type": "string", "doc": "Why the last join failed, in words, as bookmarks <RoomState> -reason; \"\" unless room_state is `error`. Documented since 1.1.0-rc3 (`bookmarks get` always returned it)."},
+        "room_state": {"type": "string", "doc": "The room's join state on this account, as bookmarks <RoomState> -state tells it: `joined`, `joining`, `error`, `disconnected` (joined this session and dropped out) or `idle` (not joined). Documented since 1.1.0-rc3 (`bookmarks get` always returned it)."}
       }
     },
     "CallRow": {
