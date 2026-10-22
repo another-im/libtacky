@@ -727,6 +727,16 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   `docker/run.sh` mounts the worktree it runs from at `/src`, so the baked
   `/src` paths in `_build` stay valid and builds stay incremental. Merge
   into develop afterwards and run the gate once on the merged tree.
+- Never build in a checkout whose tests are running: not a second gate
+  lane, not a second rig (its `make test-tacky-*` builds the integration
+  tree first), not another session's make. Build once, then run the rigs,
+  or give each its own worktree. Since 2026-10-22 every library the build
+  installs is written beside its target and renamed over it, so a process
+  that has the old one mapped keeps it; before that a `cp -f` or a link in
+  place truncated the mapped inode, the kernel dropped every mapping's
+  pages of it and the process's next call through a relocated slot jumped
+  to the file's unrelocated address (the tclsh segfaults at tiny addresses
+  of 2026-10-19..22). A suite started mid-build can still load a mix.
 - A worktree's `.git` file points outside `/src`, so git fails in the
   container and `tools/stats.py` falls back to counting files on disk (the
   wrong numbers). Mount the main checkout's `.git` at its own path:

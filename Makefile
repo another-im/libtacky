@@ -284,7 +284,7 @@ dist: dist/lib$(LIB_NAME).a
 
 dist/lib$(LIB_NAME).a: $(LIBOUT)
 	@mkdir -p dist
-	cp -f $< $@
+	cp -f $< $@.new && mv -f $@.new $@
 	@echo "$@ ready"
 
 # ---------------------------------------------------------------------------

@@ -476,6 +476,16 @@ EXT_SRC         := $(TACKY_DIR)/ext
 EXT_COMMON_H    := $(EXT_SRC)/common.h
 
 EXT_DIR         := $(TACKY_DIR)/_build/ext
+# A library a running process has mapped is replaced by rename, never
+# rewritten in place: `cp -f` and a linker's `-o` truncate the inode, the
+# kernel then drops every mapping's pages of it (copy-on-write ones
+# included), and the process's next call through a relocated slot jumps to
+# the file's unrelocated address -- the tclsh segfaults at tiny addresses
+# of 2026-10-19..22, each from a second build (another rig's tree, another
+# lane, another session) in a checkout whose tests were running. So every
+# .so and archive below is written as $@.new and moved over $@: the old
+# inode lives on for whoever mapped it, and a load sees one file or the
+# other, never a truncated one.
 
 TCLEXT_CFLAGS := -std=c11 $(HARDEN_O2) -fPIC -fvisibility=hidden -DUSE_TCL_STUBS \
                  -I$(TCL9_INCLUDE) -Wall -Wextra -Werror
@@ -584,8 +594,8 @@ $(EXT_DIR)/sqlite3/sqlite3.so: $(SQLCIPHER_AMALG) $(SQLITE3_PROVIDER) $(TACKY_CR
 	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -c -o $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLCIPHER_AMALG)
 	$(CC) $(SQLITE3_CFLAGS) -c -o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(SQLCIPHER_TCLSRC)
 	$(CC) $(SQLITE3_CFLAGS) -fvisibility=hidden -Wall -Wextra -Werror -c -o $(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o $(SQLITE3_PROVIDER)
-	$(CC) -shared -o $@ $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o \
-	    $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL
+	$(CC) -shared -o $@.new $(SQLITE3_TCL9_OBJ)/sqlite3.o $(SQLITE3_TCL9_OBJ)/tclsqlite.o $(SQLITE3_TCL9_OBJ)/sqlcipher_tacky.o \
+	    $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL && mv -f $@.new $@
 	printf 'package ifneeded sqlite3 %s [list load [file join $$dir sqlite3[info sharedlibextension]] Sqlite3]\n' \
 	    "$$(sed -n 's/^#define SQLITE_VERSION *"\([^"]*\)".*/\1/p' $(SQLCIPHER_AMALG))" \
 	    > $(EXT_DIR)/sqlite3/pkgIndex.tcl
@@ -630,7 +640,7 @@ core: $(EXT_DIR)/core/tackycore.so
 
 $(EXT_DIR)/core/libtacky_core.so: $(RUST_FFI_SO)
 	mkdir -p $(EXT_DIR)/core
-	cp -f $< $@
+	cp -f $< $@.new && mv -f $@.new $@
 
 # The C ABI header the binding includes is checked in and not a prerequisite
 # of the Rust here: naming it would run `headers` (cbindgen, which the build
@@ -640,8 +650,8 @@ $(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(TACKYCORE_HDRS) \
                                    $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(EXT_COMMON_H) \
                                    $(EXT_DIR)/core/libtacky_core.so
 	mkdir -p $(EXT_DIR)/core
-	$(CC) $(TCLEXT_CFLAGS) -shared -o $@ $(TACKYCORE_SRCS) \
-	    -L$(EXT_DIR)/core -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN'
+	$(CC) $(TCLEXT_CFLAGS) -shared -o $@.new $(TACKYCORE_SRCS) \
+	    -L$(EXT_DIR)/core -ltacky_core $(TCL9_STUB) '-Wl,-rpath,$$ORIGIN' && mv -f $@.new $@
 	printf 'package ifneeded tacky::core 0.1 [list load [file join $$dir tackycore[info sharedlibextension]] Tackycore]\n' \
 	    > $(EXT_DIR)/core/pkgIndex.tcl
 
@@ -660,8 +670,8 @@ crypto: $(EXT_DIR)/crypto/tackycrypto.so
 
 TACKYCRYPTO_OBJ := $(EXT_DIR)/crypto/tackycrypto.o
 # $(1) the .so, $(2) what it links besides the object and tacky-crypto.
-tackycrypto-link = $(CC) $(TCLEXT_CFLAGS) -shared -o $(1) $(TACKYCRYPTO_OBJ) $(2) \
-    $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL && \
+tackycrypto-link = $(CC) $(TCLEXT_CFLAGS) -shared -o $(1).new $(TACKYCRYPTO_OBJ) $(2) \
+    $(TACKY_CRYPTO_LIBS) $(TCL9_STUB) -Wl,--exclude-libs,ALL && mv -f $(1).new $(1) && \
     printf 'package ifneeded tacky::crypto 0.2 [list load [file join $$dir tackycrypto[info sharedlibextension]] Tackycrypto]\n' \
         > $(dir $(1))pkgIndex.tcl
 
@@ -686,9 +696,9 @@ omemo: $(EXT_DIR)/omemo/tackyomemo.so
 $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/include/tacky_omemo.h $(EXT_COMMON_H) $(TACKY_OMEMO_A)
 	mkdir -p $(EXT_DIR)/omemo
 	printf '{ global: Tackyomemo_Init; tacky_omemo_*; local: *; };\n' > $(EXT_DIR)/omemo/exports.map
-	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@ $(EXT_SRC)/omemo/omemo.c \
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OMEMO_DIR)/include -o $@.new $(EXT_SRC)/omemo/omemo.c \
 	    $(TACKY_OMEMO_A) $(TCL9_STUB) -lpthread -ldl -lm \
-	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/omemo/exports.map
+	    -Wl,-soname,tackyomemo.so -Wl,--version-script,$(EXT_DIR)/omemo/exports.map && mv -f $@.new $@
 	printf 'package ifneeded tacky::omemo 0.2 [list load [file join $$dir tackyomemo[info sharedlibextension]] Tackyomemo]\n' \
 	    > $(EXT_DIR)/omemo/pkgIndex.tcl
 
@@ -723,7 +733,7 @@ FAULT_RUN   = LD_PRELOAD=$(abspath $(FAULT_SHIM)) $(TCLSH9)
 fault-shim: $(FAULT_SHIM)
 $(FAULT_SHIM): $(TACKY_DIR)/tests/c/fault_shim.c $(FFI_DIR)/include/tacky_core.h $(FFI_DIR)/include/tacky_ffi.h $(TACKY_OMEMO_DIR)/include/tacky_omemo.h
 	mkdir -p $(dir $@)
-	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@ $< -ldl
+	$(CC) -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror -o $@.new $< -ldl && mv -f $@.new $@
 
 ## test-sqlite3: the sqlite3 package under the machine's tclsh
 ##   (its suites live in ext/core/tests since 2026-10-07: test_sqlite3.tcl,
@@ -1067,7 +1077,7 @@ else
 webrtc:
 	$(TACKY_MEDIA_MAKE) webrtc
 	mkdir -p $(dir $(WEBRTC_SO))
-	cp -f $(TACKY_MEDIA_BUILD)/webrtc/libtackymedia_webrtc.so $(WEBRTC_SO)
+	cp -f $(TACKY_MEDIA_BUILD)/webrtc/libtackymedia_webrtc.so $(WEBRTC_SO).new && mv -f $(WEBRTC_SO).new $(WEBRTC_SO)
 	$(TACKY_MEDIA_MAKE) webrtc-verify
 	rm -rf $(TACKYMEDIA_DIR) && mkdir -p $(TACKYMEDIA_DIR)
 	$(CC) $(TCLEXT_CFLAGS) -DTACKYMEDIA_NO_LINKED -shared -I$(TACKY_MEDIA_DIR)/include \
