@@ -170,6 +170,8 @@ tacky_test account-proxy-set-ends-the-data-channel-transfers {a route set on an 
     -setup {
         set ::saved_caps $::tacky::media::Caps
         dict set ::tacky::media::Caps dataChannel 1
+        # direct transfer is opt-in since 1.1.0-rc3
+        tacky setting set -key file_transfer_p2p -value 1
     } -body {
         tacky account add -acc user@example.com -enabled 1
         set c [tacky client user@example.com]
