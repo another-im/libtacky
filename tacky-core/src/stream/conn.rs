@@ -714,7 +714,7 @@ impl Stream {
     /// queued and the footer, read up to the server's footer (or its
     /// hang-up), written the TLS close_notify and ended the connection.
     /// The wait for the server's footer is cut to `within` less a margin
-    /// ([`FINISH_MARGIN`]) instead of the whole grace, so the close_notify
+    /// (100 ms at most) instead of the whole grace, so the close_notify
     /// still goes out inside the bound. True when it has ended, or when no
     /// polite close is under way (never closed, cut, already over); false
     /// at the bound, the close still under way (the drop that follows cuts
